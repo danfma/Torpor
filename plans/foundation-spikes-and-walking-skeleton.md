@@ -182,8 +182,26 @@ Option A, chosen by the owner:
 - [x] `samples/Ordering` (`Ordering.Domain` clean, `Ordering.Persistence` with the mapping and the generator as analyzer) + `tests/Torpor.Samples.Tests`: hydrate / capture / dirty / `Verify()` run against the generated code
 - [x] `docs/adr/0002-mapping-dsl.md` (DSL shape, static-extraction rules, startup verification) and `docs/adr/0003-generator-placement.md` (mappings and generator in the infrastructure project, reference-assembly visibility, interceptors per compilation; risks 3/4); update spec §8.3 and risks 2–4
 
+Blind review after merge (`agy`, 2026-12-03) found three majors the four reviewer rounds missed.
+All were fixed on `fix/mapping-blind-review` with TORP0014–TORP0018:
+- the backing-field workaround generated invalid identifiers;
+- reference nullability was invisible to `Verify()`;
+- components were not checked at build, and unmapped struct fields stayed default.
+
+The same branch fixed the minors: token spans, no cascades, acronym column names, inaccessible
+types, pipeline predicate/registry, a read-only `Columns`, arguments by parameter. It also added
+the missing tests.
+
+A second review round (backend, architecture, `agy`) added:
+- component nullability checked against the real struct field;
+- TORP0019 for empty names;
+- case-insensitive accessor collisions;
+- `GeneratedCodeNames` as the single contract for generated names;
+- `BackingFields` and `GeneratedMemberNames` split out of `ColumnNaming`;
+- an in-process test of the `Verify()` component probe against a recompiled domain.
+
 Follow-ups from the Phase 2 reviews (not blocking; do them when Phase 3 grows the DSL):
-- Split `MappingReader` (~660 lines): a DSL-chain reader and a whole-mapping rules validator
+- Split `MappingReader` (~900 lines; start with the four whole-mapping validators, which read no syntax): a DSL-chain reader and a whole-mapping rules validator
   (TORP0004/0006/0008/0012) working on the built `EntityMap`; dispatch DSL methods through a
   handler table instead of three `switch`es.
 - Make `MemberMap` a sum type (`ScalarMember(ColumnMap)` / `ComponentMember(columns)`), removing
@@ -249,7 +267,7 @@ generated code, `IValueConverter` namespace). Today tests call `OrderPersistence
 ## Phase 3: Walking skeleton on PostgreSQL
 Status: Not started
 
-- [ ] Core ports in `Torpor` (named by capability): SQL dialect (identifier quoting, parameter placeholders, `INSERT`/`UPDATE`/`SELECT by id` rendering) and typed parameter binding; decide whether they are one or two ports (risk 11) **and the read path for value objects** (`IValueConverter` vs provider-specific reads vs `ISqlParamBinder<T>`, risk 12) in `docs/adr/0004-dialect-and-binding-ports.md`; the same ADR fixes the **runtime contract of generated code** (how the session factory finds and drives each `<Stem>Persistence`: interfaces with static abstract members, a generated registry, or both — today tests call it directly); adjust the Phase 2 hydrator (`ColumnReadExpression`) accordingly
+- [ ] Core ports in `Torpor` (named by capability): SQL dialect (identifier quoting, parameter placeholders, `INSERT`/`UPDATE`/`SELECT by id` rendering) and typed parameter binding; decide whether they are one or two ports (risk 11) **and the read path for value objects** (`IValueConverter` vs provider-specific reads vs `ISqlParamBinder<T>`, risk 12) in `docs/adr/0004-dialect-and-binding-ports.md`; the same ADR fixes the **runtime contract of generated code** (how the session factory finds and drives each `<Stem>Persistence`: interfaces with static abstract members, a generated registry, or both — today tests call it directly); whether converters may map NULL (today they never see it); adjust the Phase 2 hydrator (`ColumnReadExpression`) accordingly
 - [ ] `ISessionFactory` / `ISession` minimal surface: `Get<TEntity, TId>`, `Add`, `Flush`, explicit transaction (`BeginTransaction`/`Commit`/`Rollback`), `Dispose`/`DisposeAsync`; async variants for I/O
 - [ ] `IdentityMap<TEntity, TId>` and `EntityEntryTable<TEntity, TId, TSnapshot>` (contiguous snapshots), wired to the generated code from Phase 2
 - [ ] `src/Torpor.Npgsql`: PostgreSQL dialect + `NpgsqlParameter<T>` binding; AOT-safe data source setup (verify `NpgsqlSlimDataSourceBuilder` or equivalent); package metadata like `Torpor`
@@ -257,7 +275,7 @@ Status: Not started
 - [ ] `tests/Torpor.Npgsql.AotTests` (single TFM `net10.0`): the same scenarios, published Native AOT, using `TORPOR_TEST_PG`; **not** in the `dotnet test --solution` run (excluded from the solution test run or skipped explicitly when the variable is missing)
 - [ ] Separate CI jobs: `unit` (solution tests, no Docker — also what the release `pack` job runs), `integration` (Testcontainers), `aot` (`services: postgres`, publish + run native); the release stays independent of Docker
 - [ ] `samples/Ordering/Ordering.App`: console app using the skeleton, published Native AOT in CI
-- [ ] `benchmarks/Torpor.Benchmarks` (BenchmarkDotNet, `MemoryDiagnoser`) on PostgreSQL. Results go to `docs/benchmarks/0001-walking-skeleton.md` with environment details, median and percentiles over repeated runs.
+- [ ] `benchmarks/Torpor.Benchmarks` (BenchmarkDotNet, `MemoryDiagnoser`) on PostgreSQL. Results go to `docs/benchmarks/0001-walking-skeleton.md` with environment details (CPU, OS, .NET, PostgreSQL and driver versions, container limits). Report mean, P50, P95 and P99 latency plus allocated bytes per operation, using BenchmarkDotNet defaults for iteration counts and at least 3 independent process launches (`--launchCount 3`).
   - End-to-end scenarios:
     - get-by-id;
     - load N;
@@ -268,7 +286,7 @@ Status: Not started
     - Dapper and Dapper.AOT;
     - NHibernate (JIT) as a reference only.
   - A hydration microbenchmark over an in-memory reader, as a development guide only (not a public claim).
-- [ ] Startup and footprint script (separate processes, not BenchmarkDotNet): time to first query, RSS after startup and Native AOT binary size, Torpor vs EF Core vs Dapper.AOT
+- [ ] Startup and footprint script (separate processes, not BenchmarkDotNet): time to first query, RSS after startup and Native AOT binary size, Torpor vs EF Core vs Dapper.AOT; 20 cold launches per variant, reporting P50 and P95 (binary size is a single value)
 - [ ] Update spec §4 with what is now implemented vs planned; README status section
 
 ### Verification Plan

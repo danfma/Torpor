@@ -1,7 +1,10 @@
 using System;
+using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using Ordering.Domain.Orders;
 using Ordering.Domain.Pricing;
+using Ordering.Domain.Versioning;
 using Ordering.Persistence.Orders;
 
 namespace Torpor.Samples.Tests.Orders;
@@ -15,6 +18,15 @@ public sealed class OrderPersistenceTests
         await Assert
             .That(string.Join(",", OrderPersistence.Columns))
             .IsEqualTo("id,number,status,notes,placed_at,version,total_amount,total_currency");
+    }
+
+    [Test]
+    public async Task ColumnsCannotBeModified()
+    {
+        var columns = OrderPersistence.Columns;
+
+        await Assert.That(columns is string[]).IsFalse();
+        await Assert.That(columns is IList<string> { IsReadOnly: true }).IsTrue();
     }
 
     [Test]
@@ -85,6 +97,44 @@ public sealed class OrderPersistenceTests
     }
 
     [Test]
+    public async Task BecomesDirtyWhenNotesChange()
+    {
+        using var reader = OrderRows.Single(Guid.NewGuid(), "draft", notes: null, placedAt: null);
+        var order = OrderPersistence.Hydrate(reader);
+        var snapshot = OrderPersistence.Capture(order);
+
+        order.Annotate("fragile");
+
+        await Assert.That(OrderPersistence.IsDirty(order, snapshot)).IsTrue();
+    }
+
+    [Test]
+    public async Task BecomesDirtyWhenNumberChanges()
+    {
+        using var reader = OrderRows.Single(Guid.NewGuid(), "draft", notes: null, placedAt: null);
+        var order = OrderPersistence.Hydrate(reader);
+        var snapshot = OrderPersistence.Capture(order);
+
+        // Number is init-only: the domain cannot change it after creation, only a field write can.
+        NumberField(order) = OrderNumber.From("2026-0002");
+
+        await Assert.That(OrderPersistence.IsDirty(order, snapshot)).IsTrue();
+    }
+
+    [Test]
+    public async Task BecomesDirtyWhenVersionChanges()
+    {
+        using var reader = OrderRows.Single(Guid.NewGuid(), "draft", notes: null, placedAt: null);
+        var order = OrderPersistence.Hydrate(reader);
+        var snapshot = OrderPersistence.Capture(order);
+
+        // The persistence layer maintains the version; the domain exposes it read-only.
+        VersionField(order)++;
+
+        await Assert.That(OrderPersistence.IsDirty(order, snapshot)).IsTrue();
+    }
+
+    [Test]
     public async Task VerifiesMatchingMapping()
     {
         await Assert.That(OrderPersistence.Verify).ThrowsNothing();
@@ -95,4 +145,10 @@ public sealed class OrderPersistenceTests
     {
         await Assert.That(global::Ordering.Persistence.TorporMappings.VerifyAll).ThrowsNothing();
     }
+
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "<Number>k__BackingField")]
+    private static extern ref OrderNumber NumberField(Order order);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_version")]
+    private static extern ref int VersionField(VersionedEntity entity);
 }

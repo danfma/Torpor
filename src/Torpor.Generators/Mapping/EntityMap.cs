@@ -23,15 +23,12 @@ internal sealed record EntityMap(
     EquatableArray<MemberMap> Members
 )
 {
-    /// <summary>Accessor of the entity's parameterless constructor; no member may take its name.</summary>
-    public const string ReservedAccessor = "Instantiate";
-
     /// <summary>Suffix every mapping name ends with; the rest of the name is the type stem.</summary>
     public const string MappingSuffix = "Mapping";
 
-    public string SnapshotType => TypeStem + "Snapshot";
+    public string SnapshotType => GeneratedCodeNames.SnapshotTypeOf(TypeStem);
 
-    public string PersistenceType => TypeStem + "Persistence";
+    public string PersistenceType => GeneratedCodeNames.PersistenceTypeOf(TypeStem);
 
     /// <summary>The persistence type with its namespace, as other generated code names it.</summary>
     public string QualifiedPersistenceType => $"global::{NamespacePrefix}{PersistenceType}";
@@ -82,8 +79,11 @@ internal sealed record MemberMap(
     public string AccessorName => Name;
 
     /// <summary>One accessor for the member, plus one per field of a component.</summary>
-    public IEnumerable<string> AccessorNames =>
-        IsComponent ? Columns.Select(AccessorOf).Prepend(AccessorName) : [AccessorName];
+    public IEnumerable<string> AccessorNames => ComponentAccessorNames.Prepend(AccessorName);
+
+    /// <summary>The accessors of a component's fields (<c>TotalAmount</c>); empty for other members.</summary>
+    public IEnumerable<string> ComponentAccessorNames =>
+        IsComponent ? Columns.Select(AccessorOf) : [];
 
     /// <summary>How the member is named in <c>Verify()</c> messages.</summary>
     public string Description =>
@@ -103,6 +103,19 @@ internal enum ColumnSource
     Property,
 }
 
+/// <summary>What hydration does when the column is NULL.</summary>
+internal enum NullHandling
+{
+    /// <summary>A non-nullable value type: the read type rejects NULL by itself.</summary>
+    None,
+
+    /// <summary>A nullable field (<c>T?</c>, or a nullable-oblivious reference type): NULL becomes null.</summary>
+    ReadAsNull,
+
+    /// <summary>A non-nullable reference type: NULL throws a descriptive exception.</summary>
+    Reject,
+}
+
 /// <summary>One database column and the field it is read into.</summary>
 internal sealed record ColumnMap(
     ColumnSource Source,
@@ -111,7 +124,7 @@ internal sealed record ColumnMap(
     string FieldType,
     string FieldTypeDisplay,
     string ReadType,
-    bool IsNullable,
+    NullHandling NullHandling,
     string ColumnName,
     ColumnConversion? Conversion
 )
@@ -123,7 +136,11 @@ internal sealed record ColumnMap(
             : $"field {FieldName} ({FieldTypeDisplay})";
 }
 
-internal sealed record ColumnConversion(string Converter, string Provider);
+/// <summary>
+/// A converter, with the domain and provider types it declares; the domain type may differ from the
+/// field type in nullability only (an oblivious field is read as nullable).
+/// </summary>
+internal sealed record ColumnConversion(string Converter, string Domain, string Provider);
 
 /// <summary>Result of reading one mapping: the map when it is valid, and its diagnostics.</summary>
 internal sealed record MappingResult(

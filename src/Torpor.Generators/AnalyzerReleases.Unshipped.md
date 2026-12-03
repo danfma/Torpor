@@ -18,3 +18,9 @@ TORP0010 | Torpor.Mapping | Error | Unsupported mapping class
 TORP0011 | Torpor.Mapping | Error | Invalid mapping name
 TORP0012 | Torpor.Mapping | Error | Generated type conflicts with an existing type
 TORP0013 | Torpor.Mapping | Error | Repeated mapping setting
+TORP0014 | Torpor.Mapping | Error | Invalid member name
+TORP0015 | Torpor.Mapping | Error | Component field mismatch
+TORP0016 | Torpor.Mapping | Error | Unmapped component field
+TORP0017 | Torpor.Mapping | Error | Type is not accessible to the generated code
+TORP0018 | Torpor.Mapping | Error | Inherited property
+TORP0019 | Torpor.Mapping | Error | Mapping name is empty

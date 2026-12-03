@@ -14,3 +14,29 @@ Nothing was published. Two reviewers and local tests missed it because the step 
   failure) locally against the real service, not just the happy path.
 - Steps that only run in a release workflow deserve a local dry-run of each branch before the first
   real dispatch.
+
+## 2026-12-03 — Opened PRs the owner did not need
+
+**What happened:** after Phase 2 passed the review agents, I opened PR #8 and the docs PR #9 and
+merged them as soon as CI was green. The owner does not want PRs opened for this. Our review
+agents plus a blind `agy` review give the second opinion. PR #8 merged before Copilot could
+review it, so the PR added no review value.
+
+**Rules:**
+- Review with backend-reviewer and architecture-reviewer, plus `agy` blind when a different
+  opinion helps (pass only the repo path and commit range). Do not open PRs to get reviews.
+- `main` is protected (PR required, enforced for admins), so landing on `main` still needs a
+  PR. Use it only as the merge vehicle, and confirm with the owner how to land.
+- `agy` print mode: put flags before `-p` (`agy --mode plan --effort high -p "..."`).
+  Otherwise `-p` takes the next flag as its prompt.
+
+## 2026-12-03: A mutation test that never mutated
+
+**What happened:** I checked a new test by mutating the fix with `sed`. csharpier had split the
+line, so `sed` matched nothing, the code stayed intact, and the test "passed against the
+mutation". That looked like a weak test, but no mutation had happened.
+
+**Rule:** when mutating code to validate a test, assert that the mutation applied before
+trusting the result. Use a script that fails if nothing changed, e.g. Python
+`assert new != old`, or `git diff --stat` on the file. A plain `sed` returns 0 even when it
+matches nothing.

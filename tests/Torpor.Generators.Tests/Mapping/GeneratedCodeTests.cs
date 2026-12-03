@@ -99,17 +99,212 @@ public sealed class GeneratedCodeTests
     {
         var (run, _) = GeneratorHarness.Run(ShopSources.Mapping(ShopSources.ValidBody));
 
-        var registry = run
-            .GeneratedTrees.Single(tree =>
-                tree.FilePath.EndsWith("TorporMappings.g.cs", System.StringComparison.Ordinal)
-            )
-            .ToString();
+        var registry = GeneratedSource(run, "TorporMappings.g.cs");
 
         await Assert.That(registry).Contains("namespace Shop.Persistence;");
 
         await Assert
             .That(registry)
             .Contains("Verify(failures, global::Shop.Persistence.OrderPersistence.Verify);");
+    }
+
+    [Test]
+    public async Task InheritedAutoPropertyMapsThroughItsBackingField()
+    {
+        const string body =
+            ShopSources.ValidBody
+            + """
+
+                Field<int>("<Revision>k__BackingField").DeclaredOn<Entity>();
+                """;
+
+        var (run, output) = GeneratorHarness.Run(ShopSources.Mapping(body));
+        var source = GeneratedSource(run, "OrderMapping.g.cs");
+
+        await Assert.That(run.Diagnostics).IsEmpty();
+        await Assert.That(WarningsAndErrors(output)).IsEmpty();
+        await Assert.That(source).Contains("ref int Revision(global::Shop.Entity entity)");
+        await Assert.That(source).Contains("Name = \"<Revision>k__BackingField\"");
+        await Assert.That(source).Contains("\"revision\"");
+    }
+
+    [Test]
+    public async Task ResolvesArgumentsByParameterAndParenthesizedLambdas()
+    {
+        const string body = """
+            Table(name: "orders");
+            Id<Guid>(field: "_id");
+            Property((order) => order.Number).Column(name: "number");
+            Component<Money>(map: (total) => total.Property((money) => money.Amount), field: "_total");
+            """;
+
+        var (run, output) = GeneratorHarness.Run(ShopSources.Mapping(body));
+        var source = GeneratedSource(run, "OrderMapping.g.cs");
+
+        await Assert.That(run.Diagnostics).IsEmpty();
+        await Assert.That(WarningsAndErrors(output)).IsEmpty();
+
+        await Assert
+            .That(source)
+            .Contains("ref decimal TotalAmount(ref global::Shop.Money component)");
+    }
+
+    [Test]
+    public async Task MappingInTheGlobalNamespaceGeneratesAndRegisters()
+    {
+        const string source = """
+            using System;
+            using Shop;
+            using Torpor.Mapping;
+
+            public sealed class OrderMapping : ClassMapping<Order>
+            {
+                public OrderMapping()
+                {
+                    Table("orders");
+                    Id<Guid>("_id");
+                }
+            }
+            """;
+
+        var (run, output) = GeneratorHarness.Run(source);
+        var registry = GeneratedSource(run, "TorporMappings.g.cs");
+
+        await Assert.That(run.Diagnostics).IsEmpty();
+        await Assert.That(WarningsAndErrors(output)).IsEmpty();
+
+        await Assert
+            .That(string.Join(",", run.GeneratedTrees.Select(tree => FileName(tree))))
+            .IsEqualTo("OrderMapping.g.cs,TorporMappings.g.cs");
+
+        await Assert.That(registry).Contains("Verify(failures, global::OrderPersistence.Verify);");
+    }
+
+    [Test]
+    public async Task ColumnsAreExposedReadOnly()
+    {
+        var source = PersistenceSource(ShopSources.ValidBody);
+
+        await Assert
+            .That(source)
+            .Contains("new global::System.Collections.ObjectModel.ReadOnlyCollection<string>(");
+    }
+
+    [Test]
+    public async Task NonNullableReferenceColumnRejectsNull()
+    {
+        const string body = """
+            Table("orders");
+            Id<Guid>("_id");
+            Field<string>("_notes");
+            """;
+
+        var (run, output) = GeneratorHarness.Run(ShopSources.Mapping(body));
+        var source = GeneratedSource(run, "OrderMapping.g.cs");
+
+        await Assert.That(WarningsAndErrors(output)).IsEmpty();
+
+        await Assert
+            .That(source)
+            .Contains(
+                "reader.IsDBNull(1) ? throw new global::System.InvalidOperationException("
+                    + "\"Column notes of orders is NULL but field _notes (string) is not nullable\")"
+            );
+    }
+
+    [Test]
+    public async Task ObliviousReferenceColumnReadsNullWithoutWarnings()
+    {
+        // The converter is declared with nullable annotations, the mapping without them: the
+        // generated code reads the field as string? and calls the converter as declared.
+        const string converter = """
+            namespace Shop.Persistence;
+
+            public sealed class TrimConverter : Torpor.Mapping.Conversion.IValueConverter<string, string>
+            {
+                public static string ToProvider(string value) => value;
+
+                public static string FromProvider(string value) => value.Trim();
+            }
+            """;
+
+        const string body = """
+            Table("orders");
+            Id<Guid>("_id");
+            Field<string>("_notes").ConvertedBy<TrimConverter, string>();
+            """;
+
+        var mapping = "#nullable disable\n" + ShopSources.Mapping(body);
+        var (run, output) = GeneratorHarness.Run(mapping, converter);
+        var source = GeneratedSource(run, "OrderMapping.g.cs");
+
+        await Assert.That(run.Diagnostics).IsEmpty();
+        await Assert.That(WarningsAndErrors(output)).IsEmpty();
+        await Assert.That(source).Contains("reader.IsDBNull(1) ? default(string?) :");
+    }
+
+    [Test]
+    public async Task ComponentFieldNamesAloneAreNotReserved()
+    {
+        const string body = """
+            Table("orders");
+            Id<Guid>("_id");
+            Component<Tally>("_total", tally => { tally.Field<int>("_toString"); tally.Field<int>("_type"); });
+            """;
+
+        var (run, output) = GeneratorHarness.Run(ShopSources.Mapping(body));
+        var source = GeneratedSource(run, "OrderMapping.g.cs");
+
+        await Assert.That(run.Diagnostics).IsEmpty();
+        await Assert.That(WarningsAndErrors(output)).IsEmpty();
+
+        await Assert
+            .That(source)
+            .Contains("ref int TotalToString(ref global::Shop.Tally component)");
+    }
+
+    [Test]
+    [Arguments("Remark", "string?", false)]
+    [Arguments("LegacyRemark", "string", false)]
+    [Arguments("LegacyRemark", "string?", false)]
+    [Arguments("Remark", "string", true)]
+    public async Task ComponentNullabilityMatchesOrIsOblivious(
+        string component,
+        string fieldType,
+        bool obliviousMapping
+    )
+    {
+        var body = $$"""
+            Table("orders");
+            Id<Guid>("_id");
+            Component<{{component}}>("_remark", remark => remark.Field<{{fieldType}}>("_note"));
+            """;
+
+        var prefix = obliviousMapping ? "#nullable disable\n" : "";
+        var mapping = prefix + ShopSources.Mapping(body);
+        var (run, output) = GeneratorHarness.Run(mapping);
+
+        await Assert.That(run.Diagnostics).IsEmpty();
+        await Assert.That(WarningsAndErrors(output)).IsEmpty();
+    }
+
+    [Test]
+    public async Task ObliviousComponentMappingFollowsTheRealField()
+    {
+        // The mapping is oblivious, so TORP0015 accepts it; hydration must still reject NULL,
+        // because the real struct field is a non-nullable string.
+        var body = """
+            Table("orders");
+            Id<Guid>("_id");
+            Component<StrictRemark>("_remark", remark => remark.Field<string>("_note"));
+            """;
+
+        var (run, output) = GeneratorHarness.Run("#nullable disable\n" + ShopSources.Mapping(body));
+        var source = GeneratedSource(run, "OrderMapping.g.cs");
+
+        await Assert.That(run.Diagnostics).IsEmpty();
+        await Assert.That(WarningsAndErrors(output)).IsEmpty();
+        await Assert.That(source).Contains("is not nullable");
     }
 
     [Test]
@@ -127,12 +322,17 @@ public sealed class GeneratedCodeTests
     {
         var (run, _) = GeneratorHarness.Run(ShopSources.Mapping(body));
 
-        return run
+        return GeneratedSource(run, "OrderMapping.g.cs");
+    }
+
+    private static string GeneratedSource(GeneratorDriverRunResult run, string fileSuffix) =>
+        run
             .GeneratedTrees.Single(tree =>
-                tree.FilePath.EndsWith("OrderMapping.g.cs", System.StringComparison.Ordinal)
+                tree.FilePath.EndsWith(fileSuffix, System.StringComparison.Ordinal)
             )
             .ToString();
-    }
+
+    private static string FileName(SyntaxTree tree) => tree.FilePath.Split('/', '\\').Last();
 
     private static List<string> WarningsAndErrors(Compilation output) =>
         output

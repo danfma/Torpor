@@ -56,17 +56,109 @@ public sealed class IncrementalCachingTests
             .IsEqualTo(nameof(IncrementalStepRunReason.Unchanged));
     }
 
+    [Test]
+    public async Task SemanticChangeInAnotherFileModifiesMapping()
+    {
+        // The mapping's file is untouched; the property type it reads changes in the domain file.
+        const string domain = """
+            namespace Shop;
+
+            public sealed class Ticket
+            {
+                private System.Guid _id;
+
+                public string Code { get; init; } = "";
+            }
+            """;
+
+        const string mapping = """
+            using Shop;
+            using Torpor.Mapping;
+
+            namespace Shop.Persistence;
+
+            public sealed class TicketMapping : ClassMapping<Ticket>
+            {
+                public TicketMapping()
+                {
+                    Table("tickets");
+                    Id<System.Guid>("_id");
+                    Property(ticket => ticket.Code);
+                }
+            }
+            """;
+
+        var compilation = GeneratorHarness.CompilationWithDomainSources(mapping, domain);
+        var original = compilation.SyntaxTrees.Last();
+
+        var edited = compilation.ReplaceSyntaxTree(
+            original,
+            original.WithChangedText(
+                SourceText.From(
+                    domain.Replace("string Code { get; init; } = \"\";", "int Code { get; init; }")
+                )
+            )
+        );
+
+        var reasons = MappingReasonsAfterEdit(compilation, edited);
+
+        await Assert
+            .That(string.Join(",", reasons))
+            .IsEqualTo(nameof(IncrementalStepRunReason.Modified));
+    }
+
+    [Test]
+    public async Task FieldEditInMappingKeepsRegistryCached()
+    {
+        var compilation = GeneratorHarness.Compilation(ShopSources.Mapping(ShopSources.ValidBody));
+        var original = compilation.SyntaxTrees.Single();
+
+        var editedBody = ShopSources.ValidBody.Replace(
+            "Field<string?>(\"_notes\");",
+            "Field<string?>(\"_notes\").Column(\"remarks\");"
+        );
+
+        var edited = compilation.ReplaceSyntaxTree(
+            original,
+            original.WithChangedText(SourceText.From(ShopSources.Mapping(editedBody)))
+        );
+
+        var result = RunAfterEdit(compilation, edited);
+
+        var registryReasons = result
+            .TrackedSteps[MappingGenerator.RegistryStep]
+            .SelectMany(step => step.Outputs)
+            .Select(output => output.Reason)
+            .ToList();
+
+        var registryReused = registryReasons.All(reason =>
+            reason is IncrementalStepRunReason.Cached or IncrementalStepRunReason.Unchanged
+        );
+
+        await Assert
+            .That(string.Join(",", ReadReasons(result)))
+            .IsEqualTo(nameof(IncrementalStepRunReason.Modified));
+
+        await Assert.That(registryReasons.Count).IsEqualTo(1);
+        await Assert.That(registryReused).IsTrue();
+    }
+
     /// <summary>Run reasons of the read step for outputs that are mappings (not filtered classes).</summary>
     private static List<IncrementalStepRunReason> MappingReasonsAfterEdit(
         Compilation original,
         Compilation edited
-    ) =>
+    ) => ReadReasons(RunAfterEdit(original, edited));
+
+    private static GeneratorRunResult RunAfterEdit(Compilation original, Compilation edited) =>
         GeneratorHarness
             .Driver()
             .RunGenerators(original)
             .RunGenerators(edited)
             .GetRunResult()
-            .Results.Single()
+            .Results.Single();
+
+    private static List<IncrementalStepRunReason> ReadReasons(GeneratorRunResult result) =>
+        result
             .TrackedSteps[MappingGenerator.ReadStep]
             .SelectMany(step => step.Outputs)
             .Where(output => output.Value is not null)

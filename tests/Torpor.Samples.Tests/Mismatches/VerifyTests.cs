@@ -18,14 +18,12 @@ public sealed class VerifyTests
             .Select(mismatch => mismatch.Entity);
 
         // String comparison instead of IsEquivalentTo, which is not AOT-compatible.
-        await Assert.That(error.InnerExceptions).Count().IsEqualTo(3);
+        await Assert.That(error.InnerExceptions).Count().IsEqualTo(2);
 
         await Assert
             .That(string.Join(" | ", entities))
             .IsEqualTo(
-                "Ordering.Domain.Orders.Order"
-                    + " | Ordering.Domain.Orders.Order"
-                    + " | Torpor.Samples.Tests.Mismatches.ThrowingEntity"
+                "Ordering.Domain.Orders.Order | Torpor.Samples.Tests.Mismatches.ThrowingEntity"
             );
     }
 
@@ -45,18 +43,6 @@ public sealed class VerifyTests
                     + " | field _notes (long) not found"
                     + " | field _version (int) not found"
             );
-    }
-
-    [Test]
-    public async Task ReportsMissingComponentField()
-    {
-        var error = await Assert
-            .That(MisspelledComponentPersistence.Verify)
-            .Throws<MappingMismatchException>();
-
-        await Assert
-            .That(string.Join(" | ", error!.Problems))
-            .IsEqualTo("Ordering.Domain.Pricing.Money.field _amount (decimal) not found");
     }
 
     [Test]

@@ -22,6 +22,9 @@ internal static class GeneratedSyntax
     public const string ReadOnlyStringList =
         "global::System.Collections.Generic.IReadOnlyList<string>";
 
+    public const string ReadOnlyStringCollection =
+        "global::System.Collections.ObjectModel.ReadOnlyCollection<string>";
+
     public const string EqualityComparer = "global::System.Collections.Generic.EqualityComparer";
 
     public const string DataReader = "global::System.Data.Common.DbDataReader";
@@ -35,6 +38,8 @@ internal static class GeneratedSyntax
     public const string NullReferenceException = "global::System.NullReferenceException";
 
     public const string AggregateException = "global::System.AggregateException";
+
+    public const string InvalidOperationException = "global::System.InvalidOperationException";
 
     /// <summary>A C# string literal, escaped (names may come from arbitrary constants).</summary>
     public static string Literal(string value) => SymbolDisplay.FormatLiteral(value, quote: true);

@@ -17,6 +17,11 @@ namespace Torpor.Mapping;
 /// infrastructure compiles against the domain's reference assembly, where private members of classes
 /// do not exist. The generated <c>Verify()</c> method checks them at startup.
 /// </para>
+/// <para>
+/// Constructing a mapping throws <see cref="NotSupportedException"/>, because every DSL method
+/// throws when it runs. Dependency-injection registration or assembly scanning must therefore never
+/// create instances of mapping classes; exclude them from any convention that does.
+/// </para>
 /// </remarks>
 /// <typeparam name="TEntity">The mapped entity.</typeparam>
 public abstract class ClassMapping<TEntity>
@@ -39,6 +44,11 @@ public abstract class ClassMapping<TEntity>
     protected ColumnMapping<TField> Field<TField>(string field) => throw MappingIsCompiled.Error();
 
     /// <summary>Declares a mapped auto-property; its compiler-generated backing field is written.</summary>
+    /// <remarks>
+    /// The property must be declared by the entity itself. An auto-property inherited from a base
+    /// class is mapped through its backing field:
+    /// <c>Field&lt;T&gt;("&lt;P&gt;k__BackingField").DeclaredOn&lt;TBase&gt;()</c>.
+    /// </remarks>
     /// <typeparam name="TMember">Type of the property.</typeparam>
     /// <param name="property">Direct member access, such as <c>order =&gt; order.Number</c>.</param>
     /// <returns>Modifiers for the column.</returns>
