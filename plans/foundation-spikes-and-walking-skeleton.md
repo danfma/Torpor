@@ -327,7 +327,7 @@ Work goes in slices; each slice lands on `main` on its own, after the review age
   - [x] the sync/async switch (`SessionApi`, `SessionCalls`) lives in `tests/Torpor.Testing.Sessions`,
     shared by `Torpor.Samples.Tests` and `Torpor.Npgsql.Scenarios`;
   - [x] review (backend and architecture: APROVADO COM RESSALVAS) and fixes;
-  - [ ] merge;
+  - [x] merge (#16, 1a9918c);
   - [x] one script, `scripts/test-npgsql-aot.sh`, publishes the AOT suite (0 IL diagnostics),
     starts a throwaway `postgres:17-alpine` container unless `TORPOR_TEST_PG` is set, and requires at
     least one executed test; it removes the native intermediates first, so an incremental publish
@@ -336,12 +336,19 @@ Work goes in slices; each slice lands on `main` on its own, after the review age
     the hook or the build files; it builds the working tree) both call it. Without Docker or
     `TORPOR_TEST_PG` the hook fails; `git commit --no-verify` is the escape hatch. See
     `CONTRIBUTING.md`;
-  - [ ] owner action: add `npgsql-aot` as a required status check on `main` (branch protection);
+  - [x] `npgsql-aot` is a required status check on `main` (branch protection, 2026-12-03);
   - [ ] trigger, not a task yet: when a second adapter arrives, extract the driver-independent
     session scenarios (insert, get, clean and dirty flush, value objects, NULLs, transactions,
     cancellation) into their own project shared by every adapter, and keep only the parameter-type
     and typed-NULL scenarios in `Torpor.Npgsql.Scenarios`.
-- [ ] Slice 5: `samples/Ordering/Ordering.App` (Native AOT console app in CI)
+- [x] Slice 5: `samples/Ordering/Ordering.App` (Native AOT console app in CI, run by `scripts/test-npgsql-aot.sh`)
+  - [x] the script also publishes and runs the sample (0 IL diagnostics, exit code 0) against the
+    same database, passing it explicitly through `TORPOR_ORDERING_PG`;
+  - [x] `OrderingSchema.ReadPostgreSql()` in `Ordering.Persistence` (embedded `.sql`) is the single
+    DDL source for the sample and the Npgsql scenarios; revisit per dialect when a second provider
+    arrives;
+  - [x] review (backend and architecture: APROVADO COM RESSALVAS) and fixes;
+  - [x] merge;
 - [ ] Slice 6: `benchmarks/Torpor.Benchmarks` (BenchmarkDotNet, `MemoryDiagnoser`) on PostgreSQL. Results go to `docs/benchmarks/0001-walking-skeleton.md` with environment details (CPU, OS, .NET, PostgreSQL and driver versions, container limits). Report mean, P50, P95 and P99 latency plus allocated bytes per operation, using BenchmarkDotNet defaults for iteration counts and at least 3 independent process launches (`--launchCount 3`).
   - End-to-end scenarios:
     - get-by-id;

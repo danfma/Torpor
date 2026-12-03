@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Publishes the Npgsql scenarios (tests/Torpor.Npgsql.AotTests) as Native AOT, fails on any IL
-# diagnostic, and runs the native binary against PostgreSQL. Used by the npgsql-aot CI job and the
+# Publishes the Npgsql scenarios (tests/Torpor.Npgsql.AotTests) and the Ordering sample
+# (samples/Ordering/Ordering.App) as Native AOT, fails on any IL diagnostic, and runs both native
+# binaries against the same PostgreSQL database. Used by the npgsql-aot CI job and the
 # pre-commit hook. Usage: scripts/test-npgsql-aot.sh
 #
 # Database: TORPOR_TEST_PG when set (the CI service container); otherwise a throwaway Docker
@@ -10,7 +11,8 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
-project="$root/tests/Torpor.Npgsql.AotTests"
+scenarios_project="$root/tests/Torpor.Npgsql.AotTests"
+app_project="$root/samples/Ordering/Ordering.App"
 image="postgres:17-alpine" # in step with PostgresContainer.Image and the npgsql-aot service in ci.yml
 ready_timeout_seconds=60
 work="$(mktemp -d "${TMPDIR:-/tmp}/torpor-npgsql-aot.XXXXXX")"
@@ -45,15 +47,23 @@ fi
 # every IL diagnostic: a run after a failed one would pass. Removing them (obj/Release/net10.0/<rid>/
 # native) forces the whole-program analysis on every run; the IL builds, including the JIT test
 # build, stay incremental.
-rm -rf "$project"/obj/Release/net10.0/*/native
+publish_native() {
+  local project="$1" name
+  name="$(basename "$project")"
 
-dotnet publish "$project" -c Release -f net10.0 -p:PublishAot=true \
-  --use-current-runtime -o "$work/bin" 2>&1 | tee "$work/publish.log"
+  rm -rf "$project"/obj/Release/net10.0/*/native
 
-if grep -qE "(warning|error) IL[0-9]{4}" "$work/publish.log"; then
-  echo "test-npgsql-aot: the Native AOT publish produced IL diagnostics." >&2
-  exit 1
-fi
+  dotnet publish "$project" -c Release -f net10.0 -p:PublishAot=true \
+    --use-current-runtime -o "$work/$name" 2>&1 | tee "$work/$name.publish.log"
+
+  if grep -qE "(warning|error) IL[0-9]{4}" "$work/$name.publish.log"; then
+    echo "test-npgsql-aot: the Native AOT publish of $name produced IL diagnostics." >&2
+    exit 1
+  fi
+}
+
+publish_native "$scenarios_project"
+publish_native "$app_project"
 
 if [ -n "$container" ]; then
   deadline=$(($(date +%s) + ready_timeout_seconds))
@@ -80,4 +90,8 @@ if [ -n "$container" ]; then
 fi
 
 # Without a database every scenario skips; --minimum-expected-tests turns that into a failure.
-"$work/bin/Torpor.Npgsql.AotTests" --minimum-expected-tests 1
+"$work/Torpor.Npgsql.AotTests/Torpor.Npgsql.AotTests" --minimum-expected-tests 1
+
+# The sample prefers TORPOR_ORDERING_PG, so pin it to this database: an exported value must not
+# redirect it. Exit code 0 means every expectation of its walkthrough held.
+TORPOR_ORDERING_PG="$TORPOR_TEST_PG" "$work/Ordering.App/Ordering.App"

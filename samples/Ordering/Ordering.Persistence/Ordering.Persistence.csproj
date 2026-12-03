@@ -17,6 +17,13 @@
   </ItemGroup>
 
   <ItemGroup>
+    <EmbeddedResource
+      Include="Schema\orders.postgresql.sql"
+      LogicalName="Ordering.Persistence.orders.postgresql.sql"
+    />
+  </ItemGroup>
+
+  <ItemGroup>
     <InternalsVisibleTo Include="Torpor.Samples.Tests" />
   </ItemGroup>
 </Project>

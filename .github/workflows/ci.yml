@@ -102,9 +102,10 @@ jobs:
       - name: Run native mapping samples tests
         run: aot/samples/Torpor.Samples.Tests
 
-  # ADR-0004 prototypes 3, 5 and 6 as a Native AOT binary. The same scenarios run under JIT in
-  # `build` (tests/Torpor.Npgsql.IntegrationTests, Testcontainers). Testcontainers is not AOT-safe,
-  # so here the database is a service container, reached through TORPOR_TEST_PG.
+  # ADR-0004 prototypes 3, 5 and 6, and the Ordering sample (samples/Ordering/Ordering.App), as
+  # Native AOT binaries. The same scenarios run under JIT in `build`
+  # (tests/Torpor.Npgsql.IntegrationTests, Testcontainers). Testcontainers is not AOT-safe, so here
+  # the database is a service container, reached through TORPOR_TEST_PG.
   npgsql-aot:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -132,9 +133,9 @@ jobs:
           global-json-file: global.json
           dotnet-version: 10.0.x
 
-      # Publishes as Native AOT (no IL diagnostics allowed) and runs the binary against the service
-      # container. The pre-commit hook runs the same script locally with a throwaway container.
-      - name: Publish and run Npgsql scenarios (Native AOT)
+      # Publishes both as Native AOT (no IL diagnostics allowed) and runs the binaries against the
+      # service container. The pre-commit hook runs the same script locally with a throwaway container.
+      - name: Publish and run Npgsql scenarios and Ordering sample (Native AOT)
         env:
           TORPOR_TEST_PG: Host=localhost;Port=5432;Username=torpor;Password=torpor;Database=torpor
         run: scripts/test-npgsql-aot.sh
