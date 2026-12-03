@@ -5,10 +5,17 @@ namespace Torpor.Sql.Dialects;
 /// knows nothing about drivers. Callers cache the result; implementations need not.
 /// </summary>
 /// <remarks>
+/// <para>
 /// Parameter order is part of the contract, because generated binders add parameters in that order:
 /// <c>SelectById</c> binds the key columns in key order; <c>Insert</c> binds every column in
 /// ordinal order; <c>Update</c> binds the changed columns in ascending ordinal order, then the key
 /// columns in key order.
+/// </para>
+/// <para>
+/// Every placeholder a dialect renders is in an assignment or comparison context with a column
+/// (<c>VALUES</c> of an <c>INSERT</c>, <c>SET column =</c>, <c>WHERE column =</c>), so the database
+/// can infer the type of a parameter the binder left untyped, such as an untyped NULL.
+/// </para>
 /// </remarks>
 public interface ISqlDialect
 {

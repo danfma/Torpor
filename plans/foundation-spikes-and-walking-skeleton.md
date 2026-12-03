@@ -304,15 +304,43 @@ Work goes in slices; each slice lands on `main` on its own, after the review age
     `UPDATE` affecting 0 rows with optimistic concurrency;
   - [ ] ADR-0005 (owner question): opt-in `[MappingSet]` groups and a compiled model separate from
     the provider (tenant per database without recompiling).
-- [ ] Slice 4: `src/Torpor.Npgsql` (`NpgsqlParameterBinder` via `NpgsqlParameter<T>`, AOT-safe
+- [x] Slice 4: `src/Torpor.Npgsql` (`NpgsqlParameterBinder` via `NpgsqlParameter<T>`, AOT-safe
   data-source setup), `tests/Torpor.Npgsql.IntegrationTests` (Testcontainers),
-  `tests/Torpor.Npgsql.AotTests` (Native AOT, `TORPOR_TEST_PG`) and the CI jobs `unit`,
-  `integration` and `aot`. Scenarios:
-  - insert;
-  - get, where an identity-map hit returns the same instance;
-  - no `UPDATE` when the entity is clean, and an `UPDATE` of only the changed columns when dirty;
-  - value-object round-trip;
-  - rollback.
+  `tests/Torpor.Npgsql.AotTests` (Native AOT, `TORPOR_TEST_PG`) and the CI job `npgsql-aot`. The
+  existing `build` job keeps its name (it is a required check) and runs the whole solution, so it
+  also gates the Testcontainers integration tests; there is no separate `integration` job.
+  Details in ADR-0004, "Implementation details decided in Phase 3, Slice 4". Scenarios, each sync
+  and async (cancellation async only):
+  - [x] insert;
+  - [x] get, where an identity-map hit returns the same instance and issues no second query;
+  - [x] no `UPDATE` when the entity is clean, and an `UPDATE` of only the changed columns when dirty
+    (Npgsql command log, plus a concurrent writer's column surviving in the database);
+  - [x] value-object round-trip (strong id, converters, component);
+  - [x] NULL round-trips for `string?`, `DateTimeOffset?` and a lifted converter that never sees NULL;
+  - [x] rollback; commit flushes; cancellation honoured (pre-cancelled and in flight);
+  - [x] parameters are `NpgsqlParameter<T>`, unnamed (positional `$n`); a typed NULL has the type of
+    a non-null value;
+  - [x] the scenarios live once in `tests/Torpor.Npgsql.Scenarios`, inherited by both suites
+    (`[InheritsTests]`);
+  - [x] `Ordering.Persistence` exposes the public one-line wrapper `OrderingMappings.AddTo` (ADR-0004
+    owner decision 3); the scenarios register through it, and Slice 5 reuses it;
+  - [x] the sync/async switch (`SessionApi`, `SessionCalls`) lives in `tests/Torpor.Testing.Sessions`,
+    shared by `Torpor.Samples.Tests` and `Torpor.Npgsql.Scenarios`;
+  - [x] review (backend and architecture: APROVADO COM RESSALVAS) and fixes;
+  - [ ] merge;
+  - [x] one script, `scripts/test-npgsql-aot.sh`, publishes the AOT suite (0 IL diagnostics),
+    starts a throwaway `postgres:17-alpine` container unless `TORPOR_TEST_PG` is set, and requires at
+    least one executed test; it removes the native intermediates first, so an incremental publish
+    cannot skip the IL analysis. The `npgsql-aot` job and the Husky.Net `pre-commit` hook (staged
+    changes under `src/`, `samples/`, `tests/Torpor.Npgsql*`, `tests/Torpor.Testing.*`, the script,
+    the hook or the build files; it builds the working tree) both call it. Without Docker or
+    `TORPOR_TEST_PG` the hook fails; `git commit --no-verify` is the escape hatch. See
+    `CONTRIBUTING.md`;
+  - [ ] owner action: add `npgsql-aot` as a required status check on `main` (branch protection);
+  - [ ] trigger, not a task yet: when a second adapter arrives, extract the driver-independent
+    session scenarios (insert, get, clean and dirty flush, value objects, NULLs, transactions,
+    cancellation) into their own project shared by every adapter, and keep only the parameter-type
+    and typed-NULL scenarios in `Torpor.Npgsql.Scenarios`.
 - [ ] Slice 5: `samples/Ordering/Ordering.App` (Native AOT console app in CI)
 - [ ] Slice 6: `benchmarks/Torpor.Benchmarks` (BenchmarkDotNet, `MemoryDiagnoser`) on PostgreSQL. Results go to `docs/benchmarks/0001-walking-skeleton.md` with environment details (CPU, OS, .NET, PostgreSQL and driver versions, container limits). Report mean, P50, P95 and P99 latency plus allocated bytes per operation, using BenchmarkDotNet defaults for iteration counts and at least 3 independent process launches (`--launchCount 3`).
   - End-to-end scenarios:
@@ -330,7 +358,7 @@ Work goes in slices; each slice lands on `main` on its own, after the review age
 
 ### Verification Plan
 - Docker Desktop running: `dotnet test --project tests/Torpor.Npgsql.IntegrationTests -c Release` → all pass
-- `dotnet publish tests/Torpor.Npgsql.AotTests -c Release -f net10.0 -p:PublishAot=true --use-current-runtime` → 0 IL warnings; native run with `TORPOR_TEST_PG` against a local container → all pass
+- `dotnet publish tests/Torpor.Npgsql.AotTests -c Release -f net10.0 -p:PublishAot=true --use-current-runtime` → 0 IL warnings; native run with `TORPOR_TEST_PG` against a local container → all pass (`scripts/test-npgsql-aot.sh` does both)
 - `dotnet publish samples/Ordering/Ordering.App -c Release -f net10.0 -p:PublishAot=true` → 0 IL warnings; run → exit 0
 - CI green on the PR, including the AOT job
 - Benchmark report exists and states allocated bytes per operation for Torpor, Dapper and EF Core (no pass/fail threshold yet — the numbers feed the next plan's decision)

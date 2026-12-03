@@ -180,9 +180,9 @@ string — keeping the database pluggable.
 |---|---|---|---|
 | `Torpor.Domain` (optional) | Domain project | nothing | Zero-dependency analyzer/generator that injects the public `LazyRef<T, TId>` / `LazyValue<T>` structs into `<RootNamespace>.LazyLoading` and ships the `DiagnosticSuppressor` for ORM-written fields. No runtime DLL. |
 | `Torpor` | Infrastructure project | BCL (`System.Data.Common`) only | Core: `ISession`, `ISessionFactory`, `SqlAst`, `TorporSqlInterpolatedHandler`, mapping / `[UnsafeAccessor]` source generator, and the **ports** adapters implement (SQL dialect, parameter binding, L2 cache store). |
-| `Torpor.Npgsql` | Infrastructure project | `Torpor`, Npgsql | PostgreSQL dialect + zero-boxing writes via `NpgsqlParameter<T>.TypedValue`. |
-| `Torpor.SqlServer` | Infrastructure project | `Torpor`, Microsoft.Data.SqlClient | SQL Server dialect. |
-| `Torpor.Sqlite` | Infrastructure / tests | `Torpor`, Microsoft.Data.Sqlite | SQLite dialect, also for fast in-memory tests. |
+| `Torpor.Npgsql` | Infrastructure project | `Torpor`, Npgsql | `NpgsqlProvider` (the core's PostgreSQL dialect + `NpgsqlParameterBinder`): zero-boxing writes via `NpgsqlParameter<T>.TypedValue`, typed NULLs, Native AOT-safe with `NpgsqlSlimDataSourceBuilder` (ADR-0004, Slice 4). |
+| `Torpor.SqlClient` | Infrastructure project | `Torpor`, Microsoft.Data.SqlClient | *Planned:* `SqlClientProvider` (a core SQL Server dialect + the SqlClient parameter binder). |
+| `Torpor.Sqlite` | Infrastructure / tests | `Torpor`, Microsoft.Data.Sqlite | *Planned:* `SqliteProvider` (a core SQLite dialect + the Microsoft.Data.Sqlite parameter binder), also for fast in-memory tests. |
 
 Dependency direction: adapters depend on the core; the core never references an adapter; the
 domain never references Torpor at runtime.
@@ -240,16 +240,23 @@ corresponding feature is implemented.
 10. **Name collision outside .NET.** "Torpor" is also a JavaScript framework (torpor.dev) and a game
     studio. Use "Torpor ORM" in titles and descriptions to make the project easy to find.
 11. **Adapter naming and the dialect/driver split.** `Torpor.Npgsql` is named after the ADO.NET
-    driver while `Torpor.SqlServer` / `Torpor.Sqlite` are named after the database. A dialect (SQL
-    text from `SqlAst`) and a driver binding (typed parameters, where zero boxing lives) are two
-    different capabilities; a second driver for the same database would have no clean home. Pick
-    one naming rule (database or driver) and decide whether dialect and binding are separate ports
-    before publishing any adapter package. *Open.*
+    driver while `Torpor.SqlClient` / `Torpor.Sqlite` were first named after the database. A dialect
+    (SQL text from `SqlAst`) and a driver binding (typed parameters, where zero boxing lives) are two
+    different capabilities; a second driver for the same database would have no clean home.
+    *Resolved by [ADR-0004](adr/0004-dialect-binding-and-runtime-contract.md):* adapters are named
+    by driver (`Torpor.Npgsql`, `Torpor.SqlClient`, `Torpor.Sqlite`), dialects are pure text and live
+    in the core (`Torpor.Sql.Dialects`), and each adapter package holds a parameter binder plus its
+    provider factory. `Torpor.Npgsql` is the first (Phase 3, Slice 4).
 12. **Converter placement and overlap.** Domain projects must not reference Torpor (§2), so
     `IValueConverter<,>` implementations belong to the infrastructure, never to the value object
-    itself. Still undefined: its relationship and precedence with the generated
-    `ISqlParamBinder<T>` (§5.2), null/`DBNull` handling, and multi-column (composite) values.
-    *Open.*
+    itself. Its relationship with the generated `ISqlParamBinder<T>` (§5.2), null/`DBNull` handling
+    and multi-column values were undefined. *Resolved by
+    [ADR-0004](adr/0004-dialect-binding-and-runtime-contract.md):* `IValueConverter` (in
+    `Torpor.Conversion`) is the only user-written conversion hook and is single-column;
+    `ISqlParamBinder<T>` becomes a generated artifact, so the two never compete; a converter never
+    sees NULL, which the field type decides (a lifted `ConvertedBy` for `T?`); multi-column values
+    are components. Zero boxing on reads holds for the typed getters on any provider and, for other
+    types, only where the provider's `GetFieldValue<T>` does not box (to be measured per provider).
 
 13. **Synchronous I/O inside lazy getters.** `LazyRef<T, TId>.Value` loads on first access, so
     reading a property performs a synchronous database round-trip. Npgsql has real synchronous

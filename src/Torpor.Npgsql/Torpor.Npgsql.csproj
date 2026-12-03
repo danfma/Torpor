@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
+    <RootNamespace>Torpor.Npgsql</RootNamespace>
+    <IsPackable>true</IsPackable>
+    <IsAotCompatible>true</IsAotCompatible>
+    <Description>Torpor ORM adapter for PostgreSQL through Npgsql: pairs the core's PostgreSQL dialect with a zero-boxing NpgsqlParameter&lt;T&gt; binder, Native AOT-safe with NpgsqlSlimDataSourceBuilder. Pre-alpha.</Description>
+    <PackageTags>$(PackageTags);postgresql;npgsql</PackageTags>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Npgsql" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Torpor\Torpor.csproj" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Test support shared by the session test suites (fake database and real PostgreSQL): runs each
+    session operation through the sync or the async API, so every scenario covers both.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Torpor\Torpor.csproj" />
+  </ItemGroup>
+</Project>

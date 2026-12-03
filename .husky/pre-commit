@@ -1,0 +1,20 @@
+#!/bin/sh
+. "$(dirname "$0")/_/husky.sh"
+
+# Runs the Npgsql Native AOT suite when the staged changes can affect it. It builds the working
+# tree, not the staged snapshot, so unstaged edits are tested too; that limitation is accepted.
+root="$(git rev-parse --show-toplevel)"
+pattern='^(src/|samples/|tests/Torpor\.Npgsql|tests/Torpor\.Testing\.|scripts/test-npgsql-aot\.sh$|\.husky/pre-commit$|Directory\.Build\.props$|Directory\.Packages\.props$|global\.json$|Torpor\.slnx$)'
+
+if ! git diff --cached --name-only | grep -Eq "$pattern"; then
+  echo "pre-commit: no staged change affects the Npgsql Native AOT suite; skipped."
+  exit 0
+fi
+
+if [ -z "${TORPOR_TEST_PG:-}" ] && ! docker info > /dev/null 2>&1; then
+  echo "pre-commit: the Npgsql Native AOT suite needs PostgreSQL, but Docker is not running and TORPOR_TEST_PG is not set." >&2
+  echo "Start Docker or export TORPOR_TEST_PG, or skip every hook explicitly with: git commit --no-verify" >&2
+  exit 1
+fi
+
+exec "$root/scripts/test-npgsql-aot.sh"

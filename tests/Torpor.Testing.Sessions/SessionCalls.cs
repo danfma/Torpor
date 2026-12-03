@@ -3,17 +3,10 @@ using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Sessions;
 
-namespace Torpor.Samples.Tests.Sessions;
-
-/// <summary>Which flavour of the session API a scenario runs through.</summary>
-public enum SessionApi
-{
-    Sync,
-    Async,
-}
+namespace Torpor.Testing.Sessions;
 
 /// <summary>Runs one session operation through the sync or the async API, so each scenario covers both.</summary>
-internal static class SessionCalls
+public static class SessionCalls
 {
     public static async ValueTask<TEntity?> Get<TEntity, TId>(
         this ISession session,
