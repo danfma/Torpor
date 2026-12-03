@@ -55,13 +55,13 @@ Status: Complete
 - [x] Add `tests/` to `Torpor.slnx` (`samples/` moved to Phase 1, when the first sample exists); test projects non-packable by default
 - [x] CI: `dotnet test --solution Torpor.slnx` in `ci.yml` and in the `pack` job of `release.yml`; `setup-dotnet` also installs the .NET 10 runtime for the `net10.0` test target
 - [x] XML docs: folder convention in `Directory.Build.props` (projects under `src/`)
-- [ ] PR title `refactor(mapping)!: rename IAotValueConverter to IValueConverter` — merged
+- [x] PR #3 `refactor(mapping)!: rename IAotValueConverter to IValueConverter` — merged (`d1b391d`)
 
 ### Verification Plan
 - `dotnet build Torpor.slnx -c Release` → 0 warnings, 0 errors
 - `dotnet test --solution Torpor.slnx -c Release` → all tests pass (≥1)
 - `grep -rn "IAotValueConverter" src docs` → no matches
-- `scripts/release-version.sh alpha` after merge → `0.2.0-alpha.1` (breaking change bumps minor on 0.x)
+- `scripts/release-version.sh alpha` after merge → `0.1.0-alpha.2` (0.1.0 is still unreleased, so a breaking change stays in 0.1.0 and only the pre-release counter advances; the original expectation `0.2.0-alpha.1` was wrong)
 
 ### Phase Summary
 Done locally (2026-12-03): build 0/0; 4 tests pass (2 per TFM); nupkg contains only `Torpor` with
@@ -72,6 +72,7 @@ separation, `-f net10.0` for AOT, ADR-0004 read path, namespace map). Rejected a
 reviewer's `Directory.Build.targets` idea for docs — it is imported after the SDK computes
 `DocumentationFile`, so the XML vanished from the nupkg. Open for ADR-0002: justify `IValueConverter`
 under `Torpor.Mapping` although queries (§5.2/§5.4) will also use it.
+Merged as PR #3; CI green on the runner (4 tests, both TFMs). Next version: `0.1.0-alpha.2`.
 
 ## Phase 1: Spike A — Native AOT access across assemblies (risks 1, 8)
 Status: Not started
