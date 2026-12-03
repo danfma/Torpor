@@ -47,10 +47,10 @@ public sealed class OrderMapping : ClassMapping<Order>
 |---|---|---|
 | `Table(name)` | table name | build |
 | `Id<T>(field)` / `Field<T>(field)` | private field by **name and declared type** | startup (`Verify()`) |
-| `Property(e => e.P)` | auto-property; writes `<P>k__BackingField` | build (property exists and is public) + startup (backing field) |
+| `Property(e => e.P)` | auto-property; writes `<P>k__BackingField` | build (property exists, is declared on the entity, its type is accessible) + startup (backing field) |
 | `Component<T>(field, c => …)` | value-object struct implementing `IEquatable<T>`, flattened into columns (`c.Property`, `c.Field`) | build: each `c.Field`/`c.Property` must exist on the struct with that type (TORP0015), and every instance field of the struct must be mapped (TORP0016); struct fields survive in reference assemblies |
 | `.Column(name)` | column name; default is snake_case of the member, with a run of capitals as one word (`_placedAt` → `placed_at`, `CustomerID` → `customer_id`, component `Total.Amount` → `total_amount`). This convention is a schema contract: changing it later breaks existing tables | build |
-| `.ConvertedBy<TConverter, TProvider>()` | read through `IValueConverter<TField, TProvider>`; `TField` is the declared type, including `?` (a `string?` field needs an `IValueConverter<string?, …>`) | build (generic constraint) |
+| `.ConvertedBy<TConverter, TProvider>()` | read through `IValueConverter<TField, TProvider>`; `TField` is the field type; nullability differences between the converter and the field are compiler nullability warnings, not a TORP error | build (generic constraint) |
 | `.DeclaredOn<TBase>()` | the accessor names the base class that declares the field (ADR-0001) | build (`TBase` is a base class) + startup |
 
 **Static-extraction rules** (build errors):
@@ -58,23 +58,24 @@ public sealed class OrderMapping : ClassMapping<Order>
 | Id | Rule |
 |---|---|
 | TORP0001 | Only DSL calls are allowed: no locals, conditionals, loops or other calls |
-| TORP0002 | Names are non-empty string literals or constants |
+| TORP0002 | Names are string literals or constants |
 | TORP0003 | A property selector is a direct member access of the lambda parameter |
 | TORP0004 | `Table` and `Id` are called exactly once |
 | TORP0005 | Exactly one parameterless instance constructor |
 | TORP0006 | No duplicate column names |
 | TORP0007 | The `DeclaredOn` type is a base class of the entity |
-| TORP0008 | No member name is mapped more than once |
+| TORP0008 | No two generated accessor names are equal ignoring letter case (they also become snapshot constructor parameters) |
 | TORP0009 | A component is a struct implementing `IEquatable<T>` (dirty checking compares it whole) and maps at least one column |
-| TORP0010 | The mapping class is not generic, not nested and not `partial` |
+| TORP0010 | The mapping class is not generic, not nested and not `partial` (a mapping is data in one constructor; a `partial` would let another part, possibly generated, add members or statements the reader treats as a different declaration) |
 | TORP0011 | The mapping class name ends with `Mapping` and has a stem (`OrderMapping`), so generated names are unique per namespace |
 | TORP0012 | No existing type in the mapping's namespace is named `<Stem>Persistence` or `<Stem>Snapshot` |
 | TORP0013 | A setting (`Column`, `ConvertedBy`, `DeclaredOn`) appears at most once per chain |
-| TORP0014 | The member name derived from a field (`_x` → `X`, `<P>k__BackingField` → `P`) is a valid identifier and not reserved (`Accessors`, `Instantiate`, generated type names, `object` members) |
-| TORP0015 | A component `Field`/`Property` exists on the struct with exactly that type |
+| TORP0014 | The member name derived from a field (`_x` → `X`, `<P>k__BackingField` → `P`) is a valid identifier, not only underscores, and every full accessor name (including component `Member`+`Field` composites) avoids the names the generated code occupies (`GeneratedCodeNames`: `Accessors`, `Instantiate`, generated type names, `object` members) |
+| TORP0015 | A component `Field`/`Property` exists on the struct with that type, and its nullability matches the real field unless either side is oblivious (annotations of private struct fields survive in reference assemblies) |
 | TORP0016 | Every instance field of a component struct is mapped (otherwise hydration leaves it at default) |
 | TORP0017 | Field, converter and provider types are accessible to the generated sibling class (not private/protected nested, not `file`) |
 | TORP0018 | `Property(...)` targets a property declared on the entity itself; an inherited one gets the backing-field workaround in the message |
+| TORP0019 | Names are not empty |
 
 Errors do not cascade: an invalid `Table(...)` reports TORP0002 only, and a component lambda with
 an error skips TORP0009/TORP0016. DSL arguments are matched by parameter, so named arguments and
@@ -124,7 +125,15 @@ therefore have no side effects.
   - `T?` value types and annotated reference types (`string?`) read NULL as null;
   - reference types declared in a `#nullable disable` mapping (oblivious) are treated as nullable;
   - non-annotated reference types (`string`) throw `InvalidOperationException` naming the column
-    and the field, instead of an obscure provider cast error.
+    and the field, instead of an obscure provider cast error;
+  - non-nullable value types do no `IsDBNull` check (hot path), so NULL fails with the provider's
+    own exception. This asymmetry is deliberate until benchmarks say the check is free.
+
+  Where the nullability comes from: `Field<T>`/`Id<T>` use the `T` written in the mapping, which
+  nothing can compare with the private class field (stripped from the reference assembly).
+  `Field<string>` over a real `string? _x` throws on the first NULL; `Field<string?>` over
+  `string _x` lets NULL into a non-nullable field. `Property(...)` uses the entity's declaration,
+  and components are compared with the real struct field (TORP0015).
 
   A converter is never called for NULL (decide in ADR-0004 whether converters may map NULL).
   NULL value columns use an explicit `default(T?)`. A bare `default` took the type of the other branch: a test caught a NULL
@@ -142,6 +151,11 @@ therefore have no side effects.
   synchronous loading (§7 risk 13).
 - Open: properties with a hand-written setter and no auto-property backing field must be mapped
   with `Field<T>`. `Verify()` reports the missing `<P>k__BackingField` otherwise.
+- Components must map every instance field (TORP0016). There is no `Ignore`/transient setting;
+  a value object with cached or derived state is not supported until a real case asks for it.
+- Default column names treat acronyms as words (`UserIDs` → `user_ids`, `IPv4` → `ipv4`,
+  `OAuth` → `o_auth`); known ambiguity: `IDIs` → `idis`. Use `.Column(...)` for such names.
+- A mapping must derive **directly** from `ClassMapping<T>` (no intermediate base mapping).
 - An auto-property **inherited** from a base class cannot use `Property(...)` (TORP0018). Map
   `Field<T>("<P>k__BackingField").DeclaredOn<TBase>()` instead; the member is named `P`.
 - The syntax predicate looks for a base type whose name ends with `ClassMapping`. A mapping

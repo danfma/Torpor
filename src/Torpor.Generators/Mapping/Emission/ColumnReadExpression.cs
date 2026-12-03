@@ -1,4 +1,5 @@
 using Torpor.Generators.Emission;
+using static Torpor.Generators.Mapping.GeneratedCodeNames;
 
 namespace Torpor.Generators.Mapping.Emission;
 
@@ -36,7 +37,7 @@ internal static class ColumnReadExpression
         var converter = $"{conversion.Converter}, {conversion.Domain}, {conversion.Provider}";
         var provided = $"reader.GetFieldValue<{conversion.Provider}>({ordinal})";
 
-        return $"FromProvider<{converter}>({provided})";
+        return $"{FromProvider}<{converter}>({provided})";
     }
 
     private static string NullColumnError(ColumnMap column, string table)

@@ -1,37 +1,17 @@
-using System;
 using System.Text;
 
 namespace Torpor.Generators.Mapping.Reading;
 
-/// <summary>Default names derived from fields; one place to change the convention.</summary>
+/// <summary>Default column names derived from member names; one place to change the convention.</summary>
 internal static class ColumnNaming
 {
-    private const string BackingFieldPrefix = "<";
-
-    private const string BackingFieldSuffix = ">k__BackingField";
-
-    /// <summary>
-    /// <c>_placedAt</c> → <c>PlacedAt</c>; an auto-property backing field
-    /// (<c>&lt;Version&gt;k__BackingField</c>) gives its property name (<c>Version</c>).
-    /// </summary>
-    public static string MemberName(string fieldName)
-    {
-        if (PropertyOf(fieldName) is { } property)
-        {
-            return property;
-        }
-
-        var trimmed = fieldName.TrimStart('_');
-
-        return trimmed.Length == 0
-            ? fieldName
-            : char.ToUpperInvariant(trimmed[0]) + trimmed.Substring(1);
-    }
-
     /// <summary>
     /// <c>PlacedAt</c> → <c>placed_at</c>. A run of capitals is one word (<c>CustomerID</c> →
-    /// <c>customer_id</c>, <c>HTTPServer</c> → <c>http_server</c>), and digits stay attached to the
-    /// word before them (<c>Version2</c> → <c>version2</c>).
+    /// <c>customer_id</c>, <c>HTTPServer</c> → <c>http_server</c>), and so is a run of capitals
+    /// with a plural <c>s</c> (<c>UserIDs</c> → <c>user_ids</c>) or with one lower-case letter
+    /// before digits (<c>IPv4</c> → <c>ipv4</c>). Digits stay attached to the word before them
+    /// (<c>Version2</c> → <c>version2</c>). A single capital before a word is a word of its own
+    /// (<c>OAuth</c> → <c>o_auth</c>).
     /// </summary>
     public static string ColumnName(string memberName)
     {
@@ -52,28 +32,9 @@ internal static class ColumnNaming
         return builder.ToString();
     }
 
-    public static string BackingField(string propertyName) =>
-        BackingFieldPrefix + propertyName + BackingFieldSuffix;
-
-    /// <summary><c>&lt;Version&gt;k__BackingField</c> → <c>Version</c>; null for any other name.</summary>
-    public static string? PropertyOf(string fieldName)
-    {
-        var isBackingField =
-            fieldName.Length > BackingFieldPrefix.Length + BackingFieldSuffix.Length
-            && fieldName.StartsWith(BackingFieldPrefix, StringComparison.Ordinal)
-            && fieldName.EndsWith(BackingFieldSuffix, StringComparison.Ordinal);
-
-        return isBackingField
-            ? fieldName.Substring(
-                BackingFieldPrefix.Length,
-                fieldName.Length - BackingFieldPrefix.Length - BackingFieldSuffix.Length
-            )
-            : null;
-    }
-
     /// <summary>
     /// A capital starts a word after a lower-case letter or a digit, or when it is the last capital
-    /// of a run followed by a lower-case letter (the <c>S</c> of <c>HTTPServer</c>).
+    /// of a run followed by a lower-case word (the <c>S</c> of <c>HTTPServer</c>).
     /// </summary>
     private static bool StartsWord(string name, int index)
     {
@@ -85,8 +46,25 @@ internal static class ColumnNaming
         var previous = name[index - 1];
 
         var endsAcronym =
-            char.IsUpper(previous) && index + 1 < name.Length && char.IsLower(name[index + 1]);
+            char.IsUpper(previous)
+            && index + 1 < name.Length
+            && char.IsLower(name[index + 1])
+            && !IsAcronymSuffix(name, index + 1);
 
         return char.IsLower(previous) || char.IsDigit(previous) || endsAcronym;
+    }
+
+    /// <summary>
+    /// Whether the lower-case letter at <paramref name="start"/> is alone and belongs to the
+    /// acronym before it: a plural <c>s</c> (<c>IDs</c>) or a letter before digits (<c>IPv4</c>).
+    /// </summary>
+    private static bool IsAcronymSuffix(string name, int start)
+    {
+        var next = start + 1;
+        var isAlone = next == name.Length || !char.IsLower(name[next]);
+        var isPlural = name[start] == 's';
+        var isBeforeDigits = next < name.Length && char.IsDigit(name[next]);
+
+        return isAlone && (isPlural || isBeforeDigits);
     }
 }

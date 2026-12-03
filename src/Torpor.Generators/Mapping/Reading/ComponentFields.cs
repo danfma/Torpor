@@ -7,8 +7,9 @@ namespace Torpor.Generators.Mapping.Reading;
 
 /// <summary>
 /// The instance fields of a component struct. Struct fields, private ones included, survive in
-/// reference assemblies (the runtime needs them for layout), so the build can check a component
-/// mapping against them, unlike the private fields of an entity class.
+/// reference assemblies (the runtime needs them for layout), and so do their nullable annotations,
+/// so the build can check a component mapping against them, unlike the private fields of an entity
+/// class.
 /// </summary>
 internal sealed class ComponentFields(INamedTypeSymbol component)
 {
@@ -18,9 +19,12 @@ internal sealed class ComponentFields(INamedTypeSymbol component)
         .Where(field => !field.IsStatic && !field.IsConst)
         .ToImmutableArray();
 
-    /// <summary>Whether the struct has an instance field with this name and exactly this type.</summary>
-    public bool Declares(string name, ITypeSymbol type) =>
-        _fields.Any(field =>
+    /// <summary>
+    /// The instance field with this name and type, nullable annotations aside; null when the struct
+    /// has none.
+    /// </summary>
+    public IFieldSymbol? Find(string name, ITypeSymbol type) =>
+        _fields.FirstOrDefault(field =>
             field.Name == name && SymbolEqualityComparer.Default.Equals(field.Type, type)
         );
 
@@ -31,4 +35,13 @@ internal sealed class ComponentFields(INamedTypeSymbol component)
 
         return _fields.Select(field => field.Name).Where(name => !mappedNames.Contains(name));
     }
+
+    /// <summary>
+    /// Whether the mapped type agrees with the field's nullable annotation. Oblivious on either side
+    /// (compiled without nullable annotations) is accepted; otherwise both must say the same.
+    /// </summary>
+    public static bool NullabilityAgrees(ITypeSymbol declared, ITypeSymbol mapped) =>
+        declared.NullableAnnotation == NullableAnnotation.None
+        || mapped.NullableAnnotation == NullableAnnotation.None
+        || declared.NullableAnnotation == mapped.NullableAnnotation;
 }

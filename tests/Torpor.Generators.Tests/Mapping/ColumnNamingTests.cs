@@ -15,18 +15,16 @@ public sealed class ColumnNamingTests
     [Arguments("Version2Name", "version2_name")]
     [Arguments("Id", "id")]
     [Arguments("TotalAmount", "total_amount")]
+    [Arguments("UserIDs", "user_ids")]
+    [Arguments("URLs", "urls")]
+    [Arguments("IDsCount", "ids_count")]
+    [Arguments("IPv4", "ipv4")]
+    [Arguments("IPv4Address", "ipv4_address")]
+    [Arguments("OAuth", "o_auth")]
+    [Arguments("ASet", "a_set")]
+    [Arguments("AToB", "a_to_b")]
     public async Task ColumnNameIsSnakeCaseWithAcronymsAsOneWord(string member, string column)
     {
         await Assert.That(ColumnNaming.ColumnName(member)).IsEqualTo(column);
-    }
-
-    [Test]
-    [Arguments("_placedAt", "PlacedAt")]
-    [Arguments("__notes", "Notes")]
-    [Arguments("<Version>k__BackingField", "Version")]
-    [Arguments("_", "_")]
-    public async Task MemberNameComesFromTheFieldName(string field, string member)
-    {
-        await Assert.That(ColumnNaming.MemberName(field)).IsEqualTo(member);
     }
 }

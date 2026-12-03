@@ -26,6 +26,19 @@ public sealed class DiagnosticTests
         }
         """;
 
+    /// <summary>Nested in the mapping, so the generated sibling class cannot see it.</summary>
+    private const string HiddenType = "private sealed class Hidden { }";
+
+    /// <summary>A component the generated sibling class cannot see.</summary>
+    private const string HiddenComponent = """
+        private readonly struct HiddenAmount : IEquatable<HiddenAmount>
+        {
+            private readonly int _value;
+
+            public bool Equals(HiddenAmount other) => _value == other._value;
+        }
+        """;
+
     /// <summary>Each bad mapping with the exact, sorted list of diagnostics it reports.</summary>
     public static IEnumerable<(string Ids, string Members)> BadMappings()
     {
@@ -43,6 +56,11 @@ public sealed class DiagnosticTests
             "TORP0003",
             Constructor("""Table("t"); Id<Guid>("_id"); Property(o => o.Number.Trim());""")
         );
+
+        // A Table(...) or Id(...) that fails to read is still an attempt: no TORP0004 on top.
+        yield return ("TORP0001", Constructor("""Table("t"); Id<Guid>("_id").Colum("x");"""));
+
+        yield return ("TORP0001", Constructor("""Table("t").Name(); Id<Guid>("_id");"""));
 
         yield return ("TORP0004", Constructor("""Id<Guid>("_id");"""));
 
@@ -66,6 +84,22 @@ public sealed class DiagnosticTests
             "TORP0008",
             Constructor(
                 """Table("t"); Id<Guid>("_id"); Field<int>("_a"); Field<int>("A").Column("b");"""
+            )
+        );
+
+        // Foo and foo would both become the snapshot parameter @foo.
+        yield return (
+            "TORP0008",
+            Constructor(
+                """Table("t"); Id<Guid>("_id"); Field<int>("_foo"); Field<int>("<foo>k__BackingField").Column("b");"""
+            )
+        );
+
+        // A component field accessor collides with another member ignoring case.
+        yield return (
+            "TORP0008",
+            Constructor(
+                """Table("t"); Id<Guid>("_id"); Field<decimal>("_totalAMOUNT").Column("x"); Component<Money>("_total", total => total.Property(money => money.Amount));"""
             )
         );
 
@@ -132,6 +166,22 @@ public sealed class DiagnosticTests
             )
         );
 
+        // Both sides annotated, with different nullability.
+        yield return (
+            "TORP0015",
+            Constructor(
+                """Table("t"); Id<Guid>("_id"); Component<Remark>("_remark", remark => remark.Field<string>("_note"));"""
+            )
+        );
+
+        // Only the joined accessor name matters, and GetType is reserved.
+        yield return (
+            "TORP0014",
+            Constructor(
+                """Table("t"); Id<Guid>("_id"); Component<Tally>("_get", tally => { tally.Field<int>("_toString"); tally.Field<int>("_type"); });"""
+            )
+        );
+
         yield return (
             "TORP0016",
             Constructor(
@@ -148,6 +198,60 @@ public sealed class DiagnosticTests
         );
 
         yield return (
+            "TORP0017",
+            "protected sealed class Shielded { }"
+                + Constructor("""Table("t"); Id<Guid>("_id"); Field<Shielded?>("_shielded");""")
+        );
+
+        yield return (
+            "TORP0017",
+            HiddenType
+                + Constructor(
+                    """Table("t"); Id<Guid>("_id"); Field<System.Collections.Generic.List<Hidden>?>("_hidden");"""
+                )
+        );
+
+        yield return (
+            "TORP0017",
+            HiddenType
+                + Constructor("""Table("t"); Id<Guid>("_id"); Field<Hidden[]?>("_hidden");""")
+        );
+
+        yield return (
+            "TORP0017",
+            HiddenComponent
+                + Constructor(
+                    """Table("t"); Id<Guid>("_id"); Component<HiddenAmount>("_amount", amount => amount.Field<int>("_value"));"""
+                )
+        );
+
+        yield return (
+            "TORP0017",
+            "private static class Outer { public sealed class Inner { } }"
+                + Constructor("""Table("t"); Id<Guid>("_id"); Field<Outer.Inner?>("_inner");""")
+        );
+
+        yield return ("TORP0019", Constructor("""Table(""); Id<Guid>("_id");"""));
+
+        yield return ("TORP0019", Constructor("""Table("t"); Id<Guid>("_id").Column("");"""));
+
+        yield return ("TORP0019", Constructor("""Table("t"); Id<Guid>("_id"); Field<int>("");"""));
+
+        yield return (
+            "TORP0019",
+            Constructor(
+                """Table("t"); Id<Guid>("_id"); Component<Money>("", total => total.Property(money => money.Amount));"""
+            )
+        );
+
+        yield return (
+            "TORP0019",
+            Constructor(
+                """Table("t"); Id<Guid>("_id"); Component<Money>("_total", total => total.Field<decimal>(""));"""
+            )
+        );
+
+        yield return (
             "TORP0018",
             Constructor("""Table("t"); Id<Guid>("_id"); Property(o => o.Revision);""")
         );
@@ -157,6 +261,8 @@ public sealed class DiagnosticTests
     public static IEnumerable<string> UnusableFieldNames()
     {
         yield return "my-field";
+        yield return "_";
+        yield return "__";
         yield return "_2x";
         yield return "_accessors";
         yield return "_instantiate";
@@ -216,6 +322,46 @@ public sealed class DiagnosticTests
                 "Property 'Revision' is declared on base class 'Shop.Entity'; map its backing field "
                     + "instead: Field<int>(\"<Revision>k__BackingField\").DeclaredOn<Shop.Entity>()"
             );
+    }
+
+    [Test]
+    public async Task ComponentNullabilityMismatchSaysSo()
+    {
+        var members = Constructor(
+            """Table("t"); Id<Guid>("_id"); Component<Remark>("_remark", remark => remark.Field<string>("_note"));"""
+        );
+
+        await Assert
+            .That(SingleMessage(members))
+            .IsEqualTo(
+                "Component 'Shop.Remark' has no instance field '_note' of type 'string'; the field "
+                    + "is declared 'string?' and nullability must match"
+            );
+    }
+
+    [Test]
+    public async Task CaseCollisionMessageNamesBothMembers()
+    {
+        var members = Constructor(
+            """Table("t"); Id<Guid>("_id"); Field<int>("_foo"); Field<int>("<foo>k__BackingField").Column("b");"""
+        );
+
+        await Assert
+            .That(SingleMessage(members))
+            .IsEqualTo(
+                "Members 'Foo', 'foo' map to the same generated name (names are compared ignoring "
+                    + "letter case)"
+            );
+    }
+
+    [Test]
+    public async Task EmptyNameMessageNamesTheMethod()
+    {
+        var members = Constructor("""Table(""); Id<Guid>("_id");""");
+
+        await Assert
+            .That(SingleMessage(members))
+            .IsEqualTo("Name passed to 'Table' must not be empty");
     }
 
     [Test]
@@ -348,6 +494,15 @@ public sealed class DiagnosticTests
 
         // Pipeline-safe locations are file + span (not tied to a SyntaxTree), so they are external.
         await Assert.That(run.Diagnostics.All(IsInSourceFile)).IsTrue();
+    }
+
+    private static string SingleMessage(string members)
+    {
+        var (run, _) = GeneratorHarness.Run(ShopSources.MappingClass(members));
+
+        return run
+            .Diagnostics.Single()
+            .GetMessage(System.Globalization.CultureInfo.InvariantCulture);
     }
 
     private static bool IsInSourceFile(Diagnostic diagnostic) =>

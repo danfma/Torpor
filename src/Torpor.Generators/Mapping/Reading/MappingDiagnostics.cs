@@ -18,7 +18,7 @@ internal static class MappingDiagnostics
     public static readonly DiagnosticDescriptor NonConstantName = new(
         "TORP0002",
         "Mapping name must be a constant",
-        "'{0}' must be a non-empty string literal or constant",
+        "'{0}' must be a string literal or constant",
         Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true
@@ -72,7 +72,7 @@ internal static class MappingDiagnostics
     public static readonly DiagnosticDescriptor DuplicateMember = new(
         "TORP0008",
         "Duplicate member name",
-        "Member name '{0}' is mapped more than once",
+        "Members {0} map to the same generated name (names are compared ignoring letter case)",
         Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true
@@ -135,7 +135,7 @@ internal static class MappingDiagnostics
     public static readonly DiagnosticDescriptor ComponentFieldMismatch = new(
         "TORP0015",
         "Component field mismatch",
-        "Component '{0}' has no instance field {1} of type '{2}'",
+        "Component '{0}' has no instance field {1} of type '{2}'{3}",
         Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true
@@ -163,6 +163,15 @@ internal static class MappingDiagnostics
         "TORP0018",
         "Inherited property",
         "Property '{0}' is declared on base class '{1}'; map its backing field instead: Field<{2}>(\"<{0}>k__BackingField\").DeclaredOn<{1}>()",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor EmptyName = new(
+        "TORP0019",
+        "Mapping name is empty",
+        "Name passed to '{0}' must not be empty",
         Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true

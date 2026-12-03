@@ -190,10 +190,18 @@ All were fixed on `fix/mapping-blind-review` with TORP0014–TORP0018:
 
 The same branch fixed the minors: token spans, no cascades, acronym column names, inaccessible
 types, pipeline predicate/registry, a read-only `Columns`, arguments by parameter. It also added
-the missing tests: 127 tests, AOT samples 30/30.
+the missing tests.
+
+A second review round (backend, architecture, `agy`) added:
+- component nullability checked against the real struct field;
+- TORP0019 for empty names;
+- case-insensitive accessor collisions;
+- `GeneratedCodeNames` as the single contract for generated names;
+- `BackingFields` and `GeneratedMemberNames` split out of `ColumnNaming`;
+- an in-process test of the `Verify()` component probe against a recompiled domain.
 
 Follow-ups from the Phase 2 reviews (not blocking; do them when Phase 3 grows the DSL):
-- Split `MappingReader` (~660 lines): a DSL-chain reader and a whole-mapping rules validator
+- Split `MappingReader` (~830 lines): a DSL-chain reader and a whole-mapping rules validator
   (TORP0004/0006/0008/0012) working on the built `EntityMap`; dispatch DSL methods through a
   handler table instead of three `switch`es.
 - Make `MemberMap` a sum type (`ScalarMember(ColumnMap)` / `ComponentMember(columns)`), removing

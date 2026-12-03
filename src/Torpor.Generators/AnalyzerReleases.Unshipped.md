@@ -23,3 +23,4 @@ TORP0015 | Torpor.Mapping | Error | Component field mismatch
 TORP0016 | Torpor.Mapping | Error | Unmapped component field
 TORP0017 | Torpor.Mapping | Error | Type is not accessible to the generated code
 TORP0018 | Torpor.Mapping | Error | Inherited property
+TORP0019 | Torpor.Mapping | Error | Mapping name is empty

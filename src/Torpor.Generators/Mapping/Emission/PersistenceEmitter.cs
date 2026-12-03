@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using Torpor.Generators.Emission;
+using static Torpor.Generators.Mapping.GeneratedCodeNames;
 
 namespace Torpor.Generators.Mapping.Emission;
 
@@ -11,8 +12,6 @@ namespace Torpor.Generators.Mapping.Emission;
 /// </summary>
 internal sealed class PersistenceEmitter
 {
-    private const string Accessors = EntityMap.AccessorsClass;
-
     private const string ProblemsParameter = $"{GeneratedSyntax.StringList} problems";
 
     private const string ReportFailure =
@@ -21,10 +20,10 @@ internal sealed class PersistenceEmitter
     private const string ReportMissing = "problems.Add(member + \" not found\");";
 
     private const string ProbeFieldSignature =
-        $"private static void ProbeField({ProblemsParameter}, string member, {GeneratedSyntax.Action} probe)";
+        $"private static void {ProbeField}({ProblemsParameter}, string member, {GeneratedSyntax.Action} probe)";
 
     private const string FromProviderSignature =
-        "private static TDomain FromProvider<TConverter, TDomain, TProvider>(TProvider value)";
+        $"private static TDomain {FromProvider}<TConverter, TDomain, TProvider>(TProvider value)";
 
     private const string ColumnsSummary =
         "/// <summary>Columns in the ordinal order <see cref=\"Hydrate\"/> reads them.</summary>";
@@ -146,7 +145,7 @@ internal sealed class PersistenceEmitter
 
         _code.Line(HydrateSummary);
         _code.Open($"public static {_map.EntityType} Hydrate({GeneratedSyntax.DataReader} reader)");
-        _code.Line($"var entity = {Accessors}.{EntityMap.ReservedAccessor}();");
+        _code.Line($"var entity = {AccessorsClass}.{Instantiate}();");
 
         foreach (
             var (writer, firstOrdinal) in _writers.Zip(firstOrdinals, (writer, ordinal) =>
@@ -166,7 +165,7 @@ internal sealed class PersistenceEmitter
     {
         var arguments = string.Join(
             ", ",
-            _map.Members.Select(member => $"{Accessors}.{member.AccessorName}(entity)")
+            _map.Members.Select(member => $"{AccessorsClass}.{member.AccessorName}(entity)")
         );
 
         _code.Line("/// <summary>Captures the mapped state, to compare at flush time.</summary>");
@@ -202,7 +201,7 @@ internal sealed class PersistenceEmitter
         _code.Open("public static void Verify()");
         _code.Line($"var problems = new {GeneratedSyntax.StringList}();");
         _code.Line();
-        _code.Line($"ProbeConstructor(problems, {GeneratedSyntax.Literal(constructor)});");
+        _code.Line($"{ProbeConstructor}(problems, {GeneratedSyntax.Literal(constructor)});");
 
         foreach (var writer in _writers)
         {
@@ -219,9 +218,9 @@ internal sealed class PersistenceEmitter
     private void WriteProbes()
     {
         // The constructor really runs: any exception is a problem, including NullReferenceException.
-        _code.Open($"private static void ProbeConstructor({ProblemsParameter}, string member)");
+        _code.Open($"private static void {ProbeConstructor}({ProblemsParameter}, string member)");
         _code.Open("try");
-        _code.Line($"_ = {Accessors}.{EntityMap.ReservedAccessor}();");
+        _code.Line($"_ = {AccessorsClass}.{Instantiate}();");
         _code.Close();
         _code.Open($"catch ({GeneratedSyntax.MissingMemberException})");
         _code.Line(ReportMissing);
@@ -258,9 +257,9 @@ internal sealed class PersistenceEmitter
 
     private void WriteAccessors()
     {
-        _code.Open($"private static class {Accessors}");
+        _code.Open($"private static class {AccessorsClass}");
         _code.Line(GeneratedSyntax.ConstructorAccessorAttribute);
-        _code.Line($"public static extern {_map.EntityType} {EntityMap.ReservedAccessor}();");
+        _code.Line($"public static extern {_map.EntityType} {Instantiate}();");
 
         foreach (var writer in _writers)
         {
@@ -284,7 +283,7 @@ internal sealed class PersistenceEmitter
     private static string Comparison(MemberMap member)
     {
         var comparer = $"{GeneratedSyntax.EqualityComparer}<{member.FieldType}>.Default";
-        var current = $"{Accessors}.{member.AccessorName}(entity)";
+        var current = $"{AccessorsClass}.{member.AccessorName}(entity)";
 
         return $"!{comparer}.Equals({current}, snapshot.{member.Name})";
     }

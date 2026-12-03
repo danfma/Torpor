@@ -1,13 +1,12 @@
 using System.Linq;
 using Torpor.Generators.Emission;
+using static Torpor.Generators.Mapping.GeneratedCodeNames;
 
 namespace Torpor.Generators.Mapping.Emission;
 
 /// <summary>A value-object struct read from several columns into a local, then assigned.</summary>
 internal sealed class ComponentMemberWriter(MemberMap member) : IMemberWriter
 {
-    private const string Accessors = EntityMap.AccessorsClass;
-
     private readonly ScalarMemberWriter _owner = new(member);
 
     private string Local => "component" + member.Name;
@@ -20,10 +19,10 @@ internal sealed class ComponentMemberWriter(MemberMap member) : IMemberWriter
         {
             var value = ColumnReadExpression.For(column, firstOrdinal + index, table);
 
-            code.Line($"{Accessors}.{member.AccessorOf(column)}(ref {Local}) = {value};");
+            code.Line($"{AccessorsClass}.{member.AccessorOf(column)}(ref {Local}) = {value};");
         }
 
-        code.Line($"{Accessors}.{member.AccessorName}(entity) = {Local};");
+        code.Line($"{AccessorsClass}.{member.AccessorName}(entity) = {Local};");
     }
 
     public void WriteVerification(CodeWriter code)
@@ -37,9 +36,9 @@ internal sealed class ComponentMemberWriter(MemberMap member) : IMemberWriter
             // Struct accessors take the value by ref, so the probe uses a default instance.
             var probe =
                 $"static () => {{ var probe = default({member.FieldType}); "
-                + $"_ = {Accessors}.{member.AccessorOf(column)}(ref probe); }}";
+                + $"_ = {AccessorsClass}.{member.AccessorOf(column)}(ref probe); }}";
 
-            code.Line($"ProbeField(problems, {description}, {probe});");
+            code.Line($"{ProbeField}(problems, {description}, {probe});");
         }
     }
 

@@ -1,5 +1,6 @@
 using System.Linq;
 using System.Threading.Tasks;
+using Microsoft.CodeAnalysis;
 
 namespace Torpor.Generators.Tests.Mapping;
 
@@ -31,4 +32,35 @@ public sealed class ReferenceAssemblyVisibilityTests
 
         await Assert.That(money.GetMembers("<Amount>k__BackingField")).IsNotEmpty();
     }
+
+    /// <summary>
+    /// Pins what the component nullability check (TORP0015) relies on: the nullable annotation of a
+    /// private struct field survives in the reference assembly, and a field compiled without
+    /// annotations reads as oblivious.
+    /// </summary>
+    [Test]
+    public async Task StructFieldNullabilitySurvives()
+    {
+        var compilation = GeneratorHarness.Compilation();
+
+        await Assert
+            .That(FieldAnnotation(compilation, "Shop.Remark", "_note"))
+            .IsEqualTo(NullableAnnotation.Annotated);
+
+        await Assert
+            .That(FieldAnnotation(compilation, "Shop.LegacyRemark", "_note"))
+            .IsEqualTo(NullableAnnotation.None);
+    }
+
+    private static NullableAnnotation FieldAnnotation(
+        Compilation compilation,
+        string type,
+        string field
+    ) =>
+        compilation
+            .GetTypeByMetadataName(type)!
+            .GetMembers(field)
+            .OfType<IFieldSymbol>()
+            .Single()
+            .Type.NullableAnnotation;
 }

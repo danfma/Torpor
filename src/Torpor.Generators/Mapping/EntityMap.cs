@@ -23,18 +23,12 @@ internal sealed record EntityMap(
     EquatableArray<MemberMap> Members
 )
 {
-    /// <summary>Accessor of the entity's parameterless constructor; no member may take its name.</summary>
-    public const string ReservedAccessor = "Instantiate";
-
-    /// <summary>Nested class of the persistence type that holds the <c>[UnsafeAccessor]</c> declarations.</summary>
-    public const string AccessorsClass = "Accessors";
-
     /// <summary>Suffix every mapping name ends with; the rest of the name is the type stem.</summary>
     public const string MappingSuffix = "Mapping";
 
-    public string SnapshotType => SnapshotTypeOf(TypeStem);
+    public string SnapshotType => GeneratedCodeNames.SnapshotTypeOf(TypeStem);
 
-    public string PersistenceType => PersistenceTypeOf(TypeStem);
+    public string PersistenceType => GeneratedCodeNames.PersistenceTypeOf(TypeStem);
 
     /// <summary>The persistence type with its namespace, as other generated code names it.</summary>
     public string QualifiedPersistenceType => $"global::{NamespacePrefix}{PersistenceType}";
@@ -53,10 +47,6 @@ internal sealed record EntityMap(
         && mappingName.EndsWith(MappingSuffix, StringComparison.Ordinal)
             ? mappingName.Substring(0, mappingName.Length - MappingSuffix.Length)
             : null;
-
-    public static string SnapshotTypeOf(string typeStem) => typeStem + "Snapshot";
-
-    public static string PersistenceTypeOf(string typeStem) => typeStem + "Persistence";
 }
 
 internal enum MemberKind
@@ -89,8 +79,11 @@ internal sealed record MemberMap(
     public string AccessorName => Name;
 
     /// <summary>One accessor for the member, plus one per field of a component.</summary>
-    public IEnumerable<string> AccessorNames =>
-        IsComponent ? Columns.Select(AccessorOf).Prepend(AccessorName) : [AccessorName];
+    public IEnumerable<string> AccessorNames => ComponentAccessorNames.Prepend(AccessorName);
+
+    /// <summary>The accessors of a component's fields (<c>TotalAmount</c>); empty for other members.</summary>
+    public IEnumerable<string> ComponentAccessorNames =>
+        IsComponent ? Columns.Select(AccessorOf) : [];
 
     /// <summary>How the member is named in <c>Verify()</c> messages.</summary>
     public string Description =>

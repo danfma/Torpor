@@ -25,8 +25,6 @@ internal sealed class MappingReader
     private readonly List<PipelineDiagnostic> _diagnostics = [];
     private readonly List<MemberMap> _members = [];
     private readonly List<string> _tables = [];
-    private readonly List<InvocationExpressionSyntax> _tableCalls = [];
-    private readonly List<InvocationExpressionSyntax> _idCalls = [];
 
     private MappingReader(
         SemanticModel model,
@@ -82,17 +80,20 @@ internal sealed class MappingReader
             ReadEntityDeclaration(expression);
         }
 
-        // Calls are counted, not valid results, so an invalid Table(...) is reported only once.
-        RequireExactlyOnce(declaration, _tableCalls.Count, TorporNames.Table);
-        RequireExactlyOnce(declaration, _idCalls.Count, TorporNames.Id);
-        ReportDuplicates(declaration);
+        RequireExactlyOnce(declaration, constructor, TorporNames.Table);
+        RequireExactlyOnce(declaration, constructor, TorporNames.Id);
+        ReportDuplicateColumns(declaration);
+        ReportDuplicateMembers(declaration);
+        ReportUnusableComponentAccessors(declaration);
+        ReportGeneratedTypeConflicts(declaration, mapping, typeStem);
 
-        if (_diagnostics.Count > 0)
-        {
-            return Result(null);
-        }
+        // The only decision point: any diagnostic above rejects the mapping.
+        return Result(_diagnostics.Count > 0 ? null : MapOf(mapping, typeStem));
+    }
 
-        var map = new EntityMap(
+    /// <summary>The map of a mapping read without diagnostics, so its single table is known.</summary>
+    private EntityMap MapOf(INamedTypeSymbol mapping, string typeStem) =>
+        new(
             mapping.ContainingNamespace.IsGlobalNamespace
                 ? null
                 : mapping.ContainingNamespace.ToDisplayString(),
@@ -104,11 +105,6 @@ internal sealed class MappingReader
             _tables[0],
             EquatableArray.From(_members)
         );
-
-        ReportGeneratedTypeConflicts(declaration, mapping, map);
-
-        return Result(_diagnostics.Count > 0 ? null : map);
-    }
 
     private List<ExpressionSyntax> ExpressionsOf(
         ExpressionSyntax? expressionBody,
@@ -154,13 +150,11 @@ internal sealed class MappingReader
         switch (root.Method.Name)
         {
             case TorporNames.Table:
-                _tableCalls.Add(root.Call);
                 AddTable(root);
 
                 break;
 
             case TorporNames.Id:
-                _idCalls.Add(root.Call);
                 AddField(MemberKind.Id, root, chain.Modifiers);
 
                 break;
@@ -218,6 +212,11 @@ internal sealed class MappingReader
         IReadOnlyList<DslCall> modifiers
     )
     {
+        if (!AcceptsMemberName(root.Call, target.Name, target.NamedAfter))
+        {
+            return;
+        }
+
         RequireVisible(target.FieldType, root.Call);
 
         var settings = ReadModifiers(modifiers, target.FieldType, allowDeclaredOn: true);
@@ -268,7 +267,9 @@ internal sealed class MappingReader
             return;
         }
 
-        if (MemberNameOf(call, fieldName) is not { } name)
+        var name = GeneratedMemberNames.Of(fieldName);
+
+        if (!AcceptsMemberName(call, name, fieldName))
         {
             return;
         }
@@ -339,7 +340,11 @@ internal sealed class MappingReader
         return Column(target, columnName, settings);
     }
 
-    /// <summary>The field a component column is read into, checked against the struct's fields.</summary>
+    /// <summary>
+    /// The field a component column is read into, checked against the struct's fields, nullable
+    /// annotations included. Its own name is not checked: only the accessor it gets
+    /// (<see cref="MemberMap.AccessorOf"/>) must be usable.
+    /// </summary>
     private FieldTarget? ComponentTargetOf(
         DslCall root,
         INamedTypeSymbol component,
@@ -353,7 +358,14 @@ internal sealed class MappingReader
             _ => null,
         };
 
-        if (target is null || fields.Declares(target.FieldName, target.FieldType))
+        if (target is null)
+        {
+            return null;
+        }
+
+        var field = fields.Find(target.FieldName, target.FieldType);
+
+        if (field is not null && ComponentFields.NullabilityAgrees(field.Type, target.FieldType))
         {
             return target;
         }
@@ -363,58 +375,48 @@ internal sealed class MappingReader
             root.Call,
             TypeDisplay.Readable(component),
             target.Description,
-            TypeDisplay.Readable(target.FieldType)
+            TypeDisplay.Readable(target.FieldType),
+            field is null
+                ? ""
+                : $"; the field is declared '{TypeDisplay.Readable(field.Type)}' and nullability must match"
         );
 
         return null;
     }
 
     /// <summary>The field named by <c>Id&lt;T&gt;(field)</c> or <c>Field&lt;T&gt;(field)</c>.</summary>
-    private FieldTarget? FieldTargetOf(DslCall root)
-    {
-        if (
-            ConstantName(root, TorporNames.FieldParameter) is not { } fieldName
-            || MemberNameOf(root.Call, fieldName) is not { } name
-        )
-        {
-            return null;
-        }
-
-        return new FieldTarget(ColumnSource.Field, name, fieldName, root.Method.TypeArguments[0]);
-    }
+    private FieldTarget? FieldTargetOf(DslCall root) =>
+        ConstantName(root, TorporNames.FieldParameter) is { } fieldName
+            ? new FieldTarget(
+                ColumnSource.Field,
+                GeneratedMemberNames.Of(fieldName),
+                fieldName,
+                root.Method.TypeArguments[0]
+            )
+            : null;
 
     /// <summary>The backing field of the auto-property selected by <c>Property(x =&gt; x.P)</c>.</summary>
-    private FieldTarget? PropertyTargetOf(DslCall root, INamedTypeSymbol owner)
+    private FieldTarget? PropertyTargetOf(DslCall root, INamedTypeSymbol owner) =>
+        SelectedProperty(root, owner) is { } property
+            ? new FieldTarget(
+                ColumnSource.Property,
+                GeneratedMemberNames.Of(property.Name),
+                BackingFields.BackingField(property.Name),
+                property.Type
+            )
+            : null;
+
+    /// <summary>Whether the generated code can use a member name; reports it when not.</summary>
+    private bool AcceptsMemberName(InvocationExpressionSyntax call, string name, string namedAfter)
     {
-        if (
-            SelectedProperty(root, owner) is not { } property
-            || MemberNameOf(root.Call, property.Name) is not { } name
-        )
-        {
-            return null;
-        }
-
-        return new FieldTarget(
-            ColumnSource.Property,
-            name,
-            ColumnNaming.BackingField(property.Name),
-            property.Type
-        );
-    }
-
-    /// <summary>The generated member name for a field or property; null (reported) when unusable.</summary>
-    private string? MemberNameOf(InvocationExpressionSyntax call, string fieldName)
-    {
-        var name = ColumnNaming.MemberName(fieldName);
-
         if (_memberNames.Accepts(name))
         {
-            return name;
+            return true;
         }
 
-        Report(MappingDiagnostics.InvalidMemberName, call, name, fieldName);
+        Report(MappingDiagnostics.InvalidMemberName, call, name, namedAfter);
 
-        return null;
+        return false;
     }
 
     private bool TryReadChain(
@@ -544,23 +546,30 @@ internal sealed class MappingReader
         return null;
     }
 
-    /// <summary>The name or column passed to <paramref name="parameter"/>; null (reported) when not a constant.</summary>
+    /// <summary>The name passed to <paramref name="parameter"/>; null (reported) when not a non-empty constant.</summary>
     private string? ConstantName(DslCall dsl, string parameter)
     {
         var argument = DslArgument.For(dsl.Call, dsl.Method, parameter);
 
-        if (
-            argument is not null
-            && _model.GetConstantValue(argument, _cancellation)
-                is { HasValue: true, Value: string { Length: > 0 } name }
-        )
+        var constant = argument is null
+            ? default
+            : _model.GetConstantValue(argument, _cancellation);
+
+        if (constant is not { HasValue: true, Value: string name })
         {
-            return name;
+            Report(MappingDiagnostics.NonConstantName, dsl.Call, dsl.Method.Name);
+
+            return null;
         }
 
-        Report(MappingDiagnostics.NonConstantName, dsl.Call, dsl.Method.Name);
+        if (name.Length == 0)
+        {
+            Report(MappingDiagnostics.EmptyName, dsl.Call, dsl.Method.Name);
 
-        return null;
+            return null;
+        }
+
+        return name;
     }
 
     private IPropertySymbol? SelectedProperty(DslCall root, INamedTypeSymbol owner)
@@ -635,8 +644,21 @@ internal sealed class MappingReader
         }
     }
 
-    private void RequireExactlyOnce(ClassDeclarationSyntax declaration, int count, string method)
+    /// <summary>
+    /// Counts the calls to <paramref name="method"/> the constructor attempts, valid or not, so a
+    /// call that failed to read (and was reported) is not reported again as missing.
+    /// </summary>
+    private void RequireExactlyOnce(
+        ClassDeclarationSyntax declaration,
+        ConstructorDeclarationSyntax constructor,
+        string method
+    )
     {
+        var count = constructor
+            .DescendantNodes()
+            .OfType<InvocationExpressionSyntax>()
+            .Count(call => IsEntityMappingCall(call, method));
+
         if (count != 1)
         {
             Report(
@@ -668,32 +690,87 @@ internal sealed class MappingReader
         }
     }
 
-    private void ReportDuplicates(ClassDeclarationSyntax declaration)
+    /// <summary>
+    /// Whether <paramref name="call"/> calls the <c>ClassMapping</c> method <paramref name="method"/>,
+    /// also when it does not bind (a candidate symbol is enough).
+    /// </summary>
+    private bool IsEntityMappingCall(InvocationExpressionSyntax call, string method)
     {
-        var columns = _members
+        var symbol = _model.GetSymbolInfo(call, _cancellation);
+
+        return (symbol.Symbol ?? symbol.CandidateSymbols.FirstOrDefault())
+                is IMethodSymbol candidate
+            && candidate.Name == method
+            && TorporNames.IsClassMapping(candidate.ContainingType);
+    }
+
+    private void ReportDuplicateColumns(ClassDeclarationSyntax declaration)
+    {
+        var duplicates = _members
             .SelectMany(member => member.Columns)
-            .Select(column => column.ColumnName);
+            .GroupBy(column => column.ColumnName, StringComparer.Ordinal)
+            .Where(group => group.Count() > 1);
 
-        foreach (var column in Duplicates(columns))
+        foreach (var group in duplicates)
         {
-            Report(MappingDiagnostics.DuplicateColumn, declaration.Identifier, column);
+            Report(MappingDiagnostics.DuplicateColumn, declaration.Identifier, group.Key);
         }
+    }
 
-        var accessors = _members.SelectMany(member => member.AccessorNames);
+    /// <summary>
+    /// Every accessor name must be unique ignoring letter case: a snapshot constructor parameter is
+    /// the member name with a lower-case first letter, so <c>Foo</c> and <c>foo</c> would collide.
+    /// </summary>
+    private void ReportDuplicateMembers(ClassDeclarationSyntax declaration)
+    {
+        var collisions = _members
+            .SelectMany(member => member.AccessorNames)
+            .GroupBy(name => name, StringComparer.OrdinalIgnoreCase)
+            .Where(group => group.Count() > 1);
 
-        foreach (var member in Duplicates(accessors))
+        foreach (var group in collisions)
         {
-            Report(MappingDiagnostics.DuplicateMember, declaration.Identifier, member);
+            var names = string.Join(", ", group.Select(name => $"'{name}'"));
+
+            Report(MappingDiagnostics.DuplicateMember, declaration.Identifier, names);
+        }
+    }
+
+    /// <summary>
+    /// A component field accessor (<c>Total</c> + <c>Amount</c>) is checked as a whole: its parts may
+    /// be anything, such as a field named <c>_toString</c>, as long as the joined name is usable.
+    /// </summary>
+    private void ReportUnusableComponentAccessors(ClassDeclarationSyntax declaration)
+    {
+        var unusable = _members
+            .Where(member => member.IsComponent)
+            .SelectMany(member => member.Columns.Select(column => (Member: member, Column: column)))
+            .Where(pair => !_memberNames.Accepts(pair.Member.AccessorOf(pair.Column)));
+
+        foreach (var (member, column) in unusable)
+        {
+            Report(
+                MappingDiagnostics.InvalidMemberName,
+                declaration.Identifier,
+                member.AccessorOf(column),
+                $"{member.FieldName}.{column.FieldName}"
+            );
         }
     }
 
     private void ReportGeneratedTypeConflicts(
         ClassDeclarationSyntax declaration,
         INamedTypeSymbol mapping,
-        EntityMap map
+        string typeStem
     )
     {
-        var conflicts = new[] { map.SnapshotType, map.PersistenceType }.Where(type =>
+        var generatedTypes = new[]
+        {
+            GeneratedCodeNames.SnapshotTypeOf(typeStem),
+            GeneratedCodeNames.PersistenceTypeOf(typeStem),
+        };
+
+        var conflicts = generatedTypes.Where(type =>
             !mapping.ContainingNamespace.GetTypeMembers(type).IsEmpty
         );
 
@@ -791,12 +868,9 @@ internal sealed class MappingReader
 
     /// <summary><c>&lt;Currency&gt;k__BackingField</c> → <c>auto-property 'Currency'</c>; <c>_x</c> → <c>field '_x'</c>.</summary>
     private static string FieldDescription(string fieldName) =>
-        ColumnNaming.PropertyOf(fieldName) is { } property
+        BackingFields.PropertyOf(fieldName) is { } property
             ? $"auto-property '{property}'"
             : $"field '{fieldName}'";
-
-    private static IEnumerable<string> Duplicates(IEnumerable<string> names) =>
-        names.GroupBy(name => name).Where(group => group.Count() > 1).Select(group => group.Key);
 
     /// <summary>The field a column is read into, as named by one DSL call.</summary>
     private sealed record FieldTarget(
@@ -806,6 +880,12 @@ internal sealed class MappingReader
         ITypeSymbol FieldType
     )
     {
+        /// <summary>What the member name derives from: the property, or the field.</summary>
+        public string NamedAfter =>
+            Source == ColumnSource.Property
+                ? BackingFields.PropertyOf(FieldName) ?? FieldName
+                : FieldName;
+
         /// <summary>How the field is named in component mismatch messages.</summary>
         public string Description =>
             Source == ColumnSource.Property

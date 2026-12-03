@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Microsoft.CodeAnalysis.CSharp;
 using Torpor.Generators.Emission;
+using static Torpor.Generators.Mapping.GeneratedCodeNames;
 
 namespace Torpor.Generators.Mapping.Emission;
 
@@ -13,7 +14,7 @@ namespace Torpor.Generators.Mapping.Emission;
 /// </summary>
 internal static class MappingRegistryEmitter
 {
-    public const string HintName = "TorporMappings.g.cs";
+    public const string HintName = Registry + ".g.cs";
 
     private const string Mismatch = TorporRuntime.MappingMismatchException;
 
@@ -43,7 +44,7 @@ internal static class MappingRegistryEmitter
         code.Line();
         code.Line("/// <summary>Every Torpor mapping of this assembly.</summary>");
         code.Line(GeneratedSyntax.Attribute);
-        code.Open("internal static class TorporMappings");
+        code.Open($"internal static class {Registry}");
         code.Line(AllMismatchesSummary);
         code.Line(AggregateExceptionDoc);
         code.Open("public static void VerifyAll()");

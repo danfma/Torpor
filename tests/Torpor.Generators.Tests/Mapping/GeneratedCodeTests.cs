@@ -244,6 +244,51 @@ public sealed class GeneratedCodeTests
     }
 
     [Test]
+    public async Task ComponentFieldNamesAloneAreNotReserved()
+    {
+        const string body = """
+            Table("orders");
+            Id<Guid>("_id");
+            Component<Tally>("_total", tally => { tally.Field<int>("_toString"); tally.Field<int>("_type"); });
+            """;
+
+        var (run, output) = GeneratorHarness.Run(ShopSources.Mapping(body));
+        var source = GeneratedSource(run, "OrderMapping.g.cs");
+
+        await Assert.That(run.Diagnostics).IsEmpty();
+        await Assert.That(WarningsAndErrors(output)).IsEmpty();
+
+        await Assert
+            .That(source)
+            .Contains("ref int TotalToString(ref global::Shop.Tally component)");
+    }
+
+    [Test]
+    [Arguments("Remark", "string?", false)]
+    [Arguments("LegacyRemark", "string", false)]
+    [Arguments("LegacyRemark", "string?", false)]
+    [Arguments("Remark", "string", true)]
+    public async Task ComponentNullabilityMatchesOrIsOblivious(
+        string component,
+        string fieldType,
+        bool obliviousMapping
+    )
+    {
+        var body = $$"""
+            Table("orders");
+            Id<Guid>("_id");
+            Component<{{component}}>("_remark", remark => remark.Field<{{fieldType}}>("_note"));
+            """;
+
+        var prefix = obliviousMapping ? "#nullable disable\n" : "";
+        var mapping = prefix + ShopSources.Mapping(body);
+        var (run, output) = GeneratorHarness.Run(mapping);
+
+        await Assert.That(run.Diagnostics).IsEmpty();
+        await Assert.That(WarningsAndErrors(output)).IsEmpty();
+    }
+
+    [Test]
     public async Task IgnoresClassesThatAreNotMappings()
     {
         var (run, _) = GeneratorHarness.Run(

@@ -26,6 +26,33 @@ internal static class ShopSources
 
         public readonly record struct Quantity(int Value, string Unit);
 
+        /// <summary>A component with a nullable private field, for nullability checks.</summary>
+        public readonly struct Remark : IEquatable<Remark>
+        {
+            private readonly string? _note;
+
+            public bool Equals(Remark other) => _note == other._note;
+        }
+
+        #nullable disable
+        /// <summary>A component compiled without nullable annotations.</summary>
+        public readonly struct LegacyRemark : IEquatable<LegacyRemark>
+        {
+            private readonly string _note;
+
+            public bool Equals(LegacyRemark other) => _note == other._note;
+        }
+        #nullable restore
+
+        /// <summary>A component whose field names alone are reserved by the generated code.</summary>
+        public readonly struct Tally : IEquatable<Tally>
+        {
+            private readonly int _toString;
+            private readonly int _type;
+
+            public bool Equals(Tally other) => _toString == other._toString && _type == other._type;
+        }
+
         public sealed class Customer { }
 
         public readonly struct Point
