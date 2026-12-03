@@ -309,7 +309,15 @@ corresponding feature is implemented.
      - collections of value objects instead of a child table;
      - polymorphism via `[JsonDerivedType]`;
      - large documents behind `LazyValue<T>` (§2.3).
-   - **Later, with the query architecture (§5):** JSON paths in the SQL AST (`->>`, containment
-     `@>`, GIN-indexable predicates) and partial updates (`jsonb_set`). Open owner question:
-     whether querying inside documents is needed in the first version, which would make this
-     item depend on §5.
+   - **Querying inside documents is in scope from the first version** (owner decision,
+     2026-12-03), so this item depends on the query architecture (§5):
+     - JSON paths and predicates in the neutral SQL AST, rendered per dialect: PostgreSQL `->`,
+       `->>` and `#>>`, containment `@>`, existence `?`; SQL Server `JSON_VALUE`/`OPENJSON`;
+       MySQL `JSON_EXTRACT`;
+     - type-safe paths built from the mapped type and its `JsonTypeInfo<T>` property names, never
+       from strings. A path that does not exist on `T` is a build-time error;
+     - value-object semantics in filters (§5.4) apply inside documents too;
+     - predicates that PostgreSQL GIN indexes can serve (`@>`, `?`), documented as such.
+   - **Storage first, then queries.** Storage (mapping, hydration, binding, dirty checking) can
+     ship before §5. Query support ships with §5, and both belong to the first JSON version.
+   - **Later:** partial updates (`jsonb_set`) instead of rewriting the whole document.
