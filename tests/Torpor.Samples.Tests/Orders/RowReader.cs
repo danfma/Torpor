@@ -9,10 +9,15 @@ namespace Torpor.Samples.Tests.Orders;
 
 /// <summary>
 /// A one-row <see cref="DbDataReader"/> without System.Data.DataTable, so the tests also run as a
-/// Native AOT executable. Only what the generated hydrator uses is implemented.
+/// Native AOT executable. Only what the generated hydrator uses is implemented. It counts how each
+/// column is read, so tests can prove that typed getters are used and <see cref="GetValue"/>, the
+/// boxing path, is not.
 /// </summary>
 internal sealed class RowReader(IReadOnlyList<(string Name, object? Value)> columns) : DbDataReader
 {
+    private readonly List<string> _typedReads = [];
+    private readonly List<int> _fieldValueReads = [];
+
     private bool _read;
 
     public override int FieldCount => columns.Count;
@@ -24,6 +29,15 @@ internal sealed class RowReader(IReadOnlyList<(string Name, object? Value)> colu
     public override int Depth => 0;
 
     public override int RecordsAffected => -1;
+
+    /// <summary>How many times <see cref="GetValue"/> (or an indexer) was called.</summary>
+    public int ValueReads { get; private set; }
+
+    /// <summary>The typed getter calls, in order: <c>GetGuid(0)</c>, <c>GetString(1)</c>, ...</summary>
+    public string TypedReads => string.Join(",", _typedReads);
+
+    /// <summary>The ordinals read with <see cref="GetFieldValue{T}"/>, in order.</summary>
+    public string FieldValueReads => string.Join(",", _fieldValueReads);
 
     public override object this[int ordinal] => GetValue(ordinal);
 
@@ -42,9 +56,19 @@ internal sealed class RowReader(IReadOnlyList<(string Name, object? Value)> colu
 
     public override bool IsDBNull(int ordinal) => columns[ordinal].Value is null or DBNull;
 
-    public override object GetValue(int ordinal) => columns[ordinal].Value ?? DBNull.Value;
+    public override object GetValue(int ordinal)
+    {
+        ValueReads++;
 
-    public override T GetFieldValue<T>(int ordinal) => (T)columns[ordinal].Value!;
+        return columns[ordinal].Value ?? DBNull.Value;
+    }
+
+    public override T GetFieldValue<T>(int ordinal)
+    {
+        _fieldValueReads.Add(ordinal);
+
+        return ValueAt<T>(ordinal);
+    }
 
     public override string GetName(int ordinal) => columns[ordinal].Name;
 
@@ -64,9 +88,9 @@ internal sealed class RowReader(IReadOnlyList<(string Name, object? Value)> colu
 
     public override int GetValues(object[] values) => throw new NotSupportedException();
 
-    public override bool GetBoolean(int ordinal) => GetFieldValue<bool>(ordinal);
+    public override bool GetBoolean(int ordinal) => Typed<bool>(nameof(GetBoolean), ordinal);
 
-    public override byte GetByte(int ordinal) => GetFieldValue<byte>(ordinal);
+    public override byte GetByte(int ordinal) => Typed<byte>(nameof(GetByte), ordinal);
 
     public override long GetBytes(
         int ordinal,
@@ -76,7 +100,7 @@ internal sealed class RowReader(IReadOnlyList<(string Name, object? Value)> colu
         int length
     ) => throw new NotSupportedException();
 
-    public override char GetChar(int ordinal) => GetFieldValue<char>(ordinal);
+    public override char GetChar(int ordinal) => Typed<char>(nameof(GetChar), ordinal);
 
     public override long GetChars(
         int ordinal,
@@ -86,23 +110,33 @@ internal sealed class RowReader(IReadOnlyList<(string Name, object? Value)> colu
         int length
     ) => throw new NotSupportedException();
 
-    public override DateTime GetDateTime(int ordinal) => GetFieldValue<DateTime>(ordinal);
+    public override DateTime GetDateTime(int ordinal) =>
+        Typed<DateTime>(nameof(GetDateTime), ordinal);
 
-    public override decimal GetDecimal(int ordinal) => GetFieldValue<decimal>(ordinal);
+    public override decimal GetDecimal(int ordinal) => Typed<decimal>(nameof(GetDecimal), ordinal);
 
-    public override double GetDouble(int ordinal) => GetFieldValue<double>(ordinal);
+    public override double GetDouble(int ordinal) => Typed<double>(nameof(GetDouble), ordinal);
 
-    public override float GetFloat(int ordinal) => GetFieldValue<float>(ordinal);
+    public override float GetFloat(int ordinal) => Typed<float>(nameof(GetFloat), ordinal);
 
-    public override Guid GetGuid(int ordinal) => GetFieldValue<Guid>(ordinal);
+    public override Guid GetGuid(int ordinal) => Typed<Guid>(nameof(GetGuid), ordinal);
 
-    public override short GetInt16(int ordinal) => GetFieldValue<short>(ordinal);
+    public override short GetInt16(int ordinal) => Typed<short>(nameof(GetInt16), ordinal);
 
-    public override int GetInt32(int ordinal) => GetFieldValue<int>(ordinal);
+    public override int GetInt32(int ordinal) => Typed<int>(nameof(GetInt32), ordinal);
 
-    public override long GetInt64(int ordinal) => GetFieldValue<long>(ordinal);
+    public override long GetInt64(int ordinal) => Typed<long>(nameof(GetInt64), ordinal);
 
-    public override string GetString(int ordinal) => GetFieldValue<string>(ordinal);
+    public override string GetString(int ordinal) => Typed<string>(nameof(GetString), ordinal);
 
     public override IEnumerator GetEnumerator() => throw new NotSupportedException();
+
+    private T Typed<T>(string getter, int ordinal)
+    {
+        _typedReads.Add($"{getter}({ordinal})");
+
+        return ValueAt<T>(ordinal);
+    }
+
+    private T ValueAt<T>(int ordinal) => (T)columns[ordinal].Value!;
 }

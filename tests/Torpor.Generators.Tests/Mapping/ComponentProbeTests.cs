@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Runtime.Loader;
 using System.Threading.Tasks;
@@ -88,7 +89,10 @@ public sealed class ComponentProbeTests
         await Assert.That(problems).IsEqualTo("Shop.Cash.field _amount (decimal) not found");
     }
 
-    /// <summary>Loads both assemblies in isolation and runs <c>WalletPersistence.Verify()</c>.</summary>
+    /// <summary>
+    /// Loads both assemblies in isolation and runs the registry's <c>VerifyAll()</c>, which reaches
+    /// <c>WalletPersistence.Verify()</c> through the contract (it is implemented explicitly).
+    /// </summary>
     private static string VerifyProblems(byte[] domain, byte[] persistence)
     {
         var context = new IsolatedAssemblies(domain);
@@ -97,20 +101,24 @@ public sealed class ComponentProbeTests
         {
             var assembly = context.LoadFromStream(new MemoryStream(persistence));
 
-            var verify = assembly
-                .GetType("Shop.Persistence.WalletPersistence")!
-                .GetMethod("Verify")!;
+            var verifyAll = assembly
+                .GetType("Shop.Persistence.TorporMappings")!
+                .GetMethod("VerifyAll")!;
 
             try
             {
-                verify.Invoke(null, null);
+                verifyAll.Invoke(null, null);
 
                 return "";
             }
             catch (TargetInvocationException invocation)
-                when (invocation.InnerException is MappingMismatchException mismatch)
+                when (invocation.InnerException is AggregateException failures)
             {
-                return string.Join(" | ", mismatch.Problems);
+                var problems = failures
+                    .InnerExceptions.OfType<MappingMismatchException>()
+                    .SelectMany(mismatch => mismatch.Problems);
+
+                return string.Join(" | ", problems);
             }
         }
         finally

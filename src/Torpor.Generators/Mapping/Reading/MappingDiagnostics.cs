@@ -200,4 +200,22 @@ internal static class MappingDiagnostics
         DiagnosticSeverity.Error,
         isEnabledByDefault: true
     );
+
+    public static readonly DiagnosticDescriptor InvalidIdentifierType = new(
+        "TORP0022",
+        "Unsupported identifier type",
+        "Identifier type '{0}' must be non-nullable and implement IEquatable<{0}>, because sessions key their identity map on it",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor DuplicateEntityMapping = new(
+        "TORP0023",
+        "Entity mapped more than once",
+        "Entity '{0}' is mapped more than once in this assembly ({1}); a catalog holds one mapping per entity",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
 }

@@ -3,7 +3,8 @@ using System.Text;
 
 namespace Torpor.Sql;
 
-internal static class PlaceholderStyleRendering
+/// <summary>Writes parameter placeholders in the style of a driver.</summary>
+internal static class PlaceholderWriter
 {
     /// <summary>Appends the placeholder of the parameter at <paramref name="index"/> (zero-based).</summary>
     public static void AppendPlaceholder(

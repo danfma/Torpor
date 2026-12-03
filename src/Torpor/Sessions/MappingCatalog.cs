@@ -8,6 +8,11 @@ namespace Torpor.Sessions;
 /// belongs to configuration time: <see cref="Add{TPersistence, TEntity, TId, TSnapshot}"/> is not
 /// thread-safe, and the catalog must not change once sessions read it.
 /// </summary>
+/// <remarks>
+/// Models are stored by <see cref="EntitySlot{TEntity}"/> index. Slot indices are process-global,
+/// assigned to every entity type any catalog has seen, so a catalog's array is sized to the highest
+/// index it holds, not to its own number of entities; unused entries stay null.
+/// </remarks>
 public sealed class MappingCatalog
 {
     private EntityModel?[] _models = [];
@@ -30,8 +35,8 @@ public sealed class MappingCatalog
         if (index < _models.Length && _models[index] is { } existing)
         {
             throw new InvalidOperationException(
-                $"Entity '{model.EntityName}' is already registered in this catalog (as {existing.GetType().GenericTypeArguments[3].Name}); "
-                    + $"it cannot also be registered with {typeof(TPersistence).Name}."
+                $"Entity '{model.EntityName}' is already registered in this catalog (as {existing.PersistenceName}); "
+                    + $"it cannot also be registered with {model.PersistenceName}."
             );
         }
 

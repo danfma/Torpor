@@ -34,6 +34,14 @@ internal sealed class CodeWriter
         _indent++;
     }
 
+    /// <summary>Opens a block whose header spans several lines, such as a signature and its constraints.</summary>
+    public void Open(IEnumerable<string> header)
+    {
+        Lines(header);
+        Line("{");
+        _indent++;
+    }
+
     public void Close()
     {
         _indent--;

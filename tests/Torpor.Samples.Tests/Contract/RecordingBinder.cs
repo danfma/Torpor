@@ -1,0 +1,42 @@
+using System;
+using System.Collections.Generic;
+using System.Data.Common;
+using System.Globalization;
+using Torpor.Sql;
+using Torpor.Sql.Binding;
+
+namespace Torpor.Samples.Tests.Contract;
+
+/// <summary>
+/// A binder that records each parameter's provider type, its invariant text and whether it was a
+/// typed NULL. It stays generic down to the formatting, so recording never boxes a value either.
+/// </summary>
+internal sealed class RecordingBinder : IParameterBinder
+{
+    private readonly List<BoundParameter> _parameters = [];
+
+    public PlaceholderStyle Placeholders => PlaceholderStyle.Positional;
+
+    public IReadOnlyList<BoundParameter> Parameters => _parameters;
+
+    /// <summary>A sink over a command that only the binder ever sees.</summary>
+    public ParameterSink Sink() => new(new InertCommand(), this);
+
+    public void Add<T>(DbCommand command, T value)
+        where T : notnull =>
+        _parameters.Add(
+            new BoundParameter(typeof(T), string.Create(CultureInfo.InvariantCulture, $"{value}"))
+        );
+
+    public void AddNull<T>(DbCommand command) =>
+        _parameters.Add(new BoundParameter(typeof(T), null));
+
+    /// <summary>The parameters in binding order: <c>Type:value</c>, or <c>Type:NULL</c> for AddNull.</summary>
+    public override string ToString() => string.Join(" | ", _parameters);
+}
+
+/// <summary>One recorded parameter; <see cref="Value"/> is null only for a typed NULL.</summary>
+internal sealed record BoundParameter(Type Type, string? Value)
+{
+    public override string ToString() => $"{Type.Name}:{Value ?? "NULL"}";
+}

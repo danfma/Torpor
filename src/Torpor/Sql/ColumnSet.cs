@@ -13,6 +13,13 @@ namespace Torpor.Sql;
 /// </remarks>
 public readonly struct ColumnSet : IEquatable<ColumnSet>
 {
+    /// <summary>
+    /// The number of ordinals a set can hold: ordinals run from 0 to 4095. It bounds the overflow
+    /// array (63 words), so a corrupt ordinal cannot allocate gigabytes; it is above the column
+    /// limit of PostgreSQL (1600) and of SQL Server non-wide tables (1024).
+    /// </summary>
+    public const int MaxColumns = 4096;
+
     private const int WordBits = 64;
 
     private readonly ulong _inline;
@@ -75,12 +82,15 @@ public readonly struct ColumnSet : IEquatable<ColumnSet>
     private int WordCount => _overflow is null ? 1 : _overflow.Length + 1;
 
     /// <summary>Returns a set that also contains <paramref name="ordinal"/>.</summary>
-    /// <param name="ordinal">The zero-based column ordinal.</param>
+    /// <param name="ordinal">The zero-based column ordinal, below <see cref="MaxColumns"/>.</param>
     /// <returns>The new set; this instance is unchanged.</returns>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="ordinal"/> is negative.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="ordinal"/> is negative, or not below <see cref="MaxColumns"/>.
+    /// </exception>
     public ColumnSet With(int ordinal)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(ordinal);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(ordinal, MaxColumns);
 
         var word = ordinal / WordBits;
         var bit = 1UL << (ordinal % WordBits);
@@ -90,28 +100,12 @@ public readonly struct ColumnSet : IEquatable<ColumnSet>
             return new ColumnSet(_inline | bit, _overflow);
         }
 
-        var overflow = _overflow;
-        var needed = word;
-
-        if (overflow is null)
-        {
-            overflow = new ulong[needed];
-        }
-        else if (overflow.Length < needed)
-        {
-            var grown = new ulong[needed];
-
-            overflow.CopyTo(grown, 0);
-            overflow = grown;
-        }
-        else if ((overflow[word - 1] & bit) != 0)
+        if (Contains(ordinal))
         {
             return this;
         }
-        else
-        {
-            overflow = (ulong[])overflow.Clone();
-        }
+
+        var overflow = OverflowCopy(word);
 
         overflow[word - 1] |= bit;
 
@@ -187,6 +181,16 @@ public readonly struct ColumnSet : IEquatable<ColumnSet>
     /// <param name="right">The second set.</param>
     /// <returns><see langword="true"/> if different.</returns>
     public static bool operator !=(ColumnSet left, ColumnSet right) => !left.Equals(right);
+
+    /// <summary>A private copy of the overflow words, grown to hold at least <paramref name="words"/>.</summary>
+    private ulong[] OverflowCopy(int words)
+    {
+        var copy = new ulong[Math.Max(words, _overflow?.Length ?? 0)];
+
+        _overflow?.CopyTo(copy, 0);
+
+        return copy;
+    }
 
     private ulong WordAt(int index) => index == 0 ? _inline : _overflow![index - 1];
 

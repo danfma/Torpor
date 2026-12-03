@@ -59,6 +59,25 @@ public sealed class ColumnSetTests
     }
 
     [Test]
+    public async Task HoldsTheLastOrdinalBelowTheLimit()
+    {
+        var set = new ColumnSet().With(ColumnSet.MaxColumns - 1);
+
+        await Assert.That(set.Contains(ColumnSet.MaxColumns - 1)).IsTrue();
+        await Assert.That(set.Count).IsEqualTo(1);
+    }
+
+    [Test]
+    [Arguments(ColumnSet.MaxColumns)]
+    [Arguments(int.MaxValue)]
+    public async Task RejectsOrdinalsAtOrAboveTheLimit(int ordinal)
+    {
+        await Assert
+            .That(() => new ColumnSet().With(ordinal))
+            .Throws<ArgumentOutOfRangeException>();
+    }
+
+    [Test]
     public async Task EqualSetsHaveEqualHashesRegardlessOfInsertionOrder()
     {
         var a = new ColumnSet().With(1).With(70).With(200);

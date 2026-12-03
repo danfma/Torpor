@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Linq;
 using Torpor.Generators.Emission;
 using static Torpor.Generators.Mapping.GeneratedCodeNames;
@@ -24,6 +25,17 @@ internal sealed class ComponentMemberWriter(MemberMap member) : IMemberWriter
 
         code.Line($"{AccessorsClass}.{member.AccessorName}(entity) = {Local};");
     }
+
+    /// <summary>
+    /// Each field is read through a <c>ref</c> to the entity's struct field, so binding copies
+    /// nothing but the column value.
+    /// </summary>
+    public IReadOnlyList<string> ColumnValues() =>
+        member
+            .Columns.Select(column =>
+                $"{AccessorsClass}.{member.AccessorOf(column)}(ref {AccessorsClass}.{member.AccessorName}(entity))"
+            )
+            .ToList();
 
     public void WriteVerification(CodeWriter code)
     {

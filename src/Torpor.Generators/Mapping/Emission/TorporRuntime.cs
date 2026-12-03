@@ -10,4 +10,15 @@ internal static class TorporRuntime
         "global::Torpor.Mapping.MappingMismatchException";
 
     public const string ValueConverter = "global::Torpor.Conversion.IValueConverter";
+
+    /// <summary>The generic runtime contract; generated code closes it with three type arguments.</summary>
+    public const string EntityPersistence = "global::Torpor.Sessions.IEntityPersistence";
+
+    public const string MappingCatalog = "global::Torpor.Sessions.MappingCatalog";
+
+    public const string EntityShape = "global::Torpor.Sql.EntityShape";
+
+    public const string ColumnSet = "global::Torpor.Sql.ColumnSet";
+
+    public const string ParameterSink = "global::Torpor.Sql.Binding.ParameterSink";
 }

@@ -14,7 +14,7 @@ namespace Torpor.Samples.Tests.Memos;
 /// Declared without nullable annotations: <c>Field&lt;string&gt;</c> is oblivious here, so the
 /// column is read as nullable.
 /// </summary>
-public sealed class ObliviousMemoMapping : ClassMapping<Memo>
+public sealed class ObliviousMemoMapping : ClassMapping<LegacyMemo>
 {
     public ObliviousMemoMapping()
     {

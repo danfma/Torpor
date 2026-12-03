@@ -4,7 +4,8 @@ namespace Torpor.Generators.Mapping.Reading;
 
 /// <summary>
 /// How a field's type is read from its column: the field type as generated code names it, the type
-/// the data reader returns (the underlying type of <c>T?</c>) and what a NULL column becomes.
+/// the data reader returns (the underlying type of <c>T?</c>), the typed getter that reads it and
+/// what a NULL column becomes.
 /// </summary>
 /// <remarks>
 /// A reference type's nullability is an annotation, invisible at run time, so it is taken from the
@@ -15,6 +16,7 @@ namespace Torpor.Generators.Mapping.Reading;
 internal readonly record struct ColumnValueType(
     string FieldType,
     string ReadType,
+    TypedGetter ReadGetter,
     NullHandling NullHandling
 )
 {
@@ -25,6 +27,7 @@ internal readonly record struct ColumnValueType(
             return new ColumnValueType(
                 TypeDisplay.Qualified(fieldType),
                 TypeDisplay.Qualified(underlying),
+                TypedGetters.Of(underlying),
                 NullHandling.ReadAsNull
             );
         }
@@ -33,20 +36,28 @@ internal readonly record struct ColumnValueType(
         {
             var qualified = TypeDisplay.Qualified(fieldType);
 
-            return new ColumnValueType(qualified, qualified, NullHandling.None);
+            return new ColumnValueType(
+                qualified,
+                qualified,
+                TypedGetters.Of(fieldType),
+                NullHandling.None
+            );
         }
 
         var readType = TypeDisplay.Qualified(
             fieldType.WithNullableAnnotation(NullableAnnotation.NotAnnotated)
         );
 
+        var getter = TypedGetters.Of(fieldType);
+
         return fieldType.NullableAnnotation == NullableAnnotation.NotAnnotated
-            ? new ColumnValueType(readType, readType, NullHandling.Reject)
+            ? new ColumnValueType(readType, readType, getter, NullHandling.Reject)
             : new ColumnValueType(
                 TypeDisplay.Qualified(
                     fieldType.WithNullableAnnotation(NullableAnnotation.Annotated)
                 ),
                 readType,
+                getter,
                 NullHandling.ReadAsNull
             );
     }

@@ -6,16 +6,25 @@ namespace Torpor.Sessions;
 /// <summary>The non-generic root, so a catalog can hold models of different entities in one array.</summary>
 internal abstract class EntityModel
 {
-    protected EntityModel(string entityName, string idName, EntityShape shape)
+    protected EntityModel(
+        string entityName,
+        string idName,
+        string persistenceName,
+        EntityShape shape
+    )
     {
         EntityName = entityName;
         IdName = idName;
+        PersistenceName = persistenceName;
         Shape = shape;
     }
 
     public string EntityName { get; }
 
     public string IdName { get; }
+
+    /// <summary>The generated persistence type the model closes over, for diagnostics.</summary>
+    public string PersistenceName { get; }
 
     public EntityShape Shape { get; }
 
@@ -27,8 +36,13 @@ internal abstract class EntityModel<TEntity, TId> : EntityModel
     where TEntity : class
     where TId : notnull, IEquatable<TId>
 {
-    protected EntityModel(EntityShape shape)
-        : base(typeof(TEntity).FullName ?? typeof(TEntity).Name, typeof(TId).Name, shape) { }
+    protected EntityModel(string persistenceName, EntityShape shape)
+        : base(
+            typeof(TEntity).FullName ?? typeof(TEntity).Name,
+            typeof(TId).Name,
+            persistenceName,
+            shape
+        ) { }
 }
 
 /// <summary>
@@ -42,7 +56,7 @@ internal sealed class EntityModel<TEntity, TId, TSnapshot, TPersistence> : Entit
     where TPersistence : IEntityPersistence<TEntity, TId, TSnapshot>
 {
     public EntityModel()
-        : base(TPersistence.Shape) { }
+        : base(typeof(TPersistence).Name, TPersistence.Shape) { }
 
     public override void Verify() => TPersistence.Verify();
 }

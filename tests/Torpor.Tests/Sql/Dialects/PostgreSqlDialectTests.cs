@@ -27,6 +27,15 @@ public sealed class PostgreSqlDialectTests
     }
 
     [Test]
+    public async Task RejectsNulInIdentifiers()
+    {
+        await Assert
+            .That(() => Dialect.QuoteIdentifier("ord\0ers"))
+            .Throws<System.ArgumentException>()
+            .WithMessageContaining("NUL");
+    }
+
+    [Test]
     public async Task SelectsByIdWithPositionalPlaceholders()
     {
         var sql = Dialect.SelectById(Orders, PlaceholderStyle.Positional);

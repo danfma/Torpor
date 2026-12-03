@@ -193,6 +193,67 @@ public sealed class IncrementalCachingTests
 
         await Assert.That(registryReasons.Count).IsEqualTo(1);
         await Assert.That(registryReused).IsTrue();
+
+        // Without duplicate entities the TORP0023 step has nothing to pair with the compilation.
+        await Assert
+            .That(
+                result.TrackedSteps.TryGetValue(MappingGenerator.DuplicateStep, out var duplicates)
+                    ? duplicates.SelectMany(step => step.Outputs).Count()
+                    : 0
+            )
+            .IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task IdentifierTypeEditInMappingRegeneratesRegistry()
+    {
+        // The registry closes MappingCatalog.Add over TId, so the identifier type is part of it.
+        const string domain = """
+            namespace Shop;
+
+            public sealed class Ticket
+            {
+                private System.Guid _id;
+                private long _number;
+            }
+            """;
+
+        const string mapping = """
+            using Shop;
+            using Torpor.Mapping;
+
+            namespace Shop.Persistence;
+
+            public sealed class TicketMapping : ClassMapping<Ticket>
+            {
+                public TicketMapping()
+                {
+                    Table("tickets");
+                    Id<System.Guid>("_id");
+                }
+            }
+            """;
+
+        var compilation = GeneratorHarness.CompilationWithDomainSources(mapping, domain);
+        var original = compilation.SyntaxTrees.First();
+
+        var edited = compilation.ReplaceSyntaxTree(
+            original,
+            original.WithChangedText(
+                SourceText.From(
+                    mapping.Replace("Id<System.Guid>(\"_id\")", "Id<long>(\"_number\")")
+                )
+            )
+        );
+
+        var registryReasons = RunAfterEdit(compilation, edited)
+            .TrackedSteps[MappingGenerator.RegistryStep]
+            .SelectMany(step => step.Outputs)
+            .Select(output => output.Reason);
+
+        await Assert
+            .That(string.Join(",", registryReasons))
+            .IsEqualTo(nameof(IncrementalStepRunReason.Modified));
     }
 
     /// <summary>Run reasons of the read step for outputs that are mappings (not filtered classes).</summary>

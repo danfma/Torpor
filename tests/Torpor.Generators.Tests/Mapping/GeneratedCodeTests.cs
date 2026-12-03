@@ -158,7 +158,7 @@ public sealed class GeneratedCodeTests
         var source = PersistenceSource(ShopSources.ValidBody);
 
         await Assert.That(source).Contains("internal readonly struct OrderSnapshot");
-        await Assert.That(source).Contains("internal static class OrderPersistence");
+        await Assert.That(source).Contains("internal sealed class OrderPersistence");
     }
 
     [Test]
@@ -172,7 +172,17 @@ public sealed class GeneratedCodeTests
 
         await Assert
             .That(registry)
-            .Contains("Verify(failures, global::Shop.Persistence.OrderPersistence.Verify);");
+            .Contains(
+                "catalog.Add<global::Shop.Persistence.OrderPersistence, global::Shop.Order, "
+                    + "global::System.Guid, global::Shop.Persistence.OrderSnapshot>();"
+            );
+
+        await Assert
+            .That(registry)
+            .Contains(
+                "Verify<global::Shop.Persistence.OrderPersistence, global::Shop.Order, "
+                    + "global::System.Guid, global::Shop.Persistence.OrderSnapshot>(failures);"
+            );
     }
 
     [Test]
@@ -244,17 +254,28 @@ public sealed class GeneratedCodeTests
             .That(string.Join(",", run.GeneratedTrees.Select(tree => FileName(tree))))
             .IsEqualTo("OrderMapping.g.cs,TorporMappings.g.cs");
 
-        await Assert.That(registry).Contains("Verify(failures, global::OrderPersistence.Verify);");
+        await Assert
+            .That(registry)
+            .Contains(
+                "catalog.Add<global::OrderPersistence, global::Shop.Order, global::System.Guid, "
+                    + "global::OrderSnapshot>();"
+            );
     }
 
     [Test]
-    public async Task ColumnsAreExposedReadOnly()
+    public async Task CachesTheShapeWithTheIdentifierAsKey()
     {
         var source = PersistenceSource(ShopSources.ValidBody);
 
         await Assert
             .That(source)
-            .Contains("new global::System.Collections.ObjectModel.ReadOnlyCollection<string>(");
+            .Contains(
+                "private static readonly global::Torpor.Sql.EntityShape CachedShape =\n"
+                    + "        global::Torpor.Sql.EntityShape.Create(\n"
+                    + "            \"orders\",\n"
+                    + "            new string[] { \"id\", \"number\", \"notes\", \"version\", \"total_amount\" },\n"
+                    + "            new string[] { \"id\" });"
+            );
     }
 
     [Test]

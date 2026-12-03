@@ -1,6 +1,19 @@
+using System;
 using System.Linq;
 using System.Threading.Tasks;
 using Torpor.Mapping;
+using MismatchedOrderContract = Torpor.Samples.Tests.Contract.PersistenceContract<
+    Torpor.Samples.Tests.Mismatches.MismatchedOrderPersistence,
+    Ordering.Domain.Orders.Order,
+    Ordering.Domain.Orders.OrderId,
+    Torpor.Samples.Tests.Mismatches.MismatchedOrderSnapshot
+>;
+using ThrowingEntityContract = Torpor.Samples.Tests.Contract.PersistenceContract<
+    Torpor.Samples.Tests.Mismatches.ThrowingEntityPersistence,
+    Torpor.Samples.Tests.Mismatches.ThrowingEntity,
+    System.Guid,
+    Torpor.Samples.Tests.Mismatches.ThrowingEntitySnapshot
+>;
 
 namespace Torpor.Samples.Tests.Mismatches;
 
@@ -11,7 +24,7 @@ public sealed class VerifyTests
     {
         var error = await Assert
             .That(global::Torpor.Samples.Tests.TorporMappings.VerifyAll)
-            .Throws<System.AggregateException>();
+            .Throws<AggregateException>();
 
         var entities = error!
             .InnerExceptions.OfType<MappingMismatchException>()
@@ -31,7 +44,7 @@ public sealed class VerifyTests
     public async Task ReportsEveryMismatchedField()
     {
         var error = await Assert
-            .That(MismatchedOrderPersistence.Verify)
+            .That(MismatchedOrderContract.Verify)
             .Throws<MappingMismatchException>();
 
         await Assert.That(error!.Entity).IsEqualTo("Ordering.Domain.Orders.Order");
@@ -49,7 +62,7 @@ public sealed class VerifyTests
     public async Task ReportsConstructorFailuresOtherThanMissingMembers()
     {
         var error = await Assert
-            .That(ThrowingEntityPersistence.Verify)
+            .That(ThrowingEntityContract.Verify)
             .Throws<MappingMismatchException>();
 
         await Assert

@@ -130,8 +130,20 @@ public sealed class PostgreSqlDialect : ISqlDialect
         }
     }
 
+    /// <summary>
+    /// Quotes an identifier. PostgreSQL identifiers cannot contain NUL, and a NUL would truncate the
+    /// statement in drivers that pass it as a C string, so it is rejected instead of escaped.
+    /// </summary>
     private static StringBuilder AppendIdentifier(StringBuilder sql, string identifier)
     {
+        if (identifier.Contains('\0', StringComparison.Ordinal))
+        {
+            throw new ArgumentException(
+                "A PostgreSQL identifier cannot contain the NUL character.",
+                nameof(identifier)
+            );
+        }
+
         sql.Append('"');
 
         foreach (var character in identifier)
