@@ -17,7 +17,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- Slice 3 session internals (MappingCatalog.TryGet) are exercised directly by the unit tests. -->
+    <!-- Session internals (catalog, statements, entry table) are exercised directly by the unit tests. -->
     <InternalsVisibleTo Include="Torpor.Tests" />
   </ItemGroup>
 

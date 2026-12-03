@@ -2,12 +2,26 @@ using System;
 
 namespace Torpor.Samples.Tests.Orders;
 
-/// <summary>One row with the columns of the generated order hydrator, positioned on the row.</summary>
+/// <summary>Rows with the columns of the generated order hydrator.</summary>
 internal static class OrderRows
 {
     public static RowReader Single(Guid id, string status, string? notes, DateTimeOffset? placedAt)
     {
-        var reader = new RowReader([
+        var reader = new RowReader(Columns(id, status, notes, placedAt));
+
+        reader.Read();
+
+        return reader;
+    }
+
+    /// <summary>The columns of one order row, for a reader that is not positioned yet.</summary>
+    public static (string Name, object? Value)[] Columns(
+        Guid id,
+        string status,
+        string? notes,
+        DateTimeOffset? placedAt
+    ) =>
+        [
             ("id", id),
             ("number", "2026-0001"),
             ("status", status),
@@ -16,10 +30,5 @@ internal static class OrderRows
             ("version", 3),
             ("total_amount", 10.5m),
             ("total_currency", "brl"),
-        ]);
-
-        reader.Read();
-
-        return reader;
-    }
+        ];
 }

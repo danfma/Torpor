@@ -1,0 +1,123 @@
+using System;
+using System.Collections.Generic;
+using Torpor.Mapping;
+using Torpor.Sessions.Tracking;
+using Torpor.Sql.Providers;
+
+namespace Torpor.Sessions;
+
+/// <summary>
+/// The frozen, internal form of a <see cref="MappingCatalog"/>: one compiled entry per entity slot,
+/// verified and with its SQL rendered. It is built from a copy of the registrations, so the builder
+/// can change afterwards without reaching it. Thread-safe, because it never changes.
+/// </summary>
+internal sealed class CompiledCatalog
+{
+    private readonly CompiledEntity?[] _entities;
+
+    private CompiledCatalog(CompiledEntity?[] entities) => _entities = entities;
+
+    /// <summary>Gets the number of entity slots a session must hold.</summary>
+    public int SlotCount => _entities.Length;
+
+    /// <summary>Creates the tracker of an entity, checking its identifier type.</summary>
+    /// <exception cref="InvalidOperationException">The entity is not registered, or is identified by another type.</exception>
+    public EntityTracker<TEntity, TId> CreateTracker<TEntity, TId>()
+        where TEntity : class
+        where TId : notnull, IEquatable<TId>
+    {
+        var entity = EntityAt<TEntity>();
+
+        return entity.Model is EntityModel<TEntity, TId> model
+            ? model.CreateTracker(entity.Statements)
+            : throw entity.Model.WrongIdentifier(typeof(TId));
+    }
+
+    /// <summary>Creates the tracker of an entity whose identifier type the caller does not know.</summary>
+    /// <exception cref="InvalidOperationException">The entity is not registered.</exception>
+    public EntityTracker<TEntity> CreateTracker<TEntity>()
+        where TEntity : class
+    {
+        var entity = EntityAt<TEntity>();
+
+        // The slot of TEntity only ever holds a model of TEntity, so this cast cannot fail.
+        return (EntityTracker<TEntity>)entity.Model.CreateTracker(entity.Statements);
+    }
+
+    /// <summary>Creates the error for a caller that named another identifier type for a registered entity.</summary>
+    /// <returns>The exception, naming both identifier types.</returns>
+    public InvalidOperationException WrongIdentifier<TEntity, TId>()
+        where TEntity : class => EntityAt<TEntity>().Model.WrongIdentifier(typeof(TId));
+
+    private CompiledEntity EntityAt<TEntity>()
+        where TEntity : class
+    {
+        var index = EntitySlot<TEntity>.Index;
+
+        return index < _entities.Length && _entities[index] is { } entity
+            ? entity
+            : throw NotRegistered<TEntity>();
+    }
+
+    private static void VerifyAll(ReadOnlySpan<EntityModel?> models)
+    {
+        var failures = new List<MappingMismatchException>();
+
+        foreach (var model in models)
+        {
+            try
+            {
+                model?.Verify();
+            }
+            catch (MappingMismatchException failure)
+            {
+                failures.Add(failure);
+            }
+        }
+
+        if (failures.Count > 0)
+        {
+            throw new AggregateException("Torpor mappings do not match their entities.", failures);
+        }
+    }
+
+    private static InvalidOperationException NotRegistered<TEntity>()
+        where TEntity : class =>
+        new(
+            $"Entity '{typeof(TEntity).FullName}' has no mapping in this session factory. "
+                + $"Expected a ClassMapping<{typeof(TEntity).Name}> (for example {typeof(TEntity).Name}Mapping) "
+                + "registered by the callback passed to SessionFactory.Create, usually TorporMappings.AddTo."
+        );
+
+    /// <summary>Verifies every model against its entity and renders its SQL with the provider's dialect.</summary>
+    /// <param name="registrations">The registered models by slot index; copied, not kept.</param>
+    /// <param name="provider">The database provider.</param>
+    /// <returns>The compiled catalog.</returns>
+    /// <exception cref="AggregateException">One or more mappings do not match their entity.</exception>
+    public static CompiledCatalog Compile(
+        ReadOnlySpan<EntityModel?> registrations,
+        DatabaseProvider provider
+    )
+    {
+        VerifyAll(registrations);
+
+        var entities = new CompiledEntity?[registrations.Length];
+
+        for (var index = 0; index < registrations.Length; index++)
+        {
+            if (registrations[index] is { } model)
+            {
+                entities[index] = new CompiledEntity(
+                    model,
+                    new EntityStatements(
+                        model.Shape,
+                        provider.Dialect,
+                        provider.Binder.Placeholders
+                    )
+                );
+            }
+        }
+
+        return new CompiledCatalog(entities);
+    }
+}

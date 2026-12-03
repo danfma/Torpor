@@ -1,0 +1,238 @@
+using System;
+using System.Data.Common;
+using System.Diagnostics.CodeAnalysis;
+using Torpor.Sql.Binding;
+
+namespace Torpor.Sessions.Tracking;
+
+/// <summary>
+/// The per-session state of one entity type, as the flush sees it: a CPU-only core that finds the
+/// pending writes and prepares their commands, so the sync and async flushes differ only in how
+/// they execute them.
+/// </summary>
+/// <remarks>
+/// A flush calls <see cref="NextWrite"/> and <see cref="PrepareWrite"/> for each pending write,
+/// executes it, and then calls <see cref="AcceptWrites"/> once every write succeeded, or
+/// <see cref="RejectWrites"/> if one failed, so the same changes are written by the next flush.
+/// </remarks>
+internal abstract class EntityTracker
+{
+    /// <summary>Finds the next entry that needs a write and marks it as being written.</summary>
+    /// <param name="start">The entry index to start from.</param>
+    /// <returns>The write, or <c>default</c> when no entry at or after <paramref name="start"/> needs one.</returns>
+    public abstract PendingWrite NextWrite(int start);
+
+    /// <summary>Writes the statement and parameters of a pending write into a command.</summary>
+    /// <param name="write">The write <see cref="NextWrite"/> returned.</param>
+    /// <param name="command">A new command with no parameters.</param>
+    /// <param name="binder">The binder of the command's driver.</param>
+    public abstract void PrepareWrite(
+        in PendingWrite write,
+        DbCommand command,
+        IParameterBinder binder
+    );
+
+    /// <summary>Re-captures the snapshot of every entry the flush wrote.</summary>
+    public abstract void AcceptWrites();
+
+    /// <summary>Returns every entry the failed flush wrote to the state it had before.</summary>
+    public abstract void RejectWrites();
+}
+
+/// <summary>The per-session state of one entity type, as <c>Add</c> sees it.</summary>
+/// <typeparam name="TEntity">The entity type.</typeparam>
+internal abstract class EntityTracker<TEntity> : EntityTracker
+    where TEntity : class
+{
+    /// <summary>Tracks an entity for insert. Adding the instance already tracked does nothing.</summary>
+    /// <param name="entity">The entity.</param>
+    /// <exception cref="InvalidOperationException">Another instance with the same identifier is tracked.</exception>
+    public abstract void Add(TEntity entity);
+}
+
+/// <summary>The per-session state of one entity type, as <c>Get</c> sees it.</summary>
+/// <typeparam name="TEntity">The entity type.</typeparam>
+/// <typeparam name="TId">The identifier type.</typeparam>
+internal abstract class EntityTracker<TEntity, TId> : EntityTracker<TEntity>
+    where TEntity : class
+    where TId : notnull, IEquatable<TId>
+{
+    /// <summary>Looks an identifier up in the identity map.</summary>
+    /// <param name="id">The identifier.</param>
+    /// <param name="entity">The tracked entity, when found.</param>
+    /// <returns><see langword="true"/> if the identifier is tracked.</returns>
+    public abstract bool TryFind(TId id, [MaybeNullWhen(false)] out TEntity entity);
+
+    /// <summary>Writes the statement and key parameters that load one row into a command.</summary>
+    /// <param name="id">The identifier.</param>
+    /// <param name="command">A new command with no parameters.</param>
+    /// <param name="binder">The binder of the command's driver.</param>
+    public abstract void PrepareSelectById(TId id, DbCommand command, IParameterBinder binder);
+
+    /// <summary>
+    /// Hydrates the current row and tracks it as loaded. When its identifier is already tracked, the
+    /// tracked instance wins, so the identity map never holds two instances of one row.
+    /// </summary>
+    /// <param name="reader">The reader positioned on the row.</param>
+    /// <returns>The tracked entity.</returns>
+    public abstract TEntity Load(DbDataReader reader);
+}
+
+/// <summary>
+/// The tracker closed over the generated persistence: every call through
+/// <typeparamref name="TPersistence"/> is static, so its loops are monomorphic.
+/// </summary>
+internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
+    : EntityTracker<TEntity, TId>
+    where TEntity : class
+    where TId : notnull, IEquatable<TId>
+    where TSnapshot : struct
+    where TPersistence : IEntityPersistence<TEntity, TId, TSnapshot>
+{
+    private readonly EntityStatements _statements;
+    private readonly EntityEntryTable<TEntity, TId, TSnapshot> _entries = new();
+
+    private int _pendingWrites;
+
+    public EntityTracker(EntityStatements statements) => _statements = statements;
+
+    public override bool TryFind(TId id, [MaybeNullWhen(false)] out TEntity entity) =>
+        _entries.TryFind(id, out entity);
+
+    public override void PrepareSelectById(TId id, DbCommand command, IParameterBinder binder)
+    {
+        command.CommandText = _statements.SelectById;
+        TPersistence.BindId(id, new ParameterSink(command, binder));
+    }
+
+    public override TEntity Load(DbDataReader reader)
+    {
+        var entity = TPersistence.Hydrate(reader);
+        var id = TPersistence.IdOf(entity);
+
+        if (_entries.TryFind(id, out TEntity? tracked))
+        {
+            return tracked;
+        }
+
+        _entries.AddLoaded(id, entity, TPersistence.Capture(entity));
+
+        return entity;
+    }
+
+    public override void Add(TEntity entity)
+    {
+        ArgumentNullException.ThrowIfNull(entity);
+
+        var id = TPersistence.IdOf(entity);
+
+        if (!_entries.TryFindIndex(id, out var index))
+        {
+            _entries.AddNew(id, entity);
+
+            return;
+        }
+
+        if (!ReferenceEquals(_entries.EntityAt(index), entity))
+        {
+            throw new InvalidOperationException(
+                $"Another instance of '{typeof(TEntity).FullName}' with identifier '{id}' is already tracked by this session."
+            );
+        }
+    }
+
+    public override PendingWrite NextWrite(int start)
+    {
+        for (var index = start; index < _entries.Count; index++)
+        {
+            switch (_entries.StateAt(index))
+            {
+                case EntryState.New:
+                    Mark(index, EntryState.Inserting);
+
+                    return new PendingWrite(index, WriteKind.Insert, default);
+                case EntryState.Loaded:
+                    var changes = TPersistence.Changes(
+                        _entries.EntityAt(index),
+                        in _entries.SnapshotAt(index)
+                    );
+
+                    if (changes.IsEmpty)
+                    {
+                        break;
+                    }
+
+                    Mark(index, EntryState.Updating);
+
+                    return new PendingWrite(index, WriteKind.Update, changes);
+            }
+        }
+
+        return default;
+    }
+
+    public override void PrepareWrite(
+        in PendingWrite write,
+        DbCommand command,
+        IParameterBinder binder
+    )
+    {
+        var entity = _entries.EntityAt(write.Index);
+        var sink = new ParameterSink(command, binder);
+
+        switch (write.Kind)
+        {
+            case WriteKind.Insert:
+                command.CommandText = _statements.Insert;
+                TPersistence.BindInsert(entity, sink);
+
+                break;
+            case WriteKind.Update:
+                command.CommandText = _statements.Update(write.Changes);
+                TPersistence.BindUpdate(entity, write.Changes, sink);
+
+                break;
+            default:
+                throw new ArgumentOutOfRangeException(
+                    nameof(write),
+                    write.Kind,
+                    "Unknown write kind."
+                );
+        }
+    }
+
+    public override void AcceptWrites()
+    {
+        for (var index = 0; _pendingWrites > 0 && index < _entries.Count; index++)
+        {
+            if (_entries.StateAt(index) is EntryState.Inserting or EntryState.Updating)
+            {
+                _entries.MarkLoaded(index, TPersistence.Capture(_entries.EntityAt(index)));
+                _pendingWrites--;
+            }
+        }
+    }
+
+    public override void RejectWrites()
+    {
+        for (var index = 0; _pendingWrites > 0 && index < _entries.Count; index++)
+        {
+            var state = _entries.StateAt(index);
+
+            if (state is EntryState.Inserting or EntryState.Updating)
+            {
+                _entries.SetState(index, StateBefore(state));
+                _pendingWrites--;
+            }
+        }
+    }
+
+    private void Mark(int index, EntryState state)
+    {
+        _entries.SetState(index, state);
+        _pendingWrites++;
+    }
+
+    private static EntryState StateBefore(EntryState writing) =>
+        writing == EntryState.Inserting ? EntryState.New : EntryState.Loaded;
+}

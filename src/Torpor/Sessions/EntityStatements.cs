@@ -1,0 +1,76 @@
+using System.Collections.Concurrent;
+using System.Threading;
+using Torpor.Sql;
+using Torpor.Sql.Dialects;
+
+namespace Torpor.Sessions;
+
+/// <summary>
+/// The SQL of one entity for one session factory. <c>SELECT</c> by key and <c>INSERT</c> are rendered
+/// when the factory is built; an <c>UPDATE</c> is rendered on first use of each set of changed
+/// columns and cached. Thread-safe, because every session of the factory shares it.
+/// </summary>
+/// <remarks>
+/// The <c>UPDATE</c> cache is bounded by <see cref="MaxCachedUpdates"/>. Once it is full, a set of
+/// changes not in the cache is rendered on every use and not cached, so an <c>UPDATE</c> always sets
+/// only the changed columns. The bound is approximate under concurrent first use: two threads may
+/// both cache before either is counted.
+/// </remarks>
+internal sealed class EntityStatements
+{
+    /// <summary>The number of distinct <c>UPDATE</c> statements cached per entity.</summary>
+    public const int MaxCachedUpdates = 64;
+
+    private readonly EntityShape _shape;
+    private readonly ISqlDialect _dialect;
+    private readonly PlaceholderStyle _placeholders;
+    private readonly ConcurrentDictionary<ColumnSet, string> _updates = new();
+
+    private int _cachedUpdates;
+
+    public EntityStatements(EntityShape shape, ISqlDialect dialect, PlaceholderStyle placeholders)
+    {
+        _shape = shape;
+        _dialect = dialect;
+        _placeholders = placeholders;
+        SelectById = dialect.SelectById(shape, placeholders);
+        Insert = dialect.Insert(shape, placeholders);
+    }
+
+    /// <summary>Gets the statement that loads one row by its key.</summary>
+    public string SelectById { get; }
+
+    /// <summary>Gets the statement that inserts one row with every column.</summary>
+    public string Insert { get; }
+
+    /// <summary>Gets the <c>UPDATE</c> that sets exactly the changed columns, cached while the cache has room.</summary>
+    /// <param name="changes">The changed columns; never empty and never a key column.</param>
+    /// <returns>The SQL text; its parameters are the changed columns in ascending order, then the key.</returns>
+    public string Update(ColumnSet changes)
+    {
+        if (_updates.TryGetValue(changes, out var cached))
+        {
+            return cached;
+        }
+
+        if (Volatile.Read(ref _cachedUpdates) >= MaxCachedUpdates)
+        {
+            return Render(changes);
+        }
+
+        return _updates.GetOrAdd(
+            changes,
+            static (mask, statements) => statements.Cache(mask),
+            this
+        );
+    }
+
+    private string Cache(ColumnSet changes)
+    {
+        Interlocked.Increment(ref _cachedUpdates);
+
+        return Render(changes);
+    }
+
+    private string Render(ColumnSet changes) => _dialect.Update(_shape, changes, _placeholders);
+}
