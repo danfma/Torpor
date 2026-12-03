@@ -487,3 +487,6 @@ $RECYCLE.BIN/
 
 # Vim temporary swap files
 *.swp
+
+# Agent worktrees (Claude Code)
+/.claude/worktrees/

@@ -26,6 +26,8 @@ internal sealed class MappingReader
     private readonly List<MemberMap> _members = [];
     private readonly List<string> _tables = [];
 
+    private int _blockingCount;
+
     private MappingReader(
         SemanticModel model,
         INamedTypeSymbol entity,
@@ -39,6 +41,8 @@ internal sealed class MappingReader
         _memberNames = new GeneratedMemberNames(typeStem);
         _cancellation = cancellation;
     }
+
+    private bool HasBlockingDiagnostics => _blockingCount > 0;
 
     private MappingResult ReadMapping(ClassDeclarationSyntax declaration, INamedTypeSymbol mapping)
     {
@@ -87,8 +91,8 @@ internal sealed class MappingReader
         ReportUnusableComponentAccessors(declaration);
         ReportGeneratedTypeConflicts(declaration, mapping, typeStem);
 
-        // The only decision point: any diagnostic above rejects the mapping.
-        return Result(_diagnostics.Count > 0 ? null : MapOf(mapping, typeStem));
+        // The only decision point: any blocking diagnostic above rejects the mapping.
+        return Result(HasBlockingDiagnostics ? null : MapOf(mapping, typeStem));
     }
 
     /// <summary>The map of a mapping read without diagnostics, so its single table is known.</summary>
@@ -218,6 +222,7 @@ internal sealed class MappingReader
         }
 
         RequireVisible(target.FieldType, root.Call);
+        RequireKnownNullability(target, root.Call);
 
         var settings = ReadModifiers(modifiers, target.FieldType, allowDeclaredOn: true);
         var columnName = settings.Column ?? ColumnNaming.ColumnName(target.Name);
@@ -277,7 +282,7 @@ internal sealed class MappingReader
         RequireVisible(component, call);
 
         var fields = new ComponentFields(component);
-        var errorsBefore = _diagnostics.Count;
+        var errorsBefore = _blockingCount;
 
         var columns = ExpressionsOf(lambda.ExpressionBody, lambda.Block)
             .Select(expression => ReadComponentColumn(expression, component, fields, name))
@@ -286,7 +291,7 @@ internal sealed class MappingReader
 
         // A failed column call was already reported; "maps no column" or "leaves fields unmapped"
         // would only repeat it.
-        if (_diagnostics.Count > errorsBefore)
+        if (_blockingCount > errorsBefore)
         {
             return;
         }
@@ -333,6 +338,7 @@ internal sealed class MappingReader
         }
 
         RequireVisible(target.FieldType, root.Call);
+        RequireKnownNullability(target, root.Call);
 
         var settings = ReadModifiers(chain.Modifiers, target.FieldType, allowDeclaredOn: false);
         var columnName = settings.Column ?? ColumnNaming.ColumnName(ownerName + target.Name);
@@ -652,6 +658,20 @@ internal sealed class MappingReader
     }
 
     /// <summary>
+    /// Reports (TORP0020, non-blocking) a reference type whose top-level nullability is unknown
+    /// because it was declared with nullable annotations disabled.
+    /// </summary>
+    private void RequireKnownNullability(FieldTarget target, SyntaxNode node)
+    {
+        var type = target.FieldType;
+
+        if (type.IsReferenceType && type.NullableAnnotation == NullableAnnotation.None)
+        {
+            Report(MappingDiagnostics.ObliviousNullability, node, target.Description);
+        }
+    }
+
+    /// <summary>
     /// Counts the calls to <paramref name="method"/> the constructor attempts, valid or not, so a
     /// call that failed to read (and was reported) is not reported again as missing.
     /// </summary>
@@ -797,19 +817,25 @@ internal sealed class MappingReader
         DiagnosticDescriptor descriptor,
         SyntaxNode node,
         params string[] arguments
-    ) =>
-        _diagnostics.Add(
-            new PipelineDiagnostic(descriptor, SourceSpan.Of(node), EquatableArray.From(arguments))
-        );
+    ) => Add(descriptor, SourceSpan.Of(node), arguments);
 
     private void Report(
         DiagnosticDescriptor descriptor,
         SyntaxToken token,
         params string[] arguments
-    ) =>
-        _diagnostics.Add(
-            new PipelineDiagnostic(descriptor, SourceSpan.Of(token), EquatableArray.From(arguments))
-        );
+    ) => Add(descriptor, SourceSpan.Of(token), arguments);
+
+    private void Add(DiagnosticDescriptor descriptor, SourceSpan? span, string[] arguments)
+    {
+        var diagnostic = new PipelineDiagnostic(descriptor, span, EquatableArray.From(arguments));
+
+        _diagnostics.Add(diagnostic);
+
+        if (diagnostic.IsBlocking)
+        {
+            _blockingCount++;
+        }
+    }
 
     private MappingResult Result(EntityMap? map) => new(map, EquatableArray.From(_diagnostics));
 

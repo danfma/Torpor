@@ -1,5 +1,10 @@
 #nullable disable
 
+// TORP0020 is an error by default: Torpor honours nullable reference types and an oblivious type
+// has no declared nullability. This pragma is the opt-out (an .editorconfig severity works too);
+// the column is then read as nullable, which the tests of this scenario assert.
+#pragma warning disable TORP0020
+
 using System;
 using Torpor.Mapping;
 

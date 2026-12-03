@@ -35,6 +35,58 @@ public sealed class IncrementalCachingTests
     }
 
     [Test]
+    public async Task UnrelatedFileLeavesDiagnosticFreeMappingOutOfTheReportingStep()
+    {
+        var compilation = GeneratorHarness.Compilation(ShopSources.Mapping(ShopSources.ValidBody));
+
+        var edited = compilation.AddSyntaxTrees(
+            CSharpSyntaxTree.ParseText(
+                "namespace Other; public sealed class Unrelated : System.Exception { }",
+                (CSharpParseOptions)compilation.SyntaxTrees.First().Options
+            )
+        );
+
+        var result = RunAfterEdit(compilation, edited);
+
+        var reporting = ReportingStepsOf(result).SelectMany(step => step.Outputs);
+
+        var reasons = ReadReasons(result);
+
+        await Assert.That(reporting).IsEmpty();
+
+        await Assert
+            .That(
+                reasons.All(reason =>
+                    reason is IncrementalStepRunReason.Cached or IncrementalStepRunReason.Unchanged
+                )
+            )
+            .IsTrue();
+    }
+
+    [Test]
+    public async Task MappingWithDiagnosticsReachesTheReportingStep()
+    {
+        var compilation = GeneratorHarness.Compilation(
+            "#nullable disable\n"
+                + ShopSources.Mapping(
+                    """
+                    Table("orders");
+                    Id<Guid>("_id");
+                    Field<string>("_notes");
+                    """
+                )
+        );
+
+        var result = GeneratorHarness
+            .Driver()
+            .RunGenerators(compilation)
+            .GetRunResult()
+            .Results.Single();
+
+        await Assert.That(ReportingStepsOf(result).SelectMany(step => step.Outputs)).IsNotEmpty();
+    }
+
+    [Test]
     public async Task TriviaEditInMappingFileKeepsModelUnchanged()
     {
         // Editing the mapping's own file makes Roslyn re-run the transform for it; the model must
@@ -156,6 +208,12 @@ public sealed class IncrementalCachingTests
             .RunGenerators(edited)
             .GetRunResult()
             .Results.Single();
+
+    /// <summary>The outputs of the diagnostics step; none when it never ran.</summary>
+    private static List<IncrementalGeneratorRunStep> ReportingStepsOf(GeneratorRunResult result) =>
+        result.TrackedSteps.TryGetValue(MappingGenerator.DiagnosticStep, out var steps)
+            ? [.. steps]
+            : [];
 
     private static List<IncrementalStepRunReason> ReadReasons(GeneratorRunResult result) =>
         result

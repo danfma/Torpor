@@ -1,4 +1,5 @@
 using Microsoft.CodeAnalysis;
+using Torpor.Generators.Pipeline;
 
 namespace Torpor.Generators.Mapping.Reading;
 
@@ -175,5 +176,19 @@ internal static class MappingDiagnostics
         Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true
+    );
+
+    /// <summary>
+    /// The only non-blocking rule: users may lower its severity or suppress it, and the mapping then
+    /// still generates, reading NULL into the oblivious reference type as null.
+    /// </summary>
+    public static readonly DiagnosticDescriptor ObliviousNullability = new(
+        "TORP0020",
+        "Nullability is unknown",
+        "Nullability of {0} is unknown because nullable annotations are disabled; enable nullable reference types (#nullable enable) where it is declared",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        customTags: [PipelineDiagnostic.NonBlockingTag]
     );
 }

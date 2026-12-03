@@ -76,13 +76,26 @@ public sealed class OrderMapping : ClassMapping<Order>
 | TORP0017 | Field, converter and provider types are accessible to the generated sibling class (not private/protected nested, not `file`) |
 | TORP0018 | `Property(...)` targets a property declared on the entity itself; an inherited one gets the backing-field workaround in the message |
 | TORP0019 | Names are not empty |
+| TORP0020 | A mapped column's reference type has known top-level nullability: not oblivious (`#nullable disable`, or declared in code compiled without nullable annotations). **Non-blocking**: see below |
+
+TORP0020 is the only non-blocking rule. Every other diagnostic rejects the mapping it belongs to
+and nothing is generated; TORP0020 is reported (an error by default) but the mapping still
+generates, so a user who lowers its severity in `.editorconfig`
+(`dotnet_diagnostic.TORP0020.severity = none`) or suppresses it with
+`#pragma warning disable TORP0020` gets code with the read-as-null fallback. A rule is non-blocking
+through the `NonBlocking` custom tag on its descriptor, and only blocking diagnostics reject a mapping.
 
 Errors do not cascade: an invalid `Table(...)` reports TORP0002 only, and a component lambda with
 an error skips TORP0009/TORP0016. DSL arguments are matched by parameter, so named arguments and
 `(x) => x.P` lambdas work. Class-level diagnostics point at the class identifier.
 
-Diagnostics carry a file and span location (`Location.Create(path, span, lineSpan)`) instead of a
-`SyntaxTree`, so the pipeline model stays cacheable.
+Diagnostics store a file path and a span instead of a `SyntaxTree`, so the pipeline model stays
+cacheable. When the diagnostic is reported, the location is rebuilt on the compilation's own tree
+(found by a unique, non-empty path, with the span inside it); the external-file location
+(`Location.Create(path, span, lineSpan)`) is only the fallback, and pragmas cannot reach it.
+
+A `DiagnosticAnalyzer` reporting these rules is the canonical future evolution: it would bring
+native pragma and `.editorconfig` handling and keep the work out of the generator pipeline.
 
 **Startup verification.** For each mapping the generator emits `<Stem>Persistence.Verify()`, where
 `<Stem>` is the mapping class name without the `Mapping` suffix (`OrderMapping` →
@@ -123,7 +136,9 @@ therefore have no side effects.
   declared field type, because `Verify()` cannot see reference nullability (`string` and `string?`
   are one runtime type):
   - `T?` value types and annotated reference types (`string?`) read NULL as null;
-  - reference types declared in a `#nullable disable` mapping (oblivious) are treated as nullable;
+  - oblivious reference types (declared without nullable annotations) are a TORP0020 error by
+    default; only when the user opts out of that rule is NULL read as null (`ReadAsNull`, and the
+    field is generated as `string?`);
   - non-annotated reference types (`string`) throw `InvalidOperationException` naming the column
     and the field, instead of an obscure provider cast error;
   - non-nullable value types do no `IsDBNull` check (hot path), so NULL fails with the provider's
@@ -135,7 +150,11 @@ therefore have no side effects.
   `string _x` lets NULL into a non-nullable field. `Property(...)` uses the entity's declaration.
   Component columns are compared with the real struct field (TORP0015, skipped when either side
   is oblivious) and hydrated with the real field's type, so an oblivious mapping cannot let NULL
-  into a non-nullable struct field. Only the top-level annotation is compared (`List<string?>`
+  into a non-nullable struct field; only an oblivious real field falls back to the mapping's type.
+  TORP0020 is reported at the DSL call whenever the type finally used is oblivious: a
+  `Field<T>`/`Id<T>` argument written in a `#nullable disable` mapping, a `Property(...)` of an
+  entity compiled without nullable annotations, or a component column whose effective type is
+  oblivious. Only the top-level annotation is compared (`List<string?>`
   vs `List<string>` is not reported).
 
   A converter is never called for NULL (decide in ADR-0004 whether converters may map NULL).
