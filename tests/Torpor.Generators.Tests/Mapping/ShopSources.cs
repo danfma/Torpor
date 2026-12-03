@@ -13,6 +13,8 @@ internal static class ShopSources
             private int _version;
 
             public int Version => _version;
+
+            public int Revision { get; private set; }
         }
 
         public readonly record struct Money
@@ -21,6 +23,8 @@ internal static class ShopSources
 
             public decimal Amount { get; }
         }
+
+        public readonly record struct Quantity(int Value, string Unit);
 
         public sealed class Customer { }
 

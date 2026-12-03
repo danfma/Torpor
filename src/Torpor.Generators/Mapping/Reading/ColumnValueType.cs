@@ -3,30 +3,52 @@ using Microsoft.CodeAnalysis;
 namespace Torpor.Generators.Mapping.Reading;
 
 /// <summary>
-/// How a field's type is read from its column: the field type itself, the type the data reader
-/// returns (the underlying type of <c>T?</c>) and whether the column may be NULL.
+/// How a field's type is read from its column: the field type as generated code names it, the type
+/// the data reader returns (the underlying type of <c>T?</c>) and what a NULL column becomes.
 /// </summary>
-internal readonly record struct ColumnValueType(string FieldType, string ReadType, bool IsNullable)
+/// <remarks>
+/// A reference type's nullability is an annotation, invisible at run time, so it is taken from the
+/// mapping: <c>string?</c> reads NULL as null, <c>string</c> rejects NULL with a descriptive
+/// exception, and a nullable-oblivious <c>string</c> (<c>#nullable disable</c>) reads NULL as null
+/// and is generated as <c>string?</c>, so the generated code stays warning-free.
+/// </remarks>
+internal readonly record struct ColumnValueType(
+    string FieldType,
+    string ReadType,
+    NullHandling NullHandling
+)
 {
     public static ColumnValueType Of(ITypeSymbol fieldType)
     {
-        var underlying = NullableValueUnderlying(fieldType);
-
-        var readType = underlying
-            ?? fieldType.WithNullableAnnotation(NullableAnnotation.NotAnnotated);
-
-        var isNullable =
-            underlying is not null
-            || (
-                fieldType.IsReferenceType
-                && fieldType.NullableAnnotation == NullableAnnotation.Annotated
+        if (NullableValueUnderlying(fieldType) is { } underlying)
+        {
+            return new ColumnValueType(
+                TypeDisplay.Qualified(fieldType),
+                TypeDisplay.Qualified(underlying),
+                NullHandling.ReadAsNull
             );
+        }
 
-        return new ColumnValueType(
-            TypeDisplay.Qualified(fieldType),
-            TypeDisplay.Qualified(readType),
-            isNullable
+        if (!fieldType.IsReferenceType)
+        {
+            var qualified = TypeDisplay.Qualified(fieldType);
+
+            return new ColumnValueType(qualified, qualified, NullHandling.None);
+        }
+
+        var readType = TypeDisplay.Qualified(
+            fieldType.WithNullableAnnotation(NullableAnnotation.NotAnnotated)
         );
+
+        return fieldType.NullableAnnotation == NullableAnnotation.NotAnnotated
+            ? new ColumnValueType(readType, readType, NullHandling.Reject)
+            : new ColumnValueType(
+                TypeDisplay.Qualified(
+                    fieldType.WithNullableAnnotation(NullableAnnotation.Annotated)
+                ),
+                readType,
+                NullHandling.ReadAsNull
+            );
     }
 
     /// <summary><c>int?</c> → <c>int</c>; null for any other type.</summary>

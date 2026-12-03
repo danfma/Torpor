@@ -5,17 +5,19 @@ namespace Torpor.Generators.Mapping.Emission;
 /// <summary>A field read from one column.</summary>
 internal sealed class ScalarMemberWriter(MemberMap member) : IMemberWriter
 {
-    public void WriteHydration(CodeWriter code, int firstOrdinal)
-    {
-        var value = ColumnReadExpression.For(member.Columns[0], firstOrdinal);
+    private const string Accessors = EntityMap.AccessorsClass;
 
-        code.Line($"Accessors.{member.AccessorName}(entity) = {value};");
+    public void WriteHydration(CodeWriter code, int firstOrdinal, string table)
+    {
+        var value = ColumnReadExpression.For(member.Columns[0], firstOrdinal, table);
+
+        code.Line($"{Accessors}.{member.AccessorName}(entity) = {value};");
     }
 
     public void WriteVerification(CodeWriter code)
     {
         var description = GeneratedSyntax.Literal(member.Description);
-        var probe = $"static () => {{ _ = Accessors.{member.AccessorName}(null!); }}";
+        var probe = $"static () => {{ _ = {Accessors}.{member.AccessorName}(null!); }}";
 
         code.Line($"ProbeField(problems, {description}, {probe});");
     }

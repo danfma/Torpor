@@ -72,7 +72,7 @@ internal static class MappingDiagnostics
     public static readonly DiagnosticDescriptor DuplicateMember = new(
         "TORP0008",
         "Duplicate member name",
-        "Member name '{0}' is mapped more than once or is reserved by the generated code",
+        "Member name '{0}' is mapped more than once",
         Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true
@@ -90,7 +90,7 @@ internal static class MappingDiagnostics
     public static readonly DiagnosticDescriptor UnsupportedMappingClass = new(
         "TORP0010",
         "Unsupported mapping class",
-        "A mapping must be a non-generic, non-nested class declared in a single part",
+        "A mapping must be a non-generic, non-nested and non-partial class",
         Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true
@@ -118,6 +118,51 @@ internal static class MappingDiagnostics
         "TORP0013",
         "Repeated mapping setting",
         "'{0}' is set more than once on the same member; only one is allowed",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor InvalidMemberName = new(
+        "TORP0014",
+        "Invalid member name",
+        "Member name '{0}', derived from '{1}', is not a valid C# identifier or is reserved by the generated code",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor ComponentFieldMismatch = new(
+        "TORP0015",
+        "Component field mismatch",
+        "Component '{0}' has no instance field {1} of type '{2}'",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor UnmappedComponentField = new(
+        "TORP0016",
+        "Unmapped component field",
+        "Component '{0}' does not map {1}, which hydration would leave at its default value",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor InaccessibleType = new(
+        "TORP0017",
+        "Type is not accessible to the generated code",
+        "Type '{0}' is not accessible to the generated persistence code; declare it internal or public, outside private, protected and file types",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor InheritedProperty = new(
+        "TORP0018",
+        "Inherited property",
+        "Property '{0}' is declared on base class '{1}'; map its backing field instead: Field<{2}>(\"<{0}>k__BackingField\").DeclaredOn<{1}>()",
         Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true

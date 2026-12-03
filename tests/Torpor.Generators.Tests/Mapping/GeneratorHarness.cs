@@ -29,23 +29,17 @@ internal static class GeneratorHarness
         CompileReferenceAssembly(ShopSources.Domain)
     );
 
+    private static readonly MetadataReference TorporReference = MetadataReference.CreateFromFile(
+        typeof(ClassMapping<>).Assembly.Location
+    );
+
+    /// <summary>The infrastructure compilation, referencing the shop domain's reference assembly.</summary>
     public static CSharpCompilation Compilation(params string[] sources) =>
-        CSharpCompilation.Create(
-            "Shop.Persistence",
-            sources.Select(
-                (source, index) =>
-                    CSharpSyntaxTree.ParseText(source, ParseOptions, $"Source{index}.cs")
-            ),
-            [
-                .. Framework,
-                MetadataReference.CreateFromFile(typeof(ClassMapping<>).Assembly.Location),
-                DomainReference.Value,
-            ],
-            new CSharpCompilationOptions(
-                OutputKind.DynamicallyLinkedLibrary,
-                nullableContextOptions: NullableContextOptions.Enable
-            )
-        );
+        Create(sources, [.. Framework, TorporReference, DomainReference.Value]);
+
+    /// <summary>A compilation whose domain comes from <paramref name="sources"/> too.</summary>
+    public static CSharpCompilation CompilationWithDomainSources(params string[] sources) =>
+        Create(sources, [.. Framework, TorporReference]);
 
     public static GeneratorDriver Driver() =>
         CSharpGeneratorDriver.Create(
@@ -93,4 +87,21 @@ internal static class GeneratorHarness
 
         return MetadataReference.CreateFromImage(image.ToArray());
     }
+
+    private static CSharpCompilation Create(
+        string[] sources,
+        ImmutableArray<MetadataReference> references
+    ) =>
+        CSharpCompilation.Create(
+            "Shop.Persistence",
+            sources.Select(
+                (source, index) =>
+                    CSharpSyntaxTree.ParseText(source, ParseOptions, $"Source{index}.cs")
+            ),
+            references,
+            new CSharpCompilationOptions(
+                OutputKind.DynamicallyLinkedLibrary,
+                nullableContextOptions: NullableContextOptions.Enable
+            )
+        );
 }

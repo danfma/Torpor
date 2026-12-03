@@ -11,6 +11,8 @@ namespace Torpor.Generators.Mapping.Emission;
 /// </summary>
 internal sealed class PersistenceEmitter
 {
+    private const string Accessors = EntityMap.AccessorsClass;
+
     private const string ProblemsParameter = $"{GeneratedSyntax.StringList} problems";
 
     private const string ReportFailure =
@@ -106,6 +108,10 @@ internal sealed class PersistenceEmitter
             _map.Columns.Select(column => GeneratedSyntax.Literal(column.ColumnName))
         );
 
+        // A read-only wrapper: a bare array would let callers corrupt the shared column list.
+        var readOnlyColumns =
+            $"new {GeneratedSyntax.ReadOnlyStringCollection}(new string[] {{ {columns} }})";
+
         _code.Line($"/// <summary>Generated persistence code for {SeeEntity}.</summary>");
         _code.Line(GeneratedSyntax.Attribute);
         _code.Open($"internal static class {_map.PersistenceType}");
@@ -113,7 +119,7 @@ internal sealed class PersistenceEmitter
         _code.Line();
         _code.Line(ColumnsSummary);
         _code.Line($"public static {GeneratedSyntax.ReadOnlyStringList} Columns {{ get; }} =");
-        _code.Line($"    new string[] {{ {columns} }};");
+        _code.Line($"    {readOnlyColumns};");
         _code.Line();
         WriteHydrate();
         _code.Line();
@@ -140,7 +146,7 @@ internal sealed class PersistenceEmitter
 
         _code.Line(HydrateSummary);
         _code.Open($"public static {_map.EntityType} Hydrate({GeneratedSyntax.DataReader} reader)");
-        _code.Line($"var entity = Accessors.{EntityMap.ReservedAccessor}();");
+        _code.Line($"var entity = {Accessors}.{EntityMap.ReservedAccessor}();");
 
         foreach (
             var (writer, firstOrdinal) in _writers.Zip(firstOrdinals, (writer, ordinal) =>
@@ -148,7 +154,7 @@ internal sealed class PersistenceEmitter
             )
         )
         {
-            writer.WriteHydration(_code, firstOrdinal);
+            writer.WriteHydration(_code, firstOrdinal, _map.Table);
         }
 
         _code.Line();
@@ -160,7 +166,7 @@ internal sealed class PersistenceEmitter
     {
         var arguments = string.Join(
             ", ",
-            _map.Members.Select(member => $"Accessors.{member.AccessorName}(entity)")
+            _map.Members.Select(member => $"{Accessors}.{member.AccessorName}(entity)")
         );
 
         _code.Line("/// <summary>Captures the mapped state, to compare at flush time.</summary>");
@@ -215,7 +221,7 @@ internal sealed class PersistenceEmitter
         // The constructor really runs: any exception is a problem, including NullReferenceException.
         _code.Open($"private static void ProbeConstructor({ProblemsParameter}, string member)");
         _code.Open("try");
-        _code.Line($"_ = Accessors.{EntityMap.ReservedAccessor}();");
+        _code.Line($"_ = {Accessors}.{EntityMap.ReservedAccessor}();");
         _code.Close();
         _code.Open($"catch ({GeneratedSyntax.MissingMemberException})");
         _code.Line(ReportMissing);
@@ -252,7 +258,7 @@ internal sealed class PersistenceEmitter
 
     private void WriteAccessors()
     {
-        _code.Open("private static class Accessors");
+        _code.Open($"private static class {Accessors}");
         _code.Line(GeneratedSyntax.ConstructorAccessorAttribute);
         _code.Line($"public static extern {_map.EntityType} {EntityMap.ReservedAccessor}();");
 
@@ -278,7 +284,7 @@ internal sealed class PersistenceEmitter
     private static string Comparison(MemberMap member)
     {
         var comparer = $"{GeneratedSyntax.EqualityComparer}<{member.FieldType}>.Default";
-        var current = $"Accessors.{member.AccessorName}(entity)";
+        var current = $"{Accessors}.{member.AccessorName}(entity)";
 
         return $"!{comparer}.Equals({current}, snapshot.{member.Name})";
     }

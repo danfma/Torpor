@@ -1,3 +1,5 @@
+using Torpor.Generators.Emission;
+
 namespace Torpor.Generators.Mapping.Emission;
 
 /// <summary>
@@ -6,25 +8,42 @@ namespace Torpor.Generators.Mapping.Emission;
 /// </summary>
 internal static class ColumnReadExpression
 {
-    public static string For(ColumnMap column, int ordinal)
+    public static string For(ColumnMap column, int ordinal, string table)
     {
         // A converter is declared for the field's own type (nullability included).
         var value = column.Conversion is { } conversion
-            ? Converted(column, conversion, ordinal)
+            ? Converted(conversion, ordinal)
             : $"reader.GetFieldValue<{column.ReadType}>({ordinal})";
 
-        // An explicit default(T?): a bare `default` would take the type of the other branch, so a
-        // NULL DateTimeOffset? column would become 0001-01-01 instead of null.
-        return column.IsNullable
-            ? $"reader.IsDBNull({ordinal}) ? default({column.FieldType}) : {value}"
-            : value;
+        return column.NullHandling switch
+        {
+            // An explicit default(T?): a bare `default` would take the type of the other branch, so
+            // a NULL DateTimeOffset? column would become 0001-01-01 instead of null.
+            NullHandling.ReadAsNull =>
+                $"reader.IsDBNull({ordinal}) ? default({column.FieldType}) : {value}",
+
+            // A non-nullable reference type is the same runtime type as its nullable form, so
+            // without this check NULL would surface as an obscure provider cast error.
+            NullHandling.Reject =>
+                $"reader.IsDBNull({ordinal}) ? throw {NullColumnError(column, table)} : {value}",
+
+            _ => value,
+        };
     }
 
-    private static string Converted(ColumnMap column, ColumnConversion conversion, int ordinal)
+    private static string Converted(ColumnConversion conversion, int ordinal)
     {
-        var converter = $"{conversion.Converter}, {column.FieldType}, {conversion.Provider}";
+        var converter = $"{conversion.Converter}, {conversion.Domain}, {conversion.Provider}";
         var provided = $"reader.GetFieldValue<{conversion.Provider}>({ordinal})";
 
         return $"FromProvider<{converter}>({provided})";
+    }
+
+    private static string NullColumnError(ColumnMap column, string table)
+    {
+        var message =
+            $"Column {column.ColumnName} of {table} is NULL but {column.Description} is not nullable";
+
+        return $"new {GeneratedSyntax.InvalidOperationException}({GeneratedSyntax.Literal(message)})";
     }
 }

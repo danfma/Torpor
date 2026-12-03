@@ -1,7 +1,10 @@
+using System;
+using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Torpor.Generators.Mapping.Emission;
 using Torpor.Generators.Mapping.Reading;
+using Torpor.Generators.Pipeline;
 
 namespace Torpor.Generators.Mapping;
 
@@ -15,39 +18,53 @@ public sealed class MappingGenerator : IIncrementalGenerator
     /// <summary>Tracking name of the transform that reads mappings; used by caching tests.</summary>
     public const string ReadStep = "ReadMappings";
 
+    /// <summary>Tracking name of the per-mapping input of the registry; used by caching tests.</summary>
+    public const string RegistryEntryStep = "RegistryEntries";
+
+    /// <summary>Tracking name of the collected registry input; used by caching tests.</summary>
+    public const string RegistryStep = "Registry";
+
+    private const string ClassMappingName = "ClassMapping";
+
     /// <inheritdoc/>
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
         var results = context
             .SyntaxProvider.CreateSyntaxProvider(
-                static (node, _) => node is ClassDeclarationSyntax { BaseList: not null },
+                static (node, _) => IsMappingCandidate(node),
                 MappingReader.Read
             )
             .WithTrackingName(ReadStep)
             .Where(static result => result is not null)
             .Select(static (result, _) => result!);
 
-        var maps = results
-            .Where(static result => result.Map is not null)
-            .Select(static (result, _) => result.Map!);
-
         context.RegisterSourceOutput(results, Produce);
+
+        // The registry needs only the persistence type names, so a field edit in a mapping does
+        // not regenerate it.
+        var persistenceTypes = results
+            .Where(static result => result.Map is not null)
+            .Select(static (result, _) => result.Map!.QualifiedPersistenceType)
+            .WithTrackingName(RegistryEntryStep)
+            .Collect()
+            .Select(static (types, _) => EquatableArray.From(types.Sort(StringComparer.Ordinal)))
+            .WithTrackingName(RegistryStep);
 
         var assemblyName = context.CompilationProvider.Select(
             static (compilation, _) => compilation.AssemblyName
         );
 
         context.RegisterSourceOutput(
-            maps.Collect().Combine(assemblyName),
+            persistenceTypes.Combine(assemblyName),
             static (production, input) =>
             {
-                var (all, assembly) = input;
+                var (types, assembly) = input;
 
-                if (!all.IsEmpty)
+                if (types.Count > 0)
                 {
                     production.AddSource(
                         MappingRegistryEmitter.HintName,
-                        MappingRegistryEmitter.Emit(all, assembly)
+                        MappingRegistryEmitter.Emit(types, assembly)
                     );
                 }
             }
@@ -66,4 +83,24 @@ public sealed class MappingGenerator : IIncrementalGenerator
             production.AddSource(PersistenceEmitter.HintName(map), PersistenceEmitter.Emit(map));
         }
     }
+
+    /// <summary>
+    /// A cheap syntactic filter: a class with a base type named <c>…ClassMapping</c> or
+    /// <c>…ClassMapping&lt;T&gt;</c>, simple or qualified. The semantic check happens in the reader.
+    /// </summary>
+    private static bool IsMappingCandidate(SyntaxNode node) =>
+        node is ClassDeclarationSyntax { BaseList: { } baseList }
+        && baseList.Types.Any(baseType =>
+            SimpleNameOf(baseType.Type) is { } name
+            && name.EndsWith(ClassMappingName, StringComparison.Ordinal)
+        );
+
+    private static string? SimpleNameOf(TypeSyntax type) =>
+        type switch
+        {
+            SimpleNameSyntax simple => simple.Identifier.ValueText,
+            QualifiedNameSyntax qualified => qualified.Right.Identifier.ValueText,
+            AliasQualifiedNameSyntax aliasQualified => aliasQualified.Name.Identifier.ValueText,
+            _ => null,
+        };
 }

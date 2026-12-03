@@ -48,8 +48,8 @@ public sealed class OrderMapping : ClassMapping<Order>
 | `Table(name)` | table name | build |
 | `Id<T>(field)` / `Field<T>(field)` | private field by **name and declared type** | startup (`Verify()`) |
 | `Property(e => e.P)` | auto-property; writes `<P>k__BackingField` | build (property exists and is public) + startup (backing field) |
-| `Component<T>(field, c => …)` | value-object struct implementing `IEquatable<T>`, flattened into columns (`c.Property`, `c.Field`) | build: struct fields survive in reference assemblies |
-| `.Column(name)` | column name; default is snake_case of the member (`_placedAt` → `placed_at`, component `Total.Amount` → `total_amount`) | build |
+| `Component<T>(field, c => …)` | value-object struct implementing `IEquatable<T>`, flattened into columns (`c.Property`, `c.Field`) | build: each `c.Field`/`c.Property` must exist on the struct with that type (TORP0015), and every instance field of the struct must be mapped (TORP0016); struct fields survive in reference assemblies |
+| `.Column(name)` | column name; default is snake_case of the member, with a run of capitals as one word (`_placedAt` → `placed_at`, `CustomerID` → `customer_id`, component `Total.Amount` → `total_amount`). This convention is a schema contract: changing it later breaks existing tables | build |
 | `.ConvertedBy<TConverter, TProvider>()` | read through `IValueConverter<TField, TProvider>`; `TField` is the declared type, including `?` (a `string?` field needs an `IValueConverter<string?, …>`) | build (generic constraint) |
 | `.DeclaredOn<TBase>()` | the accessor names the base class that declares the field (ADR-0001) | build (`TBase` is a base class) + startup |
 
@@ -64,12 +64,21 @@ public sealed class OrderMapping : ClassMapping<Order>
 | TORP0005 | Exactly one parameterless instance constructor |
 | TORP0006 | No duplicate column names |
 | TORP0007 | The `DeclaredOn` type is a base class of the entity |
-| TORP0008 | No duplicate member names; `Instantiate` is reserved by the generated code |
+| TORP0008 | No member name is mapped more than once |
 | TORP0009 | A component is a struct implementing `IEquatable<T>` (dirty checking compares it whole) and maps at least one column |
 | TORP0010 | The mapping class is not generic, not nested and not `partial` |
 | TORP0011 | The mapping class name ends with `Mapping` and has a stem (`OrderMapping`), so generated names are unique per namespace |
 | TORP0012 | No existing type in the mapping's namespace is named `<Stem>Persistence` or `<Stem>Snapshot` |
 | TORP0013 | A setting (`Column`, `ConvertedBy`, `DeclaredOn`) appears at most once per chain |
+| TORP0014 | The member name derived from a field (`_x` → `X`, `<P>k__BackingField` → `P`) is a valid identifier and not reserved (`Accessors`, `Instantiate`, generated type names, `object` members) |
+| TORP0015 | A component `Field`/`Property` exists on the struct with exactly that type |
+| TORP0016 | Every instance field of a component struct is mapped (otherwise hydration leaves it at default) |
+| TORP0017 | Field, converter and provider types are accessible to the generated sibling class (not private/protected nested, not `file`) |
+| TORP0018 | `Property(...)` targets a property declared on the entity itself; an inherited one gets the backing-field workaround in the message |
+
+Errors do not cascade: an invalid `Table(...)` reports TORP0002 only, and a component lambda with
+an error skips TORP0009/TORP0016. DSL arguments are matched by parameter, so named arguments and
+`(x) => x.P` lambdas work. Class-level diagnostics point at the class identifier.
 
 Diagnostics carry a file and span location (`Location.Create(path, span, lineSpan)`) instead of a
 `SyntaxTree`, so the pipeline model stays cacheable.
@@ -108,8 +117,17 @@ therefore have no side effects.
     `EqualityComparer<T>.Default` and does not box;
   - `Verify()`;
   - private `[UnsafeAccessor]` declarations.
-- `Hydrate` uses `GetFieldValue<T>` by ordinal and `IValueConverter`. NULL columns use an explicit
-  `default(T?)`. A bare `default` took the type of the other branch: a test caught a NULL
+- `Columns` is a read-only collection, so callers cannot corrupt the shared SQL column list.
+- `Hydrate` uses `GetFieldValue<T>` by ordinal and `IValueConverter`. NULL handling follows the
+  declared field type, because `Verify()` cannot see reference nullability (`string` and `string?`
+  are one runtime type):
+  - `T?` value types and annotated reference types (`string?`) read NULL as null;
+  - reference types declared in a `#nullable disable` mapping (oblivious) are treated as nullable;
+  - non-annotated reference types (`string`) throw `InvalidOperationException` naming the column
+    and the field, instead of an obscure provider cast error.
+
+  A converter is never called for NULL (decide in ADR-0004 whether converters may map NULL).
+  NULL value columns use an explicit `default(T?)`. A bare `default` took the type of the other branch: a test caught a NULL
   `DateTimeOffset?` being read as `0001-01-01`. The read path is **provisional** until ADR-0004.
 
 ## Consequences
@@ -124,8 +142,12 @@ therefore have no side effects.
   synchronous loading (§7 risk 13).
 - Open: properties with a hand-written setter and no auto-property backing field must be mapped
   with `Field<T>`. `Verify()` reports the missing `<P>k__BackingField` otherwise.
-- Open: an auto-property **inherited** from a base class cannot use `Property(...)` (the accessor
-  would target the entity). Workaround: `Field<T>("<P>k__BackingField").DeclaredOn<TBase>()`.
+- An auto-property **inherited** from a base class cannot use `Property(...)` (TORP0018). Map
+  `Field<T>("<P>k__BackingField").DeclaredOn<TBase>()` instead; the member is named `P`.
+- The syntax predicate looks for a base type whose name ends with `ClassMapping`. A mapping
+  that derives through a `using` alias with another name is not seen.
+- Open: generated hint names are not normalised for case (two mappings in namespaces that differ
+  only by case are an unhandled edge).
 - Open: `Component(...)` has no `DeclaredOn`; a component field declared in a base class is not
   supported yet.
 - Open: generated code is called directly (`OrderPersistence.Hydrate`). The runtime contract the

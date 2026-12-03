@@ -182,6 +182,16 @@ Option A, chosen by the owner:
 - [x] `samples/Ordering` (`Ordering.Domain` clean, `Ordering.Persistence` with the mapping and the generator as analyzer) + `tests/Torpor.Samples.Tests`: hydrate / capture / dirty / `Verify()` run against the generated code
 - [x] `docs/adr/0002-mapping-dsl.md` (DSL shape, static-extraction rules, startup verification) and `docs/adr/0003-generator-placement.md` (mappings and generator in the infrastructure project, reference-assembly visibility, interceptors per compilation; risks 3/4); update spec §8.3 and risks 2–4
 
+Blind review after merge (`agy`, 2026-12-03) found three majors the four reviewer rounds missed.
+All were fixed on `fix/mapping-blind-review` with TORP0014–TORP0018:
+- the backing-field workaround generated invalid identifiers;
+- reference nullability was invisible to `Verify()`;
+- components were not checked at build, and unmapped struct fields stayed default.
+
+The same branch fixed the minors: token spans, no cascades, acronym column names, inaccessible
+types, pipeline predicate/registry, a read-only `Columns`, arguments by parameter. It also added
+the missing tests: 127 tests, AOT samples 30/30.
+
 Follow-ups from the Phase 2 reviews (not blocking; do them when Phase 3 grows the DSL):
 - Split `MappingReader` (~660 lines): a DSL-chain reader and a whole-mapping rules validator
   (TORP0004/0006/0008/0012) working on the built `EntityMap`; dispatch DSL methods through a
@@ -249,7 +259,7 @@ generated code, `IValueConverter` namespace). Today tests call `OrderPersistence
 ## Phase 3: Walking skeleton on PostgreSQL
 Status: Not started
 
-- [ ] Core ports in `Torpor` (named by capability): SQL dialect (identifier quoting, parameter placeholders, `INSERT`/`UPDATE`/`SELECT by id` rendering) and typed parameter binding; decide whether they are one or two ports (risk 11) **and the read path for value objects** (`IValueConverter` vs provider-specific reads vs `ISqlParamBinder<T>`, risk 12) in `docs/adr/0004-dialect-and-binding-ports.md`; the same ADR fixes the **runtime contract of generated code** (how the session factory finds and drives each `<Stem>Persistence`: interfaces with static abstract members, a generated registry, or both — today tests call it directly); adjust the Phase 2 hydrator (`ColumnReadExpression`) accordingly
+- [ ] Core ports in `Torpor` (named by capability): SQL dialect (identifier quoting, parameter placeholders, `INSERT`/`UPDATE`/`SELECT by id` rendering) and typed parameter binding; decide whether they are one or two ports (risk 11) **and the read path for value objects** (`IValueConverter` vs provider-specific reads vs `ISqlParamBinder<T>`, risk 12) in `docs/adr/0004-dialect-and-binding-ports.md`; the same ADR fixes the **runtime contract of generated code** (how the session factory finds and drives each `<Stem>Persistence`: interfaces with static abstract members, a generated registry, or both — today tests call it directly); whether converters may map NULL (today they never see it); adjust the Phase 2 hydrator (`ColumnReadExpression`) accordingly
 - [ ] `ISessionFactory` / `ISession` minimal surface: `Get<TEntity, TId>`, `Add`, `Flush`, explicit transaction (`BeginTransaction`/`Commit`/`Rollback`), `Dispose`/`DisposeAsync`; async variants for I/O
 - [ ] `IdentityMap<TEntity, TId>` and `EntityEntryTable<TEntity, TId, TSnapshot>` (contiguous snapshots), wired to the generated code from Phase 2
 - [ ] `src/Torpor.Npgsql`: PostgreSQL dialect + `NpgsqlParameter<T>` binding; AOT-safe data source setup (verify `NpgsqlSlimDataSourceBuilder` or equivalent); package metadata like `Torpor`
