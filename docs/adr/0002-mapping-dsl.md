@@ -76,14 +76,17 @@ public sealed class OrderMapping : ClassMapping<Order>
 | TORP0016 | Every instance field of a component struct is mapped (otherwise hydration leaves it at default) |
 | TORP0017 | Field, converter and provider types are accessible to the generated sibling class (not private/protected nested, not `file`) |
 | TORP0018 | `Property(...)` targets a property declared on the entity itself; an inherited one gets the backing-field workaround in the message |
-| TORP0019 | Names are not empty |
+| TORP0019 | Names are not empty or whitespace (an empty table or column name would only fail when the generated shape is first used) |
 | TORP0020 | A mapped column's reference type has known top-level nullability: not oblivious (`#nullable disable`, or declared in code compiled without nullable annotations). **Non-blocking**: see below |
 | TORP0021 | The instance `ConvertedBy<TConverter, TProvider>()` is not used on a nullable field (`T?` value type, or reference type annotated `?`): converters never receive NULL, so such a field needs the lifted `ConvertedBy<TConverter, TDomain, TProvider>()`. Oblivious types are TORP0020's and are not reported twice |
-| TORP0022 | The `Id<T>` type is non-nullable and implements `IEquatable<T>`, because it closes `IEntityPersistence<TEntity, TId, TSnapshot>` (`TId : notnull, IEquatable<TId>`) and keys the identity map (ADR-0004). An oblivious reference type is TORP0020's: it is read as non-nullable, since a key is never NULL. Enums do not implement `IEquatable<TEnum>`, so an enum identifier needs a converter |
-| TORP0023 | An entity is mapped at most once per assembly: `TorporMappings.AddTo` registers every mapping and a `MappingCatalog` holds one per entity, so a second mapping would make `AddTo` throw at run time. Reported on each mapping of that entity, from the registry stage where all mappings are collected. Each mapping still generates its own code; only the registry is affected: it keeps `VerifyAll()` and leaves `AddTo` out |
+| TORP0022 | The `Id<T>` type is non-nullable and implements `IEquatable<T>`, because it closes `IEntityPersistence<TEntity, TId, TSnapshot>` (`TId : notnull, IEquatable<TId>`) and keys the identity map (ADR-0004). An oblivious reference type is TORP0020's: it is read as non-nullable, since a key is never NULL. Enums do not implement `IEquatable<TEnum>`, so an enum identifier must be wrapped in a value object that implements `IEquatable<T>`; a converter does not help, because `TId` is always the field type and never the converter's provider type |
+| TORP0023 | An entity is mapped at most once per assembly: `TorporMappings.AddTo` registers every mapping and a `MappingCatalog` holds one per entity, so a second mapping would make `AddTo` throw at run time. Reported on each mapping of that entity, from the registry stage where all mappings are collected. Each mapping still generates its own code; only the registry is affected: it keeps `VerifyAll()` and leaves `AddTo` out. Entities are compared by CLR identity (nullable annotations, tuple element names and `dynamic` are erased), so `Box<string>` and `Box<string?>` are one entity, as the catalog sees them at run time |
+| TORP0024 | A scalar `Field`/`Property` of a struct type implements `IEquatable<T>`, because the generated `Changes` compares it with `EqualityComparer<T>.Default`, which boxes a struct without it (zero-boxing, ADR-0004). Enums (the comparer is specialised for them), primitives (they implement it) and `Nullable<T>` of a qualifying struct pass. Components are covered by TORP0009 |
 
-TORP0020 is the only non-blocking rule. Every other diagnostic rejects the mapping it belongs to
-and nothing is generated; TORP0020 is reported (an error by default) but the mapping still
+TORP0020 is the only non-blocking rule of a mapping. Every other per-mapping diagnostic rejects the
+mapping it belongs to and nothing is generated. TORP0023 is different: it belongs to the registry
+stage, where all mappings are collected, so it rejects no mapping, only the registry's `AddTo`.
+TORP0020 is reported (an error by default) but the mapping still
 generates, so a user who lowers its severity in `.editorconfig`
 (`dotnet_diagnostic.TORP0020.severity = none`) or suppresses it with
 `#pragma warning disable TORP0020` gets code with the read-as-null fallback. A rule is non-blocking

@@ -28,8 +28,8 @@ internal sealed class RecordingBinder : IParameterBinder
             new BoundParameter(typeof(T), string.Create(CultureInfo.InvariantCulture, $"{value}"))
         );
 
-    public void AddNull<T>(DbCommand command) =>
-        _parameters.Add(new BoundParameter(typeof(T), null));
+    public void AddNull<T>(DbCommand command)
+        where T : notnull => _parameters.Add(new BoundParameter(typeof(T), null));
 
     /// <summary>The parameters in binding order: <c>Type:value</c>, or <c>Type:NULL</c> for AddNull.</summary>
     public override string ToString() => string.Join(" | ", _parameters);

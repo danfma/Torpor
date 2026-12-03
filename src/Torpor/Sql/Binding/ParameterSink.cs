@@ -31,6 +31,7 @@ public readonly struct ParameterSink
         where T : notnull => _binder.Add(_command, value);
 
     /// <summary>Appends a typed NULL parameter.</summary>
-    /// <typeparam name="T">The provider type of the column the NULL is written to.</typeparam>
-    public void AddNull<T>() => _binder.AddNull<T>(_command);
+    /// <typeparam name="T">The provider type of the column the NULL is written to; never nullable.</typeparam>
+    public void AddNull<T>()
+        where T : notnull => _binder.AddNull<T>(_command);
 }

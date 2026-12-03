@@ -57,24 +57,17 @@ public sealed class MappingGenerator : IIncrementalGenerator
 
         // The registry needs only the type names of each registration, so a field edit in a
         // mapping does not regenerate it.
-        var registryEntries = results
+        var registry = results
             .Where(static result => result.Map is not null)
             .Select(static (result, _) => result.Map!.RegistryEntry)
             .WithTrackingName(RegistryEntryStep)
             .Collect()
-            .Select(
-                static (entries, _) =>
-                    EquatableArray.From(
-                        entries.OrderBy(entry => entry.Persistence, StringComparer.Ordinal)
-                    )
-            )
+            .Select(static (entries, _) => MappingRegistry.Of(entries))
             .WithTrackingName(RegistryStep);
 
         // Duplicates are found where every mapping is collected, one value per duplicate mapping;
         // like other diagnostics, only those are paired with the compilation, to locate the class.
-        var duplicates = registryEntries.SelectMany(
-            static (entries, _) => DuplicateMapping.In(entries)
-        );
+        var duplicates = registry.SelectMany(static (registry, _) => registry.Duplicates);
 
         context.RegisterSourceOutput(
             duplicates.Combine(context.CompilationProvider).WithTrackingName(DuplicateStep),
@@ -85,21 +78,18 @@ public sealed class MappingGenerator : IIncrementalGenerator
             static (compilation, _) => compilation.AssemblyName
         );
 
-        context.RegisterSourceOutput(
-            registryEntries.Combine(assemblyName),
-            static (production, input) =>
-            {
-                var (entries, assembly) = input;
+        context.RegisterSourceOutput(registry.Combine(assemblyName), static (production, input) =>
+        {
+            var (mappings, assembly) = input;
 
-                if (entries.Count > 0)
-                {
-                    production.AddSource(
-                        MappingRegistryEmitter.HintName,
-                        MappingRegistryEmitter.Emit(entries, assembly)
-                    );
-                }
+            if (mappings.Entries.Count > 0)
+            {
+                production.AddSource(
+                    MappingRegistryEmitter.HintName,
+                    MappingRegistryEmitter.Emit(mappings, assembly)
+                );
             }
-        );
+        });
     }
 
     private static void ReportDiagnostics(
@@ -121,7 +111,7 @@ public sealed class MappingGenerator : IIncrementalGenerator
     )
     {
         var (duplicate, compilation) = input;
-        var mapping = compilation.Assembly.GetTypeByMetadataName(duplicate.Mapping);
+        var mapping = compilation.Assembly.GetTypeByMetadataName(duplicate.MappingMetadataName);
 
         production.ReportDiagnostic(
             Diagnostic.Create(

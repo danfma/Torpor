@@ -171,8 +171,8 @@ internal static class MappingDiagnostics
 
     public static readonly DiagnosticDescriptor EmptyName = new(
         "TORP0019",
-        "Mapping name is empty",
-        "Name passed to '{0}' must not be empty",
+        "Mapping name is empty or whitespace",
+        "Name passed to '{0}' must not be empty or whitespace",
         Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true
@@ -214,6 +214,15 @@ internal static class MappingDiagnostics
         "TORP0023",
         "Entity mapped more than once",
         "Entity '{0}' is mapped more than once in this assembly ({1}); a catalog holds one mapping per entity",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor BoxingComparison = new(
+        "TORP0024",
+        "Field type would be boxed by dirty checking",
+        "Field type '{0}' is a struct that does not implement IEquatable<{0}>; dirty checking would box it",
         Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true

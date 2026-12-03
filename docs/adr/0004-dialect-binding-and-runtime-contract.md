@@ -72,12 +72,18 @@ public interface IParameterBinder
 {
     PlaceholderStyle Placeholders { get; }          // "$1" or "@p0"
     void Add<T>(DbCommand command, T value) where T : notnull;
-    void AddNull<T>(DbCommand command);             // typed NULL
+    void AddNull<T>(DbCommand command) where T : notnull;   // typed NULL
 }
 
 namespace Torpor.Sql.Providers;          // above Torpor.Sql, which stays the base vocabulary
 
-public sealed record DatabaseProvider(ISqlDialect Dialect, IParameterBinder Binder, DbDataSource DataSource);
+public sealed record DatabaseProvider    // non-positional: ctor and init accessors reject null, so `with` cannot bypass it
+{
+    public DatabaseProvider(ISqlDialect dialect, IParameterBinder binder, DbDataSource dataSource);
+    public ISqlDialect Dialect { get; init; }
+    public IParameterBinder Binder { get; init; }
+    public DbDataSource DataSource { get; init; }
+}
 
 // Torpor.Npgsql
 var provider = NpgsqlProvider.Create(dataSource);   // PostgreSqlDialect + NpgsqlParameterBinder
@@ -371,6 +377,13 @@ and are now fixed; ADR-0002 "Generated code" shows the resulting shape.
   if the mask contains it, so `UPDATE … SET "id" = …` cannot be bound. A changed identifier is
   invisible to the flush: the session keys its identity map on `IdOf` at load or add time and
   never re-reads it as a change.
+- **Update preconditions.** `BindUpdate` throws `ArgumentException` on an empty `ColumnSet`
+  (the session skips clean entities instead of issuing an `UPDATE` with no `SET`), and
+  `ISqlDialect.Update` rejects a mask that contains a key ordinal with `ArgumentException`, so both
+  ports enforce identity immutability independently.
+- **Zero boxing in `Changes`.** Field comparison uses `EqualityComparer<T>.Default`; a struct field
+  type that does not implement `IEquatable<T>` would box, so the generator rejects it (TORP0024).
+  Enums, primitives and `Nullable<T>` of a qualifying `T` pass.
 - **Parameter order** is the one `ISqlDialect` documents, checked by a sample test that renders
   `PostgreSqlDialect.Update` for the same mask and compares the binder's record: `BindUpdate`
   walks the `ColumnSet` enumerator (ascending) and binds the key last.

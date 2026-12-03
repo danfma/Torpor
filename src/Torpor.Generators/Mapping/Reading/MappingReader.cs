@@ -106,6 +106,8 @@ internal sealed class MappingReader
             TypeDisplay.Qualified(_entity),
             TypeDisplay.Readable(_entity),
             _entity.Name,
+            ClrIdentity.MetadataNameOf(mapping),
+            ClrIdentity.KeyOf(_entity),
             _tables[0],
             EquatableArray.From(_members)
         );
@@ -230,6 +232,10 @@ internal sealed class MappingReader
         if (isIdentifier)
         {
             RequireValidIdentifier(read, root.Call);
+        }
+        else
+        {
+            RequireUnboxedComparison(read.FieldType, root.Call);
         }
 
         var settings = ReadModifiers(modifiers, read, allowDeclaredOn: true);
@@ -681,7 +687,7 @@ internal sealed class MappingReader
             return null;
         }
 
-        if (name.Length == 0)
+        if (string.IsNullOrWhiteSpace(name))
         {
             Report(MappingDiagnostics.EmptyName, dsl.Call, dsl.Method.Name);
 
@@ -773,6 +779,31 @@ internal sealed class MappingReader
             Report(MappingDiagnostics.InvalidIdentifierType, node, TypeDisplay.Readable(type));
         }
     }
+
+    /// <summary>
+    /// Reports (TORP0024) a scalar struct that does not implement <c>IEquatable</c> of itself:
+    /// <c>EqualityComparer&lt;T&gt;.Default</c> would box it on every dirty check. Enums (the comparer
+    /// is specialised for them) and primitives (which implement it) pass, and so does
+    /// <c>Nullable&lt;T&gt;</c> of a struct that qualifies.
+    /// </summary>
+    private void RequireUnboxedComparison(ITypeSymbol fieldType, SyntaxNode node)
+    {
+        var type = UnderlyingOfNullable(fieldType) ?? fieldType;
+
+        var boxes =
+            type is { IsValueType: true, TypeKind: not TypeKind.Enum }
+            && !IsEquatableToItself(type);
+
+        if (boxes)
+        {
+            Report(MappingDiagnostics.BoxingComparison, node, TypeDisplay.Readable(type));
+        }
+    }
+
+    private static ITypeSymbol? UnderlyingOfNullable(ITypeSymbol type) =>
+        type.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T
+            ? ((INamedTypeSymbol)type).TypeArguments[0]
+            : null;
 
     /// <summary>Reports a type that the generated code, a sibling of the mapping, could not name.</summary>
     private void RequireVisible(ITypeSymbol type, SyntaxNode node)

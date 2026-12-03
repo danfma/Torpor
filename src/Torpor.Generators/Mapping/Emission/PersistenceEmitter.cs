@@ -13,34 +13,17 @@ namespace Torpor.Generators.Mapping.Emission;
 /// </summary>
 internal sealed class PersistenceEmitter
 {
-    private const string ProblemsParameter = $"{GeneratedSyntax.StringList} problems";
-
-    private const string ReportFailure =
-        "problems.Add(member + \" failed: \" + exception.GetType().Name + \": \" + exception.Message);";
-
-    private const string ReportMissing = "problems.Add(member + \" not found\");";
-
-    private const string ProbeFieldSignature =
-        $"private static void {ProbeField}({ProblemsParameter}, string member, {GeneratedSyntax.Action} probe)";
-
     private const string FromProviderSignature =
         $"private static TDomain {FromProvider}<TConverter, TDomain, TProvider>(TProvider value)";
 
     private const string ToProviderSignature =
         $"private static TProvider {ToProvider}<TConverter, TDomain, TProvider>(TDomain value)";
 
+    private const string OutOfRangeException = GeneratedSyntax.ArgumentOutOfRangeException;
+
     private const string InheritDoc = "/// <inheritdoc />";
 
     private const string Sink = $"{TorporRuntime.ParameterSink} sink";
-
-    private static readonly string[] VerifySummary =
-    [
-        "/// <summary>",
-        "/// Checks at startup that the constructor and every field named by the mapping exist with the",
-        "/// declared types; the build cannot, because private members are not in reference assemblies.",
-        "/// </summary>",
-        $"/// <exception cref=\"{TorporRuntime.MappingMismatchException}\">A member does not match.</exception>",
-    ];
 
     private readonly EntityMap _map;
     private readonly IReadOnlyList<MemberEmission> _members;
@@ -140,9 +123,7 @@ internal sealed class PersistenceEmitter
         _code.Line();
         WriteBindUpdate();
         _code.Line();
-        WriteVerify();
-        _code.Line();
-        WriteProbes();
+        WriteVerification();
         _code.Line();
         WriteConversions();
         _code.Line();
@@ -168,10 +149,11 @@ internal sealed class PersistenceEmitter
 
     private void WriteHydrate()
     {
+        var signature =
+            $"static {_map.EntityType} {Contract}.Hydrate({GeneratedSyntax.DataReader} reader)";
+
         _code.Line(InheritDoc);
-        _code.Open(
-            $"static {_map.EntityType} {Contract}.Hydrate({GeneratedSyntax.DataReader} reader)"
-        );
+        _code.Open(signature);
         _code.Line($"var entity = {AccessorsClass}.{Instantiate}();");
 
         foreach (var member in _members)
@@ -273,8 +255,14 @@ internal sealed class PersistenceEmitter
             $"Not an updatable column ordinal of {_map.Table}."
         );
 
+        var noChanges = GeneratedSyntax.Literal("An UPDATE needs at least one changed column.");
+
         _code.Line(InheritDoc);
         _code.Open($"static void {Contract}.BindUpdate({parameters})");
+        _code.Open("if (changes.IsEmpty)");
+        _code.Line($"throw new {GeneratedSyntax.ArgumentException}({noChanges}, nameof(changes));");
+        _code.Close();
+        _code.Line();
         _code.Open("foreach (var ordinal in changes)");
         _code.Open("switch (ordinal)");
 
@@ -287,9 +275,7 @@ internal sealed class PersistenceEmitter
         }
 
         _code.Line("default:");
-        _code.Line(
-            $"    throw new {GeneratedSyntax.ArgumentOutOfRangeException}(nameof(changes), ordinal, {outOfRange});"
-        );
+        _code.Line($"    throw new {OutOfRangeException}(nameof(changes), ordinal, {outOfRange});");
         _code.Close();
         _code.Close();
         _code.Line();
@@ -297,61 +283,14 @@ internal sealed class PersistenceEmitter
         _code.Close();
     }
 
-    private void WriteVerify()
+    private void WriteVerification()
     {
-        var constructor = "parameterless constructor of " + _map.EntityName;
-        var entity = GeneratedSyntax.Literal(_map.EntityDisplayName);
-        var mismatch = TorporRuntime.MappingMismatchException;
+        var writers = _members.Select(member => member.Writer).ToList();
+        var verification = new MappingVerificationWriter(_code, _map, Contract, writers);
 
-        _code.Lines(VerifySummary);
-        _code.Open($"static void {Contract}.Verify()");
-        _code.Line($"var problems = new {GeneratedSyntax.StringList}();");
+        verification.WriteVerify();
         _code.Line();
-        _code.Line($"{ProbeConstructor}(problems, {GeneratedSyntax.Literal(constructor)});");
-
-        foreach (var member in _members)
-        {
-            member.Writer.WriteVerification(_code);
-        }
-
-        _code.Line();
-        _code.Open("if (problems.Count > 0)");
-        _code.Line($"throw new {mismatch}({entity}, problems);");
-        _code.Close();
-        _code.Close();
-    }
-
-    private void WriteProbes()
-    {
-        // The constructor really runs: any exception is a problem, including NullReferenceException.
-        _code.Open($"private static void {ProbeConstructor}({ProblemsParameter}, string member)");
-        _code.Open("try");
-        _code.Line($"_ = {AccessorsClass}.{Instantiate}();");
-        _code.Close();
-        _code.Open($"catch ({GeneratedSyntax.MissingMemberException})");
-        _code.Line(ReportMissing);
-        _code.Close();
-        _code.Open($"catch ({GeneratedSyntax.Exception} exception)");
-        _code.Line(ReportFailure);
-        _code.Close();
-        _code.Close();
-        _code.Line();
-
-        // Field probes pass a null instance: NullReferenceException means the accessor resolved.
-        _code.Open(ProbeFieldSignature);
-        _code.Open("try");
-        _code.Line("probe();");
-        _code.Close();
-        _code.Open($"catch ({GeneratedSyntax.NullReferenceException})");
-        _code.Line("// The accessor resolved; only the null probe instance failed.");
-        _code.Close();
-        _code.Open($"catch ({GeneratedSyntax.MissingMemberException})");
-        _code.Line(ReportMissing);
-        _code.Close();
-        _code.Open($"catch ({GeneratedSyntax.Exception} exception)");
-        _code.Line(ReportFailure);
-        _code.Close();
-        _code.Close();
+        verification.WriteProbes();
     }
 
     private void WriteConversions()
@@ -388,7 +327,7 @@ internal sealed class PersistenceEmitter
         _code.Close();
     }
 
-    public static string HintName(EntityMap map) => $"{map.QualifiedMappingName}.g.cs";
+    public static string HintName(EntityMap map) => $"{map.MappingMetadataName}.g.cs";
 
     public static string Emit(EntityMap map)
     {

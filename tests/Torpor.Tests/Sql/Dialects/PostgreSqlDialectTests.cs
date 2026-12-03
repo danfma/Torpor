@@ -1,3 +1,4 @@
+using System.Linq;
 using System.Threading.Tasks;
 using Torpor.Sql;
 using Torpor.Sql.Dialects;
@@ -132,6 +133,106 @@ public sealed class PostgreSqlDialectTests
             .That(() =>
                 Dialect.Update(Orders, new ColumnSet().With(9), PlaceholderStyle.Positional)
             )
+            .Throws<System.ArgumentException>();
+    }
+
+    [Test]
+    public async Task RejectsAKeyColumnInAnUpdate()
+    {
+        await Assert
+            .That(() =>
+                Dialect.Update(Orders, new ColumnSet().With(0), PlaceholderStyle.Positional)
+            )
+            .Throws<System.ArgumentException>()
+            .WithMessageContaining("key");
+    }
+
+    [Test]
+    public async Task RejectsAKeyColumnMixedWithChangedColumns()
+    {
+        var changed = new ColumnSet().With(1).With(0);
+
+        await Assert
+            .That(() => Dialect.Update(Orders, changed, PlaceholderStyle.Positional))
+            .Throws<System.ArgumentException>();
+    }
+
+    [Test]
+    public async Task UpdatesColumnsBeyondTheInlineMask()
+    {
+        var names = Enumerable.Range(0, 70).Select(index => $"c{index}").ToArray();
+        var shape = EntityShape.Create("wide", names, ["c0"]);
+        var changed = new ColumnSet().With(65).With(2);
+
+        await Assert
+            .That(Dialect.Update(shape, changed, PlaceholderStyle.Positional))
+            .IsEqualTo("UPDATE \"wide\" SET \"c2\" = $1, \"c65\" = $2 WHERE \"c0\" = $3");
+    }
+
+    [Test]
+    public async Task RejectsAnOrdinalPastTheShapeBeyondTheInlineMask()
+    {
+        var changed = new ColumnSet().With(70);
+
+        await Assert
+            .That(() => Dialect.Update(Orders, changed, PlaceholderStyle.Positional))
+            .Throws<System.ArgumentException>()
+            .WithMessageContaining("out of range");
+    }
+
+    [Test]
+    public async Task RejectsAnUnknownPlaceholderStyleInEveryStatement()
+    {
+        var unknown = (PlaceholderStyle)99;
+
+        await Assert
+            .That(() => Dialect.SelectById(Orders, unknown))
+            .Throws<System.ArgumentOutOfRangeException>();
+
+        await Assert
+            .That(() => Dialect.Insert(Orders, unknown))
+            .Throws<System.ArgumentOutOfRangeException>();
+
+        await Assert
+            .That(() => Dialect.Update(Orders, new ColumnSet().With(1), unknown))
+            .Throws<System.ArgumentOutOfRangeException>();
+    }
+
+    [Test]
+    public async Task EscapesQuotesInTableAndColumnNamesOfEveryStatement()
+    {
+        var shape = EntityShape.Create("or\"ders", ["i\"d", "no\"tes"], ["i\"d"]);
+
+        await Assert
+            .That(Dialect.SelectById(shape, PlaceholderStyle.Positional))
+            .IsEqualTo(
+                "SELECT \"i\"\"d\", \"no\"\"tes\" FROM \"or\"\"ders\" WHERE \"i\"\"d\" = $1"
+            );
+
+        await Assert
+            .That(Dialect.Insert(shape, PlaceholderStyle.Positional))
+            .IsEqualTo("INSERT INTO \"or\"\"ders\" (\"i\"\"d\", \"no\"\"tes\") VALUES ($1, $2)");
+
+        await Assert
+            .That(Dialect.Update(shape, new ColumnSet().With(1), PlaceholderStyle.Positional))
+            .IsEqualTo("UPDATE \"or\"\"ders\" SET \"no\"\"tes\" = $1 WHERE \"i\"\"d\" = $2");
+    }
+
+    [Test]
+    public async Task RejectsNulInTableAndColumnNamesOfEveryStatement()
+    {
+        var shape = EntityShape.Create("ord\0ers", ["id", "no\0tes"], ["id"]);
+
+        await Assert
+            .That(() => Dialect.SelectById(shape, PlaceholderStyle.Positional))
+            .Throws<System.ArgumentException>();
+
+        await Assert
+            .That(() => Dialect.Insert(shape, PlaceholderStyle.Positional))
+            .Throws<System.ArgumentException>();
+
+        await Assert
+            .That(() => Dialect.Update(shape, new ColumnSet().With(1), PlaceholderStyle.Positional))
             .Throws<System.ArgumentException>();
     }
 }

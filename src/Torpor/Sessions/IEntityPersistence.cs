@@ -53,8 +53,10 @@ public interface IEntityPersistence<TEntity, TId, TSnapshot>
 
     /// <summary>Binds the changed columns in ascending ordinal order, then the key.</summary>
     /// <param name="entity">The entity.</param>
-    /// <param name="changes">The columns to bind.</param>
+    /// <param name="changes">The columns to bind; must not be empty and never holds a key column.</param>
     /// <param name="sink">Where to add the parameters.</param>
+    /// <exception cref="System.ArgumentException"><paramref name="changes"/> is empty.</exception>
+    /// <exception cref="System.ArgumentOutOfRangeException"><paramref name="changes"/> holds a key ordinal or one outside the shape.</exception>
     static abstract void BindUpdate(TEntity entity, ColumnSet changes, ParameterSink sink);
 
     /// <summary>Checks that the mapping agrees with the entity type; throws when it does not.</summary>

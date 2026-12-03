@@ -13,6 +13,8 @@ internal abstract class EntityModel
         EntityShape shape
     )
     {
+        ArgumentNullException.ThrowIfNull(shape);
+
         EntityName = entityName;
         IdName = idName;
         PersistenceName = persistenceName;
@@ -39,7 +41,7 @@ internal abstract class EntityModel<TEntity, TId> : EntityModel
     protected EntityModel(string persistenceName, EntityShape shape)
         : base(
             typeof(TEntity).FullName ?? typeof(TEntity).Name,
-            typeof(TId).Name,
+            typeof(TId).FullName ?? typeof(TId).Name,
             persistenceName,
             shape
         ) { }
@@ -56,7 +58,7 @@ internal sealed class EntityModel<TEntity, TId, TSnapshot, TPersistence> : Entit
     where TPersistence : IEntityPersistence<TEntity, TId, TSnapshot>
 {
     public EntityModel()
-        : base(typeof(TPersistence).Name, TPersistence.Shape) { }
+        : base(typeof(TPersistence).FullName ?? typeof(TPersistence).Name, TPersistence.Shape) { }
 
     public override void Verify() => TPersistence.Verify();
 }

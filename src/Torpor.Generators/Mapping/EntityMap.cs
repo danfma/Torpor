@@ -7,8 +7,10 @@ namespace Torpor.Generators.Mapping;
 
 /// <summary>
 /// Everything the emitter needs about one mapping; only strings and value types, so the pipeline
-/// compares it by value. <c>TypeStem</c> prefixes the generated types: the mapping name without its
-/// <c>Mapping</c> suffix (<c>OrderMapping</c> gives <c>OrderSnapshot</c> and <c>OrderPersistence</c>).
+/// compares it by value. <c>MappingMetadataName</c> is the CLR name of the mapping (no keyword
+/// escapes) and <c>EntityIdentity</c> a key equal for entities that are one CLR type.
+/// <c>TypeStem</c> prefixes the generated types: the mapping name without its <c>Mapping</c> suffix
+/// (<c>OrderMapping</c> gives <c>OrderSnapshot</c> and <c>OrderPersistence</c>).
 /// The reader requires that suffix (TORP0011) and rejects namespaces that already declare one of the
 /// generated names (TORP0012); the compiler keeps mapping names unique per namespace.
 /// </summary>
@@ -19,6 +21,8 @@ internal sealed record EntityMap(
     string EntityType,
     string EntityDisplayName,
     string EntityName,
+    string MappingMetadataName,
+    string EntityIdentity,
     string Table,
     EquatableArray<MemberMap> Members
 )
@@ -43,8 +47,10 @@ internal sealed record EntityMap(
     public RegistryEntry RegistryEntry =>
         new(
             QualifiedMappingName,
+            MappingMetadataName,
             QualifiedPersistenceType,
             EntityType,
+            EntityIdentity,
             Identity.FieldType,
             QualifiedSnapshotType
         );
@@ -193,14 +199,17 @@ internal sealed record ColumnMap(
 internal sealed record ColumnConversion(string Converter, string Domain, string Provider);
 
 /// <summary>
-/// One registration of the per-assembly registry: the mapping's metadata name (to report on it) and
-/// the type arguments of <c>MappingCatalog.Add&lt;TPersistence, TEntity, TId, TSnapshot&gt;()</c>, as
+/// One registration of the per-assembly registry: the mapping's name (for messages), its CLR metadata
+/// name (to find its class), the CLR identity of the entity (to find entities mapped twice) and the
+/// type arguments of <c>MappingCatalog.Add&lt;TPersistence, TEntity, TId, TSnapshot&gt;()</c>, as
 /// generated code names them. Only type names, so edits inside a mapping do not invalidate it.
 /// </summary>
 internal sealed record RegistryEntry(
     string Mapping,
+    string MappingMetadataName,
     string Persistence,
     string Entity,
+    string EntityIdentity,
     string Id,
     string Snapshot
 );

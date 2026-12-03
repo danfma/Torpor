@@ -31,8 +31,11 @@ public interface ISqlDialect
 
     /// <summary>Renders the statement that updates only the changed columns of one row by its key.</summary>
     /// <param name="shape">The entity shape.</param>
-    /// <param name="changed">The ordinals of the columns to set; must not be empty.</param>
+    /// <param name="changed">The ordinals of the columns to set; must not be empty, within the shape and never a key column.</param>
     /// <param name="placeholders">The parameter placeholder style of the driver.</param>
     /// <returns>The SQL text.</returns>
+    /// <exception cref="System.ArgumentException">
+    /// <paramref name="changed"/> is empty, holds an ordinal outside the shape, or holds a key ordinal.
+    /// </exception>
     string Update(EntityShape shape, ColumnSet changed, PlaceholderStyle placeholders);
 }

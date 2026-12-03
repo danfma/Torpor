@@ -291,6 +291,25 @@ public sealed class DiagnosticTests
 
         yield return ("TORP0019", Constructor("""Table("t"); Id<Guid>("_id").Column("");"""));
 
+        yield return ("TORP0019", Constructor("""Table(" "); Id<Guid>("_id");"""));
+
+        yield return ("TORP0019", Constructor("""Table("t"); Id<Guid>("_id").Column(" ");"""));
+
+        yield return (
+            "TORP0019",
+            Constructor("""Table("t"); Id<Guid>("_id"); Field<int>("\t ");""")
+        );
+
+        yield return (
+            "TORP0024",
+            Constructor("""Table("t"); Id<Guid>("_id"); Field<Point>("_point");""")
+        );
+
+        yield return (
+            "TORP0024",
+            Constructor("""Table("t"); Id<Guid>("_id"); Field<Point?>("_point");""")
+        );
+
         yield return ("TORP0019", Constructor("""Table("t"); Id<Guid>("_id"); Field<int>("");"""));
 
         yield return (
@@ -417,7 +436,7 @@ public sealed class DiagnosticTests
 
         await Assert
             .That(SingleMessage(members))
-            .IsEqualTo("Name passed to 'Table' must not be empty");
+            .IsEqualTo("Name passed to 'Table' must not be empty or whitespace");
     }
 
     [Test]

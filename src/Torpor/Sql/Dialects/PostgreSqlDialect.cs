@@ -96,6 +96,14 @@ public sealed class PostgreSqlDialect : ISqlDialect
                 );
             }
 
+            if (shape.KeyOrdinals.Contains(ordinal))
+            {
+                throw new ArgumentException(
+                    $"Column ordinal {ordinal} is a key column of table '{shape.Table}'; a key is never updated.",
+                    nameof(changed)
+                );
+            }
+
             AppendSeparator(sql, parameter);
             AppendIdentifier(sql, shape.ColumnAt(ordinal)).Append(" = ");
             placeholders.AppendPlaceholder(sql, parameter);

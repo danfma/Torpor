@@ -24,14 +24,22 @@ public sealed class LabelPersistenceTests
     }
 
     [Test]
-    public async Task UpdateOfIdentifierOnlyEntityBindsOnlyTheKey()
+    public async Task UpdateOfIdentifierOnlyEntityRejectsAnEmptyColumnSet()
     {
-        var id = Guid.NewGuid();
         var binder = new RecordingBinder();
 
-        LabelContract.BindUpdate(new Label(id), default(ColumnSet), binder.Sink());
+        await Assert
+            .That(() =>
+                LabelContract.BindUpdate(
+                    new Label(Guid.NewGuid()),
+                    default(ColumnSet),
+                    binder.Sink()
+                )
+            )
+            .Throws<ArgumentException>()
+            .WithMessageContaining("at least one changed column");
 
-        await Assert.That(binder.ToString()).IsEqualTo($"Guid:{id}");
+        await Assert.That(binder.Parameters).IsEmpty();
     }
 
     [Test]

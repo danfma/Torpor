@@ -362,6 +362,151 @@ public sealed class RuntimeContractTests
             .Contains("public static void AddTo(");
     }
 
+    [Test]
+    public async Task ReportsTheBoxingMessageForAStructWithoutIEquatable()
+    {
+        const string body = """
+            Table("orders");
+            Id<Guid>("_id");
+            Field<Point>("_point");
+            """;
+
+        var (run, _) = GeneratorHarness.Run(ShopSources.Mapping(body));
+        var diagnostic = run.Diagnostics.Single();
+
+        await Assert.That(diagnostic.Id).IsEqualTo("TORP0024");
+        await Assert.That(run.GeneratedTrees).IsEmpty();
+
+        await Assert
+            .That(diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture))
+            .IsEqualTo(
+                "Field type 'Shop.Point' is a struct that does not implement IEquatable<Shop.Point>; "
+                    + "dirty checking would box it"
+            );
+    }
+
+    [Test]
+    public async Task AcceptsEnumsPrimitivesAndNullableEquatableStructsForDirtyChecking()
+    {
+        // Grade is an enum, Guid and DateTimeOffset implement IEquatable, int? is Nullable of one.
+        var (run, output) = RunWithDomain(ScalarsMapping, ScalarsDomain);
+
+        await Assert.That(run.Diagnostics).IsEmpty();
+        await Assert.That(WarningsAndErrors(output)).IsEmpty();
+    }
+
+    [Test]
+    public async Task ReadsAnEquatableStructIdentifierAsOneScalarColumn()
+    {
+        // Id<T> is a single column read as a scalar, so a struct identifier is never a component.
+        const string body = """
+            Table("orders");
+            Id<Remark>("_remark");
+            """;
+
+        var (run, _) = GeneratorHarness.Run(ShopSources.Mapping(body));
+        var source = Generated(run, "OrderMapping.g.cs");
+
+        await Assert.That(run.Diagnostics).IsEmpty();
+        await Assert
+            .That(source)
+            .Contains("sink.Add<global::Shop.Remark>(Accessors.Remark(entity));");
+    }
+
+    [Test]
+    public async Task BindUpdateRejectsAnEmptyColumnSet()
+    {
+        var source = PersistenceSource(ShopSources.ValidBody);
+
+        await Assert
+            .That(source)
+            .Contains("if (changes.IsEmpty)")
+            .And.Contains(
+                "new global::System.ArgumentException(\"An UPDATE needs at least one changed column.\", nameof(changes));"
+            );
+    }
+
+    [Test]
+    public async Task ReportsEntitiesThatDifferOnlyInErasedMetadataAsOne()
+    {
+        const string domain = """
+            namespace Shop;
+
+            public sealed class Box<T>
+            {
+                private System.Guid _id;
+            }
+            """;
+
+        const string mappings = """
+            using System;
+            using Shop;
+            using Torpor.Mapping;
+
+            namespace Shop.Persistence;
+
+            public sealed class BoxMapping : ClassMapping<Box<string>>
+            {
+                public BoxMapping()
+                {
+                    Table("boxes");
+                    Id<Guid>("_id");
+                }
+            }
+
+            public sealed class NullableBoxMapping : ClassMapping<Box<string?>>
+            {
+                public NullableBoxMapping()
+                {
+                    Table("nullable_boxes");
+                    Id<Guid>("_id");
+                }
+            }
+            """;
+
+        var (run, _) = RunWithDomain(mappings, domain);
+
+        var reported = run
+            .Diagnostics.Select(diagnostic => diagnostic.Id)
+            .OrderBy(id => id, System.StringComparer.Ordinal);
+
+        await Assert.That(string.Join(",", reported)).IsEqualTo("TORP0023,TORP0023");
+        await Assert.That(Generated(run, "TorporMappings.g.cs")).DoesNotContain("AddTo");
+    }
+
+    [Test]
+    public async Task LocatesDuplicateMappingsInNamespacesWithEscapedKeywords()
+    {
+        var second = ShopSources.PersistenceFile(
+            """
+            public sealed class LegacyOrderMapping : ClassMapping<Order>
+            {
+                public LegacyOrderMapping()
+                {
+                    Table("legacy_orders");
+                    Id<Guid>("_id");
+                }
+            }
+            """
+        );
+
+        var (run, _) = GeneratorHarness.Run(
+            ShopSources
+                .Mapping(ShopSources.ValidBody)
+                .Replace("Shop.Persistence", "Shop.@internal"),
+            second.Replace("Shop.Persistence", "Shop.@internal")
+        );
+
+        var locations = run
+            .Diagnostics.Where(diagnostic => diagnostic.Id == "TORP0023")
+            .Select(diagnostic => diagnostic.Location.IsInSource)
+            .ToList();
+
+        await Assert.That(run.GeneratedTrees.Length).IsEqualTo(3);
+        await Assert.That(locations.Count).IsEqualTo(2);
+        await Assert.That(locations.All(inSource => inSource)).IsTrue();
+    }
+
     private static bool IsExplicit(ISymbol? implementation) =>
         implementation switch
         {

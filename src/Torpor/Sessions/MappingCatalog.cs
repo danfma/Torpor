@@ -30,19 +30,20 @@ public sealed class MappingCatalog
         where TSnapshot : struct
     {
         var index = EntitySlot<TEntity>.Index;
-        var model = new EntityModel<TEntity, TId, TSnapshot, TPersistence>();
 
         if (index < _models.Length && _models[index] is { } existing)
         {
             throw new InvalidOperationException(
-                $"Entity '{model.EntityName}' is already registered in this catalog (as {existing.PersistenceName}); "
-                    + $"it cannot also be registered with {model.PersistenceName}."
+                $"Entity '{existing.EntityName}' is already registered in this catalog (as {existing.PersistenceName}); "
+                    + $"it cannot also be registered with {typeof(TPersistence).FullName ?? typeof(TPersistence).Name}."
             );
         }
 
+        var model = new EntityModel<TEntity, TId, TSnapshot, TPersistence>();
+
         if (index >= _models.Length)
         {
-            Array.Resize(ref _models, index + 1);
+            Array.Resize(ref _models, Math.Max(index + 1, _models.Length * 2));
         }
 
         _models[index] = model;
@@ -71,7 +72,7 @@ public sealed class MappingCatalog
                 return true;
             default:
                 throw new InvalidOperationException(
-                    $"Entity '{found.EntityName}' is identified by '{found.IdName}', not '{typeof(TId).Name}'."
+                    $"Entity '{found.EntityName}' is identified by '{found.IdName}', not '{typeof(TId).FullName ?? typeof(TId).Name}'."
                 );
         }
     }

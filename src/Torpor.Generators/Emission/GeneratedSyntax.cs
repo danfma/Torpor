@@ -35,6 +35,8 @@ internal static class GeneratedSyntax
 
     public const string InvalidOperationException = "global::System.InvalidOperationException";
 
+    public const string ArgumentException = "global::System.ArgumentException";
+
     public const string ArgumentNullException = "global::System.ArgumentNullException";
 
     public const string ArgumentOutOfRangeException = "global::System.ArgumentOutOfRangeException";

@@ -20,7 +20,8 @@ public interface IParameterBinder
         where T : notnull;
 
     /// <summary>Appends a typed NULL parameter.</summary>
-    /// <typeparam name="T">The provider type of the column the NULL is written to.</typeparam>
+    /// <typeparam name="T">The provider type of the column the NULL is written to; never nullable.</typeparam>
     /// <param name="command">The command receiving the parameter, in placeholder order.</param>
-    void AddNull<T>(DbCommand command);
+    void AddNull<T>(DbCommand command)
+        where T : notnull;
 }
