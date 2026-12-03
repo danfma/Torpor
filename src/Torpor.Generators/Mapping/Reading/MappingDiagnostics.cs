@@ -191,4 +191,13 @@ internal static class MappingDiagnostics
         isEnabledByDefault: true,
         customTags: [PipelineDiagnostic.NonBlockingTag]
     );
+
+    public static readonly DiagnosticDescriptor NullableConverterField = new(
+        "TORP0021",
+        "Nullable field needs the lifted converter",
+        "'{0}' is nullable; use the lifted ConvertedBy<TConverter, {1}, TProvider>() so the converter never receives NULL",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
 }

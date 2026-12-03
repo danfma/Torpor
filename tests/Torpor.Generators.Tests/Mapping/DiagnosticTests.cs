@@ -8,21 +8,41 @@ namespace Torpor.Generators.Tests.Mapping;
 public sealed class DiagnosticTests
 {
     private const string NotesConverter = """
-        public sealed class NotesConverter : Torpor.Mapping.Conversion.IValueConverter<string?, string>
+        public sealed class NotesConverter : Torpor.Conversion.IValueConverter<string, string>
         {
-            public static string ToProvider(string? value) => value ?? "";
+            public static string ToProvider(string value) => value;
 
-            public static string? FromProvider(string value) => value;
+            public static string FromProvider(string value) => value;
+        }
+        """;
+
+    private const string GuidConverter = """
+        public sealed class GuidConverter : Torpor.Conversion.IValueConverter<Guid, string>
+        {
+            public static string ToProvider(Guid value) => value.ToString();
+
+            public static Guid FromProvider(string value) => Guid.Parse(value);
+        }
+        """;
+
+    private const string OrderIdSources = """
+        public readonly record struct OrderId(Guid Value);
+
+        public sealed class OrderIdConverter : Torpor.Conversion.IValueConverter<OrderId, Guid>
+        {
+            public static Guid ToProvider(OrderId value) => value.Value;
+
+            public static OrderId FromProvider(Guid value) => new(value);
         }
         """;
 
     /// <summary>Nested in the mapping, so the generated sibling class cannot see it.</summary>
     private const string PrivateConverter = """
-        private sealed class HiddenConverter : Torpor.Mapping.Conversion.IValueConverter<string?, string>
+        private sealed class HiddenConverter : Torpor.Conversion.IValueConverter<string, string>
         {
-            public static string ToProvider(string? value) => value ?? "";
+            public static string ToProvider(string value) => value;
 
-            public static string? FromProvider(string value) => value;
+            public static string FromProvider(string value) => value;
         }
         """;
 
@@ -148,7 +168,43 @@ public sealed class DiagnosticTests
             "TORP0013",
             NotesConverter
                 + Constructor(
-                    """Table("t"); Id<Guid>("_id"); Field<string?>("_notes").ConvertedBy<NotesConverter, string>().ConvertedBy<NotesConverter, string>();"""
+                    """Table("t"); Id<Guid>("_id"); Field<string>("_notes").ConvertedBy<NotesConverter, string>().ConvertedBy<NotesConverter, string>();"""
+                )
+        );
+
+        yield return (
+            "TORP0013",
+            NotesConverter
+                + Constructor(
+                    """Table("t"); Id<Guid>("_id"); Field<string>("_notes").ConvertedBy<NotesConverter, string, string>().ConvertedBy<NotesConverter, string>();"""
+                )
+        );
+
+        // A wrong argument fails overload resolution with a single candidate: it still counts as the
+        // Table call (no TORP0004) and reports only the unreadable name.
+        yield return ("TORP0002", Constructor("""Table(42); Id<Guid>("_id");"""));
+
+        yield return (
+            "TORP0021",
+            NotesConverter
+                + Constructor(
+                    """Table("t"); Id<Guid>("_id"); Field<string?>("_notes").ConvertedBy<NotesConverter, string>();"""
+                )
+        );
+
+        yield return (
+            "TORP0021",
+            GuidConverter
+                + Constructor(
+                    """Table("t"); Id<Guid>("_id"); Field<Guid?>("_optionalId").ConvertedBy<GuidConverter, string>();"""
+                )
+        );
+
+        yield return (
+            "TORP0021",
+            OrderIdSources
+                + Constructor(
+                    """Table("t"); Id<Guid>("_id"); Field<OrderId?>("_parentId").ConvertedBy<OrderIdConverter, Guid>();"""
                 )
         );
 
@@ -193,7 +249,7 @@ public sealed class DiagnosticTests
             "TORP0017",
             PrivateConverter
                 + Constructor(
-                    """Table("t"); Id<Guid>("_id"); Field<string?>("_notes").ConvertedBy<HiddenConverter, string>();"""
+                    """Table("t"); Id<Guid>("_id"); Field<string>("_notes").ConvertedBy<HiddenConverter, string>();"""
                 )
         );
 

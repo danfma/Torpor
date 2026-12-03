@@ -1,5 +1,5 @@
 using Ordering.Domain.Orders;
-using Torpor.Mapping.Conversion;
+using Torpor.Conversion;
 
 namespace Ordering.Persistence.Orders;
 

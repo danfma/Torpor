@@ -11,7 +11,8 @@ internal static class ColumnReadExpression
 {
     public static string For(ColumnMap column, int ordinal, string table)
     {
-        // A converter is declared for the field's own type (nullability included).
+        // Converters never receive NULL: NullHandling below decides NULL, and a converter only
+        // runs for a non-NULL value.
         var value = column.Conversion is { } conversion
             ? Converted(conversion, ordinal)
             : $"reader.GetFieldValue<{column.ReadType}>({ordinal})";

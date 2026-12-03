@@ -224,7 +224,7 @@ internal sealed class MappingReader
         RequireVisible(target.FieldType, root.Call);
         RequireKnownNullability(target, root.Call);
 
-        var settings = ReadModifiers(modifiers, target.FieldType, allowDeclaredOn: true);
+        var settings = ReadModifiers(modifiers, target, allowDeclaredOn: true);
         var columnName = settings.Column ?? ColumnNaming.ColumnName(target.Name);
         var column = Column(target, columnName, settings);
 
@@ -340,7 +340,7 @@ internal sealed class MappingReader
         RequireVisible(target.FieldType, root.Call);
         RequireKnownNullability(target, root.Call);
 
-        var settings = ReadModifiers(chain.Modifiers, target.FieldType, allowDeclaredOn: false);
+        var settings = ReadModifiers(chain.Modifiers, target, allowDeclaredOn: false);
         var columnName = settings.Column ?? ColumnNaming.ColumnName(ownerName + target.Name);
 
         return Column(target, columnName, settings);
@@ -441,12 +441,9 @@ internal sealed class MappingReader
         var modifiers = new List<DslCall>();
         var current = expression;
 
-        while (
-            current is InvocationExpressionSyntax call
-            && _model.GetSymbolInfo(call, _cancellation).Symbol is IMethodSymbol method
-        )
+        while (current is InvocationExpressionSyntax call && BoundMethod(call) is { } method)
         {
-            if (TorporNames.IsColumnMapping(method.ContainingType))
+            if (TorporNames.IsColumnModifier(method.ContainingType))
             {
                 modifiers.Insert(0, new DslCall(call, method));
                 current = (call.Expression as MemberAccessExpressionSyntax)?.Expression;
@@ -470,16 +467,46 @@ internal sealed class MappingReader
         return false;
     }
 
+    /// <summary>
+    /// The method a DSL call binds to. A call that fails only overload resolution (for example a
+    /// converter violating the generic constraint, such as the instance <c>ConvertedBy</c> on a
+    /// <c>Guid?</c> field) still has one candidate, which lets the reader report the DSL rule
+    /// instead of an unsupported statement. A candidate with unresolved type arguments is not trusted.
+    /// </summary>
+    private IMethodSymbol? BoundMethod(InvocationExpressionSyntax call)
+    {
+        var info = _model.GetSymbolInfo(call, _cancellation);
+
+        if (info.Symbol is IMethodSymbol bound)
+        {
+            return bound;
+        }
+
+        var isSingleCandidate =
+            info.CandidateReason == CandidateReason.OverloadResolutionFailure
+            && info.CandidateSymbols.Length == 1;
+
+        return
+            isSingleCandidate
+            && info.CandidateSymbols[0] is IMethodSymbol candidate
+            && candidate.TypeArguments.All(IsResolved)
+            ? candidate
+            : null;
+    }
+
+    private static bool IsResolved(ITypeSymbol type) =>
+        type is not (ITypeParameterSymbol or IErrorTypeSymbol);
+
     private ColumnSettings ReadModifiers(
         IReadOnlyList<DslCall> modifiers,
-        ITypeSymbol fieldType,
+        FieldTarget target,
         bool allowDeclaredOn
     )
     {
         ReportRepeatedSettings(modifiers);
 
         return modifiers.Aggregate(ColumnSettings.Defaults, (settings, modifier) =>
-            ApplyModifier(settings, modifier, fieldType, allowDeclaredOn)
+            ApplyModifier(settings, modifier, target, allowDeclaredOn)
         );
     }
 
@@ -498,7 +525,7 @@ internal sealed class MappingReader
     private ColumnSettings ApplyModifier(
         ColumnSettings settings,
         DslCall modifier,
-        ITypeSymbol fieldType,
+        FieldTarget target,
         bool allowDeclaredOn
     )
     {
@@ -510,7 +537,7 @@ internal sealed class MappingReader
                 return settings with { Column = ConstantName(modifier, TorporNames.NameParameter) };
 
             case TorporNames.ConvertedBy:
-                return settings with { Conversion = ConversionOf(modifier, fieldType) };
+                return settings with { Conversion = ConversionOf(modifier, target) };
 
             case TorporNames.DeclaredOn when allowDeclaredOn:
                 return settings with
@@ -525,15 +552,13 @@ internal sealed class MappingReader
         }
     }
 
-    private ColumnConversion ConversionOf(DslCall convertedBy, ITypeSymbol fieldType)
+    private ColumnConversion ConversionOf(DslCall convertedBy, FieldTarget target)
     {
-        var converter = convertedBy.Method.TypeArguments[0];
-        var provider = convertedBy.Method.TypeArguments[1];
+        var (converter, domain, provider) = ConversionTypesOf(convertedBy, target.FieldType);
 
         RequireVisible(converter, convertedBy.Call);
         RequireVisible(provider, convertedBy.Call);
-
-        var domain = DeclaredDomain(converter, provider, fieldType) ?? fieldType;
+        RequireLiftedForNullable(convertedBy, target);
 
         return new ColumnConversion(
             TypeDisplay.Qualified(converter),
@@ -541,6 +566,69 @@ internal sealed class MappingReader
             TypeDisplay.Qualified(provider)
         );
     }
+
+    /// <summary>
+    /// The converter, the domain type and the provider type of one <c>ConvertedBy</c>. The lifted
+    /// extension names the domain itself, without the field's nullability; the instance form takes
+    /// it from the interface the converter implements.
+    /// </summary>
+    private static (
+        ITypeSymbol Converter,
+        ITypeSymbol Domain,
+        ITypeSymbol Provider
+    ) ConversionTypesOf(DslCall convertedBy, ITypeSymbol fieldType)
+    {
+        var arguments = convertedBy.Method.TypeArguments;
+
+        if (TorporNames.IsNullableColumnConversion(convertedBy.Method.ContainingType))
+        {
+            return (arguments[0], arguments[1], arguments[2]);
+        }
+
+        var domain = DeclaredDomain(arguments[0], arguments[1], fieldType) ?? fieldType;
+
+        return (arguments[0], domain, arguments[1]);
+    }
+
+    /// <summary>
+    /// Reports (TORP0021) the instance <c>ConvertedBy</c> on a nullable field. An oblivious type is
+    /// TORP0020's, so it is not reported twice.
+    /// </summary>
+    private void RequireLiftedForNullable(DslCall convertedBy, FieldTarget target)
+    {
+        if (TorporNames.IsNullableColumnConversion(convertedBy.Method.ContainingType))
+        {
+            return;
+        }
+
+        var domain = NonNullableDomainOf(target.FieldType);
+
+        if (domain is not null)
+        {
+            Report(
+                MappingDiagnostics.NullableConverterField,
+                convertedBy.Call,
+                target.Description,
+                TypeDisplay.Readable(domain)
+            );
+        }
+    }
+
+    /// <summary>
+    /// The type without its nullability when it is nullable (<c>T?</c> value type, or a reference
+    /// type annotated <c>?</c>); null otherwise, oblivious types included.
+    /// </summary>
+    private static ITypeSymbol? NonNullableDomainOf(ITypeSymbol type) =>
+        type switch
+        {
+            INamedTypeSymbol
+            {
+                OriginalDefinition.SpecialType: SpecialType.System_Nullable_T
+            } nullable => nullable.TypeArguments[0],
+            { IsReferenceType: true, NullableAnnotation: NullableAnnotation.Annotated } =>
+                type.WithNullableAnnotation(NullableAnnotation.NotAnnotated),
+            _ => null,
+        };
 
     private string? DeclaringTypeOf(InvocationExpressionSyntax call, ITypeSymbol declaring)
     {
@@ -719,14 +807,11 @@ internal sealed class MappingReader
 
     /// <summary>
     /// Whether <paramref name="call"/> calls the <c>ClassMapping</c> method <paramref name="method"/>,
-    /// also when it does not bind (a candidate symbol is enough).
+    /// also when it fails overload resolution (see <see cref="BoundMethod"/>).
     /// </summary>
     private bool IsEntityMappingCall(InvocationExpressionSyntax call, string method)
     {
-        var symbol = _model.GetSymbolInfo(call, _cancellation);
-
-        return (symbol.Symbol ?? symbol.CandidateSymbols.FirstOrDefault())
-                is IMethodSymbol candidate
+        return BoundMethod(call) is { } candidate
             && candidate.Name == method
             && TorporNames.IsClassMapping(candidate.ContainingType);
     }

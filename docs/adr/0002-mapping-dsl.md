@@ -50,7 +50,8 @@ public sealed class OrderMapping : ClassMapping<Order>
 | `Property(e => e.P)` | auto-property; writes `<P>k__BackingField` | build (property exists, is declared on the entity, its type is accessible) + startup (backing field) |
 | `Component<T>(field, c => …)` | value-object struct implementing `IEquatable<T>`, flattened into columns (`c.Property`, `c.Field`) | build: each `c.Field`/`c.Property` must exist on the struct with that type (TORP0015), and every instance field of the struct must be mapped (TORP0016); struct fields survive in reference assemblies |
 | `.Column(name)` | column name; default is snake_case of the member, with a run of capitals as one word (`_placedAt` → `placed_at`, `CustomerID` → `customer_id`, component `Total.Amount` → `total_amount`). This convention is a schema contract: changing it later breaks existing tables | build |
-| `.ConvertedBy<TConverter, TProvider>()` | read through `IValueConverter<TField, TProvider>`; `TField` is the field type; nullability differences between the converter and the field are compiler nullability warnings, not a TORP error | build (generic constraint) |
+| `.ConvertedBy<TConverter, TProvider>()` | read through `IValueConverter<TField, TProvider>`; `TField` is the field type and must be non-nullable. Converters never receive NULL (ADR-0004, Decision 2); on a nullable field it is TORP0021 (and the compiler's CS8631 for `string?`, CS0311 for `Guid?`), which steers the user to the lifted form | build (generic constraint) |
+| `.ConvertedBy<TConverter, TDomain, TProvider>()` on a nullable field (`NullableColumnConversion`, `Guid?`, `string?`) | lifted: `TDomain` is the field type without its nullability, read through `IValueConverter<TDomain, TProvider>`; the generated read is `IsDBNull ? default(T?) : FromProvider(...)`; the same setting as the instance form for TORP0013; also accepted on a non-nullable reference field, where the compiler flags only the receiver (CS8620) | build (generic constraint) |
 | `.DeclaredOn<TBase>()` | the accessor names the base class that declares the field (ADR-0001) | build (`TBase` is a base class) + startup |
 
 **Static-extraction rules** (build errors):
@@ -77,6 +78,7 @@ public sealed class OrderMapping : ClassMapping<Order>
 | TORP0018 | `Property(...)` targets a property declared on the entity itself; an inherited one gets the backing-field workaround in the message |
 | TORP0019 | Names are not empty |
 | TORP0020 | A mapped column's reference type has known top-level nullability: not oblivious (`#nullable disable`, or declared in code compiled without nullable annotations). **Non-blocking**: see below |
+| TORP0021 | The instance `ConvertedBy<TConverter, TProvider>()` is not used on a nullable field (`T?` value type, or reference type annotated `?`): converters never receive NULL, so such a field needs the lifted `ConvertedBy<TConverter, TDomain, TProvider>()`. Oblivious types are TORP0020's and are not reported twice |
 
 TORP0020 is the only non-blocking rule. Every other diagnostic rejects the mapping it belongs to
 and nothing is generated; TORP0020 is reported (an error by default) but the mapping still
@@ -192,8 +194,6 @@ therefore have no side effects.
 - Open: the per-compilation registry `<AssemblyName>.TorporMappings` is not covered by TORP0012;
   a user type with that name (or a type named like the derived namespace) fails as a compiler error
   inside the generated file.
-- Deferred to ADR-0004: whether `IValueConverter` stays in `Torpor.Mapping.Conversion` once
-  queries (spec §5.2/§5.4) use it outside mappings. It is decided together with the read path
-  (risk 12); renaming before 1.0 is a prerelease break, acceptable at this stage.
+- Decided in ADR-0004: `IValueConverter` moved from `Torpor.Mapping.Conversion` to `Torpor.Conversion` (with `notnull` constraints), because queries (spec §5.2/§5.4) use it outside mappings. It was a prerelease break.
 - The pack smoke test (consumer project restoring the local nupkg and running `Verify()`) is
   manual, recorded in the plan; it is not in CI yet.

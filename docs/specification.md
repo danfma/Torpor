@@ -79,17 +79,22 @@ without an `object`-based `IUserType`.
   - **Composite / structured (opt-in):** preserves the logical grouping to map native composite
     types (PostgreSQL `CREATE TYPE`), JSONB documents, or reusable composite foreign keys.
 - **Static converters.** Static abstract interface members
-  (`Torpor.Mapping.Conversion.IValueConverter<TDomain, TProvider>`) allow full inlining by the
+  (`Torpor.Conversion.IValueConverter<TDomain, TProvider>`) allow full inlining by the
   AOT compiler with no allocations.
 
 ```csharp
 public interface IValueConverter<TDomain, TProvider>
+    where TDomain : notnull
+    where TProvider : notnull
 {
     static abstract TProvider ToProvider(TDomain value);
 
     static abstract TDomain FromProvider(TProvider value);
 }
 ```
+
+Converters never receive NULL: the field's declared nullability decides it, so a `string?` field
+uses `IValueConverter<string, …>` (ADR-0004, Decision 2). In the mapping DSL, a nullable field must name it through the lifted `ConvertedBy<TConverter, TDomain, TProvider>()`; the instance form on one is rejected as TORP0021 (ADR-0002).
 
 ---
 

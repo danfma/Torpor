@@ -9,5 +9,5 @@ internal static class TorporRuntime
     public const string MappingMismatchException =
         "global::Torpor.Mapping.MappingMismatchException";
 
-    public const string ValueConverter = "global::Torpor.Mapping.Conversion.IValueConverter";
+    public const string ValueConverter = "global::Torpor.Conversion.IValueConverter";
 }
