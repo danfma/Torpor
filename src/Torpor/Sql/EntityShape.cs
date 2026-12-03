@@ -1,0 +1,119 @@
+using System;
+
+namespace Torpor.Sql;
+
+/// <summary>
+/// The database-agnostic, immutable description of the table an entity is stored in: the table
+/// name, the columns in the order <c>Hydrate</c> reads them, and the key columns.
+/// </summary>
+/// <remarks>
+/// It lives in <c>Torpor.Sql</c> because it is the relational vocabulary shared by the dialects
+/// (which render it) and the generated persistence (which produces it). <c>Torpor.Mapping</c> is
+/// the user-facing mapping DSL and stays unaware of it. The key is a list of ordinals so a composite
+/// key does not need a new shape; the dialects already render every key column.
+/// </remarks>
+public sealed class EntityShape
+{
+    private readonly string[] _columns;
+    private readonly int[] _keyOrdinals;
+
+    private EntityShape(string table, string[] columns, int[] keyOrdinals)
+    {
+        Table = table;
+        _columns = columns;
+        _keyOrdinals = keyOrdinals;
+    }
+
+    /// <summary>Gets the table name, unquoted.</summary>
+    public string Table { get; }
+
+    /// <summary>Gets the number of columns.</summary>
+    public int ColumnCount => _columns.Length;
+
+    /// <summary>Gets the column names, unquoted, in hydrate ordinal order.</summary>
+    public ReadOnlySpan<string> Columns => _columns;
+
+    /// <summary>Gets the ordinals, into <see cref="Columns"/>, of the key columns, in key order.</summary>
+    public ReadOnlySpan<int> KeyOrdinals => _keyOrdinals;
+
+    /// <summary>Gets the name of the column at <paramref name="ordinal"/>.</summary>
+    /// <param name="ordinal">The zero-based hydrate ordinal.</param>
+    /// <returns>The unquoted column name.</returns>
+    public string ColumnAt(int ordinal) => _columns[ordinal];
+
+    /// <summary>Creates a validated shape.</summary>
+    /// <param name="table">The table name, unquoted.</param>
+    /// <param name="columns">The column names in hydrate ordinal order.</param>
+    /// <param name="keyColumns">The key column names. Each must be one of <paramref name="columns"/>.</param>
+    /// <returns>The shape.</returns>
+    /// <exception cref="ArgumentException">
+    /// The table or a column name is blank, a name is duplicated, there is no column or no key, or a
+    /// key column is not a column.
+    /// </exception>
+    public static EntityShape Create(
+        string table,
+        ReadOnlySpan<string> columns,
+        ReadOnlySpan<string> keyColumns
+    )
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(table);
+
+        if (columns.IsEmpty)
+        {
+            throw new ArgumentException(
+                $"Table '{table}' must have at least one column.",
+                nameof(columns)
+            );
+        }
+
+        if (keyColumns.IsEmpty)
+        {
+            throw new ArgumentException(
+                $"Table '{table}' must have at least one key column.",
+                nameof(keyColumns)
+            );
+        }
+
+        var columnCopy = columns.ToArray();
+
+        for (var i = 0; i < columnCopy.Length; i++)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(columnCopy[i], nameof(columns));
+
+            if (Array.IndexOf(columnCopy, columnCopy[i], 0, i) >= 0)
+            {
+                throw new ArgumentException(
+                    $"Table '{table}' declares column '{columnCopy[i]}' more than once.",
+                    nameof(columns)
+                );
+            }
+        }
+
+        var keyOrdinals = new int[keyColumns.Length];
+
+        for (var i = 0; i < keyColumns.Length; i++)
+        {
+            var ordinal = Array.IndexOf(columnCopy, keyColumns[i]);
+
+            if (ordinal < 0)
+            {
+                throw new ArgumentException(
+                    $"Key column '{keyColumns[i]}' is not a column of table '{table}'.",
+                    nameof(keyColumns)
+                );
+            }
+
+            if (Array.IndexOf(keyOrdinals, ordinal, 0, i) >= 0)
+            {
+                throw new ArgumentException(
+                    $"Table '{table}' declares key column '{keyColumns[i]}' more than once.",
+                    nameof(keyColumns)
+                );
+            }
+
+            keyOrdinals[i] = ordinal;
+        }
+
+        return new EntityShape(table, columnCopy, keyOrdinals);
+    }
+}

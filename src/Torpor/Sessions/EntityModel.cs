@@ -1,0 +1,48 @@
+using System;
+using Torpor.Sql;
+
+namespace Torpor.Sessions;
+
+/// <summary>The non-generic root, so a catalog can hold models of different entities in one array.</summary>
+internal abstract class EntityModel
+{
+    protected EntityModel(string entityName, string idName, EntityShape shape)
+    {
+        EntityName = entityName;
+        IdName = idName;
+        Shape = shape;
+    }
+
+    public string EntityName { get; }
+
+    public string IdName { get; }
+
+    public EntityShape Shape { get; }
+
+    public abstract void Verify();
+}
+
+/// <summary>What the session knows about an entity without naming its snapshot or persistence types.</summary>
+internal abstract class EntityModel<TEntity, TId> : EntityModel
+    where TEntity : class
+    where TId : notnull, IEquatable<TId>
+{
+    protected EntityModel(EntityShape shape)
+        : base(typeof(TEntity).FullName ?? typeof(TEntity).Name, typeof(TId).Name, shape) { }
+}
+
+/// <summary>
+/// Closes the generated persistence, so calls through <typeparamref name="TPersistence"/> are
+/// resolved statically and the inner loops stay monomorphic.
+/// </summary>
+internal sealed class EntityModel<TEntity, TId, TSnapshot, TPersistence> : EntityModel<TEntity, TId>
+    where TEntity : class
+    where TId : notnull, IEquatable<TId>
+    where TSnapshot : struct
+    where TPersistence : IEntityPersistence<TEntity, TId, TSnapshot>
+{
+    public EntityModel()
+        : base(TPersistence.Shape) { }
+
+    public override void Verify() => TPersistence.Verify();
+}
