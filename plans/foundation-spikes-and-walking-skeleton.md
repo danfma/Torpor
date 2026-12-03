@@ -257,7 +257,7 @@ Status: Not started
 - [ ] `tests/Torpor.Npgsql.AotTests` (single TFM `net10.0`): the same scenarios, published Native AOT, using `TORPOR_TEST_PG`; **not** in the `dotnet test --solution` run (excluded from the solution test run or skipped explicitly when the variable is missing)
 - [ ] Separate CI jobs: `unit` (solution tests, no Docker — also what the release `pack` job runs), `integration` (Testcontainers), `aot` (`services: postgres`, publish + run native); the release stays independent of Docker
 - [ ] `samples/Ordering/Ordering.App`: console app using the skeleton, published Native AOT in CI
-- [ ] `benchmarks/Torpor.Benchmarks` (BenchmarkDotNet, `MemoryDiagnoser`) on PostgreSQL. Results go to `docs/benchmarks/0001-walking-skeleton.md` with environment details, median and percentiles over repeated runs.
+- [ ] `benchmarks/Torpor.Benchmarks` (BenchmarkDotNet, `MemoryDiagnoser`) on PostgreSQL. Results go to `docs/benchmarks/0001-walking-skeleton.md` with environment details (CPU, OS, .NET, PostgreSQL and driver versions, container limits). Report mean, P50, P95 and P99 latency plus allocated bytes per operation, using BenchmarkDotNet defaults for iteration counts and at least 3 independent process launches (`--launchCount 3`).
   - End-to-end scenarios:
     - get-by-id;
     - load N;
@@ -268,7 +268,7 @@ Status: Not started
     - Dapper and Dapper.AOT;
     - NHibernate (JIT) as a reference only.
   - A hydration microbenchmark over an in-memory reader, as a development guide only (not a public claim).
-- [ ] Startup and footprint script (separate processes, not BenchmarkDotNet): time to first query, RSS after startup and Native AOT binary size, Torpor vs EF Core vs Dapper.AOT
+- [ ] Startup and footprint script (separate processes, not BenchmarkDotNet): time to first query, RSS after startup and Native AOT binary size, Torpor vs EF Core vs Dapper.AOT; 20 cold launches per variant, reporting P50 and P95 (binary size is a single value)
 - [ ] Update spec §4 with what is now implemented vs planned; README status section
 
 ### Verification Plan
