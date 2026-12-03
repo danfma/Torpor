@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <!-- Also published and run as Native AOT in CI (ci.yml job aot-spikes): Verify() under AOT. -->
+    <PublishAot>true</PublishAot>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="TUnit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\samples\Ordering\Ordering.Persistence\Ordering.Persistence.csproj" />
+    <!-- Deliberately broken mappings in Mismatches/ exercise the generated Verify(). -->
+    <ProjectReference
+      Include="..\..\src\Torpor.Generators\Torpor.Generators.csproj"
+      OutputItemType="Analyzer"
+      ReferenceOutputAssembly="false"
+    />
+  </ItemGroup>
+</Project>
