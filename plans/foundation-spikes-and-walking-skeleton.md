@@ -75,7 +75,7 @@ under `Torpor.Mapping` although queries (§5.2/§5.4) will also use it.
 Merged as PR #3; CI green on the runner (4 tests, both TFMs). Next version: `0.1.0-alpha.2`.
 
 ## Phase 1: Spike A — Native AOT access across assemblies (risks 1, 8)
-Status: In progress (ADR accepted; commit, PR and merge pending)
+Status: Complete
 
 - [x] ~~Add `samples/` folder to `Torpor.slnx`~~ Deviation: the fixtures live in `tests/Torpor.Spikes.AotAccess.Fixtures` because they hold deliberately broken shapes; `samples/Ordering` becomes a clean domain in Phase 2, built with the option chosen in ADR-0001
 - [x] Fixture domains: `Ordering` (sealed `Order`, `OrderId`/`CustomerId`/`Money` value objects, readonly/init/collection fields, internal struct and internal class probes, option B generated types), `Invoicing` (option A), `LazyRuntime` (option C), `SharedKernel` (generic base `AggregateRoot<TId>`), `Shipping` (second option B assembly, derived entity)
@@ -84,7 +84,7 @@ Status: In progress (ADR accepted; commit, PR and merge pending)
 - [x] Unsupported shapes recorded with the JIT and AOT messages (internal struct and internal class fields via `UnsafeAccessorType`; base-class field through the derived type)
 - [x] `docs/adr/0001-aot-member-access.md` (B vs C compared with a `Func<TId, T>` loader in both); spec risks 1 and 8 marked resolved
 - [x] Owner chose **B** (2026-12-03) → ADR-0001 Accepted; spec §2, §2.3, §6 and risks 1/8 updated
-- [ ] Commit, PR (`test(spike): ...`), CI green, merge
+- [x] PR #5 `test(spike): prove Native AOT member access and accept ADR-0001` — CI green (`build`, `aot-spikes` 21/21 native on linux-x64), merged (`58c13c1`)
 
 ### Verification Plan
 - `dotnet test --project tests/Torpor.Spikes.AotAccess -c Release` → all pass (JIT)
@@ -92,7 +92,44 @@ Status: In progress (ADR accepted; commit, PR and merge pending)
 - Running the native executable → exit code 0, all tests passed
 
 ### Phase Summary
-_(write when phase completes)_
+ADR-0001 **Accepted, option B** (the owner chose it on 2026-12-03). The generated lazy types are
+public, in each domain assembly's `<RootNamespace>.LazyLoading`, marked `[EditorBrowsable(Never)]`.
+The loader is a BCL `Func<TId, T>` set by the session. The domain references no Torpor runtime DLL.
+
+Evidence (JIT and Native AOT, 0 IL diagnostics): 25/25 JIT tests (21 spike + 4 `Torpor.Tests`),
+21/21 native on osx-arm64 and linux-x64.
+
+Facts the Phase 2 generator must respect:
+- Declare each accessor on the type that **declares** the field. A base-class field reached
+  through the derived type throws `MissingFieldException`.
+- Every entity needs a parameterless constructor, which may be private; base classes need a
+  `protected` one.
+- Write every mapped field during hydration: value objects start at `default`.
+- Report an error on a `readonly` lazy field. The defensive copy reloads on every access, which is
+  a silent N+1, proven by a test.
+- Emit lazy types into the assembly's own namespace: the same fully qualified name in two domain
+  assemblies is CS0433.
+- Read the lazy-type layout from metadata, so mismatches with precompiled domains are detected at
+  compile time.
+- Ship a `DiagnosticSuppressor` for CS0649 and IDE0044 on ORM-written fields.
+
+`UnsafeAccessorType` cannot reach a field whose type is inaccessible, whether struct or class. AOT
+reports only the generic "Specified method is not supported.", so the tests assert exception types,
+with a positive control.
+
+Open items:
+- `LazyValue<T>` loader signature (ADR-0002 / Phase 2).
+- Session lifetime captured by loader delegates (with `ISession`, Phase 3).
+- Option E, `partial` sugar (ADR-0002).
+- `aot-spikes` is not yet a required status check on `main`.
+
+Deviation: the fixtures live in `tests/Torpor.Spikes.AotAccess.Fixtures`, and `samples/Ordering`
+moves to Phase 2.
+
+Reviews: backend REPROVADO (formatting only), then APROVADO. Architecture APROVADO COM RESSALVAS
+three times; all ressalvas were applied. They flipped the recommendation from C to B and added the
+`Func` loader, the `readonly` trap and the version-mismatch asymmetry.
+
 
 ## Phase 2: Spike B — static mapping DSL and incremental generator (risks 2, 3, 4)
 Status: Not started
