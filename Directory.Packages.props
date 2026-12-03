@@ -9,7 +9,21 @@
     <PackageVersion Include="Microsoft.CodeAnalysis.Analyzers" Version="3.11.0" />
   </ItemGroup>
 
+  <ItemGroup Label="Drivers">
+    <!-- Latest stable on nuget.org (2026-12-03); its only target is net10.0, which net11.0 consumers also use. -->
+    <PackageVersion Include="Npgsql" Version="11.0.0" />
+  </ItemGroup>
+
+  <PropertyGroup Label="Testing">
+    <TUnitVersion>1.90.3</TUnitVersion>
+  </PropertyGroup>
+
   <ItemGroup Label="Testing">
-    <PackageVersion Include="TUnit" Version="1.90.3" />
+    <PackageVersion Include="TUnit" Version="$(TUnitVersion)" />
+    <!-- Libraries of shared test scenarios reference only the attributes and assertions, not the engine. -->
+    <PackageVersion Include="TUnit.Core" Version="$(TUnitVersion)" />
+    <PackageVersion Include="TUnit.Assertions" Version="$(TUnitVersion)" />
+    <!-- JIT integration tests only: Testcontainers is not used by the Native AOT suites. -->
+    <PackageVersion Include="Testcontainers.PostgreSql" Version="4.17.0" />
   </ItemGroup>
 </Project>

@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- Single TFM so `dotnet publish -f net10.0 -p:PublishAot=true` works (plan conventions). -->
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <!-- Published and run as Native AOT in CI (ci.yml job npgsql-aot, through scripts/test-npgsql-aot.sh) against TORPOR_TEST_PG. -->
+    <PublishAot>true</PublishAot>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="TUnit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Torpor.Npgsql.Scenarios\Torpor.Npgsql.Scenarios.csproj" />
+  </ItemGroup>
+</Project>

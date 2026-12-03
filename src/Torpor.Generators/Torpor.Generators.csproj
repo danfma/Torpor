@@ -1,7 +1,12 @@
-<Project Sdk="Microsoft.NET.Sdk">
+<!--
+  PublishAot is local here, so `dotnet publish -p:PublishAot=true` of an application that references the
+  generator (as an analyzer) does not flow into this netstandard2.0 project, which cannot be AOT-compiled (NETSDK1207).
+-->
+<Project Sdk="Microsoft.NET.Sdk" TreatAsLocalProperty="PublishAot">
   <PropertyGroup>
     <!-- Roslyn components must target netstandard2.0; they ship inside the Torpor package (analyzers/dotnet/cs). -->
     <TargetFramework>netstandard2.0</TargetFramework>
+    <PublishAot>false</PublishAot>
     <IsRoslynComponent>true</IsRoslynComponent>
     <EnforceExtendedAnalyzerRules>true</EnforceExtendedAnalyzerRules>
     <IncludeBuildOutput>false</IncludeBuildOutput>

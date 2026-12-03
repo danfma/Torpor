@@ -19,7 +19,12 @@ public interface IParameterBinder
     void Add<T>(DbCommand command, T value)
         where T : notnull;
 
-    /// <summary>Appends a typed NULL parameter.</summary>
+    /// <summary>Appends a NULL parameter for a column of provider type <typeparamref name="T"/>.</summary>
+    /// <remarks>
+    /// The NULL is typed when the driver can type it from <typeparamref name="T"/>; otherwise it may
+    /// stay untyped, and the dialect guarantees a column context (see <see cref="Dialects.ISqlDialect"/>)
+    /// from which the database infers the type. Each binder documents its strategy.
+    /// </remarks>
     /// <typeparam name="T">The provider type of the column the NULL is written to; never nullable.</typeparam>
     /// <param name="command">The command receiving the parameter, in placeholder order.</param>
     void AddNull<T>(DbCommand command)

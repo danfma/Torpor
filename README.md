@@ -27,6 +27,10 @@ generators and C# interceptors.
 
 See the [architectural specification](https://github.com/danfma/Torpor/blob/main/docs/specification.md).
 
+## Contributing
+
+See [CONTRIBUTING.md](https://github.com/danfma/Torpor/blob/main/CONTRIBUTING.md).
+
 ## License
 
 [MIT](https://github.com/danfma/Torpor/blob/main/LICENSE)

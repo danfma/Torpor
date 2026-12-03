@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The PostgreSQL scenarios shared by the JIT integration tests (Testcontainers) and the Native AOT
+    tests (TORPOR_TEST_PG): an abstract test class each suite inherits with [InheritsTests], so both
+    run the same scenarios against a real database.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="TUnit.Core" />
+    <PackageReference Include="TUnit.Assertions" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Torpor.Npgsql\Torpor.Npgsql.csproj" />
+    <!-- The same sync/async switch the fake-database session tests use. -->
+    <ProjectReference Include="..\Torpor.Testing.Sessions\Torpor.Testing.Sessions.csproj" />
+    <ProjectReference Include="..\..\samples\Ordering\Ordering.Persistence\Ordering.Persistence.csproj" />
+    <!-- In a real application the generator comes with the Torpor package. -->
+    <ProjectReference
+      Include="..\..\src\Torpor.Generators\Torpor.Generators.csproj"
+      OutputItemType="Analyzer"
+      ReferenceOutputAssembly="false"
+    />
+  </ItemGroup>
+</Project>

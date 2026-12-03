@@ -7,8 +7,9 @@
 - **Closes ADR-0002 open items:** the provisional read path, NULL and converters, the
   `IValueConverter` namespace, and how the session finds `<Stem>Persistence`
 - **Evidence so far:** the generated code of `samples/Ordering` (Release build, read on
-  2026-12-03), plus one scratch probe (below). Everything about Npgsql is **unverified**: no
-  Npgsql package is referenced in the repository yet. Phase 3 must prove or refute it.
+  2026-12-03), plus one scratch probe (below). The Npgsql claims were unverified when this ADR was
+  written; Phase 3, Slice 4 verified them against Npgsql 11.0.0 (see "Implementation details decided
+  in Phase 3, Slice 4").
 
 ## Context
 
@@ -512,6 +513,74 @@ Prototypes 1 (runtime side), 4 (session side), 6 and 8. These details were left 
   The generic virtual `ISession.Get` costs about 5 ns (~45%) more than the sealed call: small next
   to any database round trip, large relative to a hit. The owner accepted it and kept `ISession`.
   The slot lookup beats `FrozenDictionary` by less than 1 ns.
+
+## Implementation details decided in Phase 3, Slice 4 (Npgsql)
+
+Prototypes 3, 5 and 6 against a real PostgreSQL 17 (`tests/Torpor.Npgsql.Scenarios`, run under JIT by
+`tests/Torpor.Npgsql.IntegrationTests` and as Native AOT by `tests/Torpor.Npgsql.AotTests`). The
+Npgsql claims above are now verified for the pinned version; no decision had to change.
+
+- **Npgsql 11.0.0**, the latest stable on nuget.org (checked 2026-12-03). Its only target is
+  `net10.0`, so the `net11.0` build of `Torpor.Npgsql` uses that asset too. It brings
+  `Microsoft.Extensions.Logging.Abstractions` and `Microsoft.Extensions.DependencyInjection.Abstractions`
+  11.0.0. Testcontainers.PostgreSql 4.17.0 (JIT suite only); image `postgres:17-alpine` in the
+  container and in the CI service.
+- **Package shape.** `Torpor.Npgsql` holds `NpgsqlProvider.Create(NpgsqlDataSource)` (namespace
+  `Torpor.Npgsql`, the entry point) and `NpgsqlParameterBinder` (`Torpor.Npgsql.Binding`, mirroring
+  `Torpor.Sql.Binding`), a stateless singleton (`Instance`, private constructor) like
+  `PostgreSqlDialect`. The data source stays the caller's: the provider does not dispose it.
+- **Positional `$n` works as ADR-0004 assumed.** `Add<T>` appends an unnamed `NpgsqlParameter<T>`
+  with `TypedValue` (no boxing), and Npgsql sends the dialect's `$1…$n` as written. Every scenario
+  binds this way, and `ParametersAreGenericNpgsqlParameters` asserts the parameter types and empty
+  names through the session. `Add<T>` rejects a null value (a null check that does not box) and a
+  command that is not an `NpgsqlCommand`. The `@name` path was not exercised: nothing uses it.
+- **A typed NULL has the PostgreSQL type of a non-null value of the same `T`**, so a column never sees
+  a different type depending on whether the value is NULL. `NpgsqlParameter<T>` cannot hold NULL
+  for a value type: its `Value` setter casts (`(T)value`), so `DBNull` throws
+  `InvalidCastException` (verified).
+  - A reference type binds `NpgsqlParameter<T>` without a value; Npgsql types it from `T`
+    (`string` → `text`, `byte[]` → `bytea`).
+  - A value type binds a non-generic `NpgsqlParameter` holding `DBNull` with the `NpgsqlDbType` of a
+    fixed table, resolved once per `T` (`NullParameterType<T>`): `bool`, `byte`/`sbyte`/`short`
+    (`smallint`), `int`, `long`, `float`, `double`, `decimal`, `char` (`text`), `Guid`,
+    `DateTimeOffset` (`timestamptz`), `DateOnly`, `TimeOnly`, `TimeSpan`.
+    `ATypedNullHasTheTypeOfANonNullValue` compares `pg_typeof` of a value and of a NULL for every
+    entry, so a change in Npgsql's defaults fails the suite.
+  - `DateTime` (its type depends on `Kind`) and value types outside the table bind an untyped NULL,
+    and PostgreSQL takes the type of the column it is assigned or compared to. That holds for every
+    statement the dialect renders; an untyped NULL with no context fails with `42P18` (verified), which
+    matters only for future query APIs.
+- **AOT-safe data source: `NpgsqlSlimDataSourceBuilder`.** Its defaults (`AdoTypeInfoResolverFactory`)
+  write every provider type above plus `string`, `byte[]` and `DateTime`; the scenarios read `uuid`,
+  `text`, `integer`, `numeric` and `timestamptz` through the typed getters and
+  `GetFieldValue<DateTimeOffset>`. Users enable `EnableTransportSecurity()` for TLS,
+  `EnableIntegratedSecurity()` for GSS/SSPI, and an opt-in such as `EnableArrays()` only when a
+  converter's provider type needs it (documented on `NpgsqlProvider`). The Native AOT suite publishes
+  with 0 IL warnings. Npgsql writes a `DateTimeOffset` to `timestamptz` only with offset zero; that is
+  a driver rule, documented, not enforced by Torpor.
+- **Generator and `-p:PublishAot=true`.** A global `PublishAot` flowed into the netstandard2.0
+  generator project and failed the publish (`NETSDK1207`). The generator project now declares
+  `TreatAsLocalProperty="PublishAot"` with `PublishAot=false`.
+- **How the scenarios observe the driver.** Each scenario builds its own slim data source with a
+  logger factory that records Npgsql's `ExecutingCommand` events (event 2000), so the command log is
+  what the driver executed and parallel scenarios never share it. The changed-columns `UPDATE` is
+  also verified in the database: another connection changes `total_amount` after the load, and the
+  row must keep it after the session updates `notes`. A recording binder decorates
+  `NpgsqlParameterBinder` to inspect the parameters.
+- **Cancellation (prototype 6).** A cancelled token sends nothing (`GetAsync`, `FlushAsync`) and the
+  add stays pending. A flush blocked on a row lock held by another transaction is cancelled on the
+  server by the token; the session rolls the implicit transaction back and a later flush writes the
+  same change. Cancellation is async-only, so those two scenarios have no sync flavour.
+- **Consequence for the ports: each binder owns its NULL strategy.** `IParameterBinder.AddNull<T>`
+  types the NULL when the driver can; otherwise the NULL may stay untyped, and `ISqlDialect`
+  guarantees that every placeholder it renders is assigned to or compared with a column, so the
+  database infers the type. The untyped fallback is an Npgsql choice, not a core rule: another
+  driver may infer differently (SqlClient types an untyped `DBNull` as `nvarchar`), so its binder
+  must type its NULLs itself. Future query APIs that render a NULL placeholder without a column
+  context (`SELECT $1`, `$1 IS NULL`, function arguments) must type it explicitly.
+- **Not done here:** the prototype 3 benchmark (`binder.Add<T>` through the interface vs direct, and
+  load-modify-flush allocations under Native AOT) and the allocation behaviour of Npgsql's
+  `GetFieldValue<T>` move to Slice 6.
 
 ## Consequences
 

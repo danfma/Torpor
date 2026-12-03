@@ -12,6 +12,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\samples\Ordering\Ordering.Persistence\Ordering.Persistence.csproj" />
+    <ProjectReference Include="..\Torpor.Testing.Sessions\Torpor.Testing.Sessions.csproj" />
     <!-- Deliberately broken mappings in Mismatches/ exercise the generated Verify(). -->
     <ProjectReference
       Include="..\..\src\Torpor.Generators\Torpor.Generators.csproj"

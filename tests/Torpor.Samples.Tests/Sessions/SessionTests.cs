@@ -5,6 +5,7 @@ using Ordering.Domain.Orders;
 using Torpor.Samples.Tests.Labels;
 using Torpor.Samples.Tests.Orders;
 using Torpor.Sessions;
+using Torpor.Testing.Sessions;
 
 namespace Torpor.Samples.Tests.Sessions;
 

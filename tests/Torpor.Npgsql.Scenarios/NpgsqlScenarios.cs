@@ -1,0 +1,458 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Npgsql;
+using Ordering.Domain.Orders;
+using Ordering.Domain.Pricing;
+using Torpor.Npgsql.Binding;
+using Torpor.Npgsql.Scenarios.Database;
+using Torpor.Npgsql.Scenarios.Parcels;
+using Torpor.Sessions;
+using Torpor.Testing.Sessions;
+
+namespace Torpor.Npgsql.Scenarios;
+
+/// <summary>
+/// The walking-skeleton scenarios against a real PostgreSQL, through the generated persistences and
+/// the Npgsql adapter. A suite inherits them with <c>[InheritsTests]</c> and supplies the database.
+/// Every scenario uses identifiers of its own, so scenarios run in parallel and on a reused database.
+/// </summary>
+public abstract class NpgsqlScenarios
+{
+    private const string SelectOrder =
+        "SELECT \"id\", \"number\", \"status\", \"notes\", \"placed_at\", \"version\", \"total_amount\", \"total_currency\" "
+        + "FROM \"orders\" WHERE \"id\" = $1";
+
+    private const string InsertOrder =
+        "INSERT INTO \"orders\" (\"id\", \"number\", \"status\", \"notes\", \"placed_at\", \"version\", \"total_amount\", \"total_currency\") "
+        + "VALUES ($1, $2, $3, $4, $5, $6, $7, $8)";
+
+    private static readonly DateTimeOffset PlacedAt = new(2026, 12, 3, 10, 30, 15, TimeSpan.Zero);
+
+    private readonly ScenarioDatabase _database;
+
+    protected NpgsqlScenarios(ScenarioDatabase database) => _database = database;
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AddThenFlushInsertsTheRowOnce(SessionApi api)
+    {
+        await using var scenario = NpgsqlScenario.Open(_database);
+        await using var session = scenario.Factory.OpenSession();
+        var id = Guid.NewGuid();
+
+        session.Add(NewOrder(id));
+        await session.Flush(api);
+        await session.Flush(api);
+
+        await Assert.That(scenario.Statements).IsEqualTo(InsertOrder);
+
+        await Assert
+            .That(await scenario.Orders.FindAsync(id))
+            .IsEqualTo(new OrderRow(id, "2026-0042", "draft", null, null, 0, 99.9m, "BRL"));
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task GetLoadsTheRowOnceAndThenHitsTheIdentityMap(SessionApi api)
+    {
+        await using var scenario = NpgsqlScenario.Open(_database);
+        var id = Guid.NewGuid();
+
+        await scenario.Orders.InsertAsync(id, "placed", "fragile");
+
+        await using var session = scenario.Factory.OpenSession();
+
+        var first = await session.Get<Order, OrderId>(api, OrderId.From(id));
+        var second = await session.Get<Order, OrderId>(api, OrderId.From(id));
+        var missing = await session.Get<Order, OrderId>(api, OrderId.From(Guid.NewGuid()));
+
+        await Assert.That(first).IsNotNull();
+        await Assert.That(first!.Status).IsEqualTo(OrderStatus.Placed);
+        await Assert.That(first.Notes).IsEqualTo("fragile");
+        await Assert.That(second).IsSameReferenceAs(first);
+        await Assert.That(missing).IsNull();
+
+        // One SELECT for the first Get, none for the hit, one for the missing row.
+        await Assert.That(scenario.Statements).IsEqualTo($"{SelectOrder}\n{SelectOrder}");
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task FlushOfACleanEntityIssuesNoUpdate(SessionApi api)
+    {
+        await using var scenario = NpgsqlScenario.Open(_database);
+        var id = Guid.NewGuid();
+
+        await scenario.Orders.InsertAsync(id, "draft", "fragile");
+
+        await using var session = scenario.Factory.OpenSession();
+
+        _ = await session.Get<Order, OrderId>(api, OrderId.From(id));
+        await session.Flush(api);
+
+        await Assert.That(scenario.Statements).IsEqualTo(SelectOrder);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ChangingOneFieldUpdatesOnlyThatColumn(SessionApi api)
+    {
+        await using var scenario = NpgsqlScenario.Open(_database);
+        var id = Guid.NewGuid();
+
+        await scenario.Orders.InsertAsync(id, "draft", "fragile");
+
+        await using var session = scenario.Factory.OpenSession();
+        var order = await session.Get<Order, OrderId>(api, OrderId.From(id));
+
+        // Another writer changes a column this session does not touch.
+        await scenario.Orders.SetTotalAmountAsync(id, 5m);
+
+        order!.Annotate("keep upright");
+        await session.Flush(api);
+        await session.Flush(api);
+
+        // A full-row UPDATE would have written the stale total back over the other writer's change.
+        await Assert
+            .That(await scenario.Orders.FindAsync(id))
+            .IsEqualTo(new OrderRow(id, "2026-0042", "draft", "keep upright", null, 0, 5m, "BRL"));
+
+        await Assert
+            .That(scenario.Statements)
+            .IsEqualTo($"{SelectOrder}\nUPDATE \"orders\" SET \"notes\" = $1 WHERE \"id\" = $2");
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ValueObjectsRoundTrip(SessionApi api)
+    {
+        await using var scenario = NpgsqlScenario.Open(_database);
+        var id = Guid.NewGuid();
+
+        var order = new Order(
+            OrderId.From(id),
+            OrderNumber.From("2026-0777"),
+            Money.From(1234.56m, CurrencyCode.From("USD"))
+        );
+
+        order.Place(PlacedAt);
+        order.Annotate("gift");
+
+        await using (var writer = scenario.Factory.OpenSession())
+        {
+            writer.Add(order);
+            await writer.Flush(api);
+        }
+
+        await using var reader = scenario.Factory.OpenSession();
+
+        var loaded = await reader.Get<Order, OrderId>(api, OrderId.From(id));
+
+        await Assert.That(loaded).IsNotNull();
+        await Assert.That(loaded).IsNotSameReferenceAs(order);
+        await Assert.That(loaded!.Id).IsEqualTo(order.Id);
+        await Assert.That(loaded.Number).IsEqualTo(order.Number);
+        await Assert.That(loaded.Status).IsEqualTo(OrderStatus.Placed);
+        await Assert.That(loaded.Total).IsEqualTo(order.Total);
+        await Assert.That(loaded.Notes).IsEqualTo("gift");
+        await Assert.That(loaded.PlacedAt).IsEqualTo(PlacedAt);
+
+        await Assert
+            .That(await scenario.Orders.FindAsync(id))
+            .IsEqualTo(
+                new OrderRow(id, "2026-0777", "placed", "gift", PlacedAt, 0, 1234.56m, "USD")
+            );
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    [NotInParallel(nameof(CountingOrderIdConverter))]
+    public async Task NullsRoundTripWithoutReachingTheConverter(SessionApi api)
+    {
+        await using var scenario = NpgsqlScenario.Open(_database);
+        var orderId = Guid.NewGuid();
+        var unassignedId = Guid.NewGuid();
+        var toProviderCalls = CountingOrderIdConverter.ToProviderCalls;
+        var fromProviderCalls = CountingOrderIdConverter.FromProviderCalls;
+
+        await using (var writer = scenario.Factory.OpenSession())
+        {
+            writer.Add(NewOrder(orderId));
+            writer.Add(new Parcel(unassignedId, null));
+            await writer.Flush(api);
+        }
+
+        await using (var reader = scenario.Factory.OpenSession())
+        {
+            var order = await reader.Get<Order, OrderId>(api, OrderId.From(orderId));
+            var parcel = await reader.Get<Parcel, Guid>(api, unassignedId);
+
+            await Assert.That(order!.Notes).IsNull();
+            await Assert.That(order.PlacedAt).IsNull();
+            await Assert.That(parcel!.OrderId).IsNull();
+        }
+
+        await Assert.That(CountingOrderIdConverter.ToProviderCalls).IsEqualTo(toProviderCalls);
+        await Assert.That(CountingOrderIdConverter.FromProviderCalls).IsEqualTo(fromProviderCalls);
+
+        // The same paths with a value do reach the converter, so the counts above are not vacuous.
+        var assignedId = Guid.NewGuid();
+
+        await using (var writer = scenario.Factory.OpenSession())
+        {
+            writer.Add(new Parcel(assignedId, OrderId.From(orderId)));
+            await writer.Flush(api);
+        }
+
+        await using (var reader = scenario.Factory.OpenSession())
+        {
+            var parcel = await reader.Get<Parcel, Guid>(api, assignedId);
+
+            await Assert.That(parcel!.OrderId).IsEqualTo(OrderId.From(orderId));
+        }
+
+        await Assert.That(CountingOrderIdConverter.ToProviderCalls).IsEqualTo(toProviderCalls + 1);
+
+        await Assert
+            .That(CountingOrderIdConverter.FromProviderCalls)
+            .IsEqualTo(fromProviderCalls + 1);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task RollbackUndoesTheFlushedWritesAndDiscardsTheSession(SessionApi api)
+    {
+        await using var scenario = NpgsqlScenario.Open(_database);
+        await using var session = scenario.Factory.OpenSession();
+        var id = Guid.NewGuid();
+        var transaction = await session.Begin(api);
+
+        session.Add(NewOrder(id));
+        await session.Flush(api);
+        await transaction.Rollback(api);
+        await transaction.Close(api);
+
+        await Assert.That(scenario.Statements).IsEqualTo(InsertOrder);
+        await Assert.That(await scenario.Orders.FindAsync(id)).IsNull();
+
+        await Assert
+            .That(async () => await session.Get<Order, OrderId>(api, OrderId.From(id)))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("must be discarded");
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task CommitFlushesPendingChanges(SessionApi api)
+    {
+        await using var scenario = NpgsqlScenario.Open(_database);
+        await using var session = scenario.Factory.OpenSession();
+        var id = Guid.NewGuid();
+        var transaction = await session.Begin(api);
+
+        session.Add(NewOrder(id));
+        await transaction.Commit(api);
+        await transaction.Close(api);
+
+        await Assert.That(scenario.Statements).IsEqualTo(InsertOrder);
+        await Assert.That(await scenario.Orders.FindAsync(id)).IsNotNull();
+    }
+
+    [Test]
+    public async Task ACancelledTokenSendsNothing()
+    {
+        await using var scenario = NpgsqlScenario.Open(_database);
+        await using var session = scenario.Factory.OpenSession();
+        var id = Guid.NewGuid();
+        using var cancelled = new CancellationTokenSource();
+
+        await cancelled.CancelAsync();
+        session.Add(NewOrder(id));
+
+        await Assert
+            .That(async () =>
+                await session.GetAsync<Order, OrderId>(
+                    OrderId.From(Guid.NewGuid()),
+                    cancelled.Token
+                )
+            )
+            .Throws<OperationCanceledException>();
+
+        await Assert
+            .That(async () => await session.FlushAsync(cancelled.Token))
+            .Throws<OperationCanceledException>();
+
+        await Assert.That(scenario.Statements).IsEqualTo("");
+
+        // The add is still pending.
+        await session.FlushAsync();
+
+        await Assert.That(await scenario.Orders.FindAsync(id)).IsNotNull();
+    }
+
+    [Test]
+    public async Task CancellingABlockedFlushRollsItBackAndKeepsTheChangePending()
+    {
+        await using var scenario = NpgsqlScenario.Open(_database);
+        var id = Guid.NewGuid();
+
+        await scenario.Orders.InsertAsync(id, "draft", "fragile");
+
+        await using var session = scenario.Factory.OpenSession();
+        var order = await session.GetAsync<Order, OrderId>(OrderId.From(id));
+
+        order!.Annotate("keep upright");
+
+        await using (await scenario.Orders.LockAsync(id))
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
+
+            // The UPDATE waits for the row lock until the token cancels it on the server.
+            await Assert
+                .That(async () => await session.FlushAsync(timeout.Token))
+                .Throws<OperationCanceledException>();
+        }
+
+        await Assert.That((await scenario.Orders.FindAsync(id))!.Notes).IsEqualTo("fragile");
+
+        await session.FlushAsync();
+
+        await Assert.That((await scenario.Orders.FindAsync(id))!.Notes).IsEqualTo("keep upright");
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ParametersAreGenericNpgsqlParameters(SessionApi api)
+    {
+        await using var scenario = NpgsqlScenario.Open(_database);
+        await using var session = scenario.Factory.OpenSession();
+        var id = Guid.NewGuid();
+        var order = NewOrder(id);
+
+        session.Add(order);
+        await session.Flush(api);
+        order.Annotate("keep upright");
+        await session.Flush(api);
+
+        var parameters = scenario.Binder.Parameters;
+
+        // The INSERT binds every column in ordinal order; the UPDATE binds notes, then the key.
+        await Assert
+            .That(string.Join(" | ", parameters.Select(Describe)))
+            .IsEqualTo(
+                $"Guid:{id} | String:2026-0042 | String:draft | String:NULL | NULL:TimestampTz | Int32:0 | Decimal:99.9 | String:BRL | String:keep upright | Guid:{id}"
+            );
+
+        // Unnamed, so Npgsql sends the positional $n placeholders as written.
+        await Assert.That(parameters.All(parameter => parameter.ParameterName == "")).IsTrue();
+    }
+
+    [Test]
+    public async Task ATypedNullHasTheTypeOfANonNullValue()
+    {
+        var types = new List<string>
+        {
+            await TypesOfAsync(true),
+            await TypesOfAsync((byte)1),
+            await TypesOfAsync((sbyte)1),
+            await TypesOfAsync((short)1),
+            await TypesOfAsync(1),
+            await TypesOfAsync(1L),
+            await TypesOfAsync(1f),
+            await TypesOfAsync(1d),
+            await TypesOfAsync(1m),
+            await TypesOfAsync('c'),
+            await TypesOfAsync(Guid.NewGuid()),
+            await TypesOfAsync(PlacedAt),
+            await TypesOfAsync(new DateOnly(2026, 12, 3)),
+            await TypesOfAsync(new TimeOnly(10, 30)),
+            await TypesOfAsync(TimeSpan.FromMinutes(5)),
+            await TypesOfAsync("text"),
+            await TypesOfAsync(new byte[] { 1 }),
+        };
+
+        await Assert
+            .That(string.Join('\n', types))
+            .IsEqualTo(
+                """
+                Boolean: boolean | boolean
+                Byte: smallint | smallint
+                SByte: smallint | smallint
+                Int16: smallint | smallint
+                Int32: integer | integer
+                Int64: bigint | bigint
+                Single: real | real
+                Double: double precision | double precision
+                Decimal: numeric | numeric
+                Char: text | text
+                Guid: uuid | uuid
+                DateTimeOffset: timestamp with time zone | timestamp with time zone
+                DateOnly: date | date
+                TimeOnly: time without time zone | time without time zone
+                TimeSpan: interval | interval
+                String: text | text
+                Byte[]: bytea | bytea
+                """
+            );
+    }
+
+    private static Order NewOrder(Guid id) =>
+        new(
+            OrderId.From(id),
+            OrderNumber.From("2026-0042"),
+            Money.From(99.9m, CurrencyCode.From("BRL"))
+        );
+
+    /// <summary>
+    /// Describes a parameter by its generic type and value; a value-type NULL is a non-generic
+    /// parameter, described by its <see cref="NpgsqlParameter.NpgsqlDbType"/>.
+    /// </summary>
+    private static string Describe(NpgsqlParameter parameter) =>
+        parameter switch
+        {
+            NpgsqlParameter<Guid> guid => $"Guid:{guid.TypedValue}",
+            NpgsqlParameter<string> text => $"String:{text.TypedValue ?? "NULL"}",
+            NpgsqlParameter<int> number => $"Int32:{number.TypedValue}",
+            NpgsqlParameter<decimal> amount =>
+                $"Decimal:{amount.TypedValue.ToString(CultureInfo.InvariantCulture)}",
+            { Value: DBNull } when parameter.GetType() == typeof(NpgsqlParameter) =>
+                $"NULL:{parameter.NpgsqlDbType}",
+            _ => $"unexpected {parameter.GetType().Name}",
+        };
+
+    /// <summary>
+    /// The PostgreSQL type of a <typeparamref name="T"/> value and of a NULL of <typeparamref name="T"/>,
+    /// as bound by the Npgsql binder, in a statement that gives the server no other hint.
+    /// </summary>
+    private async Task<string> TypesOfAsync<T>(T value)
+        where T : notnull
+    {
+        await using var command = _database.DataSource.CreateCommand(
+            "SELECT pg_typeof($1)::text, pg_typeof($2)::text, $2 IS NULL"
+        );
+
+        NpgsqlParameterBinder.Instance.Add(command, value);
+        NpgsqlParameterBinder.Instance.AddNull<T>(command);
+
+        await using var reader = await command.ExecuteReaderAsync();
+
+        await reader.ReadAsync();
+
+        var isNull = reader.GetBoolean(2) ? "" : " (not NULL)";
+
+        return $"{typeof(T).Name}: {reader.GetString(0)} | {reader.GetString(1)}{isNull}";
+    }
+}

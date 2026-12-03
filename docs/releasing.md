@@ -120,7 +120,7 @@ Send an e-mail to **account@nuget.org**:
 > - Existing package: https://www.nuget.org/packages/Torpor
 > - Project: Torpor ORM, an MIT-licensed, Native AOT-first ORM for .NET —
 >   https://github.com/danfma/Torpor
-> - Planned packages under the prefix: `Torpor.Domain`, `Torpor.Npgsql`, `Torpor.SqlServer`,
+> - Planned packages under the prefix: `Torpor.Domain`, `Torpor.Npgsql`, `Torpor.SqlClient`,
 >   `Torpor.Sqlite`.
 > - All packages are published from the repository above via Trusted Publishing, with consistent
 >   authorship (`danfma`) and an MIT license expression.
