@@ -4,9 +4,10 @@
 
 - `dotnet test --solution Torpor.slnx` runs every suite, including the PostgreSQL integration tests
   (Testcontainers, so Docker must be running).
-- `scripts/test-npgsql-aot.sh` publishes the PostgreSQL scenarios as Native AOT, fails on any IL
-  diagnostic and runs them against `TORPOR_TEST_PG`, or against a throwaway `postgres:17-alpine`
-  container when that variable is unset. CI's `npgsql-aot` job runs the same script.
+- `scripts/test-npgsql-aot.sh` publishes the PostgreSQL scenarios and `samples/Ordering/Ordering.App`
+  as Native AOT, fails on any IL diagnostic and runs both against `TORPOR_TEST_PG`, or against a
+  throwaway `postgres:17-alpine` container when that variable is unset. CI's `npgsql-aot` job runs
+  the same script.
 - The Husky.Net hooks install on the first local build:
   - `commit-msg` checks Conventional Commits;
   - `pre-commit` runs `scripts/test-npgsql-aot.sh` when the staged files touch `src/`, `samples/`,
@@ -14,3 +15,22 @@
     (`Directory.Build.props`, `Directory.Packages.props`, `global.json`, `Torpor.slnx`). It builds
     the working tree, not the staged snapshot. It fails if neither Docker nor `TORPOR_TEST_PG` is
     available; `git commit --no-verify` is the explicit way to skip it.
+
+## Run the sample
+
+`samples/Ordering/Ordering.App` is a Native AOT console app that walks one order through the public
+API (add, commit, reload, update, roll back) and checks each step. It reads a PostgreSQL connection
+string from `TORPOR_ORDERING_PG`, falling back to `TORPOR_TEST_PG`. Exit codes: 0 success, 1 a
+failed expectation, 2 no connection string, 3 an unexpected error.
+
+```sh
+docker run --rm -d --name torpor-sample --publish 127.0.0.1::5432 -e POSTGRES_USER=torpor \
+  -e POSTGRES_PASSWORD=torpor -e POSTGRES_DB=torpor postgres:17-alpine
+until docker exec torpor-sample pg_isready --host 127.0.0.1 --username torpor; do sleep 1; done
+port="$(docker port torpor-sample 5432/tcp | head -n 1 | sed 's/.*://')"
+TORPOR_ORDERING_PG="Host=127.0.0.1;Port=$port;Username=torpor;Password=torpor;Database=torpor" \
+  dotnet run --project samples/Ordering/Ordering.App -c Release
+docker rm -f torpor-sample
+```
+
+`scripts/test-npgsql-aot.sh` publishes and runs it as a native binary, as CI does.
