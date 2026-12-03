@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsAotCompatible>true</IsAotCompatible>
+    <!--
+      Fields written only by the ORM look unassigned / never-mutated to the compiler (CS0649, IDE0044).
+      Spike finding: real domains hit this too; Torpor.Domain should ship a DiagnosticSuppressor
+      for mapped fields instead of asking users for NoWarn.
+    -->
+    <NoWarn>$(NoWarn);CS0649;IDE0044</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Torpor.Spikes.AotAccess" />
+  </ItemGroup>
+</Project>

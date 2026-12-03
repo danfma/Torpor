@@ -5,4 +5,12 @@
   <Folder Name="/tests/">
     <Project Path="tests/Torpor.Tests/Torpor.Tests.csproj" />
   </Folder>
+  <Folder Name="/tests/spikes/">
+    <Project Path="tests/Torpor.Spikes.AotAccess/Torpor.Spikes.AotAccess.csproj" />
+    <Project Path="tests/Torpor.Spikes.AotAccess.Fixtures/LazyRuntime/Torpor.Spikes.LazyRuntime.csproj" />
+    <Project Path="tests/Torpor.Spikes.AotAccess.Fixtures/Ordering/Torpor.Spikes.Ordering.csproj" />
+    <Project Path="tests/Torpor.Spikes.AotAccess.Fixtures/SharedKernel/Torpor.Spikes.SharedKernel.csproj" />
+    <Project Path="tests/Torpor.Spikes.AotAccess.Fixtures/Shipping/Torpor.Spikes.Shipping.csproj" />
+    <Project Path="tests/Torpor.Spikes.AotAccess.Fixtures/Invoicing/Torpor.Spikes.Invoicing.csproj" />
+  </Folder>
 </Solution>

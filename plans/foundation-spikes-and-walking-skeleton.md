@@ -75,18 +75,20 @@ under `Torpor.Mapping` although queries (§5.2/§5.4) will also use it.
 Merged as PR #3; CI green on the runner (4 tests, both TFMs). Next version: `0.1.0-alpha.2`.
 
 ## Phase 1: Spike A — Native AOT access across assemblies (risks 1, 8)
-Status: Not started
+Status: In progress (ADR accepted; commit, PR and merge pending)
 
-- [ ] Add `samples/` folder to `Torpor.slnx`
-- [ ] `samples/Ordering/Ordering.Domain` (no Torpor reference): `sealed Order` with private ctor, `OrderId(Guid)` and `Money(decimal Amount, string Currency)` as `readonly record struct`, private scalar fields, a `readonly` field, an `init`-only property, `private IList<OrderLine> _lines`, and a hand-written `internal struct LazyRef<T>` field (`_customer`)
-- [ ] `tests/Torpor.Spikes.AotAccess` (single TFM `net10.0`) with **hand-written** accessors (exactly what the generator will later emit) covering: private ctor; read/write private field on a sealed class; write to a `readonly` field; write to an `init` backing field; replace the `IList<T>` field; read/write the `internal LazyRef<T>` field from another assembly via `[UnsafeAccessorType]`; same on a generic entity
-- [ ] Same test project published with `PublishAot=true` (restore included) and executed natively
-- [ ] Record unsupported shapes (if any) with the exact runtime/ILC error
-- [ ] `docs/adr/0001-aot-member-access.md`: decide where `LazyRef<T>` lives (per-assembly internal + `[UnsafeAccessorType]` vs `InternalsVisibleTo` vs tiny public runtime package) and which member shapes are supported; update spec §2.3 and risks 1/8
+- [x] ~~Add `samples/` folder to `Torpor.slnx`~~ Deviation: the fixtures live in `tests/Torpor.Spikes.AotAccess.Fixtures` because they hold deliberately broken shapes; `samples/Ordering` becomes a clean domain in Phase 2, built with the option chosen in ADR-0001
+- [x] Fixture domains: `Ordering` (sealed `Order`, `OrderId`/`CustomerId`/`Money` value objects, readonly/init/collection fields, internal struct and internal class probes, option B generated types), `Invoicing` (option A), `LazyRuntime` (option C), `SharedKernel` (generic base `AggregateRoot<TId>`), `Shipping` (second option B assembly, derived entity)
+- [x] `tests/Torpor.Spikes.AotAccess` (single TFM `net10.0`) with **hand-written** accessors covering the private constructor, readonly and init fields, value objects, collections, generic entities over reference and value types, base-class fields, `UnsafeAccessorType` limits with a positive control, and lazy references with a loader (B and C, zero allocation)
+- [x] Same test project published as Native AOT (`PublishAot` in the project) and executed natively; CI job `aot-spikes` (bash with pipefail, grep for `(warning|error) IL`)
+- [x] Unsupported shapes recorded with the JIT and AOT messages (internal struct and internal class fields via `UnsafeAccessorType`; base-class field through the derived type)
+- [x] `docs/adr/0001-aot-member-access.md` (B vs C compared with a `Func<TId, T>` loader in both); spec risks 1 and 8 marked resolved
+- [x] Owner chose **B** (2026-12-03) → ADR-0001 Accepted; spec §2, §2.3, §6 and risks 1/8 updated
+- [ ] Commit, PR (`test(spike): ...`), CI green, merge
 
 ### Verification Plan
 - `dotnet test --project tests/Torpor.Spikes.AotAccess -c Release` → all pass (JIT)
-- `dotnet publish tests/Torpor.Spikes.AotAccess -c Release -f net10.0 -p:PublishAot=true --use-current-runtime` → 0 IL/trim warnings (`grep -E "IL[0-9]{4}"` on the log → empty) and a native executable exists
+- `dotnet publish tests/Torpor.Spikes.AotAccess -c Release -f net10.0 --use-current-runtime -o aot/member-access` → 0 IL diagnostics (`grep -E "(warning|error) IL[0-9]{4}"` on the log → empty) and a native executable exists
 - Running the native executable → exit code 0, all tests passed
 
 ### Phase Summary
