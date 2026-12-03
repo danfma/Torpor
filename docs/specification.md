@@ -235,6 +235,29 @@ corresponding feature is implemented.
     `ISqlParamBinder<T>` (§5.2), null/`DBNull` handling, and multi-column (composite) values.
     *Open.*
 
+13. **Synchronous I/O inside lazy getters.** `LazyRef<T, TId>.Value` loads on first access, so
+    reading a property performs a synchronous database round-trip. Npgsql has real synchronous
+    I/O, but on a server this still blocks a thread, and batch fetching addresses N+1, not
+    blocking.
+
+    Two alternatives were considered and set aside:
+    - **`Task<T>`-typed domain properties:** they leak the loading strategy into the domain (§2),
+      make setters accept tasks, allocate, and surface errors far from the cause.
+    - **A generated `LoadX()` method on the entity:** it puts an infrastructure operation in the
+      domain's public API. A C# 15 union for the loaded/not-loaded state targets .NET 11 only.
+
+    Direction to evaluate:
+    - Properties stay synchronous and only read state that is already loaded.
+    - Asynchronous loading is an explicit session operation (e.g.
+      `await session.LoadAsync(image, i => i.Bytes)`, also batched).
+    - Lazy types expose `IsLoaded`.
+    - The loader may become `Func<TId, CancellationToken, ValueTask<T>>`; ADR-0001's field layout
+      is unchanged.
+    - Open choice: an unloaded access either loads synchronously (current behaviour) or throws.
+
+    *Open:* decide in an ADR before lazy-loading semantics are implemented. The mapping DSL must not
+    assume synchronous loading.
+
 ---
 
 ## 8. Roadmap backlog

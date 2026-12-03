@@ -10,6 +10,11 @@ Out of scope (next plans): query APIs (`Sql`, `Criteria`, `Query`, HQL), lazy-lo
 collection persistence, L2 cache, `LazyValue<T>`, composite mode, SQL Server/SQLite, ID generators
 other than client-assigned.
 
+Pending decision carried by this plan (2026-12-03, owner): synchronous vs explicit asynchronous lazy
+loading (spec §7 risk 13). The work here stays synchronous. Lazy-loading semantics are out of
+scope, but nothing in the mapping DSL or the generator may assume that loading is synchronous. An
+ADR is required before lazy loading is implemented.
+
 ## Decisions (confirmed with the user on 2026-12-03)
 
 | Topic | Decision |
