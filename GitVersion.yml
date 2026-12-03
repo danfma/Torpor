@@ -1,0 +1,19 @@
+# Version is calculated from Conventional Commits since the last v* tag (see docs/releasing.md).
+# The scope character class here must accept everything scripts/check-commit-message.sh accepts;
+# scripts/test-versioning.sh checks that both agree.
+calculation:
+  next-version: 0.1.0
+  tag-prefix: 'v'
+  # 0.x: breaking changes ("type!:" or a "BREAKING CHANGE:" footer) bump MINOR;
+  # only "+semver: major" in the commit body bumps MAJOR (use it to release 1.0.0).
+  major-version-bump-message: '\+semver:\s?(breaking|major)'
+  minor-version-bump-message: '(^(feat(\([\w\s\-,/.\\]*\))?!?|[a-z]+(\([\w\s\-,/.\\]*\))?!):)|((?m)^BREAKING[ -]CHANGE:)'
+  patch-version-bump-message: '^(fix|perf)(\([\w\s\-,/.\\]*\))?:'
+  no-bump-message: '^(build|chore|ci|docs|refactor|revert|style|test)(\([\w\s\-,/.\\]*\))?:'
+  branches:
+    main:
+      label: alpha
+      # Patch (not None) so a release after a stable tag is never lower than that tag.
+      increment: Patch
+      # Pre-release counter advances per released tag, not per commit.
+      mode: ManualDeployment

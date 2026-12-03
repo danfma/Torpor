@@ -1,0 +1,5 @@
+#!/bin/sh
+. "$(dirname "$0")/_/husky.sh"
+
+subject="$(head -n 1 "$1")"
+sh "$(git rev-parse --show-toplevel)/scripts/check-commit-message.sh" "$subject"

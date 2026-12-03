@@ -1,0 +1,144 @@
+name: Release
+
+# Manual release. GitVersion calculates the version from Conventional Commits since the last v* tag
+# (scripts/release-version.sh). The file name (release.yml) and the environment (release) are part
+# of the nuget.org Trusted Publishing policy: renaming either breaks publishing.
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: "Release channel (alpha/beta/rc = pre-release, stable = no suffix)"
+        type: choice
+        options: [alpha, beta, rc, stable] # keep in sync with rank() in scripts/release-version.sh
+        default: alpha
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  # Builds untrusted third-party code (restore, analyzers): read-only token, no persisted credentials.
+  pack:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      resume: ${{ steps.version.outputs.resume }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Restore tools
+        run: dotnet tool restore
+
+      - name: Calculate version
+        id: version
+        env:
+          CHANNEL: ${{ inputs.channel }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          scripts/release-version.sh "$CHANNEL" | tee -a "$GITHUB_OUTPUT" > release.env
+          . ./release.env
+
+          if [ "$resume" = "true" ] && gh release view "v$version" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "::error::v$version is already released; there is nothing new to publish"
+            exit 1
+          fi
+
+      - name: Check formatting
+        run: dotnet csharpier check .
+
+      - name: Build
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: dotnet build Torpor.slnx -c Release -p:Version="$VERSION"
+
+      - name: Pack
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: dotnet pack Torpor.slnx -c Release --no-build -o artifacts -p:Version="$VERSION"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages
+          path: artifacts/
+          if-no-files-found: error
+
+  # Publishes the packages built above. No checkout and no build: nothing third-party runs here.
+  publish:
+    needs: pack
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write # create the tag and the GitHub release
+      id-token: write # GitHub OIDC token for nuget.org Trusted Publishing
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.pack.outputs.version }}
+      RESUME: ${{ needs.pack.outputs.resume }}
+      CHANNEL: ${{ inputs.channel }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packages
+          path: artifacts
+
+      # The tag goes first: it is reversible, the nuget.org push is not. A re-run finds the tag on
+      # the same commit (pack job guarantees it) and resumes.
+      - name: Create tag
+        run: |
+          tag_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$VERSION" --jq .object.sha 2> /dev/null || true)"
+
+          if [ -z "$tag_sha" ]; then
+            gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/v$VERSION" -f sha="$GITHUB_SHA" > /dev/null
+          elif [ "$tag_sha" != "$GITHUB_SHA" ]; then
+            echo "::error::v$VERSION points to $tag_sha, not $GITHUB_SHA"
+            exit 1
+          fi
+
+      - name: NuGet login (OIDC -> temporary API key)
+        id: login
+        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
+        with:
+          user: ${{ secrets.NUGET_USER }}
+
+      # --skip-duplicate only on a resumed run (tag already on this commit, so the package already on
+      # nuget.org was built from the same sources). A fresh release must never silently skip.
+      - name: Push to nuget.org
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+        run: |
+          skip_duplicate=""
+
+          if [ "$RESUME" = "true" ]; then
+            skip_duplicate="--skip-duplicate"
+          fi
+
+          dotnet nuget push "artifacts/*.nupkg" \
+            --api-key "$NUGET_API_KEY" \
+            --source https://api.nuget.org/v3/index.json \
+            $skip_duplicate
+
+      - name: Create GitHub release
+        run: |
+          if gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            exit 0
+          fi
+
+          prerelease_flag=""
+
+          if [ "$CHANNEL" != "stable" ]; then
+            prerelease_flag="--prerelease"
+          fi
+
+          gh release create "v$VERSION" artifacts/*.nupkg \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "v$VERSION" $prerelease_flag

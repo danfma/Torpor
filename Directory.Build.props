@@ -1,0 +1,60 @@
+<Project>
+  <PropertyGroup Label="Build">
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <AnalysisLevel>latest-recommended</AnalysisLevel>
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+    <Deterministic>true</Deterministic>
+    <ContinuousIntegrationBuild Condition="'$(CI)' == 'true'">true</ContinuousIntegrationBuild>
+  </PropertyGroup>
+
+  <PropertyGroup Label="Version">
+    <!-- Local fallback only. Releases pass -p:Version calculated by GitVersion (release.yml). -->
+    <Version Condition="'$(Version)' == ''">0.0.0-dev</Version>
+  </PropertyGroup>
+
+  <PropertyGroup Label="Package">
+    <IsPackable>false</IsPackable>
+    <Authors>danfma</Authors>
+    <Copyright>Copyright (c) 2026 danfma</Copyright>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageProjectUrl>https://github.com/danfma/Torpor</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/danfma/Torpor</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PublishRepositoryUrl>true</PublishRepositoryUrl>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageTags>orm;aot;native-aot;source-generator;ddd;nhibernate;database</PackageTags>
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(IsPackable)' == 'true'">
+    <None
+      Include="$(MSBuildThisFileDirectory)README.md"
+      Pack="true"
+      PackagePath="/"
+      Visible="false"
+    />
+  </ItemGroup>
+
+  <!--
+    Installs the Conventional Commits git hook (.husky/commit-msg) once per local clone.
+    Runs only on the outer build node of multi-target projects (or on single-target projects) and only until the hook exists, never in CI, and never fails the build.
+  -->
+  <Target
+    Name="InstallGitHooks"
+    BeforeTargets="Restore;CollectPackageReferences"
+    Condition="'$(CI)' != 'true' And '$(HUSKY)' != '0' And ('$(TargetFramework)' == '' Or '$(TargetFrameworks)' == '') And Exists('$(MSBuildThisFileDirectory).git') And !Exists('$(MSBuildThisFileDirectory).husky/_/husky.sh')"
+  >
+    <Exec
+      Command="dotnet tool restore &amp;&amp; dotnet husky install"
+      WorkingDirectory="$(MSBuildThisFileDirectory)"
+      IgnoreExitCode="true"
+      StandardOutputImportance="Low"
+      StandardErrorImportance="High"
+    />
+  </Target>
+</Project>

@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
+    <RootNamespace>Torpor</RootNamespace>
+    <IsPackable>true</IsPackable>
+    <IsAotCompatible>true</IsAotCompatible>
+    <Description>Torpor ORM: a Native AOT-first, zero-boxing ORM for .NET with persistence-ignorant domain models, built on source generators and interceptors. Pre-alpha.</Description>
+  </PropertyGroup>
+</Project>

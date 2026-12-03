@@ -1,0 +1,237 @@
+# Torpor ORM — Architectural Specification
+
+- **Version:** 1.0 (draft)
+- **Status:** Pre-alpha, design phase
+- **Origin:** Consolidated from an exploratory design discussion (working title "NHibernate Next"),
+  renamed to **Torpor**. This document is now the source of truth.
+
+---
+
+## 1. Vision and premises
+
+**Goal.** Recreate the developer experience and enterprise features of NHibernate on an
+architecture that is 100% compatible with .NET Native AOT, with a focus on **zero boxing** and
+**strict domain isolation** (DDD / persistence ignorance).
+
+| Premise | Decision |
+|---|---|
+| Legacy compatibility | None. No binary or API compatibility with classic NHibernate. |
+| Runtime | `net10.0` minimum (generic `[UnsafeAccessor]` and `[UnsafeAccessorType]` require .NET 10); also targets `net11.0`. |
+| License | MIT — permits static linking into a single native executable without LGPL constraints. |
+| Build pipeline | Roslyn **incremental source generators** and **C# interceptors** only. Analysis uses the syntax tree and semantic model at compile time; the user's binary is **never executed** during the build (unlike EF Core's compiled-model `optimize` step). |
+| Reflection | Not used at runtime. Everything the runtime needs is emitted at build time. |
+
+---
+
+## 2. Domain model and isolation (persistence ignorance)
+
+The domain project (e.g. `App.Domain`) stays fully database-agnostic: no infrastructure packages
+and no public Torpor interfaces.
+
+### 2.1 Clean classes
+
+- Entities may be `sealed`.
+- Properties do **not** need to be `virtual` (no runtime proxies).
+
+### 2.2 Mutation vs. hydration
+
+- **Mutation (domain):** business code uses normal properties, with full freedom for validation and
+  rules inside `get`/`set`.
+- **Hydration (database → memory):** generated infrastructure code reaches private constructors and
+  backing fields directly through `[UnsafeAccessor]`, **bypassing setters** so business rules do not
+  fire when loading already-persisted state.
+
+### 2.3 Three property patterns
+
+1. **Scalars and immediate value objects** — plain private fields (`private decimal _price;`) or
+   auto-properties.
+2. **Collections (1:N, N:N)** — declared with standard interfaces on a private field
+   (`private IList<Item> _items = new List<Item>();`) and exposed as `IReadOnlyCollection<T>` or
+   `IList<T>`. On hydration/attach, Torpor replaces the instance with a pre-compiled persistent
+   collection (`PersistentList<T>`) through `[UnsafeAccessor]`.
+3. **Lazy loading (1:1, N:1 and large scalars)** — private, zero-allocation structs generated
+   locally in the domain assembly, with no external runtime dependency:
+   - `LazyRef<T>` (`where T : class`) for singular navigations between entities.
+   - `LazyValue<T>` for heavy columns isolated in value objects (PDFs, large JSON/HTML).
+   - **Optional sugar:** properties without custom setter logic may be declared `partial`
+     (C# 13+); the generator then emits the `LazyRef<T>` backing field automatically.
+
+---
+
+## 3. Type system and first-class value objects
+
+Value objects (preferably `readonly record struct`) are supported natively anywhere in the model,
+without an `object`-based `IUserType`.
+
+- **Strongly typed IDs.** Primary and foreign keys accept structs natively, e.g.
+  `readonly record struct OrderId(Guid Value)`.
+- **Mapping modes:**
+  - **Flattened (default):** the value object's fields become columns on the owner's table
+    (`Money total` → `total_amount`, `total_currency`).
+  - **Composite / structured (opt-in):** preserves the logical grouping to map native composite
+    types (PostgreSQL `CREATE TYPE`), JSONB documents, or reusable composite foreign keys.
+- **Static converters.** Static abstract interface members
+  (`IAotValueConverter<TDomain, TProvider>`) allow full inlining by the AOT compiler with no
+  allocations.
+
+```csharp
+public interface IAotValueConverter<TDomain, TProvider>
+{
+    static abstract TProvider ToProvider(TDomain value);
+
+    static abstract TDomain FromProvider(TProvider value);
+}
+```
+
+---
+
+## 4. Session engine (`ISession`) and zero boxing
+
+The `object[]` state arrays used internally by classic NHibernate (a major source of GC pressure)
+are eliminated.
+
+- **Typed identity map (L1 cache).** The untyped global dictionary is replaced by generic tables
+  specialised per entity, `IdentityMap<TEntity, TId>` where `TId : IEquatable<TId>`.
+  `session.Get<Order, OrderId>(id)` performs no boxing.
+- **Shadow state in contiguous structs.** For each mapped entity the generator emits, in the
+  infrastructure assembly, an `internal struct <Entity>Snapshot` holding the exact primitive and
+  value-object column values.
+- **Linear dirty checking.** Snapshots live in contiguous buffers
+  (`EntityEntryTable<TEntity, TId, TSnapshot>`) inside the session. On `Flush()`, generated static
+  methods compare the entity's current fields (read via `[UnsafeAccessor]`) against the snapshot
+  struct — cache-friendly and allocation-free.
+- **ADO.NET boundary and pluggable databases:**
+  - **Read:** hydration by typed ordinal (`reader.IsDBNull(i)` + `reader.GetGuid(i)` /
+    `reader.GetInt64(i)`).
+  - **Write:** generic, non-boxing parameters where the driver supports them (e.g.
+    `NpgsqlParameter<T>.TypedValue`); any `DbParameter.Value` fallback is isolated in the final
+    driver layer for legacy providers.
+  - **Pluggable dialects:** mappings produce database-agnostic metadata; the dialect (PostgreSQL,
+    SQL Server, SQLite) is injected into the `ISessionFactory` configuration.
+- **Second-level (L2) cache.** Direct binary serialisation of `<Entity>Snapshot` to
+  `IBufferWriter<byte>` / `Span<byte>`, generated at build time.
+
+---
+
+## 5. AOT query architecture
+
+No dynamic `IQueryable`, and no dependency on Dapper.AOT or other external packages that box or
+that cannot chain with Torpor's generators.
+
+### 5.1 Neutral SQL AST
+
+Compiled queries produce a lightweight, immutable SQL syntax tree (`SqlAst`) at build time. On first
+execution, the active dialect translates the `SqlAst` into database-specific SQL and caches the final
+string — keeping the database pluggable.
+
+### 5.2 Zero-boxing parameter transport
+
+- A custom `[InterpolatedStringHandler]` (`TorporSqlInterpolatedHandler`) with generic
+  `AppendFormatted<T>(T value)` overloads and support for generated `ISqlParamBinder<T>` for value
+  objects.
+- Parameters are stored in columnar buffers typed per primitive (`ParamBuffer`); placeholders are
+  rewritten for the active dialect (`$1` vs `@p0`).
+
+### 5.3 Four integrated query styles
+
+| # | Style | API | Use case | Mechanism |
+|---|---|---|---|---|
+| 1 | Intercepted fluent | `session.Query<T>()` | Fixed, everyday queries | C# interceptors capture locals into generated stack structs; the `SqlAst` is built at compile time. |
+| 2 | Descriptor-based dynamic | `session.Criteria<T>()` | Search screens with many runtime `if`s | Static generated descriptors (`OrderProps.Total`); no `Expression`, no reflection. |
+| 3 | Compiled HQL | `[Hql("...")]` on `partial` methods | Complex, named queries | Validated against the domain model at compile time; invalid properties or types are **build errors**. |
+| 4 | Native interpolated SQL | `session.Sql($"...")` | Hand-written SQL, DTO projection | Safe composition (InterpolatedSql-style), `ProjectTo<SummaryDto>()`; replaces Dapper inside the same transaction. |
+
+### 5.4 Safe value-object semantics in filters
+
+- **Equality** (`==`, `!=`) expands to an `AND` of columns (flattened mode) or `ROW(...)`
+  (composite mode).
+- **Ordering comparisons** (`>`, `<`, `>=`, `<=`) are allowed for single-column value objects and
+  **rejected at build time** for multi-column flattened value objects without an explicit ordering
+  rule (prevents silent lexicographic bugs).
+
+### 5.5 Eager loading without cartesian explosion
+
+- **1:1 and N:1** use a direct `JOIN` in the same query, feeding `LazyRef<T>`.
+- **1:N collections** use `DbBatch` (several `SELECT`s in a single network round-trip), stitched in
+  memory through `IdentityMap<TEntity, TId>`, so `Take`/`Skip` pagination stays exact in the
+  database.
+
+---
+
+## 6. Package layout
+
+| Package | Installed in | Depends on | Contents |
+|---|---|---|---|
+| `Torpor.Domain` (optional) | Domain project | nothing | Zero-dependency analyzer/generator that injects the internal `LazyRef<T>` / `LazyValue<T>` structs. No runtime DLL. |
+| `Torpor` | Infrastructure project | BCL (`System.Data.Common`) only | Core: `ISession`, `ISessionFactory`, `SqlAst`, `TorporSqlInterpolatedHandler`, mapping / `[UnsafeAccessor]` source generator, and the **ports** adapters implement (SQL dialect, parameter binding, L2 cache store). |
+| `Torpor.Npgsql` | Infrastructure project | `Torpor`, Npgsql | PostgreSQL dialect + zero-boxing writes via `NpgsqlParameter<T>.TypedValue`. |
+| `Torpor.SqlServer` | Infrastructure project | `Torpor`, Microsoft.Data.SqlClient | SQL Server dialect. |
+| `Torpor.Sqlite` | Infrastructure / tests | `Torpor`, Microsoft.Data.Sqlite | SQLite dialect, also for fast in-memory tests. |
+
+Dependency direction: adapters depend on the core; the core never references an adapter; the
+domain never references Torpor at runtime.
+
+The `Torpor.*` ID prefix will be requested for reservation on nuget.org (see
+[releasing.md](releasing.md)).
+
+---
+
+## 7. Technical risks and open questions
+
+Raised while consolidating this specification. Each needs a decision (ideally an ADR) before the
+corresponding feature is implemented.
+
+1. **Cross-assembly access to generated `LazyRef<T>`.** If `Torpor.Domain` emits `LazyRef<T>` as an
+   `internal` type into *each* domain assembly, the infrastructure cannot name that type in C#.
+   Options: `[UnsafeAccessorType]` (.NET 10) in generated accessors; `InternalsVisibleTo` from the
+   domain to the infrastructure; or a tiny public runtime assembly (contradicts "no runtime DLL").
+   *Open.*
+2. **"Syntax tree only" is too strict.** Validating HQL, detecting value objects and resolving
+   mapped types require the Roslyn **semantic model**. The real constraint is "compile-time
+   analysis only, never execute user code". Consequence: the mapping DSL must be statically
+   extractable (no loops, no computed names, no runtime branching inside mappings).
+3. **Interceptors are per compilation.** An interceptor can only rewrite call sites inside the
+   compilation where the generator runs. Every project that calls `session.Query<T>()` must
+   reference the Torpor generator, not just the infrastructure project that holds the mappings.
+4. **Generators do not see each other's output in the same compilation.** Code generated by
+   `Torpor.Domain` is visible to the infrastructure only as compiled metadata of the domain
+   assembly. Mappings and domain types must therefore live in different projects, or the two
+   generators must be merged.
+5. **`DbBatch` support varies by provider.** Npgsql and Microsoft.Data.SqlClient support it;
+   Microsoft.Data.Sqlite may report `CanCreateBatch == false`. The batched-fetch design needs a
+   sequential fallback per dialect. *To verify per provider version.*
+6. **Zero boxing is provider-dependent.** Only providers with generic parameters (Npgsql) are truly
+   boxing-free on writes; SQL Server and SQLite go through `DbParameter.Value`. The guarantee must be
+   documented per dialect.
+7. **L2 cache snapshot versioning.** Binary snapshots change layout whenever a mapping changes.
+   Snapshots need a schema hash/version so stale cache entries are discarded across deployments.
+8. **Mutation through `[UnsafeAccessor]` on `readonly` fields and `init` properties.** Writing a
+   `readonly` field through a `ref` works at runtime but bypasses language guarantees; supported
+   shapes must be specified and tested under Native AOT.
+9. **Multi-targeting cost.** `net10.0` + `net11.0` doubles the build/test matrix from day one;
+   features that are only available on `net11.0` must be isolated behind `#if NET11_0_OR_GREATER`.
+10. **Name collision outside .NET.** "Torpor" is also a JavaScript framework (torpor.dev) and a game
+    studio. Use "Torpor ORM" in titles and descriptions to make the project easy to find.
+11. **Adapter naming and the dialect/driver split.** `Torpor.Npgsql` is named after the ADO.NET
+    driver while `Torpor.SqlServer` / `Torpor.Sqlite` are named after the database. A dialect (SQL
+    text from `SqlAst`) and a driver binding (typed parameters, where zero boxing lives) are two
+    different capabilities; a second driver for the same database would have no clean home. Pick
+    one naming rule (database or driver) and decide whether dialect and binding are separate ports
+    before publishing any adapter package. *Open.*
+12. **Converter placement and overlap.** Domain projects must not reference Torpor (§2), so
+    `IAotValueConverter<,>` implementations belong to the infrastructure, never to the value object
+    itself. Still undefined: its relationship and precedence with the generated
+    `ISqlParamBinder<T>` (§5.2), null/`DBNull` handling, and multi-column (composite) values.
+    *Open.*
+
+---
+
+## 8. Roadmap backlog
+
+1. **Batched writes and ID generation.** Native `DbBatch` on `Flush()`; topological ordering of
+   `INSERT`/`UPDATE`/`DELETE` to respect foreign keys; ID strategies compatible with value objects
+   (UUIDv7, HiLo, sequences).
+2. **Optimistic concurrency and transactions.** `Version` / `RowVersion` mapping without polluting
+   the domain; soft delete and static global filters; transaction integration.
+3. **Mapping DSL in the infrastructure.** A static fluent syntax (`ClassMapping<T>` style) that
+   Roslyn can extract without executing code (see risk 2).
