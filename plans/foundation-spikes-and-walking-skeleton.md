@@ -265,17 +265,44 @@ To continue: Phase 3 starts with ADR-0004 (dialect/binding ports, read path, run
 generated code, `IValueConverter` namespace). Today tests call `OrderPersistence.*` directly.
 
 ## Phase 3: Walking skeleton on PostgreSQL
-Status: Not started
+Status: In progress
 
-- [ ] Core ports in `Torpor` (named by capability): SQL dialect (identifier quoting, parameter placeholders, `INSERT`/`UPDATE`/`SELECT by id` rendering) and typed parameter binding; decide whether they are one or two ports (risk 11) **and the read path for value objects** (`IValueConverter` vs provider-specific reads vs `ISqlParamBinder<T>`, risk 12) in `docs/adr/0004-dialect-and-binding-ports.md`; the same ADR fixes the **runtime contract of generated code** (how the session factory finds and drives each `<Stem>Persistence`: interfaces with static abstract members, a generated registry, or both — today tests call it directly); whether converters may map NULL (today they never see it); adjust the Phase 2 hydrator (`ColumnReadExpression`) accordingly
-- [ ] `ISessionFactory` / `ISession` minimal surface: `Get<TEntity, TId>`, `Add`, `Flush`, explicit transaction (`BeginTransaction`/`Commit`/`Rollback`), `Dispose`/`DisposeAsync`; async variants for I/O
-- [ ] `IdentityMap<TEntity, TId>` and `EntityEntryTable<TEntity, TId, TSnapshot>` (contiguous snapshots), wired to the generated code from Phase 2
-- [ ] `src/Torpor.Npgsql`: PostgreSQL dialect + `NpgsqlParameter<T>` binding; AOT-safe data source setup (verify `NpgsqlSlimDataSourceBuilder` or equivalent); package metadata like `Torpor`
-- [ ] `tests/Torpor.Npgsql.IntegrationTests` (JIT, Testcontainers.PostgreSql): insert, get (identity map hit returns same instance), update only when dirty (no `UPDATE` when clean), value object flattening round-trip, rollback discards changes
-- [ ] `tests/Torpor.Npgsql.AotTests` (single TFM `net10.0`): the same scenarios, published Native AOT, using `TORPOR_TEST_PG`; **not** in the `dotnet test --solution` run (excluded from the solution test run or skipped explicitly when the variable is missing)
-- [ ] Separate CI jobs: `unit` (solution tests, no Docker — also what the release `pack` job runs), `integration` (Testcontainers), `aot` (`services: postgres`, publish + run native); the release stays independent of Docker
-- [ ] `samples/Ordering/Ordering.App`: console app using the skeleton, published Native AOT in CI
-- [ ] `benchmarks/Torpor.Benchmarks` (BenchmarkDotNet, `MemoryDiagnoser`) on PostgreSQL. Results go to `docs/benchmarks/0001-walking-skeleton.md` with environment details (CPU, OS, .NET, PostgreSQL and driver versions, container limits). Report mean, P50, P95 and P99 latency plus allocated bytes per operation, using BenchmarkDotNet defaults for iteration counts and at least 3 independent process launches (`--launchCount 3`).
+Design: [ADR-0004](../docs/adr/0004-dialect-binding-and-runtime-contract.md), accepted for prototyping on
+2026-12-03. The owner decided: adapters are named by driver; `IValueConverter` moves to
+`Torpor.Conversion` with `notnull`; `TorporMappings` stays internal behind a public one-line wrapper.
+Nullable reference types are a hard requirement in every API (`Get` returns `TEntity?`).
+Work goes in slices; each slice lands on `main` on its own, after the review agents pass.
+
+- [x] ADR-0004: two ports (dialect in core, binder per adapter), typed-getter read path, converters
+  never see NULL, generic zero-boxing writes, `ColumnSet` mask, static-abstract contract plus a
+  generated registry, NRT, sync and async over an I/O-free core
+- [ ] Slice 1: `refactor!:` move `IValueConverter` to `Torpor.Conversion` with `notnull`
+  constraints; update the generator names, samples, tests and spec §3
+- [ ] Slice 2, generated contract (ADR-0004 prototypes 1, 2, 4, 5 and 7):
+  - `IEntityPersistence<TEntity, TId, TSnapshot>`, `EntityShape`, `ColumnSet`, `ParameterSink`,
+    `IParameterBinder` and `ISqlDialect` in the core;
+  - the generator emits a `sealed class` with typed getters, `Changes` and `Bind*`, plus
+    `TorporMappings.AddTo(MappingCatalog)`;
+  - lifted `ConvertedBy` for `T?`;
+  - `PostgreSqlDialect` with golden SQL tests;
+  - a counting reader and counting converter tests.
+- [ ] Slice 3, sessions:
+  - `SessionFactory`, `ISession` (`Get`/`GetAsync`, `Add`, `Flush`/`FlushAsync`, transactions,
+    `Dispose`/`DisposeAsync`);
+  - `MappingCatalog`, `EntityModel` and `EntityEntryTable` (identity map plus contiguous
+    snapshots);
+  - tested against an in-memory fake binder and reader, with no database.
+- [ ] Slice 4: `src/Torpor.Npgsql` (`NpgsqlParameterBinder` via `NpgsqlParameter<T>`, AOT-safe
+  data-source setup), `tests/Torpor.Npgsql.IntegrationTests` (Testcontainers),
+  `tests/Torpor.Npgsql.AotTests` (Native AOT, `TORPOR_TEST_PG`) and the CI jobs `unit`,
+  `integration` and `aot`. Scenarios:
+  - insert;
+  - get, where an identity-map hit returns the same instance;
+  - no `UPDATE` when the entity is clean, and an `UPDATE` of only the changed columns when dirty;
+  - value-object round-trip;
+  - rollback.
+- [ ] Slice 5: `samples/Ordering/Ordering.App` (Native AOT console app in CI)
+- [ ] Slice 6: `benchmarks/Torpor.Benchmarks` (BenchmarkDotNet, `MemoryDiagnoser`) on PostgreSQL. Results go to `docs/benchmarks/0001-walking-skeleton.md` with environment details (CPU, OS, .NET, PostgreSQL and driver versions, container limits). Report mean, P50, P95 and P99 latency plus allocated bytes per operation, using BenchmarkDotNet defaults for iteration counts and at least 3 independent process launches (`--launchCount 3`).
   - End-to-end scenarios:
     - get-by-id;
     - load N;

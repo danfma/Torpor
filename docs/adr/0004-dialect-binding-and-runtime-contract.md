@@ -1,0 +1,374 @@
+# ADR-0004: Dialect, binding and the runtime contract of generated code
+
+- **Status:** Accepted for Phase 3 prototyping (2026-12-03). The owner chose: adapters named by driver; `IValueConverter` moves to `Torpor.Conversion` with `notnull` constraints; `TorporMappings` stays internal behind a one-line public wrapper. If prototypes 2, 3 or 8 contradict a decision, this ADR is amended before Phase 3 merges.
+- **Date:** 2026-12-03
+- **Risks addressed:** specification §7 risks 11 and 12; risk 13 only as a constraint (no lazy
+  loading here)
+- **Closes ADR-0002 open items:** the provisional read path, NULL and converters, the
+  `IValueConverter` namespace, and how the session finds `<Stem>Persistence`
+- **Evidence so far:** the generated code of `samples/Ordering` (Release build, read on
+  2026-12-03), plus one scratch probe (below). Everything about Npgsql is **unverified**: no
+  Npgsql package is referenced in the repository yet. Phase 3 must prove or refute it.
+
+## Context
+
+What Phase 2 generates today, per mapping (`OrderMapping` → `OrderPersistence`):
+
+- `internal readonly struct OrderSnapshot` and `internal static class OrderPersistence` with
+  `Table`, `Columns`, `Hydrate(DbDataReader)`, `Capture`, `IsDirty`, `Verify` and private
+  `[UnsafeAccessor]` declarations.
+- `Hydrate` reads every column with `reader.GetFieldValue<T>(ordinal)`, then applies
+  `TConverter.FromProvider` through a static-abstract helper. NULL is short-circuited before the
+  converter (`IsDBNull ? default(T?) : …`), so **a converter never sees NULL**.
+- One `internal static class <Assembly>.TorporMappings` with only `VerifyAll()`.
+- Nothing writes: there is no `ToProvider` call, no parameter and no SQL.
+
+Two facts constrain the design:
+
+1. **A `static class` cannot implement an interface or be a type argument.** The `Torpor` runtime
+   cannot name the user's `internal` generated types either. Today the runtime has no way to reach
+   `OrderPersistence` at all.
+2. **`DbDataReader.GetFieldValue<T>` boxes unless the provider overrides it.** *Verified* with a
+   scratch `DbDataReader` subclass on .NET 10: the base implementation called `GetValue` on every
+   read and allocated 24 B per `GetFieldValue<int>` call. `GetInt32` allocated 0 B. Npgsql
+   overrides `GetFieldValue<T>`. Whether its override is allocation-free for every type we use
+   is **unverified**.
+
+## Decision 1: SQL dialect and typed parameter binding (risk 11)
+
+The dialect turns metadata into SQL **text**: quoting, statement shape, `RETURNING`/`OUTPUT`. The
+binder turns typed values into **driver parameters**; zero boxing lives here. The placeholder
+style is a property of the driver, not of the database. Npgsql accepts both `@name` (rewritten by
+its own parser) and positional `$1` (sent as is). Both claims are unverified for the version we
+will pin.
+
+**Option A: one port per database.**
+
+```csharp
+public interface IDatabaseProvider
+{
+    string QuoteIdentifier(string name);
+    string RenderInsert(EntityShape shape);
+    void AddParameter<T>(DbCommand command, T value);
+}
+```
+
+**Option B: two ports, paired by a provider record (recommended).**
+
+```csharp
+namespace Torpor.Sql.Dialects;            // BCL only, lives in the core
+
+public interface ISqlDialect
+{
+    string QuoteIdentifier(string identifier);
+    string SelectById(EntityShape shape, PlaceholderStyle placeholders);
+    string Insert(EntityShape shape, PlaceholderStyle placeholders);
+    string Update(EntityShape shape, ColumnSet changed, PlaceholderStyle placeholders);
+}
+
+namespace Torpor.Sql.Binding;
+
+public interface IParameterBinder
+{
+    PlaceholderStyle Placeholders { get; }          // "$1" or "@p0"
+    void Add<T>(DbCommand command, T value) where T : notnull;
+    void AddNull<T>(DbCommand command);             // typed NULL
+}
+
+public sealed record DatabaseProvider(ISqlDialect Dialect, IParameterBinder Binder, DbDataSource DataSource);
+
+// Torpor.Npgsql
+var provider = NpgsqlProvider.Create(dataSource);   // PostgreSqlDialect + NpgsqlParameterBinder
+```
+
+**Option C: a dialect fixed at compile time.** The generator emits PostgreSQL SQL directly. This
+contradicts §4 ("the dialect is injected into the `ISessionFactory` configuration"). Rejected.
+
+| | A | B | C |
+|---|---|---|---|
+| AOT / trimming | fine | fine; dialects nobody references are trimmed (*likely*; check the binary size) | fine |
+| Performance | equal: SQL is rendered once per factory (per mask for `UPDATE`) and cached | equal | marginally better (no cache) |
+| A second driver for the same database | duplicates the dialect | reuses the core dialect | n/a |
+| Testability | needs the driver | dialect golden tests run with no driver and no Docker | n/a |
+
+**Recommendation: B.**
+
+- Dialects are pure text and BCL-only, so they live in the core (`Torpor.Sql.Dialects`). Adapter
+  packages then contain only a binder and data-source setup. That gives a second driver a clean
+  home.
+- The dialect always quotes identifiers. Column names come from the generator's snake_case
+  convention, a schema contract (ADR-0002), so quoting can never change their meaning.
+- `EntityShape` is the database-agnostic metadata §4 asks for: the table, columns in `Hydrate`
+  ordinal order, and key columns. It replaces today's `Table`/`Columns` pair.
+- The package naming rule is an owner choice (open question 1).
+
+## Decision 2: read path for values (risk 12)
+
+**Option A: `GetFieldValue<TProvider>` + `IValueConverter` (current).** It is provider-agnostic, but
+it boxes on any provider that does not override `GetFieldValue<T>` (verified for the base class).
+
+**Option B: typed getters where `DbDataReader` has one, `GetFieldValue<T>` elsewhere, converter on
+top (recommended).**
+
+```csharp
+// generated
+Accessors.Version(entity) = reader.GetInt32(5);
+Accessors.Id(entity) = FromProvider<OrderIdConverter, OrderId, Guid>(reader.GetGuid(0));
+Accessors.PlacedAt(entity) = reader.IsDBNull(4) ? default(DateTimeOffset?)
+                                                : reader.GetFieldValue<DateTimeOffset>(4); // no typed getter
+```
+
+The typed set is `bool`, `byte`, `short`, `int`, `long`, `float`, `double`, `decimal`, `char`,
+`string`, `Guid` and `DateTime`. These are the abstract getters of `DbDataReader`, so every
+provider implements them.
+
+**Option C: a provider read port or a generated `ISqlParamBinder<T>` per value object.**
+
+```csharp
+public interface IColumnReader { T Read<T>(DbDataReader reader, int ordinal); }
+```
+
+| | A | B | C |
+|---|---|---|---|
+| Boxing | provider-dependent (verified for the base class) | none for the typed set; `GetFieldValue<T>` only for types without a getter | depends on the adapter |
+| AOT | fine | fine | a generic virtual call per column (cost unverified under AOT) |
+| Extra port | none | none (a generator change only) | yes, and it overlaps with converters |
+
+**Recommendation: B.**
+
+- `IValueConverter` stays the **only** user-written conversion hook. It is single-column.
+  Multi-column values are components, as they are today.
+- The `ISqlParamBinder<T>` of §5.2 becomes a **generated** artifact, derived from the mapping's
+  columns and converters when queries arrive. Users never implement it, so converters and binders
+  have no precedence conflict.
+- **NULL: converters never receive NULL.** NULL is decided by the field type (Decision 5). A
+  sentinel mapping (NULL ↔ `Money.Zero`) would hide data semantics behind a converter.
+- *Prototype in Phase 3:* lifting. Today `Field<OrderId?>` cannot use `OrderIdConverter`, because
+  the constraint requires `IValueConverter<OrderId?, Guid>`. The DSL addition below needs a
+  compile check: an extension with a different type-parameter count, so it does not clash with
+  `ConvertedBy<TConverter, TProvider>`. The generator emits
+  `IsDBNull ? null : FromProvider(...)`.
+
+  ```csharp
+  public static ColumnMapping<TDomain?> ConvertedBy<TConverter, TDomain, TProvider>(
+      this ColumnMapping<TDomain?> column)
+      where TDomain : struct
+      where TConverter : IValueConverter<TDomain, TProvider>;
+  // Field<OrderId?>("_parentId").ConvertedBy<OrderIdConverter, OrderId, Guid>();
+  ```
+
+  A nullable reference-type value object needs the same, constrained to `class`. This is
+  unverified, and so is overload resolution between the two extensions.
+- An opt-in "NULL-aware converter" can still be added later without breaking anything.
+- **Namespace:** queries (§5.2/§5.4) will use converters without any mapping. Recommend moving
+  `IValueConverter` to `Torpor.Conversion`, with `where TDomain : notnull where TProvider :
+  notnull`. This changes a decision the owner confirmed in the plan (open question 2).
+
+## Decision 3: write path
+
+Generated code binds each column from the accessor `ref`, through `ToProvider`, into
+`IParameterBinder.Add<TProvider>`. Generic all the way down, so nothing boxes before the adapter.
+`Torpor.Npgsql` uses `NpgsqlParameter<T>.TypedValue`. Adapters without generic parameters box in
+`DbParameter.Value`, isolated and documented per adapter (risk 6).
+
+```csharp
+// generated, inside OrderPersistence
+static void BindInsert(Order entity, ParameterSink sink)
+{
+    sink.Add(OrderIdConverter.ToProvider(Accessors.Id(entity)));     // Add<Guid>
+    if (Accessors.Notes(entity) is { } notes) sink.Add(notes); else sink.AddNull<string>();
+    // ...
+}
+```
+
+`ParameterSink` is a `readonly struct` pairing the `DbCommand` and the `IParameterBinder`.
+
+**Dirty tracking for `UPDATE`:**
+
+| Option | Sketch | Consequence |
+|---|---|---|
+| A. `IsDirty` + full `UPDATE` | `bool IsDirty(entity, in snapshot)` (today) | One SQL string. It rewrites unchanged columns and fires column triggers. |
+| B. Column mask (recommended) | `ColumnSet Changes(entity, in snapshot)` | `UPDATE` sets only changed columns. SQL is cached per mask, so steady state allocates 0 B for the SQL. |
+| C. Per-column comparison at flush, no snapshot struct | n/a | Gives up the contiguous snapshots of §4. Rejected. |
+
+**Recommendation: B.**
+
+- Granularity is the **member**. A changed component sets all its columns, consistent with
+  ADR-0002, where components compare whole.
+- `ColumnSet` is a `readonly struct`: one `ulong` inline, plus an overflow array only above 64
+  columns.
+- `IsDirty` becomes `!Changes(...).IsEmpty`.
+- The per-entity mask→SQL cache needs a bound. Above it, fall back to a full `UPDATE`. The bound
+  is to be tuned with the benchmark.
+- Optimistic concurrency (`Version`) stays in §8.2. The mask does not preclude it.
+
+## Decision 4: runtime contract of generated code
+
+**Option A: static abstract interface only.** The session needs `TPersistence` as a type argument:
+`session.Get<OrderPersistence, Order, OrderId>(id)`. That makes users name an internal generated
+type, or it needs interceptors (not built; per compilation, ADR-0003). Poor DX now.
+
+**Option B: generated registry of instance persisters.** `catalog.Add(new OrderPersister())`, an
+abstract class with virtual `Hydrate`/`Capture`. Simple, but every row and every compared entity
+pays a virtual call. The session also cannot be generic over `TSnapshot`, so
+`EntityEntryTable<TEntity, TId, TSnapshot>` must be built behind the persister anyway.
+
+**Option C: both (recommended).** Generated types implement a static abstract interface. The
+registry closes the generics **once**, so the inner loops are monomorphic. The session dispatches
+virtually once per operation or per entity type, never per column.
+
+```csharp
+namespace Torpor.Sessions;
+
+public interface IEntityPersistence<TEntity, TId, TSnapshot>
+    where TEntity : class
+    where TId : notnull, IEquatable<TId>
+    where TSnapshot : struct
+{
+    static abstract EntityShape Shape { get; }
+    static abstract TEntity Hydrate(DbDataReader reader);
+    static abstract TSnapshot Capture(TEntity entity);
+    static abstract TId IdOf(TEntity entity);
+    static abstract ColumnSet Changes(TEntity entity, in TSnapshot snapshot);
+    static abstract void BindId(TId id, ParameterSink sink);
+    static abstract void BindInsert(TEntity entity, ParameterSink sink);
+    static abstract void BindUpdate(TEntity entity, ColumnSet changes, ParameterSink sink);
+    static abstract void Verify();
+}
+
+// generated: a sealed class with a private constructor instead of a static class
+internal sealed class OrderPersistence : IEntityPersistence<Order, OrderId, OrderSnapshot> { … }
+
+internal static class TorporMappings            // generated registry, grows AddTo
+{
+    public static void AddTo(MappingCatalog catalog) =>
+        catalog.Add<OrderPersistence, Order, OrderId, OrderSnapshot>();
+    public static void VerifyAll() { … }        // unchanged
+}
+
+// user (infrastructure)
+var factory = SessionFactory.Create(provider, TorporMappings.AddTo);
+```
+
+How the pieces bind:
+
+- `MappingCatalog.Add<TPersistence, …>()` creates an
+  `EntityModel<TEntity, TId, TSnapshot, TPersistence>` and stores it as its base
+  `EntityModel<TEntity, TId>`, keyed per entity. Duplicate registration of an entity is a factory
+  build error. The factory calls `Verify()` for each model and renders the SQL for each one.
+- `session.Get<TEntity, TId>(id)` resolves the model once per session. The lookup key is a static
+  generic slot (`EntitySlot<TEntity>.Index`, an `int`) into an array, so there is no hashing.
+  Benchmarking it against a `FrozenDictionary<Type, …>` is optional.
+  - An unregistered entity throws, naming the mapping it expected.
+  - A wrong `TId` (`Get<Order, Guid>`) throws, naming `OrderId`. It is a runtime check until
+    interceptors can make it a build error.
+- The model creates the per-session tracker, `EntityEntryTable<TEntity, TId, TSnapshot>`: a
+  `Dictionary<TId, int>` index (the identity map) plus contiguous `TEntity[]`/`TSnapshot[]`. It
+  calls `TPersistence.Changes` directly in the flush loop, which is monomorphic and can be inlined
+  (*likely*; prove it in the benchmark).
+
+| | A | B | C |
+|---|---|---|---|
+| AOT / trimming | fine, if interceptors exist | fine | fine. Static-abstract dispatch under AOT is already proven by the converter helper (ADR-0002 AOT suite). No reflection: the registry is ordinary generated code. |
+| Per-row cost | none | a virtual call per row and per entity compared | none in loops; one virtual call per operation |
+| DX | names generated types | `Get<Order, OrderId>` | `Get<Order, OrderId>` plus one registration line |
+
+**Recommendation: C, with explicit registration.** Do not use a `[ModuleInitializer]`. It hides
+global state and makes two factories with different mapping sets awkward.
+
+- `TorporMappings` stays `internal`. An application in another project calls a one-line public
+  wrapper the infrastructure writes, so the generator adds no public API to user assemblies.
+- The static abstract members may be implemented explicitly, to keep them off the generated
+  type's own surface. Tests then go through the interface.
+- Open, Phase 3: `ISession.Get<TEntity, TId>` on an **interface** is a generic virtual method.
+  Its dispatch cost under Native AOT is **unverified**. Measure it against a sealed `Session`.
+
+## Decision 5: nullable reference types are part of the contract
+
+This is an owner requirement. The only choice is how it is enforced.
+
+- **A. Annotations only.**
+- **B. Annotations + constraints + diagnostics (recommended):**
+  - every public API is annotated;
+  - `<Nullable>enable</Nullable>` and warnings as errors stay on in `src/` (they already are);
+  - `notnull` goes on identifiers and converter type parameters;
+  - oblivious mapping types are reported (TORP0020, being added in parallel; this ADR depends on
+    it but does not define it).
+
+```csharp
+TEntity? Get<TEntity, TId>(TId id) where TEntity : class where TId : notnull, IEquatable<TId>;
+ValueTask<TEntity?> GetAsync<TEntity, TId>(TId id, CancellationToken cancellationToken = default) …;
+```
+
+**Recommendation: B.** The mapping's `T` stays the nullability contract for private fields,
+because `Verify()` cannot see reference nullability (ADR-0002). Generated code keeps
+`#nullable enable` and must compile warning-free in a consumer with warnings as errors (already
+tested for Phase 2 output).
+
+## Decision 6: sync and async
+
+- **A. Sync only now, async later.** This risks a sync-shaped core.
+- **B. Both, sharing one CPU-only core (recommended).**
+- **C. Async only.** Npgsql has real sync I/O (spec §7 risk 13), and console or AOT tools would
+  pay for state machines they do not need.
+
+```csharp
+public interface ISession : IDisposable, IAsyncDisposable
+{
+    TEntity? Get<TEntity, TId>(TId id) …;
+    ValueTask<TEntity?> GetAsync<TEntity, TId>(TId id, CancellationToken cancellationToken = default) …;
+    void Add<TEntity>(TEntity entity) where TEntity : class;      // no I/O
+    void Flush();            ValueTask FlushAsync(CancellationToken cancellationToken = default);
+    ISessionTransaction BeginTransaction();
+    ValueTask<ISessionTransaction> BeginTransactionAsync(CancellationToken cancellationToken = default);
+}
+```
+
+**Recommendation: B.**
+
+- `GetAsync` returns `ValueTask`, so an identity-map hit completes synchronously without
+  allocating.
+- Every generated member (`Hydrate`, `Capture`, `Changes`, `Bind*`) is **I/O-free**. Only the
+  session's command executor does I/O, in a sync and an async flavour.
+- That is the guarantee risk 13 needs: lazy references can later receive an async loader
+  (`Func<TId, CancellationToken, ValueTask<T>>`) without changing this contract, because nothing
+  here performs or assumes a load.
+- There is no sync-over-async anywhere.
+
+## Phase 3: what to prototype and how to prove it
+
+| # | Prototype | Tests | Benchmark (plan items) |
+|---|---|---|---|
+| 1 | `IEntityPersistence` + `MappingCatalog` + generated `AddTo` | AOT suite: `Get` through the registry. 0 IL warnings. Unregistered entity, wrong `TId` and duplicate registration each fail with a clear message. | time to first query (startup script) |
+| 2 | Typed-getter read path | A counting `DbDataReader` asserts `GetValue` is never called for typed-set columns. Hydrate allocates only the entity and its strings. | hydration microbenchmark: `GetFieldValue<T>` vs typed getters, in-memory and Npgsql |
+| 3 | `IParameterBinder` + `NpgsqlParameterBinder` | Integration test: parameters are `NpgsqlParameter<T>`. Positional `$n` works with the pinned Npgsql. `NpgsqlSlimDataSourceBuilder` (or equivalent) publishes under AOT. | load-modify-flush allocations; `binder.Add<T>` via interface vs direct (dev guide only) |
+| 4 | `ColumnSet` mask + cached `UPDATE` | No `UPDATE` when clean (plan). `UPDATE` sets only changed columns, read from a test command log. A changed component writes all its columns. | flush of an unchanged entity; load-modify-flush |
+| 5 | NULL and lifting | Round-trips for `string?`, `DateTimeOffset?` and lifted `OrderId?`. A counting converter proves it is never called for NULL. | n/a |
+| 6 | Async surface | Integration scenarios repeated through the async API; cancellation honoured. | get-by-id on an identity-map hit: 0 B |
+| 7 | `PostgreSqlDialect` | Golden SQL tests with no driver: quoting, an embedded `"` escaped, placeholder styles. | n/a |
+| 8 | `ISession` as interface vs sealed class | n/a | get-by-id under Native AOT, both shapes |
+
+If 2, 3 or 8 contradict this ADR, it is amended before Phase 3 merges.
+
+## Consequences
+
+- Generated `<Stem>Persistence` changes from `static class` to `sealed class`. Tests that call
+  `OrderPersistence.*` move to the interface or the session.
+- `Table`/`Columns` become `EntityShape`, and `IsDirty` becomes `Changes`.
+- The core gains `Torpor.Sql.Dialects` (PostgreSQL first) and `Torpor.Sql.Binding`. Adapters
+  depend on the core only (§6 unchanged in direction).
+- Spec updates on acceptance:
+  - §3: converter namespace, no NULL;
+  - §4: two ports, mask, read path;
+  - §5.2: `ISqlParamBinder<T>` is generated, not user-written;
+  - §6: package names;
+  - §7: risks 11 and 12 resolved.
+- The zero-boxing guarantee holds for writes only where the adapter has generic parameters (risk
+  6). For reads, it holds for the typed set on any provider, and for other types only where the
+  provider's `GetFieldValue<T>` does not box (to be measured per provider).
+
+## Owner decisions (2026-12-03)
+
+1. **Package naming: by driver.** `Torpor.Npgsql`, `Torpor.SqlClient`, `Torpor.Sqlite` (Microsoft.Data.Sqlite). Dialects live in the core.
+2. **`IValueConverter` moves to `Torpor.Conversion`**, with `where TDomain : notnull where TProvider : notnull`. It is a prerelease break, shipped as `refactor!:`.
+3. **Registration: `TorporMappings` stays internal.** The infrastructure exposes a one-line public wrapper, so the generator adds no public API to user assemblies.
