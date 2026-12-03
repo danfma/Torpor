@@ -27,6 +27,9 @@ public sealed class MappingGenerator : IIncrementalGenerator
     /// <summary>Tracking name of the diagnostics paired with the compilation; used by caching tests.</summary>
     public const string DiagnosticStep = "Diagnostics";
 
+    /// <summary>Tracking name of the entities mapped more than once (TORP0023); used by caching tests.</summary>
+    public const string DuplicateStep = "DuplicateMappings";
+
     private const string ClassMappingName = "ClassMapping";
 
     /// <inheritdoc/>
@@ -52,35 +55,41 @@ public sealed class MappingGenerator : IIncrementalGenerator
             ReportDiagnostics
         );
 
-        // The registry needs only the persistence type names, so a field edit in a mapping does
-        // not regenerate it.
-        var persistenceTypes = results
+        // The registry needs only the type names of each registration, so a field edit in a
+        // mapping does not regenerate it.
+        var registry = results
             .Where(static result => result.Map is not null)
-            .Select(static (result, _) => result.Map!.QualifiedPersistenceType)
+            .Select(static (result, _) => result.Map!.RegistryEntry)
             .WithTrackingName(RegistryEntryStep)
             .Collect()
-            .Select(static (types, _) => EquatableArray.From(types.Sort(StringComparer.Ordinal)))
+            .Select(static (entries, _) => MappingRegistry.Of(entries))
             .WithTrackingName(RegistryStep);
+
+        // Duplicates are found where every mapping is collected, one value per duplicate mapping;
+        // like other diagnostics, only those are paired with the compilation, to locate the class.
+        var duplicates = registry.SelectMany(static (registry, _) => registry.Duplicates);
+
+        context.RegisterSourceOutput(
+            duplicates.Combine(context.CompilationProvider).WithTrackingName(DuplicateStep),
+            ReportDuplicates
+        );
 
         var assemblyName = context.CompilationProvider.Select(
             static (compilation, _) => compilation.AssemblyName
         );
 
-        context.RegisterSourceOutput(
-            persistenceTypes.Combine(assemblyName),
-            static (production, input) =>
-            {
-                var (types, assembly) = input;
+        context.RegisterSourceOutput(registry.Combine(assemblyName), static (production, input) =>
+        {
+            var (mappings, assembly) = input;
 
-                if (types.Count > 0)
-                {
-                    production.AddSource(
-                        MappingRegistryEmitter.HintName,
-                        MappingRegistryEmitter.Emit(types, assembly)
-                    );
-                }
+            if (mappings.Entries.Count > 0)
+            {
+                production.AddSource(
+                    MappingRegistryEmitter.HintName,
+                    MappingRegistryEmitter.Emit(mappings, assembly)
+                );
             }
-        );
+        });
     }
 
     private static void ReportDiagnostics(
@@ -94,6 +103,24 @@ public sealed class MappingGenerator : IIncrementalGenerator
         {
             production.ReportDiagnostic(diagnostic.ToDiagnostic(locator));
         }
+    }
+
+    private static void ReportDuplicates(
+        SourceProductionContext production,
+        (DuplicateMapping Duplicate, Compilation Compilation) input
+    )
+    {
+        var (duplicate, compilation) = input;
+        var mapping = compilation.Assembly.GetTypeByMetadataName(duplicate.MappingMetadataName);
+
+        production.ReportDiagnostic(
+            Diagnostic.Create(
+                MappingDiagnostics.DuplicateEntityMapping,
+                mapping?.Locations.FirstOrDefault() ?? Location.None,
+                duplicate.Entity,
+                duplicate.Mappings
+            )
+        );
     }
 
     private static void Produce(SourceProductionContext production, MappingResult result)

@@ -4,8 +4,9 @@ using static Torpor.Generators.Mapping.GeneratedCodeNames;
 namespace Torpor.Generators.Mapping.Emission;
 
 /// <summary>
-/// The expression that reads one column of the current row into its field type. Provisional: the
-/// provider-specific read strategy is decided by ADR-0004.
+/// The expression that reads one column of the current row into its field type (ADR-0004,
+/// Decision 2): a typed getter where <c>DbDataReader</c> has one, <c>GetFieldValue&lt;T&gt;</c>
+/// elsewhere, and the converter on top.
 /// </summary>
 internal static class ColumnReadExpression
 {
@@ -13,9 +14,11 @@ internal static class ColumnReadExpression
     {
         // Converters never receive NULL: NullHandling below decides NULL, and a converter only
         // runs for a non-NULL value.
+        var provided = Provided(column, ordinal);
+
         var value = column.Conversion is { } conversion
-            ? Converted(conversion, ordinal)
-            : $"reader.GetFieldValue<{column.ReadType}>({ordinal})";
+            ? $"{FromProvider}<{conversion.Converter}, {conversion.Domain}, {conversion.Provider}>({provided})"
+            : provided;
 
         return column.NullHandling switch
         {
@@ -33,13 +36,29 @@ internal static class ColumnReadExpression
         };
     }
 
-    private static string Converted(ColumnConversion conversion, int ordinal)
-    {
-        var converter = $"{conversion.Converter}, {conversion.Domain}, {conversion.Provider}";
-        var provided = $"reader.GetFieldValue<{conversion.Provider}>({ordinal})";
+    /// <summary>The provider value: a typed getter never boxes, whatever the provider.</summary>
+    private static string Provided(ColumnMap column, int ordinal) =>
+        GetterMethod(column.Getter) is { } getter
+            ? $"reader.{getter}({ordinal})"
+            : $"reader.GetFieldValue<{column.ProviderType}>({ordinal})";
 
-        return $"{FromProvider}<{converter}>({provided})";
-    }
+    private static string? GetterMethod(TypedGetter getter) =>
+        getter switch
+        {
+            TypedGetter.Boolean => "GetBoolean",
+            TypedGetter.Byte => "GetByte",
+            TypedGetter.Int16 => "GetInt16",
+            TypedGetter.Int32 => "GetInt32",
+            TypedGetter.Int64 => "GetInt64",
+            TypedGetter.Float => "GetFloat",
+            TypedGetter.Double => "GetDouble",
+            TypedGetter.Decimal => "GetDecimal",
+            TypedGetter.Char => "GetChar",
+            TypedGetter.String => "GetString",
+            TypedGetter.Guid => "GetGuid",
+            TypedGetter.DateTime => "GetDateTime",
+            _ => null,
+        };
 
     private static string NullColumnError(ColumnMap column, string table)
     {

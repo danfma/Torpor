@@ -1,0 +1,44 @@
+using System;
+using System.Data.Common;
+using Torpor.Sessions;
+using Torpor.Sql;
+using Torpor.Sql.Binding;
+
+namespace Torpor.Samples.Tests.Contract;
+
+/// <summary>
+/// Calls generated persistence through its runtime contract, as the session does: the generated
+/// type implements the static abstract members explicitly, so they are reachable only through a
+/// type parameter constrained to <see cref="IEntityPersistence{TEntity, TId, TSnapshot}"/>.
+/// </summary>
+internal static class PersistenceContract<TPersistence, TEntity, TId, TSnapshot>
+    where TPersistence : IEntityPersistence<TEntity, TId, TSnapshot>
+    where TEntity : class
+    where TId : notnull, IEquatable<TId>
+    where TSnapshot : struct
+{
+    public static EntityShape Shape => TPersistence.Shape;
+
+    public static TEntity Hydrate(DbDataReader reader) => TPersistence.Hydrate(reader);
+
+    public static TSnapshot Capture(TEntity entity) => TPersistence.Capture(entity);
+
+    public static TId IdOf(TEntity entity) => TPersistence.IdOf(entity);
+
+    public static ColumnSet Changes(TEntity entity, in TSnapshot snapshot) =>
+        TPersistence.Changes(entity, in snapshot);
+
+    public static void BindId(TId id, ParameterSink sink) => TPersistence.BindId(id, sink);
+
+    public static void BindInsert(TEntity entity, ParameterSink sink) =>
+        TPersistence.BindInsert(entity, sink);
+
+    public static void BindUpdate(TEntity entity, ColumnSet changes, ParameterSink sink) =>
+        TPersistence.BindUpdate(entity, changes, sink);
+
+    public static void Verify() => TPersistence.Verify();
+
+    /// <summary>The changed ordinals of <paramref name="entity"/>, ascending, comma-separated.</summary>
+    public static string ChangedOrdinals(TEntity entity, in TSnapshot snapshot) =>
+        ColumnOrdinals.Of(TPersistence.Changes(entity, in snapshot));
+}

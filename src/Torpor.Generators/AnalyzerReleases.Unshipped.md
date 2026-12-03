@@ -23,6 +23,9 @@ TORP0015 | Torpor.Mapping | Error | Component field mismatch
 TORP0016 | Torpor.Mapping | Error | Unmapped component field
 TORP0017 | Torpor.Mapping | Error | Type is not accessible to the generated code
 TORP0018 | Torpor.Mapping | Error | Inherited property
-TORP0019 | Torpor.Mapping | Error | Mapping name is empty
+TORP0019 | Torpor.Mapping | Error | Mapping name is empty or whitespace
 TORP0020 | Torpor.Mapping | Error | Nullability is unknown
 TORP0021 | Torpor.Mapping | Error | Nullable field needs the lifted converter
+TORP0022 | Torpor.Mapping | Error | Unsupported identifier type
+TORP0023 | Torpor.Mapping | Error | Entity mapped more than once
+TORP0024 | Torpor.Mapping | Error | Field type would be boxed by dirty checking

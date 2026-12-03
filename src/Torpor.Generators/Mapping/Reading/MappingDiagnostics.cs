@@ -171,8 +171,8 @@ internal static class MappingDiagnostics
 
     public static readonly DiagnosticDescriptor EmptyName = new(
         "TORP0019",
-        "Mapping name is empty",
-        "Name passed to '{0}' must not be empty",
+        "Mapping name is empty or whitespace",
+        "Name passed to '{0}' must not be empty or whitespace",
         Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true
@@ -196,6 +196,33 @@ internal static class MappingDiagnostics
         "TORP0021",
         "Nullable field needs the lifted converter",
         "'{0}' is nullable; use the lifted ConvertedBy<TConverter, {1}, TProvider>() so the converter never receives NULL",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor InvalidIdentifierType = new(
+        "TORP0022",
+        "Unsupported identifier type",
+        "Identifier type '{0}' must be non-nullable and implement IEquatable<{0}>, because sessions key their identity map on it",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor DuplicateEntityMapping = new(
+        "TORP0023",
+        "Entity mapped more than once",
+        "Entity '{0}' is mapped more than once in this assembly ({1}); a catalog holds one mapping per entity",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor BoxingComparison = new(
+        "TORP0024",
+        "Field type would be boxed by dirty checking",
+        "Field type '{0}' is a struct that does not implement IEquatable<{0}>; dirty checking would box it",
         Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true

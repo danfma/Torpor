@@ -72,10 +72,18 @@ public interface IParameterBinder
 {
     PlaceholderStyle Placeholders { get; }          // "$1" or "@p0"
     void Add<T>(DbCommand command, T value) where T : notnull;
-    void AddNull<T>(DbCommand command);             // typed NULL
+    void AddNull<T>(DbCommand command) where T : notnull;   // typed NULL
 }
 
-public sealed record DatabaseProvider(ISqlDialect Dialect, IParameterBinder Binder, DbDataSource DataSource);
+namespace Torpor.Sql.Providers;          // above Torpor.Sql, which stays the base vocabulary
+
+public sealed record DatabaseProvider    // non-positional: ctor and init accessors reject null, so `with` cannot bypass it
+{
+    public DatabaseProvider(ISqlDialect dialect, IParameterBinder binder, DbDataSource dataSource);
+    public ISqlDialect Dialect { get; init; }
+    public IParameterBinder Binder { get; init; }
+    public DbDataSource DataSource { get; init; }
+}
 
 // Torpor.Npgsql
 var provider = NpgsqlProvider.Create(dataSource);   // PostgreSqlDialect + NpgsqlParameterBinder
@@ -258,7 +266,9 @@ How the pieces bind:
   build error. The factory calls `Verify()` for each model and renders the SQL for each one.
 - `session.Get<TEntity, TId>(id)` resolves the model once per session. The lookup key is a static
   generic slot (`EntitySlot<TEntity>.Index`, an `int`) into an array, so there is no hashing.
-  Benchmarking it against a `FrozenDictionary<Type, …>` is optional.
+  Slot indices are process-global, so a catalog's array is sized to the highest index it holds.
+  Benchmarking this lookup under Native AOT is **required** (prototype 8), against a
+  `FrozenDictionary<Type, …>`.
   - An unregistered entity throws, naming the mapping it expected.
   - A wrong `TId` (`Get<Order, Guid>`) throws, naming `OrderId`. It is a runtime check until
     interceptors can make it a build error.
@@ -341,14 +351,57 @@ public interface ISession : IDisposable, IAsyncDisposable
 |---|---|---|---|
 | 1 | `IEntityPersistence` + `MappingCatalog` + generated `AddTo` | AOT suite: `Get` through the registry. 0 IL warnings. Unregistered entity, wrong `TId` and duplicate registration each fail with a clear message. | time to first query (startup script) |
 | 2 | Typed-getter read path | A counting `DbDataReader` asserts `GetValue` is never called for typed-set columns. Hydrate allocates only the entity and its strings. | hydration microbenchmark: `GetFieldValue<T>` vs typed getters, in-memory and Npgsql |
-| 3 | `IParameterBinder` + `NpgsqlParameterBinder` | Integration test: parameters are `NpgsqlParameter<T>`. Positional `$n` works with the pinned Npgsql. `NpgsqlSlimDataSourceBuilder` (or equivalent) publishes under AOT. | load-modify-flush allocations; `binder.Add<T>` via interface vs direct (dev guide only) |
+| 3 | `IParameterBinder` + `NpgsqlParameterBinder` | Integration test: parameters are `NpgsqlParameter<T>`. Positional `$n` works with the pinned Npgsql. `NpgsqlSlimDataSourceBuilder` (or equivalent) publishes under AOT. | load-modify-flush allocations; `binder.Add<T>` via interface vs direct (**required**, under Native AOT) |
 | 4 | `ColumnSet` mask + cached `UPDATE` | No `UPDATE` when clean (plan). `UPDATE` sets only changed columns, read from a test command log. A changed component writes all its columns. | flush of an unchanged entity; load-modify-flush |
 | 5 | NULL and lifting | Round-trips for `string?`, `DateTimeOffset?` and lifted `OrderId?`. A counting converter proves it is never called for NULL. | n/a |
 | 6 | Async surface | Integration scenarios repeated through the async API; cancellation honoured. | get-by-id on an identity-map hit: 0 B |
 | 7 | `PostgreSqlDialect` | Golden SQL tests with no driver: quoting, an embedded `"` escaped, placeholder styles. | n/a |
-| 8 | `ISession` as interface vs sealed class | n/a | get-by-id under Native AOT, both shapes |
+| 8 | `ISession` as interface vs sealed class | n/a | **Required:** get-by-id dispatch under Native AOT, both shapes, including the catalog lookup (`EntitySlot` array vs `FrozenDictionary`) and the generic virtual `IParameterBinder.Add<T>`/`AddNull<T>` with value-type `T` |
 
 If 2, 3 or 8 contradict this ADR, it is amended before Phase 3 merges.
+
+## Implementation details decided in Phase 3, Slice 2b (generator)
+
+Prototypes 1 (generated side), 2 and 5 are in the generator. These details were left open above
+and are now fixed; ADR-0002 "Generated code" shows the resulting shape.
+
+- **Explicit implementation, always.** Every static abstract member is implemented explicitly, and
+  `<Stem>Persistence` has a private constructor. `Shape` returns a `private static readonly`
+  field, so it is built once per type.
+- **`TId` is the field type of `Id<T>`.** The generator rejects an identifier type that is
+  nullable or does not implement `IEquatable<T>` (TORP0022), instead of emitting code that fails
+  the `TId : notnull, IEquatable<TId>` constraint. An oblivious reference identifier (TORP0020) is
+  read as non-nullable. One key column only.
+- **Identity is immutable.** `Changes` never includes the key ordinal (the identifier is not
+  compared, as `IsDirty` did not compare it), and `BindUpdate` throws `ArgumentOutOfRangeException`
+  if the mask contains it, so `UPDATE … SET "id" = …` cannot be bound. A changed identifier is
+  invisible to the flush: the session keys its identity map on `IdOf` at load or add time and
+  never re-reads it as a change.
+- **Update preconditions.** `BindUpdate` throws `ArgumentException` on an empty `ColumnSet`
+  (the session skips clean entities instead of issuing an `UPDATE` with no `SET`), and
+  `ISqlDialect.Update` rejects a mask that contains a key ordinal with `ArgumentException`, so both
+  ports enforce identity immutability independently.
+- **Zero boxing in `Changes`.** Field comparison uses `EqualityComparer<T>.Default`; a struct field
+  type that does not implement `IEquatable<T>` would box, so the generator rejects it (TORP0024).
+  Enums, primitives and `Nullable<T>` of a qualifying `T` pass.
+- **Parameter order** is the one `ISqlDialect` documents, checked by a sample test that renders
+  `PostgreSqlDialect.Update` for the same mask and compares the binder's record: `BindUpdate`
+  walks the `ColumnSet` enumerator (ascending) and binds the key last.
+- **Converters on writes** are called through a private `ToProvider<TConverter, TDomain,
+  TProvider>` helper, mirroring `FromProvider`, because a converter may implement its static
+  members explicitly (the Decision 3 sketch calls `OrderIdConverter.ToProvider` by name).
+- **NULL on writes** is decided by the field type, like reads: a nullable field is unwrapped with
+  `is { } value` and binds `AddNull<TProvider>()` otherwise, so converters never see NULL. A
+  non-nullable reference field holding null throws `InvalidOperationException` naming the column,
+  rather than handing null to the converter or the driver.
+- **Registry.** `TorporMappings.AddTo` checks its argument and calls `catalog.Add<…>()` per mapping, sorted
+  ordinally by persistence type name. `VerifyAll` reaches each explicit `Verify()` through
+  a private generic helper constrained to the contract (no delegate per mapping).
+- **One mapping per entity per assembly** (TORP0023, an error reported on each duplicate
+  mapping). `AddTo` registers every mapping and `MappingCatalog` rejects a duplicate entity, so
+  instead of an `AddTo` that throws at run time the registry leaves `AddTo` out while a duplicate
+  exists; per-mapping code and `VerifyAll()` still generate. The check runs on the collected
+  registry entries (type-name strings only), so it does not weaken the registry's caching.
 
 ## Consequences
 

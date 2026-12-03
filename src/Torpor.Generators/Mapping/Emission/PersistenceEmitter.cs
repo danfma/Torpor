@@ -7,53 +7,50 @@ namespace Torpor.Generators.Mapping.Emission;
 
 /// <summary>
 /// Writes, for one mapping, the <c>&lt;Stem&gt;Snapshot</c> struct and the <c>&lt;Stem&gt;Persistence</c>
-/// class: hydration by ordinal, snapshot capture, dirty checking, startup verification and the
-/// <c>[UnsafeAccessor]</c> declarations they use.
+/// class, which implements the runtime contract <c>IEntityPersistence</c> explicitly (ADR-0004,
+/// Decision 4): the shape, hydration by ordinal, snapshot capture, the changed-column mask,
+/// parameter binding, startup verification and the <c>[UnsafeAccessor]</c> declarations they use.
 /// </summary>
 internal sealed class PersistenceEmitter
 {
-    private const string ProblemsParameter = $"{GeneratedSyntax.StringList} problems";
-
-    private const string ReportFailure =
-        "problems.Add(member + \" failed: \" + exception.GetType().Name + \": \" + exception.Message);";
-
-    private const string ReportMissing = "problems.Add(member + \" not found\");";
-
-    private const string ProbeFieldSignature =
-        $"private static void {ProbeField}({ProblemsParameter}, string member, {GeneratedSyntax.Action} probe)";
-
     private const string FromProviderSignature =
         $"private static TDomain {FromProvider}<TConverter, TDomain, TProvider>(TProvider value)";
 
-    private const string ColumnsSummary =
-        "/// <summary>Columns in the ordinal order <see cref=\"Hydrate\"/> reads them.</summary>";
+    private const string ToProviderSignature =
+        $"private static TProvider {ToProvider}<TConverter, TDomain, TProvider>(TDomain value)";
 
-    private const string HydrateSummary =
-        "/// <summary>Creates the entity from the current row, without domain rules.</summary>";
+    private const string OutOfRangeException = GeneratedSyntax.ArgumentOutOfRangeException;
 
-    private const string IsDirtySummary =
-        "/// <summary>Whether any mapped field but the identifier changed since the snapshot.</summary>";
+    private const string InheritDoc = "/// <inheritdoc />";
 
-    private static readonly string[] VerifySummary =
-    [
-        "/// <summary>",
-        "/// Checks at startup that the constructor and every field named by the mapping exist with the",
-        "/// declared types; the build cannot, because private members are not in reference assemblies.",
-        "/// </summary>",
-        $"/// <exception cref=\"{TorporRuntime.MappingMismatchException}\">A member does not match.</exception>",
-    ];
+    private const string Sink = $"{TorporRuntime.ParameterSink} sink";
 
     private readonly EntityMap _map;
-    private readonly IReadOnlyList<IMemberWriter> _writers;
+    private readonly IReadOnlyList<MemberEmission> _members;
+    private readonly MemberEmission _identity;
     private readonly CodeWriter _code = new();
 
     private PersistenceEmitter(EntityMap map)
     {
         _map = map;
-        _writers = map.Members.Select(MemberWriter.For).ToList();
+
+        _members = map
+            .Members.Zip(map.FirstOrdinals, (member, ordinal) =>
+                new MemberEmission(member, MemberWriter.For(member), ordinal)
+            )
+            .ToList();
+
+        _identity = _members.Single(member => member.Map.IsIdentity);
     }
 
     private string SeeEntity => $"<see cref=\"{_map.EntityType}\"/>";
+
+    /// <summary>The closed runtime contract, the prefix of every explicit implementation.</summary>
+    private string Contract =>
+        $"{TorporRuntime.EntityPersistence}<{_map.EntityType}, {_map.Identity.FieldType}, {_map.SnapshotType}>";
+
+    /// <summary>Every column with its value expression and ordinal, in ordinal order.</summary>
+    private IEnumerable<BoundColumn> Columns => _members.SelectMany(member => member.Columns);
 
     private void WriteFile()
     {
@@ -102,58 +99,66 @@ internal sealed class PersistenceEmitter
 
     private void WritePersistence()
     {
-        var columns = string.Join(
-            ", ",
-            _map.Columns.Select(column => GeneratedSyntax.Literal(column.ColumnName))
-        );
-
-        // A read-only wrapper: a bare array would let callers corrupt the shared column list.
-        var readOnlyColumns =
-            $"new {GeneratedSyntax.ReadOnlyStringCollection}(new string[] {{ {columns} }})";
-
         _code.Line($"/// <summary>Generated persistence code for {SeeEntity}.</summary>");
         _code.Line(GeneratedSyntax.Attribute);
-        _code.Open($"internal static class {_map.PersistenceType}");
-        _code.Line($"public const string Table = {GeneratedSyntax.Literal(_map.Table)};");
+        _code.Open($"internal sealed class {_map.PersistenceType} : {Contract}");
+        WriteShapeField();
         _code.Line();
-        _code.Line(ColumnsSummary);
-        _code.Line($"public static {GeneratedSyntax.ReadOnlyStringList} Columns {{ get; }} =");
-        _code.Line($"    {readOnlyColumns};");
+        _code.Line($"private {_map.PersistenceType}() {{ }}");
+        _code.Line();
+        _code.Line(InheritDoc);
+        _code.Line($"static {TorporRuntime.EntityShape} {Contract}.Shape => {CachedShape};");
         _code.Line();
         WriteHydrate();
         _code.Line();
         WriteCapture();
         _code.Line();
-        WriteIsDirty();
+        WriteIdOf();
         _code.Line();
-        WriteVerify();
+        WriteChanges();
         _code.Line();
-        WriteProbes();
+        WriteBindId();
         _code.Line();
-        WriteConversion();
+        WriteBindInsert();
+        _code.Line();
+        WriteBindUpdate();
+        _code.Line();
+        WriteVerification();
+        _code.Line();
+        WriteConversions();
         _code.Line();
         WriteAccessors();
         _code.Close();
     }
 
-    private void WriteHydrate()
+    private void WriteShapeField()
     {
-        // Each member reads its columns from the ordinal after the previous member's columns.
-        var firstOrdinals = _map.Members.Select(
-            (_, index) => _map.Members.Take(index).Sum(previous => previous.Columns.Count)
+        var columns = string.Join(
+            ", ",
+            _map.Columns.Select(column => GeneratedSyntax.Literal(column.ColumnName))
         );
 
-        _code.Line(HydrateSummary);
-        _code.Open($"public static {_map.EntityType} Hydrate({GeneratedSyntax.DataReader} reader)");
+        var key = GeneratedSyntax.Literal(_identity.Map.Columns[0].ColumnName);
+
+        _code.Line($"private static readonly {TorporRuntime.EntityShape} {CachedShape} =");
+        _code.Line($"    {TorporRuntime.EntityShape}.Create(");
+        _code.Line($"        {GeneratedSyntax.Literal(_map.Table)},");
+        _code.Line($"        new string[] {{ {columns} }},");
+        _code.Line($"        new string[] {{ {key} }});");
+    }
+
+    private void WriteHydrate()
+    {
+        var signature =
+            $"static {_map.EntityType} {Contract}.Hydrate({GeneratedSyntax.DataReader} reader)";
+
+        _code.Line(InheritDoc);
+        _code.Open(signature);
         _code.Line($"var entity = {AccessorsClass}.{Instantiate}();");
 
-        foreach (
-            var (writer, firstOrdinal) in _writers.Zip(firstOrdinals, (writer, ordinal) =>
-                (writer, ordinal)
-            )
-        )
+        foreach (var member in _members)
         {
-            writer.WriteHydration(_code, firstOrdinal, _map.Table);
+            member.Writer.WriteHydration(_code, member.FirstOrdinal, _map.Table);
         }
 
         _code.Line();
@@ -168,93 +173,144 @@ internal sealed class PersistenceEmitter
             _map.Members.Select(member => $"{AccessorsClass}.{member.AccessorName}(entity)")
         );
 
-        _code.Line("/// <summary>Captures the mapped state, to compare at flush time.</summary>");
-        _code.Open($"public static {_map.SnapshotType} Capture({_map.EntityType} entity)");
+        _code.Line(InheritDoc);
+        _code.Open($"static {_map.SnapshotType} {Contract}.Capture({_map.EntityType} entity)");
         _code.Line($"return new {_map.SnapshotType}({arguments});");
         _code.Close();
     }
 
-    private void WriteIsDirty()
+    private void WriteIdOf()
     {
-        var comparisons = _map
-            .Members.Where(member => !member.IsIdentity)
-            .Select(Comparison)
-            .ToList();
+        var identity = _map.Identity;
 
-        var result = comparisons.Count == 0 ? "false" : string.Join("\n        || ", comparisons);
-
-        var parameters = $"{_map.EntityType} entity, in {_map.SnapshotType} snapshot";
-
-        _code.Line(IsDirtySummary);
-        _code.Open($"public static bool IsDirty({parameters})");
-        _code.Line($"return {result};");
+        _code.Line(InheritDoc);
+        _code.Open($"static {identity.FieldType} {Contract}.IdOf({_map.EntityType} entity)");
+        _code.Line($"return {AccessorsClass}.{identity.AccessorName}(entity);");
         _code.Close();
     }
 
-    private void WriteVerify()
+    /// <summary>
+    /// Granularity is the member: a changed component sets all its columns. The identifier is the
+    /// key, never an updatable column, so it is not compared.
+    /// </summary>
+    private void WriteChanges()
     {
-        var constructor = "parameterless constructor of " + _map.EntityName;
-        var entity = GeneratedSyntax.Literal(_map.EntityDisplayName);
-        var mismatch = TorporRuntime.MappingMismatchException;
+        var parameters = $"{_map.EntityType} entity, in {_map.SnapshotType} snapshot";
+        var compared = _members.Where(member => !member.Map.IsIdentity).ToList();
 
-        _code.Lines(VerifySummary);
-        _code.Open("public static void Verify()");
-        _code.Line($"var problems = new {GeneratedSyntax.StringList}();");
-        _code.Line();
-        _code.Line($"{ProbeConstructor}(problems, {GeneratedSyntax.Literal(constructor)});");
+        _code.Line(InheritDoc);
+        _code.Open($"static {TorporRuntime.ColumnSet} {Contract}.Changes({parameters})");
+        _code.Line($"var changes = default({TorporRuntime.ColumnSet});");
 
-        foreach (var writer in _writers)
+        foreach (var member in compared)
         {
-            writer.WriteVerification(_code);
+            var additions = string.Concat(
+                member.Columns.Select(column => $".With({column.Ordinal})")
+            );
+
+            _code.Line();
+            _code.Open($"if ({Changed(member.Map)})");
+            _code.Line($"changes = changes{additions};");
+            _code.Close();
         }
 
         _code.Line();
-        _code.Open("if (problems.Count > 0)");
-        _code.Line($"throw new {mismatch}({entity}, problems);");
-        _code.Close();
+        _code.Line("return changes;");
         _code.Close();
     }
 
-    private void WriteProbes()
+    private void WriteBindId()
     {
-        // The constructor really runs: any exception is a problem, including NullReferenceException.
-        _code.Open($"private static void {ProbeConstructor}({ProblemsParameter}, string member)");
-        _code.Open("try");
-        _code.Line($"_ = {AccessorsClass}.{Instantiate}();");
+        var key = _identity.Columns.Single();
+
+        _code.Line(InheritDoc);
+        _code.Open($"static void {Contract}.BindId({_map.Identity.FieldType} id, {Sink})");
+        ColumnBinding.Write(_code, key.Map, "id", key.Ordinal, _map.Table);
         _code.Close();
-        _code.Open($"catch ({GeneratedSyntax.MissingMemberException})");
-        _code.Line(ReportMissing);
+    }
+
+    private void WriteBindInsert()
+    {
+        _code.Line(InheritDoc);
+        _code.Open($"static void {Contract}.BindInsert({_map.EntityType} entity, {Sink})");
+
+        foreach (var column in Columns)
+        {
+            ColumnBinding.Write(_code, column.Map, column.Value, column.Ordinal, _map.Table);
+        }
+
         _code.Close();
-        _code.Open($"catch ({GeneratedSyntax.Exception} exception)");
-        _code.Line(ReportFailure);
+    }
+
+    /// <summary>
+    /// Binds in the order <c>ISqlDialect.Update</c> renders placeholders: the changed columns in
+    /// ascending ordinal order (the <c>ColumnSet</c> enumerator's order), then the key.
+    /// </summary>
+    private void WriteBindUpdate()
+    {
+        var parameters = $"{_map.EntityType} entity, {TorporRuntime.ColumnSet} changes, {Sink}";
+        var key = _identity.Columns.Single();
+
+        var outOfRange = GeneratedSyntax.Literal(
+            $"Not an updatable column ordinal of {_map.Table}."
+        );
+
+        var noChanges = GeneratedSyntax.Literal("An UPDATE needs at least one changed column.");
+
+        _code.Line(InheritDoc);
+        _code.Open($"static void {Contract}.BindUpdate({parameters})");
+        _code.Open("if (changes.IsEmpty)");
+        _code.Line($"throw new {GeneratedSyntax.ArgumentException}({noChanges}, nameof(changes));");
+        _code.Close();
+        _code.Line();
+        _code.Open("foreach (var ordinal in changes)");
+        _code.Open("switch (ordinal)");
+
+        foreach (var column in Columns.Where(column => column.Ordinal != key.Ordinal))
+        {
+            _code.Open($"case {column.Ordinal}:");
+            ColumnBinding.Write(_code, column.Map, column.Value, column.Ordinal, _map.Table);
+            _code.Line("break;");
+            _code.Close();
+        }
+
+        _code.Line("default:");
+        _code.Line($"    throw new {OutOfRangeException}(nameof(changes), ordinal, {outOfRange});");
         _code.Close();
         _code.Close();
         _code.Line();
-
-        // Field probes pass a null instance: NullReferenceException means the accessor resolved.
-        _code.Open(ProbeFieldSignature);
-        _code.Open("try");
-        _code.Line("probe();");
-        _code.Close();
-        _code.Open($"catch ({GeneratedSyntax.NullReferenceException})");
-        _code.Line("// The accessor resolved; only the null probe instance failed.");
-        _code.Close();
-        _code.Open($"catch ({GeneratedSyntax.MissingMemberException})");
-        _code.Line(ReportMissing);
-        _code.Close();
-        _code.Open($"catch ({GeneratedSyntax.Exception} exception)");
-        _code.Line(ReportFailure);
-        _code.Close();
+        ColumnBinding.Write(_code, key.Map, key.Value, key.Ordinal, _map.Table);
         _code.Close();
     }
 
-    private void WriteConversion()
+    private void WriteVerification()
     {
+        var writers = _members.Select(member => member.Writer).ToList();
+        var verification = new MappingVerificationWriter(_code, _map, Contract, writers);
+
+        verification.WriteVerify();
+        _code.Line();
+        verification.WriteProbes();
+    }
+
+    private void WriteConversions()
+    {
+        // Converters may implement their static members explicitly, so they are called through
+        // the interface constraint rather than by name.
         _code.Line(FromProviderSignature);
+        WriteConverterConstraints();
+        _code.Line("    TConverter.FromProvider(value);");
+        _code.Line();
+        _code.Line(ToProviderSignature);
+        WriteConverterConstraints();
+        _code.Line("    TConverter.ToProvider(value);");
+    }
+
+    private void WriteConverterConstraints()
+    {
         _code.Line("    where TDomain : notnull");
         _code.Line("    where TProvider : notnull");
         _code.Line($"    where TConverter : {TorporRuntime.ValueConverter}<TDomain, TProvider> =>");
-        _code.Line("    TConverter.FromProvider(value);");
     }
 
     private void WriteAccessors()
@@ -263,15 +319,15 @@ internal sealed class PersistenceEmitter
         _code.Line(GeneratedSyntax.ConstructorAccessorAttribute);
         _code.Line($"public static extern {_map.EntityType} {Instantiate}();");
 
-        foreach (var writer in _writers)
+        foreach (var member in _members)
         {
-            writer.WriteAccessors(_code);
+            member.Writer.WriteAccessors(_code);
         }
 
         _code.Close();
     }
 
-    public static string HintName(EntityMap map) => $"{map.QualifiedMappingName}.g.cs";
+    public static string HintName(EntityMap map) => $"{map.MappingMetadataName}.g.cs";
 
     public static string Emit(EntityMap map)
     {
@@ -282,7 +338,7 @@ internal sealed class PersistenceEmitter
         return emitter._code.ToString();
     }
 
-    private static string Comparison(MemberMap member)
+    private static string Changed(MemberMap member)
     {
         var comparer = $"{GeneratedSyntax.EqualityComparer}<{member.FieldType}>.Default";
         var current = $"{AccessorsClass}.{member.AccessorName}(entity)";
@@ -292,4 +348,24 @@ internal sealed class PersistenceEmitter
 
     private static string Parameter(MemberMap member) =>
         "@" + char.ToLowerInvariant(member.Name[0]) + member.Name.Substring(1);
+
+    /// <summary>A member with its writer and the ordinal of its first column.</summary>
+    private sealed class MemberEmission(MemberMap map, IMemberWriter writer, int firstOrdinal)
+    {
+        public MemberMap Map { get; } = map;
+
+        public IMemberWriter Writer { get; } = writer;
+
+        public int FirstOrdinal { get; } = firstOrdinal;
+
+        public IEnumerable<BoundColumn> Columns =>
+            Map
+                .Columns.Zip(Writer.ColumnValues(), (column, value) => (column, value))
+                .Select(
+                    (pair, index) => new BoundColumn(pair.column, pair.value, FirstOrdinal + index)
+                );
+    }
+
+    /// <summary>A column, the expression of its current value and its ordinal.</summary>
+    private sealed record BoundColumn(ColumnMap Map, string Value, int Ordinal);
 }

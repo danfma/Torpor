@@ -7,7 +7,7 @@ namespace Torpor.Generators.Mapping;
 /// The contract between reading and emission: the names the generated code writes. Only
 /// <see cref="ReservedMemberNames"/> is forbidden to mapped members: accessors live in the nested
 /// <c>Accessors</c> class and snapshot properties in the snapshot struct, so the helpers of the
-/// persistence class (<c>ProbeField</c>, <c>FromProvider</c>, ...) and the registry never collide
+/// persistence class (<c>ProbeField</c>, <c>FromProvider</c>, <c>CachedShape</c>, ...) and the registry never collide
 /// with them and must not be added to that set.
 /// </summary>
 internal static class GeneratedCodeNames
@@ -27,13 +27,19 @@ internal static class GeneratedCodeNames
     /// <summary>Helper of hydration that calls a value converter.</summary>
     public const string FromProvider = "FromProvider";
 
+    /// <summary>Helper of parameter binding that calls a value converter.</summary>
+    public const string ToProvider = "ToProvider";
+
+    /// <summary>Private static field of the persistence class that holds its <c>EntityShape</c>.</summary>
+    public const string CachedShape = "CachedShape";
+
     /// <summary>Suffix of the snapshot struct: <c>Order</c> gives <c>OrderSnapshot</c>.</summary>
     public const string SnapshotSuffix = "Snapshot";
 
     /// <summary>Suffix of the persistence class: <c>Order</c> gives <c>OrderPersistence</c>.</summary>
     public const string PersistenceSuffix = "Persistence";
 
-    /// <summary>The per-assembly class with <c>VerifyAll()</c>.</summary>
+    /// <summary>The per-assembly class with <c>AddTo(MappingCatalog)</c> and <c>VerifyAll()</c>.</summary>
     public const string Registry = "TorporMappings";
 
     private static readonly ImmutableArray<string> ObjectMembers =

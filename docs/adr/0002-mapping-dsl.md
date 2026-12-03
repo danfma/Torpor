@@ -76,12 +76,17 @@ public sealed class OrderMapping : ClassMapping<Order>
 | TORP0016 | Every instance field of a component struct is mapped (otherwise hydration leaves it at default) |
 | TORP0017 | Field, converter and provider types are accessible to the generated sibling class (not private/protected nested, not `file`) |
 | TORP0018 | `Property(...)` targets a property declared on the entity itself; an inherited one gets the backing-field workaround in the message |
-| TORP0019 | Names are not empty |
+| TORP0019 | Names are not empty or whitespace (an empty table or column name would only fail when the generated shape is first used) |
 | TORP0020 | A mapped column's reference type has known top-level nullability: not oblivious (`#nullable disable`, or declared in code compiled without nullable annotations). **Non-blocking**: see below |
 | TORP0021 | The instance `ConvertedBy<TConverter, TProvider>()` is not used on a nullable field (`T?` value type, or reference type annotated `?`): converters never receive NULL, so such a field needs the lifted `ConvertedBy<TConverter, TDomain, TProvider>()`. Oblivious types are TORP0020's and are not reported twice |
+| TORP0022 | The `Id<T>` type is non-nullable and implements `IEquatable<T>`, because it closes `IEntityPersistence<TEntity, TId, TSnapshot>` (`TId : notnull, IEquatable<TId>`) and keys the identity map (ADR-0004). An oblivious reference type is TORP0020's: it is read as non-nullable, since a key is never NULL. Enums do not implement `IEquatable<TEnum>`, so an enum identifier must be wrapped in a value object that implements `IEquatable<T>`; a converter does not help, because `TId` is always the field type and never the converter's provider type |
+| TORP0023 | An entity is mapped at most once per assembly: `TorporMappings.AddTo` registers every mapping and a `MappingCatalog` holds one per entity, so a second mapping would make `AddTo` throw at run time. Reported on each mapping of that entity, from the registry stage where all mappings are collected. Each mapping still generates its own code; only the registry is affected: it keeps `VerifyAll()` and leaves `AddTo` out. Entities are compared by CLR identity (nullable annotations, tuple element names and `dynamic` are erased), so `Box<string>` and `Box<string?>` are one entity, as the catalog sees them at run time |
+| TORP0024 | A scalar `Field`/`Property` of a struct type implements `IEquatable<T>`, because the generated `Changes` compares it with `EqualityComparer<T>.Default`, which boxes a struct without it (zero-boxing, ADR-0004). Enums (the comparer is specialised for them), primitives (they implement it) and `Nullable<T>` of a qualifying struct pass. Components are covered by TORP0009 |
 
-TORP0020 is the only non-blocking rule. Every other diagnostic rejects the mapping it belongs to
-and nothing is generated; TORP0020 is reported (an error by default) but the mapping still
+TORP0020 is the only non-blocking rule of a mapping. Every other per-mapping diagnostic rejects the
+mapping it belongs to and nothing is generated. TORP0023 is different: it belongs to the registry
+stage, where all mappings are collected, so it rejects no mapping, only the registry's `AddTo`.
+TORP0020 is reported (an error by default) but the mapping still
 generates, so a user who lowers its severity in `.editorconfig`
 (`dotnet_diagnostic.TORP0020.severity = none`) or suppresses it with
 `#pragma warning disable TORP0020` gets code with the read-as-null fallback. A rule is non-blocking
@@ -123,24 +128,51 @@ therefore have no side effects.
 
 ## Generated code (per mapping, in the mapping's namespace)
 
+The runtime contract of this code is decided in ADR-0004 (Decision 4); this is its shape.
+
 - `<Stem>Snapshot`: an `internal readonly struct` with one property per mapped member. A
   component is stored whole, and compared with its own equality.
-- `<Stem>Persistence`:
-  - `Table` and `Columns`, the ordinal order;
+- `<Stem>Persistence`: an `internal sealed class` with a private constructor that implements
+  `IEntityPersistence<TEntity, TId, <Stem>Snapshot>` **explicitly**, so none of its members is on
+  the type's own surface; callers (the session, the registry, tests) go through a type parameter
+  constrained to the interface. `TId` is the field type of `Id<T>` (TORP0022). Its members:
+  - `Shape`, a cached `EntityShape`: the table, the columns in ordinal order and the identifier as
+    the only key column (no composite keys);
   - `Hydrate(DbDataReader)`;
   - `Capture(entity)`;
-  - `IsDirty(entity, in snapshot)`, which compares every member except the id with
-    `EqualityComparer<T>.Default` and does not box;
+  - `IdOf(entity)`;
+  - `Changes(entity, in snapshot)`, a `ColumnSet` of the changed columns. It compares every member
+    except the id with `EqualityComparer<T>.Default` and does not box. Granularity is the member:
+    a changed component sets all its columns. "Dirty" is `!Changes(...).IsEmpty`;
+  - `BindId(id, sink)`, `BindInsert(entity, sink)` (every column, in ordinal order) and
+    `BindUpdate(entity, changes, sink)` (the changed columns in ascending ordinal order, then the
+    key; the order `ISqlDialect.Update` numbers its placeholders). The key is never an updatable
+    column: `BindUpdate` throws `ArgumentOutOfRangeException` for its ordinal;
   - `Verify()`;
-  - private `[UnsafeAccessor]` declarations.
-- `Columns` is a read-only collection, so callers cannot corrupt the shared SQL column list.
-- `Hydrate` uses `GetFieldValue<T>` by ordinal and `IValueConverter`. NULL handling follows the
-  declared field type, because `Verify()` cannot see reference nullability (`string` and `string?`
-  are one runtime type):
+  - private `FromProvider`/`ToProvider` helpers, which call converters through the interface
+    constraint (a converter may implement its members explicitly), and private
+    `[UnsafeAccessor]` declarations.
+- `<AssemblyName>.TorporMappings` (internal): `AddTo(MappingCatalog)` registers every mapping
+  (`catalog.Add<OrderPersistence, Order, OrderId, OrderSnapshot>()`), and `VerifyAll()` runs every
+  `Verify()` through the contract.
+- `Hydrate` reads by ordinal. Columns whose provider type (the converter's provider type, or the
+  field's underlying type) has an abstract `DbDataReader` getter use it: `bool`, `byte`, `short`,
+  `int`, `long`, `float`, `double`, `decimal`, `char`, `string`, `Guid`, `DateTime`. Every other
+  type (`DateTimeOffset`, enums, ...) uses `GetFieldValue<T>`. `GetValue` is never called. The
+  converter's `FromProvider` applies on top.
+- Binding writes each value through `ToProvider` into `ParameterSink.Add<TProvider>`, generic all
+  the way down, so nothing boxes before the driver's binder. A NULL of a nullable field is
+  `AddNull<TProvider>()`, typed with the provider type; the value is unwrapped with a pattern before
+  the converter, so a converter never sees NULL on writes either. A non-nullable reference field
+  that holds null at run time throws `InvalidOperationException` naming the column and the field,
+  like hydration does.
+- NULL handling on reads follows the declared field type, because `Verify()` cannot see reference
+  nullability (`string` and `string?` are one runtime type):
   - `T?` value types and annotated reference types (`string?`) read NULL as null;
   - oblivious reference types (declared without nullable annotations) are a TORP0020 error by
     default; only when the user opts out of that rule is NULL read as null (`ReadAsNull`, and the
-    field is generated as `string?`);
+    field is generated as `string?`). An oblivious identifier is the exception: it is read as
+    non-nullable;
   - non-annotated reference types (`string`) throw `InvalidOperationException` naming the column
     and the field, instead of an obscure provider cast error;
   - non-nullable value types do no `IsDBNull` check (hot path), so NULL fails with the provider's
@@ -159,9 +191,9 @@ therefore have no side effects.
   oblivious. Only the top-level annotation is compared (`List<string?>`
   vs `List<string>` is not reported).
 
-  A converter is never called for NULL (decide in ADR-0004 whether converters may map NULL).
+  A converter is never called for NULL, on reads or writes (ADR-0004, Decision 2).
   NULL value columns use an explicit `default(T?)`. A bare `default` took the type of the other branch: a test caught a NULL
-  `DateTimeOffset?` being read as `0001-01-01`. The read path is **provisional** until ADR-0004.
+  `DateTimeOffset?` being read as `0001-01-01`.
 
 ## Consequences
 
@@ -169,8 +201,8 @@ therefore have no side effects.
   the cost of option A. The alternatives were a domain-side manifest generated by `Torpor.Domain`
   (needs a marker and adds public types to every domain) and mappings inside the domain (violates
   §2).
-- Writes (`INSERT`/`UPDATE` parameters, `ToProvider`) and a dirty-column mask arrive with
-  ADR-0004 / Phase 3.
+- Writes (`INSERT`/`UPDATE` parameters, `ToProvider`) and the dirty-column mask are generated
+  (ADR-0004, Decisions 3 and 4); no SQL is executed until the session arrives (Phase 3, Slice 3).
 - Lazy references and collections are not mapped yet (out of scope). The DSL must not assume
   synchronous loading (§7 risk 13).
 - Open: properties with a hand-written setter and no auto-property backing field must be mapped
@@ -188,9 +220,12 @@ therefore have no side effects.
   only by case are an unhandled edge).
 - Open: `Component(...)` has no `DeclaredOn`; a component field declared in a base class is not
   supported yet.
-- Open: generated code is called directly (`OrderPersistence.Hydrate`). The runtime contract the
-  session factory uses to find and drive it (interfaces, registry, static abstract members) is
-  decided with ADR-0004 in Phase 3.
+- Decided in ADR-0004: the session factory finds generated code through `TorporMappings.AddTo`
+  and drives it through the static abstract members of `IEntityPersistence`, implemented
+  explicitly.
+- An assembly maps each entity at most once (TORP0023), because `AddTo` registers every mapping and
+  a catalog holds one per entity. Two mappings of one entity (for example, two table layouts) need
+  two assemblies until a way to pick mappings is decided.
 - Open: the per-compilation registry `<AssemblyName>.TorporMappings` is not covered by TORP0012;
   a user type with that name (or a type named like the derived namespace) fails as a compiler error
   inside the generated file.

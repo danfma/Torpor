@@ -16,6 +16,11 @@
     />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- Slice 3 session internals (MappingCatalog.TryGet) are exercised directly by the unit tests. -->
+    <InternalsVisibleTo Include="Torpor.Tests" />
+  </ItemGroup>
+
   <Target Name="PackMappingGenerator" BeforeTargets="_GetPackageFiles">
     <MSBuild
       Projects="..\Torpor.Generators\Torpor.Generators.csproj"

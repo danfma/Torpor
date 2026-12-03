@@ -1,6 +1,12 @@
 using System;
 using System.Threading.Tasks;
 using Torpor.Samples.Tests.Orders;
+using DocumentContract = Torpor.Samples.Tests.Contract.PersistenceContract<
+    Torpor.Samples.Tests.Revisions.DocumentPersistence,
+    Torpor.Samples.Tests.Revisions.Document,
+    System.Guid,
+    Torpor.Samples.Tests.Revisions.DocumentSnapshot
+>;
 
 namespace Torpor.Samples.Tests.Revisions;
 
@@ -10,7 +16,7 @@ public sealed class DocumentPersistenceTests
     public async Task NamesTheColumnAfterTheInheritedProperty()
     {
         await Assert
-            .That(string.Join(",", DocumentPersistence.Columns))
+            .That(string.Join(",", DocumentContract.Shape.Columns.ToArray()))
             .IsEqualTo("id,title,revision");
     }
 
@@ -19,28 +25,28 @@ public sealed class DocumentPersistenceTests
     {
         using var reader = Row(Guid.NewGuid());
 
-        var document = DocumentPersistence.Hydrate(reader);
+        var document = DocumentContract.Hydrate(reader);
 
         await Assert.That(document.Title).IsEqualTo("Spec");
         await Assert.That(document.Revision).IsEqualTo(7);
     }
 
     [Test]
-    public async Task BecomesDirtyWhenTheInheritedAutoPropertyChanges()
+    public async Task ChangesIncludeTheInheritedAutoProperty()
     {
         using var reader = Row(Guid.NewGuid());
-        var document = DocumentPersistence.Hydrate(reader);
-        var snapshot = DocumentPersistence.Capture(document);
+        var document = DocumentContract.Hydrate(reader);
+        var snapshot = DocumentContract.Capture(document);
 
         document.Revise();
 
-        await Assert.That(DocumentPersistence.IsDirty(document, snapshot)).IsTrue();
+        await Assert.That(DocumentContract.ChangedOrdinals(document, snapshot)).IsEqualTo("2");
     }
 
     [Test]
     public async Task VerifiesTheBackingFieldOnTheBaseClass()
     {
-        await Assert.That(DocumentPersistence.Verify).ThrowsNothing();
+        await Assert.That(DocumentContract.Verify).ThrowsNothing();
     }
 
     private static RowReader Row(Guid id)

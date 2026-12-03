@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using Torpor.Generators.Emission;
 using static Torpor.Generators.Mapping.GeneratedCodeNames;
 
@@ -12,6 +13,9 @@ internal sealed class ScalarMemberWriter(MemberMap member) : IMemberWriter
 
         code.Line($"{AccessorsClass}.{member.AccessorName}(entity) = {value};");
     }
+
+    public IReadOnlyList<string> ColumnValues() =>
+        [$"{AccessorsClass}.{member.AccessorName}(entity)"];
 
     public void WriteVerification(CodeWriter code)
     {

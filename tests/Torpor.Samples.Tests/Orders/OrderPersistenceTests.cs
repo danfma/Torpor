@@ -1,48 +1,62 @@
 using System;
-using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using Ordering.Domain.Orders;
 using Ordering.Domain.Pricing;
 using Ordering.Domain.Versioning;
 using Ordering.Persistence.Orders;
+using Torpor.Samples.Tests.Contract;
+using Torpor.Sessions;
+using Torpor.Sql;
+using Torpor.Sql.Dialects;
+using OrderContract = Torpor.Samples.Tests.Contract.PersistenceContract<
+    Ordering.Persistence.Orders.OrderPersistence,
+    Ordering.Domain.Orders.Order,
+    Ordering.Domain.Orders.OrderId,
+    Ordering.Persistence.Orders.OrderSnapshot
+>;
 
 namespace Torpor.Samples.Tests.Orders;
 
 public sealed class OrderPersistenceTests
 {
+    private static readonly Guid Id = Guid.Parse("6f9619ff-8b86-d011-b42d-00c04fc964ff");
+
+    private static readonly DateTimeOffset PlacedAt = new(2026, 12, 3, 10, 0, 0, TimeSpan.Zero);
+
     [Test]
-    public async Task ReadsColumnsInMappingOrder()
+    public async Task ShapeListsColumnsInMappingOrderWithTheIdentifierAsKey()
     {
+        var shape = OrderContract.Shape;
+
         // String comparison instead of IsEquivalentTo, which is not AOT-compatible.
+        await Assert.That(shape.Table).IsEqualTo("orders");
+
         await Assert
-            .That(string.Join(",", OrderPersistence.Columns))
+            .That(string.Join(",", shape.Columns.ToArray()))
             .IsEqualTo("id,number,status,notes,placed_at,version,total_amount,total_currency");
+
+        await Assert.That(string.Join(",", shape.KeyOrdinals.ToArray())).IsEqualTo("0");
     }
 
     [Test]
-    public async Task ColumnsCannotBeModified()
+    public async Task ShapeIsCached()
     {
-        var columns = OrderPersistence.Columns;
-
-        await Assert.That(columns is string[]).IsFalse();
-        await Assert.That(columns is IList<string> { IsReadOnly: true }).IsTrue();
+        await Assert.That(ReferenceEquals(OrderContract.Shape, OrderContract.Shape)).IsTrue();
     }
 
     [Test]
     public async Task HydratesEveryMappedField()
     {
-        var id = Guid.NewGuid();
-        var placedAt = new DateTimeOffset(2026, 12, 3, 10, 0, 0, TimeSpan.Zero);
-        using var reader = OrderRows.Single(id, "placed", "fragile", placedAt);
+        using var reader = OrderRows.Single(Id, "placed", "fragile", PlacedAt);
 
-        var order = OrderPersistence.Hydrate(reader);
+        var order = OrderContract.Hydrate(reader);
 
-        await Assert.That(order.Id).IsEqualTo(OrderId.From(id));
+        await Assert.That(order.Id).IsEqualTo(OrderId.From(Id));
         await Assert.That(order.Number).IsEqualTo(OrderNumber.From("2026-0001"));
         await Assert.That(order.Status).IsEqualTo(OrderStatus.Placed);
         await Assert.That(order.Notes).IsEqualTo("fragile");
-        await Assert.That(order.PlacedAt).IsEqualTo(placedAt);
+        await Assert.That(order.PlacedAt).IsEqualTo(PlacedAt);
         await Assert.That(order.Version).IsEqualTo(3);
         await Assert.That(order.Total.Amount).IsEqualTo(10.5m);
 
@@ -55,95 +69,260 @@ public sealed class OrderPersistenceTests
     {
         using var reader = OrderRows.Single(Guid.NewGuid(), "draft", notes: null, placedAt: null);
 
-        var order = OrderPersistence.Hydrate(reader);
+        var order = OrderContract.Hydrate(reader);
 
         await Assert.That(order.Notes).IsNull();
         await Assert.That(order.PlacedAt).IsNull();
     }
 
     [Test]
-    public async Task IsCleanRightAfterCapture()
+    public async Task HydratesTheTypedSetWithTypedGettersAndNeverWithGetValue()
     {
-        using var reader = OrderRows.Single(Guid.NewGuid(), "draft", notes: null, placedAt: null);
-        var order = OrderPersistence.Hydrate(reader);
+        using var reader = OrderRows.Single(Id, "placed", "fragile", PlacedAt);
 
-        var snapshot = OrderPersistence.Capture(order);
+        _ = OrderContract.Hydrate(reader);
 
-        await Assert.That(OrderPersistence.IsDirty(order, snapshot)).IsFalse();
+        await Assert.That(reader.ValueReads).IsEqualTo(0);
+
+        await Assert
+            .That(reader.TypedReads)
+            .IsEqualTo(
+                "GetGuid(0),GetString(1),GetString(2),GetString(3),GetInt32(5),GetDecimal(6),GetString(7)"
+            );
+
+        // DateTimeOffset has no typed getter on DbDataReader.
+        await Assert.That(reader.FieldValueReads).IsEqualTo("4");
     }
 
     [Test]
-    public async Task BecomesDirtyWhenBusinessCodeChangesState()
+    public async Task SkipsEveryGetterForNullColumns()
     {
-        using var reader = OrderRows.Single(Guid.NewGuid(), "draft", notes: null, placedAt: null);
-        var order = OrderPersistence.Hydrate(reader);
-        var snapshot = OrderPersistence.Capture(order);
+        using var reader = OrderRows.Single(Id, "draft", notes: null, placedAt: null);
 
-        order.Place(DateTimeOffset.UnixEpoch);
+        _ = OrderContract.Hydrate(reader);
 
-        await Assert.That(OrderPersistence.IsDirty(order, snapshot)).IsTrue();
+        await Assert.That(reader.ValueReads).IsEqualTo(0);
+
+        await Assert
+            .That(reader.TypedReads)
+            .IsEqualTo(
+                "GetGuid(0),GetString(1),GetString(2),GetInt32(5),GetDecimal(6),GetString(7)"
+            );
+
+        await Assert.That(reader.FieldValueReads).IsEqualTo("");
     }
 
     [Test]
-    public async Task BecomesDirtyWhenValueObjectChanges()
+    public async Task CapturesEveryMappedMember()
     {
-        using var reader = OrderRows.Single(Guid.NewGuid(), "draft", notes: null, placedAt: null);
-        var order = OrderPersistence.Hydrate(reader);
-        var snapshot = OrderPersistence.Capture(order);
+        using var reader = OrderRows.Single(Id, "placed", "fragile", PlacedAt);
+        var order = OrderContract.Hydrate(reader);
 
+        var snapshot = OrderContract.Capture(order);
+
+        await Assert.That(snapshot.Id).IsEqualTo(OrderId.From(Id));
+        await Assert.That(snapshot.Number).IsEqualTo(OrderNumber.From("2026-0001"));
+        await Assert.That(snapshot.Status).IsEqualTo(OrderStatus.Placed);
+        await Assert.That(snapshot.Notes).IsEqualTo("fragile");
+        await Assert.That(snapshot.PlacedAt).IsEqualTo(PlacedAt);
+        await Assert.That(snapshot.Version).IsEqualTo(3);
+        await Assert.That(snapshot.Total).IsEqualTo(Money.From(10.5m, CurrencyCode.From("BRL")));
+    }
+
+    [Test]
+    public async Task ReadsTheIdentifier()
+    {
+        var order = NewOrder();
+
+        await Assert.That(OrderContract.IdOf(order)).IsEqualTo(OrderId.From(Id));
+    }
+
+    [Test]
+    public async Task HasNoChangesRightAfterCapture()
+    {
+        var order = Loaded();
+        var snapshot = OrderContract.Capture(order);
+
+        await Assert.That(OrderContract.Changes(order, snapshot).IsEmpty).IsTrue();
+    }
+
+    [Test]
+    public async Task ChangesListExactlyTheColumnsOfChangedMembers()
+    {
+        var order = Loaded();
+        var snapshot = OrderContract.Capture(order);
+
+        order.Place(PlacedAt);
+
+        // Status (2) and placed_at (4), nothing else.
+        await Assert.That(OrderContract.ChangedOrdinals(order, snapshot)).IsEqualTo("2,4");
+    }
+
+    [Test]
+    public async Task ChangedComponentSetsAllItsColumns()
+    {
+        var order = Loaded();
+        var snapshot = OrderContract.Capture(order);
+
+        // Only the amount differs, yet total_amount (6) and total_currency (7) are both set.
         order.Reprice(Money.From(11m, CurrencyCode.From("BRL")));
 
-        await Assert.That(OrderPersistence.IsDirty(order, snapshot)).IsTrue();
+        await Assert.That(OrderContract.ChangedOrdinals(order, snapshot)).IsEqualTo("6,7");
     }
 
     [Test]
-    public async Task BecomesDirtyWhenNotesChange()
+    public async Task ChangesIncludeNotes()
     {
-        using var reader = OrderRows.Single(Guid.NewGuid(), "draft", notes: null, placedAt: null);
-        var order = OrderPersistence.Hydrate(reader);
-        var snapshot = OrderPersistence.Capture(order);
+        var order = Loaded();
+        var snapshot = OrderContract.Capture(order);
 
         order.Annotate("fragile");
 
-        await Assert.That(OrderPersistence.IsDirty(order, snapshot)).IsTrue();
+        await Assert.That(OrderContract.ChangedOrdinals(order, snapshot)).IsEqualTo("3");
     }
 
     [Test]
-    public async Task BecomesDirtyWhenNumberChanges()
+    public async Task ChangesIncludeInitOnlyNumber()
     {
-        using var reader = OrderRows.Single(Guid.NewGuid(), "draft", notes: null, placedAt: null);
-        var order = OrderPersistence.Hydrate(reader);
-        var snapshot = OrderPersistence.Capture(order);
+        var order = Loaded();
+        var snapshot = OrderContract.Capture(order);
 
         // Number is init-only: the domain cannot change it after creation, only a field write can.
         NumberField(order) = OrderNumber.From("2026-0002");
 
-        await Assert.That(OrderPersistence.IsDirty(order, snapshot)).IsTrue();
+        await Assert.That(OrderContract.ChangedOrdinals(order, snapshot)).IsEqualTo("1");
     }
 
     [Test]
-    public async Task BecomesDirtyWhenVersionChanges()
+    public async Task ChangesIncludeInheritedVersion()
     {
-        using var reader = OrderRows.Single(Guid.NewGuid(), "draft", notes: null, placedAt: null);
-        var order = OrderPersistence.Hydrate(reader);
-        var snapshot = OrderPersistence.Capture(order);
+        var order = Loaded();
+        var snapshot = OrderContract.Capture(order);
 
         // The persistence layer maintains the version; the domain exposes it read-only.
         VersionField(order)++;
 
-        await Assert.That(OrderPersistence.IsDirty(order, snapshot)).IsTrue();
+        await Assert.That(OrderContract.ChangedOrdinals(order, snapshot)).IsEqualTo("5");
+    }
+
+    [Test]
+    public async Task BindsTheIdentifierThroughItsConverter()
+    {
+        var binder = new RecordingBinder();
+
+        OrderContract.BindId(OrderId.From(Id), binder.Sink());
+
+        await Assert.That(binder.ToString()).IsEqualTo($"Guid:{Id}");
+    }
+
+    [Test]
+    public async Task BindsEveryColumnForInsertInOrdinalOrder()
+    {
+        var binder = new RecordingBinder();
+
+        OrderContract.BindInsert(NewOrder(), binder.Sink());
+
+        // Converted columns bind their provider type; NULLs are typed with it, through AddNull.
+        await Assert
+            .That(binder.ToString())
+            .IsEqualTo(
+                $"Guid:{Id} | String:2026-0001 | String:draft | String:NULL | DateTimeOffset:NULL"
+                    + " | Int32:0 | Decimal:10.5 | String:BRL"
+            );
+    }
+
+    [Test]
+    public async Task BindsChangedColumnsAscendingThenTheKeyAsTheDialectNumbersThem()
+    {
+        var order = Loaded();
+        var snapshot = OrderContract.Capture(order);
+        var binder = new RecordingBinder();
+
+        order.Annotate("fragile");
+        order.Place(PlacedAt);
+
+        var changes = OrderContract.Changes(order, snapshot);
+
+        OrderContract.BindUpdate(order, changes, binder.Sink());
+
+        await Assert
+            .That(
+                PostgreSqlDialect.Instance.Update(OrderContract.Shape, changes, binder.Placeholders)
+            )
+            .IsEqualTo(
+                "UPDATE \"orders\" SET \"status\" = $1, \"notes\" = $2, \"placed_at\" = $3 WHERE \"id\" = $4"
+            );
+
+        await Assert
+            .That(binder.ToString())
+            .IsEqualTo(
+                "String:placed | String:fragile | DateTimeOffset:12/03/2026 10:00:00 +00:00"
+                    + $" | Guid:{Id}"
+            );
+    }
+
+    [Test]
+    public async Task BindsAComponentWithAllItsColumns()
+    {
+        var order = Loaded();
+        var binder = new RecordingBinder();
+
+        OrderContract.BindUpdate(order, default(ColumnSet).With(7).With(6), binder.Sink());
+
+        await Assert.That(binder.ToString()).IsEqualTo($"Decimal:10.5 | String:BRL | Guid:{Id}");
+    }
+
+    [Test]
+    public async Task RejectsTheKeyAsAnUpdatedColumn()
+    {
+        var binder = new RecordingBinder();
+
+        await Assert
+            .That(() =>
+                OrderContract.BindUpdate(Loaded(), default(ColumnSet).With(0), binder.Sink())
+            )
+            .Throws<ArgumentOutOfRangeException>();
     }
 
     [Test]
     public async Task VerifiesMatchingMapping()
     {
-        await Assert.That(OrderPersistence.Verify).ThrowsNothing();
+        await Assert.That(OrderContract.Verify).ThrowsNothing();
     }
 
     [Test]
     public async Task VerifiesEveryMappingOfTheAssembly()
     {
         await Assert.That(global::Ordering.Persistence.TorporMappings.VerifyAll).ThrowsNothing();
+    }
+
+    [Test]
+    public async Task RegistersEveryMappingOfTheAssembly()
+    {
+        var catalog = new MappingCatalog();
+
+        global::Ordering.Persistence.TorporMappings.AddTo(catalog);
+
+        // MappingCatalog.Add rejects an entity already registered, so this proves AddTo added it.
+        await Assert
+            .That(() => catalog.Add<OrderPersistence, Order, OrderId, OrderSnapshot>())
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("already registered");
+    }
+
+    private static Order NewOrder() =>
+        new(
+            OrderId.From(Id),
+            OrderNumber.From("2026-0001"),
+            Money.From(10.5m, CurrencyCode.From("BRL"))
+        );
+
+    /// <summary>A draft order as loaded from a row, with no notes and not placed.</summary>
+    private static Order Loaded()
+    {
+        using var reader = OrderRows.Single(Id, "draft", notes: null, placedAt: null);
+
+        return OrderContract.Hydrate(reader);
     }
 
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "<Number>k__BackingField")]

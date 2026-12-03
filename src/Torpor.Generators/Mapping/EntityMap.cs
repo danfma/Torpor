@@ -7,8 +7,10 @@ namespace Torpor.Generators.Mapping;
 
 /// <summary>
 /// Everything the emitter needs about one mapping; only strings and value types, so the pipeline
-/// compares it by value. <c>TypeStem</c> prefixes the generated types: the mapping name without its
-/// <c>Mapping</c> suffix (<c>OrderMapping</c> gives <c>OrderSnapshot</c> and <c>OrderPersistence</c>).
+/// compares it by value. <c>MappingMetadataName</c> is the CLR name of the mapping (no keyword
+/// escapes) and <c>EntityIdentity</c> a key equal for entities that are one CLR type.
+/// <c>TypeStem</c> prefixes the generated types: the mapping name without its <c>Mapping</c> suffix
+/// (<c>OrderMapping</c> gives <c>OrderSnapshot</c> and <c>OrderPersistence</c>).
 /// The reader requires that suffix (TORP0011) and rejects namespaces that already declare one of the
 /// generated names (TORP0012); the compiler keeps mapping names unique per namespace.
 /// </summary>
@@ -19,6 +21,8 @@ internal sealed record EntityMap(
     string EntityType,
     string EntityDisplayName,
     string EntityName,
+    string MappingMetadataName,
+    string EntityIdentity,
     string Table,
     EquatableArray<MemberMap> Members
 )
@@ -33,11 +37,33 @@ internal sealed record EntityMap(
     /// <summary>The persistence type with its namespace, as other generated code names it.</summary>
     public string QualifiedPersistenceType => $"global::{NamespacePrefix}{PersistenceType}";
 
+    /// <summary>The snapshot type with its namespace, as other generated code names it.</summary>
+    public string QualifiedSnapshotType => $"global::{NamespacePrefix}{SnapshotType}";
+
+    /// <summary>The identifier member; the reader requires exactly one (TORP0004).</summary>
+    public MemberMap Identity => Members.First(member => member.IsIdentity);
+
+    /// <summary>What the per-assembly registry needs to register this mapping.</summary>
+    public RegistryEntry RegistryEntry =>
+        new(
+            QualifiedMappingName,
+            MappingMetadataName,
+            QualifiedPersistenceType,
+            EntityType,
+            EntityIdentity,
+            Identity.FieldType,
+            QualifiedSnapshotType
+        );
+
     /// <summary>The mapping with its namespace, unique per compilation.</summary>
     public string QualifiedMappingName => NamespacePrefix + MappingName;
 
     /// <summary>Columns in the ordinal order hydration reads them.</summary>
     public IEnumerable<ColumnMap> Columns => Members.SelectMany(member => member.Columns);
+
+    /// <summary>The ordinal of each member's first column: members own consecutive ordinals.</summary>
+    public IEnumerable<int> FirstOrdinals =>
+        Members.Select((_, index) => Members.Take(index).Sum(previous => previous.Columns.Count));
 
     private string NamespacePrefix => Namespace is null ? "" : Namespace + ".";
 
@@ -116,7 +142,33 @@ internal enum NullHandling
     Reject,
 }
 
-/// <summary>One database column and the field it is read into.</summary>
+/// <summary>
+/// The typed getter of <c>DbDataReader</c> that reads a provider type without boxing. These are the
+/// abstract getters, so every provider implements them; any other type has <see cref="None"/> and is
+/// read with <c>GetFieldValue&lt;T&gt;</c>.
+/// </summary>
+internal enum TypedGetter
+{
+    None,
+    Boolean,
+    Byte,
+    Int16,
+    Int32,
+    Int64,
+    Float,
+    Double,
+    Decimal,
+    Char,
+    String,
+    Guid,
+    DateTime,
+}
+
+/// <summary>
+/// One database column and the field it is read into. <see cref="Getter"/> reads the type the
+/// provider returns: the converter's provider type when there is a conversion, else
+/// <see cref="ReadType"/>.
+/// </summary>
 internal sealed record ColumnMap(
     ColumnSource Source,
     string Name,
@@ -126,9 +178,13 @@ internal sealed record ColumnMap(
     string ReadType,
     NullHandling NullHandling,
     string ColumnName,
-    ColumnConversion? Conversion
+    ColumnConversion? Conversion,
+    TypedGetter Getter
 )
 {
+    /// <summary>The type exchanged with the provider: read from the reader and bound as a parameter.</summary>
+    public string ProviderType => Conversion?.Provider ?? ReadType;
+
     /// <summary>How the field is named in <c>Verify()</c> messages.</summary>
     public string Description =>
         Source == ColumnSource.Property
@@ -141,6 +197,22 @@ internal sealed record ColumnMap(
 /// field type in nullability only (an oblivious field is read as nullable).
 /// </summary>
 internal sealed record ColumnConversion(string Converter, string Domain, string Provider);
+
+/// <summary>
+/// One registration of the per-assembly registry: the mapping's name (for messages), its CLR metadata
+/// name (to find its class), the CLR identity of the entity (to find entities mapped twice) and the
+/// type arguments of <c>MappingCatalog.Add&lt;TPersistence, TEntity, TId, TSnapshot&gt;()</c>, as
+/// generated code names them. Only type names, so edits inside a mapping do not invalidate it.
+/// </summary>
+internal sealed record RegistryEntry(
+    string Mapping,
+    string MappingMetadataName,
+    string Persistence,
+    string Entity,
+    string EntityIdentity,
+    string Id,
+    string Snapshot
+);
 
 /// <summary>Result of reading one mapping: the map when it is valid, and its diagnostics.</summary>
 internal sealed record MappingResult(

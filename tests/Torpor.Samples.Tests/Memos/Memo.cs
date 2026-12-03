@@ -8,14 +8,12 @@ public sealed class Memo
     private readonly Guid _id;
     private readonly string _title;
     private readonly string? _body;
-    private readonly string? _remark;
 
-    public Memo(Guid id, string title, string? body, string? remark)
+    public Memo(Guid id, string title, string? body)
     {
         _id = id;
         _title = title;
         _body = body;
-        _remark = remark;
     }
 
     private Memo() => _title = "";
@@ -25,6 +23,4 @@ public sealed class Memo
     public string Title => _title;
 
     public string? Body => _body;
-
-    public string? Remark => _remark;
 }

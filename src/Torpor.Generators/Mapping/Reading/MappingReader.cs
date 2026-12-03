@@ -106,6 +106,8 @@ internal sealed class MappingReader
             TypeDisplay.Qualified(_entity),
             TypeDisplay.Readable(_entity),
             _entity.Name,
+            ClrIdentity.MetadataNameOf(mapping),
+            ClrIdentity.KeyOf(_entity),
             _tables[0],
             EquatableArray.From(_members)
         );
@@ -224,9 +226,21 @@ internal sealed class MappingReader
         RequireVisible(target.FieldType, root.Call);
         RequireKnownNullability(target, root.Call);
 
-        var settings = ReadModifiers(modifiers, target, allowDeclaredOn: true);
-        var columnName = settings.Column ?? ColumnNaming.ColumnName(target.Name);
-        var column = Column(target, columnName, settings);
+        var isIdentifier = kind == MemberKind.Id;
+        var read = isIdentifier ? IdentifierTarget(target) : target;
+
+        if (isIdentifier)
+        {
+            RequireValidIdentifier(read, root.Call);
+        }
+        else
+        {
+            RequireUnboxedComparison(read.FieldType, root.Call);
+        }
+
+        var settings = ReadModifiers(modifiers, read, allowDeclaredOn: true);
+        var columnName = settings.Column ?? ColumnNaming.ColumnName(read.Name);
+        var column = Column(read, columnName, settings);
 
         _members.Add(
             new MemberMap(
@@ -537,7 +551,7 @@ internal sealed class MappingReader
                 return settings with { Column = ConstantName(modifier, TorporNames.NameParameter) };
 
             case TorporNames.ConvertedBy:
-                return settings with { Conversion = ConversionOf(modifier, target) };
+                return Converted(settings, modifier, target);
 
             case TorporNames.DeclaredOn when allowDeclaredOn:
                 return settings with
@@ -552,7 +566,11 @@ internal sealed class MappingReader
         }
     }
 
-    private ColumnConversion ConversionOf(DslCall convertedBy, FieldTarget target)
+    private ColumnSettings Converted(
+        ColumnSettings settings,
+        DslCall convertedBy,
+        FieldTarget target
+    )
     {
         var (converter, domain, provider) = ConversionTypesOf(convertedBy, target.FieldType);
 
@@ -560,11 +578,17 @@ internal sealed class MappingReader
         RequireVisible(provider, convertedBy.Call);
         RequireLiftedForNullable(convertedBy, target);
 
-        return new ColumnConversion(
+        var conversion = new ColumnConversion(
             TypeDisplay.Qualified(converter),
             TypeDisplay.Qualified(domain),
             TypeDisplay.Qualified(provider)
         );
+
+        return settings with
+        {
+            Conversion = conversion,
+            ProviderGetter = TypedGetters.Of(provider),
+        };
     }
 
     /// <summary>
@@ -663,7 +687,7 @@ internal sealed class MappingReader
             return null;
         }
 
-        if (name.Length == 0)
+        if (string.IsNullOrWhiteSpace(name))
         {
             Report(MappingDiagnostics.EmptyName, dsl.Call, dsl.Method.Name);
 
@@ -730,11 +754,56 @@ internal sealed class MappingReader
     }
 
     private bool IsEquatableStruct(INamedTypeSymbol type) =>
-        type.IsValueType
-        && type.AllInterfaces.Any(@interface =>
+        type.IsValueType && IsEquatableToItself(type);
+
+    private bool IsEquatableToItself(ITypeSymbol type) =>
+        type.AllInterfaces.Any(@interface =>
             SymbolEqualityComparer.Default.Equals(@interface.OriginalDefinition, _equatable)
             && SymbolEqualityComparer.Default.Equals(@interface.TypeArguments[0], type)
         );
+
+    /// <summary>
+    /// Reports (TORP0022) an identifier type the runtime contract cannot key on: it must be
+    /// non-nullable and implement <c>IEquatable</c> of itself.
+    /// </summary>
+    private void RequireValidIdentifier(FieldTarget target, SyntaxNode node)
+    {
+        var type = target.FieldType;
+
+        var isNullable =
+            type.NullableAnnotation == NullableAnnotation.Annotated
+            || type.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T;
+
+        if (isNullable || !IsEquatableToItself(type))
+        {
+            Report(MappingDiagnostics.InvalidIdentifierType, node, TypeDisplay.Readable(type));
+        }
+    }
+
+    /// <summary>
+    /// Reports (TORP0024) a scalar struct that does not implement <c>IEquatable</c> of itself:
+    /// <c>EqualityComparer&lt;T&gt;.Default</c> would box it on every dirty check. Enums (the comparer
+    /// is specialised for them) and primitives (which implement it) pass, and so does
+    /// <c>Nullable&lt;T&gt;</c> of a struct that qualifies.
+    /// </summary>
+    private void RequireUnboxedComparison(ITypeSymbol fieldType, SyntaxNode node)
+    {
+        var type = UnderlyingOfNullable(fieldType) ?? fieldType;
+
+        var boxes =
+            type is { IsValueType: true, TypeKind: not TypeKind.Enum }
+            && !IsEquatableToItself(type);
+
+        if (boxes)
+        {
+            Report(MappingDiagnostics.BoxingComparison, node, TypeDisplay.Readable(type));
+        }
+    }
+
+    private static ITypeSymbol? UnderlyingOfNullable(ITypeSymbol type) =>
+        type.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T
+            ? ((INamedTypeSymbol)type).TypeArguments[0]
+            : null;
 
     /// <summary>Reports a type that the generated code, a sibling of the mapping, could not name.</summary>
     private void RequireVisible(ITypeSymbol type, SyntaxNode node)
@@ -963,9 +1032,24 @@ internal sealed class MappingReader
             valueType.ReadType,
             valueType.NullHandling,
             columnName,
-            settings.Conversion
+            settings.Conversion,
+            settings.ProviderGetter ?? valueType.ReadGetter
         );
     }
+
+    /// <summary>
+    /// An identifier is a key and never NULL, so one whose nullability is unknown (reported as
+    /// TORP0020) is read as non-nullable instead of falling back to nullable like other columns.
+    /// </summary>
+    private static FieldTarget IdentifierTarget(FieldTarget target) =>
+        target.FieldType is { IsReferenceType: true, NullableAnnotation: NullableAnnotation.None }
+            ? target with
+            {
+                FieldType = target.FieldType.WithNullableAnnotation(
+                    NullableAnnotation.NotAnnotated
+                ),
+            }
+            : target;
 
     /// <summary>
     /// The domain type the converter declares for this field and provider: the field type up to
@@ -1018,9 +1102,10 @@ internal sealed class MappingReader
     private sealed record ColumnSettings(
         string? Column,
         ColumnConversion? Conversion,
+        TypedGetter? ProviderGetter,
         string? DeclaringType
     )
     {
-        public static ColumnSettings Defaults { get; } = new(null, null, null);
+        public static ColumnSettings Defaults { get; } = new(null, null, null, null);
     }
 }

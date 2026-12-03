@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using Torpor.Generators.Emission;
 
 namespace Torpor.Generators.Mapping.Emission;
@@ -13,6 +14,12 @@ internal interface IMemberWriter
     /// <paramref name="table"/> names the table in NULL-column errors.
     /// </summary>
     void WriteHydration(CodeWriter code, int firstOrdinal, string table);
+
+    /// <summary>
+    /// The expression of each column's current value, read from the local <c>entity</c>, in column
+    /// order.
+    /// </summary>
+    IReadOnlyList<string> ColumnValues();
 
     void WriteVerification(CodeWriter code);
 
