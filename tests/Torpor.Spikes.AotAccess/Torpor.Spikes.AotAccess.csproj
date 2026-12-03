@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <!-- Enables the AOT/trim analyzers on every build; warnings fail the build (TreatWarningsAsErrors). -->
+    <PublishAot>true</PublishAot>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="TUnit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Torpor.Spikes.AotAccess.Fixtures\Ordering\Torpor.Spikes.Ordering.csproj" />
+    <ProjectReference Include="..\Torpor.Spikes.AotAccess.Fixtures\Invoicing\Torpor.Spikes.Invoicing.csproj" />
+    <ProjectReference Include="..\Torpor.Spikes.AotAccess.Fixtures\LazyRuntime\Torpor.Spikes.LazyRuntime.csproj" />
+    <ProjectReference Include="..\Torpor.Spikes.AotAccess.Fixtures\SharedKernel\Torpor.Spikes.SharedKernel.csproj" />
+    <ProjectReference Include="..\Torpor.Spikes.AotAccess.Fixtures\Shipping\Torpor.Spikes.Shipping.csproj" />
+  </ItemGroup>
+</Project>

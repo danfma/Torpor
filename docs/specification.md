@@ -25,8 +25,10 @@ architecture that is 100% compatible with .NET Native AOT, with a focus on **zer
 
 ## 2. Domain model and isolation (persistence ignorance)
 
-The domain project (e.g. `App.Domain`) stays fully database-agnostic: no infrastructure packages
-and no public Torpor interfaces.
+The domain project (e.g. `App.Domain`) stays fully database-agnostic: no infrastructure packages,
+no Torpor runtime DLL and no Torpor interfaces. The only Torpor-shaped public types allowed in the
+domain are the lazy types that the `Torpor.Domain` generator emits into the domain assembly itself
+(§2.3, [ADR-0001](adr/0001-aot-member-access.md)).
 
 ### 2.1 Clean classes
 
@@ -50,11 +52,17 @@ and no public Torpor interfaces.
    `IList<T>`. On hydration/attach, Torpor replaces the instance with a pre-compiled persistent
    collection (`PersistentList<T>`) through `[UnsafeAccessor]`.
 3. **Lazy loading (1:1, N:1 and large scalars)** — private, zero-allocation structs generated
-   locally in the domain assembly, with no external runtime dependency:
-   - `LazyRef<T>` (`where T : class`) for singular navigations between entities.
+   into the domain assembly, with no external runtime dependency. They are **public** types in
+   `<RootNamespace>.LazyLoading` (marked `[EditorBrowsable(Never)]`), because the infrastructure
+   must name them; an internal type is unreachable from another assembly under Native AOT
+   ([ADR-0001](adr/0001-aot-member-access.md)). The loader is a BCL delegate set by the session, so
+   the domain sees no Torpor interface. Lazy fields must not be `readonly` (the generator reports
+   an error: a defensive copy would reload on every access).
+   - `LazyRef<T, TId>` (`where T : class`) for singular navigations between entities; the foreign
+     key is readable without loading.
    - `LazyValue<T>` for heavy columns isolated in value objects (PDFs, large JSON/HTML).
    - **Optional sugar:** properties without custom setter logic may be declared `partial`
-     (C# 13+); the generator then emits the `LazyRef<T>` backing field automatically.
+     (C# 13+); the generator then emits the `LazyRef<T, TId>` backing field automatically.
 
 ---
 
@@ -151,7 +159,7 @@ string — keeping the database pluggable.
 
 ### 5.5 Eager loading without cartesian explosion
 
-- **1:1 and N:1** use a direct `JOIN` in the same query, feeding `LazyRef<T>`.
+- **1:1 and N:1** use a direct `JOIN` in the same query, feeding `LazyRef<T, TId>`.
 - **1:N collections** use `DbBatch` (several `SELECT`s in a single network round-trip), stitched in
   memory through `IdentityMap<TEntity, TId>`, so `Take`/`Skip` pagination stays exact in the
   database.
@@ -162,7 +170,7 @@ string — keeping the database pluggable.
 
 | Package | Installed in | Depends on | Contents |
 |---|---|---|---|
-| `Torpor.Domain` (optional) | Domain project | nothing | Zero-dependency analyzer/generator that injects the internal `LazyRef<T>` / `LazyValue<T>` structs. No runtime DLL. |
+| `Torpor.Domain` (optional) | Domain project | nothing | Zero-dependency analyzer/generator that injects the public `LazyRef<T, TId>` / `LazyValue<T>` structs into `<RootNamespace>.LazyLoading` and ships the `DiagnosticSuppressor` for ORM-written fields. No runtime DLL. |
 | `Torpor` | Infrastructure project | BCL (`System.Data.Common`) only | Core: `ISession`, `ISessionFactory`, `SqlAst`, `TorporSqlInterpolatedHandler`, mapping / `[UnsafeAccessor]` source generator, and the **ports** adapters implement (SQL dialect, parameter binding, L2 cache store). |
 | `Torpor.Npgsql` | Infrastructure project | `Torpor`, Npgsql | PostgreSQL dialect + zero-boxing writes via `NpgsqlParameter<T>.TypedValue`. |
 | `Torpor.SqlServer` | Infrastructure project | `Torpor`, Microsoft.Data.SqlClient | SQL Server dialect. |
@@ -183,9 +191,10 @@ corresponding feature is implemented.
 
 1. **Cross-assembly access to generated `LazyRef<T>`.** If `Torpor.Domain` emits `LazyRef<T>` as an
    `internal` type into *each* domain assembly, the infrastructure cannot name that type in C#.
-   Options: `[UnsafeAccessorType]` (.NET 10) in generated accessors; `InternalsVisibleTo` from the
-   domain to the infrastructure; or a tiny public runtime assembly (contradicts "no runtime DLL").
-   *Open.*
+   *Resolved by [ADR-0001](adr/0001-aot-member-access.md):* `[UnsafeAccessorType]` cannot reach a
+   field whose type is inaccessible, so the generated lazy types are public, in each domain
+   assembly's own `LazyLoading` namespace (option B). Version mismatches between a precompiled
+   domain and the infrastructure are detected by the infrastructure generator.
 2. **"Syntax tree only" is too strict.** Validating HQL, detecting value objects and resolving
    mapped types require the Roslyn **semantic model**. The real constraint is "compile-time
    analysis only, never execute user code". Consequence: the mapping DSL must be statically
@@ -206,8 +215,10 @@ corresponding feature is implemented.
 7. **L2 cache snapshot versioning.** Binary snapshots change layout whenever a mapping changes.
    Snapshots need a schema hash/version so stale cache entries are discarded across deployments.
 8. **Mutation through `[UnsafeAccessor]` on `readonly` fields and `init` properties.** Writing a
-   `readonly` field through a `ref` works at runtime but bypasses language guarantees; supported
-   shapes must be specified and tested under Native AOT.
+   `readonly` field through a `ref` works at runtime but bypasses language guarantees.
+   *Resolved by [ADR-0001](adr/0001-aot-member-access.md):* the supported shapes are specified and
+   tested under JIT and Native AOT. They cover `readonly` and `init` fields, private constructors,
+   value objects, collections, generic entities, and base-class fields through the declaring type.
 9. **Multi-targeting cost.** `net10.0` + `net11.0` doubles the build/test matrix from day one;
    features that are only available on `net11.0` must be isolated behind `#if NET11_0_OR_GREATER`.
 10. **Name collision outside .NET.** "Torpor" is also a JavaScript framework (torpor.dev) and a game

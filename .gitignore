@@ -64,6 +64,8 @@ BenchmarkDotNet.Artifacts/
 project.lock.json
 project.fragment.lock.json
 artifacts/
+# Native AOT publish output of the spike suites (ci.yml job aot-spikes)
+/aot/
 
 # Tye
 .tye/
