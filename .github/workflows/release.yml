@@ -96,13 +96,17 @@ jobs:
       # the same commit (pack job guarantees it) and resumes.
       - name: Create tag
         run: |
-          tag_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$VERSION" --jq .object.sha 2> /dev/null || true)"
+          # Decide by exit status: on 404 `gh api` prints the error body to stdout and ignores --jq.
+          if tag_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$VERSION" --jq .object.sha 2> /dev/null)"; then
+            if [ "$tag_sha" != "$GITHUB_SHA" ]; then
+              echo "::error::v$VERSION points to $tag_sha, not $GITHUB_SHA"
+              exit 1
+            fi
 
-          if [ -z "$tag_sha" ]; then
+            echo "v$VERSION already points to $GITHUB_SHA (resumed run)"
+          else
             gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/v$VERSION" -f sha="$GITHUB_SHA" > /dev/null
-          elif [ "$tag_sha" != "$GITHUB_SHA" ]; then
-            echo "::error::v$VERSION points to $tag_sha, not $GITHUB_SHA"
-            exit 1
+            echo "Created v$VERSION at $GITHUB_SHA"
           fi
 
       - name: NuGet login (OIDC -> temporary API key)
