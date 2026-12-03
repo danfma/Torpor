@@ -4,6 +4,11 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
+
+# The throw-away repository has no remote; GitVersion's build-server mode (detected from
+# GITHUB_ACTIONS) requires exactly one. These tests cover the configuration, so run it in local
+# mode. Build-server mode is exercised by the "Next version" step of ci.yml on the real checkout.
+unset GITHUB_ACTIONS
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 failures=0

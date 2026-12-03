@@ -37,9 +37,9 @@ jobs:
       - name: Test versioning rules
         run: scripts/test-versioning.sh
 
+      # Runs GitVersion in build-server mode on the real checkout, as release.yml does.
       - name: Next version (preview)
-        if: github.ref == 'refs/heads/main'
-        run: scripts/release-version.sh alpha || true
+        run: dotnet gitversion --no-cache --no-fetch -v SemVer
 
       - name: Check formatting
         run: dotnet csharpier check .
