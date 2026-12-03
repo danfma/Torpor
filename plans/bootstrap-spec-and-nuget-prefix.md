@@ -147,6 +147,13 @@ Pending decisions carried to the user (from review, not applied):
 - Owner `danfma` vs a nuget.org organization `Torpor` for a stronger prefix request.
 
 ## Deployment Plan
+Progress (2026-12-03): steps 1–3 done — repo `danfma/Torpor` public with `main` pushed; squash-only
+(PR title, blank body), delete branch on merge; environment `release` (reviewer `danfma`,
+deployment branch `main`, secret `NUGET_USER`); `main` protected (PR required, `build` check strict,
+linear history, enforced for admins). CI green on the runner, preview `0.1.0-alpha.1`.
+Fix found on the first CI run: GitVersion build-server mode requires exactly one git remote, so
+`scripts/test-versioning.sh` unsets `GITHUB_ACTIONS`; the CI preview step covers build-server mode.
+
 1. First commit (Conventional Commits, e.g. `chore: bootstrap Torpor`) and create the **public**
    repo `github.com/danfma/Torpor`; push `main`. Do it before **2026-12-10** or click "Activate for
    7 days" on nuget.org → Trusted Publishing → "Torpor packages".
