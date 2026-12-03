@@ -6,4 +6,32 @@
     <IsAotCompatible>true</IsAotCompatible>
     <Description>Torpor ORM: a Native AOT-first, zero-boxing ORM for .NET with persistence-ignorant domain models, built on source generators and interceptors. Pre-alpha.</Description>
   </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The mapping generator ships inside this package (analyzers/dotnet/cs), not as its own package. -->
+    <ProjectReference
+      Include="..\Torpor.Generators\Torpor.Generators.csproj"
+      ReferenceOutputAssembly="false"
+      PrivateAssets="all"
+    />
+  </ItemGroup>
+
+  <Target Name="PackMappingGenerator" BeforeTargets="_GetPackageFiles">
+    <MSBuild
+      Projects="..\Torpor.Generators\Torpor.Generators.csproj"
+      Targets="GetTargetPath"
+      Properties="Configuration=$(Configuration)"
+    >
+      <Output TaskParameter="TargetOutputs" ItemName="TorporGeneratorAssembly" />
+    </MSBuild>
+
+    <ItemGroup>
+      <None
+        Include="@(TorporGeneratorAssembly)"
+        Pack="true"
+        PackagePath="analyzers/dotnet/cs"
+        Visible="false"
+      />
+    </ItemGroup>
+  </Target>
 </Project>

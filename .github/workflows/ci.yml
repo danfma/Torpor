@@ -83,3 +83,18 @@ jobs:
 
       - name: Run native tests
         run: aot/member-access/Torpor.Spikes.AotAccess
+
+      # Proves the generated persistence code (hydration, Verify's null-instance probe) under AOT.
+      - name: Publish mapping samples tests (Native AOT, no IL diagnostics allowed)
+        shell: bash
+        run: |
+          dotnet publish tests/Torpor.Samples.Tests -c Release \
+            --use-current-runtime -o aot/samples | tee samples-publish.log
+
+          if grep -qE "(warning|error) IL[0-9]{4}" samples-publish.log; then
+            echo "::error::Native AOT publish produced IL diagnostics"
+            exit 1
+          fi
+
+      - name: Run native mapping samples tests
+        run: aot/samples/Torpor.Samples.Tests

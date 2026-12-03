@@ -116,7 +116,10 @@ Facts the Phase 2 generator must respect:
   assemblies is CS0433.
 - Read the lazy-type layout from metadata, so mismatches with precompiled domains are detected at
   compile time.
-- Ship a `DiagnosticSuppressor` for CS0649 and IDE0044 on ORM-written fields.
+- Ship a `DiagnosticSuppressor` for CS0649 and IDE0044 on ORM-written fields. Note after Phase 2
+  (option A): the domain compilation cannot see the mappings, so the suppressor needs its own rule
+  for which fields are "ORM-written" (lazy-type fields are easy; plain fields need a heuristic or
+  an opt-in). Until then the sample uses `NoWarn`. Backlog, not blocking.
 
 `UnsafeAccessorType` cannot reach a field whose type is inaccessible, whether struct or class. AOT
 reports only the generic "Specified method is not supported.", so the tests assert exception types,
@@ -137,20 +140,70 @@ three times; all ressalvas were applied. They flipped the recommendation from C 
 
 
 ## Phase 2: Spike B — static mapping DSL and incremental generator (risks 2, 3, 4)
-Status: Not started
+Status: In progress
 
-- [ ] `src/Torpor.Generators` (`netstandard2.0`, Roslyn incremental generator), packed into the `Torpor` nupkg under `analyzers/dotnet/cs` (not a separate package)
-- [ ] Minimal mapping DSL in `Torpor.Mapping`: `ClassMapping<TEntity>` with `Table`, `Id`, `Property` (field or property, column name), `Component` (flattened value object) — constructor-body only, lambdas/`nameof` only
-- [ ] Generator: extract an equatable model from the semantic model (no `ISymbol`/`SyntaxNode` in the pipeline output); diagnostics `TORP0001+` for non-extractable constructs (loops, computed names, conditionals) with locations
-- [ ] Generator emits per entity: Phase 1 accessors, `<Entity>Snapshot` struct, hydrator from `DbDataReader` by ordinal, snapshot capture and field-by-field dirty comparison. The hydrator's read path is **provisional** (typed `GetFieldValue<T>` + `IValueConverter` only) until ADR-0004 fixes it
-- [ ] Tests (`tests/Torpor.Generators.Tests`, TUnit + `CSharpGeneratorDriver`): generated source compiles without warnings; each diagnostic fires on its bad input; **incremental caching** — an unrelated edit leaves all tracked steps `Cached`/`Unchanged`
-- [ ] `docs/adr/0002-mapping-dsl.md` (DSL shape and its static-extraction rules) and `docs/adr/0003-generator-placement.md` (which project hosts mappings, how interceptors will reach call sites in other projects; risks 3/4); update spec §8.3 and risks 2–4
+Finding that reshaped this phase (verified on 2026-12-03; the owner chose option A): the
+infrastructure compilation sees the domain only through its **reference assembly**
+(`obj/<cfg>/<tfm>/ref/*.dll`). Private fields and private constructors of classes are stripped
+there, and the Roslyn default `MetadataImportOptions.Public` hides private members even of full
+assemblies. Neither lambdas nor `nameof` can reach `_status` from the infrastructure. Struct fields
+survive, because they are needed for layout.
+
+Option A, chosen by the owner:
+- Public members are verified at compile time.
+- Private fields are declared in the mapping by name and type, e.g. `Field<OrderStatus>("_status")`.
+- Private fields are verified at startup by a generated `Verify()`. It calls every accessor with a
+  null instance: a missing field or wrong type throws `MissingFieldException`, a correct field
+  throws `NullReferenceException`. This holds under JIT and Native AOT.
+
+- [x] `src/Torpor.Generators` (`netstandard2.0`, Roslyn incremental generator), packed into the `Torpor` nupkg under `analyzers/dotnet/cs` (not a separate package)
+- [x] Mapping DSL in `Torpor.Mapping`. It is never executed for its effects: the generator reads it.
+  - `ClassMapping<TEntity>` with `Table`, `Id<T>(field)`, `Field<T>(field)`,
+    `Property(e => e.Member)` (auto-property, backing field by convention) and
+    `Component<T>(field, c => ...)`. A component is a flattened value-object struct whose fields
+    are visible in metadata.
+  - `.Column(name)` and `.ConvertedBy<TConverter, TProvider>()`.
+  - Plain `Func<,>` lambdas, no expression trees. Names must be literals or constants.
+- [x] Generator: extract an equatable model from the semantic model (no `ISymbol`/`SyntaxNode`/`Location` in the pipeline output); diagnostics `TORP0001+` for non-extractable constructs (statements other than DSL calls, non-constant names, lambdas that are not a direct member access, missing `Table`/`Id`) with locations
+- [x] Generator emits per entity:
+  - accessors (declared on the declaring type);
+  - `<Stem>Snapshot` struct (`<Stem>` = mapping name without `Mapping`, so names never collide);
+  - a hydrator from `DbDataReader` by ordinal;
+  - snapshot capture and field-by-field dirty comparison;
+  - `Verify()`, plus one `<AssemblyName>.TorporMappings.VerifyAll()` registry per compilation.
+
+  The hydrator's read path is **provisional** (typed `GetFieldValue<T>` + `IValueConverter` only)
+  until ADR-0004 fixes it.
+- [x] Tests (`tests/Torpor.Generators.Tests`, TUnit + `CSharpGeneratorDriver`, the domain referenced as a **reference assembly** like MSBuild does):
+  - generated source compiles without warnings;
+  - each diagnostic fires on its bad input;
+  - **incremental caching**: an unrelated edit leaves all tracked steps `Cached`/`Unchanged`;
+  - private members of the domain are invisible to the generator (documents the finding).
+- [x] `samples/Ordering` (`Ordering.Domain` clean, `Ordering.Persistence` with the mapping and the generator as analyzer) + `tests/Torpor.Samples.Tests`: hydrate / capture / dirty / `Verify()` run against the generated code
+- [x] `docs/adr/0002-mapping-dsl.md` (DSL shape, static-extraction rules, startup verification) and `docs/adr/0003-generator-placement.md` (mappings and generator in the infrastructure project, reference-assembly visibility, interceptors per compilation; risks 3/4); update spec §8.3 and risks 2–4
+
+Follow-ups from the Phase 2 reviews (not blocking; do them when Phase 3 grows the DSL):
+- Split `MappingReader` (~660 lines): a DSL-chain reader and a whole-mapping rules validator
+  (TORP0004/0006/0008/0012) working on the built `EntityMap`; dispatch DSL methods through a
+  handler table instead of three `switch`es.
+- Make `MemberMap` a sum type (`ScalarMember(ColumnMap)` / `ComponentMember(columns)`), removing
+  the implicit "scalar has exactly one column" invariant before lazy references arrive (risk 13).
+- `FieldTarget.OfField` / `OfProperty` factories (target construction is duplicated for entity and
+  component).
+- CI: extract the "publish AOT + fail on IL diagnostics" block to `scripts/`, and rename the
+  `aot-spikes` job (it now proves product code) when the spikes are retired.
+- `IValueConverter` namespace: decided with ADR-0004 (see ADR-0002).
+- Extend TORP0012 (or add a rule) to the registry: a user type named `TorporMappings` in the
+  assembly-derived namespace, or a type named like that namespace (assembly `Shop` with a global
+  `class Shop`), today surfaces as CS0101/CS0576 inside `TorporMappings.g.cs`.
 
 ### Verification Plan
-- `dotnet test --project tests/Torpor.Generators.Tests -c Release` → all pass, including the incremental-caching test
-- Mutation check: make the generator embed a `SyntaxNode` in the model → caching test fails
-- `dotnet pack src/Torpor -c Release` → `unzip -l` shows `analyzers/dotnet/cs/Torpor.Generators.dll`
-- `samples/Ordering` mapping compiles with the packed analyzer (project reference with `OutputItemType=Analyzer`) and generated files are visible under `obj/` with `EmitCompilerGeneratedFiles=true`
+- `dotnet test --project tests/Torpor.Generators.Tests -c Release` → all pass, including both incremental-caching tests
+- Mutation check: put a `SyntaxNode` in the pipeline model → `TriviaEditInMappingFileKeepsModelUnchanged` fails with `Modified`. The unrelated-file test alone does **not** catch it, because the tree instance is reused.
+- `dotnet test --project tests/Torpor.Samples.Tests -c Release` → hydrate / dirty / `Verify()` pass, and the mismatched mapping reports every wrong field
+- `dotnet publish tests/Torpor.Samples.Tests -c Release --use-current-runtime` → no `IL` diagnostics; the native binary passes all tests (CI job `aot-spikes`)
+- `dotnet pack src/Torpor -c Release` → `unzip -l` shows `analyzers/dotnet/cs/Torpor.Generators.dll` and the nuspec has no dependencies; a scratch app consuming the local nupkg generates and runs `Verify()`
+- `samples/Ordering/Ordering.Persistence` builds with `EmitCompilerGeneratedFiles=true` → `obj/**/Ordering.Persistence.Orders.OrderMapping.g.cs` exists
 
 ### Phase Summary
 _(write when phase completes)_
@@ -158,7 +211,7 @@ _(write when phase completes)_
 ## Phase 3: Walking skeleton on PostgreSQL
 Status: Not started
 
-- [ ] Core ports in `Torpor` (named by capability): SQL dialect (identifier quoting, parameter placeholders, `INSERT`/`UPDATE`/`SELECT by id` rendering) and typed parameter binding; decide whether they are one or two ports (risk 11) **and the read path for value objects** (`IValueConverter` vs provider-specific reads vs `ISqlParamBinder<T>`, risk 12) in `docs/adr/0004-dialect-and-binding-ports.md`; adjust the Phase 2 hydrator accordingly
+- [ ] Core ports in `Torpor` (named by capability): SQL dialect (identifier quoting, parameter placeholders, `INSERT`/`UPDATE`/`SELECT by id` rendering) and typed parameter binding; decide whether they are one or two ports (risk 11) **and the read path for value objects** (`IValueConverter` vs provider-specific reads vs `ISqlParamBinder<T>`, risk 12) in `docs/adr/0004-dialect-and-binding-ports.md`; the same ADR fixes the **runtime contract of generated code** (how the session factory finds and drives each `<Stem>Persistence`: interfaces with static abstract members, a generated registry, or both — today tests call it directly); adjust the Phase 2 hydrator (`ColumnReadExpression`) accordingly
 - [ ] `ISessionFactory` / `ISession` minimal surface: `Get<TEntity, TId>`, `Add`, `Flush`, explicit transaction (`BeginTransaction`/`Commit`/`Rollback`), `Dispose`/`DisposeAsync`; async variants for I/O
 - [ ] `IdentityMap<TEntity, TId>` and `EntityEntryTable<TEntity, TId, TSnapshot>` (contiguous snapshots), wired to the generated code from Phase 2
 - [ ] `src/Torpor.Npgsql`: PostgreSQL dialect + `NpgsqlParameter<T>` binding; AOT-safe data source setup (verify `NpgsqlSlimDataSourceBuilder` or equivalent); package metadata like `Torpor`

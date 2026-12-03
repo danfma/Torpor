@@ -1,0 +1,141 @@
+# ADR-0002: Mapping DSL and its static-extraction rules
+
+- **Status:** Accepted (2026-12-03; the owner chose "fields declared in the mapping")
+- **Risks addressed:** specification §7 risk 2
+- **Evidence:**
+  - `tests/Torpor.Generators.Tests`: generated code compiles, one test per diagnostic, incremental
+    caching, reference-assembly visibility.
+  - `tests/Torpor.Samples.Tests`: `samples/Ordering` hydrate, capture, dirty checking, `Verify()`
+    and `VerifyAll()`. CI publishes this project as Native AOT and runs it (`aot-spikes` job), so
+    the generated code and the null-instance probe are proven under AOT on every PR.
+
+## Context
+
+The specification requires mappings in the infrastructure, read at build time "without executing
+code" (§8.3, risk 2), so that the generator can emit hydration, snapshots and dirty checking for
+Native AOT. Phase 2 found that the generator **cannot see private members of the domain** (see
+ADR-0003). This constrains what the DSL can refer to.
+
+## Decision
+
+A mapping is a class deriving from `Torpor.Mapping.ClassMapping<TEntity>`. The generator reads its
+single parameterless constructor and **never executes it**: every DSL method throws
+`NotSupportedException` if called.
+
+```csharp
+public sealed class OrderMapping : ClassMapping<Order>
+{
+    public OrderMapping()
+    {
+        Table("orders");
+        Id<OrderId>("_id").ConvertedBy<OrderIdConverter, Guid>();
+        Property(order => order.Number)                    // auto-property → <Number>k__BackingField
+            .ConvertedBy<OrderNumberConverter, string>();
+        Field<OrderStatus>("_status").ConvertedBy<OrderStatusConverter, string>();
+        Field<string?>("_notes");
+        Field<int>("_version").DeclaredOn<VersionedEntity>(); // field of a base class
+        Component<Money>("_total", total =>
+        {
+            total.Property(money => money.Amount);
+            total.Property(money => money.Currency).ConvertedBy<CurrencyCodeConverter, string>();
+        });
+    }
+}
+```
+
+| DSL | Meaning | Checked at |
+|---|---|---|
+| `Table(name)` | table name | build |
+| `Id<T>(field)` / `Field<T>(field)` | private field by **name and declared type** | startup (`Verify()`) |
+| `Property(e => e.P)` | auto-property; writes `<P>k__BackingField` | build (property exists and is public) + startup (backing field) |
+| `Component<T>(field, c => …)` | value-object struct implementing `IEquatable<T>`, flattened into columns (`c.Property`, `c.Field`) | build: struct fields survive in reference assemblies |
+| `.Column(name)` | column name; default is snake_case of the member (`_placedAt` → `placed_at`, component `Total.Amount` → `total_amount`) | build |
+| `.ConvertedBy<TConverter, TProvider>()` | read through `IValueConverter<TField, TProvider>`; `TField` is the declared type, including `?` (a `string?` field needs an `IValueConverter<string?, …>`) | build (generic constraint) |
+| `.DeclaredOn<TBase>()` | the accessor names the base class that declares the field (ADR-0001) | build (`TBase` is a base class) + startup |
+
+**Static-extraction rules** (build errors):
+
+| Id | Rule |
+|---|---|
+| TORP0001 | Only DSL calls are allowed: no locals, conditionals, loops or other calls |
+| TORP0002 | Names are non-empty string literals or constants |
+| TORP0003 | A property selector is a direct member access of the lambda parameter |
+| TORP0004 | `Table` and `Id` are called exactly once |
+| TORP0005 | Exactly one parameterless instance constructor |
+| TORP0006 | No duplicate column names |
+| TORP0007 | The `DeclaredOn` type is a base class of the entity |
+| TORP0008 | No duplicate member names; `Instantiate` is reserved by the generated code |
+| TORP0009 | A component is a struct implementing `IEquatable<T>` (dirty checking compares it whole) and maps at least one column |
+| TORP0010 | The mapping class is not generic, not nested and not `partial` |
+| TORP0011 | The mapping class name ends with `Mapping` and has a stem (`OrderMapping`), so generated names are unique per namespace |
+| TORP0012 | No existing type in the mapping's namespace is named `<Stem>Persistence` or `<Stem>Snapshot` |
+| TORP0013 | A setting (`Column`, `ConvertedBy`, `DeclaredOn`) appears at most once per chain |
+
+Diagnostics carry a file and span location (`Location.Create(path, span, lineSpan)`) instead of a
+`SyntaxTree`, so the pipeline model stays cacheable.
+
+**Startup verification.** For each mapping the generator emits `<Stem>Persistence.Verify()`, where
+`<Stem>` is the mapping class name without the `Mapping` suffix (`OrderMapping` →
+`OrderPersistence`), so two mappings of the same entity do not collide. Field accessors are called
+with a null instance (struct accessors with a default value):
+
+- `MissingMemberException` (`MissingFieldException`): the name, type or declaring type is wrong;
+  reported as `field _x (T) not found`.
+- `NullReferenceException`: the accessor resolved, so the member exists.
+- any other exception: reported as `failed: <Type>: <message>`.
+
+The constructor probe really runs the private parameterless constructor, so **any** exception
+there is a problem, `NullReferenceException` included.
+
+The generator also emits one registry per compilation, `<AssemblyName>.TorporMappings.VerifyAll()`
+(internal), which runs every `Verify()` and throws an `AggregateException` of the
+`MappingMismatchException`s. A single test calling it covers all mappings in CI.
+
+The behaviour is the same under JIT and Native AOT (verified on 2026-12-03). `Verify()` throws
+`MappingMismatchException` with one message per mismatched member. The session factory will call it
+at startup (Phase 3). The constructor probe calls the private parameterless constructor, which must
+therefore have no side effects.
+
+## Generated code (per mapping, in the mapping's namespace)
+
+- `<Stem>Snapshot`: an `internal readonly struct` with one property per mapped member. A
+  component is stored whole, and compared with its own equality.
+- `<Stem>Persistence`:
+  - `Table` and `Columns`, the ordinal order;
+  - `Hydrate(DbDataReader)`;
+  - `Capture(entity)`;
+  - `IsDirty(entity, in snapshot)`, which compares every member except the id with
+    `EqualityComparer<T>.Default` and does not box;
+  - `Verify()`;
+  - private `[UnsafeAccessor]` declarations.
+- `Hydrate` uses `GetFieldValue<T>` by ordinal and `IValueConverter`. NULL columns use an explicit
+  `default(T?)`. A bare `default` took the type of the other branch: a test caught a NULL
+  `DateTimeOffset?` being read as `0001-01-01`. The read path is **provisional** until ADR-0004.
+
+## Consequences
+
+- A misspelled private field compiles and fails at startup or in CI, not in the editor. This is
+  the cost of option A. The alternatives were a domain-side manifest generated by `Torpor.Domain`
+  (needs a marker and adds public types to every domain) and mappings inside the domain (violates
+  §2).
+- Writes (`INSERT`/`UPDATE` parameters, `ToProvider`) and a dirty-column mask arrive with
+  ADR-0004 / Phase 3.
+- Lazy references and collections are not mapped yet (out of scope). The DSL must not assume
+  synchronous loading (§7 risk 13).
+- Open: properties with a hand-written setter and no auto-property backing field must be mapped
+  with `Field<T>`. `Verify()` reports the missing `<P>k__BackingField` otherwise.
+- Open: an auto-property **inherited** from a base class cannot use `Property(...)` (the accessor
+  would target the entity). Workaround: `Field<T>("<P>k__BackingField").DeclaredOn<TBase>()`.
+- Open: `Component(...)` has no `DeclaredOn`; a component field declared in a base class is not
+  supported yet.
+- Open: generated code is called directly (`OrderPersistence.Hydrate`). The runtime contract the
+  session factory uses to find and drive it (interfaces, registry, static abstract members) is
+  decided with ADR-0004 in Phase 3.
+- Open: the per-compilation registry `<AssemblyName>.TorporMappings` is not covered by TORP0012;
+  a user type with that name (or a type named like the derived namespace) fails as a compiler error
+  inside the generated file.
+- Deferred to ADR-0004: whether `IValueConverter` stays in `Torpor.Mapping.Conversion` once
+  queries (spec §5.2/§5.4) use it outside mappings. It is decided together with the read path
+  (risk 12); renaming before 1.0 is a prerelease break, acceptable at this stage.
+- The pack smoke test (consumer project restoring the local nupkg and running `Verify()`) is
+  manual, recorded in the plan; it is not in CI yet.

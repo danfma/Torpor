@@ -1,9 +1,16 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/Torpor/Torpor.csproj" />
+    <Project Path="src/Torpor.Generators/Torpor.Generators.csproj" />
+  </Folder>
+  <Folder Name="/samples/">
+    <Project Path="samples/Ordering/Ordering.Domain/Ordering.Domain.csproj" />
+    <Project Path="samples/Ordering/Ordering.Persistence/Ordering.Persistence.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Torpor.Tests/Torpor.Tests.csproj" />
+    <Project Path="tests/Torpor.Generators.Tests/Torpor.Generators.Tests.csproj" />
+    <Project Path="tests/Torpor.Samples.Tests/Torpor.Samples.Tests.csproj" />
   </Folder>
   <Folder Name="/tests/spikes/">
     <Project Path="tests/Torpor.Spikes.AotAccess/Torpor.Spikes.AotAccess.csproj" />

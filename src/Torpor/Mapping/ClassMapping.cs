@@ -1,0 +1,54 @@
+using System;
+
+namespace Torpor.Mapping;
+
+/// <summary>
+/// Declares how <typeparamref name="TEntity"/> maps to a table. The Torpor generator reads the
+/// constructor body at build time and emits the hydration, snapshot and dirty-checking code; the
+/// mapping is never instantiated at run time.
+/// </summary>
+/// <remarks>
+/// The constructor body may contain only calls to the methods of this class and their fluent
+/// modifiers. Names must be string literals or constants, and property selectors must be a direct
+/// member access such as <c>order =&gt; order.Number</c>. Anything else is reported as a build
+/// error.
+/// <para>
+/// Private fields are declared by name and type (<see cref="Field{TField}(string)"/>) because the
+/// infrastructure compiles against the domain's reference assembly, where private members of classes
+/// do not exist. The generated <c>Verify()</c> method checks them at startup.
+/// </para>
+/// </remarks>
+/// <typeparam name="TEntity">The mapped entity.</typeparam>
+public abstract class ClassMapping<TEntity>
+    where TEntity : class
+{
+    /// <summary>Sets the table the entity is stored in.</summary>
+    /// <param name="name">Table name, as a literal or constant.</param>
+    protected void Table(string name) => throw MappingIsCompiled.Error();
+
+    /// <summary>Declares the private field that holds the identifier.</summary>
+    /// <typeparam name="TField">Declared type of the field.</typeparam>
+    /// <param name="field">Field name, as a literal or constant.</param>
+    /// <returns>Modifiers for the column.</returns>
+    protected ColumnMapping<TField> Id<TField>(string field) => throw MappingIsCompiled.Error();
+
+    /// <summary>Declares a mapped private field.</summary>
+    /// <typeparam name="TField">Declared type of the field.</typeparam>
+    /// <param name="field">Field name, as a literal or constant.</param>
+    /// <returns>Modifiers for the column.</returns>
+    protected ColumnMapping<TField> Field<TField>(string field) => throw MappingIsCompiled.Error();
+
+    /// <summary>Declares a mapped auto-property; its compiler-generated backing field is written.</summary>
+    /// <typeparam name="TMember">Type of the property.</typeparam>
+    /// <param name="property">Direct member access, such as <c>order =&gt; order.Number</c>.</param>
+    /// <returns>Modifiers for the column.</returns>
+    protected ColumnMapping<TMember> Property<TMember>(Func<TEntity, TMember> property) =>
+        throw MappingIsCompiled.Error();
+
+    /// <summary>Declares a private value-object field flattened into several columns.</summary>
+    /// <typeparam name="TComponent">The value object, a struct.</typeparam>
+    /// <param name="field">Field name, as a literal or constant.</param>
+    /// <param name="map">Declares the columns of the value object.</param>
+    protected void Component<TComponent>(string field, Action<ComponentMapping<TComponent>> map)
+        where TComponent : struct => throw MappingIsCompiled.Error();
+}
