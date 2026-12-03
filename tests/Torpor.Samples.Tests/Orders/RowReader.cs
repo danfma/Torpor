@@ -11,18 +11,22 @@ namespace Torpor.Samples.Tests.Orders;
 /// A one-row <see cref="DbDataReader"/> without System.Data.DataTable, so the tests also run as a
 /// Native AOT executable. Only what the generated hydrator uses is implemented. It counts how each
 /// column is read, so tests can prove that typed getters are used and <see cref="GetValue"/>, the
-/// boxing path, is not.
+/// boxing path, is not. With <c>hasRow</c> false it is an empty result: the first
+/// <see cref="Read"/> returns false.
 /// </summary>
-internal sealed class RowReader(IReadOnlyList<(string Name, object? Value)> columns) : DbDataReader
+internal sealed class RowReader(
+    IReadOnlyList<(string Name, object? Value)> columns,
+    bool hasRow = true
+) : DbDataReader
 {
     private readonly List<string> _typedReads = [];
     private readonly List<int> _fieldValueReads = [];
 
-    private bool _read;
+    private bool _read = !hasRow;
 
     public override int FieldCount => columns.Count;
 
-    public override bool HasRows => true;
+    public override bool HasRows => hasRow;
 
     public override bool IsClosed => false;
 

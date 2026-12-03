@@ -15,7 +15,16 @@ namespace Torpor.Sessions;
 /// </remarks>
 public sealed class MappingCatalog
 {
-    private EntityModel?[] _models = [];
+    private EntityModel?[] _models;
+
+    /// <summary>Initializes an empty catalog.</summary>
+    public MappingCatalog()
+        : this([]) { }
+
+    private MappingCatalog(EntityModel?[] models) => _models = models;
+
+    /// <summary>Gets the registered models by slot index; unused slots are null.</summary>
+    internal ReadOnlySpan<EntityModel?> Models => _models;
 
     /// <summary>Registers the persistence of one entity.</summary>
     /// <typeparam name="TPersistence">The generated persistence type.</typeparam>
@@ -50,7 +59,7 @@ public sealed class MappingCatalog
     }
 
     /// <summary>
-    /// Slice 3 internal lookup. Returns <see langword="false"/> when the entity is not registered.
+    /// Finds the model of an entity. Returns <see langword="false"/> when the entity is not registered.
     /// </summary>
     /// <exception cref="InvalidOperationException">The entity is registered with another identifier type.</exception>
     internal bool TryGet<TEntity, TId>([NotNullWhen(true)] out EntityModel<TEntity, TId>? model)
@@ -71,9 +80,7 @@ public sealed class MappingCatalog
 
                 return true;
             default:
-                throw new InvalidOperationException(
-                    $"Entity '{found.EntityName}' is identified by '{found.IdName}', not '{typeof(TId).FullName ?? typeof(TId).Name}'."
-                );
+                throw found.WrongIdentifier(typeof(TId));
         }
     }
 }

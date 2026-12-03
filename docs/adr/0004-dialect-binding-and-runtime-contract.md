@@ -290,8 +290,9 @@ global state and makes two factories with different mapping sets awkward.
   wrapper the infrastructure writes, so the generator adds no public API to user assemblies.
 - The static abstract members may be implemented explicitly, to keep them off the generated
   type's own surface. Tests then go through the interface.
-- Open, Phase 3: `ISession.Get<TEntity, TId>` on an **interface** is a generic virtual method.
-  Its dispatch cost under Native AOT is **unverified**. Measure it against a sealed `Session`.
+- ~~Open, Phase 3: `ISession.Get<TEntity, TId>` on an interface is a generic virtual method; measure
+  it against a sealed `Session`.~~ **Closed in Slice 3:** about 5 ns more per call under Native AOT
+  (prototype 8 below). The owner keeps `ISession` as the public interface.
 
 ## Decision 5: nullable reference types are part of the contract
 
@@ -402,6 +403,115 @@ and are now fixed; ADR-0002 "Generated code" shows the resulting shape.
   instead of an `AddTo` that throws at run time the registry leaves `AddTo` out while a duplicate
   exists; per-mapping code and `VerifyAll()` still generate. The check runs on the collected
   registry entries (type-name strings only), so it does not weaken the registry's caching.
+
+## Implementation details decided in Phase 3, Slice 3 (sessions)
+
+Prototypes 1 (runtime side), 4 (session side), 6 and 8. These details were left open above.
+
+- **`ISession` stays the public interface** (owner decision, after prototype 8). `Session` is an
+  internal sealed class.
+- **Frozen catalog.** `MappingCatalog` stays the public builder. `SessionFactory.Create` registers
+  into a fresh one and compiles it into an internal `CompiledCatalog`: one `CompiledEntity` (model
+  plus its `EntityStatements`) per slot, in its own array, so later `Add` calls on the builder do
+  not reach the factory. Every model is verified first, mismatches aggregated into one
+  `AggregateException` like `VerifyAll`. `SELECT` by key and `INSERT` are rendered at build time,
+  so a dialect error fails the build.
+- **`UPDATE` cache bound: 64 masks per entity.** Each `UPDATE` is rendered on first use of its mask
+  and cached in a `ConcurrentDictionary`. Past 64 masks, a new mask is rendered on every use
+  without caching. An `UPDATE` always sets only the changed columns; nothing is widened. The count
+  is approximate under concurrent first use. To be tuned in Slice 6.
+- **Where the closed operations live.** `EntityModel<TEntity, TId>` exposes one abstract operation,
+  `CreateTracker`. The tracker it returns, `EntityTracker<TEntity, TId, TSnapshot, TPersistence>`,
+  owns the `EntityEntryTable` and calls `TPersistence` statically (hydrate, capture, `Changes`,
+  bind); it needs only the entity's `EntityStatements`, not the model. The session sees it as `EntityTracker<TEntity, TId>` (`Get`), `EntityTracker<TEntity>` (`Add`,
+  which has no `TId`) or `EntityTracker` (flush). The only casts are at tracker creation, once per
+  entity type per session, plus a type test of the cached tracker on each `Get` and `Add`. Inside
+  an operation there is one virtual call, and the clean-entity scan of a flush is a monomorphic
+  loop. `NextWrite` returns a `PendingWrite` (index, kind, changes; `default` means no write);
+  `PrepareWrite` carries it out and does not decide again.
+- **Namespaces.** The public API (`ISession`, `ISessionTransaction`, `SessionFactory`,
+  `MappingCatalog`, `IEntityPersistence`) stays in `Torpor.Sessions`. Internal types are grouped by
+  concern, with folders to match: `Torpor.Sessions.Tracking` (the `EntityTracker` levels,
+  `EntityEntryTable`, `EntryState`, `PendingWrite`, `WriteKind`) and `Torpor.Sessions.Transactions`
+  (`SessionTransaction`, `ImplicitTransaction`, `ITransactionOwner`). The root keeps the session's
+  composition: `Session`, the compiled catalog (`CompiledCatalog`, `CompiledEntity`, `EntityModel`,
+  `EntitySlot`), the rendered SQL (`EntityStatements`) and `SessionConnection`. A namespace is grouping, not
+  coupling: the type references are the same either way.
+- **Session lookup.** Each session holds an `EntityTracker?[]` indexed by `EntitySlot<TEntity>.Index`,
+  created lazily on first use of the entity. A cached tracker with another `TId` throws the
+  wrong-identifier error at once, built by the compiled catalog from the model in that slot; on first
+  use the catalog throws the same error.
+- **Flush order.** Entity types flush in the order their trackers were created in the session;
+  entities flush in add/load order. The order across entity types is **unspecified** until
+  foreign-key ordering (spec §8.1) defines it.
+- **Flush outside an explicit transaction is all-or-nothing** (Hibernate/EF semantics). A flush
+  that has something to write opens an implicit transaction and commits it at the end; a clean
+  flush opens neither a transaction nor a connection. Entries being written are marked `Inserting`
+  or `Updating`, and their snapshots are re-captured only after the commit.
+  - A failed **command** rolls the implicit transaction back and reverts every mark to pending, so
+    a retry writes the same changes once.
+  - A failed **rollback** is swallowed so the command's exception propagates, and the session is
+    discarded, because the database state is unknown.
+  - A failed **commit** has an unknown outcome: its exception propagates and the session is
+    discarded, so no retry can insert the same rows twice.
+  - Disposing the implicit transaction is best-effort once commit or rollback has decided the
+    outcome: a throwing `Dispose` neither masks that outcome's exception nor skips accepting the
+    writes of a successful commit (otherwise a retry would insert committed rows again).
+  - The lifecycle (lazy begin at the first write, commit, best-effort rollback, end) lives in
+    `ImplicitTransaction`, one instance per session, which calls back into the session to discard
+    it.
+- **Flush inside an explicit transaction** issues the same commands in the user's transaction and
+  re-captures the snapshots at the end of the flush, before the transaction commits.
+- **Explicit transactions.** One active transaction per session. Commands join it until it ends.
+  `SessionConnection` only holds the driver transaction its commands join; whoever begins a
+  transaction owns it, and a transaction still attached when the connection is disposed is disposed
+  with it as a safeguard. `Session` creates the `SessionTransaction` and owns it until it ends; the caller's handle disposes the driver transaction, best-effort once the outcome is decided. Session dispose
+  always releases the connection, even when disposing a transaction throws.
+  - `Commit`/`CommitAsync` **flush first** (owner decision). `SessionTransaction` reaches the
+    session only through the internal `ITransactionOwner` port (flush before commit; report how it
+    ended).
+  - A flush that fails inside it reverts the marks and makes it **rollback-only**: `Commit` throws
+    `InvalidOperationException`, and only `Rollback` or dispose is allowed.
+  - A `Commit` that throws after a successful flush has an unknown outcome: it ends like a rollback
+    (the session is discarded) and the exception propagates.
+  - `RollbackAsync` ignores its token for the rollback itself: a cancelled rollback would leave the
+    transaction open with an unknown outcome.
+  - A rollback that throws inside `Dispose` escapes it, replacing any exception in flight, as usual
+    in .NET. Disposing the driver transaction after that failed rollback is best-effort, so it
+    cannot replace the rollback exception.
+  - Dispose without commit calls `Rollback` explicitly instead of relying on the driver.
+  - Any rollback (explicit, or dispose without commit, even after a successful flush) **discards
+    the session**, as does any commit or rollback that fails. Every later member except dispose throws `InvalidOperationException`, because
+    `Loaded` snapshots may describe writes the database undid.
+- **Async surface.** `ISessionTransaction` uses `ValueTask`, like `ISession`. Every async member
+  checks the token before any I/O, except `RollbackAsync` and the implicit rollback of a failed
+  flush, which must not be skipped. `GetAsync` throws usage errors (disposed or discarded session,
+  unregistered entity, wrong `TId`) synchronously, so the hit path needs no state machine. It
+  honours a cancelled token even on a hit by returning a cancelled `ValueTask`; otherwise a hit
+  completes synchronously with 0 B. Tests assert 0 B for the sync and async hits, also under AOT.
+- **Identity map semantics.** Adding the tracked instance again is a no-op; another instance with a
+  tracked identifier throws. A row loaded for an identifier that is already tracked yields the
+  tracked instance.
+- **Not decided here:** the rows-affected check of `UPDATE` (a vanished row is silently ignored
+  today; it belongs with optimistic concurrency, §8.2), and connection lifetime beyond "open on
+  first use, release on dispose".
+- **Prototype 8 results.** Native AOT, osx-arm64, .NET 10, best of 5 × 20M calls. A second
+  implementation of each interface was present, so whole-program analysis could not devirtualize.
+  The spike needed `InternalsVisibleTo` to reach the sealed `Session`, so it was removed after the
+  measurement. Slice 6 benchmarks re-measure.
+
+  | Case | ns/op | B/op |
+  |---|---|---|
+  | (a) `ISession.Get<Widget, int>` identity-map hit | ~16.9 | 0 |
+  | (b) sealed `Session.Get<Widget, int>` hit | ~11.4–12.0 | 0 |
+  | (c) `EntitySlot` array lookup (`MappingCatalog.TryGet`) | ~4.4–4.6 | 0 |
+  | (c) `FrozenDictionary<Type, EntityModel>` lookup | ~5.1 | 0 |
+  | (d) `IParameterBinder.Add<int>` through the interface | ~2.7 | 0 |
+  | (d) sealed binder `Add<int>` (not inlined) | ~2.1 | 0 |
+
+  The generic virtual `ISession.Get` costs about 5 ns (~45%) more than the sealed call: small next
+  to any database round trip, large relative to a hit. The owner accepted it and kept `ISession`.
+  The slot lookup beats `FrozenDictionary` by less than 1 ns.
 
 ## Consequences
 

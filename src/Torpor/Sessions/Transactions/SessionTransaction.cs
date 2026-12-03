@@ -1,0 +1,224 @@
+using System;
+using System.Data.Common;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace Torpor.Sessions.Transactions;
+
+/// <summary>
+/// An explicit transaction of a session. Commit flushes the session first. Disposing it without a
+/// commit rolls it back explicitly, so the behaviour does not depend on the driver. A flush that
+/// fails inside it makes it rollback-only. It reaches its session only through
+/// <see cref="ITransactionOwner"/>.
+/// </summary>
+internal sealed class SessionTransaction : ISessionTransaction
+{
+    private readonly ITransactionOwner _owner;
+
+    private bool _completed;
+    private bool _disposed;
+    private bool _rollbackOnly;
+
+    public SessionTransaction(ITransactionOwner owner, DbTransaction transaction)
+    {
+        _owner = owner;
+        Transaction = transaction;
+    }
+
+    /// <summary>Gets the driver's transaction, which the session's commands join.</summary>
+    public DbTransaction Transaction { get; }
+
+    /// <summary>Forbids any commit, after a flush inside the transaction failed.</summary>
+    public void MarkRollbackOnly() => _rollbackOnly = true;
+
+    public void Commit()
+    {
+        ThrowIfNotCommittable();
+        _owner.FlushBeforeCommit();
+
+        try
+        {
+            Transaction.Commit();
+        }
+        catch
+        {
+            // The outcome of a failed commit is unknown, so it ends like a rollback: the owner
+            // discards the session instead of trusting snapshots the database may not hold.
+            End(committed: false);
+
+            throw;
+        }
+
+        End(committed: true);
+    }
+
+    public async ValueTask CommitAsync(CancellationToken cancellationToken = default)
+    {
+        ThrowIfNotCommittable();
+        await _owner.FlushBeforeCommitAsync(cancellationToken).ConfigureAwait(false);
+
+        try
+        {
+            await Transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            // See Commit: an unknown outcome discards the session.
+            End(committed: false);
+
+            throw;
+        }
+
+        End(committed: true);
+    }
+
+    public void Rollback()
+    {
+        ThrowIfCompleted();
+        RollbackCore();
+    }
+
+    /// <remarks>
+    /// The token is deliberately not passed to the rollback: a cancelled rollback would leave the
+    /// transaction open with an unknown outcome, which is worse than waiting for it to finish.
+    /// </remarks>
+    public async ValueTask RollbackAsync(CancellationToken cancellationToken = default)
+    {
+        // Intentionally unused: see the remarks. The parameter exists for the interface's shape.
+        _ = cancellationToken;
+
+        ThrowIfCompleted();
+        await RollbackCoreAsync().ConfigureAwait(false);
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+
+        if (!_completed)
+        {
+            try
+            {
+                RollbackCore();
+            }
+            catch
+            {
+                DisposeDriverTransaction();
+
+                throw;
+            }
+        }
+
+        DisposeDriverTransaction();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+
+        if (!_completed)
+        {
+            try
+            {
+                await RollbackCoreAsync().ConfigureAwait(false);
+            }
+            catch
+            {
+                await DisposeDriverTransactionAsync().ConfigureAwait(false);
+
+                throw;
+            }
+        }
+
+        await DisposeDriverTransactionAsync().ConfigureAwait(false);
+    }
+
+    private void DisposeDriverTransaction()
+    {
+        try
+        {
+            Transaction.Dispose();
+        }
+        catch
+        {
+            // Best-effort: by now the outcome is decided (committed, rolled back, or a rollback
+            // exception is about to propagate). A failed dispose must neither replace that
+            // exception nor make a completed commit look failed, which would invite a retry that
+            // duplicates rows. The connection is released when the session is disposed.
+        }
+    }
+
+    private async ValueTask DisposeDriverTransactionAsync()
+    {
+        try
+        {
+            await Transaction.DisposeAsync().ConfigureAwait(false);
+        }
+        catch
+        {
+            // See DisposeDriverTransaction.
+        }
+    }
+
+    private void RollbackCore()
+    {
+        try
+        {
+            Transaction.Rollback();
+        }
+        finally
+        {
+            End(committed: false);
+        }
+    }
+
+    private async ValueTask RollbackCoreAsync()
+    {
+        try
+        {
+            await Transaction.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+        finally
+        {
+            End(committed: false);
+        }
+    }
+
+    private void End(bool committed)
+    {
+        _completed = true;
+        _owner.TransactionEnded(this, committed);
+    }
+
+    private void ThrowIfNotCommittable()
+    {
+        ThrowIfCompleted();
+
+        if (_rollbackOnly)
+        {
+            throw new InvalidOperationException(
+                "The transaction is rollback-only because a flush inside it failed; roll it back or dispose it."
+            );
+        }
+    }
+
+    private void ThrowIfCompleted()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        if (_completed)
+        {
+            throw new InvalidOperationException("The transaction has already completed.");
+        }
+    }
+}

@@ -1,0 +1,144 @@
+using System;
+using System.Diagnostics.CodeAnalysis;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace Torpor.Sessions;
+
+/// <summary>
+/// A unit of work over one database connection: an identity map of the entities it loaded or was
+/// given, and the changes to write back to them on <see cref="Flush"/>.
+/// </summary>
+/// <remarks>
+/// <para>
+/// A session is <b>not thread-safe</b>: use it from one logical flow at a time and do not start an
+/// operation while another, including an asynchronous one, is still running. Open one session per
+/// unit of work from a shared <see cref="SessionFactory"/>, which is thread-safe.
+/// </para>
+/// <para>
+/// The connection is opened on first use and released by <see cref="IDisposable.Dispose"/> or
+/// <see cref="IAsyncDisposable.DisposeAsync"/>. Any member called after that throws
+/// <see cref="ObjectDisposedException"/>.
+/// </para>
+/// <para>
+/// After a transaction of the session rolls back (an explicit rollback, or disposing it without a
+/// commit), or a commit or rollback fails with an unknown outcome, the session must be discarded:
+/// its snapshots may describe writes the database does not hold, so every member except dispose
+/// throws <see cref="InvalidOperationException"/>.
+/// </para>
+/// </remarks>
+public interface ISession : IDisposable, IAsyncDisposable
+{
+    /// <summary>
+    /// Gets an entity by its identifier: from the identity map when it is tracked, otherwise from
+    /// the database, after which it is tracked.
+    /// </summary>
+    /// <typeparam name="TEntity">The entity type.</typeparam>
+    /// <typeparam name="TId">The identifier type of <typeparamref name="TEntity"/>'s mapping.</typeparam>
+    /// <param name="id">The identifier.</param>
+    /// <returns>The entity, or <see langword="null"/> when no row has that identifier.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// The entity has no mapping in the factory, its mapping is identified by another type, or the
+    /// session must be discarded.
+    /// </exception>
+    /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
+    [SuppressMessage(
+        "Naming",
+        "CA1716:Identifiers should not match keywords",
+        Justification = "ADR-0004 Decision 6 names it Get; Torpor targets C# consumers."
+    )]
+    TEntity? Get<TEntity, TId>(TId id)
+        where TEntity : class
+        where TId : notnull, IEquatable<TId>;
+
+    /// <summary>
+    /// Gets an entity by its identifier, asynchronously. An identity-map hit completes
+    /// synchronously and does not allocate.
+    /// </summary>
+    /// <remarks>
+    /// Usage errors (a disposed or discarded session, an unregistered entity, a wrong identifier
+    /// type) throw synchronously from the call instead of faulting the returned task, which keeps
+    /// the hit path free of a state machine. A cancelled token yields a cancelled task, even on a hit.
+    /// </remarks>
+    /// <typeparam name="TEntity">The entity type.</typeparam>
+    /// <typeparam name="TId">The identifier type of <typeparamref name="TEntity"/>'s mapping.</typeparam>
+    /// <param name="id">The identifier.</param>
+    /// <param name="cancellationToken">Cancels the operation.</param>
+    /// <returns>The entity, or <see langword="null"/> when no row has that identifier.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// The entity has no mapping in the factory, its mapping is identified by another type, or the
+    /// session must be discarded.
+    /// </exception>
+    /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
+    ValueTask<TEntity?> GetAsync<TEntity, TId>(
+        TId id,
+        CancellationToken cancellationToken = default
+    )
+        where TEntity : class
+        where TId : notnull, IEquatable<TId>;
+
+    /// <summary>
+    /// Tracks a new entity so the next flush inserts it. Performs no I/O. Adding the instance the
+    /// session already tracks does nothing.
+    /// </summary>
+    /// <typeparam name="TEntity">The entity type.</typeparam>
+    /// <param name="entity">The entity.</param>
+    /// <exception cref="InvalidOperationException">
+    /// The entity has no mapping in the factory, another instance with the same identifier is
+    /// tracked, or the session must be discarded.
+    /// </exception>
+    /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
+    void Add<TEntity>(TEntity entity)
+        where TEntity : class;
+
+    /// <summary>
+    /// Writes pending changes: inserts added entities and updates only the changed columns of
+    /// tracked ones. A clean entity issues no command, and a flush with nothing to write opens
+    /// neither a connection nor a transaction.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Outside an explicit transaction, the commands run in an implicit transaction committed at the
+    /// end. If a command fails, it rolls back and every change stays pending, so the flush is
+    /// all-or-nothing in the database and in memory and can simply be retried. If the commit itself
+    /// fails, or the rollback does, the outcome is unknown: the original exception propagates and the
+    /// session must be discarded, so no retry can write the same rows twice.
+    /// </para>
+    /// <para>
+    /// Inside an explicit transaction, a failed flush keeps every change pending and makes the
+    /// transaction rollback-only: its commit throws, and it can only be rolled back or disposed.
+    /// </para>
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">The session must be discarded.</exception>
+    /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
+    void Flush();
+
+    /// <summary>Writes pending changes asynchronously; see <see cref="Flush"/>.</summary>
+    /// <param name="cancellationToken">Cancels the operation.</param>
+    /// <returns>A task that completes when every change is written.</returns>
+    /// <exception cref="InvalidOperationException">The session must be discarded.</exception>
+    /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
+    ValueTask FlushAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Begins a transaction that every command of the session joins until it completes. Its commit
+    /// flushes the session first; its rollback discards the session.
+    /// </summary>
+    /// <returns>The transaction; disposing it without a commit rolls it back.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// A transaction of this session is still active, or the session must be discarded.
+    /// </exception>
+    /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
+    ISessionTransaction BeginTransaction();
+
+    /// <summary>Begins a transaction asynchronously; see <see cref="BeginTransaction"/>.</summary>
+    /// <param name="cancellationToken">Cancels the operation.</param>
+    /// <returns>The transaction; disposing it without a commit rolls it back.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// A transaction of this session is still active, or the session must be discarded.
+    /// </exception>
+    /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
+    ValueTask<ISessionTransaction> BeginTransactionAsync(
+        CancellationToken cancellationToken = default
+    );
+}

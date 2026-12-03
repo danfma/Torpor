@@ -276,9 +276,9 @@ Work goes in slices; each slice lands on `main` on its own, after the review age
 - [x] ADR-0004: two ports (dialect in core, binder per adapter), typed-getter read path, converters
   never see NULL, generic zero-boxing writes, `ColumnSet` mask, static-abstract contract plus a
   generated registry, NRT, sync and async over an I/O-free core
-- [ ] Slice 1: `refactor!:` move `IValueConverter` to `Torpor.Conversion` with `notnull`
+- [x] Slice 1: `refactor!:` move `IValueConverter` to `Torpor.Conversion` with `notnull`
   constraints; update the generator names, samples, tests and spec §3
-- [ ] Slice 2, generated contract (ADR-0004 prototypes 1, 2, 4, 5 and 7):
+- [x] Slice 2, generated contract (merged as #13) (ADR-0004 prototypes 1, 2, 4, 5 and 7):
   - `IEntityPersistence<TEntity, TId, TSnapshot>`, `EntityShape`, `ColumnSet`, `ParameterSink`,
     `IParameterBinder` and `ISqlDialect` in the core;
   - the generator emits a `sealed class` with typed getters, `Changes` and `Bind*`, plus
@@ -286,12 +286,24 @@ Work goes in slices; each slice lands on `main` on its own, after the review age
   - lifted `ConvertedBy` for `T?`;
   - `PostgreSqlDialect` with golden SQL tests;
   - a counting reader and counting converter tests.
-- [ ] Slice 3, sessions:
-  - `SessionFactory`, `ISession` (`Get`/`GetAsync`, `Add`, `Flush`/`FlushAsync`, transactions,
+- [x] Slice 3, sessions:
+  - [x] `SessionFactory`, `ISession` (`Get`/`GetAsync`, `Add`, `Flush`/`FlushAsync`, transactions,
     `Dispose`/`DisposeAsync`);
-  - `MappingCatalog`, `EntityModel` and `EntityEntryTable` (identity map plus contiguous
+  - [x] `MappingCatalog`, `EntityModel` and `EntityEntryTable` (identity map plus contiguous
     snapshots);
-  - tested against an in-memory fake binder and reader, with no database.
+  - [x] tested against in-memory fake ADO.NET classes and binder, with no database, also under
+    Native AOT (`tests/Torpor.Samples.Tests/Sessions`);
+  - [x] prototype 8 measured under Native AOT with a throwaway spike (removed; numbers in ADR-0004,
+    "Implementation details decided in Phase 3, Slice 3"; Slice 6 re-measures);
+  - [x] owner decisions: keep `ISession`; commit flushes first. Flush is all-or-nothing (implicit
+    transaction), a failed flush makes an explicit transaction rollback-only, and a rollback
+    discards the session;
+  - [x] review (backend and architecture, 4 rounds) and merge;
+  - [ ] follow-ups: remove `MappingCatalog.TryGet` (lookup now lives in `CompiledCatalog`; move its
+    tests); extract the tracker registry from `Session` before FK ordering (spec §8.1); detect
+    `UPDATE` affecting 0 rows with optimistic concurrency;
+  - [ ] ADR-0005 (owner question): opt-in `[MappingSet]` groups and a compiled model separate from
+    the provider (tenant per database without recompiling).
 - [ ] Slice 4: `src/Torpor.Npgsql` (`NpgsqlParameterBinder` via `NpgsqlParameter<T>`, AOT-safe
   data-source setup), `tests/Torpor.Npgsql.IntegrationTests` (Testcontainers),
   `tests/Torpor.Npgsql.AotTests` (Native AOT, `TORPOR_TEST_PG`) and the CI jobs `unit`,
