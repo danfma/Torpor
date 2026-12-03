@@ -140,7 +140,7 @@ three times; all ressalvas were applied. They flipped the recommendation from C 
 
 
 ## Phase 2: Spike B — static mapping DSL and incremental generator (risks 2, 3, 4)
-Status: In progress
+Status: Complete
 
 Finding that reshaped this phase (verified on 2026-12-03; the owner chose option A): the
 infrastructure compilation sees the domain only through its **reference assembly**
@@ -206,7 +206,45 @@ Follow-ups from the Phase 2 reviews (not blocking; do them when Phase 3 grows th
 - `samples/Ordering/Ordering.Persistence` builds with `EmitCompilerGeneratedFiles=true` → `obj/**/Ordering.Persistence.Orders.OrderMapping.g.cs` exists
 
 ### Phase Summary
-_(write when phase completes)_
+Done on 2026-12-03, merged as PR #8 (`71ef460`). CI is green on the runner: `build`, plus
+`aot-spikes` with the samples tests as Native AOT (14/14 on linux-x64).
+
+What was built:
+- The `Torpor.Mapping` DSL.
+- `src/Torpor.Generators`, packed into the `Torpor` nupkg with no package dependencies. It is
+  organised as:
+  - `Mapping.Reading`: reader, diagnostics, names;
+  - `Mapping.Emission`: writers per member shape, the persistence and registry emitters, the
+    provisional `ColumnReadExpression`;
+  - `Emission`: `CodeWriter`, `GeneratedSyntax`;
+  - `Pipeline`: equatable model types.
+- Diagnostics TORP0001–TORP0013.
+- The sample `samples/Ordering` and the `Torpor.Samples.Tests` suite, which also runs as
+  Native AOT.
+
+Key decisions:
+- Option A: private fields are named in the mapping and checked by `Verify()` at startup
+  (ADR-0002).
+- The generator lives in the infrastructure project and in the `Torpor` package (ADR-0003).
+- Generated type names come from the mapping name, so the name must end in `Mapping` (TORP0011).
+- One registry per assembly: `<Assembly>.TorporMappings.VerifyAll()`.
+
+Verification:
+- build 0 warnings, 0 errors;
+- 73 tests passing;
+- AOT samples 14/14, with no IL warnings;
+- the pack has the analyzer and no dependencies;
+- the caching mutation is killed.
+
+Reviews (4 rounds):
+- backend-reviewer: REPROVADO in rounds 1–3 (layout, `ordinal++` side effect, correctness gaps),
+  then APROVADO COM RESSALVAS;
+- architecture-reviewer: APROVADO COM RESSALVAS in every round.
+
+The remaining ressalvas are the follow-up list above.
+
+To continue: Phase 3 starts with ADR-0004 (dialect/binding ports, read path, runtime contract of
+generated code, `IValueConverter` namespace). Today tests call `OrderPersistence.*` directly.
 
 ## Phase 3: Walking skeleton on PostgreSQL
 Status: Not started
@@ -219,7 +257,18 @@ Status: Not started
 - [ ] `tests/Torpor.Npgsql.AotTests` (single TFM `net10.0`): the same scenarios, published Native AOT, using `TORPOR_TEST_PG`; **not** in the `dotnet test --solution` run (excluded from the solution test run or skipped explicitly when the variable is missing)
 - [ ] Separate CI jobs: `unit` (solution tests, no Docker — also what the release `pack` job runs), `integration` (Testcontainers), `aot` (`services: postgres`, publish + run native); the release stays independent of Docker
 - [ ] `samples/Ordering/Ordering.App`: console app using the skeleton, published Native AOT in CI
-- [ ] `benchmarks/Torpor.Benchmarks` (BenchmarkDotNet, `MemoryDiagnoser`): get-by-id and load-modify-flush vs Dapper and EF Core on PostgreSQL; results committed to `docs/benchmarks/0001-walking-skeleton.md` with environment details
+- [ ] `benchmarks/Torpor.Benchmarks` (BenchmarkDotNet, `MemoryDiagnoser`) on PostgreSQL. Results go to `docs/benchmarks/0001-walking-skeleton.md` with environment details, median and percentiles over repeated runs.
+  - End-to-end scenarios:
+    - get-by-id;
+    - load N;
+    - load-modify-flush;
+    - flush of an unchanged entity, which must issue no `UPDATE`.
+  - Fair baselines:
+    - EF Core in JIT and with a compiled model plus precompiled queries;
+    - Dapper and Dapper.AOT;
+    - NHibernate (JIT) as a reference only.
+  - A hydration microbenchmark over an in-memory reader, as a development guide only (not a public claim).
+- [ ] Startup and footprint script (separate processes, not BenchmarkDotNet): time to first query, RSS after startup and Native AOT binary size, Torpor vs EF Core vs Dapper.AOT
 - [ ] Update spec §4 with what is now implemented vs planned; README status section
 
 ### Verification Plan
