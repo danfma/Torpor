@@ -4,8 +4,11 @@ using System.Collections.Immutable;
 namespace Torpor.Generators.Mapping;
 
 /// <summary>
-/// The contract between reading and emission: every name the generated code occupies. Emitters write
-/// these names, and the reader rejects mapped members that would take one of them.
+/// The contract between reading and emission: the names the generated code writes. Only
+/// <see cref="ReservedMemberNames"/> is forbidden to mapped members: accessors live in the nested
+/// <c>Accessors</c> class and snapshot properties in the snapshot struct, so the helpers of the
+/// persistence class (<c>ProbeField</c>, <c>FromProvider</c>, ...) and the registry never collide
+/// with them and must not be added to that set.
 /// </summary>
 internal static class GeneratedCodeNames
 {

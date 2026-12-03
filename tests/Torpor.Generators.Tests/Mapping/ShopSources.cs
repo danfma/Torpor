@@ -34,6 +34,14 @@ internal static class ShopSources
             public bool Equals(Remark other) => _note == other._note;
         }
 
+        /// <summary>A component whose reference field is not nullable.</summary>
+        public readonly struct StrictRemark : IEquatable<StrictRemark>
+        {
+            private readonly string _note;
+
+            public bool Equals(StrictRemark other) => _note == other._note;
+        }
+
         #nullable disable
         /// <summary>A component compiled without nullable annotations.</summary>
         public readonly struct LegacyRemark : IEquatable<LegacyRemark>

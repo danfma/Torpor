@@ -132,8 +132,11 @@ therefore have no side effects.
   Where the nullability comes from: `Field<T>`/`Id<T>` use the `T` written in the mapping, which
   nothing can compare with the private class field (stripped from the reference assembly).
   `Field<string>` over a real `string? _x` throws on the first NULL; `Field<string?>` over
-  `string _x` lets NULL into a non-nullable field. `Property(...)` uses the entity's declaration,
-  and components are compared with the real struct field (TORP0015).
+  `string _x` lets NULL into a non-nullable field. `Property(...)` uses the entity's declaration.
+  Component columns are compared with the real struct field (TORP0015, skipped when either side
+  is oblivious) and hydrated with the real field's type, so an oblivious mapping cannot let NULL
+  into a non-nullable struct field. Only the top-level annotation is compared (`List<string?>`
+  vs `List<string>` is not reported).
 
   A converter is never called for NULL (decide in ADR-0004 whether converters may map NULL).
   NULL value columns use an explicit `default(T?)`. A bare `default` took the type of the other branch: a test caught a NULL

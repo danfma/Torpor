@@ -289,6 +289,25 @@ public sealed class GeneratedCodeTests
     }
 
     [Test]
+    public async Task ObliviousComponentMappingFollowsTheRealField()
+    {
+        // The mapping is oblivious, so TORP0015 accepts it; hydration must still reject NULL,
+        // because the real struct field is a non-nullable string.
+        var body = """
+            Table("orders");
+            Id<Guid>("_id");
+            Component<StrictRemark>("_remark", remark => remark.Field<string>("_note"));
+            """;
+
+        var (run, output) = GeneratorHarness.Run("#nullable disable\n" + ShopSources.Mapping(body));
+        var source = GeneratedSource(run, "OrderMapping.g.cs");
+
+        await Assert.That(run.Diagnostics).IsEmpty();
+        await Assert.That(WarningsAndErrors(output)).IsEmpty();
+        await Assert.That(source).Contains("is not nullable");
+    }
+
+    [Test]
     public async Task IgnoresClassesThatAreNotMappings()
     {
         var (run, _) = GeneratorHarness.Run(

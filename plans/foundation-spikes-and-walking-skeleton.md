@@ -201,7 +201,7 @@ A second review round (backend, architecture, `agy`) added:
 - an in-process test of the `Verify()` component probe against a recompiled domain.
 
 Follow-ups from the Phase 2 reviews (not blocking; do them when Phase 3 grows the DSL):
-- Split `MappingReader` (~830 lines): a DSL-chain reader and a whole-mapping rules validator
+- Split `MappingReader` (~900 lines; start with the four whole-mapping validators, which read no syntax): a DSL-chain reader and a whole-mapping rules validator
   (TORP0004/0006/0008/0012) working on the built `EntityMap`; dispatch DSL methods through a
   handler table instead of three `switch`es.
 - Make `MemberMap` a sum type (`ScalarMember(ColumnMap)` / `ComponentMember(columns)`), removing

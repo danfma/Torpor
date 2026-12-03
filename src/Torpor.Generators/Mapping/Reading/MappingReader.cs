@@ -342,7 +342,7 @@ internal sealed class MappingReader
 
     /// <summary>
     /// The field a component column is read into, checked against the struct's fields, nullable
-    /// annotations included. Its own name is not checked: only the accessor it gets
+    /// annotations included, and typed as the real field. Its own name is not checked: only the accessor it gets
     /// (<see cref="MemberMap.AccessorOf"/>) must be usable.
     /// </summary>
     private FieldTarget? ComponentTargetOf(
@@ -367,7 +367,14 @@ internal sealed class MappingReader
 
         if (field is not null && ComponentFields.NullabilityAgrees(field.Type, target.FieldType))
         {
-            return target;
+            // Hydration follows the real field, so an oblivious mapping cannot let NULL into a
+            // non-nullable field; only an oblivious real field keeps the mapping's annotation.
+            return field.Type.NullableAnnotation == NullableAnnotation.None
+                ? target
+                : target with
+                {
+                    FieldType = field.Type,
+                };
         }
 
         Report(

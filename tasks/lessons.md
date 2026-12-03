@@ -29,3 +29,14 @@ review it, so the PR added no review value.
   PR. Use it only as the merge vehicle, and confirm with the owner how to land.
 - `agy` print mode: put flags before `-p` (`agy --mode plan --effort high -p "..."`).
   Otherwise `-p` takes the next flag as its prompt.
+
+## 2026-12-03: A mutation test that never mutated
+
+**What happened:** I checked a new test by mutating the fix with `sed`. csharpier had split the
+line, so `sed` matched nothing, the code stayed intact, and the test "passed against the
+mutation". That looked like a weak test, but no mutation had happened.
+
+**Rule:** when mutating code to validate a test, assert that the mutation applied before
+trusting the result. Use a script that fails if nothing changed, e.g. Python
+`assert new != old`, or `git diff --stat` on the file. A plain `sed` returns 0 even when it
+matches nothing.
