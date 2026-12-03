@@ -24,6 +24,9 @@ public sealed class MappingGenerator : IIncrementalGenerator
     /// <summary>Tracking name of the collected registry input; used by caching tests.</summary>
     public const string RegistryStep = "Registry";
 
+    /// <summary>Tracking name of the diagnostics paired with the compilation; used by caching tests.</summary>
+    public const string DiagnosticStep = "Diagnostics";
+
     private const string ClassMappingName = "ClassMapping";
 
     /// <inheritdoc/>
@@ -39,6 +42,15 @@ public sealed class MappingGenerator : IIncrementalGenerator
             .Select(static (result, _) => result!);
 
         context.RegisterSourceOutput(results, Produce);
+
+        // Diagnostics need the compilation to find their syntax tree, so only mappings that have
+        // some are combined with it; the rest never re-run on an unrelated edit.
+        var diagnosed = results.Where(static result => result.Diagnostics.Count > 0);
+
+        context.RegisterSourceOutput(
+            diagnosed.Combine(context.CompilationProvider).WithTrackingName(DiagnosticStep),
+            ReportDiagnostics
+        );
 
         // The registry needs only the persistence type names, so a field edit in a mapping does
         // not regenerate it.
@@ -71,13 +83,21 @@ public sealed class MappingGenerator : IIncrementalGenerator
         );
     }
 
+    private static void ReportDiagnostics(
+        SourceProductionContext production,
+        (MappingResult Result, Compilation Compilation) input
+    )
+    {
+        var locator = new SourceLocator(input.Compilation);
+
+        foreach (var diagnostic in input.Result.Diagnostics)
+        {
+            production.ReportDiagnostic(diagnostic.ToDiagnostic(locator));
+        }
+    }
+
     private static void Produce(SourceProductionContext production, MappingResult result)
     {
-        foreach (var diagnostic in result.Diagnostics)
-        {
-            production.ReportDiagnostic(diagnostic.ToDiagnostic());
-        }
-
         if (result.Map is { } map)
         {
             production.AddSource(PersistenceEmitter.HintName(map), PersistenceEmitter.Emit(map));
