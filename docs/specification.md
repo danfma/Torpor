@@ -78,6 +78,9 @@ without an `object`-based `IUserType`.
     (`Money total` → `total_amount`, `total_currency`).
   - **Composite / structured (opt-in):** preserves the logical grouping to map native composite
     types (PostgreSQL `CREATE TYPE`), JSONB documents, or reusable composite foreign keys.
+  - **JSON document (opt-in):** a value object, a collection of value objects or a polymorphic
+    graph stored in one JSON column (roadmap item 4). Unlike NHibernate, which needs a custom
+    `IUserType`, this is a first-class mapping mode.
 - **Static converters.** Static abstract interface members
   (`Torpor.Conversion.IValueConverter<TDomain, TProvider>`) allow full inlining by the
   AOT compiler with no allocations.
@@ -284,3 +287,29 @@ corresponding feature is implemented.
    Roslyn can extract without executing code (see risk 2). *First version in
    [ADR-0002](adr/0002-mapping-dsl.md)* (`Table`, `Id`, `Field`, `Property`, `Component`,
    `Column`, `ConvertedBy`, `DeclaredOn`). Still to come: writes, lazy references and collections.
+4. **First-class JSON columns.** Owner requirement (2026-12-03): unlike NHibernate, JSON is a
+   supported mapping mode, not an `IUserType` workaround.
+   - **AOT-safe serialization.** The mapping names a source-generated `JsonTypeInfo<T>`
+     (`System.Text.Json` `JsonSerializerContext`), e.g. `Json(x => x.Preferences,
+     AppJson.Default.Preferences)`. A missing type info is a build-time TORP diagnostic. No
+     reflection-based fallback (Npgsql's `EnableDynamicJson` is not AOT-safe).
+   - **Column types per dialect:** PostgreSQL `jsonb` (default) or `json`, SQL Server 2025 and
+     MySQL `json`, SQLite `TEXT`.
+   - **No intermediate strings.** Read through `GetStream`/`Utf8JsonReader`. Write UTF-8 bytes into
+     the typed parameter (`NpgsqlDbType.Jsonb`) through `IParameterBinder`.
+   - **Nullability is part of the contract (NRT).** SQL `NULL` and a JSON `null` literal are
+     distinct. A non-nullable field rejects both at hydration, and a nullable one maps SQL
+     `NULL` to `null`.
+   - **Dirty checking (open, decide in its ADR).** A JSON value is an object graph, so a snapshot
+     of the field reference misses in-place mutations.
+     - Recommended default: snapshot the serialized UTF-8 bytes and compare them at flush.
+     - Opt-in for immutable types with structural equality: compare by `IEquatable<T>`, with no
+       serialization at flush.
+   - **Use cases:**
+     - collections of value objects instead of a child table;
+     - polymorphism via `[JsonDerivedType]`;
+     - large documents behind `LazyValue<T>` (§2.3).
+   - **Later, with the query architecture (§5):** JSON paths in the SQL AST (`->>`, containment
+     `@>`, GIN-indexable predicates) and partial updates (`jsonb_set`). Open owner question:
+     whether querying inside documents is needed in the first version, which would make this
+     item depend on §5.
