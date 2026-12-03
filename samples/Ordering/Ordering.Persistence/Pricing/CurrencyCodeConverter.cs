@@ -1,5 +1,5 @@
 using Ordering.Domain.Pricing;
-using Torpor.Mapping.Conversion;
+using Torpor.Conversion;
 
 namespace Ordering.Persistence.Pricing;
 

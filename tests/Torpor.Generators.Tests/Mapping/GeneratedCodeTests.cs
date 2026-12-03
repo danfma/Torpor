@@ -10,18 +10,18 @@ public sealed class GeneratedCodeTests
     private const string Converters = """
         namespace Shop.Persistence;
 
-        public sealed class NotesConverter : Torpor.Mapping.Conversion.IValueConverter<string?, string>
+        public sealed class NotesConverter : Torpor.Conversion.IValueConverter<string, string>
         {
-            public static string ToProvider(string? value) => value ?? "";
+            public static string ToProvider(string value) => value;
 
-            public static string? FromProvider(string value) => value.Length == 0 ? null : value;
+            public static string FromProvider(string value) => value;
         }
 
-        public sealed class OptionalIdConverter : Torpor.Mapping.Conversion.IValueConverter<System.Guid?, string>
+        public sealed class GuidConverter : Torpor.Conversion.IValueConverter<System.Guid, string>
         {
-            public static string ToProvider(System.Guid? value) => value?.ToString() ?? "";
+            public static string ToProvider(System.Guid value) => value.ToString();
 
-            public static System.Guid? FromProvider(string value) => System.Guid.TryParse(value, out var id) ? id : null;
+            public static System.Guid FromProvider(string value) => System.Guid.Parse(value);
         }
         """;
 
@@ -44,18 +44,85 @@ public sealed class GeneratedCodeTests
     }
 
     [Test]
-    public async Task ConvertersOfNullableFieldsCompile()
+    public async Task LiftedConvertersOfNullableFieldsCompileWithoutWarnings()
     {
         const string body = """
             Table("orders");
-            Id<Guid?>("_id").ConvertedBy<OptionalIdConverter, string>();
-            Field<string?>("_notes").ConvertedBy<NotesConverter, string>();
+            Id<Guid>("_id");
+            Field<Guid?>("_optionalId").ConvertedBy<GuidConverter, Guid, string>();
+            Field<string?>("_notes").ConvertedBy<NotesConverter, string, string>();
             """;
 
         var (run, output) = GeneratorHarness.Run(ShopSources.Mapping(body), Converters);
 
         await Assert.That(run.Diagnostics).IsEmpty();
         await Assert.That(WarningsAndErrors(output)).IsEmpty();
+
+        var generated = string.Join("\n", run.GeneratedTrees.Select(tree => tree.ToString()));
+
+        await Assert
+            .That(generated)
+            .Contains(
+                "FromProvider<global::Shop.Persistence.GuidConverter, global::System.Guid, string>"
+            );
+    }
+
+    [Test]
+    public async Task InstanceConverterOnNullableFieldRaisesNullabilityWarning()
+    {
+        const string body = """
+            Table("orders");
+            Id<Guid>("_id");
+            Field<string?>("_notes").ConvertedBy<NotesConverter, string>();
+            """;
+
+        var (run, output) = GeneratorHarness.Run(ShopSources.Mapping(body), Converters);
+        var problems = WarningsAndErrors(output);
+
+        await Assert
+            .That(run.Diagnostics.Select(diagnostic => diagnostic.Id))
+            .IsEquivalentTo(["TORP0021"]);
+        await Assert.That(problems.Count).IsEqualTo(1);
+        await Assert.That(problems[0]).Contains("CS8631");
+    }
+
+    [Test]
+    public async Task InstanceConverterOnNullableValueTypeFieldRaisesConstraintError()
+    {
+        const string body = """
+            Table("orders");
+            Id<Guid>("_id");
+            Field<Guid?>("_optionalId").ConvertedBy<GuidConverter, string>();
+            """;
+
+        var (run, output) = GeneratorHarness.Run(ShopSources.Mapping(body), Converters);
+        var problems = WarningsAndErrors(output);
+
+        await Assert
+            .That(run.Diagnostics.Select(diagnostic => diagnostic.Id))
+            .IsEquivalentTo(["TORP0021"]);
+        await Assert.That(problems.Count).IsEqualTo(1);
+        await Assert.That(problems[0]).Contains("CS0311");
+    }
+
+    [Test]
+    public async Task LiftedConverterOnNonNullableReferenceFieldIsAccepted()
+    {
+        const string body = """
+            Table("orders");
+            Id<Guid>("_id");
+            Field<string>("_notes").ConvertedBy<NotesConverter, string, string>();
+            """;
+
+        var (run, output) = GeneratorHarness.Run(ShopSources.Mapping(body), Converters);
+
+        await Assert.That(run.Diagnostics).IsEmpty();
+
+        // Accepted by the generator; the compiler can only flag the receiver's nullability.
+        var problems = WarningsAndErrors(output);
+
+        await Assert.That(problems.Count).IsEqualTo(1);
+        await Assert.That(problems[0]).Contains("CS8620");
     }
 
     [Test]
@@ -220,7 +287,7 @@ public sealed class GeneratedCodeTests
         const string converter = """
             namespace Shop.Persistence;
 
-            public sealed class TrimConverter : Torpor.Mapping.Conversion.IValueConverter<string, string>
+            public sealed class TrimConverter : Torpor.Conversion.IValueConverter<string, string>
             {
                 public static string ToProvider(string value) => value;
 

@@ -46,19 +46,31 @@ internal static class TorporNames
     public static bool IsColumnMapping(INamedTypeSymbol type) =>
         IsMappingType(type, "ColumnMapping`1");
 
+    /// <summary>The static class of the lifted <c>ConvertedBy</c> extensions for nullable fields.</summary>
+    public static bool IsNullableColumnConversion(INamedTypeSymbol type) =>
+        type.MetadataName == "NullableColumnConversion"
+        && IsMappingNamespace(type.ContainingNamespace);
+
+    /// <summary>Whether a method is one the chain of a column can continue with.</summary>
+    public static bool IsColumnModifier(INamedTypeSymbol type) =>
+        IsColumnMapping(type) || IsNullableColumnConversion(type);
+
     public static bool IsValueConverter(INamedTypeSymbol type) =>
         type.OriginalDefinition.MetadataName == "IValueConverter`2"
-        && type.ContainingNamespace is { Name: "Conversion" } conversion
-        && IsMappingNamespace(conversion.ContainingNamespace);
+        && IsTorporNamespace(type.ContainingNamespace, "Conversion");
 
     private static bool IsMappingType(INamedTypeSymbol type, string metadataName) =>
         type.OriginalDefinition.MetadataName == metadataName
         && IsMappingNamespace(type.ContainingNamespace);
 
     private static bool IsMappingNamespace(INamespaceSymbol? @namespace) =>
+        IsTorporNamespace(@namespace, "Mapping");
+
+    /// <summary>Whether a namespace is exactly <c>Torpor.&lt;name&gt;</c>.</summary>
+    private static bool IsTorporNamespace(INamespaceSymbol? @namespace, string name) =>
         @namespace
             is {
-                Name: "Mapping",
                 ContainingNamespace: { Name: "Torpor", ContainingNamespace.IsGlobalNamespace: true }
-            };
+            }
+        && @namespace.Name == name;
 }

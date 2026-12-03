@@ -1,7 +1,7 @@
 using System.Threading.Tasks;
-using Torpor.Mapping.Conversion;
+using Torpor.Conversion;
 
-namespace Torpor.Tests.Mapping.Conversion;
+namespace Torpor.Tests.Conversion;
 
 public sealed class ValueConverterTests
 {
@@ -41,6 +41,8 @@ public sealed class ValueConverterTests
 
     // Mirrors how generated code calls converters: statically, through a type parameter.
     private static class ConverterInvocation<TConverter, TDomain, TProvider>
+        where TDomain : notnull
+        where TProvider : notnull
         where TConverter : IValueConverter<TDomain, TProvider>
     {
         public static TProvider ToProvider(TDomain value) => TConverter.ToProvider(value);

@@ -251,6 +251,8 @@ internal sealed class PersistenceEmitter
     private void WriteConversion()
     {
         _code.Line(FromProviderSignature);
+        _code.Line("    where TDomain : notnull");
+        _code.Line("    where TProvider : notnull");
         _code.Line($"    where TConverter : {TorporRuntime.ValueConverter}<TDomain, TProvider> =>");
         _code.Line("    TConverter.FromProvider(value);");
     }
