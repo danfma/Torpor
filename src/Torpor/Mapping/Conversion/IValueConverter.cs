@@ -1,4 +1,4 @@
-namespace Torpor.Conversion;
+namespace Torpor.Mapping.Conversion;
 
 /// <summary>
 /// Converts a domain value to and from the value stored by the database provider, using static
@@ -11,7 +11,7 @@ namespace Torpor.Conversion;
 /// </remarks>
 /// <typeparam name="TDomain">The type used by the domain model, usually a value object.</typeparam>
 /// <typeparam name="TProvider">The type understood by the database provider.</typeparam>
-public interface IAotValueConverter<TDomain, TProvider>
+public interface IValueConverter<TDomain, TProvider>
 {
     /// <summary>Converts a domain value into the value written to the database.</summary>
     /// <param name="value">The domain value.</param>

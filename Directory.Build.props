@@ -28,6 +28,14 @@
     <PackageTags>orm;aot;native-aot;source-generator;ddd;nhibernate;database</PackageTags>
     <IncludeSymbols>true</IncludeSymbols>
     <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+  </PropertyGroup>
+
+  <!--
+    Convention: every project under src/ ships in a package, so it must document its public API.
+    (Cannot key on IsPackable: projects set it after this file, and Directory.Build.targets is
+    imported after the SDK has already computed DocumentationFile.)
+  -->
+  <PropertyGroup Condition="$([System.String]::Copy('$(MSBuildProjectDirectory)').StartsWith('$(MSBuildThisFileDirectory)src'))">
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
   </PropertyGroup>
 

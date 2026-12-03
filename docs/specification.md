@@ -71,11 +71,11 @@ without an `object`-based `IUserType`.
   - **Composite / structured (opt-in):** preserves the logical grouping to map native composite
     types (PostgreSQL `CREATE TYPE`), JSONB documents, or reusable composite foreign keys.
 - **Static converters.** Static abstract interface members
-  (`IAotValueConverter<TDomain, TProvider>`) allow full inlining by the AOT compiler with no
-  allocations.
+  (`Torpor.Mapping.Conversion.IValueConverter<TDomain, TProvider>`) allow full inlining by the
+  AOT compiler with no allocations.
 
 ```csharp
-public interface IAotValueConverter<TDomain, TProvider>
+public interface IValueConverter<TDomain, TProvider>
 {
     static abstract TProvider ToProvider(TDomain value);
 
@@ -219,7 +219,7 @@ corresponding feature is implemented.
     one naming rule (database or driver) and decide whether dialect and binding are separate ports
     before publishing any adapter package. *Open.*
 12. **Converter placement and overlap.** Domain projects must not reference Torpor (§2), so
-    `IAotValueConverter<,>` implementations belong to the infrastructure, never to the value object
+    `IValueConverter<,>` implementations belong to the infrastructure, never to the value object
     itself. Still undefined: its relationship and precedence with the generated
     `ISqlParamBinder<T>` (§5.2), null/`DBNull` handling, and multi-column (composite) values.
     *Open.*
