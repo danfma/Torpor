@@ -3,7 +3,6 @@ using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
 using BenchmarkDotNet.Attributes;
 using Npgsql;
-using Ordering.Dapper.Orders;
 using Ordering.Domain.Orders;
 using Ordering.Persistence.Orders;
 using Torpor.Benchmarks.Database;
@@ -26,6 +25,10 @@ public class NpgsqlRowBenchmarks : IDisposable
 {
     private const string Query =
         "SELECT id, number, status, notes, placed_at, version, total_amount, total_currency FROM orders WHERE id = $1";
+
+    // Typed as the abstract base, as Session holds its trackers.
+    private readonly EntityLoader<Order, OrderId> _loader =
+        new GeneratedEntityLoader<Order, OrderId, OrderSnapshot, OrderPersistence>();
 
     private NpgsqlDataSource _dataSource = null!;
     private NpgsqlConnection _connection = null!;
@@ -61,6 +64,7 @@ public class NpgsqlRowBenchmarks : IDisposable
         _row = _reader;
 
         VerifyHydrated("Torpor", Torpor());
+        VerifyHydrated("Torpor through the tracker", TorporThroughTracker());
         VerifyHydrated("Hand-written on NpgsqlDataReader", HandWrittenNpgsqlReader());
         VerifyHydrated("Hand-written on DbDataReader", HandWrittenDbDataReader());
     }
@@ -70,33 +74,21 @@ public class NpgsqlRowBenchmarks : IDisposable
     public Order Torpor() =>
         GeneratedHydration.Hydrate<OrderPersistence, Order, OrderId, OrderSnapshot>(_row);
 
-    /// <summary>Hand-written typed getters on the sealed <see cref="NpgsqlDataReader"/>.</summary>
+    /// <summary>
+    /// The same generated <c>Hydrate</c>, reached as the session reaches it: a virtual call on an
+    /// abstract tracker whose override is shared generic code (a replica, see
+    /// <see cref="GeneratedEntityLoader{TEntity, TId, TSnapshot, TPersistence}"/>).
+    /// </summary>
     [Benchmark]
-    public Order HandWrittenNpgsqlReader() =>
-        OrderRestoration.Restore(
-            _reader.GetGuid(0),
-            _reader.GetString(1),
-            _reader.GetString(2),
-            _reader.IsDBNull(3) ? null : _reader.GetString(3),
-            _reader.IsDBNull(4) ? null : _reader.GetFieldValue<DateTimeOffset>(4),
-            _reader.GetInt32(5),
-            _reader.GetDecimal(6),
-            _reader.GetString(7)
-        );
+    public Order TorporThroughTracker() => _loader.Load(_row);
 
-    /// <summary>The same hand-written getters through <see cref="DbDataReader"/>, as Torpor calls them.</summary>
+    /// <summary>Hand-written, built like the generated code, on the sealed <see cref="NpgsqlDataReader"/>.</summary>
     [Benchmark]
-    public Order HandWrittenDbDataReader() =>
-        OrderRestoration.Restore(
-            _row.GetGuid(0),
-            _row.GetString(1),
-            _row.GetString(2),
-            _row.IsDBNull(3) ? null : _row.GetString(3),
-            _row.IsDBNull(4) ? null : _row.GetFieldValue<DateTimeOffset>(4),
-            _row.GetInt32(5),
-            _row.GetDecimal(6),
-            _row.GetString(7)
-        );
+    public Order HandWrittenNpgsqlReader() => HandWrittenHydration.Hydrate(_reader);
+
+    /// <summary>The same hand-written code through <see cref="DbDataReader"/>, as Torpor receives it.</summary>
+    [Benchmark]
+    public Order HandWrittenDbDataReader() => HandWrittenHydration.Hydrate(_row);
 
     // One row per getter, each through DbDataReader as the generated code calls it: column 0 is
     // uuid, 1 text, 3 nullable text, 4 timestamptz, 5 integer and 6 numeric.

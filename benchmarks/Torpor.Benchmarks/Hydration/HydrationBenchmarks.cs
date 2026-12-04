@@ -17,11 +17,16 @@ namespace Torpor.Benchmarks.Hydration;
 public class HydrationBenchmarks : IDisposable
 {
     private readonly InMemoryOrderReader _reader = new();
+
+    // Typed as the abstract base, as Session holds its trackers.
+    private readonly EntityLoader<Order, OrderId> _loader =
+        new GeneratedEntityLoader<Order, OrderId, OrderSnapshot, OrderPersistence>();
+
     private Func<DbDataReader, OrderRow> _dapperRow = null!;
 
     // The same reader typed as the base class, as Torpor's provider-neutral generated code sees it.
-    // Through the sealed type, the compiler calls this reader's tiny getters directly and inlines
-    // them, with no type guard and no generic virtual dispatch; see benchmark report 0002.
+    // Through the sealed type, the compiler calls this reader's tiny typed getters directly and
+    // inlines them, with no type guard and no generic virtual dispatch; see benchmark report 0002.
     [SuppressMessage(
         "Performance",
         "CA1859:Use concrete types when possible for improved performance",
@@ -45,6 +50,14 @@ public class HydrationBenchmarks : IDisposable
     public Order Torpor() =>
         GeneratedHydration.Hydrate<OrderPersistence, Order, OrderId, OrderSnapshot>(_row);
 
+    /// <summary>
+    /// The same generated <c>Hydrate</c>, reached as the session reaches it: a virtual call on an
+    /// abstract tracker whose override is shared generic code (a replica, see
+    /// <see cref="GeneratedEntityLoader{TEntity, TId, TSnapshot, TPersistence}"/>).
+    /// </summary>
+    [Benchmark]
+    public Order TorporThroughTracker() => _loader.Load(_row);
+
     /// <summary>The same typed getters, written by hand: the floor for this entity.</summary>
     [Benchmark]
     public Order HandWrittenTypedGetters() =>
@@ -60,20 +73,18 @@ public class HydrationBenchmarks : IDisposable
         );
 
     /// <summary>
-    /// The same typed getters through <see cref="DbDataReader"/>: the floor for provider-neutral code.
+    /// Hand-written, built like the generated code (<see cref="HandWrittenHydration"/>), on the sealed
+    /// reader.
     /// </summary>
     [Benchmark]
-    public Order HandWrittenTypedGettersDbDataReader() =>
-        OrderRestoration.Restore(
-            _row.GetGuid(0),
-            _row.GetString(1),
-            _row.GetString(2),
-            _row.IsDBNull(3) ? null : _row.GetString(3),
-            _row.IsDBNull(4) ? null : _row.GetFieldValue<DateTimeOffset>(4),
-            _row.GetInt32(5),
-            _row.GetDecimal(6),
-            _row.GetString(7)
-        );
+    public Order HandWrittenSealedReader() => HandWrittenHydration.Hydrate(_reader);
+
+    /// <summary>
+    /// The same hand-written code through <see cref="DbDataReader"/>: the floor for provider-neutral
+    /// code.
+    /// </summary>
+    [Benchmark]
+    public Order HandWrittenDbDataReader() => HandWrittenHydration.Hydrate(_row);
 
     /// <summary>Hand-written with <c>GetFieldValue&lt;T&gt;</c> for every column.</summary>
     [Benchmark]

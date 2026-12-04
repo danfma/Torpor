@@ -5,8 +5,10 @@ using Torpor.Sessions;
 namespace Torpor.Benchmarks.Hydration;
 
 /// <summary>
-/// Calls a generated <see cref="IEntityPersistence{TEntity, TId, TSnapshot}.Hydrate"/> the way the
-/// session does: through a generic method constrained to the static abstract contract.
+/// Calls a generated <see cref="IEntityPersistence{TEntity, TId, TSnapshot}.Hydrate"/> through a
+/// generic method constrained to the static abstract contract. Called with exact type arguments, it
+/// lets both compilers resolve the call statically; <see cref="GeneratedEntityLoader{TEntity, TId,
+/// TSnapshot, TPersistence}"/> reproduces the session's shared-generic shape instead.
 /// </summary>
 internal static class GeneratedHydration
 {
