@@ -4,7 +4,10 @@ using System.Diagnostics.CodeAnalysis;
 
 namespace Torpor.Samples.Tests.Sessions.Fakes;
 
-/// <summary>A connection that records open, close and begin, and creates fake commands.</summary>
+/// <summary>
+/// A connection that records open, close and begin, and creates fake commands. It reports itself
+/// broken once an injected failure broke the connection.
+/// </summary>
 internal sealed class FakeConnection(FakeDatabase database) : DbConnection
 {
     private ConnectionState _state = ConnectionState.Closed;
@@ -18,14 +21,17 @@ internal sealed class FakeConnection(FakeDatabase database) : DbConnection
 
     public override string ServerVersion => "0";
 
-    public override ConnectionState State => _state;
+    public override ConnectionState State =>
+        _state == ConnectionState.Open && database.ConnectionBroken
+            ? ConnectionState.Broken
+            : _state;
 
     public override void ChangeDatabase(string databaseName) { }
 
     public override void Open()
     {
+        database.Open();
         _state = ConnectionState.Open;
-        database.RecordEvent("open");
     }
 
     public override void Close()

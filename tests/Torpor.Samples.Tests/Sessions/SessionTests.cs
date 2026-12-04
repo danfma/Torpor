@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using Ordering.Domain.Orders;
 using Torpor.Samples.Tests.Labels;
 using Torpor.Samples.Tests.Orders;
+using Torpor.Samples.Tests.Sessions.Fakes;
 using Torpor.Sessions;
 using Torpor.Testing.Sessions;
 
@@ -99,6 +100,26 @@ public sealed class SessionTests
     }
 
     [Test]
+    public async Task AFlushOfCleanEntitiesDoesNotAllocate()
+    {
+        var scenario = new SessionScenario();
+        await using var session = scenario.Factory.OpenSession();
+
+        // Sync only: a Debug build compiles FlushAsync's state machine as a class, allocated per call.
+        session.Add(SessionScenario.NewOrder(Id));
+        session.Add(new Label(Guid.NewGuid()));
+        session.Flush();
+        session.Flush();
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        session.Flush();
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        await Assert.That(allocated).IsEqualTo(0L);
+        await Assert.That(scenario.Database.Commands).Count().IsEqualTo(2);
+    }
+
+    [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
     public async Task AddThenFlushInsertsOnceAndASecondFlushIssuesNothing(SessionApi api)
@@ -116,8 +137,10 @@ public sealed class SessionTests
 
         await Assert.That(scenario.Database.Commands).Count().IsEqualTo(1);
         await Assert.That(scenario.Database.Commands[0].Sql).IsEqualTo(InsertOrder);
-        await Assert.That(scenario.Database.Commands[0].InTransaction).IsTrue();
-        await Assert.That(scenario.Database.Events).IsEqualTo("open,begin,commit");
+
+        // A single statement runs in autocommit: no implicit transaction.
+        await Assert.That(scenario.Database.Commands[0].InTransaction).IsFalse();
+        await Assert.That(scenario.Database.Events).IsEqualTo("open");
 
         await Assert
             .That(scenario.Database.Commands[0].ParameterText)
@@ -447,6 +470,359 @@ public sealed class SessionTests
     [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
+    public async Task AFlushWithOneDirtyEntityRunsItsUpdateInAutocommit(SessionApi api)
+    {
+        var scenario = new SessionScenario();
+
+        scenario.Database.ReturnsRow(OrderRows.Columns(Id, "draft", "fragile", null));
+
+        await using var session = scenario.Factory.OpenSession();
+        var order = await session.Get<Order, OrderId>(api, OrderId.From(Id));
+
+        // A label written now and clean afterwards: the lookahead past the order must skip it.
+        session.Add(new Label(Guid.NewGuid()));
+        await session.Flush(api);
+
+        order!.Annotate("keep upright");
+        await session.Flush(api);
+
+        await Assert.That(scenario.Database.Events).IsEqualTo("open");
+        await Assert.That(scenario.Database.Commands).Count().IsEqualTo(3);
+
+        await Assert
+            .That(scenario.Database.Commands[2].Sql)
+            .IsEqualTo("UPDATE \"orders\" SET \"notes\" = $1 WHERE \"id\" = $2");
+
+        await Assert.That(scenario.Database.Commands[2].InTransaction).IsFalse();
+        await Assert.That(scenario.Database.Persisted).Count().IsEqualTo(3);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AFlushWithTwoWritesRunsThemInTheImplicitTransaction(SessionApi api)
+    {
+        var scenario = new SessionScenario();
+        await using var session = scenario.Factory.OpenSession();
+
+        // One write per entity type, so the lookahead has to cross from one tracker to the next.
+        session.Add(SessionScenario.NewOrder(Id));
+        session.Add(new Label(Guid.NewGuid()));
+        await session.Flush(api);
+
+        await Assert.That(scenario.Database.Events).IsEqualTo("open,begin,commit");
+        await Assert.That(scenario.Database.Commands).Count().IsEqualTo(2);
+        await Assert.That(scenario.Database.Commands[0].Sql).IsEqualTo(InsertOrder);
+        await Assert.That(scenario.Database.Commands[0].InTransaction).IsTrue();
+        await Assert.That(scenario.Database.Commands[1].Sql).StartsWith("INSERT INTO \"labels\"");
+        await Assert.That(scenario.Database.Commands[1].InTransaction).IsTrue();
+        await Assert.That(scenario.Database.Persisted).Count().IsEqualTo(2);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AWriteOnlyInTheSecondTrackerRunsInAutocommit(SessionApi api)
+    {
+        var scenario = new SessionScenario();
+
+        scenario.Database.ReturnsRow(OrderRows.Columns(Id, "draft", "fragile", null));
+
+        await using var session = scenario.Factory.OpenSession();
+
+        // The order's tracker comes first and stays clean; the only write is the label's.
+        _ = await session.Get<Order, OrderId>(api, OrderId.From(Id));
+        session.Add(new Label(Guid.NewGuid()));
+        await session.Flush(api);
+
+        await Assert.That(scenario.Database.Events).IsEqualTo("open");
+        await Assert.That(scenario.Database.Commands).Count().IsEqualTo(2);
+        await Assert.That(scenario.Database.Commands[1].Sql).StartsWith("INSERT INTO \"labels\"");
+        await Assert.That(scenario.Database.Commands[1].InTransaction).IsFalse();
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AnInsertAndAnUpdateInDifferentTrackersRunInTheImplicitTransaction(
+        SessionApi api
+    )
+    {
+        var scenario = new SessionScenario();
+
+        scenario.Database.ReturnsRow(OrderRows.Columns(Id, "draft", "fragile", null));
+
+        await using var session = scenario.Factory.OpenSession();
+
+        // The label's tracker comes first; the lookahead must find the order's change in the next one.
+        session.Add(new Label(Guid.NewGuid()));
+
+        var order = await session.Get<Order, OrderId>(api, OrderId.From(Id));
+
+        order!.Annotate("keep upright");
+        await session.Flush(api);
+
+        await Assert.That(scenario.Database.Events).IsEqualTo("open,begin,commit");
+        await Assert.That(scenario.Database.Commands).Count().IsEqualTo(3);
+        await Assert.That(scenario.Database.Commands[1].Sql).StartsWith("INSERT INTO \"labels\"");
+        await Assert.That(scenario.Database.Commands[1].InTransaction).IsTrue();
+        await Assert.That(scenario.Database.Commands[2].Sql).StartsWith("UPDATE \"orders\"");
+        await Assert.That(scenario.Database.Commands[2].InTransaction).IsTrue();
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AServerErrorOnASingleStatementKeepsTheChangePending(SessionApi api)
+    {
+        var scenario = new SessionScenario();
+        await using var session = scenario.Factory.OpenSession();
+
+        session.Add(SessionScenario.NewOrder(Id));
+        scenario.Database.FailsCommand(failure: new FakeDbException("duplicate key", "23505"));
+
+        await Assert
+            .That(async () => await session.Flush(api))
+            .Throws<FakeDbException>()
+            .WithMessageContaining("duplicate key");
+
+        // The server rejected the statement, so nothing was applied and there is nothing to roll back.
+        await Assert.That(scenario.Database.Events).IsEqualTo("open");
+        await Assert.That(scenario.Database.Persisted).Count().IsEqualTo(0);
+
+        await session.Flush(api);
+        await session.Flush(api);
+
+        await Assert.That(scenario.Database.Events).IsEqualTo("open");
+        await Assert.That(scenario.Database.Persisted).Count().IsEqualTo(1);
+        await Assert.That(scenario.Database.Persisted[0].Sql).IsEqualTo(InsertOrder);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AConnectionThatFailsToOpenKeepsASingleChangePending(SessionApi api)
+    {
+        var scenario = new SessionScenario();
+        await using var session = scenario.Factory.OpenSession();
+
+        session.Add(SessionScenario.NewOrder(Id));
+        scenario.Database.FailsOpen();
+
+        // Nothing was sent, so nothing was applied: the database is down, not the session.
+        await Assert
+            .That(async () => await session.Flush(api))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("Injected open failure");
+
+        await Assert.That(scenario.Database.Commands).Count().IsEqualTo(0);
+
+        // The database is back: the retry opens a connection and writes the change once.
+        await session.Flush(api);
+        await session.Flush(api);
+
+        await Assert.That(scenario.Database.Events).IsEqualTo("open-failed,open");
+        await Assert.That(scenario.Database.Persisted).Count().IsEqualTo(1);
+        await Assert.That(scenario.Database.Persisted[0].Sql).IsEqualTo(InsertOrder);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AServerCancellationOfASingleStatementKeepsTheChangePending(SessionApi api)
+    {
+        var scenario = new SessionScenario();
+        await using var session = scenario.Factory.OpenSession();
+
+        // How Npgsql reports a statement the server cancelled (SQLSTATE 57014).
+        var cancelled = new OperationCanceledException(
+            "cancelled",
+            new FakeDbException("canceling statement due to user request", "57014")
+        );
+
+        session.Add(SessionScenario.NewOrder(Id));
+        scenario.Database.FailsCommand(failure: cancelled);
+
+        await Assert
+            .That(async () => await session.Flush(api))
+            .Throws<OperationCanceledException>();
+
+        await session.Flush(api);
+
+        await Assert.That(scenario.Database.Persisted).Count().IsEqualTo(1);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AServerErrorWrappedInAnotherExceptionKeepsTheChangePending(SessionApi api)
+    {
+        var scenario = new SessionScenario();
+        await using var session = scenario.Factory.OpenSession();
+
+        var wrapped = new InvalidOperationException(
+            "wrapper",
+            new FakeDbException("duplicate key", "23505")
+        );
+
+        session.Add(SessionScenario.NewOrder(Id));
+        scenario.Database.FailsCommand(failure: wrapped);
+
+        await Assert
+            .That(async () => await session.Flush(api))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("wrapper");
+
+        await session.Flush(api);
+
+        await Assert.That(scenario.Database.Persisted).Count().IsEqualTo(1);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AServerErrorBeyondTheFirstInnerOfAnAggregateDiscardsTheSession(SessionApi api)
+    {
+        var scenario = new SessionScenario();
+        await using var session = scenario.Factory.OpenSession();
+
+        // Only the InnerException chain is walked, which reaches an aggregate's first inner only:
+        // the server error in its second inner is not seen, so the session takes the safe side.
+        var aggregate = new AggregateException(
+            new InvalidOperationException("first"),
+            new FakeDbException("duplicate key", "23505")
+        );
+
+        session.Add(SessionScenario.NewOrder(Id));
+        scenario.Database.FailsCommand(failure: aggregate);
+
+        await Assert.That(async () => await session.Flush(api)).Throws<AggregateException>();
+
+        await AssertDiscarded(session, api);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AClientSideDbExceptionOnASingleStatementDiscardsTheSession(SessionApi api)
+    {
+        var scenario = new SessionScenario();
+        await using var session = scenario.Factory.OpenSession();
+
+        // No SQLSTATE: the server reported nothing, so the statement may have committed.
+        session.Add(SessionScenario.NewOrder(Id));
+        scenario.Database.FailsCommand(failure: new FakeDbException("stream read failed", null));
+
+        await Assert
+            .That(async () => await session.Flush(api))
+            .Throws<FakeDbException>()
+            .WithMessageContaining("stream read failed");
+
+        await Assert.That(scenario.Database.Events).IsEqualTo("open");
+        await AssertDiscarded(session, api);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ANonDriverFailureOnASingleStatementDiscardsTheSession(SessionApi api)
+    {
+        var scenario = new SessionScenario();
+        await using var session = scenario.Factory.OpenSession();
+
+        session.Add(SessionScenario.NewOrder(Id));
+        scenario.Database.FailsCommand();
+
+        await Assert
+            .That(async () => await session.Flush(api))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("Injected failure for: INSERT");
+
+        // The connection is still open, but without a server error the outcome is unknown.
+        await Assert.That(scenario.Database.Events).IsEqualTo("open");
+        await AssertDiscarded(session, api);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AClientSideCancellationOfASingleStatementDiscardsTheSession(SessionApi api)
+    {
+        var scenario = new SessionScenario();
+        await using var session = scenario.Factory.OpenSession();
+
+        session.Add(SessionScenario.NewOrder(Id));
+        scenario.Database.FailsCommand(failure: new OperationCanceledException("abandoned"));
+
+        await Assert
+            .That(async () => await session.Flush(api))
+            .Throws<OperationCanceledException>()
+            .WithMessageContaining("abandoned");
+
+        await AssertDiscarded(session, api);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AServerErrorOnABrokenConnectionDiscardsTheSession(SessionApi api)
+    {
+        var scenario = new SessionScenario();
+        await using var session = scenario.Factory.OpenSession();
+
+        // A server error alone is not enough: the connection must still be open.
+        session.Add(SessionScenario.NewOrder(Id));
+
+        scenario.Database.FailsCommand(
+            failure: new FakeDbException("terminating connection", "57P01"),
+            breaksConnection: true
+        );
+
+        await Assert
+            .That(async () => await session.Flush(api))
+            .Throws<FakeDbException>()
+            .WithMessageContaining("terminating connection");
+
+        await Assert.That(scenario.Database.Events).IsEqualTo("open,broken");
+        await AssertDiscarded(session, api);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ASingleStatementJoinsTheExplicitTransactionAndAFailureMakesItRollbackOnly(
+        SessionApi api
+    )
+    {
+        var scenario = new SessionScenario();
+        await using var session = scenario.Factory.OpenSession();
+        var transaction = await session.Begin(api);
+
+        session.Add(SessionScenario.NewOrder(Id));
+        await session.Flush(api);
+
+        await Assert.That(scenario.Database.Commands[0].InTransaction).IsTrue();
+
+        // Even on a broken connection, the explicit transaction's rules apply, not the autocommit ones.
+        session.Add(SessionScenario.NewOrder(Guid.NewGuid()));
+        scenario.Database.FailsCommand(breaksConnection: true);
+
+        await Assert.That(async () => await session.Flush(api)).Throws<InvalidOperationException>();
+
+        await Assert
+            .That(async () => await transaction.Commit(api))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("rollback-only");
+
+        await transaction.Rollback(api);
+
+        await Assert.That(scenario.Database.Events).IsEqualTo("open,begin,broken,rollback");
+        await Assert.That(scenario.Database.Persisted).Count().IsEqualTo(0);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
     public async Task CommitFlushesInsideTheTransaction(SessionApi api)
     {
         var scenario = new SessionScenario();
@@ -464,11 +840,14 @@ public sealed class SessionTests
         await Assert.That(scenario.Database.Commands[0].InTransaction).IsTrue();
         await Assert.That(scenario.Database.Persisted).Count().IsEqualTo(1);
 
-        // The explicit transaction ended, so the next flush opens its own.
+        // The explicit transaction ended, so the next flush no longer joins it: its single statement
+        // runs in autocommit.
         session.Add(SessionScenario.NewOrder(Guid.NewGuid()));
         await session.Flush(api);
 
-        await Assert.That(scenario.Database.Events).IsEqualTo("open,begin,commit,begin,commit");
+        await Assert.That(scenario.Database.Events).IsEqualTo("open,begin,commit");
+        await Assert.That(scenario.Database.Commands[1].InTransaction).IsFalse();
+        await Assert.That(scenario.Database.Persisted).Count().IsEqualTo(2);
     }
 
     [Test]
@@ -566,7 +945,9 @@ public sealed class SessionTests
         var scenario = new SessionScenario();
         await using var session = scenario.Factory.OpenSession();
 
+        // Two writes, so the flush opens the implicit transaction.
         session.Add(SessionScenario.NewOrder(Id));
+        session.Add(SessionScenario.NewOrder(Guid.NewGuid()));
         scenario.Database.FailsCommit();
 
         await Assert
@@ -575,7 +956,7 @@ public sealed class SessionTests
             .WithMessageContaining("Injected commit failure");
 
         await AssertDiscarded(session, api);
-        await Assert.That(scenario.Database.Commands).Count().IsEqualTo(1);
+        await Assert.That(scenario.Database.Commands).Count().IsEqualTo(2);
     }
 
     [Test]
@@ -666,15 +1047,17 @@ public sealed class SessionTests
         var scenario = new SessionScenario();
         await using var session = scenario.Factory.OpenSession();
 
+        // Two writes, so the flush opens the implicit transaction.
         session.Add(SessionScenario.NewOrder(Id));
+        session.Add(SessionScenario.NewOrder(Guid.NewGuid()));
         scenario.Database.FailsTransactionDispose();
 
         await session.Flush(api);
         await session.Flush(api);
 
         await Assert.That(scenario.Database.Events).IsEqualTo("open,begin,commit,dispose-failed");
-        await Assert.That(scenario.Database.Commands).Count().IsEqualTo(1);
-        await Assert.That(scenario.Database.Persisted).Count().IsEqualTo(1);
+        await Assert.That(scenario.Database.Commands).Count().IsEqualTo(2);
+        await Assert.That(scenario.Database.Persisted).Count().IsEqualTo(2);
     }
 
     [Test]
@@ -687,7 +1070,9 @@ public sealed class SessionTests
         var scenario = new SessionScenario();
         await using var session = scenario.Factory.OpenSession();
 
+        // Two writes, so the flush opens the implicit transaction.
         session.Add(SessionScenario.NewOrder(Id));
+        session.Add(SessionScenario.NewOrder(Guid.NewGuid()));
         scenario.Database.FailsCommit();
         scenario.Database.FailsTransactionDispose();
 

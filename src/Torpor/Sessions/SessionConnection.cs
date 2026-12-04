@@ -1,4 +1,5 @@
 using System;
+using System.Data;
 using System.Data.Common;
 using System.Threading;
 using System.Threading.Tasks;
@@ -26,6 +27,12 @@ internal sealed class SessionConnection : IDisposable, IAsyncDisposable
 
     /// <summary>Gets a value indicating whether commands join a transaction.</summary>
     public bool InTransaction => _transaction is not null;
+
+    /// <summary>
+    /// Gets a value indicating whether the connection is open: opened, and not closed or broken by
+    /// the driver since.
+    /// </summary>
+    public bool IsOpen => _connection is { State: ConnectionState.Open };
 
     /// <summary>Creates a command on the connection, opening it first if needed.</summary>
     /// <returns>A command that joins the active transaction, if any.</returns>

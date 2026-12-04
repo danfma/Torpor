@@ -98,11 +98,21 @@ public interface ISession : IDisposable, IAsyncDisposable
     /// </summary>
     /// <remarks>
     /// <para>
-    /// Outside an explicit transaction, the commands run in an implicit transaction committed at the
-    /// end. If a command fails, it rolls back and every change stays pending, so the flush is
-    /// all-or-nothing in the database and in memory and can simply be retried. If the commit itself
-    /// fails, or the rollback does, the outcome is unknown: the original exception propagates and the
-    /// session must be discarded, so no retry can write the same rows twice.
+    /// Outside an explicit transaction, two or more commands run in an implicit transaction
+    /// committed at the end. If a command fails, it rolls back and every change stays pending, so the
+    /// flush is all-or-nothing in the database and in memory and can simply be retried. If the commit
+    /// itself fails, or the rollback does, the outcome is unknown: the original exception propagates
+    /// and the session must be discarded, so no retry can write the same rows twice.
+    /// </para>
+    /// <para>
+    /// A flush with a single command runs it in autocommit, with no transaction: one statement is
+    /// atomic on its own, and it saves the commit round trip. If it fails before it is sent (the
+    /// connection does not open, or the command cannot be prepared), the change stays pending. If
+    /// the server reports an error for it
+    /// (a <see cref="System.Data.Common.DbException"/> with a SQLSTATE, possibly wrapped, as in a
+    /// server-side cancellation) and the connection stays open, the database applied nothing and the
+    /// change stays pending, as above. Any other failure leaves the outcome unknown: the exception
+    /// propagates and the session must be discarded.
     /// </para>
     /// <para>
     /// Inside an explicit transaction, a failed flush keeps every change pending and makes the
