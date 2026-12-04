@@ -390,9 +390,12 @@ Not done in Phase 3, still open, none blocks the phase:
 - Benchmark report exists and states allocated bytes per operation for Torpor, Dapper and EF Core (no pass/fail threshold yet — the numbers feed the next plan's decision)
 
 ### Phase Summary
-Done on 2026-12-04. Verification ran in CI on each merged PR: the required checks `build` (whole
-solution, including the Testcontainers integration tests), `aot-spikes` and `npgsql-aot`. The
-Verification Plan commands were not re-run locally when closing the phase.
+Done on 2026-12-04. The Verification Plan is covered by the CI run of the final commit on `main`
+(d14fd75, PR #20, [run 47342489789](https://github.com/danfma/Torpor/actions/runs/47342489789),
+success): `build` (whole solution, including the Testcontainers integration tests), `aot-spikes`
+and `npgsql-aot` (the Npgsql scenarios and the Ordering sample published and run as Native AOT).
+The `npgsql-aot` job exists since PR #16, so PRs #13 and #14 did not run it; Slice 1 (950ef66)
+had no PR. The commands were not re-run locally when closing the phase.
 
 What was built, each as its own PR on `main`:
 - Slice 1, `IValueConverter` moved to `Torpor.Conversion` with `notnull` (950ef66, no PR number).
@@ -434,21 +437,26 @@ within a table):
 
 To continue with zero context:
 - Read ADR-0004 first, then spec §4.1 (what is implemented) and benchmark 0001 ("Read this first").
-- Run everything through `scripts/test-npgsql-aot.sh` (AOT suite and the sample; it starts a
-  throwaway `postgres:17-alpine` unless `TORPOR_TEST_PG` is set) and `scripts/run-benchmarks.sh`.
+- Verify with `dotnet csharpier check .`, `dotnet build -c Release`, `dotnet test --solution
+  Torpor.slnx -c Release` (every suite, Docker running for Testcontainers) and
+  `scripts/test-npgsql-aot.sh` (the Native AOT suite and the sample; it starts a throwaway
+  `postgres:17-alpine` unless `TORPOR_TEST_PG` is set). Benchmarks: `scripts/run-benchmarks.sh`.
   `CONTRIBUTING.md` explains the Husky.Net `pre-commit` hook.
 - The public surface to build on is `SessionFactory`, `ISession`, `DatabaseProvider` (with
   `WriteBatching`) and the generated `OrderingMappings.AddTo` wrapper pattern. There is no query API
   yet: every read is a get by id, so the next plan starts with `session.Sql($"...")`.
-- Open work is the "Carried over to the next plan" list in this phase, plus spec §7 risks 13 and 14.
-- Releases are deferred by the owner: do not publish a NuGet version.
+- Open work is the "Carried over to the next plan" list in this phase, plus the spec §7 risks still
+  marked open: 5 (batched fetch), 6 (boxing documentation for future adapters), 7 (L2 cache), 9
+  (`net11.0` beyond unit tests), 13 and 14.
+- Releases are deferred by the owner until they ask: do not publish a NuGet version. Phase 4's
+  release item stays open until then.
 
 ## Phase 4: Consolidation and next plan
 Status: In progress
 
 - [x] Spec §7: mark risks resolved/changed by ADR-0001…0004 with links
 - [ ] Decide with the user whether to release `0.2.0-alpha.N` (Actions → Release, channel `alpha`)
-- [ ] Draft the next plan (query APIs, starting with `session.Sql($"...")`) using the measured baseline
+- [x] Draft the next plan (query APIs, starting with `session.Sql($"...")`) using the measured baseline: [`plans/query-apis-sql-and-ast.md`](query-apis-sql-and-ast.md)
 
 ### Verification Plan
 - Every risk in spec §7 is either marked resolved with an ADR link or still explicitly open

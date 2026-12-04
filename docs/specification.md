@@ -236,7 +236,7 @@ corresponding feature is implemented.
    analysis only, never execute user code". Consequence: the mapping DSL must be statically
    extractable (no loops, no computed names, no runtime branching inside mappings).
    *Resolved by [ADR-0002](adr/0002-mapping-dsl.md):* the generator uses the semantic model,
-   never executes mappings, and reports non-extractable or conflicting constructs as build errors (TORP0001–TORP0013, listed in the ADR).
+   never executes mappings, and reports non-extractable or conflicting constructs as build errors (TORP0001–TORP0024, listed in the ADR).
 3. **Interceptors are per compilation.** An interceptor can only rewrite call sites inside the
    compilation where the generator runs. Every project that calls `session.Query<T>()` must
    reference the Torpor generator, not just the infrastructure project that holds the mappings.
@@ -252,7 +252,7 @@ corresponding feature is implemented.
    startup by the generated `Verify()`.
 5. **`DbBatch` support varies by provider.** Npgsql supports it; Microsoft.Data.SqlClient is
    reported to (not verified); Microsoft.Data.Sqlite may report `CanCreateBatch == false`.
-   *Resolved for writes (ADR-0004, DbBatch flush):* the provider declares `WriteBatching`, and
+   *Resolved for writes ([ADR-0004, DbBatch flush](adr/0004-dialect-binding-and-runtime-contract.md#implementation-details-decided-in-phase-3-dbbatch-flush)):* the provider declares `WriteBatching`, and
    `WriteExecutionFactory.Create` probes `CanCreateBatch` once per `SessionFactory`, on a
    connection it never opens; without support a flush falls back to one command per write. The
    fallback is per provider capability, not per dialect. *Open for batched fetch*, which needs
@@ -262,12 +262,14 @@ corresponding feature is implemented.
    documented per dialect.
    *Decided by [ADR-0004, Decision 3](adr/0004-dialect-binding-and-runtime-contract.md#decision-3-write-path):*
    writes are generic down to the adapter, `Torpor.Npgsql` uses `NpgsqlParameter<T>.TypedValue`
-   (zero boxing, verified in Phase 3, Slice 4), and adapters without generic parameters box in
+   (the parameter type is checked by `ParametersAreGenericNpgsqlParameters` in Phase 3, Slice 4,
+   and the allocations were measured equal to hand-written code in
+   [benchmark 0001](benchmarks/0001-walking-skeleton.md), "ADR-0004 prototype 8, re-measured"), and adapters without generic parameters box in
    `DbParameter.Value`, isolated and documented per adapter. *Open:* that documentation, when the
    first such adapter (SqlClient or Sqlite) arrives.
 7. **L2 cache snapshot versioning.** Binary snapshots change layout whenever a mapping changes.
    Snapshots need a schema hash/version so stale cache entries are discarded across deployments.
-   *Open:* ADR-0001…0004 do not address it, and the L2 cache is not built (§8).
+   *Open:* ADR-0001…0004 do not address it, and the L2 cache is not built (§4.1).
 8. **Mutation through `[UnsafeAccessor]` on `readonly` fields and `init` properties.** Writing a
    `readonly` field through a `ref` works at runtime but bypasses language guarantees.
    *Resolved by [ADR-0001](adr/0001-aot-member-access.md):* the supported shapes are specified and
@@ -275,13 +277,15 @@ corresponding feature is implemented.
    value objects, collections, generic entities, and base-class fields through the declaring type.
 9. **Multi-targeting cost.** `net10.0` + `net11.0` doubles the build/test matrix from day one;
    features that are only available on `net11.0` must be isolated behind `#if NET11_0_OR_GREATER`.
-   *Open:* the AOT suites run on `net10.0` only and `net11.0` was never exercised
-   ([ADR-0001](adr/0001-aot-member-access.md), "Environment verified");
+   *Open:* the AOT, integration and Npgsql suites run on `net10.0` only; `net11.0` is built and
+   unit-tested only ([ADR-0001](adr/0001-aot-member-access.md), "Environment verified");
    [ADR-0004](adr/0004-dialect-binding-and-runtime-contract.md#implementation-details-decided-in-phase-3-slice-4-npgsql)
    notes that Npgsql 11.0.0 ships a `net10.0` asset only, which the `net11.0` build of
    `Torpor.Npgsql` reuses.
 10. **Name collision outside .NET.** "Torpor" is also a JavaScript framework (torpor.dev) and a game
     studio. Use "Torpor ORM" in titles and descriptions to make the project easy to find.
+    *Mitigated by convention, not an architecture question:* the README and package descriptions say
+    "Torpor ORM".
 11. **Adapter naming and the dialect/driver split.** `Torpor.Npgsql` is named after the ADO.NET
     driver while `Torpor.SqlClient` / `Torpor.Sqlite` were first named after the database. A dialect
     (SQL text from `SqlAst`) and a driver binding (typed parameters, where zero boxing lives) are two
