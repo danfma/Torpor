@@ -6,9 +6,9 @@ using Ordering.Domain.Pricing;
 using Ordering.Domain.Versioning;
 using Ordering.Persistence.Orders;
 using Torpor.Samples.Tests.Contract;
+using Torpor.Samples.Tests.Sessions;
 using Torpor.Sessions;
 using Torpor.Sql;
-using Torpor.Sql.Dialects;
 using OrderContract = Torpor.Samples.Tests.Contract.PersistenceContract<
     Ordering.Persistence.Orders.OrderPersistence,
     Ordering.Domain.Orders.Order,
@@ -232,29 +232,30 @@ public sealed class OrderPersistenceTests
     }
 
     [Test]
-    public async Task BindsChangedColumnsAscendingThenTheKeyAsTheDialectNumbersThem()
+    public async Task SendsChangedColumnsAscendingThenTheKeyAsTheUpdateNumbersThem()
     {
-        var order = Loaded();
-        var snapshot = OrderContract.Capture(order);
-        var binder = new RecordingBinder();
+        var scenario = new SessionScenario();
 
-        order.Annotate("fragile");
+        scenario.Database.ReturnsRow(OrderRows.Columns(Id, "draft", notes: null, placedAt: null));
+
+        await using var session = scenario.Factory.OpenSession();
+
+        var order = await session.GetAsync<Order, OrderId>(OrderId.From(Id));
+
+        order!.Annotate("fragile");
         order.Place(PlacedAt);
+        await session.FlushAsync();
 
-        var changes = OrderContract.Changes(order, snapshot);
-
-        OrderContract.BindUpdate(order, changes, binder.Sink());
+        var update = scenario.Database.Commands[^1];
 
         await Assert
-            .That(
-                PostgreSqlDialect.Instance.Update(OrderContract.Shape, changes, binder.Placeholders)
-            )
+            .That(update.Sql)
             .IsEqualTo(
                 "UPDATE \"orders\" SET \"status\" = $1, \"notes\" = $2, \"placed_at\" = $3 WHERE \"id\" = $4"
             );
 
         await Assert
-            .That(binder.ToString())
+            .That(update.ParameterText)
             .IsEqualTo(
                 "String:placed | String:fragile | DateTimeOffset:12/03/2026 10:00:00 +00:00"
                     + $" | Guid:{Id}"
