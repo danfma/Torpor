@@ -26,4 +26,20 @@
     <!-- JIT integration tests only: Testcontainers is not used by the Native AOT suites. -->
     <PackageVersion Include="Testcontainers.PostgreSql" Version="4.17.0" />
   </ItemGroup>
+
+  <ItemGroup Label="Benchmarks">
+    <!-- Latest stable versions on nuget.org (checked 2026-12-03). -->
+    <PackageVersion Include="BenchmarkDotNet" Version="0.15.8" />
+    <PackageVersion Include="Dapper" Version="2.1.100" />
+    <PackageVersion Include="Dapper.AOT" Version="1.1.0" />
+    <PackageVersion Include="NHibernate" Version="5.7.1" />
+    <!--
+      EF Core 11.0.0 and Npgsql.EntityFrameworkCore.PostgreSQL 11.0.0 target net11.0 only, and the
+      benchmarks run on net10.0, so EF Core stays on the latest 10.0.x. EFCore.PG 10.0.4 asks for
+      Npgsql >= 10.0.4; the pinned Npgsql 11.0.0 above satisfies it, so every library shares one driver.
+    -->
+    <PackageVersion Include="Microsoft.EntityFrameworkCore" Version="10.0.15" />
+    <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.15" />
+    <PackageVersion Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.4" />
+  </ItemGroup>
 </Project>

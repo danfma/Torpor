@@ -123,9 +123,30 @@ are eliminated.
     `NpgsqlParameter<T>.TypedValue`); any `DbParameter.Value` fallback is isolated in the final
     driver layer for legacy providers.
   - **Pluggable dialects:** mappings produce database-agnostic metadata; the dialect (PostgreSQL,
-    SQL Server, SQLite) is injected into the `ISessionFactory` configuration.
+    SQL Server, SQLite) is injected into the `SessionFactory` configuration.
 - **Second-level (L2) cache.** Direct binary serialisation of `<Entity>Snapshot` to
   `IBufferWriter<byte>` / `Span<byte>`, generated at build time.
+
+### 4.1 Status after the walking skeleton (Phase 3)
+
+Implemented (ADR-0004; measured in
+[`docs/benchmarks/0001-walking-skeleton.md`](benchmarks/0001-walking-skeleton.md)):
+
+- `SessionFactory` and `ISession`: `Get`/`GetAsync`, `Add`, `Flush`/`FlushAsync`, explicit
+  transactions, `Dispose`/`DisposeAsync`. A flush is all-or-nothing (implicit transaction).
+- Typed identity map plus contiguous snapshots in one table per entity,
+  `EntityEntryTable<TEntity, TId, TSnapshot>` (a `Dictionary<TId, int>` into a snapshot buffer),
+  instead of a separate `IdentityMap<TEntity, TId>`.
+- Generated `sealed` persistence classes (static abstract `IEntityPersistence` contract): typed-getter
+  hydration through `[UnsafeAccessor]`, `Changes` as a `ColumnSet` mask, and an `UPDATE` of only the
+  changed columns. A clean entity issues no `UPDATE`.
+- Write path: generic `Add<T>` on `IParameterBinder`; the Npgsql adapter binds
+  `NpgsqlParameter<T>` with positional `$n` placeholders and no boxing.
+- Dialects: `ISqlDialect` with `PostgreSqlDialect` only. One adapter: `Torpor.Npgsql`.
+
+Planned, not implemented: SQL Server and SQLite dialects, deletes, relationships and FK ordering,
+optimistic concurrency (`UPDATE` affecting 0 rows), every query style of §5 beyond get-by-id, lazy
+loading, and the L2 cache.
 
 ---
 
@@ -179,7 +200,7 @@ string — keeping the database pluggable.
 | Package | Installed in | Depends on | Contents |
 |---|---|---|---|
 | `Torpor.Domain` (optional) | Domain project | nothing | Zero-dependency analyzer/generator that injects the public `LazyRef<T, TId>` / `LazyValue<T>` structs into `<RootNamespace>.LazyLoading` and ships the `DiagnosticSuppressor` for ORM-written fields. No runtime DLL. |
-| `Torpor` | Infrastructure project | BCL (`System.Data.Common`) only | Core: `ISession`, `ISessionFactory`, `SqlAst`, `TorporSqlInterpolatedHandler`, mapping / `[UnsafeAccessor]` source generator, and the **ports** adapters implement (SQL dialect, parameter binding, L2 cache store). |
+| `Torpor` | Infrastructure project | BCL (`System.Data.Common`) only | Core: `ISession`, `SessionFactory`, `SqlAst`, `TorporSqlInterpolatedHandler`, mapping / `[UnsafeAccessor]` source generator, and the **ports** adapters implement (SQL dialect, parameter binding, L2 cache store). |
 | `Torpor.Npgsql` | Infrastructure project | `Torpor`, Npgsql | `NpgsqlProvider` (the core's PostgreSQL dialect + `NpgsqlParameterBinder`): zero-boxing writes via `NpgsqlParameter<T>.TypedValue`, typed NULLs, Native AOT-safe with `NpgsqlSlimDataSourceBuilder` (ADR-0004, Slice 4). |
 | `Torpor.SqlClient` | Infrastructure project | `Torpor`, Microsoft.Data.SqlClient | *Planned:* `SqlClientProvider` (a core SQL Server dialect + the SqlClient parameter binder). |
 | `Torpor.Sqlite` | Infrastructure / tests | `Torpor`, Microsoft.Data.Sqlite | *Planned:* `SqliteProvider` (a core SQLite dialect + the Microsoft.Data.Sqlite parameter binder), also for fast in-memory tests. |

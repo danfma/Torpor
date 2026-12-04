@@ -349,19 +349,20 @@ Work goes in slices; each slice lands on `main` on its own, after the review age
     arrives;
   - [x] review (backend and architecture: APROVADO COM RESSALVAS) and fixes;
   - [x] merge;
-- [ ] Slice 6: `benchmarks/Torpor.Benchmarks` (BenchmarkDotNet, `MemoryDiagnoser`) on PostgreSQL. Results go to `docs/benchmarks/0001-walking-skeleton.md` with environment details (CPU, OS, .NET, PostgreSQL and driver versions, container limits). Report mean, P50, P95 and P99 latency plus allocated bytes per operation, using BenchmarkDotNet defaults for iteration counts and at least 3 independent process launches (`--launchCount 3`).
-  - End-to-end scenarios:
-    - get-by-id;
-    - load N;
-    - load-modify-flush;
-    - flush of an unchanged entity, which must issue no `UPDATE`.
-  - Fair baselines:
-    - EF Core in JIT and with a compiled model plus precompiled queries;
-    - Dapper and Dapper.AOT;
-    - NHibernate (JIT) as a reference only.
-  - A hydration microbenchmark over an in-memory reader, as a development guide only (not a public claim).
-- [ ] Startup and footprint script (separate processes, not BenchmarkDotNet): time to first query, RSS after startup and Native AOT binary size, Torpor vs EF Core vs Dapper.AOT; 20 cold launches per variant, reporting P50 and P95 (binary size is a single value)
-- [ ] Update spec §4 with what is now implemented vs planned; README status section
+- [x] Slice 6: `benchmarks/Torpor.Benchmarks` (BenchmarkDotNet 0.15.8, `MemoryDiagnoser`) on PostgreSQL. Results in [`docs/benchmarks/0001-walking-skeleton.md`](../docs/benchmarks/0001-walking-skeleton.md) with environment details (CPU, OS, .NET, PostgreSQL and driver versions, container limits). Mean, P50, P95 and P99 plus allocated bytes per operation, BenchmarkDotNet defaults, `--launchCount 3`. `scripts/run-benchmarks.sh` starts one container (`--cpus 2 --memory 2g`) for every library and verifies, before measuring, that all libraries read the same order and send one `UPDATE` for a change and none when unchanged.
+  - [x] End-to-end scenarios: get-by-id; N by id (10); load-modify-flush; flush of an unchanged entity (no `UPDATE`).
+  - [x] Baselines: EF Core JIT; EF Core compiled model plus `EF.CompileAsyncQuery` (precompiled queries fail for the sealed entity in EF Core 10.0.15; reasons in the report); Dapper and Dapper.AOT; NHibernate 5.7.1 (JIT) as a reference only.
+  - [x] Layout rule: `benchmarks/Baselines` holds the per-library adapters that the Startup apps or other projects reuse (`Ordering.EntityFrameworkCore` with both its runtime-built and compiled models, `Ordering.Dapper` with Dapper and Dapper.AOT). An adapter only the BenchmarkDotNet suite uses stays in `Torpor.Benchmarks/Contenders` (NHibernate).
+  - [x] White-box exception: `Ordering.Persistence` grants `InternalsVisibleTo` to `Torpor.Benchmarks` only so the hydration microbenchmark can call the generated `OrderPersistence` directly. Every end-to-end and unit-of-work benchmark goes through the public `OrderingMappings.AddTo` and `ISession`.
+  - [x] Each benchmark opens only its own library's store (target-specific setup), so the Torpor and Dapper.AOT end-to-end scenarios also run under Native AOT (measured, default job).
+  - [x] Control experiment, same invocation as Torpor and Dapper: Dapper's load-modify-flush with Torpor's statements (`UPDATE` in an explicit transaction) takes 1,063.0 µs against Torpor's 1,062.1 µs and plain Dapper's 774.6 µs, so the `COMMIT` round trip explains the whole gap.
+  - [x] Hydration microbenchmark over an in-memory reader (not a public claim).
+  - [x] Prototype 8 re-measured under JIT and Native AOT: binder `Add<T>` through the interface vs direct, identity-map hit, clean flush. `ISession` vs sealed `Session` skipped (owner decision already taken; needs `InternalsVisibleTo` into the core).
+  - [ ] review (backend and architecture) and fixes;
+  - [ ] merge;
+  - [ ] Follow-ups (owner decisions): skip the implicit transaction when a flush sends a single statement (one extra `COMMIT` round trip makes load-modify-flush 30–37% slower than EF Core and Dapper); investigate the 9 ns hydration gap to hand-written code and the 3.5–5.8 ms first-query gap to Dapper.AOT; Npgsql `GetFieldValue<T>` allocations (still open from Slice 4).
+- [x] Startup and footprint script `scripts/measure-startup.sh` (separate processes, apps in `benchmarks/Startup`): time to first query and peak RSS (20 interleaved new-process launches per variant, OS file cache warm; P50 and P95) and binary size, Torpor and Dapper.AOT as Native AOT, EF Core as framework-dependent ReadyToRun (no Native AOT without precompiled queries). Results in the same report.
+- [x] Update spec §4 with what is now implemented vs planned (§4.1); README status section
 
 ### Verification Plan
 - Docker Desktop running: `dotnet test --project tests/Torpor.Npgsql.IntegrationTests -c Release` → all pass

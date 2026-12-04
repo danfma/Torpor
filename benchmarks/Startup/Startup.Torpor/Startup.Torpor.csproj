@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- One get-by-id through Torpor, published as Native AOT by scripts/measure-startup.sh. -->
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <PublishAot>true</PublishAot>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\src\Torpor.Npgsql\Torpor.Npgsql.csproj" />
+    <ProjectReference Include="..\..\..\samples\Ordering\Ordering.Domain\Ordering.Domain.csproj" />
+    <ProjectReference Include="..\..\..\samples\Ordering\Ordering.Persistence\Ordering.Persistence.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\StartupProbe.cs" Link="StartupProbe.cs" />
+  </ItemGroup>
+</Project>

@@ -34,3 +34,23 @@ docker rm -f torpor-sample
 ```
 
 `scripts/test-npgsql-aot.sh` publishes and runs it as a native binary, as CI does.
+
+## Run the benchmarks
+
+Results and method: `docs/benchmarks/0001-walking-skeleton.md`. Each script starts a throwaway
+`postgres:17-alpine` container (or uses `TORPOR_BENCH_PG` / `TORPOR_STARTUP_PG`) and removes it.
+
+```sh
+scripts/run-benchmarks.sh --filter '*' --launchCount 3   # BenchmarkDotNet, JIT, every library
+scripts/measure-startup.sh                               # start-up and footprint, 20 launches
+```
+
+The EF Core baseline (`benchmarks/Baselines/Ordering.EntityFrameworkCore`) commits its compiled
+model. After changing `OrderEntityConfiguration`, regenerate it from that folder with dotnet-ef,
+which is not in the tool manifest so CI does not restore it:
+
+```sh
+dotnet tool install --global dotnet-ef --version 10.0.15
+dotnet ef dbcontext optimize -c CompiledOrderingContext -o CompiledModel/Generated \
+  -n Ordering.EntityFrameworkCore.CompiledModel.Generated
+```
