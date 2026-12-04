@@ -16,9 +16,10 @@
 # JIT only: Native AOT runs (--runtimes nativeaot*) are rejected, since the sandbox does not install
 # the AOT toolchain.
 #
-# Requires a signed-in sbx (run "sbx login" once in a terminal). The sandbox is created from the
-# "shell" kit on linux/amd64, receives the committed HEAD (git archive, so uncommitted changes are
-# not benchmarked), installs the SDK of global.json plus the .NET 10 runtime, and runs the suite
+# Requires a signed-in sbx (run "sbx login" once in a terminal). The sandbox runs the image of the
+# "shell" kit, pinned by digest, on linux/amd64, receives the committed HEAD (git archive, so
+# uncommitted changes are not benchmarked), installs the SDK of global.json plus the runtime of the
+# benchmark project, and runs the suite
 # with PostgreSQL in Docker inside the sandbox. Results land in
 # BenchmarkDotNet.Artifacts/cloud/<sandbox name>/ (git-ignored). The sandbox is removed on exit,
 # also on failure or Ctrl+C.
@@ -104,6 +105,9 @@ runtime_channel="$(
 name="torpor-bench-$(date -u +%Y%m%d-%H%M%S)"
 staging="$(mktemp -d)"
 
+# The image of sbx's "shell" kit, pinned by digest: the run does not change when the kit does, and
+# it does not depend on the CLI accepting the kit's descriptor (sbx 0.55 rejected a later one).
+image="docker.io/sbx/shell@sha256:7eec7a4de30a52cb51661b30d29392fa793bd56c048d0db28144219972d1f4bb"
 creating=0
 
 cleanup() {
@@ -148,7 +152,7 @@ echo "run-benchmarks-cloud: creating $name ($size, linux/amd64, ttl $ttl)" >&2
 
 creating=1
 sandbox="$(
-  sbx --cloud create shell --name "$name" "${shape[@]}" --platform linux/amd64 \
+  sbx --cloud create --name "$name" --image-ref "$image" "${shape[@]}" --platform linux/amd64 \
     --ttl "$ttl" --on-timeout delete --no-progress "${network[@]}" \
     | grep -o 'sbx_[a-z0-9]*' | head -n 1 || true
 )"
