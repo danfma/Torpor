@@ -1,9 +1,13 @@
 using System;
 using System.Data.Common;
+using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Sessions;
 using Torpor.Sql;
 using Torpor.Sql.Binding;
+using Torpor.Sql.Dialects;
+using Torpor.Sql.Providers;
+using Torpor.Tests.Sql.Providers;
 
 namespace Torpor.Tests.Sessions;
 
@@ -16,20 +20,25 @@ public sealed class MappingCatalogTests
 
         catalog.Add<WidgetPersistence, Widget, int, WidgetSnapshot>();
 
-        var found = catalog.TryGet<Widget, int>(out var model);
+        var model = catalog.Models[EntitySlot<Widget>.Index];
 
-        await Assert.That(found).IsTrue();
+        await Assert
+            .That(model)
+            .IsTypeOf<EntityModel<Widget, int, WidgetSnapshot, WidgetPersistence>>();
         await Assert.That(model!.Shape.Table).IsEqualTo("widgets");
         await Assert.That(model.EntityName).Contains(nameof(Widget));
+        await Assert.That(Compile(catalog).CreateTracker<Widget, int>()).IsNotNull();
     }
 
     [Test]
     public async Task ReportsAnUnregisteredEntityAsMissing()
     {
-        var catalog = new MappingCatalog();
+        var compiled = Compile(new MappingCatalog());
 
-        await Assert.That(catalog.TryGet<Gadget, int>(out var model)).IsFalse();
-        await Assert.That(model).IsNull();
+        await Assert
+            .That(() => compiled.CreateTracker<Gadget, int>())
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("has no mapping");
     }
 
     [Test]
@@ -37,7 +46,12 @@ public sealed class MappingCatalogTests
     {
         new MappingCatalog().Add<WidgetPersistence, Widget, int, WidgetSnapshot>();
 
-        await Assert.That(new MappingCatalog().TryGet<Widget, int>(out _)).IsFalse();
+        var compiled = Compile(new MappingCatalog());
+
+        await Assert
+            .That(() => compiled.CreateTracker<Widget, int>())
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("has no mapping");
     }
 
     [Test]
@@ -86,8 +100,10 @@ public sealed class MappingCatalogTests
 
         catalog.Add<WidgetPersistence, Widget, int, WidgetSnapshot>();
 
+        var compiled = Compile(catalog);
+
         await Assert
-            .That(() => catalog.TryGet<Widget, Guid>(out _))
+            .That(() => compiled.CreateTracker<Widget, Guid>())
             .Throws<InvalidOperationException>()
             .WithMessageContaining("'System.Int32'")
             .And.WithMessageContaining("'System.Guid'");
@@ -102,9 +118,11 @@ public sealed class MappingCatalogTests
         catalog.Add<GadgetPersistence, Gadget, int, WidgetSnapshot>();
         catalog.Add<SprocketPersistence, Sprocket, int, WidgetSnapshot>();
 
-        await Assert.That(catalog.TryGet<Widget, int>(out _)).IsTrue();
-        await Assert.That(catalog.TryGet<Gadget, int>(out _)).IsTrue();
-        await Assert.That(catalog.TryGet<Sprocket, int>(out _)).IsTrue();
+        var compiled = Compile(catalog);
+
+        await Assert.That(compiled.CreateTracker<Widget, int>()).IsNotNull();
+        await Assert.That(compiled.CreateTracker<Gadget, int>()).IsNotNull();
+        await Assert.That(compiled.CreateTracker<Sprocket, int>()).IsNotNull();
     }
 
     [Test]
@@ -114,8 +132,10 @@ public sealed class MappingCatalogTests
 
         catalog.Add<WidgetPersistence, Widget, int, WidgetSnapshot>();
 
+        var compiled = Compile(catalog);
+
         await Assert
-            .That(() => catalog.TryGet<Widget, Guid>(out _))
+            .That(() => compiled.CreateTracker<Widget, Guid>())
             .Throws<InvalidOperationException>()
             .WithMessageContaining("Int32");
     }
@@ -125,19 +145,28 @@ public sealed class MappingCatalogTests
     {
         var catalog = new MappingCatalog();
 
-        catalog.Add<WidgetPersistence, Widget, int, WidgetSnapshot>();
-        catalog.TryGet<Widget, int>(out var model);
+        catalog.Add<GizmoPersistence, Gizmo, int, WidgetSnapshot>();
 
-        model!.Verify();
+        var before = GizmoPersistence.VerifyCalls;
 
-        await Assert.That(WidgetPersistence.VerifyCalls).IsGreaterThan(0);
+        Compile(catalog);
+
+        await Assert.That(GizmoPersistence.VerifyCalls - before).IsEqualTo(1);
     }
+
+    private static CompiledCatalog Compile(MappingCatalog catalog) =>
+        CompiledCatalog.Compile(
+            catalog.Models,
+            new DatabaseProvider(PostgreSqlDialect.Instance, new NoopBinder(), new NoopDataSource())
+        );
 
     private sealed class Widget;
 
     private sealed class Gadget;
 
     private sealed class Sprocket;
+
+    private sealed class Gizmo;
 
     private readonly struct WidgetSnapshot;
 
@@ -228,8 +257,6 @@ public sealed class MappingCatalogTests
 
     private sealed class WidgetPersistence : IEntityPersistence<Widget, int, WidgetSnapshot>
     {
-        public static int VerifyCalls;
-
         public static EntityShape Shape { get; } = EntityShape.Create("widgets", ["id"], ["id"]);
 
         public static Widget Hydrate(DbDataReader reader) => new();
@@ -246,6 +273,32 @@ public sealed class MappingCatalogTests
 
         public static void BindUpdate(Widget entity, ColumnSet changes, ParameterSink sink) { }
 
-        public static void Verify() => VerifyCalls++;
+        public static void Verify() { }
+    }
+
+    /// <summary>Counts its verifications; only <see cref="VerifiesThroughTheClosedPersistence"/> compiles it.</summary>
+    private sealed class GizmoPersistence : IEntityPersistence<Gizmo, int, WidgetSnapshot>
+    {
+        private static int _verifyCalls;
+
+        public static int VerifyCalls => Volatile.Read(ref _verifyCalls);
+
+        public static EntityShape Shape { get; } = EntityShape.Create("gizmos", ["id"], ["id"]);
+
+        public static Gizmo Hydrate(DbDataReader reader) => new();
+
+        public static WidgetSnapshot Capture(Gizmo entity) => default;
+
+        public static int IdOf(Gizmo entity) => 0;
+
+        public static ColumnSet Changes(Gizmo entity, in WidgetSnapshot snapshot) => default;
+
+        public static void BindId(int id, ParameterSink sink) { }
+
+        public static void BindInsert(Gizmo entity, ParameterSink sink) { }
+
+        public static void BindUpdate(Gizmo entity, ColumnSet changes, ParameterSink sink) { }
+
+        public static void Verify() => Interlocked.Increment(ref _verifyCalls);
     }
 }

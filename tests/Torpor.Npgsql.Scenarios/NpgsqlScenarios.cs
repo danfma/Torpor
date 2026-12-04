@@ -31,6 +31,15 @@ public abstract class NpgsqlScenarios
         "INSERT INTO \"orders\" (\"id\", \"number\", \"status\", \"notes\", \"placed_at\", \"version\", \"total_amount\", \"total_currency\") "
         + "VALUES ($1, $2, $3, $4, $5, $6, $7, $8)";
 
+    /// <summary>
+    /// The constraint key of every scenario that touches <c>parcels</c>: one of them locks the
+    /// whole table, so they never run in parallel.
+    /// </summary>
+    private const string ParcelsTable = "parcels";
+
+    private const string SelectParcel =
+        "SELECT \"id\", \"order_id\" FROM \"parcels\" WHERE \"id\" = $1";
+
     private static readonly DateTimeOffset PlacedAt = new(2026, 12, 3, 10, 30, 15, TimeSpan.Zero);
 
     private readonly ScenarioDatabase _database;
@@ -307,7 +316,7 @@ public abstract class NpgsqlScenarios
     [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
-    [NotInParallel(nameof(CountingOrderIdConverter))]
+    [NotInParallel(new[] { nameof(CountingOrderIdConverter), ParcelsTable })]
     public async Task NullsRoundTripWithoutReachingTheConverter(SessionApi api)
     {
         await using var scenario = NpgsqlScenario.Open(_database);
@@ -423,6 +432,46 @@ public abstract class NpgsqlScenarios
 
         await Assert.That(await scenario.Orders.FindAsync(first)).IsNotNull();
         await Assert.That(await scenario.Orders.FindAsync(second)).IsNotNull();
+    }
+
+    /// <summary>
+    /// ADR-0006, Decision 10: PostgreSQL aborts the transaction when a statement in it fails, and
+    /// then answers COMMIT with a rollback, without an error. So a driver error in Get makes the
+    /// transaction rollback-only, and its commit throws instead of reporting a commit.
+    /// </summary>
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    [NotInParallel(ParcelsTable)]
+    public async Task ADriverErrorInGetMakesTheTransactionRollbackOnly(SessionApi api)
+    {
+        await using var scenario = NpgsqlScenario.Open(
+            _database,
+            lockTimeout: TimeSpan.FromMilliseconds(100)
+        );
+
+        await using var session = scenario.Factory.OpenSession();
+        var transaction = await session.Begin(api);
+
+        await using (await scenario.Parcels.LockAsync())
+        {
+            // The SELECT waits for the table lock until lock_timeout fails it on the server.
+            var error = await Assert
+                .That(async () => await session.Get<Parcel, Guid>(api, Guid.NewGuid()))
+                .Throws<PostgresException>();
+
+            await Assert.That(error!.SqlState).IsEqualTo(PostgresErrorCodes.LockNotAvailable);
+        }
+
+        await Assert
+            .That(async () => await transaction.Commit(api))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("rollback-only");
+
+        await transaction.Rollback(api);
+        await transaction.Close(api);
+
+        await Assert.That(scenario.Statements).IsEqualTo($"BEGIN\n{SelectParcel}\nROLLBACK");
     }
 
     [Test]

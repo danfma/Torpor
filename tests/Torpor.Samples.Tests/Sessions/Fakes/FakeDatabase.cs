@@ -58,6 +58,12 @@ internal sealed class FakeDatabase(bool supportsBatches = false)
     public void ReturnsRow(IReadOnlyList<(string Name, object? Value)> columns) =>
         _results.Enqueue(new RowReader(columns));
 
+    /// <summary>Scripts the next query to return one row whose reader fails where told.</summary>
+    public void ReturnsRow(
+        IReadOnlyList<(string Name, object? Value)> columns,
+        ReaderFailure failure
+    ) => _results.Enqueue(new RowReader(columns, failure: failure));
+
     /// <summary>Scripts the next query to return no row.</summary>
     public void ReturnsNoRow() => _results.Enqueue(new RowReader([], hasRow: false));
 

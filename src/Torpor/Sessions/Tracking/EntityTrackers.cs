@@ -1,0 +1,88 @@
+using System;
+using System.Collections.Generic;
+
+namespace Torpor.Sessions.Tracking;
+
+/// <summary>
+/// The trackers of one session, one per entity type it touched, created from the catalog on first
+/// use: found by entity slot, for lookup, and kept in creation order, for flush order.
+/// </summary>
+/// <remarks>
+/// A struct with only read-only references, held in a read-only field of the session, so it adds
+/// no allocation per session; every copy shares the same trackers. <c>default</c> is not usable.
+/// </remarks>
+internal readonly struct EntityTrackers
+{
+    private readonly CompiledCatalog _catalog;
+    private readonly EntityTracker?[] _bySlot;
+    private readonly List<EntityTracker> _inCreationOrder;
+
+    public EntityTrackers(CompiledCatalog catalog)
+    {
+        _catalog = catalog;
+        _bySlot = new EntityTracker?[catalog.SlotCount];
+        _inCreationOrder = [];
+    }
+
+    /// <summary>Finds or creates the tracker of an entity, checking its identifier type.</summary>
+    /// <exception cref="InvalidOperationException">The entity is not registered, or is identified by another type.</exception>
+    public EntityTracker<TEntity, TId> For<TEntity, TId>()
+        where TEntity : class
+        where TId : notnull, IEquatable<TId>
+    {
+        var index = EntitySlot<TEntity>.Index;
+
+        return Existing(index) switch
+        {
+            EntityTracker<TEntity, TId> tracker => tracker,
+            null => Track(index, _catalog.CreateTracker<TEntity, TId>()),
+            _ => throw _catalog.WrongIdentifier<TEntity, TId>(),
+        };
+    }
+
+    /// <summary>Finds or creates the tracker of an entity whose identifier type the caller does not know.</summary>
+    /// <exception cref="InvalidOperationException">The entity is not registered.</exception>
+    public EntityTracker<TEntity> For<TEntity>()
+        where TEntity : class
+    {
+        var index = EntitySlot<TEntity>.Index;
+
+        return Existing(index) as EntityTracker<TEntity>
+            ?? Track(index, _catalog.CreateTracker<TEntity>());
+    }
+
+    /// <summary>Starts walking the pending writes of a flush, in flush order.</summary>
+    /// <returns>A cursor before the first pending write.</returns>
+    public PendingWriteCursor PendingWrites() => new(_inCreationOrder);
+
+    /// <summary>Re-captures the snapshot of every entry the flush wrote.</summary>
+    public void AcceptWrites()
+    {
+        foreach (var tracker in _inCreationOrder)
+        {
+            tracker.AcceptWrites();
+        }
+    }
+
+    /// <summary>Returns every entry the failed flush wrote to the state it had before.</summary>
+    public void RejectWrites()
+    {
+        foreach (var tracker in _inCreationOrder)
+        {
+            tracker.RejectWrites();
+        }
+    }
+
+    private EntityTracker? Existing(int index) =>
+        (uint)index < (uint)_bySlot.Length ? _bySlot[index] : null;
+
+    /// <summary>Keeps a new tracker by slot, for lookup, and in creation order, for flush order.</summary>
+    private T Track<T>(int index, T tracker)
+        where T : EntityTracker
+    {
+        _bySlot[index] = tracker;
+        _inCreationOrder.Add(tracker);
+
+        return tracker;
+    }
+}

@@ -1,5 +1,4 @@
 using System;
-using System.Diagnostics.CodeAnalysis;
 
 namespace Torpor.Sessions;
 
@@ -56,31 +55,5 @@ public sealed class MappingCatalog
         }
 
         _models[index] = model;
-    }
-
-    /// <summary>
-    /// Finds the model of an entity. Returns <see langword="false"/> when the entity is not registered.
-    /// </summary>
-    /// <exception cref="InvalidOperationException">The entity is registered with another identifier type.</exception>
-    internal bool TryGet<TEntity, TId>([NotNullWhen(true)] out EntityModel<TEntity, TId>? model)
-        where TEntity : class
-        where TId : notnull, IEquatable<TId>
-    {
-        var index = EntitySlot<TEntity>.Index;
-        var found = index < _models.Length ? _models[index] : null;
-
-        switch (found)
-        {
-            case null:
-                model = null;
-
-                return false;
-            case EntityModel<TEntity, TId> typed:
-                model = typed;
-
-                return true;
-            default:
-                throw found.WrongIdentifier(typeof(TId));
-        }
     }
 }

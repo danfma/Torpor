@@ -4,6 +4,8 @@ using System.Collections.Generic;
 using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace Torpor.Samples.Tests.Orders;
 
@@ -12,11 +14,14 @@ namespace Torpor.Samples.Tests.Orders;
 /// Native AOT executable. Only what the generated hydrator uses is implemented. It counts how each
 /// column is read, so tests can prove that typed getters are used and <see cref="GetValue"/>, the
 /// boxing path, is not. With <c>hasRow</c> false it is an empty result: the first
-/// <see cref="Read"/> returns false.
+/// <see cref="Read"/> returns false. With <c>failure</c>, its <see cref="Read"/> or its dispose
+/// throws, as a driver that loses the connection there would. Its async read and dispose yield
+/// before they run, so they complete asynchronously, as a driver waiting for the network does.
 /// </summary>
 internal sealed class RowReader(
     IReadOnlyList<(string Name, object? Value)> columns,
-    bool hasRow = true
+    bool hasRow = true,
+    ReaderFailure failure = ReaderFailure.None
 ) : DbDataReader
 {
     private readonly List<string> _typedReads = [];
@@ -49,11 +54,25 @@ internal sealed class RowReader(
 
     public override bool Read()
     {
+        if (failure == ReaderFailure.Read)
+        {
+            throw new InvalidOperationException("Injected read failure.");
+        }
+
         var hasRow = !_read;
 
         _read = true;
 
         return hasRow;
+    }
+
+    public override async Task<bool> ReadAsync(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        await Task.Yield();
+
+        return Read();
     }
 
     public override bool NextResult() => false;
@@ -134,6 +153,27 @@ internal sealed class RowReader(
     public override string GetString(int ordinal) => Typed<string>(nameof(GetString), ordinal);
 
     public override IEnumerator GetEnumerator() => throw new NotSupportedException();
+
+    protected override void Dispose(bool disposing)
+    {
+        try
+        {
+            if (disposing && failure == ReaderFailure.Dispose)
+            {
+                throw new InvalidOperationException("Injected reader dispose failure.");
+            }
+        }
+        finally
+        {
+            base.Dispose(disposing);
+        }
+    }
+
+    public override async ValueTask DisposeAsync()
+    {
+        await Task.Yield();
+        await base.DisposeAsync();
+    }
 
     private T Typed<T>(string getter, int ordinal)
     {

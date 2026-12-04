@@ -12,7 +12,12 @@
     <PackageReference Include="Npgsql" />
   </ItemGroup>
 
+  <!--
+    PrivateAssets="none" packs the dependency on Torpor as include="All", declaring that its
+    generator (analyzers) and buildTransitive targets reach this package's consumers. The SDK
+    already flows them despite the default exclude="Build,Analyzers" (ADR-0006, Decision 7).
+  -->
   <ItemGroup>
-    <ProjectReference Include="..\Torpor\Torpor.csproj" />
+    <ProjectReference Include="..\Torpor\Torpor.csproj" PrivateAssets="none" />
   </ItemGroup>
 </Project>

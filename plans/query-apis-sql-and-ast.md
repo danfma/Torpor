@@ -201,22 +201,28 @@ Status: Not started
 
 Done before the new paths exist, so they do not replicate known problems.
 
-- [ ] Extract the tracker registry from `Session` (it grows with native SQL otherwise).
-- [ ] Bug (ADR-0006, Decision 4): `NpgsqlParameterBinder.NullParameter<T>` tests
+- [x] Extract the tracker registry from `Session` (it grows with native SQL otherwise).
+  Done: `EntityTrackers` (readonly struct, `Torpor.Sessions.Tracking`); the 0 B tests still pass.
+- [x] Bug (ADR-0006, Decision 4): `NpgsqlParameterBinder.NullParameter<T>` tests
   `default(T) is null`, which is also true for `Nullable<X>`, so `AddNull<int?>` bypasses
   the NULL table and builds an `NpgsqlParameter<int?>`. Test `!typeof(T).IsValueType` instead, and make `Add<T>`
   and `AddNull<T>` reject `Nullable<X>` with `ArgumentException`. Unit test per path.
-- [ ] Bug (ADR-0006, Decision 10, D4): a driver error escaping `Get`/`GetAsync` I/O inside the
+  Done: `NpgsqlParameterBinderTests`, 6 paths; mutation (fix reverted) failed both rejection tests.
+- [x] Bug (ADR-0006, Decision 10, D4): a driver error escaping `Get`/`GetAsync` I/O inside the
   user's transaction must make it rollback-only, with the boundary of Decision 10 (driver I/O
   calls after the pre-I/O checks, `OperationCanceledException` included). Generalize the
   `SessionTransaction` message "because a flush inside it failed". Fake-database tests, sync and
   async, plus a PostgreSQL scenario.
-- [ ] Packaging (ADR-0006 Decision 7, pre-existing): `Torpor.Npgsql.csproj` references `Torpor`
+  Done: try/catch around each driver call in `Session.Load`/`LoadAsync`, `GetInTransactionTests`,
+  and a `lock_timeout` scenario (55P03); mutations failed the fake and the PostgreSQL tests.
+- [x] Packaging (ADR-0006 Decision 7, pre-existing): `Torpor.Npgsql.csproj` references `Torpor`
   with `PrivateAssets="none"`, so the packed dependency is `include="All"` instead of
   `exclude="Build,Analyzers"`, declaring the flow the SDK today performs despite the exclusion
   (probed in ADR-0006). Verify in the packed `.nuspec`; check that `samples/Ordering/Ordering.App`
   still builds.
-- [ ] Remove `MappingCatalog.TryGet` (lookup lives in `CompiledCatalog`).
+  Done: the nuspec declares `<dependency id="Torpor" … include="All" />`; Ordering.App builds.
+- [x] Remove `MappingCatalog.TryGet` (lookup lives in `CompiledCatalog`).
+  Done: its tests look entities up through `CompiledCatalog`.
 - [ ] Investigate the hydration gap to hand-written code (9 ns on macOS arm64 in benchmark 0001;
   about 10–12 ns in unpublished cloud calibration runs of 2026-12-04, to be re-measured and
   recorded here) and Npgsql `GetFieldValue<T>` allocations; record findings, and fix what is
@@ -360,6 +366,32 @@ Status: Not started
   `ITransactionOwner` and `SessionTransaction`'s flush call stay unchanged (Phase 5 gives
   `SessionTransaction` the `OpenReaderGuard` and updates its doc comment).
 - [ ] Rollback-only boundary of Decision 10 for native statements.
+- [ ] Generalize the driver I/O boundary that Phase 2 wrote inline in `Session.Load`/`LoadAsync`:
+  - Make it the native-statement I/O boundary, named for that role, not just reads. Cover
+    `ExecuteNonQuery*` (Decision 10).
+  - No per-call async wrapper: the boundary is a try/catch or exception filter inside the async
+    method that awaits the driver, so it adds no state machine and no awaiter per call or per
+    row. Phase 2 measured a pooled-wrapper version and removed it.
+  - Make the failure reaction pluggable without allocating, for example a constrained struct
+    (`TReaction : struct`) exposing the filter, as `Session.DriverCallFailed` does today:
+    rollback-only inside the user's transaction (Decision 10), or discard the session for a
+    stream in autocommit that added entities (Decision 9). The reaction is evaluated when the
+    failure happens, against the live state (the stream's added entities), not a snapshot. It
+    lives where `Get` and `Torpor.Sessions.Queries` both already depend (`Torpor.Sessions` or
+    `Torpor.Sessions.Transactions`), so `Get` does not depend on the query namespace.
+  - `QueryCommand` (Decision 12) owns executing the command, the `OpenReaderGuard` and the choice
+    of reaction. `Get`, `List` and `UniqueResult` reuse its whole "execute, read, close inside the
+    boundary" sequence. A stream cannot: its `MoveNextAsync` awaits `ReadAsync` per row, so it puts
+    the same filter around its own `Read*` and close rather than going through a per-row hop.
+  - Closing the reader: when reading or hydrating already failed, a close failure applies the
+    reaction, is swallowed, and the primary exception propagates. When nothing failed before, a
+    close failure propagates and applies the reaction: Npgsql can surface a later statement's
+    server error there. Do not reuse `DisposeQuietly`, which always swallows. Today the close
+    exception replaces the primary one, as `using` did before Phase 2.
+  - Done when `Session.Load`/`LoadAsync` hold no driver try/catch and `DriverCallFailed` has left
+    `Session`.
+  - A port contract test, reused by every `IParameterBinder` adapter (today the Npgsql binder),
+    that `Add<T>` and `AddNull<T>` reject `Nullable<X>` (Decision 4).
 - [ ] Scenarios: parameter types (value objects, nullable values, `{(int?)null} IS NULL`, a
   generic helper with `T = int?`), placeholders, `UniqueResult<int>` vs `UniqueResult<int?>` on
   SQL `NULL` and on 0 rows, 2+ rows, transaction joining, auto-flush before the statement,

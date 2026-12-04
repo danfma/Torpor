@@ -106,22 +106,4 @@ public sealed class DatabaseProviderTests
             .That(() => provider with { FailureClassifier = null! })
             .Throws<ArgumentNullException>();
     }
-
-    private sealed class NoopBinder : IParameterBinder
-    {
-        public PlaceholderStyle Placeholders => PlaceholderStyle.Positional;
-
-        public void Add<T>(DbParameterCollection parameters, T value)
-            where T : notnull { }
-
-        public void AddNull<T>(DbParameterCollection parameters)
-            where T : notnull { }
-    }
-
-    private sealed class NoopDataSource : DbDataSource
-    {
-        public override string ConnectionString => "";
-
-        protected override DbConnection CreateDbConnection() => throw new NotSupportedException();
-    }
 }

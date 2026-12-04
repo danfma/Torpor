@@ -1,6 +1,6 @@
 using System;
-using System.Collections.Generic;
 using System.Data;
+using System.Data.Common;
 using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Sessions.Tracking;
@@ -18,14 +18,12 @@ namespace Torpor.Sessions;
 /// </summary>
 internal sealed class Session : ISession, ITransactionOwner, IWriteTarget
 {
-    private readonly CompiledCatalog _catalog;
     private readonly WriteExecutionFactory _writeExecutions;
     private readonly IParameterBinder _binder;
     private readonly SessionConnection _connection;
     private readonly ImplicitTransaction _implicitTransaction;
     private readonly AutocommitOutcome _autocommit;
-    private readonly EntityTracker?[] _trackersBySlot;
-    private readonly List<EntityTracker> _trackersInCreationOrder = [];
+    private readonly EntityTrackers _trackers;
 
     private SessionTransaction? _transaction;
     private bool _disposed;
@@ -39,13 +37,12 @@ internal sealed class Session : ISession, ITransactionOwner, IWriteTarget
     {
         var discard = Discard;
 
-        _catalog = catalog;
         _writeExecutions = writeExecutions;
         _binder = provider.Binder;
         _connection = new SessionConnection(provider.DataSource);
         _implicitTransaction = new ImplicitTransaction(_connection, discard);
         _autocommit = new AutocommitOutcome(_connection, provider.FailureClassifier, discard);
-        _trackersBySlot = new EntityTracker?[catalog.SlotCount];
+        _trackers = new EntityTrackers(catalog);
     }
 
     SessionConnection IWriteTarget.Connection => _connection;
@@ -62,20 +59,9 @@ internal sealed class Session : ISession, ITransactionOwner, IWriteTarget
     {
         ThrowIfUnusable();
 
-        var tracker = TrackerFor<TEntity, TId>();
+        var tracker = _trackers.For<TEntity, TId>();
 
-        if (tracker.TryFind(id, out var tracked))
-        {
-            return tracked;
-        }
-
-        using var command = _connection.CreateCommand();
-
-        tracker.PrepareSelectById(id, command, _binder);
-
-        using var reader = command.ExecuteReader(CommandBehavior.SingleRow);
-
-        return reader.Read() ? tracker.Load(reader) : null;
+        return tracker.TryFind(id, out var tracked) ? tracked : Load(tracker, id);
     }
 
     public ValueTask<TEntity?> GetAsync<TEntity, TId>(
@@ -87,7 +73,7 @@ internal sealed class Session : ISession, ITransactionOwner, IWriteTarget
     {
         ThrowIfUnusable();
 
-        var tracker = TrackerFor<TEntity, TId>();
+        var tracker = _trackers.For<TEntity, TId>();
 
         if (cancellationToken.IsCancellationRequested)
         {
@@ -108,7 +94,7 @@ internal sealed class Session : ISession, ITransactionOwner, IWriteTarget
         ThrowIfUnusable();
         ArgumentNullException.ThrowIfNull(entity);
 
-        TrackerFor<TEntity>().Add(entity);
+        _trackers.For<TEntity>().Add(entity);
     }
 
     public void Flush()
@@ -116,7 +102,7 @@ internal sealed class Session : ISession, ITransactionOwner, IWriteTarget
         ThrowIfUnusable();
         WriteAll();
         _implicitTransaction.Commit();
-        AcceptWrites();
+        _trackers.AcceptWrites();
     }
 
     public async ValueTask FlushAsync(CancellationToken cancellationToken = default)
@@ -125,7 +111,7 @@ internal sealed class Session : ISession, ITransactionOwner, IWriteTarget
         cancellationToken.ThrowIfCancellationRequested();
         await WriteAllAsync(cancellationToken).ConfigureAwait(false);
         await _implicitTransaction.CommitAsync(cancellationToken).ConfigureAwait(false);
-        AcceptWrites();
+        _trackers.AcceptWrites();
     }
 
     public ISessionTransaction BeginTransaction()
@@ -214,6 +200,71 @@ internal sealed class Session : ISession, ITransactionOwner, IWriteTarget
         }
     }
 
+    /// <summary>
+    /// Loads one row by identifier. An exception that escapes a driver I/O call (executing the
+    /// reader, reading the row, closing the reader), whatever its type, makes the user's
+    /// transaction rollback-only (ADR-0006, Decision 10): the database may have aborted it already.
+    /// Preparing the command and hydrating the row (a converter, a typed getter) are client-side,
+    /// so their failures leave it committable.
+    /// </summary>
+    /// <remarks>
+    /// The boundary is a try/catch around each driver call, not a wrapper, so the async flavour
+    /// awaits the driver's tasks directly and adds no state machine. The reader is declared before
+    /// its try so that only the driver call sits inside it; it is assigned once. Reading and
+    /// closing use <see cref="DriverCallFailed"/> as an exception filter, which also works inside
+    /// the <c>finally</c>, where a rethrow is not allowed (CA2219).
+    /// </remarks>
+    private TEntity? Load<TEntity, TId>(EntityTracker<TEntity, TId> tracker, TId id)
+        where TEntity : class
+        where TId : notnull, IEquatable<TId>
+    {
+        using var command = _connection.CreateCommand();
+
+        tracker.PrepareSelectById(id, command, _binder);
+
+        DbDataReader reader;
+
+        try
+        {
+            reader = command.ExecuteReader(CommandBehavior.SingleRow);
+        }
+        catch
+        {
+            DriverCallFailed();
+
+            throw;
+        }
+
+        try
+        {
+            try
+            {
+                if (!reader.Read())
+                {
+                    return null;
+                }
+            }
+            catch when (DriverCallFailed())
+            {
+                // Never entered: the filter marks the transaction and declines the exception.
+            }
+
+            return tracker.Load(reader);
+        }
+        finally
+        {
+            try
+            {
+                reader.Dispose();
+            }
+            catch when (DriverCallFailed())
+            {
+                // Never entered: the filter marks the transaction and declines the exception.
+            }
+        }
+    }
+
+    /// <summary>Loads one row by identifier, asynchronously; see <see cref="Load"/>.</summary>
     private async ValueTask<TEntity?> LoadAsync<TEntity, TId>(
         EntityTracker<TEntity, TId> tracker,
         TId id,
@@ -228,15 +279,47 @@ internal sealed class Session : ISession, ITransactionOwner, IWriteTarget
         {
             tracker.PrepareSelectById(id, command, _binder);
 
-            var reader = await command
-                .ExecuteReaderAsync(CommandBehavior.SingleRow, cancellationToken)
-                .ConfigureAwait(false);
+            DbDataReader reader;
 
-            await using (reader.ConfigureAwait(false))
+            try
             {
-                return await reader.ReadAsync(cancellationToken).ConfigureAwait(false)
-                    ? tracker.Load(reader)
-                    : null;
+                reader = await command
+                    .ExecuteReaderAsync(CommandBehavior.SingleRow, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            catch
+            {
+                DriverCallFailed();
+
+                throw;
+            }
+
+            try
+            {
+                try
+                {
+                    if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                    {
+                        return null;
+                    }
+                }
+                catch when (DriverCallFailed())
+                {
+                    // Never entered: the filter marks the transaction and declines the exception.
+                }
+
+                return tracker.Load(reader);
+            }
+            finally
+            {
+                try
+                {
+                    await reader.DisposeAsync().ConfigureAwait(false);
+                }
+                catch when (DriverCallFailed())
+                {
+                    // Never entered: the filter marks the transaction and declines the exception.
+                }
             }
         }
     }
@@ -249,7 +332,7 @@ internal sealed class Session : ISession, ITransactionOwner, IWriteTarget
     /// </summary>
     private void WriteAll()
     {
-        var writes = new PendingWriteCursor(_trackersInCreationOrder);
+        var writes = _trackers.PendingWrites();
 
         try
         {
@@ -275,7 +358,7 @@ internal sealed class Session : ISession, ITransactionOwner, IWriteTarget
 
     private async ValueTask WriteAllAsync(CancellationToken cancellationToken)
     {
-        var writes = new PendingWriteCursor(_trackersInCreationOrder);
+        var writes = _trackers.PendingWrites();
 
         try
         {
@@ -307,55 +390,20 @@ internal sealed class Session : ISession, ITransactionOwner, IWriteTarget
     /// </summary>
     private void FailFlush()
     {
-        foreach (var tracker in _trackersInCreationOrder)
-        {
-            tracker.RejectWrites();
-        }
-
+        _trackers.RejectWrites();
         _transaction?.MarkRollbackOnly();
     }
 
-    private void AcceptWrites()
+    /// <summary>
+    /// The exception filter of a driver call: makes the user's transaction rollback-only (outside
+    /// one, does nothing) and declines the exception, so it propagates unchanged.
+    /// </summary>
+    /// <returns>Always <see langword="false"/>.</returns>
+    private bool DriverCallFailed()
     {
-        foreach (var tracker in _trackersInCreationOrder)
-        {
-            tracker.AcceptWrites();
-        }
-    }
+        _transaction?.MarkRollbackOnly();
 
-    private EntityTracker<TEntity, TId> TrackerFor<TEntity, TId>()
-        where TEntity : class
-        where TId : notnull, IEquatable<TId>
-    {
-        var index = EntitySlot<TEntity>.Index;
-        var existing = (uint)index < (uint)_trackersBySlot.Length ? _trackersBySlot[index] : null;
-
-        return existing switch
-        {
-            EntityTracker<TEntity, TId> tracker => tracker,
-            null => Track(index, _catalog.CreateTracker<TEntity, TId>()),
-            _ => throw _catalog.WrongIdentifier<TEntity, TId>(),
-        };
-    }
-
-    private EntityTracker<TEntity> TrackerFor<TEntity>()
-        where TEntity : class
-    {
-        var index = EntitySlot<TEntity>.Index;
-        var existing = (uint)index < (uint)_trackersBySlot.Length ? _trackersBySlot[index] : null;
-
-        return existing as EntityTracker<TEntity>
-            ?? Track(index, _catalog.CreateTracker<TEntity>());
-    }
-
-    /// <summary>Keeps a new tracker by slot, for lookup, and in creation order, for flush order.</summary>
-    private T Track<T>(int index, T tracker)
-        where T : EntityTracker
-    {
-        _trackersBySlot[index] = tracker;
-        _trackersInCreationOrder.Add(tracker);
-
-        return tracker;
+        return false;
     }
 
     private void Discard() => _discarded = true;
