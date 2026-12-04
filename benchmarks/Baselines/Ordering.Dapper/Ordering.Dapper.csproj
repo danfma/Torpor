@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <!--
+      The Ordering sample persisted with hand-written SQL, as two benchmark baselines: Dapper
+      (reflection and IL emit at run time) and Dapper.AOT (interceptors generated at build time).
+      Dapper.AOT is enabled per type with [DapperAot], so both live in one compilation.
+    -->
+    <InterceptorsNamespaces>$(InterceptorsNamespaces);Dapper.AOT</InterceptorsNamespaces>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Dapper" />
+    <PackageReference Include="Dapper.AOT" />
+    <PackageReference Include="Npgsql" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\samples\Ordering\Ordering.Domain\Ordering.Domain.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\Shared\OrderNotes.cs" Link="Shared\OrderNotes.cs" />
+  </ItemGroup>
+</Project>

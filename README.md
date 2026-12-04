@@ -10,6 +10,15 @@ It aims to bring the enterprise feature set of NHibernate (identity map, dirty c
 loading, second-level cache, HQL) to an architecture built entirely on Roslyn incremental source
 generators and C# interceptors.
 
+## Status
+
+The PostgreSQL walking skeleton works end to end under Native AOT: a source-generated mapping, a
+session with an identity map, get by id, insert and a flush that updates only the changed columns.
+Queries beyond get-by-id, relationships, deletes and other databases are not implemented yet. See
+spec §4.1 for the detailed list and
+[the first benchmark report](https://github.com/danfma/Torpor/blob/main/docs/benchmarks/0001-walking-skeleton.md)
+for measured numbers against EF Core, Dapper and NHibernate.
+
 ## Highlights (planned)
 
 - Typed identity map and struct-based snapshots for allocation-free dirty checking.

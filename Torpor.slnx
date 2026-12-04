@@ -9,6 +9,14 @@
     <Project Path="samples/Ordering/Ordering.Domain/Ordering.Domain.csproj" />
     <Project Path="samples/Ordering/Ordering.Persistence/Ordering.Persistence.csproj" />
   </Folder>
+  <Folder Name="/benchmarks/">
+    <Project Path="benchmarks/Torpor.Benchmarks/Torpor.Benchmarks.csproj" />
+    <Project Path="benchmarks/Baselines/Ordering.Dapper/Ordering.Dapper.csproj" />
+    <Project Path="benchmarks/Baselines/Ordering.EntityFrameworkCore/Ordering.EntityFrameworkCore.csproj" />
+    <Project Path="benchmarks/Startup/Startup.DapperAot/Startup.DapperAot.csproj" />
+    <Project Path="benchmarks/Startup/Startup.EntityFrameworkCore/Startup.EntityFrameworkCore.csproj" />
+    <Project Path="benchmarks/Startup/Startup.Torpor/Startup.Torpor.csproj" />
+  </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Torpor.Tests/Torpor.Tests.csproj" />
     <Project Path="tests/Torpor.Generators.Tests/Torpor.Generators.Tests.csproj" />

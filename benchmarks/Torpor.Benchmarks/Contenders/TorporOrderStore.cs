@@ -1,0 +1,57 @@
+using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+using Ordering.Benchmarks;
+using Ordering.Domain.Orders;
+using Torpor.Sessions;
+
+namespace Torpor.Benchmarks.Contenders;
+
+/// <summary>The benchmark operations through Torpor's public session API, one session per operation.</summary>
+public sealed class TorporOrderStore(SessionFactory sessions)
+{
+    public async Task<Order?> FindAsync(OrderId id)
+    {
+        await using var session = sessions.OpenSession();
+
+        return await session.GetAsync<Order, OrderId>(id);
+    }
+
+    // Torpor has no query API yet, so loading N orders is N gets by id in one session.
+    public async Task<int> FindManyAsync(IReadOnlyList<OrderId> ids)
+    {
+        await using var session = sessions.OpenSession();
+
+        var found = 0;
+
+        foreach (var id in ids)
+        {
+            if (await session.GetAsync<Order, OrderId>(id) is not null)
+            {
+                found++;
+            }
+        }
+
+        return found;
+    }
+
+    public async Task AnnotateAsync(OrderId id)
+    {
+        await using var session = sessions.OpenSession();
+
+        var order = await session.GetAsync<Order, OrderId>(id)
+            ?? throw new InvalidOperationException($"Order {id.Value} is not seeded.");
+
+        order.Annotate(OrderNotes.Next(order.Notes));
+
+        await session.FlushAsync();
+    }
+
+    public async Task LoadUnchangedAsync(OrderId id)
+    {
+        await using var session = sessions.OpenSession();
+
+        await session.GetAsync<Order, OrderId>(id);
+        await session.FlushAsync();
+    }
+}

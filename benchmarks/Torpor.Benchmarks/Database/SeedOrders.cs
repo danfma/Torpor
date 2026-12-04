@@ -1,0 +1,69 @@
+using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+using Npgsql;
+using NpgsqlTypes;
+using Ordering.Domain.Orders;
+
+namespace Torpor.Benchmarks.Database;
+
+/// <summary>
+/// The seeded rows, with identifiers every process can recompute: BenchmarkDotNet runs each
+/// benchmark in its own process, so they are derived from the row number, never stored.
+/// </summary>
+public static class SeedOrders
+{
+    /// <summary>The number of seeded rows.</summary>
+    public const int Count = 1_000;
+
+    /// <summary>The row number of the order every get-by-id reads.</summary>
+    public const int ReadRow = 1;
+
+    /// <summary>The row number of the order every load-modify-flush and unchanged flush loads.</summary>
+    public const int WrittenRow = 500;
+
+    /// <summary>Gets the identifier of the row with the given number (1-based).</summary>
+    public static OrderId IdAt(int row) =>
+        OrderId.From(new Guid($"00000000-0000-4000-8000-{row:D12}"));
+
+    /// <summary>Gets the identifiers of the first <paramref name="count"/> rows.</summary>
+    public static IReadOnlyList<OrderId> FirstIds(int count)
+    {
+        var ids = new OrderId[count];
+
+        for (var row = 1; row <= count; row++)
+        {
+            ids[row - 1] = IdAt(row);
+        }
+
+        return ids;
+    }
+
+    /// <summary>
+    /// Inserts every row with binary COPY. Each row is a placed order with notes, so hydration reads
+    /// every column, including the nullable ones, with a value.
+    /// </summary>
+    public static async Task InsertAsync(NpgsqlConnection connection)
+    {
+        await using var writer = await connection.BeginBinaryImportAsync(
+            "COPY orders (id, number, status, notes, placed_at, version, total_amount, total_currency) FROM STDIN (FORMAT BINARY)"
+        );
+
+        var placedAt = new DateTimeOffset(2026, 12, 1, 12, 0, 0, TimeSpan.Zero);
+
+        for (var row = 1; row <= Count; row++)
+        {
+            await writer.StartRowAsync();
+            await writer.WriteAsync(IdAt(row).Value, NpgsqlDbType.Uuid);
+            await writer.WriteAsync($"2026-{row:D6}", NpgsqlDbType.Text);
+            await writer.WriteAsync("placed", NpgsqlDbType.Text);
+            await writer.WriteAsync("Seeded order", NpgsqlDbType.Text);
+            await writer.WriteAsync(placedAt, NpgsqlDbType.TimestampTz);
+            await writer.WriteAsync(1, NpgsqlDbType.Integer);
+            await writer.WriteAsync(99.90m + row, NpgsqlDbType.Numeric);
+            await writer.WriteAsync("BRL", NpgsqlDbType.Text);
+        }
+
+        await writer.CompleteAsync();
+    }
+}

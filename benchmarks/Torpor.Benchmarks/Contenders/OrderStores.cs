@@ -1,0 +1,148 @@
+using System;
+using System.Collections.Generic;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Npgsql;
+using Ordering.Dapper.Orders;
+using Ordering.EntityFrameworkCore;
+using Ordering.EntityFrameworkCore.CompiledModel;
+using Ordering.EntityFrameworkCore.RuntimeBuiltModel;
+using Ordering.Persistence;
+using Torpor.Benchmarks.Contenders.Hibernate;
+using Torpor.Npgsql;
+using Torpor.Sessions;
+
+namespace Torpor.Benchmarks.Contenders;
+
+/// <summary>
+/// The stores of the libraries opened so far, each over its own connection pool and set up as its
+/// documentation recommends: Torpor over a slim Npgsql data source, EF Core with pooled contexts,
+/// Dapper over a pooled data source, NHibernate with its own Npgsql connections. A benchmark opens
+/// only the library it measures, so the Native AOT runs never touch the reflection-based ones; the
+/// host's verification opens all six. The properties of libraries not opened stay null.
+/// </summary>
+public sealed class OrderStores : IDisposable
+{
+    private readonly string _connectionString;
+    private readonly Stack<IDisposable> _resources = new();
+
+    public OrderStores(string connectionString) => _connectionString = connectionString;
+
+    public TorporOrderStore Torpor { get; private set; } = null!;
+
+    public EfCoreOrderStore EfCore { get; private set; } = null!;
+
+    public CompiledOrderStore EfCoreCompiled { get; private set; } = null!;
+
+    public DapperOrderStore Dapper { get; private set; } = null!;
+
+    public DapperAotOrderStore DapperAot { get; private set; } = null!;
+
+    public NHibernateOrderStore NHibernate { get; private set; } = null!;
+
+    public void OpenTorpor() =>
+        Torpor = Own(
+            new NpgsqlSlimDataSourceBuilder(_connectionString).Build(),
+            source => new TorporOrderStore(
+                SessionFactory.Create(NpgsqlProvider.Create(source), OrderingMappings.AddTo)
+            )
+        );
+
+    public void OpenEfCore() =>
+        EfCore = Own(NpgsqlDataSource.Create(_connectionString), source => new EfCoreOrderStore(
+            new PooledDbContextFactory<OrderingContext>(
+                OrderingContextOptions.For<OrderingContext>(source)
+            )
+        ));
+
+    public void OpenEfCoreCompiled() =>
+        EfCoreCompiled = Own(
+            NpgsqlDataSource.Create(_connectionString),
+            source => new CompiledOrderStore(
+                new PooledDbContextFactory<CompiledOrderingContext>(
+                    OrderingContextOptions.For<CompiledOrderingContext>(source)
+                )
+            )
+        );
+
+    public void OpenDapper() =>
+        Dapper = Own(NpgsqlDataSource.Create(_connectionString), source => new DapperOrderStore(
+            source
+        ));
+
+    public void OpenDapperAot() =>
+        DapperAot = Own(
+            NpgsqlDataSource.Create(_connectionString),
+            source => new DapperAotOrderStore(source)
+        );
+
+    public void OpenNHibernate() =>
+        NHibernate = Own(
+            OrderHibernateMapping.BuildSessionFactory(_connectionString),
+            factory => new NHibernateOrderStore(factory)
+        );
+
+    /// <summary>Disposes every pool and session factory opened, the last one first.</summary>
+    public void Dispose() => DisposeFrom(_resources);
+
+    /// <summary>Takes ownership of <paramref name="resource"/> once the store over it is built.</summary>
+    private TStore Own<TResource, TStore>(TResource resource, Func<TResource, TStore> build)
+        where TResource : IDisposable
+    {
+        try
+        {
+            var store = build(resource);
+
+            _resources.Push(resource);
+
+            return store;
+        }
+        catch
+        {
+            resource.Dispose();
+
+            throw;
+        }
+    }
+
+    /// <summary>Opens all six libraries, for the host's verification.</summary>
+    public static OrderStores OpenAll(string connectionString)
+    {
+        var stores = new OrderStores(connectionString);
+
+        try
+        {
+            stores.OpenTorpor();
+            stores.OpenEfCore();
+            stores.OpenEfCoreCompiled();
+            stores.OpenDapper();
+            stores.OpenDapperAot();
+            stores.OpenNHibernate();
+
+            return stores;
+        }
+        catch
+        {
+            stores.Dispose();
+
+            throw;
+        }
+    }
+
+    // Recursion through finally: a resource that fails to dispose does not leak the rest.
+    private static void DisposeFrom(Stack<IDisposable> resources)
+    {
+        if (!resources.TryPop(out var resource))
+        {
+            return;
+        }
+
+        try
+        {
+            resource.Dispose();
+        }
+        finally
+        {
+            DisposeFrom(resources);
+        }
+    }
+}

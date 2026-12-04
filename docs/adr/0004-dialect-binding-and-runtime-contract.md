@@ -91,7 +91,8 @@ var provider = NpgsqlProvider.Create(dataSource);   // PostgreSqlDialect + Npgsq
 ```
 
 **Option C: a dialect fixed at compile time.** The generator emits PostgreSQL SQL directly. This
-contradicts §4 ("the dialect is injected into the `ISessionFactory` configuration"). Rejected.
+contradicts §4 ("the dialect is injected into the `ISessionFactory` configuration" (then
+`ISessionFactory`; now `SessionFactory`)). Rejected.
 
 | | A | B | C |
 |---|---|---|---|
@@ -499,7 +500,9 @@ Prototypes 1 (runtime side), 4 (session side), 6 and 8. These details were left 
 - **Prototype 8 results.** Native AOT, osx-arm64, .NET 10, best of 5 × 20M calls. A second
   implementation of each interface was present, so whole-program analysis could not devirtualize.
   The spike needed `InternalsVisibleTo` to reach the sealed `Session`, so it was removed after the
-  measurement. Slice 6 benchmarks re-measure.
+  measurement. Slice 6 re-measured (a) and (d) against the real session and binder, and (c) only
+  indirectly, through an identity-map hit:
+  [`docs/benchmarks/0001-walking-skeleton.md`](../benchmarks/0001-walking-skeleton.md).
 
   | Case | ns/op | B/op |
   |---|---|---|
