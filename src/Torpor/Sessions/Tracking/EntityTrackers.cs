@@ -7,21 +7,16 @@ namespace Torpor.Sessions.Tracking;
 /// The trackers of one session, one per entity type it touched, created from the catalog on first
 /// use: found by entity slot, for lookup, and kept in creation order, for flush order.
 /// </summary>
-/// <remarks>
-/// A struct with only read-only references, held in a read-only field of the session, so it adds
-/// no allocation per session; every copy shares the same trackers. <c>default</c> is not usable.
-/// </remarks>
-internal readonly struct EntityTrackers
+internal sealed class EntityTrackers
 {
     private readonly CompiledCatalog _catalog;
     private readonly EntityTracker?[] _bySlot;
-    private readonly List<EntityTracker> _inCreationOrder;
+    private readonly List<EntityTracker> _inCreationOrder = [];
 
     public EntityTrackers(CompiledCatalog catalog)
     {
         _catalog = catalog;
         _bySlot = new EntityTracker?[catalog.SlotCount];
-        _inCreationOrder = [];
     }
 
     /// <summary>Finds or creates the tracker of an entity, checking its identifier type.</summary>
