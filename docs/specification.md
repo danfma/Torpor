@@ -118,7 +118,7 @@ are eliminated.
   struct — cache-friendly and allocation-free.
 - **ADO.NET boundary and pluggable databases:**
   - **Read:** hydration by typed getter at an ordinal (`reader.IsDBNull(i)` + `reader.GetGuid(i)` /
-    `reader.GetInt64(i)`). Per ADR-0006 (Decision 8, proposed) the ordinal comes from a column map
+    `reader.GetInt64(i)`). Per ADR-0006 (Decision 8) the ordinal comes from a column map
     resolved by name, specialized per struct so get-by-id still reads constant ordinals.
   - **Write:** generic, non-boxing parameters where the driver supports them (e.g.
     `NpgsqlParameter<T>.TypedValue`); any `DbParameter.Value` fallback is isolated in the final
@@ -164,21 +164,24 @@ No dynamic `IQueryable`, and no dependency on Dapper.AOT or other external packa
 that cannot chain with Torpor's generators.
 
 The runtime contract of native SQL, the AST, `FlushMode`, column matching and streaming is
-[ADR-0006](adr/0006-query-runtime-contract.md). It is **proposed**: the owner approves it before
-implementation, so §5.1–§5.3 below describe the intended design, not shipped behaviour. The query
+[ADR-0006](adr/0006-query-runtime-contract.md), **accepted** by the owner on 2026-12-04. It is not
+implemented yet, so §5.1–§5.3 below describe the decided design, not shipped behaviour. The query
 API follows NHibernate's names (`CreateSQLQuery`, `AddEntity`, `List`, `UniqueResult`,
 `ExecuteUpdate`, `SetResultTransformer(Transformers.AliasToBean<T>())`).
 
 ### 5.1 Neutral SQL AST
 
-Statements are described by a lightweight, immutable SQL syntax tree (the "SqlAst": internal
-node types under `SqlStatement`, namespace `Torpor.Sql.Syntax`). The active dialect renders it to
-database-specific SQL, writing placeholders in the binder's style, and the core caches the text —
-keeping the database pluggable. Dialects live in the core and `ISqlDialect` is not an external
-extension point. The generated entity statements (get by id, insert, update) are built by the core
-from `EntityShape` when the `SessionFactory` is built, not by the generator. Later compiled query
-styles follow the same model: their generated code emits a public description of the query, and
-the core builds the nodes from it, because generated code cannot name the internal nodes. Native SQL (`session.CreateSQLQuery($"...")`) does not go
+Statements are described by a lightweight, immutable SQL syntax tree (the "SqlAst": public node
+types under `SqlStatement` and `SqlExpression`, created by validating static factories, namespace
+`Torpor.Sql.Syntax`, together with `ISqlDialect` and `SqlTextWriter`). The active dialect renders
+it to database-specific SQL by double dispatch (one `ISqlDialect.Write` method per node, so a new
+node, or a new operator, which is always a new node, is a compile error in every dialect), writing
+placeholders in the binder's style,
+and the core caches the text — keeping the database pluggable. `ISqlDialect` is a public extension
+point: Torpor's dialects live in the core, and a third party may ship its own. The generated
+entity statements (get by id, insert, update) are built by the core from `EntityShape` when the
+`SessionFactory` is built, not by the generator. Later compiled query styles can build the public
+nodes directly in generated code. Native SQL (`session.CreateSQLQuery($"...")`) does not go
 through the AST ([ADR-0006](adr/0006-query-runtime-contract.md), Decisions 1 and 2).
 
 ### 5.2 Zero-boxing parameter transport
@@ -197,7 +200,7 @@ through the AST ([ADR-0006](adr/0006-query-runtime-contract.md), Decisions 1 and
 
 | # | Style | API | Use case | Mechanism |
 |---|---|---|---|---|
-| 1 | Intercepted fluent | `session.Query<T>()` | Fixed, everyday queries | C# interceptors capture locals into generated stack structs; a description of the query is generated at compile time, and the core builds the AST (`SqlStatement`) from it (ADR-0006, Decision 1). |
+| 1 | Intercepted fluent | `session.Query<T>()` | Fixed, everyday queries | C# interceptors capture locals into generated stack structs; the generated code builds the public AST nodes (`SqlStatement`) at compile time (ADR-0006, Decision 1). |
 | 2 | Descriptor-based dynamic | `session.Criteria<T>()` | Search screens with many runtime `if`s | Static generated descriptors (`OrderProps.Total`); no `Expression`, no reflection. |
 | 3 | Compiled HQL | `[Hql("...")]` on `partial` methods | Complex, named queries | Validated against the domain model at compile time; invalid properties or types are **build errors**. |
 | 4 | Native interpolated SQL | `session.CreateSQLQuery($"...")` | Hand-written SQL, DTO projection | NHibernate's API: `AddEntity<T>()` (tracked entities), `SetResultTransformer(Transformers.AliasToBean<SummaryDto>())` (generated, intercepted), `UniqueResult<T>()`/`List<T>()` (scalars), `ExecuteUpdate()`; replaces Dapper inside the same transaction. Safe composition (InterpolatedSql-style) is deferred (ADR-0006). |
@@ -224,7 +227,7 @@ through the AST ([ADR-0006](adr/0006-query-runtime-contract.md), Decisions 1 and
 | Package | Installed in | Depends on | Contents |
 |---|---|---|---|
 | `Torpor.Domain` (optional) | Domain project | nothing | Zero-dependency analyzer/generator that injects the public `LazyRef<T, TId>` / `LazyValue<T>` structs into `<RootNamespace>.LazyLoading` and ships the `DiagnosticSuppressor` for ORM-written fields. No runtime DLL. |
-| `Torpor` | Infrastructure project | BCL (`System.Data.Common`) only | Core: `ISession`, `SessionFactory`, the SQL AST, `SqlQueryHandler`, mapping / `[UnsafeAccessor]` source generator, the **ports** adapters implement (parameter binding, failure classification (`IFailureClassifier`), L2 cache store), plus the provider's `WriteBatching` capability. The SQL dialects live here too: an adapter selects one (`ISqlDialect`) but cannot implement it (ADR-0006, Decision 1). PostgreSQL's dialect and failure classifier live here. |
+| `Torpor` | Infrastructure project | BCL (`System.Data.Common`) only | Core: `ISession`, `SessionFactory`, the SQL AST, `SqlQueryHandler`, mapping / `[UnsafeAccessor]` source generator, the **ports** adapters implement (SQL dialect (`ISqlDialect`, with the public AST nodes it renders; ADR-0006, Decision 1), parameter binding, failure classification (`IFailureClassifier`), L2 cache store), plus the provider's `WriteBatching` capability. PostgreSQL's dialect and failure classifier live here. |
 | `Torpor.Npgsql` | Infrastructure project | `Torpor` (with its generator and build targets flowing to consumers, also through project references; ADR-0006 Decision 7), Npgsql | `NpgsqlProvider` (the core's PostgreSQL dialect + `NpgsqlParameterBinder`, with `WriteBatching.Atomic` and the core's `PostgreSqlFailureClassifier`): zero-boxing writes via `NpgsqlParameter<T>.TypedValue`, typed NULLs, Native AOT-safe with `NpgsqlSlimDataSourceBuilder` (ADR-0004, Slice 4). |
 | `Torpor.SqlClient` | Infrastructure project | `Torpor`, Microsoft.Data.SqlClient | *Planned:* `SqlClientProvider` (a core SQL Server dialect + the SqlClient parameter binder). |
 | `Torpor.Sqlite` | Infrastructure / tests | `Torpor`, Microsoft.Data.Sqlite | *Planned:* `SqliteProvider` (a core SQLite dialect + the Microsoft.Data.Sqlite parameter binder), also for fast in-memory tests. |
@@ -259,7 +262,7 @@ corresponding feature is implemented.
    reference the Torpor generator, not just the infrastructure project that holds the mappings.
    *Decided by [ADR-0003](adr/0003-generator-placement.md):* the generator ships inside the
    `Torpor` package, so every project using the API runs it. Confirm when interceptors are built.
-   [ADR-0006](adr/0006-query-runtime-contract.md) (Decision 7, proposed) uses this for projections:
+   [ADR-0006](adr/0006-query-runtime-contract.md) (Decision 7) uses this for projections:
    the package's `build`/`buildTransitive` `.targets` append `Torpor.Generated` to
    `InterceptorsNamespaces`, and an open generic call site or a method group, which no interceptor
    can rewrite, is a diagnostic plus a run-time `NotSupportedException`. The generator must also
@@ -319,7 +322,9 @@ corresponding feature is implemented.
     in the core (`Torpor.Sql.Dialects`), and each adapter package holds a parameter binder plus its
     provider factory. Other database knowledge, such as which SQLSTATEs leave a write's outcome
     unknown (`Torpor.Sql.Failures`), also lives in the core; the factory only wires it.
-    `Torpor.Npgsql` is the first (Phase 3, Slice 4).
+    `Torpor.Npgsql` is the first (Phase 3, Slice 4). [ADR-0006](adr/0006-query-runtime-contract.md)
+    (Decision 1) moves the port `ISqlDialect` to `Torpor.Sql.Syntax`, next to the public AST
+    nodes, and lets third parties implement it; Torpor's own dialects stay in `Torpor.Sql.Dialects`.
 12. **Converter placement and overlap.** Domain projects must not reference Torpor (§2), so
     `IValueConverter<,>` implementations belong to the infrastructure, never to the value object
     itself. Its relationship with the generated `ISqlParamBinder<T>` (§5.2), null/`DBNull` handling
@@ -438,3 +443,22 @@ corresponding feature is implemented.
    - the API shape (a separate `IStatelessSession` from `SessionFactory`, as in NHibernate);
    - whether explicit batching is offered on top of immediate execution;
    - how lazy references behave on detached entities.
+6. **Pessimistic locking and isolation level (NHibernate parity).** Torpor's transactions are
+   implicit by default and explicit for control (ADR-0006, Decision 9). Control is limited today:
+   `ISession.BeginTransaction()` takes no isolation level, and there is no row locking.
+   NHibernate offers both:
+   - `ISession.BeginTransaction(IsolationLevel)`;
+   - `LockMode` (`Read`, `Upgrade`, `UpgradeNoWait`, `Write`) through `Get(id, LockMode.Upgrade)`,
+     `ISession.Lock(entity, LockMode)` and a query's `SetLockMode`, rendered per dialect (PostgreSQL
+     `SELECT … FOR UPDATE` / `FOR UPDATE NOWAIT`).
+
+   Planned: both, with NHibernate's names. Open, decide in its ADR:
+   - how a lock mode reaches the AST and the dialect (a clause node, so a dialect must render it);
+   - what `Lock` does to an entity that is already loaded (re-select with the lock, or check the
+     version);
+   - whether a lock outside an explicit transaction is an error, since an implicit transaction
+     would release it at once.
+
+Items that need new AST nodes (JSON paths and predicates in item 4, the lock clause in item 6)
+break every third-party dialect, because each node adds an `ISqlDialect.Write` overload
+(ADR-0006, Decision 1). After 1.0 they ship only in a major release.
