@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Ordering.Domain.Orders;
@@ -126,6 +127,53 @@ public sealed class GetInTransactionTests
     }
 
     [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AWrongValueTypeFromATypedGetterLeavesTheTransactionCommittable(SessionApi api)
+    {
+        var scenario = new SessionScenario();
+        await using var session = scenario.Factory.OpenSession();
+        var transaction = await session.Begin(api);
+
+        // GetInt32 on a text value fails on the client (InvalidCastException), after the row arrived.
+        scenario.Database.ReturnsRow([
+            .. OrderRows.Columns(Id, "placed", null, null).Select(WithTextVersion),
+        ]);
+
+        await Assert
+            .That(async () => await session.Get<Order, OrderId>(api, OrderId.From(Id)))
+            .Throws<InvalidCastException>();
+
+        await transaction.Commit(api);
+
+        await Assert.That(scenario.Database.Events).IsEqualTo("open,begin,commit");
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ADriverErrorOutsideATransactionLeavesTheSessionUsable(SessionApi api)
+    {
+        var scenario = new SessionScenario();
+        await using var session = scenario.Factory.OpenSession();
+
+        scenario.Database.FailsCommand(
+            failure: new FakeDbException("canceling statement", "57014")
+        );
+
+        await Assert
+            .That(async () => await session.Get<Order, OrderId>(api, OrderId.From(Id)))
+            .Throws<FakeDbException>();
+
+        scenario.Database.ReturnsRow(OrderRows.Columns(Id, "placed", null, null));
+
+        var order = await session.Get<Order, OrderId>(api, OrderId.From(Id));
+
+        await Assert.That(order).IsNotNull();
+        await Assert.That(scenario.Database.Events).IsEqualTo("open");
+    }
+
+    [Test]
     public async Task ACancelledTokenBeforeAnyIoLeavesTheTransactionCommittable()
     {
         var scenario = new SessionScenario();
@@ -146,6 +194,10 @@ public sealed class GetInTransactionTests
         await Assert.That(scenario.Database.Commands).Count().IsEqualTo(0);
         await Assert.That(scenario.Database.Events).IsEqualTo("open,begin,commit");
     }
+
+    private static (string Name, object? Value) WithTextVersion(
+        (string Name, object? Value) column
+    ) => column.Name == "version" ? (column.Name, "three") : column;
 
     private static async Task AssertRollbackOnly(
         SessionScenario scenario,

@@ -76,6 +76,19 @@ public sealed class NpgsqlParameterBinderTests
     }
 
     [Test]
+    public async Task AddRejectsANullNullableBeforeItsNullCheck()
+    {
+        var parameters = new NpgsqlCommand().Parameters;
+
+        // Not ArgumentNullException ("bind a NULL with AddNull<T>"), which would send the caller to
+        // AddNull<int?>: the Nullable<X> check runs first and names AddNull<Int32>.
+        await Assert
+            .That(() => NpgsqlParameterBinder.Instance.Add<int?>(parameters, null))
+            .ThrowsExactly<ArgumentException>()
+            .WithMessageContaining("AddNull<Int32>");
+    }
+
+    [Test]
     public async Task AddNullRejectsANullableValueType()
     {
         var parameters = new NpgsqlCommand().Parameters;

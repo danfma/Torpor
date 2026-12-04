@@ -4,6 +4,8 @@ using System.Collections.Generic;
 using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace Torpor.Samples.Tests.Orders;
 
@@ -13,7 +15,8 @@ namespace Torpor.Samples.Tests.Orders;
 /// column is read, so tests can prove that typed getters are used and <see cref="GetValue"/>, the
 /// boxing path, is not. With <c>hasRow</c> false it is an empty result: the first
 /// <see cref="Read"/> returns false. With <c>failure</c>, its <see cref="Read"/> or its dispose
-/// throws, as a driver that loses the connection there would.
+/// throws, as a driver that loses the connection there would. Its async read and dispose yield
+/// before they run, so they complete asynchronously, as a driver waiting for the network does.
 /// </summary>
 internal sealed class RowReader(
     IReadOnlyList<(string Name, object? Value)> columns,
@@ -61,6 +64,15 @@ internal sealed class RowReader(
         _read = true;
 
         return hasRow;
+    }
+
+    public override async Task<bool> ReadAsync(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        await Task.Yield();
+
+        return Read();
     }
 
     public override bool NextResult() => false;
@@ -155,6 +167,12 @@ internal sealed class RowReader(
         {
             base.Dispose(disposing);
         }
+    }
+
+    public override async ValueTask DisposeAsync()
+    {
+        await Task.Yield();
+        await base.DisposeAsync();
     }
 
     private T Typed<T>(string getter, int ordinal)
