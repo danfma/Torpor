@@ -53,58 +53,58 @@ decisions, anything needed to continue with zero context); run the phase's
 done, fill in **Final Recap** and **Deployment Plan**.
 
 ## Phase 1: ADR-0006, query runtime contract
-Status: Not started
+Status: In progress (ADR-0006 proposed; awaiting review and owner approval)
 
-- [ ] Write `docs/adr/0006-query-runtime-contract.md` (context, options, decision, consequences,
+- [x] Write `docs/adr/0006-query-runtime-contract.md` (context, options, decision, consequences,
   evidence). It amends ADR-0004 where stated below, and decides:
-  - [ ] **Public contract breaks.** `ISqlDialect` (from `SelectById`/`Insert`/`Update(EntityShape,
+  - [x] **Public contract breaks.** `ISqlDialect` (from `SelectById`/`Insert`/`Update(EntityShape,
     …)` to rendering nodes) and `IEntityPersistence.Hydrate` (receiving a column map) change; record
     them as deliberate pre-release breaks (`refactor!:`) with the owner's decision, as ADR-0004 did
     for the binder.
-  - [ ] **Native SQL and the AST.** Whether native SQL goes through the AST (a literal-text node
+  - [x] **Native SQL and the AST.** Whether native SQL goes through the AST (a literal-text node
     plus parameters) or not, and who writes its placeholders (the handler with the binder's
     `PlaceholderWriter`?), given that `ISqlDialect` guarantees a column context only for what it
     renders.
-  - [ ] **AST and dialect (amends ADR-0004, Decision 1).** The minimal `SqlAst` (select list,
+  - [x] **AST and dialect (amends ADR-0004, Decision 1).** The minimal `SqlAst` (select list,
     from, where, parameters, order by, limit/offset, insert, update): immutable node types and
     their business namespace. `ISqlDialect` renders nodes to text and stays stateless; placeholders
     come from the binder's `PlaceholderStyle` (driver knowledge, ADR-0004), not from the dialect.
     Who caches rendered text (`EntityStatements` today, a query-side equivalent), with what key and
     what bound. Who builds the AST of the generated statements: the generator at build time (as
     spec §5.1 says) or the core from `EntityShape` when the factory is built.
-  - [ ] **Interpolated handler (spec §5.2).** `TorporSqlInterpolatedHandler` with generic
+  - [x] **Interpolated handler (spec §5.2).** `TorporSqlInterpolatedHandler` with generic
     `AppendFormatted<T>` and no boxing; what is a parameter vs a literal fragment; how unsafe string
     concatenation is prevented; how parameter values survive from the `$"..."` call to deferred
     execution (`.ProjectTo<T>().ToList()`): spec §5.2's columnar `ParamBuffer`, or building the
     command at once. Whether safe fragment composition (spec §5.3, "InterpolatedSql-style") is in
     this plan or deferred. Whether `Scalar<T>` accepts value objects (`Scalar<OrderId>`, read
     through a generated converter) in this plan.
-  - [ ] **Typed NULLs without a column context.** ADR-0004 (Slice 4) requires query APIs to type a
+  - [x] **Typed NULLs without a column context.** ADR-0004 (Slice 4) requires query APIs to type a
     NULL placeholder that has no column context (`SELECT $1`, `$1 IS NULL`, function arguments);
     decide how the handler does it.
-  - [ ] **Value objects as parameters across projects (ADR-0003, spec §7 risk 3).** Generated
+  - [x] **Value objects as parameters across projects (ADR-0003, spec §7 risk 3).** Generated
     binders are internal to the mapping assembly; a `session.Sql` call in another project needs
     either an interceptor in that compilation or a runtime registry keyed by a static slot (like
     `EntitySlot`). Choose one, with AOT and no reflection.
-  - [ ] **API shape** (NHibernate's `CreateSQLQuery`/`AddEntity`/`SetResultTransformer` as
+  - [x] **API shape** (NHibernate's `CreateSQLQuery`/`AddEntity`/`SetResultTransformer` as
     reference): entity results, `ProjectTo<T>()`, `Scalar<T>()` (with `Scalar<int>` vs
     `Scalar<int?>` on SQL `NULL`, and on 0 or 2+ rows), `ExecuteNonQuery`, and the materializers,
     including whether `SingleOrDefault` exists. What happens when a multi-column value object
     (e.g. `Money`) is interpolated as a parameter.
-  - [ ] **Projection discovery.** Interceptor on `ProjectTo<T>()` vs an attribute on the DTO,
+  - [x] **Projection discovery.** Interceptor on `ProjectTo<T>()` vs an attribute on the DTO,
     judged on: the dependency direction (domain and shared contracts never reference `Torpor`,
     spec §2 and §6), ADR-0003 finding 2 (a reference assembly exposes public members only, which
     matters for records with constructors or `init`), and ADR-0003's generator-in-every-project
     rule. If interceptors win: how the `Torpor` package enables them (`InterceptorsNamespaces`)
     and what happens at open-generic call sites, which interceptors cannot rewrite. Supported DTO
     shapes (positional records, `init`/`set` properties, value-object members).
-  - [ ] **Column matching (amends ADR-0004, Decision 4).** Entities and DTOs match columns by name,
+  - [x] **Column matching (amends ADR-0004, Decision 4).** Entities and DTOs match columns by name,
     resolved to ordinals once per query shape; the shape key and the bound of that cache (dynamic
     interpolation creates unbounded shapes); how `IEntityPersistence.Hydrate`, which reads fixed
     ordinals today, receives the column map; the matching rules (mapped column name vs member
     name, case sensitivity, duplicate names from joins); the error for a missing or extra column;
     duplicate entity rows in a list.
-  - [ ] **`FlushMode`.** `Auto`, `Commit`, `Manual` on the session; NHibernate 5.7.1's real
+  - [x] **`FlushMode`.** `Auto`, `Commit`, `Manual` on the session; NHibernate 5.7.1's real
     behaviour verified by an executable parity test against the NHibernate contender (inside and
     outside a transaction, with and without declared query spaces like `AddSynchronizedQuerySpace`);
     for `ExecuteNonQuery` under `Auto` outside a transaction, whether the flush and the command are
@@ -115,13 +115,13 @@ Status: Not started
     interact with ADR-0004's "commit flushes first". A native command or read that fails inside the
     user's transaction: does it make the transaction rollback-only, like a failed flush does
     (ADR-0004)? Every deviation from NHibernate goes back to the owner.
-  - [ ] **Streaming and connection lifetime.** Closes ADR-0004's "Not decided here: connection
+  - [x] **Streaming and connection lifetime.** Closes ADR-0004's "Not decided here: connection
     lifetime" (Slice 3, sessions): the connection stays open during iteration, and a second
     command on the session while a reader is open is rejected (or not) with a clear error; what
     `Dispose`, `Commit` and `Rollback` do while a stream is open.
-  - [ ] **Identity map for entity results.** A loaded instance is reused and its state is not
+  - [x] **Identity map for entity results.** A loaded instance is reused and its state is not
     overwritten by the query row, as in NHibernate.
-  - [ ] **Where query execution lives.** A collaborator of its own (e.g. `Torpor.Sessions.Queries`)
+  - [x] **Where query execution lives.** A collaborator of its own (e.g. `Torpor.Sessions.Queries`)
     built from three composed axes, so they do not multiply into one class per combination: one
     row source, one row reader per result shape (entity, DTO, scalar), and one materializer per
     cardinality (list, single, first-or-default, stream), each sync and async; plus the flush

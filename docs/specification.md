@@ -162,19 +162,30 @@ loading, and the L2 cache.
 No dynamic `IQueryable`, and no dependency on Dapper.AOT or other external packages that box or
 that cannot chain with Torpor's generators.
 
+The runtime contract of native SQL, the AST, `FlushMode`, column matching and streaming is
+[ADR-0006](adr/0006-query-runtime-contract.md) (proposed; the owner approves it before
+implementation).
+
 ### 5.1 Neutral SQL AST
 
-Compiled queries produce a lightweight, immutable SQL syntax tree (`SqlAst`) at build time. On first
-execution, the active dialect translates the `SqlAst` into database-specific SQL and caches the final
-string — keeping the database pluggable.
+Statements are described by a lightweight, immutable SQL syntax tree (`SqlAst`, namespace
+`Torpor.Sql.Syntax`). The active dialect renders it to database-specific SQL, writing placeholders
+in the binder's style, and the core caches the text — keeping the database pluggable. The
+generated entity statements (get by id, insert, update) are built by the core from `EntityShape`
+when the `SessionFactory` is built, not by the generator; later compiled query styles may build
+theirs at build time. Native SQL (`session.Sql`) does not go through the AST
+([ADR-0006](adr/0006-query-runtime-contract.md), Decisions 1 and 2).
 
 ### 5.2 Zero-boxing parameter transport
 
 - A custom `[InterpolatedStringHandler]` (`TorporSqlInterpolatedHandler`) with generic
-  `AppendFormatted<T>(T value)` overloads and support for generated `ISqlParamBinder<T>` for value
-  objects.
-- Parameters are stored in columnar buffers typed per primitive (`ParamBuffer`); placeholders are
-  rewritten for the active dialect (`$1` vs `@p0`).
+  `AppendFormatted<T>(T value)` overloads. Every hole is a parameter, never SQL text. Value objects
+  bind through the generated conversions the mapping assembly registers (the generated
+  `ISqlParamBinder<T>` of ADR-0004), found at run time by a static slot.
+- Each value is bound at once, through `IParameterBinder.Add<T>`, into the parameters of the
+  command the query will execute; there is no intermediate `ParamBuffer`. The handler writes each
+  placeholder in the style the binder declares (`$1` for Npgsql, `@p0` for named drivers); nothing
+  is rewritten afterwards ([ADR-0006](adr/0006-query-runtime-contract.md), Decisions 3 to 5).
 
 ### 5.3 Four integrated query styles
 
@@ -183,7 +194,7 @@ string — keeping the database pluggable.
 | 1 | Intercepted fluent | `session.Query<T>()` | Fixed, everyday queries | C# interceptors capture locals into generated stack structs; the `SqlAst` is built at compile time. |
 | 2 | Descriptor-based dynamic | `session.Criteria<T>()` | Search screens with many runtime `if`s | Static generated descriptors (`OrderProps.Total`); no `Expression`, no reflection. |
 | 3 | Compiled HQL | `[Hql("...")]` on `partial` methods | Complex, named queries | Validated against the domain model at compile time; invalid properties or types are **build errors**. |
-| 4 | Native interpolated SQL | `session.Sql($"...")` | Hand-written SQL, DTO projection | Safe composition (InterpolatedSql-style), `ProjectTo<SummaryDto>()`; replaces Dapper inside the same transaction. |
+| 4 | Native interpolated SQL | `session.Sql($"...")` | Hand-written SQL, DTO projection | Tracked entities, `ProjectTo<SummaryDto>()`, scalars and commands; replaces Dapper inside the same transaction. Safe composition (InterpolatedSql-style) is deferred (ADR-0006). |
 
 ### 5.4 Safe value-object semantics in filters
 
