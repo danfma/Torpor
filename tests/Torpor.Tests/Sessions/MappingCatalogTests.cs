@@ -4,6 +4,9 @@ using System.Threading.Tasks;
 using Torpor.Sessions;
 using Torpor.Sql;
 using Torpor.Sql.Binding;
+using Torpor.Sql.Dialects;
+using Torpor.Sql.Providers;
+using Torpor.Tests.Sql.Providers;
 
 namespace Torpor.Tests.Sessions;
 
@@ -16,20 +19,25 @@ public sealed class MappingCatalogTests
 
         catalog.Add<WidgetPersistence, Widget, int, WidgetSnapshot>();
 
-        var found = catalog.TryGet<Widget, int>(out var model);
+        var model = catalog.Models[EntitySlot<Widget>.Index];
 
-        await Assert.That(found).IsTrue();
+        await Assert
+            .That(model)
+            .IsTypeOf<EntityModel<Widget, int, WidgetSnapshot, WidgetPersistence>>();
         await Assert.That(model!.Shape.Table).IsEqualTo("widgets");
         await Assert.That(model.EntityName).Contains(nameof(Widget));
+        await Assert.That(Compile(catalog).CreateTracker<Widget, int>()).IsNotNull();
     }
 
     [Test]
     public async Task ReportsAnUnregisteredEntityAsMissing()
     {
-        var catalog = new MappingCatalog();
+        var compiled = Compile(new MappingCatalog());
 
-        await Assert.That(catalog.TryGet<Gadget, int>(out var model)).IsFalse();
-        await Assert.That(model).IsNull();
+        await Assert
+            .That(() => compiled.CreateTracker<Gadget, int>())
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("has no mapping");
     }
 
     [Test]
@@ -37,7 +45,12 @@ public sealed class MappingCatalogTests
     {
         new MappingCatalog().Add<WidgetPersistence, Widget, int, WidgetSnapshot>();
 
-        await Assert.That(new MappingCatalog().TryGet<Widget, int>(out _)).IsFalse();
+        var compiled = Compile(new MappingCatalog());
+
+        await Assert
+            .That(() => compiled.CreateTracker<Widget, int>())
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("has no mapping");
     }
 
     [Test]
@@ -86,8 +99,10 @@ public sealed class MappingCatalogTests
 
         catalog.Add<WidgetPersistence, Widget, int, WidgetSnapshot>();
 
+        var compiled = Compile(catalog);
+
         await Assert
-            .That(() => catalog.TryGet<Widget, Guid>(out _))
+            .That(() => compiled.CreateTracker<Widget, Guid>())
             .Throws<InvalidOperationException>()
             .WithMessageContaining("'System.Int32'")
             .And.WithMessageContaining("'System.Guid'");
@@ -102,9 +117,11 @@ public sealed class MappingCatalogTests
         catalog.Add<GadgetPersistence, Gadget, int, WidgetSnapshot>();
         catalog.Add<SprocketPersistence, Sprocket, int, WidgetSnapshot>();
 
-        await Assert.That(catalog.TryGet<Widget, int>(out _)).IsTrue();
-        await Assert.That(catalog.TryGet<Gadget, int>(out _)).IsTrue();
-        await Assert.That(catalog.TryGet<Sprocket, int>(out _)).IsTrue();
+        var compiled = Compile(catalog);
+
+        await Assert.That(compiled.CreateTracker<Widget, int>()).IsNotNull();
+        await Assert.That(compiled.CreateTracker<Gadget, int>()).IsNotNull();
+        await Assert.That(compiled.CreateTracker<Sprocket, int>()).IsNotNull();
     }
 
     [Test]
@@ -114,8 +131,10 @@ public sealed class MappingCatalogTests
 
         catalog.Add<WidgetPersistence, Widget, int, WidgetSnapshot>();
 
+        var compiled = Compile(catalog);
+
         await Assert
-            .That(() => catalog.TryGet<Widget, Guid>(out _))
+            .That(() => compiled.CreateTracker<Widget, Guid>())
             .Throws<InvalidOperationException>()
             .WithMessageContaining("Int32");
     }
@@ -126,12 +145,16 @@ public sealed class MappingCatalogTests
         var catalog = new MappingCatalog();
 
         catalog.Add<WidgetPersistence, Widget, int, WidgetSnapshot>();
-        catalog.TryGet<Widget, int>(out var model);
-
-        model!.Verify();
+        Compile(catalog);
 
         await Assert.That(WidgetPersistence.VerifyCalls).IsGreaterThan(0);
     }
+
+    private static CompiledCatalog Compile(MappingCatalog catalog) =>
+        CompiledCatalog.Compile(
+            catalog.Models,
+            new DatabaseProvider(PostgreSqlDialect.Instance, new NoopBinder(), new NoopDataSource())
+        );
 
     private sealed class Widget;
 
