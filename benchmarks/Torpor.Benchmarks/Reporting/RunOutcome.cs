@@ -4,35 +4,41 @@ using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using BenchmarkDotNet.Reports;
+using BenchmarkDotNet.Toolchains.Results;
 
 namespace Torpor.Benchmarks.Reporting;
 
 /// <summary>
 /// The exit code of a benchmark run and the failures behind it. BenchmarkDotNet returns normally
-/// when it measured nothing: a benchmark it could not build or run shows as NA, and a filter that
-/// matches nothing or arguments it rejects give no summary at all. This turns both into
-/// <see cref="Failed"/>, so a script can tell a failed run from a measured one.
+/// when it measured nothing or only part of a benchmark: a benchmark it could not build or run
+/// shows as NA, a launch that failed after an earlier one measured keeps the earlier results, and a
+/// filter that matches nothing or arguments it rejects give no report at all. This turns all of
+/// them into <see cref="Failed"/>, so a script can tell a failed run from a measured one.
 /// </summary>
 public sealed class RunOutcome
 {
     /// <summary>Every selected benchmark was measured, or only information was requested.</summary>
     public const int Measured = 0;
 
-    /// <summary>A benchmark has no measurements, or nothing ran.</summary>
+    /// <summary>A benchmark failed, or nothing ran.</summary>
     public const int Failed = 3;
-
-    // BenchmarkDotNet 0.15.8 returns no summary for these by design: --info and --list are its own
-    // options, --help and --version come from CommandLineParser 2.9.1's built-in help and version.
-    private static readonly string[] InformationOptions =
-    [
-        "--help",
-        "--version",
-        "--info",
-        "--list",
-    ];
 
     private const string NothingRan =
         "nothing ran: no benchmark matched the filter, or BenchmarkDotNet rejected the arguments";
+
+    // The whole argument lists BenchmarkDotNet 0.15.8 answers with information and no report,
+    // compared case-insensitively like its parser: its --info and --list (Flat or Tree), and
+    // CommandLineParser 2.9.1's built-in --help and --version.
+    private static readonly string[][] InformationRequests =
+    [
+        ["--info"],
+        ["--help"],
+        ["--version"],
+        ["--list", "flat"],
+        ["--list", "tree"],
+        ["--list=flat"],
+        ["--list=tree"],
+    ];
 
     private readonly IReadOnlyList<string> _failures;
 
@@ -49,7 +55,7 @@ public sealed class RunOutcome
             return;
         }
 
-        await writer.WriteLineAsync("Torpor.Benchmarks: benchmarks without results:");
+        await writer.WriteLineAsync("Torpor.Benchmarks: benchmarks without complete results:");
 
         foreach (var failure in _failures)
         {
@@ -58,24 +64,25 @@ public sealed class RunOutcome
     }
 
     /// <summary>
-    /// A benchmark fails when its report has no result runs: that is the condition under which
-    /// BenchmarkDotNet 0.15.8's MarkdownExporter lists it under "Benchmarks with issues". Critical
-    /// validation errors fail the run too, and so do no summaries unless information was requested.
+    /// A benchmark fails when its report is not successful (BenchmarkDotNet 0.15.8 sets that when
+    /// the build fails or a launch produces no workload result), when it has no result runs, or
+    /// when one of its benchmark processes exited with a non-zero code, which BenchmarkDotNet does
+    /// not check once the launch measured. Critical validation errors fail the run, and so does a
+    /// run without reports, unless the arguments are one of <see cref="InformationRequests"/>.
     /// </summary>
     public static RunOutcome Of(IReadOnlyList<string> args, IEnumerable<Summary> summaries)
     {
         var summaryList = summaries.ToList();
+        var failures = summaryList.SelectMany(FailuresOf).ToList();
+        var nothingRan = failures.Count == 0 && summaryList.All(summary => summary.Reports.IsEmpty);
 
-        var failures =
-            summaryList.Count == 0
-                ? FailuresWithoutSummaries(args)
-                : summaryList.SelectMany(FailuresOf).ToList();
+        if (nothingRan && !RequestsInformation(args))
+        {
+            failures.Add(NothingRan);
+        }
 
         return new RunOutcome(failures);
     }
-
-    private static List<string> FailuresWithoutSummaries(IReadOnlyList<string> args) =>
-        RequestsInformation(args) ? [] : [NothingRan];
 
     private static IEnumerable<string> FailuresOf(Summary summary)
     {
@@ -83,18 +90,27 @@ public sealed class RunOutcome
             .ValidationErrors.Where(error => error.IsCritical)
             .Select(error => $"validation: {error.Message}");
 
-        var unmeasured = summary
-            .Reports.Where(report => report.GetResultRuns().Count == 0)
-            .Select(report => $"{report.BenchmarkCase.DisplayInfo} (NA)");
+        var failedBenchmarks = summary.Reports.Where(IsFailed).Select(Describe);
 
-        return validationErrors.Concat(unmeasured);
+        return validationErrors.Concat(failedBenchmarks);
     }
 
-    // CommandLineParser matches option names case-insensitively here and accepts --name=value.
-    private static bool RequestsInformation(IReadOnlyList<string> args) =>
-        args.Any(argument => InformationOptions.Any(option => IsOption(argument, option)));
+    private static bool IsFailed(BenchmarkReport report) =>
+        !report.Success
+        || report.GetResultRuns().Count == 0
+        || !report.ExecuteResults.All(ExitedCleanly);
 
-    private static bool IsOption(string argument, string option) =>
-        argument.Equals(option, StringComparison.OrdinalIgnoreCase)
-        || argument.StartsWith(option + "=", StringComparison.OrdinalIgnoreCase);
+    private static string Describe(BenchmarkReport report) =>
+        report.GetResultRuns().Count == 0
+            ? $"{report.BenchmarkCase.DisplayInfo} (NA)"
+            : $"{report.BenchmarkCase.DisplayInfo} (a launch failed; the results are incomplete)";
+
+    // No process means an in-process toolchain; a process without an exit code failed to exit.
+    private static bool ExitedCleanly(ExecuteResult result) =>
+        result.ProcessId is null || result.ExitCode == 0;
+
+    private static bool RequestsInformation(IReadOnlyList<string> args) =>
+        InformationRequests.Any(request =>
+            request.SequenceEqual(args, StringComparer.OrdinalIgnoreCase)
+        );
 }
