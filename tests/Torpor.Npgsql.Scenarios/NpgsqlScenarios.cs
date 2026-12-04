@@ -31,6 +31,12 @@ public abstract class NpgsqlScenarios
         "INSERT INTO \"orders\" (\"id\", \"number\", \"status\", \"notes\", \"placed_at\", \"version\", \"total_amount\", \"total_currency\") "
         + "VALUES ($1, $2, $3, $4, $5, $6, $7, $8)";
 
+    /// <summary>
+    /// The constraint key of every scenario that touches <c>parcels</c>: one of them locks the
+    /// whole table, so they never run in parallel.
+    /// </summary>
+    private const string ParcelsTable = "parcels";
+
     private const string SelectParcel =
         "SELECT \"id\", \"order_id\" FROM \"parcels\" WHERE \"id\" = $1";
 
@@ -310,7 +316,7 @@ public abstract class NpgsqlScenarios
     [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
-    [NotInParallel(nameof(CountingOrderIdConverter))]
+    [NotInParallel(new[] { nameof(CountingOrderIdConverter), ParcelsTable })]
     public async Task NullsRoundTripWithoutReachingTheConverter(SessionApi api)
     {
         await using var scenario = NpgsqlScenario.Open(_database);
@@ -436,6 +442,7 @@ public abstract class NpgsqlScenarios
     [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
+    [NotInParallel(ParcelsTable)]
     public async Task ADriverErrorInGetMakesTheTransactionRollbackOnly(SessionApi api)
     {
         await using var scenario = NpgsqlScenario.Open(
@@ -462,6 +469,7 @@ public abstract class NpgsqlScenarios
             .WithMessageContaining("rollback-only");
 
         await transaction.Rollback(api);
+        await transaction.Close(api);
 
         await Assert.That(scenario.Statements).IsEqualTo($"BEGIN\n{SelectParcel}\nROLLBACK");
     }

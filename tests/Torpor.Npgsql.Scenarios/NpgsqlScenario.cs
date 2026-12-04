@@ -87,9 +87,23 @@ internal sealed class NpgsqlScenario : IAsyncDisposable
 
     private static string ConnectionString(ScenarioDatabase database, TimeSpan? lockTimeout) =>
         lockTimeout is { } timeout
-            ? new NpgsqlConnectionStringBuilder(database.ConnectionString)
-            {
-                Options = $"-c lock_timeout={(int)timeout.TotalMilliseconds}",
-            }.ConnectionString
+            ? WithLockTimeout(database.ConnectionString, timeout)
             : database.ConnectionString;
+
+    /// <summary>
+    /// Appends <c>lock_timeout</c> to the connection's <c>Options</c>, keeping any it had. Below
+    /// 1 ms it would round to 0, which disables the timeout, so it is rejected.
+    /// </summary>
+    private static string WithLockTimeout(string connectionString, TimeSpan timeout)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(timeout, TimeSpan.FromMilliseconds(1));
+
+        var setting = $"-c lock_timeout={(long)timeout.TotalMilliseconds}";
+        var existing = new NpgsqlConnectionStringBuilder(connectionString).Options;
+
+        return new NpgsqlConnectionStringBuilder(connectionString)
+        {
+            Options = string.IsNullOrWhiteSpace(existing) ? setting : $"{existing} {setting}",
+        }.ConnectionString;
+    }
 }
