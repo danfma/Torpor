@@ -10,6 +10,14 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- main's rendered entity statements, the byte-identity golden of EntityStatementsGoldenTests. -->
+    <EmbeddedResource
+      Include="Sessions\EntityStatementsGolden.json"
+      LogicalName="Torpor.Tests.Sessions.EntityStatementsGolden.json"
+    />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\src\Torpor\Torpor.csproj" />
   </ItemGroup>
 </Project>
