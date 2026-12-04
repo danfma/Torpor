@@ -5,7 +5,10 @@ using System.Reflection;
 
 namespace Torpor.Tests.Sql.Syntax;
 
-/// <summary>Describes the public members of a type, one line each, in a stable order.</summary>
+/// <summary>
+/// Describes the public members of a type, one line each, in a stable order: modifiers (static,
+/// abstract, virtual, override), types with their nullability, and accessors.
+/// </summary>
 internal static class PublicSurface
 {
     private const BindingFlags Declared =
@@ -14,41 +17,57 @@ internal static class PublicSurface
         | BindingFlags.Static
         | BindingFlags.DeclaredOnly;
 
-    public static IEnumerable<string> Of(Type type) =>
-        type.GetMembers(Declared)
-            .Where(member => member is not MethodInfo { IsSpecialName: true })
-            .Select(member => $"{type.Name}.{Describe(member)}")
-            .Order(StringComparer.Ordinal);
+    public static IEnumerable<string> Of(Type type)
+    {
+        var nullability = new NullabilityInfoContext();
 
-    private static string Describe(MemberInfo member) =>
+        return type.GetMembers(Declared)
+            .Where(member => member is not MethodInfo { IsSpecialName: true })
+            .Select(member => $"{type.Name}.{Describe(member, nullability)}")
+            .Order(StringComparer.Ordinal);
+    }
+
+    private static string Describe(MemberInfo member, NullabilityInfoContext nullability) =>
         member switch
         {
-            ConstructorInfo constructor => $".ctor({Parameters(constructor)})",
+            ConstructorInfo constructor => $".ctor({Parameters(constructor, nullability)})",
             MethodInfo method =>
-                $"{Modifiers(method)}{NameOf(method.ReturnType)} {method.Name}({Parameters(method)})",
+                $"{Modifiers(method)}{NameOf(nullability.Create(method.ReturnParameter))} "
+                    + $"{method.Name}({Parameters(method, nullability)})",
             PropertyInfo property =>
-                $"{(property.GetMethod!.IsStatic ? "static " : "")}{NameOf(property.PropertyType)} {property.Name} {{ {Accessors(property)}}}",
-            FieldInfo field => $"field {NameOf(field.FieldType)} {field.Name}",
+                $"{Modifiers(property.GetMethod!)}{NameOf(nullability.Create(property))} "
+                    + $"{property.Name} {{ {Accessors(property)}}}",
+            FieldInfo field => $"field {NameOf(nullability.Create(field))} {field.Name}",
             _ => $"{member.MemberType} {member.Name}",
         };
 
     private static string Modifiers(MethodInfo method) =>
         method.IsStatic ? "static "
         : method.IsAbstract ? "abstract "
+        : method.GetBaseDefinition().DeclaringType != method.DeclaringType ? "override "
+        : method.IsVirtual && !method.IsFinal ? "virtual "
         : "";
 
     private static string Accessors(PropertyInfo property) =>
         (property.GetMethod?.IsPublic == true ? "get; " : "")
         + (property.SetMethod?.IsPublic == true ? "set; " : "");
 
-    private static string Parameters(MethodBase method) =>
+    private static string Parameters(MethodBase method, NullabilityInfoContext nullability) =>
         string.Join(
             ", ",
-            method.GetParameters().Select(parameter => NameOf(parameter.ParameterType))
+            method.GetParameters().Select(parameter => NameOf(nullability.Create(parameter)))
         );
 
-    private static string NameOf(Type type) =>
-        type.IsGenericType
-            ? $"{type.Name[..type.Name.IndexOf('`', StringComparison.Ordinal)]}<{string.Join(", ", type.GetGenericArguments().Select(NameOf))}>"
-            : type.Name;
+    private static string NameOf(NullabilityInfo info)
+    {
+        var name = info.Type.IsGenericType
+            ? $"{info.Type.Name[..info.Type.Name.IndexOf('`', StringComparison.Ordinal)]}"
+                + $"<{string.Join(", ", info.GenericTypeArguments.Select(NameOf))}>"
+            : info.Type.Name;
+
+        var nullable =
+            !info.Type.IsValueType && info.ReadState == NullabilityState.Nullable ? "?" : "";
+
+        return name + nullable;
+    }
 }

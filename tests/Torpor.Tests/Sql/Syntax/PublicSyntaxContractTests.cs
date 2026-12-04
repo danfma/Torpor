@@ -2,6 +2,7 @@ using System;
 using System.Linq;
 using System.Reflection;
 using System.Threading.Tasks;
+using Torpor.Sql.Dialects;
 using Torpor.Sql.Syntax;
 
 namespace Torpor.Tests.Sql.Syntax;
@@ -18,21 +19,24 @@ public sealed class PublicSyntaxContractTests
         .OrderBy(type => type.Name, StringComparer.Ordinal)
         .ToArray();
 
-    /// <summary>The public members of the syntax types; a new or changed member is a break marked <c>!</c>.</summary>
+    /// <summary>
+    /// The public members of the syntax types and of <see cref="PostgreSqlDialect"/>, with their
+    /// nullability and modifiers; a new or changed member is a break marked <c>!</c>.
+    /// </summary>
     private static readonly string[] PublicMembers =
     [
         "Assignment.ColumnReference Column { get; }",
         "Assignment.SqlExpression Value { get; }",
         "Assignment.static Assignment Of(ColumnReference, SqlExpression)",
         "ColumnReference.String Name { get; }",
-        "ColumnReference.Void Accept(SqlTextWriter)",
+        "ColumnReference.override Void Accept(SqlTextWriter)",
         "ColumnReference.static ColumnReference Named(String)",
         "Conjunction.ReadOnlySpan<SqlExpression> Terms { get; }",
-        "Conjunction.Void Accept(SqlTextWriter)",
+        "Conjunction.override Void Accept(SqlTextWriter)",
         "Conjunction.static Conjunction Of(ReadOnlySpan<SqlExpression>)",
         "Equality.SqlExpression Left { get; }",
         "Equality.SqlExpression Right { get; }",
-        "Equality.Void Accept(SqlTextWriter)",
+        "Equality.override Void Accept(SqlTextWriter)",
         "Equality.static Equality Of(SqlExpression, SqlExpression)",
         "ISqlDialect.abstract String QuoteIdentifier(String)",
         "ISqlDialect.abstract Void Write(ColumnReference, SqlTextWriter)",
@@ -45,29 +49,39 @@ public sealed class PublicSyntaxContractTests
         "InsertStatement.ReadOnlySpan<ColumnReference> Columns { get; }",
         "InsertStatement.ReadOnlySpan<SqlExpression> Values { get; }",
         "InsertStatement.String Table { get; }",
-        "InsertStatement.Void Accept(SqlTextWriter)",
+        "InsertStatement.override Void Accept(SqlTextWriter)",
         "InsertStatement.static InsertStatement Into(String, ReadOnlySpan<ColumnReference>, ReadOnlySpan<SqlExpression>)",
         "ParameterReference.Int32 Index { get; }",
-        "ParameterReference.Void Accept(SqlTextWriter)",
+        "ParameterReference.override Void Accept(SqlTextWriter)",
         "ParameterReference.static ParameterReference At(Int32)",
+        "PostgreSqlDialect..ctor()",
+        "PostgreSqlDialect.String QuoteIdentifier(String)",
+        "PostgreSqlDialect.Void Write(ColumnReference, SqlTextWriter)",
+        "PostgreSqlDialect.Void Write(Conjunction, SqlTextWriter)",
+        "PostgreSqlDialect.Void Write(Equality, SqlTextWriter)",
+        "PostgreSqlDialect.Void Write(InsertStatement, SqlTextWriter)",
+        "PostgreSqlDialect.Void Write(ParameterReference, SqlTextWriter)",
+        "PostgreSqlDialect.Void Write(SelectStatement, SqlTextWriter)",
+        "PostgreSqlDialect.Void Write(UpdateStatement, SqlTextWriter)",
+        "PostgreSqlDialect.static PostgreSqlDialect Instance { get; }",
         "SelectStatement.ReadOnlySpan<ColumnReference> Columns { get; }",
-        "SelectStatement.SqlExpression Where { get; }",
+        "SelectStatement.SqlExpression? Where { get; }",
         "SelectStatement.String Table { get; }",
-        "SelectStatement.Void Accept(SqlTextWriter)",
-        "SelectStatement.static SelectStatement From(String, ReadOnlySpan<ColumnReference>, SqlExpression)",
+        "SelectStatement.override Void Accept(SqlTextWriter)",
+        "SelectStatement.static SelectStatement From(String, ReadOnlySpan<ColumnReference>, SqlExpression?)",
         "SqlExpression.abstract Void Accept(SqlTextWriter)",
         "SqlStatement.abstract Void Accept(SqlTextWriter)",
         "SqlTextWriter..ctor(ISqlDialect, PlaceholderStyle)",
         "SqlTextWriter.ISqlDialect Dialect { get; }",
-        "SqlTextWriter.String ToString()",
         "SqlTextWriter.Void Write(Char)",
         "SqlTextWriter.Void Write(String)",
         "SqlTextWriter.Void WriteIdentifier(String)",
         "SqlTextWriter.Void WriteParameter(Int32)",
+        "SqlTextWriter.override String ToString()",
         "UpdateStatement.ReadOnlySpan<Assignment> Assignments { get; }",
         "UpdateStatement.SqlExpression Where { get; }",
         "UpdateStatement.String Table { get; }",
-        "UpdateStatement.Void Accept(SqlTextWriter)",
+        "UpdateStatement.override Void Accept(SqlTextWriter)",
         "UpdateStatement.static UpdateStatement Of(String, ReadOnlySpan<Assignment>, SqlExpression)",
     ];
 
@@ -160,7 +174,10 @@ public sealed class PublicSyntaxContractTests
     [Test]
     public async Task KeepsThePublicMembersOfTheSyntaxTypes()
     {
-        var surface = PublicTypes.SelectMany(PublicSurface.Of);
+        var surface = PublicTypes
+            .Append(typeof(PostgreSqlDialect))
+            .OrderBy(type => type.Name, StringComparer.Ordinal)
+            .SelectMany(PublicSurface.Of);
 
         await Assert.That(string.Join("\n", surface)).IsEqualTo(string.Join("\n", PublicMembers));
     }

@@ -64,6 +64,20 @@ public sealed class BracketDialectTests
             .IsEqualTo("update [order_lines] set [qty]=$1 where ([order_id]=$2 and [line]=$3)");
     }
 
+    [Test]
+    public async Task ParenthesizesACompoundEqualityOperand()
+    {
+        var select = SelectStatement.From(
+            "order_lines",
+            [Line],
+            Equality.Of(Equality.Of(OrderId, ParameterReference.At(0)), ParameterReference.At(1))
+        );
+
+        await Assert
+            .That(Rendered(select))
+            .IsEqualTo("select [line] from [order_lines] where ([order_id]=@p0)=@p1");
+    }
+
     private static string Rendered(SqlStatement statement)
     {
         var writer = new SqlTextWriter(Dialect, PlaceholderStyle.Named);

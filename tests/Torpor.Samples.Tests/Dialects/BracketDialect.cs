@@ -6,6 +6,8 @@ namespace Torpor.Samples.Tests.Dialects;
 /// <summary>
 /// A dialect declared outside Torpor, in an assembly without <c>InternalsVisibleTo</c>: it quotes
 /// with brackets and writes keywords in lower case, so its output cannot be PostgreSQL's by accident.
+/// Like any dialect, it owns its operator precedence: a compound operand of <c>=</c> is
+/// parenthesized, and the conjunction is parenthesized as a whole.
 /// </summary>
 internal sealed class BracketDialect : ISqlDialect
 {
@@ -69,9 +71,9 @@ internal sealed class BracketDialect : ISqlDialect
 
     public void Write(Equality expression, SqlTextWriter writer)
     {
-        expression.Left.Accept(writer);
+        WriteOperand(expression.Left, writer);
         writer.Write('=');
-        expression.Right.Accept(writer);
+        WriteOperand(expression.Right, writer);
     }
 
     public void Write(Conjunction expression, SqlTextWriter writer)
@@ -90,6 +92,21 @@ internal sealed class BracketDialect : ISqlDialect
             terms[i].Accept(writer);
         }
 
+        writer.Write(')');
+    }
+
+    /// <summary>A column or a parameter as is; any other operand of <c>=</c> in parentheses.</summary>
+    private static void WriteOperand(SqlExpression operand, SqlTextWriter writer)
+    {
+        if (operand is ColumnReference or ParameterReference)
+        {
+            operand.Accept(writer);
+
+            return;
+        }
+
+        writer.Write('(');
+        operand.Accept(writer);
         writer.Write(')');
     }
 
