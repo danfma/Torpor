@@ -167,9 +167,9 @@ Done before the new paths exist, so they do not replicate known problems.
   async, plus a PostgreSQL scenario.
 - [ ] Packaging (ADR-0006 Decision 7, pre-existing): `Torpor.Npgsql.csproj` references `Torpor`
   with `PrivateAssets="none"`, so the packed dependency is `include="All"` instead of
-  `exclude="Build,Analyzers"` and a consumer of `Torpor.Npgsql` alone runs the generator and
-  imports `buildTransitive` targets. Verify in the packed `.nuspec`; check that
-  `samples/Ordering/Ordering.App` still builds.
+  `exclude="Build,Analyzers"`, declaring the flow the SDK today performs despite the exclusion
+  (probed in ADR-0006). Verify in the packed `.nuspec`; check that `samples/Ordering/Ordering.App`
+  still builds.
 - [ ] Remove `MappingCatalog.TryGet` (lookup lives in `CompiledCatalog`).
 - [ ] Investigate the hydration gap to hand-written code (9 ns on macOS arm64 in benchmark 0001;
   about 10–12 ns in unpublished cloud calibration runs of 2026-12-04, to be re-measured and
@@ -230,9 +230,9 @@ Status: Not started
   (`default(SqlQueryHandler)`, or one already consumed) and `InvalidOperationException` for one
   prepared by another session.
 - [ ] The core's nullable set (Decision 4): exactly `bool?`, `byte?`, `short?`, `int?`, `long?`,
-  `float?`, `double?`, `decimal?`, `char?`, `Guid?`, `DateTime?`, `DateTimeOffset?`, `DateOnly?`,
-  `TimeOnly?`, `TimeSpan?`, owned by `Torpor.Conversion`, plus value objects'
-  `AddNullableConversion`; any other `Nullable<X>` as an unconstrained-`T` hole or a scalar read
+  `float?`, `double?`, `decimal?`, `char?`, `Guid?`, `DateTime?`, `sbyte?`, `DateTimeOffset?`,
+  `DateOnly?`, `TimeOnly?`, `TimeSpan?` (16), owned by `Torpor.Conversion`, plus value objects'
+  `AddStructConversion`; any other `Nullable<X>` as an unconstrained-`T` hole or a scalar read
   throws `NotSupportedException` before any I/O.
 - [ ] Query lifecycle (Decision 3): usability checked in the handler's constructor and again by
   every result method before any flush, open or execution; single use (a second execution throws
@@ -246,10 +246,12 @@ Status: Not started
   execution.
 - [ ] Value conversions (Decision 5): `ValueConversions`, `ValueSlot<T>` and the entries in
   `Torpor.Conversion` (no reference to `Torpor.Sessions`; `CompiledCatalog` holds the instance);
-  `MappingCatalog.AddConversion`, `AddNullableConversion`, `AddComponent` forward to its builder;
+  `MappingCatalog.AddStructConversion` (registers `T` and `T?` atomically), `AddClassConversion`
+  and `AddComponent` forward to its builder, and throw `ArgumentException` for a provider-type
+  `TDomain` (unit test per method);
   generated `AddTo` keys registrations by the converter's `TDomain` (a lifted `OrderId?` field
-  registers `OrderId` and `OrderId?`) and skips the 17 provider types (a generator test asserts its
-  copy of the list equals the core's); idempotent for the same pair; ambiguous for two converters
+  emits the same `AddStructConversion<OrderId, …>`) and skips the 18 provider types, `sbyte`
+  included (a generator test asserts its copy of the list equals the core's); idempotent for the same pair; ambiguous for two converters
   or a converter plus `AddComponent` on one `T`; `AddComponent<T>` marks `T` and `T?`, which throw
   "multi-column value object".
 - [ ] `ISQLQuery.UniqueResult<T>()`/`UniqueResultAsync<T>()` (own materializer, D5 rules, 2+ rows
@@ -259,7 +261,11 @@ Status: Not started
   transaction when one is active.
 - [ ] `FlushMode` on the session (`Auto` default, `Commit`, `Manual`; setter validates
   `Enum.IsDefined`) with `FlushPolicy.ExecutionFor(StatementKind, inTransaction)` choosing
-  `ExecuteOnly`, `FlushThenExecute` or `FlushWithCommand` (Decision 9); `Session.FlushBeforeCommit
+  `ExecuteOnly`, `FlushThenExecute`, `FlushWithStatement` or `RejectPendingThenExecute`
+  (Decision 9), with the no-transaction cells of `Auto` set by the owner's D2 choice (recommended
+  default (iii): reads and commands wrap their flush in one implicit transaction, a stream with
+  pending writes throws); measure whether Npgsql sends `BEGIN` with the first statement and record
+  the round trips of (iii); `Session.FlushBeforeCommit
   [Async]` delegates to `FlushPolicy.BeforeCommit[Async]` (`Manual` does nothing), and
   `ITransactionOwner` and `SessionTransaction`'s flush call stay unchanged (Phase 5 gives
   `SessionTransaction` the `OpenReaderGuard` and updates its doc comment).
@@ -268,7 +274,9 @@ Status: Not started
   generic helper with `T = int?`), placeholders, `UniqueResult<int>` vs `UniqueResult<int?>` on
   SQL `NULL` and on 0 rows, 2+ rows, transaction joining, auto-flush before the statement,
   `Manual` and `Commit` skipping it, `Manual` not flushing at commit, `ExecuteUpdate` with pending
-  writes outside a transaction (one implicit transaction; a failure leaves the writes pending), a
+  writes outside a transaction (one implicit transaction; a failure leaves the writes pending), the
+  same for `List`/`UniqueResult` under (iii) (a failing query leaves nothing committed), a stream
+  with pending writes outside a transaction (throws before any I/O), a
   failed command outside a transaction, a failed command inside the user's transaction
   (rollback-only), a server-cancelled statement inside it, a second execution of one query, a
   query executed after its session was disposed or discarded, a handler prepared by another
@@ -278,7 +286,7 @@ Status: Not started
 
 ### Verification Plan
 - Build 0/0; all tests pass; `scripts/test-npgsql-aot.sh` exit 0 with 0 IL warnings.
-- `Torpor.Generators.Tests` pass, covering the generated `AddConversion`/`AddNullableConversion`/
+- `Torpor.Generators.Tests` pass, covering the generated `AddStructConversion`/`AddClassConversion`/
   `AddComponent` calls (value-object parameters and scalars are both in, per ADR-0006).
 - Mutation that removes the auto-flush makes a scenario fail (recorded per `tasks/lessons.md`).
 - Same-run benchmark of `UniqueResult<T>` and `ExecuteUpdate` against Dapper, EF Core and NHibernate
@@ -332,36 +340,52 @@ _(write when phase completes)_
 ## Phase 6: native SQL, DTO projections
 Status: Not started
 
-- [ ] Public port `IProjection<TResult>` (`Shape`, `Read(reader, ColumnMap, ValueConversions)`),
-  `ProjectionShape`, `ValueConversions.Read<T>`, `ResultTransformer<T>.Generated<TProjection>()`
-  and the internal `ProjectionRowReader<T, TProjection>` (ADR-0006 Decision 7).
+- [ ] Public port `IProjection<TResult>` (`Shape`, `Validate(ValueConversions)`,
+  `Read(reader, ColumnMap, ValueConversions)`), `ProjectionShape`, `ValueConversions.Read<T>` and
+  `EnsureReadable<T>`, `ResultTransformer<T>.Generated<TProjection>()` returning one cached,
+  stateless `ProjectionTransformer<TResult, TProjection>` whose internal
+  `CreateReader(CompiledCatalog)` creates a new `ProjectionRowReader<T, TProjection>` per
+  execution (ADR-0006 Decision 7). Tests: one transformer in a `static readonly` field used by two
+  factories and concurrent sessions; `Validate` rejects a component or ambiguous member (nullable
+  included) with 0 rows, on NULL, and before an auto-flush writes anything.
 - [ ] Generator: intercept `Transformers.AliasToBean<T>()` for a concrete class `T`; one `file`
   projection type per `T` per compilation and one `file` interceptor method per `T` with one
   `[InterceptsLocation]` per call site (no `CS0433` under `InternalsVisibleTo`, with a test); emit
   the projection (build-time hydration, no reflection, `IsDBNull` check for every non-nullable
-  member, value objects through `ValueConversions`); constructor parameters match properties by
-  `OrdinalIgnoreCase` name; a missing non-optional parameter or `required` property throws before
-  the first row, an optional parameter gets its default, another property is left as
-  constructed; an extra column throws (NHibernate parity, D6); verify a non-generic interceptor of
+  member, value objects through `ValueConversions`, a nullable member read as `IsDBNull` then
+  `X`); one projection per `T` under `SymbolEqualityComparer.IncludeNullability` (test:
+  `PageItem<string>` and `PageItem<string?>` get two projections and no nullability warning);
+  constructor parameters match properties by `OrdinalIgnoreCase` name; a `required` property
+  matched by a parameter is still set in the object initializer unless the constructor has
+  `[SetsRequiredMembers]` (`CS9035`); a missing non-optional parameter, `required` property or
+  `init` property throws before the first row, an optional parameter gets its default, a `set`
+  property is left as constructed; an extra column throws (NHibernate parity, D6); verify a non-generic interceptor of
   the generic call compiles; an un-intercepted `AliasToBean<T>` throws `NotSupportedException`
-  naming the escape hatches.
+  naming the escape hatches and the possibility that the generator did not run in the calling
+  project.
 - [ ] Package: `build/Torpor.targets` and `buildTransitive/Torpor.targets` append `Torpor.Generated`
-  to `InterceptorsNamespaces` (`.targets`, not `.props`); a packed-package test, from a consumer
-  that references only `Torpor.Npgsql`, proves the generator runs and that a consumer that sets
-  the property without appending still intercepts.
+  to `InterceptorsNamespaces` (`.targets`, not `.props`); `buildTransitive/Torpor.targets` adds
+  `../analyzers/dotnet/cs/Torpor.Generators.dll` as an `Analyzer` item
+  `AfterTargets="ResolveLockFileAnalyzers"` only when no `Torpor.Generators` analyzer is present.
+  A packed-package test with the real packages covers three consumers: a direct `Torpor`
+  reference, a `Torpor.Npgsql`-only project, and `App → ProjectReference(Infrastructure) →
+  PackageReference(Torpor.Npgsql)`. In each, the generator runs exactly once (no duplicate
+  generated types) and intercepts, and a consumer that sets `InterceptorsNamespaces` without
+  appending still intercepts.
 - [ ] Projection column-map cache per projection type, `ProjectionCacheSlot<TProjection>.Index`
   (array grown under a lock, no `Type` dictionary), same key, bound and validation as entities.
 - [ ] `SetResultTransformer(Transformers.AliasToBean<T>())` with every materializer of Phase 5.
-- [ ] Generator diagnostics (new TORP ids): open generic `AliasToBean<T>` and any non-invocation
-  reference (method group; `nameof` allowed), both naming the escape hatches (pass the transformer
+- [ ] Generator diagnostics (new TORP ids): open generic `AliasToBean<X>` (`X` a type parameter
+  or containing one: `Envelope<T>`, `T[]`), any non-invocation reference (method group; `nameof`
+  allowed), and any call whose `GetInterceptableLocation` is `null` (an expression tree), all naming the escape hatches (pass the transformer
   from a concrete caller, or a hand-written `IProjection<T>` through
   `ResultTransformer<T>.Generated<TProjection>()`); an inaccessible DTO (`private`/`protected`
   nested, `file` type of another file); an abstract class; no public constructor; a non-class
   type that passes `where TResult : class` (interface, delegate, array, `string`, `object`); more
   than one candidate constructor; two members accepting the same name; oblivious member. No struct
   diagnostic (`CS0452` already covers it). Recorded in ADR-0006 and tested in
-  `Torpor.Generators.Tests`. A component member fails at the first row (no build-time diagnostic
-  is possible across projects).
+  `Torpor.Generators.Tests`. A component member fails in `Validate`, before any I/O (no
+  build-time diagnostic is possible across projects).
 - [ ] Scenarios under JIT and AOT.
 
 ### Verification Plan

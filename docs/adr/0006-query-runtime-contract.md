@@ -1,6 +1,6 @@
 # ADR-0006: Query runtime contract (native SQL and the neutral SQL AST)
 
-- **Status:** Proposed (2026-12-04), revised after review rounds 1 and 2 (architecture review,
+- **Status:** Proposed (2026-12-04), revised after review rounds 1, 2 and 3 (architecture review,
   backend review, blind review) and the owner's API-naming principle. The owner approves it, including
   both tables of "Deviations from NHibernate (owner decision needed)", before Phase 2 of
   [`plans/query-apis-sql-and-ast.md`](../../plans/query-apis-sql-and-ast.md) starts.
@@ -238,12 +238,15 @@ no scenario of this plan needs it.
     cannot turn an arbitrary `Nullable<X>` into `X` without reflection, so it binds through a
     nullable entry of Decision 5's registry, found by `ValueSlot<T>`.
 - **The core's nullable set.** The core registers, in every factory, one nullable entry (bind and
-  read) for each of these 15 types, and no other:
+  read) for each of these 16 types, and no other:
   `bool?`, `byte?`, `short?`, `int?`, `long?`, `float?`, `double?`, `decimal?`, `char?`, `Guid?`,
-  `DateTime?` (the value types of ADR-0004's typed set), and `DateTimeOffset?`, `DateOnly?`,
-  `TimeOnly?`, `TimeSpan?`.
+  `DateTime?` (the value types of ADR-0004's typed set), and `sbyte?`, `DateTimeOffset?`,
+  `DateOnly?`, `TimeOnly?`, `TimeSpan?`.
   - The core owns this list (`Torpor.Conversion`). It does not depend on any adapter's table.
-  - A value object's nullable entry comes from `AddNullableConversion` (Decision 5).
+  - `sbyte` is in it because ADR-0004 Slice 4 already treats it as a native provider type (typed
+    NULL `smallint`, asserted by `ATypedNullHasTheTypeOfANonNullValue`). It has no typed getter on
+    `DbDataReader`, so its entry reads with `GetFieldValue<sbyte>`.
+  - A value object's nullable entry comes from `AddStructConversion` (Decision 5).
   - **Outside the set** (`uint?`, `ushort?`, an enum's `Nullable<E>`, a provider struct): an
     unconstrained-`T` hole and a nullable scalar read (`UniqueResult<uint?>`, `List<uint?>`)
     throw `NotSupportedException` before any I/O, naming the type. The message gives the remedy:
@@ -281,14 +284,23 @@ A query in an application project cannot name the internal converters of the map
 New public methods on `MappingCatalog`, called by the generated `TorporMappings.AddTo`:
 
 ```csharp
-void AddConversion<TDomain, TProvider, TConverter>()
-    where TDomain : notnull where TProvider : notnull
-    where TConverter : IValueConverter<TDomain, TProvider>;           // slot of TDomain
-void AddNullableConversion<TDomain, TProvider, TConverter>()
+void AddStructConversion<TDomain, TProvider, TConverter>()
     where TDomain : struct where TProvider : notnull
-    where TConverter : IValueConverter<TDomain, TProvider>;           // slot of TDomain?
+    where TConverter : IValueConverter<TDomain, TProvider>;           // slots of TDomain and TDomain?
+void AddClassConversion<TDomain, TProvider, TConverter>()
+    where TDomain : class where TProvider : notnull
+    where TConverter : IValueConverter<TDomain, TProvider>;           // slot of TDomain
 void AddComponent<TComponent>() where TComponent : struct;           // marks TComponent and TComponent?
 ```
+
+- **Atomic registration.** A struct value object registers `T` and `T?` in one call, so no caller
+  can leave `OrderId` registered and `OrderId?` not, and an ambiguity always marks both slots.
+  There is no separate nullable method.
+- **`Nullable<X>` cannot be registered.** `where TDomain : struct` and `where TDomain : class`
+  both exclude `Nullable<X>` at compile time, unlike `notnull`, which only warns (`CS8714`).
+- **Provider types are rejected at run time.** A registration whose `TDomain` is in the provider
+  list below throws `ArgumentException`, naming the type: such a converter applies to its mapped
+  column only. So a direct call cannot hijack or make ambiguous the core's `int?` entry.
 
 - **Ownership (no namespace cycle).** `ValueConversions` (`Torpor.Conversion`) owns everything:
   `ValueSlot<T>`, the entry types, the entry array and the core's nullable set (Decision 4).
@@ -303,15 +315,17 @@ void AddComponent<TComponent>() where TComponent : struct;           // marks TC
   - The public `ValueConversions.Read<T>` reads a column for generated projection code
     (Decision 7).
 - **What is registered.** The generator keys each registration by the converter's `TDomain`, not
-  by the field's type, and emits one `AddConversion` per distinct (`TDomain`, converter) pair,
-  plus `AddNullableConversion` when `TDomain` is a struct.
+  by the field's type, and emits one `AddStructConversion` or `AddClassConversion` per distinct
+  (`TDomain`, converter) pair.
   - A lifted field (`Field<OrderId?>("_parentId").ConvertedBy<OrderIdConverter, OrderId,
-    Guid>()`) registers `OrderId` and `OrderId?`, the same calls as an `OrderId` field.
+    Guid>()`) emits the same `AddStructConversion<OrderId, Guid, OrderIdConverter>()` as an
+    `OrderId` field.
   - It emits `AddComponent` once per component type.
-- **What is not registered.** A converter whose `TDomain` is a provider type is never registered.
-  The provider types are exactly: `bool`, `byte`, `short`, `int`, `long`, `float`, `double`,
-  `decimal`, `char`, `string`, `Guid`, `DateTime` (ADR-0004's typed set), `byte[]`,
-  `DateTimeOffset`, `DateOnly`, `TimeOnly` and `TimeSpan`.
+- **What is not registered.** A converter whose `TDomain` is a provider type is never registered:
+  the generator skips it, and the catalog rejects it (above). The provider types are exactly 18:
+  `bool`, `byte`, `short`, `int`, `long`, `float`, `double`, `decimal`, `char`, `string`, `Guid`,
+  `DateTime` (ADR-0004's typed set), `sbyte`, `byte[]`, `DateTimeOffset`, `DateOnly`, `TimeOnly`
+  and `TimeSpan`.
   - Otherwise one mapping's `DateTimeOffset → long` converter would silently apply to every
     `DateTimeOffset` parameter, scalar and DTO member of the factory. Such a converter applies to
     its mapped column only.
@@ -476,8 +490,8 @@ the call shape and generates the reader.
 - B and C were rejected in round 1: B breaks the dependency direction, and C adds one line per DTO
   and drops NHibernate's call.
 
-The generator runs in every project that uses the API (ADR-0003), provided the package flow of
-`Torpor.Npgsql` lets it (see "Packaging" below). For each `Transformers.AliasToBean<T>()` with a
+The generator runs in every project that uses the API (ADR-0003); "Packaging" below makes sure
+it reaches projects that reference Torpor only transitively. For each `Transformers.AliasToBean<T>()` with a
 concrete `T`, it emits a projection and an interceptor. This also sets up the interceptor
 mechanism that intercepted queries (spec §5.3, style 1) need.
 
@@ -487,6 +501,7 @@ mechanism that intercepted queries (spec §5.3, style 1) need.
 public interface IProjection<TResult> where TResult : class      // Torpor.Sessions.Queries
 {
     static abstract ProjectionShape Shape { get; }                // the accepted names per member
+    static abstract void Validate(ValueConversions conversions);  // before any I/O
     static abstract TResult Read(DbDataReader reader, ColumnMap columns, ValueConversions conversions);
 }
 
@@ -495,6 +510,8 @@ public abstract class ResultTransformer<TResult> where TResult : class   // inte
     [EditorBrowsable(EditorBrowsableState.Never)]
     public static ResultTransformer<TResult> Generated<TProjection>()     // what the interceptor returns
         where TProjection : IProjection<TResult>;
+
+    internal abstract RowReader<TResult> CreateReader(CompiledCatalog catalog);
 }
 ```
 
@@ -504,8 +521,26 @@ public abstract class ResultTransformer<TResult> where TResult : class   // inte
   `default(ColumnMap)` is invalid: Torpor never passes it, and generated code never creates one.
 - `ValueConversions` (`Torpor.Conversion`) is per factory. Its public `Read<T>(DbDataReader,
   int ordinal)` reads a single-column value object through Decision 5's registry.
-- `Generated<TProjection>()` wraps the internal adapter
-  `ProjectionRowReader<TResult, TProjection> : RowReader<TResult>`.
+- **`ResultTransformer<T>` is stateless and shareable.** `Generated<TProjection>()` returns one
+  cached instance per (`TResult`, `TProjection`), a `static readonly` field of an internal
+  `ProjectionTransformer<TResult, TProjection>`. It holds no factory, no column map and no reader.
+  - So a user may keep it in a `static readonly` field, pass it down, and use it from several
+    factories and threads at once, as NHibernate users do with `Transformers.AliasToBean<T>()`.
+  - `SetResultTransformer` stores it in the query. At execution, the query calls
+    `CreateReader(session's catalog)`, which creates a new
+    `ProjectionRowReader<TResult, TProjection> : RowReader<TResult>` for that execution only.
+  - The per-execution state (the resolved `ColumnMap`) lives in that reader. The per-factory
+    column-map cache lives in the session's `CompiledCatalog` (Decision 8). Neither is reachable
+    from the transformer.
+- **`Validate(conversions)` runs before any I/O.** The query calls it at execution, after the
+  usability checks and before the auto-flush, the open and the execution, as the scalar
+  materializers check their `T` (Decision 6).
+  - The generated body calls `conversions.EnsureReadable<T>(memberName)` for each member that
+    goes through `ValueConversions` (not the provider types). A component or ambiguous `T` throws
+    there, naming the member.
+  - So a structural error fails on every execution, even with 0 rows or on a NULL, and never after
+    an auto-flush has written anything.
+  - The cost is one array read per such member per execution.
 - **Binary contract.** `IProjection<T>`, `ProjectionShape`, `ColumnMap`, `ValueConversions`,
   `ResultTransformer<T>.Generated<TProjection>()` and the signature of
   `Transformers.AliasToBean<T>()` (which the interceptor reproduces) are called by generated code
@@ -519,9 +554,19 @@ public abstract class ResultTransformer<TResult> where TResult : class   // inte
 
 **The generated code.**
 
-- **One projection per `T` per compilation.** The generator emits one projection type for each
-  distinct `T` in a compilation, and one interceptor method per `T` that carries one
-  `[InterceptsLocation]` per call site.
+- **One projection per `T` per compilation**, where "distinct" is
+  `SymbolEqualityComparer.IncludeNullability`. The generator emits one projection type for each
+  distinct `T`, and one interceptor method per `T` that carries one `[InterceptsLocation]` per
+  call site.
+  - **Why nullability is part of the key.** For a generic DTO `PageItem<TValue>`,
+    `AliasToBean<PageItem<string>>()` and `AliasToBean<PageItem<string?>>()` are one CLR type, but
+    the first has a non-nullable `Value` member (NULL throws) and the second a nullable one. NRT is
+    behaviour in Torpor, so they need two projections.
+  - The interceptor's signature then carries the call's exact annotations. Merging both into one
+    interceptor would warn on the return type's nullability, an error under
+    `TreatWarningsAsErrors`.
+  - The cost is one more projection per annotation variant actually used. The column-map cache is
+    keyed by `TProjection`, so the two never share maps.
 - **`file`-scoped.** The projection types and the class holding the interceptors are `file`
   types, in namespace `Torpor.Generated`. A test project that sees the application's internals
   (`InternalsVisibleTo`) therefore gets no `CS0433` conflict, the problem `MappingRegistryEmitter`
@@ -542,29 +587,63 @@ public abstract class ResultTransformer<TResult> where TResult : class   // inte
 - Projects in this repository that reference the generator as an analyzer set the property
   themselves.
 
-**Packaging: the generator and the targets must reach a `Torpor.Npgsql`-only consumer.**
+**Packaging: the generator and the targets must reach every project that calls the API.**
 
-- Today `Torpor.Npgsql.csproj` references `Torpor` with a plain `ProjectReference`. NuGet's
-  default `PrivateAssets` (`contentfiles;analyzers;build`) packs it as `<dependency id="Torpor"
-  exclude="Build,Analyzers" />`.
-- So a project that references only `Torpor.Npgsql`, as `samples/Ordering/Ordering.App` does,
-  gets `Torpor.dll` but neither the generator nor `buildTransitive/Torpor.targets`.
-  `AliasToBean<T>()` would compile with no diagnostic and throw at run time. The mapping
-  generator has the same gap today; it is pre-existing.
-- **Decision:** `Torpor.Npgsql` lets them flow. Its reference to `Torpor` gets
-  `PrivateAssets="none"`.
-  - Checked on 2026-12-04 by packing a probe project: the default gives `exclude="Build,Analyzers"`,
-    and `PrivateAssets="none"` gives `include="All"`.
-  - Every later adapter does the same.
-- **Rejected: users reference `Torpor` directly.** A provider package that needs a second
-  reference to work is a trap, and the failure is silent.
-- Phase 2 makes the change and checks the packed nuspec. Phase 6's packed-package test uses a
-  consumer that references only `Torpor.Npgsql`.
+Two layouts reference `Torpor` only transitively:
+
+- (1) a project that references only `Torpor.Npgsql`, as `samples/Ordering/Ordering.App` does;
+- (2) spec §6's layout: `App → ProjectReference(Infrastructure) → PackageReference(Torpor.Npgsql)`.
+
+**What NuGet declares.** `Torpor.Npgsql.csproj` references `Torpor` with a plain
+`ProjectReference`, so its package declares `<dependency id="Torpor" exclude="Build,Analyzers" />`
+(NuGet's default `PrivateAssets` is `contentfiles;analyzers;build`). Layout (2) adds the same
+default on the infrastructure's `PackageReference`. By the declarations alone, neither layout gets
+the generator.
+
+**What the SDK does (probed on 2026-12-04, SDK 11.0.100).** I used local packages that mimic the
+layouts (a package with `analyzers/dotnet/cs/Torpor.Generators.dll` and
+`buildTransitive/*.targets`, a wrapper depending on it with `exclude="Build,Analyzers"`, and
+`App → ProjectReference → PackageReference` chains). In every layout:
+
+- the consumer imported the `buildTransitive` targets;
+- the consumer also received the analyzer, although its `project.assets.json` lists no
+  `analyzers` asset for the package. The SDK takes analyzers from every package in the restore
+  graph, whatever NuGet's exclusion says.
+
+That flow contradicts the declared exclusion, so Torpor does not rely on it. The SDK could start
+honouring the exclusion, and an older SDK may already do so.
+
+**Decision: guarantee it in three places.**
+
+1. **The adapter declares the flow.** `Torpor.Npgsql`'s reference to `Torpor` gets
+   `PrivateAssets="none"`, which packs as `include="All"` (checked by packing a probe). Every
+   later adapter does the same.
+2. **`buildTransitive/Torpor.targets` adds the generator when it is missing.** A target
+   `AfterTargets="ResolveLockFileAnalyzers"` adds
+   `$(MSBuildThisFileDirectory)../analyzers/dotnet/cs/Torpor.Generators.dll` as an `Analyzer` item
+   only when no `Analyzer` item named `Torpor.Generators` exists.
+   - Probed on the same layouts plus a direct reference with `ExcludeAssets="analyzers"`: exactly
+     one `Torpor.Generators` reached `CoreCompile` in each.
+   - An earlier hook, `AfterTargets="ResolvePackageAssets"`, ran before the SDK added package
+     analyzers and produced two. So the hook point matters, and the Phase 6 test pins it.
+3. **The run-time error names the cause.** The un-intercepted `AliasToBean<T>` throws
+   `NotSupportedException`. Besides the escape hatches, it says that the Torpor generator may not
+   have run in the calling project, and how to check (the build's analyzer list).
+
+- **The mapping generator** is covered by the same targets. It runs in more projects, but emits
+  nothing where there is no mapping (`MappingGenerator` adds the registry only when it found
+  entries), so the added reach is harmless.
+- **Rejected: a direct `Torpor` reference in every calling project.** It works, but it is a rule
+  users forget, and forgetting it fails only at run time.
+- Phase 2 makes change 1 and checks the packed nuspec. Phase 6 makes change 2 and 3. Its
+  packed-package test covers layouts (1) and (2) with the real packages, and a direct reference,
+  asserting that the generator ran exactly once in each.
 
 **Call sites the generator cannot rewrite.**
 
-- **Open generic** (`AliasToBean<T>()` with `T` a type parameter): a diagnostic. The body of the
-  un-intercepted `AliasToBean<T>` throws `NotSupportedException`, naming `T`. The diagnostic and
+- **Open generic**: `AliasToBean<X>()` where `X` is a type parameter or contains one anywhere
+  (`Envelope<T>`, `T[]`, `List<T>`): a diagnostic. The body of the un-intercepted
+  `AliasToBean<T>` throws `NotSupportedException`, naming `T`. The diagnostic and
   the exception name the escape hatches:
   - call `Transformers.AliasToBean<OrderSummary>()` in a caller where `T` is concrete, and pass
     the `ResultTransformer<T>` down to the generic code;
@@ -572,6 +651,9 @@ public abstract class ResultTransformer<TResult> where TResult : class   // inte
 - **Any reference that is not an invocation** (a method group, as in
   `Func<ResultTransformer<OrderSummary>> f = Transformers.AliasToBean<OrderSummary>;`): a
   diagnostic, with the same escape hatches. `nameof(Transformers.AliasToBean)` is allowed.
+- **An invocation Roslyn cannot intercept**: whenever `GetInterceptableLocation` returns `null`,
+  for example a call inside an expression tree (`Expression<Func<…>>`). A diagnostic, with the
+  same escape hatches. The generator never assumes a location exists.
 
 **Supported DTOs.**
 
@@ -593,18 +675,44 @@ public abstract class ResultTransformer<TResult> where TResult : class   // inte
   its own under `StringComparison.OrdinalIgnoreCase` (`placedAt` ↔ `PlacedAt`).
   - A parameter accepts the column names of the property it matches, or, without one, the names
     derived from its own name.
-  - A property matched by a parameter is not set again.
+  - A property matched by a parameter is not set again, with one exception: a `required`
+    property, when the constructor lacks `[SetsRequiredMembers]`. C# then requires it in the
+    object initializer (`CS9035`), so the generated code reads the column once into a local and
+    passes it to both the parameter and the property.
+  - With `[SetsRequiredMembers]` on the constructor, `required` no longer forces anything, and its
+    properties follow the `set`/`init` rules below.
   - Public `set` or `init` properties not matched by a parameter are filled from columns.
 - **Missing members** (no column for them):
-  - a non-optional constructor parameter, or a `required` property, throws before the first row,
-    naming it and the returned columns;
+  - a non-optional constructor parameter throws before the first row, naming it and the returned
+    columns;
+  - so does a `required` property, and any `init` property;
   - an optional parameter receives its declared default;
-  - any other settable property is left as constructed, as in NHibernate.
+  - a `set` property is left as constructed, as in NHibernate (`if (column present) dto.X = …;`
+    after construction).
+- **Why an `init` property needs its column.**
+  - An `init` property can only be set in the object initializer, never conditionally after it
+    (`CS8852`).
+  - Writing `default` when the column is missing would overwrite the property's initializer. The
+    generator cannot reproduce that initializer, which lives in constructor IL and is not in
+    metadata (ADR-0003 finding 4).
+  - One initializer branch per combination of present columns is exponential.
+  - The remaining paths are rejected:
+    - `[UnsafeAccessor]` on the backing field: backing fields are not in reference assemblies,
+      and a custom `init` accessor has none;
+    - `[UnsafeAccessor(UnsafeAccessorKind.Method)]` on `set_X`: it is not proven under Native AOT
+      for `init` setters (ADR-0001 proved field access only);
+    - `with` on records: one copy per row per missing member.
+  - This is part of D6.
 - **Member types.**
   - The typed set and the other provider types of ADR-0004 are read directly.
   - Any other type is read through `ValueConversions.Read<T>`: a registered value object
     converts; an unregistered type goes to `GetFieldValue<T>`.
-  - A component throws at the first row (Decision 5).
+  - **A nullable member `X?`** reads `IsDBNull` first. On NULL it is `null`; otherwise it reads `X`,
+    through the typed getter for a provider type, or `ValueConversions.Read<X>`. It never reads
+    `X?` through the registry. So `uint?` or `MyEnum?` work (`GetFieldValue<X>`, with `X` known at
+    build time) without being in the core's nullable set.
+  - A component or ambiguous member, nullable or not, throws in `Validate`, before any I/O (see
+    above), not at a row.
   - A build-time diagnostic for components is impossible across projects. The calling project
     cannot tell a component from a converted value object, because mapping constructors are not
     in metadata (ADR-0003 finding 4).
@@ -670,7 +778,8 @@ static abstract TEntity Hydrate<TColumns>(DbDataReader reader, TColumns columns,
   - A missing needed column throws before the first row, naming the missing and the returned
     columns.
   - An entity needs every mapped column, because a partial entity would break dirty checking.
-  - A DTO needs its non-optional constructor parameters and `required` properties (Decision 7).
+  - A DTO needs its non-optional constructor parameters, its `required` properties and its `init`
+    properties (Decision 7).
   - **Extra columns:** an entity ignores them. A DTO throws before the first row, naming the
     column, as NHibernate's `AliasToBean` does (`PropertyNotFoundException`, observed:
     `AnExtraColumnThrows`). A misspelt alias then fails loudly instead of leaving a member unset.
@@ -708,12 +817,13 @@ static abstract TEntity Hydrate<TColumns>(DbDataReader reader, TColumns columns,
 
 | Mode | Before a native query or command | At `ISessionTransaction.Commit` |
 |---|---|---|
-| `Auto` | flushes everything, inside or outside a transaction | flushes |
+| `Auto` | flushes everything inside a transaction; outside one, see "Outside a transaction" (D2, owner choice) | flushes |
 | `Commit` | does not flush | flushes |
 | `Manual` | does not flush | does not flush; the changes stay pending |
 
 - **No query spaces.** Torpor does not parse native SQL, so under `Auto` every native statement
-  sees every pending change. A clean flush costs one scan and 0 B (ADR-0004). This is D1 and D2.
+  inside a transaction sees every pending change (D1). Outside a transaction it depends on the
+  owner's D2 choice. A clean flush costs one scan and 0 B (ADR-0004).
 - **`Commit` flushes first unless the mode is `Manual`.** This amends ADR-0004 Slice 3, for
   NHibernate parity (`SessionImpl.FlushBeforeTransactionCompletion`). Under `Manual` the changes
   stay pending after the commit, and a later flush writes them. NHibernate does the same
@@ -728,33 +838,70 @@ static abstract TEntity Hydrate<TColumns>(DbDataReader reader, TColumns columns,
 singleton per mode, chosen by the setter. It has two strategy members:
 
 - `QueryExecution ExecutionFor(StatementKind kind, bool inTransaction)` picks a stateless
-  `QueryExecution` singleton (table below);
+  `QueryExecution` singleton (table below). `StatementKind` is `Query`, `Stream` or `Command`;
 - `BeforeCommit(...)` and `BeforeCommitAsync(...)` run before a commit: `Auto` and `Commit` flush
   the session, `Manual` does nothing.
 
-| Mode | `Query` | `Command`, user transaction | `Command`, no transaction |
-|---|---|---|---|
-| `Auto` | `FlushThenExecute` | `FlushThenExecute` | `FlushWithCommand` |
-| `Commit`, `Manual` | `ExecuteOnly` | `ExecuteOnly` | `ExecuteOnly` |
+The table shows the recommended default for D2, option (iii); the alternatives change only the
+"no transaction" cells of `Auto` (see "Outside a transaction").
 
-- **`FlushWithCommand`.**
-  - With no pending write, the command runs alone in autocommit: one round trip.
+| Mode | Any statement, user transaction | `Query` (`List`, `UniqueResult`), no transaction | `Stream` (`AsyncEnumerable`), no transaction | `Command`, no transaction |
+|---|---|---|---|---|
+| `Auto` | `FlushThenExecute` | `FlushWithStatement` | `RejectPendingThenExecute` | `FlushWithStatement` |
+| `Commit`, `Manual` | `ExecuteOnly` | `ExecuteOnly` | `ExecuteOnly` | `ExecuteOnly` |
+
+**Outside a transaction: an open owner choice (D2).** Inside a transaction every option flushes
+first, and the transaction decides what survives. Outside one, an auto-flush has a cost that
+NHibernate avoids by never auto-flushing there:
+
+- A flush outside a transaction commits. Before a **read**, that turns `List()` into a permanent
+  write of changes the caller never flushed. If the query then fails (a syntax error, a missing
+  DTO column, a failing `INSERT … RETURNING`), or the application abandons the session after an
+  exception, the writes stay committed.
+- Before a **command**, `FlushWithStatement` runs the flush and the command in one implicit
+  transaction, so a failed call leaves no trace. Reads and commands would behave differently
+  unless reads get the same treatment.
+
+The options:
+
+| | (i) Flush, reads not wrapped (round 2) | (ii) NHibernate parity: no auto-flush outside a transaction | (iii) Wrap reads like commands (recommended default) |
+|---|---|---|---|
+| Read sees the pending changes | yes | no: it reads the database as committed (stale, as in NHibernate) | yes |
+| A failed read | leaves the flushed writes committed | writes nothing | rolls back; the writes return to pending |
+| Stream with pending writes | flushes and commits, then streams | streams without flushing | throws `InvalidOperationException` ("pending changes and no transaction: call Flush() or open a transaction before streaming"); without pending writes it streams |
+| Extra cost when writes are pending | none beyond the flush | none | one `COMMIT` round trip, plus `BEGIN` unless Npgsql sends it with the first statement (to measure in Phase 4) |
+| Extra cost on a clean session | none (a clean flush costs 0 B) | none | none: no transaction is started |
+| Matches `ExecuteUpdate` | no | yes (neither flushes) | yes (both atomic) |
+
+**Recommendation: (iii).** It keeps what the owner asked for (native SQL sees pending changes),
+and no read call leaves a write behind on failure. Its cost appears only when writes are pending,
+and it is the cost `ExecuteUpdate` already pays. Streams cannot be wrapped without holding a
+transaction open across the enumeration, so the one case without a safe answer fails loudly
+instead of choosing silently. (ii) is the safe, familiar alternative if the owner prefers parity
+over fresh reads.
+
+- **`FlushWithStatement`** (named `FlushWithCommand` in round 2; it now serves queries too).
+  - With no pending write, the statement runs alone in autocommit: one round trip.
   - With pending writes:
     1. It starts the `ImplicitTransaction` (`EnsureStarted`).
     2. It flushes with the execution `WriteExecutionFactory.For(several, inTransaction: true)`
        picks, so even one write joins the transaction instead of autocommitting.
-    3. It runs the command in that transaction.
+    3. It runs the statement in that transaction. A query is fully read (`List`, `UniqueResult`)
+       before the commit.
     4. It commits.
   - On failure, `ImplicitTransaction`'s rules apply. It rolls back and the writes return to
     pending. A failed rollback or commit discards the session. So a failed call leaves no trace.
-  - Sending the writes and the command as one atomic `DbBatch` would save two round trips. It is
+  - Sending the writes and the statement as one atomic `DbBatch` would save round trips. It is
     deferred to a benchmark.
-- **`FlushThenExecute`** flushes as `Flush()` does, then executes.
-  - Outside a transaction, a query is not wrapped, because that would hold a transaction open
-    across a stream. A query that fails after the flush leaves the flushed writes committed.
-  - **Caveat:** `INSERT … RETURNING` read through `UniqueResult` or `List` is a query, so outside
-    a transaction it is not atomic with its auto-flush. When that matters, use an explicit
-    transaction. This is documented.
+- **`RejectPendingThenExecute`** throws before any I/O when writes are pending, and otherwise
+  executes.
+- **Under (i)**, the no-transaction `Query` and `Stream` cells are `FlushThenExecute`, and the
+  `INSERT … RETURNING` caveat applies: read through `UniqueResult`, it is not atomic with its
+  auto-flush. **Under (ii)**, all three no-transaction cells of `Auto` are `ExecuteOnly`, and
+  `ExecuteUpdate` sees no pending change outside a transaction. Either one is a change of cells,
+  not of structure.
+
+- **`FlushThenExecute`** (inside the user's transaction) flushes as `Flush()` does, then executes.
 - **At commit, `SessionTransaction`'s flush call is unchanged.** It still calls
   `ITransactionOwner.FlushBeforeCommit[Async]`. (Decision 11 does change the class: it receives
   the `OpenReaderGuard`.) `Session` implements that by delegating to
@@ -841,7 +988,8 @@ because a namespace has no visibility. `ISession`, `FlushMode` and the internal 
 stay in `Torpor.Sessions`. `ValueConversions`, `ValueSlot<T>` and the entries are in
 `Torpor.Conversion` (Decision 5); `IColumnMap`, `ColumnMap`, `OrderedColumns` and
 `ProjectionShape` are in `Torpor.Sql`. `FlushPolicy`, `StatementKind`, `QueryExecution` and its
-strategies (`ExecuteOnly`, `FlushThenExecute`, `FlushWithCommand`) are in `Torpor.Sessions.Flushing`:
+strategies (`ExecuteOnly`, `FlushThenExecute`, `FlushWithStatement`, `RejectPendingThenExecute`)
+are in `Torpor.Sessions.Flushing`:
 `FlushPolicy` also serves the commit path, so `Session`'s commit does not depend on the query
 namespace.
 
@@ -876,7 +1024,7 @@ Breaks ship as `refactor!:` or `feat!:`, as ADR-0004 did for the binder.
 | `IEntityPersistence` | `Hydrate(DbDataReader)` | `ReadId<TColumns>` and `Hydrate<TColumns>(reader, columns, id)` | break |
 | `ISessionTransaction.Commit` | always flushes first | flushes first unless `FlushMode.Manual` | break (behaviour) |
 | `ISession` | n/a | `FlushMode`, `CreateSQLQuery`, `PrepareSQLQuery` | additive for callers; breaks other implementations |
-| `MappingCatalog` | n/a | `AddConversion`, `AddNullableConversion`, `AddComponent` | additive |
+| `MappingCatalog` | n/a | `AddStructConversion`, `AddClassConversion`, `AddComponent` | additive |
 | `Torpor.Sessions.Queries` | n/a | `ISQLQuery`, `ISQLQuery<T>`, `SqlQueryHandler`, `PreparedSqlQuery`, `ResultTransformer<T>`, `Transformers`, `IProjection<T>`, `NonUniqueResultException` | additive |
 | `Torpor.Sql` / `Torpor.Conversion` | n/a | `IColumnMap`, `ColumnMap`, `OrderedColumns`, `ProjectionShape`, `ValueConversions` | additive; a binary contract with generated code (Decision 7) |
 | `Torpor.Npgsql` package | `Torpor` dependency with `exclude="Build,Analyzers"` | `include="All"`: the generator and `buildTransitive` targets reach its consumers | packaging fix (Decision 7) |
@@ -893,11 +1041,11 @@ Generated code changes with the generator. User code is affected only where it i
 | # | NHibernate 5.7.1 (observed) | Torpor | Reason |
 |---|---|---|---|
 | D1 | Inside a transaction, `Auto` flushes before native SQL only when its query spaces (`AddSynchronizedQuerySpace`, `AddEntity`) intersect the pending changes. A plain `CreateSQLQuery(...).List()` or `ExecuteUpdate()` does not flush. | `Auto` flushes before every native statement. | Torpor does not parse native SQL, so it has no query spaces. NHibernate's rule would then degenerate to "never flush" and return stale results silently, which the owner wants to avoid. A clean flush costs 0 B. |
-| D2 | Outside a transaction, no mode auto-flushes, not even `Always` (`AutoFlushIfRequired`: "do not auto-flush while outside a transaction"). | `Auto` flushes outside a transaction too. `ExecuteUpdate` and its flush run in one implicit transaction. | A Torpor flush outside a transaction is all-or-nothing (ADR-0004); NHibernate's would be a series of autocommitted statements. A result should not depend on whether a transaction is open. **Alternative:** NHibernate parity (no auto-flush outside a transaction). |
+| D2 | Outside a transaction, no mode auto-flushes, not even `Always` (`AutoFlushIfRequired`: "do not auto-flush while outside a transaction"). Its effect: a read never commits anything, at the price of not seeing pending changes. | **Open owner choice; recommended default (iii).** (i) `Auto` flushes outside a transaction; a read's flush commits on its own, so a read that then fails leaves the writes committed, while `ExecuteUpdate`'s flush rolls back with it. (ii) NHibernate parity: no auto-flush outside a transaction; reads and `ExecuteUpdate` do not see pending changes. (iii) `List`, `UniqueResult` and `ExecuteUpdate` run their flush and the statement in one implicit transaction, so a failure rolls both back and the writes return to pending; `AsyncEnumerable` with pending writes throws (call `Flush()` or open a transaction), and without them it streams. | Outside a transaction a flush commits. An auto-flush before a read therefore turns a read call into a permanent write, which is NHibernate's reason never to do it. (i) has that flaw for reads, and is asymmetric with commands. (ii) avoids it, but native SQL then misses pending changes, which the owner wanted to avoid (D1). (iii) keeps fresh reads, and a failed call leaves no trace. Its cost: one `COMMIT` round trip (plus `BEGIN` unless Npgsql sends it with the first statement; measured in Phase 4), only when writes are pending; a clean session pays nothing. A stream cannot be wrapped without holding a transaction open across the enumeration, so that case fails loudly. |
 | D3 | `FlushMode.Always` exists. | Not offered. | It equals Torpor's `Auto` (D1). It returns with declared query spaces. |
 | D4 | After a native statement fails inside a transaction, `Commit` succeeds, `WasCommitted` is `true`, and nothing is committed. | The transaction becomes rollback-only and `Commit` throws. The same holds for `Get` (Phase 2). | A commit must not report success for a transaction PostgreSQL rolled back. This matches ADR-0004's failed-flush rule. |
 | D5 | Scalar `UniqueResult<int>` returns `0` for an SQL NULL and for 0 rows. `UniqueResult<int?>` returns `null` for 0 rows. | `UniqueResult<T>` throws on 0 rows or NULL for a non-nullable value type. `int?`, reference types and typed `UniqueResult()` keep NHibernate's `null`. | A silent `0` hides data. `UniqueResult<int>` cannot represent "no value", so it says so. |
-| D6 | `AliasToBean` (observed: `AliasToBeanMatching`; source: `SetProperty`): a column with no matching member throws `PropertyNotFoundException`; a member with no column keeps its default; a column matches the member name, case-sensitive first and then ignoring case, never a snake_case form (`placed_label` throws for `PlacedLabel`); an SQL NULL read into an `int` member writes `0`; private members and fields are filled too. | An extra column throws (parity). A member with no column is left as constructed (parity), except a non-optional constructor parameter or a `required` property, which throws. A column also matches the member's snake_case name. An SQL NULL in a non-nullable member throws, naming the member and the column. Only public members and constructors are used. | snake_case is ADR-0002's column convention, so `placed_at` is the name a Torpor user writes. A silent `0` hides data, as in D5. Constructors and `required` members have no NHibernate counterpart, and a missing value for them has no default to fall back to. Generated code reads what metadata shows (ADR-0003 finding 2); private members and fields would need reflection. |
+| D6 | `AliasToBean` (observed: `AliasToBeanMatching`; source: `SetProperty`): a column with no matching member throws `PropertyNotFoundException`; a member with no column keeps its default; a column matches the member name, case-sensitive first and then ignoring case, never a snake_case form (`placed_label` throws for `PlacedLabel`); an SQL NULL read into an `int` member writes `0`; private members and fields are filled too, and reflection sets `init` properties like any other. | An extra column throws (parity). A `set` property with no column is left as constructed (parity). A non-optional constructor parameter, a `required` property or an `init` property with no column throws before the first row. A column also matches the member's snake_case name. An SQL NULL in a non-nullable member throws, naming the member and the column. Only public members and constructors are used. | snake_case is ADR-0002's column convention, so `placed_at` is the name a Torpor user writes. A silent `0` hides data, as in D5. A missing value for a constructor parameter or a `required` member has no default to fall back to. Generated code cannot set an `init` property conditionally (`CS8852`), and cannot see its initializer to keep it (Decision 7). It reads what metadata shows (ADR-0003 finding 2); private members and fields would need reflection. |
 
 **Parity, not deviations (observed):** typed `UniqueResult()` returns the instance when every row
 gave the same one (`TwoRowsOfTheSameEntityGiveThatEntity`); two equal scalar rows throw
@@ -1065,4 +1213,9 @@ At `0c45d96`:
   row), `ITransactionOwner` (three members), `SessionTransaction.Dispose` (`_completed`),
   `MappingRegistryEmitter` (namespace per assembly), `TypeAccessibility`, `Torpor.Npgsql.csproj`
   and its packed nuspec, and the `Torpor.Samples.Tests` calls to `PostgreSqlDialect.Instance`;
+- after review round 3: `MappingGenerator` (registry emitted only with entries), the `sbyte` entry
+  of `NullParameterTypes` and `ATypedNullHasTheTypeOfANonNullValue`, and the NuGet probes of
+  Decision 7's "Packaging" (local packages mimicking `Torpor`, an adapter with
+  `exclude="Build,Analyzers"`, and `App → ProjectReference → PackageReference` chains, on SDK
+  11.0.100);
 - `IValueConverter` (`notnull` constraints).
