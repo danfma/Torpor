@@ -19,11 +19,11 @@ public sealed class PostgreSqlDialect : ISqlDialect
     /// that pass it as a C string, so it is rejected instead of escaped.
     /// </remarks>
     /// <exception cref="ArgumentException">
-    /// <paramref name="identifier"/> is null, empty, or contains the NUL character.
+    /// <paramref name="identifier"/> is null, empty, whitespace, or contains the NUL character.
     /// </exception>
     public string QuoteIdentifier(string identifier)
     {
-        ArgumentException.ThrowIfNullOrEmpty(identifier);
+        ArgumentException.ThrowIfNullOrWhiteSpace(identifier);
 
         if (identifier.Contains('\0', StringComparison.Ordinal))
         {

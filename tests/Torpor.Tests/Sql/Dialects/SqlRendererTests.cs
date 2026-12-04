@@ -25,10 +25,36 @@ public sealed class SqlRendererTests
     }
 
     [Test]
-    public async Task RejectsAnUnknownPlaceholderStyleWhenRendering()
+    public async Task RendersPositionalPlaceholders()
     {
-        var renderer = new SqlRenderer(PostgreSqlDialect.Instance, (PlaceholderStyle)99);
+        var renderer = new SqlRenderer(PostgreSqlDialect.Instance, PlaceholderStyle.Positional);
 
-        await Assert.That(() => renderer.Render(SelectById)).Throws<ArgumentOutOfRangeException>();
+        await Assert
+            .That(renderer.Render(SelectById))
+            .IsEqualTo("SELECT \"id\" FROM \"orders\" WHERE \"id\" = $1");
+    }
+
+    [Test]
+    public async Task RejectsAnUnknownPlaceholderStyleWhenBuilt()
+    {
+        await Assert
+            .That(() => new SqlRenderer(PostgreSqlDialect.Instance, (PlaceholderStyle)99))
+            .Throws<ArgumentOutOfRangeException>();
+    }
+
+    [Test]
+    public async Task RejectsANullDialect()
+    {
+        await Assert
+            .That(() => new SqlRenderer(null!, PlaceholderStyle.Positional))
+            .Throws<ArgumentNullException>();
+    }
+
+    [Test]
+    public async Task RejectsANullStatement()
+    {
+        var renderer = new SqlRenderer(PostgreSqlDialect.Instance, PlaceholderStyle.Positional);
+
+        await Assert.That(() => renderer.Render(null!)).Throws<ArgumentNullException>();
     }
 }

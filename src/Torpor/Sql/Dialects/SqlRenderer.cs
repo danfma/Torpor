@@ -15,6 +15,7 @@ internal sealed class SqlRenderer
     public SqlRenderer(ISqlDialect dialect, PlaceholderStyle placeholders)
     {
         ArgumentNullException.ThrowIfNull(dialect);
+        PlaceholderWriter.ThrowIfUndefined(placeholders, nameof(placeholders));
 
         _dialect = dialect;
         _placeholders = placeholders;

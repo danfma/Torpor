@@ -41,7 +41,7 @@ public sealed class UpdateStatement : SqlStatement
     /// <returns>The statement.</returns>
     /// <exception cref="ArgumentException">
     /// <paramref name="table"/> is null, empty or whitespace, or <paramref name="assignments"/> is
-    /// empty or holds a null element.
+    /// empty, holds a null element or assigns a column twice.
     /// </exception>
     /// <exception cref="ArgumentNullException"><paramref name="where"/> is null.</exception>
     public static UpdateStatement Of(
@@ -53,10 +53,14 @@ public sealed class UpdateStatement : SqlStatement
         ArgumentException.ThrowIfNullOrWhiteSpace(table);
         ArgumentNullException.ThrowIfNull(where);
 
-        return new UpdateStatement(
-            table,
-            SyntaxList.CopyNonEmpty(assignments, nameof(assignments)),
-            where
+        var assignmentCopy = SyntaxList.CopyNonEmpty(assignments, nameof(assignments));
+
+        SyntaxList.ThrowIfColumnRepeated(
+            assignmentCopy,
+            static assignment => assignment.Column,
+            nameof(assignments)
         );
+
+        return new UpdateStatement(table, assignmentCopy, where);
     }
 }

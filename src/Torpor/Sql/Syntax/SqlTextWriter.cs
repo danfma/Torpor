@@ -28,15 +28,7 @@ public sealed class SqlTextWriter
     public SqlTextWriter(ISqlDialect dialect, PlaceholderStyle placeholders)
     {
         ArgumentNullException.ThrowIfNull(dialect);
-
-        if (!Enum.IsDefined(placeholders))
-        {
-            throw new ArgumentOutOfRangeException(
-                nameof(placeholders),
-                placeholders,
-                "Unknown placeholder style."
-            );
-        }
+        PlaceholderWriter.ThrowIfUndefined(placeholders, nameof(placeholders));
 
         Dialect = dialect;
         _placeholders = placeholders;
@@ -50,7 +42,13 @@ public sealed class SqlTextWriter
 
     /// <summary>Writes raw text: a keyword, an operator or punctuation.</summary>
     /// <param name="text">The text, written as is.</param>
-    public void Write(string text) => _text.Append(text);
+    /// <exception cref="ArgumentNullException"><paramref name="text"/> is null.</exception>
+    public void Write(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+
+        _text.Append(text);
+    }
 
     /// <summary>Writes one raw character.</summary>
     /// <param name="character">The character, written as is.</param>
@@ -58,15 +56,34 @@ public sealed class SqlTextWriter
 
     /// <summary>Writes an identifier, quoted by the dialect's <see cref="ISqlDialect.QuoteIdentifier"/>.</summary>
     /// <param name="identifier">The identifier, unquoted.</param>
-    public void WriteIdentifier(string identifier) =>
-        _text.Append(Dialect.QuoteIdentifier(identifier));
+    /// <exception cref="ArgumentException"><paramref name="identifier"/> is null, empty or whitespace.</exception>
+    /// <exception cref="InvalidOperationException">The dialect quoted it as a null or empty text.</exception>
+    public void WriteIdentifier(string identifier)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(identifier);
+
+        var quoted = Dialect.QuoteIdentifier(identifier);
+
+        if (string.IsNullOrEmpty(quoted))
+        {
+            throw new InvalidOperationException(
+                $"{Dialect.GetType().Name}.QuoteIdentifier returned no text for '{identifier}'."
+            );
+        }
+
+        _text.Append(quoted);
+    }
 
     /// <summary>Writes the placeholder of the parameter at <paramref name="index"/>, in the driver's style.</summary>
     /// <param name="index">The zero-based position of the parameter.</param>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="index"/> is negative.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="index"/> is negative, or <see cref="int.MaxValue"/>, whose positional
+    /// placeholder would overflow.
+    /// </exception>
     public void WriteParameter(int index)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(index);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(index, PlaceholderWriter.MaxIndex);
 
         _placeholders.AppendPlaceholder(_text, index);
     }

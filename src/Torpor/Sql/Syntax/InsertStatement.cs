@@ -39,7 +39,8 @@ public sealed class InsertStatement : SqlStatement
     /// <returns>The statement.</returns>
     /// <exception cref="ArgumentException">
     /// <paramref name="table"/> is null, empty or whitespace; <paramref name="columns"/> or
-    /// <paramref name="values"/> is empty or holds a null element; or their counts differ.
+    /// <paramref name="values"/> is empty or holds a null element; their counts differ; or a column
+    /// is repeated.
     /// </exception>
     public static InsertStatement Into(
         string table,
@@ -49,16 +50,18 @@ public sealed class InsertStatement : SqlStatement
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(table);
 
-        var columnCopy = SyntaxList.CopyNonEmpty(columns, nameof(columns));
-        var valueCopy = SyntaxList.CopyNonEmpty(values, nameof(values));
-
-        if (valueCopy.Length != columnCopy.Length)
+        if (values.Length != columns.Length)
         {
             throw new ArgumentException(
-                $"An INSERT needs one value per column: {columnCopy.Length} columns, {valueCopy.Length} values.",
+                $"An INSERT needs one value per column: {columns.Length} columns, {values.Length} values.",
                 nameof(values)
             );
         }
+
+        var columnCopy = SyntaxList.CopyNonEmpty(columns, nameof(columns));
+        var valueCopy = SyntaxList.CopyNonEmpty(values, nameof(values));
+
+        SyntaxList.ThrowIfColumnRepeated(columnCopy, static column => column, nameof(columns));
 
         return new InsertStatement(table, columnCopy, valueCopy);
     }

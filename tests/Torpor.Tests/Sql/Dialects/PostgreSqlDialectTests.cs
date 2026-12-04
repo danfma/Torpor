@@ -39,6 +39,15 @@ public sealed class PostgreSqlDialectTests
     }
 
     [Test]
+    [Arguments(null)]
+    [Arguments("")]
+    [Arguments(" ")]
+    public async Task RejectsANullEmptyOrWhitespaceIdentifier(string? identifier)
+    {
+        await Assert.That(() => Dialect.QuoteIdentifier(identifier!)).Throws<ArgumentException>();
+    }
+
+    [Test]
     public async Task RendersAColumnReferenceAsAQuotedIdentifier()
     {
         await Assert.That(Rendered(ColumnReference.Named("no\"tes"))).IsEqualTo("\"no\"\"tes\"");

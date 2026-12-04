@@ -141,6 +141,57 @@ public sealed class SyntaxFactoryTests
     }
 
     [Test]
+    public async Task RejectsAParameterIndexWhosePlaceholderWouldOverflow()
+    {
+        await Assert
+            .That(() => ParameterReference.At(int.MaxValue))
+            .Throws<ArgumentOutOfRangeException>();
+    }
+
+    [Test]
+    public async Task RejectsARepeatedInsertColumn()
+    {
+        await Assert
+            .That(() =>
+                InsertStatement.Into(
+                    "orders",
+                    [Id, ColumnReference.Named("id")],
+                    [First, ParameterReference.At(1)]
+                )
+            )
+            .Throws<ArgumentException>()
+            .WithMessageContaining("more than once");
+    }
+
+    [Test]
+    public async Task RejectsAColumnAssignedTwice()
+    {
+        await Assert
+            .That(() =>
+                UpdateStatement.Of(
+                    "orders",
+                    [Assignment.Of(Id, First), Assignment.Of(ColumnReference.Named("id"), First)],
+                    ById
+                )
+            )
+            .Throws<ArgumentException>()
+            .WithMessageContaining("more than once");
+    }
+
+    [Test]
+    public async Task TellsColumnsThatDifferOnlyInCaseApart()
+    {
+        // Quoted identifiers are case-sensitive in PostgreSQL, so "id" and "Id" are two columns.
+        var insert = InsertStatement.Into(
+            "orders",
+            [Id, ColumnReference.Named("Id")],
+            [First, ParameterReference.At(1)]
+        );
+
+        await Assert.That(insert.Columns.Length).IsEqualTo(2);
+    }
+
+    [Test]
     public async Task RejectsNullEqualityOperands()
     {
         await Assert.That(() => Equality.Of(null!, First)).Throws<ArgumentNullException>();

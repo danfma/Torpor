@@ -24,10 +24,14 @@ public sealed class ParameterReference : SqlExpression
     /// <summary>Creates a reference to the parameter at <paramref name="index"/>.</summary>
     /// <param name="index">The zero-based position of the parameter.</param>
     /// <returns>The parameter reference.</returns>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="index"/> is negative.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="index"/> is negative, or <see cref="int.MaxValue"/>, whose positional
+    /// placeholder would overflow.
+    /// </exception>
     public static ParameterReference At(int index)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(index);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(index, PlaceholderWriter.MaxIndex);
 
         return new ParameterReference(index);
     }
