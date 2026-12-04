@@ -26,14 +26,20 @@ public sealed class RunOutcome
     private const string NothingRan =
         "nothing ran: no benchmark matched the filter, or BenchmarkDotNet rejected the arguments";
 
-    // The whole argument lists BenchmarkDotNet 0.15.8 answers with information and no report,
-    // compared case-insensitively like its parser: its --info and --list (Flat or Tree), and
-    // CommandLineParser 2.9.1's built-in --help and --version.
-    private static readonly string[][] InformationRequests =
+    private const string FilterOption = "--filter";
+
+    // The argument lists BenchmarkDotNet 0.15.8 answers with information and no report, compared
+    // case-insensitively like its parser: CommandLineParser 2.9.1's built-in --help and --version,
+    // BenchmarkDotNet's --info, and its --list (Flat or Tree), which may also take a --filter.
+    private static readonly string[][] StandaloneRequests =
     [
         ["--info"],
         ["--help"],
         ["--version"],
+    ];
+
+    private static readonly string[][] ListRequests =
+    [
         ["--list", "flat"],
         ["--list", "tree"],
         ["--list=flat"],
@@ -68,7 +74,8 @@ public sealed class RunOutcome
     /// the build fails or a launch produces no workload result), when it has no result runs, or
     /// when one of its benchmark processes exited with a non-zero code, which BenchmarkDotNet does
     /// not check once the launch measured. Critical validation errors fail the run, and so does a
-    /// run without reports, unless the arguments are one of <see cref="InformationRequests"/>.
+    /// run without reports, unless the arguments are an information request: one of <see cref="StandaloneRequests"/>, or
+    /// one of <see cref="ListRequests"/> with an optional --filter and its patterns.
     /// </summary>
     public static RunOutcome Of(IReadOnlyList<string> args, IEnumerable<Summary> summaries)
     {
@@ -110,7 +117,27 @@ public sealed class RunOutcome
         result.ProcessId is null || result.ExitCode == 0;
 
     private static bool RequestsInformation(IReadOnlyList<string> args) =>
-        InformationRequests.Any(request =>
-            request.SequenceEqual(args, StringComparer.OrdinalIgnoreCase)
-        );
+        StandaloneRequests.Any(request => Matches(request, args))
+        || ListRequests.Any(request => Matches(request, WithoutFilter(args)));
+
+    private static bool Matches(string[] request, IReadOnlyList<string> args) =>
+        request.SequenceEqual(args, StringComparer.OrdinalIgnoreCase);
+
+    // Removes one --filter with its patterns; a --filter without patterns stays, so it never matches.
+    private static List<string> WithoutFilter(IReadOnlyList<string> args)
+    {
+        var filterAt = args.ToList()
+            .FindIndex(argument =>
+                argument.Equals(FilterOption, StringComparison.OrdinalIgnoreCase)
+            );
+
+        var patterns =
+            filterAt < 0
+                ? 0
+                : args.Skip(filterAt + 1).TakeWhile(argument => !argument.StartsWith('-')).Count();
+
+        return patterns == 0
+            ? args.ToList()
+            : args.Take(filterAt).Concat(args.Skip(filterAt + 1 + patterns)).ToList();
+    }
 }
