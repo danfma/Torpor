@@ -2,6 +2,11 @@
 
 - **Status:** Accepted for Phase 3 prototyping (2026-12-03). The owner chose: adapters named by driver; `IValueConverter` moves to `Torpor.Conversion` with `notnull` constraints; `TorporMappings` stays internal behind a one-line public wrapper. If prototypes 2, 3 or 8 contradict a decision, this ADR is amended before Phase 3 merges.
 - **Date:** 2026-12-03
+- **Amended by ADR-0006, Decision 1 (2026-12-04):** `ISqlDialect` moved to `Torpor.Sql.Syntax`
+  and replaced `SelectById`, `Insert` and `Update` with one `Write` per SQL syntax node. The
+  internal `EntityStatementSyntax` now builds the entity statements, owns their parameter order and
+  rejects a key ordinal in an update. The text below describes the design as decided on
+  2026-12-03; where it names those dialect methods, read `EntityStatementSyntax`.
 - **Risks addressed:** specification §7 risks 11 and 12; risk 13 only as a constraint (no lazy
   loading here)
 - **Closes ADR-0002 open items:** the provisional read path, NULL and converters, the
@@ -391,13 +396,16 @@ and are now fixed; ADR-0002 "Generated code" shows the resulting shape.
 - **Update preconditions.** `BindUpdate` throws `ArgumentException` on an empty `ColumnSet`
   (the session skips clean entities instead of issuing an `UPDATE` with no `SET`), and
   `ISqlDialect.Update` rejects a mask that contains a key ordinal with `ArgumentException`, so both
-  ports enforce identity immutability independently.
+  ports enforce identity immutability independently. *(Since ADR-0006, 2026-12-04:
+  `EntityStatementSyntax.Update` rejects it.)*
 - **Zero boxing in `Changes`.** Field comparison uses `EqualityComparer<T>.Default`; a struct field
   type that does not implement `IEquatable<T>` would box, so the generator rejects it (TORP0024).
   Enums, primitives and `Nullable<T>` of a qualifying `T` pass.
 - **Parameter order** is the one `ISqlDialect` documents, checked by a sample test that renders
   `PostgreSqlDialect.Update` for the same mask and compares the binder's record: `BindUpdate`
-  walks the `ColumnSet` enumerator (ascending) and binds the key last.
+  walks the `ColumnSet` enumerator (ascending) and binds the key last. *(Since ADR-0006,
+  2026-12-04: `EntityStatementSyntax` documents the order, and the sample test checks the
+  `UPDATE` and parameters the session sends.)*
 - **Converters on writes** are called through a private `ToProvider<TConverter, TDomain,
   TProvider>` helper, mirroring `FromProvider`, because a converter may implement its static
   members explicitly (the Decision 3 sketch calls `OrderIdConverter.ToProvider` by name).
@@ -592,7 +600,8 @@ Npgsql claims above are now verified for the pinned version; no decision had to 
 - **Consequence for the ports: each binder owns its NULL strategy.** `IParameterBinder.AddNull<T>`
   types the NULL when the driver can; otherwise the NULL may stay untyped, and `ISqlDialect`
   guarantees that every placeholder it renders is assigned to or compared with a column, so the
-  database infers the type. The untyped fallback is an Npgsql choice, not a core rule: another
+  database infers the type. *(Since ADR-0006, 2026-12-04: `EntityStatementSyntax` gives that
+  guarantee; a dialect does not.)* The untyped fallback is an Npgsql choice, not a core rule: another
   driver may infer differently (SqlClient types an untyped `DBNull` as `nvarchar`), so its binder
   must type its NULLs itself. Future query APIs that render a NULL placeholder without a column
   context (`SELECT $1`, `$1 IS NULL`, function arguments) must type it explicitly.

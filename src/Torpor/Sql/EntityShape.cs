@@ -7,10 +7,12 @@ namespace Torpor.Sql;
 /// name, the columns in the order <c>Hydrate</c> reads them, and the key columns.
 /// </summary>
 /// <remarks>
-/// It lives in <c>Torpor.Sql</c> because it is the relational vocabulary shared by the dialects
-/// (which render it) and the generated persistence (which produces it). <c>Torpor.Mapping</c> is
-/// the user-facing mapping DSL and stays unaware of it. The key is a list of ordinals so a composite
-/// key does not need a new shape; the dialects already render every key column.
+/// It lives in <c>Torpor.Sql</c> because it is the relational vocabulary shared by the generated
+/// persistence (which produces it) and the core's entity statements (<c>EntityStatementSyntax</c>
+/// builds the select, insert and update syntax from it, and a dialect renders that syntax).
+/// <c>Torpor.Mapping</c> is the user-facing mapping DSL and stays unaware of it. The key is a list
+/// of ordinals so a composite key does not need a new shape; the entity statements already compare
+/// every key column.
 /// </remarks>
 public sealed class EntityShape
 {

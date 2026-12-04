@@ -360,7 +360,7 @@ Status: Not started
   cached where ADR-0006 says (the 64-mask UPDATE cache keeps its behaviour).
 - [ ] Unit tests: every node renders the exact PostgreSQL text through `Accept` and
   `SqlTextWriter`; the rendered statements are identical to today's (no SQL change visible in
-  `CommandLog` scenarios).
+  the Npgsql scenarios' `CommandLog`, nor in the samples' `FakeDatabase.Commands`).
 
 ### Verification Plan
 - Build 0/0; all tests pass; `scripts/test-npgsql-aot.sh` exit 0 with 0 IL warnings.

@@ -146,7 +146,8 @@ The runtime contract of this code is decided in ADR-0004 (Decision 4); this is i
     a changed component sets all its columns. "Dirty" is `!Changes(...).IsEmpty`;
   - `BindId(id, sink)`, `BindInsert(entity, sink)` (every column, in ordinal order) and
     `BindUpdate(entity, changes, sink)` (the changed columns in ascending ordinal order, then the
-    key; the order `ISqlDialect.Update` numbers its placeholders). The key is never an updatable
+    key; the order `ISqlDialect.Update` numbers its placeholders, `EntityStatementSyntax.Update`
+    since ADR-0006, 2026-12-04). The key is never an updatable
     column: `BindUpdate` throws `ArgumentOutOfRangeException` for its ordinal;
   - `Verify()`;
   - private `FromProvider`/`ToProvider` helpers, which call converters through the interface
