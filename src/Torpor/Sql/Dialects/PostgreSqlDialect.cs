@@ -127,12 +127,17 @@ public sealed class PostgreSqlDialect : ISqlDialect
         ArgumentNullException.ThrowIfNull(expression);
         ArgumentNullException.ThrowIfNull(writer);
 
-        expression.Left.Accept(writer);
+        WriteOperand(expression.Left, writer);
         writer.Write(" = ");
-        expression.Right.Accept(writer);
+        WriteOperand(expression.Right, writer);
     }
 
     /// <inheritdoc />
+    /// <remarks>
+    /// The terms are written without parentheses: every expression node binds at least as tightly
+    /// as <c>AND</c> (<c>=</c> binds tighter, and a nested conjunction is associative). A node that
+    /// binds looser, such as a future <c>OR</c>, must be parenthesized here.
+    /// </remarks>
     public void Write(Conjunction expression, SqlTextWriter writer)
     {
         ArgumentNullException.ThrowIfNull(expression);
@@ -149,6 +154,25 @@ public sealed class PostgreSqlDialect : ISqlDialect
 
             terms[i].Accept(writer);
         }
+    }
+
+    /// <summary>
+    /// Writes an operand of <c>=</c>. A column or a parameter is written as is; any other operand is
+    /// parenthesized, because <c>=</c> is non-associative (<c>a = b = c</c> is a syntax error) and
+    /// binds tighter than <c>AND</c>. A node added later is parenthesized by default, which is safe.
+    /// </summary>
+    private static void WriteOperand(SqlExpression operand, SqlTextWriter writer)
+    {
+        if (operand is ColumnReference or ParameterReference)
+        {
+            operand.Accept(writer);
+
+            return;
+        }
+
+        writer.Write('(');
+        operand.Accept(writer);
+        writer.Write(')');
     }
 
     private static void WriteWhere(SqlExpression where, SqlTextWriter writer)

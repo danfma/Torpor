@@ -85,6 +85,88 @@ public sealed class PostgreSqlDialectTests
     }
 
     [Test]
+    public async Task ParenthesizesAConjunctionInsideAnEquality()
+    {
+        var equality = Equality.Of(
+            Conjunction.Of([
+                Equality.Of(Id, ParameterReference.At(0)),
+                Equality.Of(Total, ParameterReference.At(1)),
+            ]),
+            ParameterReference.At(2)
+        );
+
+        await Assert.That(Rendered(equality)).IsEqualTo("(\"id\" = $1 AND \"total\" = $2) = $3");
+    }
+
+    [Test]
+    public async Task ParenthesizesEqualitiesInsideAnEquality()
+    {
+        var equality = Equality.Of(
+            Equality.Of(Id, ParameterReference.At(0)),
+            Equality.Of(Total, ParameterReference.At(1))
+        );
+
+        await Assert.That(Rendered(equality)).IsEqualTo("(\"id\" = $1) = (\"total\" = $2)");
+    }
+
+    [Test]
+    public async Task WritesNestedConjunctionsAndEqualitiesInAConjunctionBare()
+    {
+        // = binds tighter than AND, and AND is associative, so no term needs parentheses.
+        var conjunction = Conjunction.Of([
+            Conjunction.Of([
+                Equality.Of(Id, ParameterReference.At(0)),
+                Equality.Of(Total, ParameterReference.At(1)),
+            ]),
+            Equality.Of(Notes, ParameterReference.At(2)),
+        ]);
+
+        await Assert
+            .That(Rendered(conjunction))
+            .IsEqualTo("\"id\" = $1 AND \"total\" = $2 AND \"notes\" = $3");
+    }
+
+    [Test]
+    public async Task WritesACompoundInsertValueBare()
+    {
+        // A VALUES item is delimited by commas, so it takes any expression unparenthesized.
+        var insert = InsertStatement.Into(
+            "orders",
+            [Id, Notes],
+            [ParameterReference.At(0), Equality.Of(Total, ParameterReference.At(1))]
+        );
+
+        await Assert
+            .That(Rendered(insert))
+            .IsEqualTo("INSERT INTO \"orders\" (\"id\", \"notes\") VALUES ($1, \"total\" = $2)");
+    }
+
+    [Test]
+    public async Task WritesACompoundAssignedValueBare()
+    {
+        // SET column = takes a whole expression, so neither = nor AND needs parentheses there.
+        var update = UpdateStatement.Of(
+            "orders",
+            [
+                Assignment.Of(
+                    Notes,
+                    Conjunction.Of([
+                        Equality.Of(Total, ParameterReference.At(0)),
+                        Equality.Of(Id, ParameterReference.At(1)),
+                    ])
+                ),
+            ],
+            Equality.Of(Id, ParameterReference.At(2))
+        );
+
+        await Assert
+            .That(Rendered(update))
+            .IsEqualTo(
+                "UPDATE \"orders\" SET \"notes\" = \"total\" = $1 AND \"id\" = $2 WHERE \"id\" = $3"
+            );
+    }
+
+    [Test]
     public async Task RendersASelectWithAWhere()
     {
         var select = SelectStatement.From(
