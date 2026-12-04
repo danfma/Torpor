@@ -17,7 +17,7 @@ dialects, the stateless session and JSON columns (spec §8).
 | Scope of this plan | Native SQL (`session.CreateSQLQuery`) complete plus the base of the neutral SQL AST |
 | Native SQL results | Tracked entities (identity map + dirty checking), DTOs, scalars and commands |
 | API naming (owner, 2026-12-04, after ADR-0006 review round 1) | NHibernate's API is the primary surface: `CreateSQLQuery`, `AddEntity<T>()`, `List`/`ListAsync`, `UniqueResult`/`UniqueResultAsync`, `ExecuteUpdate`/`ExecuteUpdateAsync`, `SetResultTransformer(Transformers.AliasToBean<T>())`. Torpor-only additions are labelled; behaviour may differ where performance or correctness justify it (ADR-0006, Deviations) |
-| Flush before queries | NHibernate parity: `FlushMode.Auto` (default), `Commit`, `Manual`. The owner's expectation is that `Auto` flushes everything before native SQL with no declared tables; ADR-0006 verifies NHibernate 5.7.1's actual behaviour (inside and outside a transaction) and any deviation goes back to the owner |
+| Flush before queries | NHibernate parity: `FlushMode.Auto` (default), `Commit`, `Manual`. The owner's expectation is that `Auto` flushes everything before native SQL with no declared tables; ADR-0006 verifies NHibernate 5.7.1's actual behaviour (inside and outside a transaction) and any deviation goes back to the owner. Outcome (owner, 2026-12-04): `Auto` flushes before every native statement; without an explicit transaction the flush and the statement run in one implicit transaction (ADR-0006 D2, option (iii)) |
 | Materialization | `List`/`ListAsync`, `UniqueResult`/`UniqueResultAsync`, and the addition `AsyncEnumerable()` (`IAsyncEnumerable<T>`); the earlier LINQ names (`ToList`, `Single`, `FirstOrDefault`) were replaced by the naming decision above |
 | AST adoption | The existing statements (get by id, insert, update), today rendered at runtime by `PostgreSqlDialect` from the generated `EntityShape` and cached in `EntityStatements`, move onto the AST, so it ships with real consumers |
 
@@ -54,7 +54,7 @@ decisions, anything needed to continue with zero context); run the phase's
 done, fill in **Final Recap** and **Deployment Plan**.
 
 ## Phase 1: ADR-0006, query runtime contract
-Status: In progress (ADR-0006 proposed; awaiting review and owner approval)
+Status: Complete
 
 - [x] Write `docs/adr/0006-query-runtime-contract.md` (context, options, decision, consequences,
   evidence). It amends ADR-0004 where stated below, and decides:
@@ -139,7 +139,10 @@ Status: In progress (ADR-0006 proposed; awaiting review and owner approval)
 - [x] Update spec §5 to point at ADR-0006; fix §5.2 ("rewritten for the active dialect"), which
   predates ADR-0004's placeholder decision, and §5.1 ("at build time") if the core builds the AST.
   (Also §4 hydration and §7 risk 3, after review round 1.)
+- [x] Owner approval of ADR-0006 (2026-12-04): accepted, with D2 = option (iii) and `ISqlDialect`
+  kept as a public extension point (public AST nodes, double dispatch).
 - [ ] At the end of the plan, update §4.1 ("Planned, not implemented") and the README status.
+  (Not a Phase 1 task: it waits for the end of the plan.)
 
 ### Verification Plan
 - ADR reviewed by `architecture-reviewer` and a blind review (APROVADO, or APROVADO COM RESSALVAS
@@ -147,8 +150,50 @@ Status: In progress (ADR-0006 proposed; awaiting review and owner approval)
 - The NHibernate `FlushMode` parity test runs and its result is quoted in the ADR.
 - Owner approves the ADR before Phase 2 starts.
 
+Result: three review rounds. Round 1, architecture REPROVADO, fixed. Rounds 2 and 3,
+architecture and backend APROVADO COM RESSALVAS, every ressalva applied, and every blind-review
+blocker decided. The parity project ran 32 of 32 and is quoted in the ADR. Owner acceptance on
+2026-12-04.
+
 ### Phase Summary
-_(write when phase completes)_
+ADR-0006 is **Accepted** (2026-12-04, by the owner). It was merged with the parity project as
+PR #25 (`6f4e88b`); the owner's two acceptance decisions were then applied on
+`adr/0006-owner-decisions`.
+
+What exists:
+
+- `docs/adr/0006-query-runtime-contract.md`: twelve decisions, the public contract changes, and
+  the deviations from NHibernate (D1–D6 behaviour, plus naming and shape). Every Phase 2–6 item
+  below cites it.
+- `tests/Torpor.Reference.NHibernate` (in `Torpor.slnx`, JIT only, Testcontainers): 32 tests that
+  observe NHibernate 5.7.1. They cover `FlushMode` inside and outside a transaction, query spaces,
+  the session state after native SQL, `UniqueResult` cardinality and `AliasToBean` matching. A
+  change in NHibernate's behaviour fails CI.
+- Spec §1, §4, §5, §6, §7 risk 3 and §8 (new item 6) point at the ADR.
+
+Key decisions:
+
+- NHibernate's API names: `CreateSQLQuery($"…")` through the interpolated `SqlQueryHandler`
+  (every hole is a parameter), `AddEntity<T>()`, `SetResultTransformer(Transformers.AliasToBean<T>())`
+  (intercepted, generated reader), `List`, `UniqueResult`, `ExecuteUpdate`, and the addition
+  `AsyncEnumerable()`.
+- `Auto` flushes before every native statement. Without an explicit transaction, the flush and
+  the statement share one implicit transaction. An explicit `BeginTransaction()` is the option
+  for control (D2, option (iii)).
+- `ISqlDialect` is a public extension point, with public AST nodes and double dispatch. The core
+  builds entity statements from `EntityShape`.
+- Value conversions are a runtime registry keyed by static slots (`AddStructConversion`,
+  `AddClassConversion`, `AddComponent`).
+- Packaging: `Torpor.Npgsql` declares `PrivateAssets="none"`, and `buildTransitive` adds the
+  generator when the SDK did not. Probed on SDK 11.0.100.
+
+To continue with zero context:
+
+- Start Phase 2.
+- Open measurements: whether Npgsql sends `BEGIN` with the first statement (Phase 4), and whether
+  `NpgsqlCommand` suppresses `Component`'s finalizer (Phase 4).
+- Out of this plan: isolation levels and `LockMode` (spec §8 item 6), fragment composition, and
+  declared query spaces.
 
 ## Phase 2: Prerequisites carried over from the foundation plan
 Status: Not started
@@ -188,10 +233,20 @@ _(write when phase completes)_
 ## Phase 3: Neutral SQL AST under the existing statements
 Status: Not started
 
-- [ ] Implement the minimal AST (internal nodes under `SqlStatement`, `Torpor.Sql.Syntax`) and
-  PostgreSQL rendering per ADR-0006 Decision 1: `ISqlDialect` keeps public `QuoteIdentifier` and
-  gains an `internal` `Render(SqlStatement, PlaceholderStyle)`, so it cannot be implemented
-  outside `Torpor`.
+- [ ] Implement the minimal AST per ADR-0006 Decision 1. The nodes are public, sealed and
+  immutable, under `SqlStatement` and `SqlExpression` (`Torpor.Sql.Syntax`), with internal base
+  constructors.
+  - `ISqlDialect` keeps `QuoteIdentifier` and replaces `SelectById`, `Insert` and `Update` with
+    one `Write(node, SqlTextWriter)` per node. Each node's public `Accept(ISqlDialect,
+    SqlTextWriter)` dispatches to it. There are no default interface implementations, so a new
+    node is a compile error in every dialect.
+  - `SqlTextWriter` (public, `Torpor.Sql`) writes placeholders in the binder's style.
+  - The internal `SqlRenderer` renders a statement.
+  - `PostgreSqlDialect` implements the port.
+  - Tests:
+    - a dialect declared in a test assembly without `InternalsVisibleTo` compiles against the
+      public surface and renders a statement;
+    - a public API check lists the node types as public contract.
 - [ ] `EntityStatementSyntax` builds the entity statements and rejects an empty mask, an ordinal
   outside the shape and a key ordinal (moved from `PostgreSqlDialect.Update`; tests moved with
   them).
@@ -202,12 +257,15 @@ Status: Not started
   collation: `Get("ABC")` returning the tracked `"abc"`, with a test); `Load` no longer hydrates a
   tracked row.
 - [ ] Rewrite the `Torpor.Samples.Tests` assertions that call `PostgreSqlDialect.Instance.Update`
-  (`OrderPersistenceTests`, `InvoicePersistenceTests`, `SprawlPersistenceTests`) to check the SQL
-  the session sends (`CommandLog`); no new `InternalsVisibleTo`.
+  (`OrderPersistenceTests`, `InvoicePersistenceTests`, `SprawlPersistenceTests`). That method
+  disappears, and building the same `UPDATE` from public nodes would duplicate the internal
+  `EntityStatementSyntax` instead of testing it. So the assertions check the SQL the session sends
+  (`CommandLog`). No new `InternalsVisibleTo`.
 - [ ] Move the generated get-by-id, insert and update statements onto the AST, with rendered text
   cached where ADR-0006 says (the 64-mask UPDATE cache keeps its behaviour).
-- [ ] Unit tests: every node renders the exact PostgreSQL text; the rendered statements are
-  identical to today's (no SQL change visible in `CommandLog` scenarios).
+- [ ] Unit tests: every node renders the exact PostgreSQL text through `Accept` and
+  `SqlTextWriter`; the rendered statements are identical to today's (no SQL change visible in
+  `CommandLog` scenarios).
 
 ### Verification Plan
 - Build 0/0; all tests pass; `scripts/test-npgsql-aot.sh` exit 0 with 0 IL warnings.
@@ -262,10 +320,10 @@ Status: Not started
 - [ ] `FlushMode` on the session (`Auto` default, `Commit`, `Manual`; setter validates
   `Enum.IsDefined`) with `FlushPolicy.ExecutionFor(StatementKind, inTransaction)` choosing
   `ExecuteOnly`, `FlushThenExecute`, `FlushWithStatement` or `RejectPendingThenExecute`
-  (Decision 9), with the no-transaction cells of `Auto` set by the owner's D2 choice (recommended
-  default (iii): reads and commands wrap their flush in one implicit transaction, a stream with
-  pending writes throws); measure whether Npgsql sends `BEGIN` with the first statement and record
-  the round trips of (iii); `Session.FlushBeforeCommit
+  (Decision 9). Without an explicit transaction, `List`, `UniqueResult` and `ExecuteUpdate` wrap
+  their auto-flush and statement in one implicit transaction, and a stream with pending writes
+  throws (D2, option (iii), accepted); with `BeginTransaction()` everything joins it. Measure whether Npgsql sends `BEGIN` with the first statement and record
+  the round trips of the implicit transaction; `Session.FlushBeforeCommit
   [Async]` delegates to `FlushPolicy.BeforeCommit[Async]` (`Manual` does nothing), and
   `ITransactionOwner` and `SessionTransaction`'s flush call stay unchanged (Phase 5 gives
   `SessionTransaction` the `OpenReaderGuard` and updates its doc comment).
