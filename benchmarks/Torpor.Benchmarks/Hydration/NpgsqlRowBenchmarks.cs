@@ -7,7 +7,6 @@ using Ordering.Dapper.Orders;
 using Ordering.Domain.Orders;
 using Ordering.Persistence.Orders;
 using Torpor.Benchmarks.Database;
-using Torpor.Sessions;
 
 namespace Torpor.Benchmarks.Hydration;
 
@@ -17,6 +16,10 @@ namespace Torpor.Benchmarks.Hydration;
 /// default (non-sequential) behaviour lets every column be read again. It measures what the getters
 /// and the hydration code cost against the real driver, and what each getter allocates. A
 /// development guide, not a public claim.
+/// <para>
+/// The getter rows stay in this class on purpose: they share the positioned reader with the
+/// hydration rows, and they break a hydration row's cost down column by column in the same run.
+/// </para>
 /// </summary>
 [MemoryDiagnoser]
 public class NpgsqlRowBenchmarks : IDisposable
@@ -56,11 +59,16 @@ public class NpgsqlRowBenchmarks : IDisposable
         }
 
         _row = _reader;
+
+        VerifyHydrated("Torpor", Torpor());
+        VerifyHydrated("Hand-written on NpgsqlDataReader", HandWrittenNpgsqlReader());
+        VerifyHydrated("Hand-written on DbDataReader", HandWrittenDbDataReader());
     }
 
     /// <summary>Torpor's generated <c>OrderPersistence.Hydrate</c>, through <see cref="DbDataReader"/>.</summary>
     [Benchmark(Baseline = true)]
-    public Order Torpor() => Hydrate<OrderPersistence, Order, OrderId, OrderSnapshot>(_row);
+    public Order Torpor() =>
+        GeneratedHydration.Hydrate<OrderPersistence, Order, OrderId, OrderSnapshot>(_row);
 
     /// <summary>Hand-written typed getters on the sealed <see cref="NpgsqlDataReader"/>.</summary>
     [Benchmark]
@@ -137,9 +145,26 @@ public class NpgsqlRowBenchmarks : IDisposable
         GC.SuppressFinalize(this);
     }
 
-    private static TEntity Hydrate<TPersistence, TEntity, TId, TSnapshot>(DbDataReader reader)
-        where TPersistence : IEntityPersistence<TEntity, TId, TSnapshot>
-        where TEntity : class
-        where TId : notnull, IEquatable<TId>
-        where TSnapshot : struct => TPersistence.Hydrate(reader);
+    // Fails the run when the query's column order and the ordinals the code reads disagree.
+    private static void VerifyHydrated(string reader, Order order)
+    {
+        var row = SeedOrders.ReadRow;
+
+        var matches =
+            order.Id == SeedOrders.IdAt(row)
+            && order.Number.Value == SeedOrders.NumberAt(row)
+            && order.Status == OrderStatus.Placed
+            && order.Notes == SeedOrders.Notes
+            && order.PlacedAt == SeedOrders.PlacedAt
+            && order.Version == SeedOrders.Version
+            && order.Total.Amount == SeedOrders.AmountAt(row)
+            && order.Total.Currency.Value == SeedOrders.Currency;
+
+        if (!matches)
+        {
+            throw new InvalidOperationException(
+                $"{reader} hydrated an order that differs from seeded row {row}."
+            );
+        }
+    }
 }

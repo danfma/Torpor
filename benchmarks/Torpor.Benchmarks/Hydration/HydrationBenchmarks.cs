@@ -6,7 +6,6 @@ using Dapper;
 using Ordering.Dapper.Orders;
 using Ordering.Domain.Orders;
 using Ordering.Persistence.Orders;
-using Torpor.Sessions;
 
 namespace Torpor.Benchmarks.Hydration;
 
@@ -43,7 +42,8 @@ public class HydrationBenchmarks : IDisposable
 
     /// <summary>Torpor's generated <c>OrderPersistence.Hydrate</c>.</summary>
     [Benchmark(Baseline = true)]
-    public Order Torpor() => Hydrate<OrderPersistence, Order, OrderId, OrderSnapshot>(_row);
+    public Order Torpor() =>
+        GeneratedHydration.Hydrate<OrderPersistence, Order, OrderId, OrderSnapshot>(_row);
 
     /// <summary>The same typed getters, written by hand: the floor for this entity.</summary>
     [Benchmark]
@@ -104,10 +104,4 @@ public class HydrationBenchmarks : IDisposable
         _reader.Read();
         _row = _reader;
     }
-
-    private static TEntity Hydrate<TPersistence, TEntity, TId, TSnapshot>(DbDataReader reader)
-        where TPersistence : IEntityPersistence<TEntity, TId, TSnapshot>
-        where TEntity : class
-        where TId : notnull, IEquatable<TId>
-        where TSnapshot : struct => TPersistence.Hydrate(reader);
 }

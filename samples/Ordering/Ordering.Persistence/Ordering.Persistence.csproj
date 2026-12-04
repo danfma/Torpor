@@ -26,8 +26,9 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Torpor.Samples.Tests" />
     <!--
-      White-box exception, for measuring generated code only: the hydration microbenchmark calls the
-      generated OrderPersistence.Hydrate directly. Every other benchmark uses the public OrderingMappings.
+      White-box exception, for measuring generated code only: the hydration microbenchmarks
+      (benchmarks/Torpor.Benchmarks/Hydration) call the generated OrderPersistence.Hydrate directly.
+      Every other benchmark uses the public OrderingMappings.
     -->
     <InternalsVisibleTo Include="Torpor.Benchmarks" />
   </ItemGroup>
