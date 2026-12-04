@@ -201,22 +201,28 @@ Status: Not started
 
 Done before the new paths exist, so they do not replicate known problems.
 
-- [ ] Extract the tracker registry from `Session` (it grows with native SQL otherwise).
-- [ ] Bug (ADR-0006, Decision 4): `NpgsqlParameterBinder.NullParameter<T>` tests
+- [x] Extract the tracker registry from `Session` (it grows with native SQL otherwise).
+  Done: `EntityTrackers` (sealed class, `Torpor.Sessions.Tracking`); the 0 B tests still pass.
+- [x] Bug (ADR-0006, Decision 4): `NpgsqlParameterBinder.NullParameter<T>` tests
   `default(T) is null`, which is also true for `Nullable<X>`, so `AddNull<int?>` bypasses
   the NULL table and builds an `NpgsqlParameter<int?>`. Test `!typeof(T).IsValueType` instead, and make `Add<T>`
   and `AddNull<T>` reject `Nullable<X>` with `ArgumentException`. Unit test per path.
-- [ ] Bug (ADR-0006, Decision 10, D4): a driver error escaping `Get`/`GetAsync` I/O inside the
+  Done: `NpgsqlParameterBinderTests`, 6 paths; mutation (fix reverted) failed both rejection tests.
+- [x] Bug (ADR-0006, Decision 10, D4): a driver error escaping `Get`/`GetAsync` I/O inside the
   user's transaction must make it rollback-only, with the boundary of Decision 10 (driver I/O
   calls after the pre-I/O checks, `OperationCanceledException` included). Generalize the
   `SessionTransaction` message "because a flush inside it failed". Fake-database tests, sync and
   async, plus a PostgreSQL scenario.
-- [ ] Packaging (ADR-0006 Decision 7, pre-existing): `Torpor.Npgsql.csproj` references `Torpor`
+  Done: `DriverReads` (`Torpor.Sessions.Transactions`), `GetInTransactionTests`, and a
+  `lock_timeout` scenario (55P03); mutations failed the fake and the PostgreSQL tests.
+- [x] Packaging (ADR-0006 Decision 7, pre-existing): `Torpor.Npgsql.csproj` references `Torpor`
   with `PrivateAssets="none"`, so the packed dependency is `include="All"` instead of
   `exclude="Build,Analyzers"`, declaring the flow the SDK today performs despite the exclusion
   (probed in ADR-0006). Verify in the packed `.nuspec`; check that `samples/Ordering/Ordering.App`
   still builds.
-- [ ] Remove `MappingCatalog.TryGet` (lookup lives in `CompiledCatalog`).
+  Done: the nuspec declares `<dependency id="Torpor" … include="All" />`; Ordering.App builds.
+- [x] Remove `MappingCatalog.TryGet` (lookup lives in `CompiledCatalog`).
+  Done: its tests look entities up through `CompiledCatalog`.
 - [ ] Investigate the hydration gap to hand-written code (9 ns on macOS arm64 in benchmark 0001;
   about 10–12 ns in unpublished cloud calibration runs of 2026-12-04, to be re-measured and
   recorded here) and Npgsql `GetFieldValue<T>` allocations; record findings, and fix what is
@@ -360,6 +366,17 @@ Status: Not started
   `ITransactionOwner` and `SessionTransaction`'s flush call stay unchanged (Phase 5 gives
   `SessionTransaction` the `OpenReaderGuard` and updates its doc comment).
 - [ ] Rollback-only boundary of Decision 10 for native statements.
+- [ ] Generalize the I/O boundary that Phase 2 introduced for `Get` (`DriverReads`):
+  - Rename it for its role, the native-statement I/O boundary, not just reads. Cover
+    `ExecuteNonQuery*` (Decision 10).
+  - Make the failure reaction pluggable, for example a struct strategy, so it stays
+    allocation-free: rollback-only inside the user's transaction (Decision 10), or discard the
+    session for a stream in autocommit that added entities (Decision 9).
+  - Move the "execute, read, close inside the boundary" sequence that `Session.Load` and
+    `LoadAsync` build by hand into `QueryCommand` (Decision 12), so `Get` and every materializer
+    reuse it.
+  - A port contract test, reused by every `IParameterBinder` adapter (today the Npgsql binder),
+    that `Add<T>` and `AddNull<T>` reject `Nullable<X>` (Decision 4).
 - [ ] Scenarios: parameter types (value objects, nullable values, `{(int?)null} IS NULL`, a
   generic helper with `T = int?`), placeholders, `UniqueResult<int>` vs `UniqueResult<int?>` on
   SQL `NULL` and on 0 rows, 2+ rows, transaction joining, auto-flush before the statement,
