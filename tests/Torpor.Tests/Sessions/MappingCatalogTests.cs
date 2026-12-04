@@ -1,5 +1,6 @@
 using System;
 using System.Data.Common;
+using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Sessions;
 using Torpor.Sql;
@@ -144,10 +145,13 @@ public sealed class MappingCatalogTests
     {
         var catalog = new MappingCatalog();
 
-        catalog.Add<WidgetPersistence, Widget, int, WidgetSnapshot>();
+        catalog.Add<GizmoPersistence, Gizmo, int, WidgetSnapshot>();
+
+        var before = GizmoPersistence.VerifyCalls;
+
         Compile(catalog);
 
-        await Assert.That(WidgetPersistence.VerifyCalls).IsGreaterThan(0);
+        await Assert.That(GizmoPersistence.VerifyCalls - before).IsEqualTo(1);
     }
 
     private static CompiledCatalog Compile(MappingCatalog catalog) =>
@@ -161,6 +165,8 @@ public sealed class MappingCatalogTests
     private sealed class Gadget;
 
     private sealed class Sprocket;
+
+    private sealed class Gizmo;
 
     private readonly struct WidgetSnapshot;
 
@@ -251,8 +257,6 @@ public sealed class MappingCatalogTests
 
     private sealed class WidgetPersistence : IEntityPersistence<Widget, int, WidgetSnapshot>
     {
-        public static int VerifyCalls;
-
         public static EntityShape Shape { get; } = EntityShape.Create("widgets", ["id"], ["id"]);
 
         public static Widget Hydrate(DbDataReader reader) => new();
@@ -269,6 +273,32 @@ public sealed class MappingCatalogTests
 
         public static void BindUpdate(Widget entity, ColumnSet changes, ParameterSink sink) { }
 
-        public static void Verify() => VerifyCalls++;
+        public static void Verify() { }
+    }
+
+    /// <summary>Counts its verifications; only <see cref="VerifiesThroughTheClosedPersistence"/> compiles it.</summary>
+    private sealed class GizmoPersistence : IEntityPersistence<Gizmo, int, WidgetSnapshot>
+    {
+        private static int _verifyCalls;
+
+        public static int VerifyCalls => Volatile.Read(ref _verifyCalls);
+
+        public static EntityShape Shape { get; } = EntityShape.Create("gizmos", ["id"], ["id"]);
+
+        public static Gizmo Hydrate(DbDataReader reader) => new();
+
+        public static WidgetSnapshot Capture(Gizmo entity) => default;
+
+        public static int IdOf(Gizmo entity) => 0;
+
+        public static ColumnSet Changes(Gizmo entity, in WidgetSnapshot snapshot) => default;
+
+        public static void BindId(int id, ParameterSink sink) { }
+
+        public static void BindInsert(Gizmo entity, ParameterSink sink) { }
+
+        public static void BindUpdate(Gizmo entity, ColumnSet changes, ParameterSink sink) { }
+
+        public static void Verify() => Interlocked.Increment(ref _verifyCalls);
     }
 }
