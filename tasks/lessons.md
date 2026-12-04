@@ -50,3 +50,14 @@ mutation's failures, which looked like a real result.
 
 **Rule:** a mutation check must assert that the mutated build succeeded (0 errors) before running
 any test, and rebuild after restoring. Asserting that the text changed is not enough.
+
+## 2026-12-04: a NuGet packaging claim needs a probe of the consumer, not of the nuspec
+
+I confirmed a reviewer's claim that `exclude="Build,Analyzers"` keeps Torpor's generator away from
+`Torpor.Npgsql` consumers by reading the nuspec. A probe with local packages showed the opposite on
+SDK 11.0.100: the analyzer and the `buildTransitive` targets reached both an adapter-only project
+and an `App → ProjectReference → PackageReference` chain.
+
+**Rule:** before calling a packaging or asset-flow claim real, build a throwaway consumer from
+locally packed packages and check what it actually imports. The nuspec only shows what was
+declared.
