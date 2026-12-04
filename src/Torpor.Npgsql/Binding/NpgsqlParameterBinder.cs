@@ -1,5 +1,6 @@
 using System;
 using System.Data.Common;
+using System.Runtime.CompilerServices;
 using Npgsql;
 using Torpor.Sql;
 using Torpor.Sql.Binding;
@@ -38,11 +39,14 @@ public sealed class NpgsqlParameterBinder : IParameterBinder
     /// <paramref name="parameters"/> or <paramref name="value"/> is <see langword="null"/>.
     /// </exception>
     /// <exception cref="ArgumentException">
-    /// <paramref name="parameters"/> is not an <see cref="NpgsqlParameterCollection"/>.
+    /// <paramref name="parameters"/> is not an <see cref="NpgsqlParameterCollection"/>, or
+    /// <typeparamref name="T"/> is a <see cref="Nullable{T}"/>.
     /// </exception>
     public void Add<T>(DbParameterCollection parameters, T value)
         where T : notnull
     {
+        ThrowIfNullable<T>(nameof(Add));
+
         var npgsqlParameters = NpgsqlParametersOf(parameters);
 
         // A null check, not ArgumentNullException.ThrowIfNull(object), which would box a value type.
@@ -76,19 +80,22 @@ public sealed class NpgsqlParameterBinder : IParameterBinder
     /// <paramref name="parameters"/> is <see langword="null"/>.
     /// </exception>
     /// <exception cref="ArgumentException">
-    /// <paramref name="parameters"/> is not an <see cref="NpgsqlParameterCollection"/>.
+    /// <paramref name="parameters"/> is not an <see cref="NpgsqlParameterCollection"/>, or
+    /// <typeparamref name="T"/> is a <see cref="Nullable{T}"/>.
     /// </exception>
     public void AddNull<T>(DbParameterCollection parameters)
         where T : notnull
     {
+        ThrowIfNullable<T>(nameof(AddNull));
         NpgsqlParametersOf(parameters).Add(NullParameter<T>());
     }
 
     private static NpgsqlParameter NullParameter<T>()
         where T : notnull
     {
-        // Constant per instantiation: true only for reference types, and it never boxes.
-        if (default(T) is null)
+        // Constant per instantiation, and it never boxes. Not `default(T) is null`, which is also
+        // true for a Nullable<X>; ThrowIfNullable has rejected those already.
+        if (!typeof(T).IsValueType)
         {
             return new NpgsqlParameter<T>();
         }
@@ -97,6 +104,28 @@ public sealed class NpgsqlParameterBinder : IParameterBinder
             ? new NpgsqlParameter { Value = DBNull.Value, NpgsqlDbType = dbType }
             : new NpgsqlParameter { Value = DBNull.Value };
     }
+
+    /// <summary>
+    /// Rejects a <see cref="Nullable{T}"/>: the binder's <typeparamref name="T"/> is the provider type,
+    /// never nullable, so the caller binds <c>X</c> or a NULL of <c>X</c>.
+    /// </summary>
+    /// <remarks>
+    /// Inlined, so the constant condition removes the whole check from every other instantiation.
+    /// </remarks>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void ThrowIfNullable<T>(string member)
+    {
+        // Constant per instantiation: only a Nullable<X> is a value type whose default is null.
+        if (typeof(T).IsValueType && default(T) is null)
+        {
+            throw NullableRejected(Nullable.GetUnderlyingType(typeof(T))!, member);
+        }
+    }
+
+    private static ArgumentException NullableRejected(Type underlying, string member) =>
+        new(
+            $"The Npgsql binder takes the provider type, never a Nullable<{underlying.Name}>: bind a value with Add<{underlying.Name}> and a NULL with AddNull<{underlying.Name}> (called: {member}<{underlying.Name}?>)."
+        );
 
     private static NpgsqlParameterCollection NpgsqlParametersOf(DbParameterCollection parameters)
     {
