@@ -18,15 +18,16 @@ public static class ParcelMapping
     public const string UnrelatedTable = "couriers";
 
     /// <summary>Creates both tables.</summary>
-    public const string Ddl = """
-        CREATE TABLE IF NOT EXISTS parcels (id uuid PRIMARY KEY, label text NOT NULL);
-        CREATE TABLE IF NOT EXISTS couriers (id uuid PRIMARY KEY);
+    public const string Ddl = $$"""
+        CREATE TABLE IF NOT EXISTS {{Table}} (id uuid PRIMARY KEY, label text NOT NULL);
+        CREATE TABLE IF NOT EXISTS {{UnrelatedTable}} (id uuid PRIMARY KEY);
         """;
 
-    private const string Mapping = """
+    // The table name comes from Table, so the mapping, the DDL and the native SQL cannot drift.
+    private const string Mapping = $$"""
         <hibernate-mapping xmlns="urn:nhibernate-mapping-2.2" assembly="Torpor.Reference.NHibernate"
                            namespace="Torpor.NHibernateReference.Parcels" default-access="field" default-lazy="false">
-          <class name="Parcel" table="parcels" lazy="false" dynamic-update="true">
+          <class name="Parcel" table="{{Table}}" lazy="false" dynamic-update="true">
             <id name="_id" column="id" type="Guid">
               <generator class="assigned" />
             </id>
