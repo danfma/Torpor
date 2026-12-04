@@ -243,7 +243,7 @@ internal sealed class PersistenceEmitter
     }
 
     /// <summary>
-    /// Binds in the order <c>ISqlDialect.Update</c> renders placeholders: the changed columns in
+    /// Binds in the order <c>EntityStatementSyntax.Update</c> numbers placeholders: the changed columns in
     /// ascending ordinal order (the <c>ColumnSet</c> enumerator's order), then the key.
     /// </summary>
     private void WriteBindUpdate()

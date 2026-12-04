@@ -1,5 +1,6 @@
 using System;
 using System.Text;
+using Torpor.Sql.Syntax;
 
 namespace Torpor.Sql.Dialects;
 
@@ -13,137 +14,17 @@ public sealed class PostgreSqlDialect : ISqlDialect
     public static PostgreSqlDialect Instance { get; } = new();
 
     /// <inheritdoc />
+    /// <remarks>
+    /// PostgreSQL identifiers cannot contain NUL, and a NUL would truncate the statement in drivers
+    /// that pass it as a C string, so it is rejected instead of escaped.
+    /// </remarks>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="identifier"/> is null, empty, or contains the NUL character.
+    /// </exception>
     public string QuoteIdentifier(string identifier)
     {
         ArgumentException.ThrowIfNullOrEmpty(identifier);
 
-        return AppendIdentifier(new StringBuilder(identifier.Length + 2), identifier).ToString();
-    }
-
-    /// <inheritdoc />
-    public string SelectById(EntityShape shape, PlaceholderStyle placeholders)
-    {
-        ArgumentNullException.ThrowIfNull(shape);
-
-        var sql = new StringBuilder("SELECT ");
-
-        for (var i = 0; i < shape.ColumnCount; i++)
-        {
-            AppendSeparator(sql, i);
-            AppendIdentifier(sql, shape.ColumnAt(i));
-        }
-
-        sql.Append(" FROM ");
-        AppendIdentifier(sql, shape.Table);
-        AppendKeyPredicate(sql, shape, placeholders, firstParameter: 0);
-
-        return sql.ToString();
-    }
-
-    /// <inheritdoc />
-    public string Insert(EntityShape shape, PlaceholderStyle placeholders)
-    {
-        ArgumentNullException.ThrowIfNull(shape);
-
-        var sql = new StringBuilder("INSERT INTO ");
-
-        AppendIdentifier(sql, shape.Table);
-        sql.Append(" (");
-
-        for (var i = 0; i < shape.ColumnCount; i++)
-        {
-            AppendSeparator(sql, i);
-            AppendIdentifier(sql, shape.ColumnAt(i));
-        }
-
-        sql.Append(") VALUES (");
-
-        for (var i = 0; i < shape.ColumnCount; i++)
-        {
-            AppendSeparator(sql, i);
-            placeholders.AppendPlaceholder(sql, i);
-        }
-
-        return sql.Append(')').ToString();
-    }
-
-    /// <inheritdoc />
-    public string Update(EntityShape shape, ColumnSet changed, PlaceholderStyle placeholders)
-    {
-        ArgumentNullException.ThrowIfNull(shape);
-
-        if (changed.IsEmpty)
-        {
-            throw new ArgumentException(
-                "An UPDATE needs at least one changed column.",
-                nameof(changed)
-            );
-        }
-
-        var sql = new StringBuilder("UPDATE ");
-        var parameter = 0;
-
-        AppendIdentifier(sql, shape.Table);
-        sql.Append(" SET ");
-
-        foreach (var ordinal in changed)
-        {
-            if (ordinal >= shape.ColumnCount)
-            {
-                throw new ArgumentException(
-                    $"Column ordinal {ordinal} is out of range for table '{shape.Table}' ({shape.ColumnCount} columns).",
-                    nameof(changed)
-                );
-            }
-
-            if (shape.KeyOrdinals.Contains(ordinal))
-            {
-                throw new ArgumentException(
-                    $"Column ordinal {ordinal} is a key column of table '{shape.Table}'; a key is never updated.",
-                    nameof(changed)
-                );
-            }
-
-            AppendSeparator(sql, parameter);
-            AppendIdentifier(sql, shape.ColumnAt(ordinal)).Append(" = ");
-            placeholders.AppendPlaceholder(sql, parameter);
-            parameter++;
-        }
-
-        AppendKeyPredicate(sql, shape, placeholders, firstParameter: parameter);
-
-        return sql.ToString();
-    }
-
-    private static void AppendKeyPredicate(
-        StringBuilder sql,
-        EntityShape shape,
-        PlaceholderStyle placeholders,
-        int firstParameter
-    )
-    {
-        var keys = shape.KeyOrdinals;
-
-        sql.Append(" WHERE ");
-
-        for (var i = 0; i < keys.Length; i++)
-        {
-            if (i > 0)
-            {
-                sql.Append(" AND ");
-            }
-
-            AppendIdentifier(sql, shape.ColumnAt(keys[i])).Append(" = ");
-            placeholders.AppendPlaceholder(sql, firstParameter + i);
-        }
-    }
-
-    /// <summary>
-    /// Quotes an identifier. PostgreSQL identifiers cannot contain NUL, and a NUL would truncate the
-    /// statement in drivers that pass it as a C string, so it is rejected instead of escaped.
-    /// </summary>
-    private static StringBuilder AppendIdentifier(StringBuilder sql, string identifier)
-    {
         if (identifier.Contains('\0', StringComparison.Ordinal))
         {
             throw new ArgumentException(
@@ -152,26 +33,145 @@ public sealed class PostgreSqlDialect : ISqlDialect
             );
         }
 
-        sql.Append('"');
+        var quoted = new StringBuilder(identifier.Length + 2).Append('"');
 
         foreach (var character in identifier)
         {
             if (character == '"')
             {
-                sql.Append('"');
+                quoted.Append('"');
             }
 
-            sql.Append(character);
+            quoted.Append(character);
         }
 
-        return sql.Append('"');
+        return quoted.Append('"').ToString();
     }
 
-    private static void AppendSeparator(StringBuilder sql, int index)
+    /// <inheritdoc />
+    public void Write(SelectStatement statement, SqlTextWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(statement);
+        ArgumentNullException.ThrowIfNull(writer);
+
+        writer.Write("SELECT ");
+        WriteList(statement.Columns, writer);
+        writer.Write(" FROM ");
+        writer.WriteIdentifier(statement.Table);
+
+        if (statement.Where is { } where)
+        {
+            WriteWhere(where, writer);
+        }
+    }
+
+    /// <inheritdoc />
+    public void Write(InsertStatement statement, SqlTextWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(statement);
+        ArgumentNullException.ThrowIfNull(writer);
+
+        writer.Write("INSERT INTO ");
+        writer.WriteIdentifier(statement.Table);
+        writer.Write(" (");
+        WriteList(statement.Columns, writer);
+        writer.Write(") VALUES (");
+        WriteList(statement.Values, writer);
+        writer.Write(')');
+    }
+
+    /// <inheritdoc />
+    public void Write(UpdateStatement statement, SqlTextWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(statement);
+        ArgumentNullException.ThrowIfNull(writer);
+
+        var assignments = statement.Assignments;
+
+        writer.Write("UPDATE ");
+        writer.WriteIdentifier(statement.Table);
+        writer.Write(" SET ");
+
+        for (var i = 0; i < assignments.Length; i++)
+        {
+            WriteSeparator(i, writer);
+            assignments[i].Column.Accept(this, writer);
+            writer.Write(" = ");
+            assignments[i].Value.Accept(this, writer);
+        }
+
+        WriteWhere(statement.Where, writer);
+    }
+
+    /// <inheritdoc />
+    public void Write(ColumnReference expression, SqlTextWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(expression);
+        ArgumentNullException.ThrowIfNull(writer);
+
+        writer.WriteIdentifier(expression.Name);
+    }
+
+    /// <inheritdoc />
+    public void Write(ParameterReference expression, SqlTextWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(expression);
+        ArgumentNullException.ThrowIfNull(writer);
+
+        writer.WriteParameter(expression.Index);
+    }
+
+    /// <inheritdoc />
+    public void Write(Equality expression, SqlTextWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(expression);
+        ArgumentNullException.ThrowIfNull(writer);
+
+        expression.Left.Accept(this, writer);
+        writer.Write(" = ");
+        expression.Right.Accept(this, writer);
+    }
+
+    /// <inheritdoc />
+    public void Write(Conjunction expression, SqlTextWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(expression);
+        ArgumentNullException.ThrowIfNull(writer);
+
+        var terms = expression.Terms;
+
+        for (var i = 0; i < terms.Length; i++)
+        {
+            if (i > 0)
+            {
+                writer.Write(" AND ");
+            }
+
+            terms[i].Accept(this, writer);
+        }
+    }
+
+    private void WriteWhere(SqlExpression where, SqlTextWriter writer)
+    {
+        writer.Write(" WHERE ");
+        where.Accept(this, writer);
+    }
+
+    private void WriteList<TExpression>(ReadOnlySpan<TExpression> expressions, SqlTextWriter writer)
+        where TExpression : SqlExpression
+    {
+        for (var i = 0; i < expressions.Length; i++)
+        {
+            WriteSeparator(i, writer);
+            expressions[i].Accept(this, writer);
+        }
+    }
+
+    private static void WriteSeparator(int index, SqlTextWriter writer)
     {
         if (index > 0)
         {
-            sql.Append(", ");
+            writer.Write(", ");
         }
     }
 }

@@ -1,0 +1,140 @@
+using System;
+using System.Linq;
+using System.Threading.Tasks;
+using Torpor.Sql;
+using Torpor.Sql.Dialects;
+using Torpor.Sql.Syntax;
+
+namespace Torpor.Tests.Sql.Syntax;
+
+public sealed class EntityStatementSyntaxTests
+{
+    private static readonly EntityShape Orders = EntityShape.Create(
+        "orders",
+        ["id", "customer_id", "total", "notes"],
+        ["id"]
+    );
+
+    private static readonly SqlRenderer Renderer = new(
+        PostgreSqlDialect.Instance,
+        PlaceholderStyle.Positional
+    );
+
+    [Test]
+    public async Task SelectsEveryColumnByTheKey()
+    {
+        await Assert
+            .That(Renderer.Render(new EntityStatementSyntax(Orders).SelectById()))
+            .IsEqualTo(
+                "SELECT \"id\", \"customer_id\", \"total\", \"notes\" FROM \"orders\" WHERE \"id\" = $1"
+            );
+    }
+
+    [Test]
+    public async Task InsertsEveryColumnInOrdinalOrder()
+    {
+        await Assert
+            .That(Renderer.Render(new EntityStatementSyntax(Orders).Insert()))
+            .IsEqualTo(
+                "INSERT INTO \"orders\" (\"id\", \"customer_id\", \"total\", \"notes\") VALUES ($1, $2, $3, $4)"
+            );
+    }
+
+    [Test]
+    public async Task UpdatesTheChangedColumnsInOrdinalOrderThenTheKey()
+    {
+        var changed = new ColumnSet().With(3).With(1);
+
+        await Assert
+            .That(Renderer.Render(new EntityStatementSyntax(Orders).Update(changed)))
+            .IsEqualTo(
+                "UPDATE \"orders\" SET \"customer_id\" = $1, \"notes\" = $2 WHERE \"id\" = $3"
+            );
+    }
+
+    [Test]
+    public async Task BuildsACompositeKeyAsAConjunctionInKeyOrder()
+    {
+        var shape = EntityShape.Create(
+            "order_lines",
+            ["line", "qty", "order_id"],
+            ["order_id", "line"]
+        );
+
+        var syntax = new EntityStatementSyntax(shape);
+
+        await Assert.That(syntax.SelectById().Where).IsTypeOf<Conjunction>();
+        await Assert
+            .That(Renderer.Render(syntax.Update(new ColumnSet().With(1))))
+            .IsEqualTo(
+                "UPDATE \"order_lines\" SET \"qty\" = $1 WHERE \"order_id\" = $2 AND \"line\" = $3"
+            );
+    }
+
+    [Test]
+    public async Task BuildsASingleKeyAsAnEquality()
+    {
+        await Assert
+            .That(new EntityStatementSyntax(Orders).SelectById().Where)
+            .IsTypeOf<Equality>();
+    }
+
+    [Test]
+    public async Task UpdatesColumnsBeyondTheInlineMask()
+    {
+        var names = Enumerable.Range(0, 70).Select(index => $"c{index}").ToArray();
+        var shape = EntityShape.Create("wide", names, ["c0"]);
+        var changed = new ColumnSet().With(65).With(2);
+
+        await Assert
+            .That(Renderer.Render(new EntityStatementSyntax(shape).Update(changed)))
+            .IsEqualTo("UPDATE \"wide\" SET \"c2\" = $1, \"c65\" = $2 WHERE \"c0\" = $3");
+    }
+
+    [Test]
+    public async Task RejectsAnEmptyMask()
+    {
+        await Assert
+            .That(() => new EntityStatementSyntax(Orders).Update(default))
+            .Throws<ArgumentException>()
+            .WithMessageContaining("at least one changed column");
+    }
+
+    [Test]
+    public async Task RejectsAnOrdinalOutsideTheShape()
+    {
+        await Assert
+            .That(() => new EntityStatementSyntax(Orders).Update(new ColumnSet().With(9)))
+            .Throws<ArgumentException>()
+            .WithMessageContaining("out of range");
+    }
+
+    [Test]
+    public async Task RejectsAnOrdinalOutsideTheShapeBeyondTheInlineMask()
+    {
+        await Assert
+            .That(() => new EntityStatementSyntax(Orders).Update(new ColumnSet().With(70)))
+            .Throws<ArgumentException>()
+            .WithMessageContaining("out of range");
+    }
+
+    [Test]
+    public async Task RejectsAKeyOrdinal()
+    {
+        await Assert
+            .That(() => new EntityStatementSyntax(Orders).Update(new ColumnSet().With(0)))
+            .Throws<ArgumentException>()
+            .WithMessageContaining("key");
+    }
+
+    [Test]
+    public async Task RejectsAKeyOrdinalMixedWithChangedColumns()
+    {
+        var changed = new ColumnSet().With(1).With(0);
+
+        await Assert
+            .That(() => new EntityStatementSyntax(Orders).Update(changed))
+            .Throws<ArgumentException>()
+            .WithMessageContaining("key");
+    }
+}

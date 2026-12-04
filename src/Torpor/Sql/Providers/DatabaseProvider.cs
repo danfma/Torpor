@@ -2,8 +2,8 @@ using System;
 using System.Data.Common;
 using System.Runtime.CompilerServices;
 using Torpor.Sql.Binding;
-using Torpor.Sql.Dialects;
 using Torpor.Sql.Failures;
+using Torpor.Sql.Syntax;
 
 namespace Torpor.Sql.Providers;
 

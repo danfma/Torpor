@@ -2,13 +2,15 @@ using System.Collections.Concurrent;
 using System.Threading;
 using Torpor.Sql;
 using Torpor.Sql.Dialects;
+using Torpor.Sql.Syntax;
 
 namespace Torpor.Sessions;
 
 /// <summary>
 /// The SQL of one entity for one session factory. <c>SELECT</c> by key and <c>INSERT</c> are rendered
 /// when the factory is built; an <c>UPDATE</c> is rendered on first use of each set of changed
-/// columns and cached. Thread-safe, because every session of the factory shares it.
+/// columns and cached. Each statement is built as syntax from the entity shape and rendered by the
+/// provider's dialect. Thread-safe, because every session of the factory shares it.
 /// </summary>
 /// <remarks>
 /// The <c>UPDATE</c> cache is bounded by <see cref="MaxCachedUpdates"/>. Once it is full, a set of
@@ -21,20 +23,18 @@ internal sealed class EntityStatements
     /// <summary>The number of distinct <c>UPDATE</c> statements cached per entity.</summary>
     public const int MaxCachedUpdates = 64;
 
-    private readonly EntityShape _shape;
-    private readonly ISqlDialect _dialect;
-    private readonly PlaceholderStyle _placeholders;
+    private readonly EntityStatementSyntax _syntax;
+    private readonly SqlRenderer _renderer;
     private readonly ConcurrentDictionary<ColumnSet, string> _updates = new();
 
     private int _cachedUpdates;
 
     public EntityStatements(EntityShape shape, ISqlDialect dialect, PlaceholderStyle placeholders)
     {
-        _shape = shape;
-        _dialect = dialect;
-        _placeholders = placeholders;
-        SelectById = dialect.SelectById(shape, placeholders);
-        Insert = dialect.Insert(shape, placeholders);
+        _syntax = new EntityStatementSyntax(shape);
+        _renderer = new SqlRenderer(dialect, placeholders);
+        SelectById = _renderer.Render(_syntax.SelectById());
+        Insert = _renderer.Render(_syntax.Insert());
     }
 
     /// <summary>Gets the statement that loads one row by its key.</summary>
@@ -72,5 +72,5 @@ internal sealed class EntityStatements
         return Render(changes);
     }
 
-    private string Render(ColumnSet changes) => _dialect.Update(_shape, changes, _placeholders);
+    private string Render(ColumnSet changes) => _renderer.Render(_syntax.Update(changes));
 }
