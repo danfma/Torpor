@@ -67,7 +67,8 @@ Status: Complete
     `PlaceholderWriter`?), given that `ISqlDialect` guarantees a column context only for what it
     renders.
   - [x] **AST and dialect (amends ADR-0004, Decision 1).** The minimal `SqlAst` (select list,
-    from, where, parameters, order by, limit/offset, insert, update): immutable node types and
+    from, where, parameters, order by, limit/offset, insert, update; decided in ADR-0006 as only
+    what Phase 3 renders, with order by and limit/offset deferred to a consumer): immutable node types and
     their business namespace. `ISqlDialect` renders nodes to text and stays stateless; placeholders
     come from the binder's `PlaceholderStyle` (driver knowledge, ADR-0004), not from the dialect.
     Who caches rendered text (`EntityStatements` today, a query-side equivalent), with what key and
@@ -236,14 +237,25 @@ Status: Not started
 - [ ] Implement the minimal AST per ADR-0006 Decision 1. The nodes are public, sealed and
   immutable, under `SqlStatement` and `SqlExpression` (`Torpor.Sql.Syntax`), with internal base
   constructors.
-  - Each node has a private constructor and a public static factory that validates its input:
-    - an empty name, table or column list;
+  - **Only what Phase 3 renders:**
+    - `SelectStatement` (columns, table, optional `WHERE`);
+    - `InsertStatement` (table, columns, values);
+    - `UpdateStatement` (table, `Assignment`s, `WHERE`);
+    - `ColumnReference`, `ParameterReference`, `Equality`, `Conjunction`;
+    - the supporting `Assignment` (a `ColumnReference` and an `SqlExpression`; no `Accept`).
+
+    There is no `ORDER BY`, `LIMIT` or `OFFSET`: they arrive with the compiled-queries plan, as a
+    `!` break.
+  - Each node and `Assignment` has a private constructor and a public static factory that
+    validates its input:
+    - a null, empty or whitespace column name;
+    - an empty table on `From`, `Into` and `Of`;
+    - an empty column, value or assignment list, or a null element in any of them;
     - a negative parameter index;
     - null operands;
     - a conjunction of fewer than two terms;
     - an insert whose value and column counts differ;
-    - an update without assignments or `WHERE`;
-    - a negative `LIMIT` or `OFFSET`.
+    - an update without `WHERE`.
 
     One test per rule.
   - Equality is its own node (`Equality`); a new operator is always a new node, never an enum.
@@ -353,7 +365,8 @@ Status: Not started
   SQL `NULL` and on 0 rows, 2+ rows, transaction joining, auto-flush before the statement,
   `Manual` and `Commit` skipping it, `Manual` not flushing at commit, `ExecuteUpdate` with pending
   writes outside a transaction (one implicit transaction; a failure leaves the writes pending), the
-  same for `List`/`UniqueResult` under (iii) (a failing query leaves nothing committed), a stream
+  same for `List`/`UniqueResult` under (iii) (a failing query leaves nothing committed; a
+  successful one commits the auto-flushed writes and calls `AcceptWrites()`), a stream
   with pending writes outside a transaction (throws before any I/O), a
   failed command outside a transaction, a failed command inside the user's transaction
   (rollback-only), a server-cancelled statement inside it, a second execution of one query, a
@@ -379,6 +392,26 @@ Status: Not started
 - [ ] `AddEntity<T>()` returning `ISQLQuery<T>`: hydration through the generated persistence
   classes with the column map of ADR-0006 Decision 8 (`ReadId`, then `TryFind`, then `Hydrate`),
   identity-map reuse without overwriting, dirty checking afterwards.
+- [ ] Entity staging (ADR-0006 Decision 9, "Entity rows are staged").
+  - Outside an explicit transaction, `List`/`UniqueResult` probe the identity map, then a
+    per-call staging set (which dedupes duplicate rows), then hydrate and stage.
+  - The staged entities are added as `Loaded` only after the call succeeds: after the commit and
+    `AcceptWrites()` when the implicit transaction ran.
+  - Inside an explicit transaction, rows join the map as read.
+  - A stream outside an explicit transaction that fails at a driver I/O call after adding a new
+    entity discards the session.
+  - Tests, fake database and PostgreSQL:
+    - `AddEntity<T>().UniqueResult()` over two new rows throws `NonUniqueResultException` and
+      leaves no entity tracked;
+    - a converter error on row 2 leaves no entity tracked;
+    - cancellation mid-result leaves no entity tracked;
+    - a failing `INSERT … RETURNING` with pending writes leaves the writes pending and no entity
+      tracked;
+    - a failed commit of the implicit transaction leaves no entity tracked;
+    - the success path publishes after `AcceptWrites()`;
+    - a duplicate row within one result gives one instance;
+    - a stream's driver failure after a new entity discards the session;
+    - a client-side stream failure does not discard it.
 - [ ] `AddEntity`/`SetResultTransformer` once, before execution: the untyped query is consumed, a
   second call or a call after execution throws `InvalidOperationException`; an unmapped `T`
   throws at once and disposes the command.

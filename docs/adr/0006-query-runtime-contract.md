@@ -80,35 +80,55 @@ What exists today:
 **Decision: B.** The core builds the entity statements from `EntityShape`. The nodes are
 immutable, sealed, **public** classes in `Torpor.Sql.Syntax`.
 
+**The node set is exactly what Phase 3 renders**: select by key, insert, and update by key.
+
 - Statements:
-  - `SelectStatement`: select list, from, where, order by, limit and offset;
-  - `InsertStatement`;
-  - `UpdateStatement`.
+  - `SelectStatement`: a select list of `ColumnReference`s, a table, and an optional `WHERE`;
+  - `InsertStatement`: a table, its `ColumnReference`s, and one `SqlExpression` value per column;
+  - `UpdateStatement`: a table, its `Assignment`s, and a `WHERE`.
 - Expressions:
-  - `ColumnReference`;
+  - `ColumnReference`: a column name, written with `WriteIdentifier`;
   - `ParameterReference`: a zero-based index, with no value;
   - `Equality`: `left = right`;
   - `Conjunction`: `AND`.
+- **Supporting type, not a node:** `Assignment` (`column = value`), a public sealed class holding
+  a `ColumnReference` and an `SqlExpression`. It has no `Accept` and no `Write` overload: the
+  dialect writes an `UPDATE`'s assignments itself, calling `Accept` on each part.
+- A table is a `string` name, written with `WriteIdentifier`, as `EntityShape` holds it today.
 - Arrays are copied at construction and exposed as `ReadOnlySpan<T>`, like `EntityShape`. The
   abstract bases are `SqlStatement` and `SqlExpression`. Their constructors are internal, so the
   node set belongs to Torpor: a third party implements dialects, not nodes.
+- **Not in the public set yet: `ORDER BY`, `LIMIT`, `OFFSET`.** No consumer in this plan uses
+  them: native SQL bypasses the AST, and Phase 3 renders only the three entity statements. Fixing
+  them now would also fix their shape too early. For example, literal-only `LIMIT`/`OFFSET` would
+  block parameterized paging, where one cached text serves every page. They arrive as nodes with
+  the plan that has a consumer (compiled queries). Before 1.0, adding them is a break marked `!`,
+  like any node change.
 - **One operator, one node.** A new operator (`<`, `LIKE`, `IS NULL`) is a new sealed node with its
   own `Write` overload, never a field of an existing node. A closed operator enum is rejected:
   `Write` would then switch over it and need a default branch, which is the run-time failure
   double dispatch removes. So every `Write` overload handles exactly one shape.
-- **Creation: public static factories that validate.** Each sealed node has a private
-  constructor and one public static factory, which throws `ArgumentException` (or
+- **Creation: public static factories that validate.** Each sealed node, and `Assignment`, has a
+  private constructor and one public static factory. It throws `ArgumentException` (or
   `ArgumentOutOfRangeException`, `ArgumentNullException`) on invalid input:
-  - `ColumnReference.Named(name)`: a non-empty name;
+  - `ColumnReference.Named(name)`: a non-null, non-empty, non-whitespace name;
   - `ParameterReference.At(index)`: `index >= 0`;
-  - `Equality.Of(left, right)` and `Conjunction.Of(terms)`: non-null operands, and at least two
-    terms for a conjunction;
-  - `SelectStatement.From(table, columns, where, orderBy, limit, offset)`: a non-empty table and
-    column list, `limit` and `offset` not negative;
-  - `InsertStatement.Into(table, columns, values)`: a non-empty column list, as many values as
-    columns;
-  - `UpdateStatement.Of(table, assignments, where)`: a non-empty assignment list and a `where`. An
-    `UPDATE` of every row would need its own node, decided when a scenario needs it.
+  - `Equality.Of(left, right)`: non-null operands;
+  - `Conjunction.Of(terms)`: at least two terms, none null;
+  - `Assignment.Of(column, value)`: non-null column and value;
+  - `SelectStatement.From(table, columns, where)`:
+    - a non-empty table;
+    - a non-empty column list with no null element;
+    - `where` may be null (no `WHERE`);
+  - `InsertStatement.Into(table, columns, values)`:
+    - a non-empty table;
+    - a non-empty column list and a value list, neither with a null element;
+    - as many values as columns;
+  - `UpdateStatement.Of(table, assignments, where)`:
+    - a non-empty table;
+    - a non-empty assignment list with no null element;
+    - a non-null `where`. An `UPDATE` of every row would need its own node, decided when a
+      scenario needs it.
 
   A node is therefore valid SQL structure whoever builds it: the core, a generated query or a
   dialect's test. The exact factory names are fixed in Phase 3.
@@ -851,7 +871,9 @@ static abstract TEntity Hydrate<TColumns>(DbDataReader reader, TColumns columns,
   - In a query, it calls `ReadId`, then `TryFind`.
     - A hit returns the tracked instance and hydrates nothing, so its state is not overwritten
       (that state is observed in NHibernate).
-    - A miss calls `Hydrate`.
+    - A miss calls `Hydrate`. Outside an explicit transaction, `List` and `UniqueResult` stage the
+      new entity and publish it only when the call succeeds (Decision 9, "Entity rows are
+      staged").
 - This also removes the entity that `Load` allocates and throws away today.
 
 **Matching rules.**
@@ -938,8 +960,11 @@ singleton per mode, chosen by the setter. It has two strategy members:
 
 - **No explicit transaction (the default).** Under `Auto`, `List`, `UniqueResult` and
   `ExecuteUpdate` run their auto-flush and their statement in one implicit transaction, which
-  commits when the call succeeds and rolls back when it fails. A failed call leaves no trace, and
-  a read never leaves a write behind.
+  commits when the call succeeds and rolls back when it fails.
+  - A failed call leaves no trace: no write committed, and no entity added to the identity map
+    (see "Entity rows are staged").
+  - A successful call, a read included, commits the auto-flushed writes, as an explicit `Flush()`
+    would. Those writes stay committed even if the application fails afterwards.
 - **An explicit `BeginTransaction()`** is the option when the user wants control: several
   statements in one unit, or pessimistic control. Then the flush and every statement join that
   transaction, and nothing is implicit. The user's `Commit` or `Rollback` decides.
@@ -960,10 +985,13 @@ singleton per mode, chosen by the setter. It has two strategy members:
     2. It flushes with the execution `WriteExecutionFactory.For(several, inTransaction: true)`
        picks, so even one write joins the transaction instead of autocommitting.
     3. It runs the statement in that transaction. A query is fully read (`List`, `UniqueResult`)
-       before the commit.
+       before the commit, and its new entities are staged.
     4. It commits.
-  - On failure, `ImplicitTransaction`'s rules apply. It rolls back and the writes return to
-    pending. A failed rollback or commit discards the session.
+    5. It accepts the writes (`AcceptWrites()`), as `Session.Flush` does after its commit.
+    6. It publishes the staged entities to the identity map, then returns the result.
+  - On failure before or at the commit, `ImplicitTransaction`'s rules apply. It rolls back, the
+    writes return to pending, and the staged entities are dropped. A failed rollback, or a commit
+    whose outcome is unknown, discards the session.
   - **Cost:** one `COMMIT` round trip, plus `BEGIN` unless Npgsql sends it with the first
     statement (measured in Phase 4), and only when writes are pending. A clean session pays
     nothing.
@@ -974,11 +1002,41 @@ singleton per mode, chosen by the setter. It has two strategy members:
   `InvalidOperationException` before any I/O ("pending changes and no transaction: call Flush() or
   open a transaction before streaming"). Without pending writes it streams.
 
+**Entity rows are staged outside an explicit transaction.** `AddEntity<T>()` results of `List` and
+`UniqueResult` with no explicit transaction (implicit transaction or autocommit) do not touch the
+identity map while rows are read.
+
+- Each row calls `ReadId`, then probes the identity map. A hit returns the tracked instance and
+  changes nothing.
+- On a miss it probes the call's staging set, so a duplicate row within the result gives the same
+  instance. Only then does it call `Hydrate`, capture the snapshot, and stage the entity.
+- Only when the call succeeds (all rows read, then the commit and `AcceptWrites()` if an implicit
+  transaction ran) are the staged entities added to the identity map as `Loaded`.
+- On any failure the staging set is dropped.
+
+Why staging is needed: a failed statement can leave rows that never existed. A second row may
+throw (`NonUniqueResultException`, a converter, cancellation), or an `INSERT … RETURNING` may fail
+after some rows were sent. Without staging, those rows would stay tracked as `Loaded` in a session
+that remains usable. Staging costs one small collection per call that hydrates a new entity; the
+hydration itself is not repeated.
+
+- **Inside an explicit transaction** rows join the identity map as they are read, as `Get` does.
+  The rows are what that transaction sees. A rollback discards the session
+  (`Session.TransactionEnded`), so no entity of rolled-back data survives in a usable session.
+- **A stream outside an explicit transaction cannot stage**: its caller sees each entity before
+  the end. A stream runs only in autocommit (it is rejected with pending writes). Its entities
+  join as read. If a driver I/O call fails (Decision 10's boundary) after the stream added at
+  least one new entity, the session is discarded, because the server statement failed and those
+  entities may be rows it rolled back. A client-side failure (a converter, a NULL in a
+  non-nullable member) leaves the entities: the statement itself succeeded in autocommit, so they
+  are committed rows.
+
 **Why the implicit transaction (rejected alternatives).** A flush outside a transaction commits.
-An auto-flush before a read would therefore turn `List()` into a permanent write of changes the
-caller never flushed. If the query then failed (a syntax error, a missing DTO column, a failing
-`INSERT … RETURNING`), or the application abandoned the session after an exception, the writes
-would stay committed. That is why NHibernate never auto-flushes outside a transaction.
+An auto-flush before a read commits the pending writes, as an explicit `Flush()` would; every
+option that flushes accepts that on success. The difference is the failure case. If the auto-flush
+is not wrapped and the query then fails (a syntax error, a missing DTO column, a failing
+`INSERT … RETURNING`), the writes are already committed by a call that failed. That is why
+NHibernate never auto-flushes outside a transaction.
 
 | | (i) Flush, reads not wrapped (round 2): rejected | (ii) NHibernate parity, no auto-flush outside a transaction: rejected | (iii) Implicit transaction (accepted) |
 |---|---|---|---|
@@ -988,8 +1046,9 @@ would stay committed. That is why NHibernate never auto-flushes outside a transa
 | Extra cost when writes are pending | none beyond the flush | none | one `COMMIT`, perhaps a `BEGIN` |
 | Behaves like `ExecuteUpdate` | no | yes (neither flushes) | yes (both atomic) |
 
-- **(i) is rejected** because a read call could leave writes committed after it failed, and reads
-  and commands would behave differently.
+- **(i) is rejected** because a read call that fails would leave its auto-flushed writes committed,
+  and reads and commands would behave differently. On success, (i) and (iii) commit the same
+  writes.
 - **(ii) is rejected** because native SQL would then miss pending changes outside a transaction
   and return stale results silently, which the owner wants to avoid (D1).
 
@@ -1041,7 +1100,9 @@ would stay committed. That is why NHibernate never auto-flushes outside a transa
 
 - The session keeps one connection from first use to dispose (Decision 3's split rules). A stream
   holds its reader on that connection while it is enumerated. Entities hydrated by a stream join
-  the identity map as they are read.
+  the identity map as they are read. A stream outside an explicit transaction that fails at a
+  driver I/O call after adding a new entity discards the session (Decision 9, "Entity rows are
+  staged").
 - **The guard is its own collaborator.** `OpenReaderGuard` (internal, `Torpor.Sessions`) records
   the open reader. `SessionConnection` owns it, and `Session` and `SessionTransaction` receive it
   at construction. `ITransactionOwner` keeps only flush and completion (its three members today).
@@ -1117,7 +1178,7 @@ Breaks ship as `refactor!:` or `feat!:`, as ADR-0004 did for the binder.
 | Type | Before | After | Kind |
 |---|---|---|---|
 | `ISqlDialect` | `Torpor.Sql.Dialects`; `SelectById`, `Insert`, `Update(EntityShape, …)`; implementable anywhere | `Torpor.Sql.Syntax`; `QuoteIdentifier` plus one `Write(node, SqlTextWriter)` per AST node (double dispatch); still implementable anywhere | break (namespace and members) |
-| `Torpor.Sql.Syntax` | n/a | public nodes `SqlStatement`, `SqlExpression`, `SelectStatement`, `InsertStatement`, `UpdateStatement`, `ColumnReference`, `ParameterReference`, `Equality`, `Conjunction`, each created by a validating static factory and with `Accept(ISqlDialect, SqlTextWriter)` | additive; public contract: before 1.0 every node change is a break marked `!` (Decision 1) |
+| `Torpor.Sql.Syntax` | n/a | public nodes `SqlStatement`, `SqlExpression`, `SelectStatement`, `InsertStatement`, `UpdateStatement`, `ColumnReference`, `ParameterReference`, `Equality`, `Conjunction`, each created by a validating static factory and with `Accept(ISqlDialect, SqlTextWriter)`, plus the supporting `Assignment`; no `ORDER BY`/`LIMIT`/`OFFSET` yet | additive; public contract: before 1.0 every node change is a break marked `!` (Decision 1) |
 | `Torpor.Sql.Syntax` (`SqlTextWriter`) | n/a | sealed class: constructor `(ISqlDialect, PlaceholderStyle)`, `Write(string)`, `Write(char)`, `WriteIdentifier`, `WriteParameter(int)`, `ToString()` | additive; public contract (Decision 1) |
 | `IEntityPersistence` | `Hydrate(DbDataReader)` | `ReadId<TColumns>` and `Hydrate<TColumns>(reader, columns, id)` | break |
 | `ISessionTransaction.Commit` | always flushes first | flushes first unless `FlushMode.Manual` | break (behaviour) |
@@ -1139,7 +1200,7 @@ Generated code changes with the generator. User code is affected only where it i
 | # | NHibernate 5.7.1 (observed) | Torpor | Reason |
 |---|---|---|---|
 | D1 | Inside a transaction, `Auto` flushes before native SQL only when its query spaces (`AddSynchronizedQuerySpace`, `AddEntity`) intersect the pending changes. A plain `CreateSQLQuery(...).List()` or `ExecuteUpdate()` does not flush. | `Auto` flushes before every native statement. | Torpor does not parse native SQL, so it has no query spaces. NHibernate's rule would then degenerate to "never flush" and return stale results silently, which the owner wants to avoid. A clean flush costs 0 B. |
-| D2 | Outside a transaction, no mode auto-flushes, not even `Always` (`AutoFlushIfRequired`: "do not auto-flush while outside a transaction"). Its effect: a read never commits anything, at the price of not seeing pending changes. | **Option (iii), accepted by the owner.** Implicit by default: with no explicit transaction, `List`, `UniqueResult` and `ExecuteUpdate` run their auto-flush and their statement in one implicit transaction, so a failure rolls both back and the writes return to pending. `AsyncEnumerable` with pending writes throws (call `Flush()` or open a transaction); without them it streams. Explicit for control: with `BeginTransaction()`, the flush and every statement join that transaction, and nothing is implicit. | Outside a transaction a flush commits, so an auto-flush before a read would turn a read call into a permanent write; that is NHibernate's reason never to do it. (iii) keeps fresh reads (D1), and a failed call leaves no trace. Its cost: one `COMMIT` round trip (plus `BEGIN` unless Npgsql sends it with the first statement; measured in Phase 4), only when writes are pending; a clean session pays nothing. A stream cannot be wrapped without holding a transaction open across the enumeration, so that case fails loudly. **Rejected:** (i) flushing without wrapping reads, because a failed read would leave the writes committed and reads would differ from `ExecuteUpdate`; (ii) NHibernate parity, because native SQL would then miss pending changes and return stale results silently. Isolation levels and `LockMode` are spec §8's "Pessimistic locking and isolation level" item. |
+| D2 | Outside a transaction, no mode auto-flushes, not even `Always` (`AutoFlushIfRequired`: "do not auto-flush while outside a transaction"). Its effect: a read never commits anything, at the price of not seeing pending changes. | **Option (iii), accepted by the owner.** Implicit by default: with no explicit transaction, `List`, `UniqueResult` and `ExecuteUpdate` run their auto-flush and their statement in one implicit transaction, so a failure rolls both back and the writes return to pending. `AsyncEnumerable` with pending writes throws (call `Flush()` or open a transaction); without them it streams. Explicit for control: with `BeginTransaction()`, the flush and every statement join that transaction, and nothing is implicit. | Outside a transaction a flush commits. A successful read commits the auto-flushed writes, as an explicit `Flush()` would; the risk is the failure case, where an unwrapped auto-flush leaves writes committed by a call that failed. That is NHibernate's reason never to auto-flush there. (iii) keeps fresh reads (D1), and a failed call leaves no trace: no committed write, and no entity added to the identity map (rows are staged until the call succeeds). Its cost: one `COMMIT` round trip (plus `BEGIN` unless Npgsql sends it with the first statement; measured in Phase 4), only when writes are pending; a clean session pays nothing. A stream cannot be wrapped without holding a transaction open across the enumeration, so that case fails loudly. **Rejected:** (i) flushing without wrapping reads, because a failed read would leave the writes committed and reads would differ from `ExecuteUpdate` (on success, (i) and (iii) commit the same writes); (ii) NHibernate parity, because native SQL would then miss pending changes and return stale results silently. Isolation levels and `LockMode` are spec §8's "Pessimistic locking and isolation level" item. |
 | D3 | `FlushMode.Always` exists. | Not offered. | It equals Torpor's `Auto` (D1). It returns with declared query spaces. |
 | D4 | After a native statement fails inside a transaction, `Commit` succeeds, `WasCommitted` is `true`, and nothing is committed. | The transaction becomes rollback-only and `Commit` throws. The same holds for `Get` (Phase 2). | A commit must not report success for a transaction PostgreSQL rolled back. This matches ADR-0004's failed-flush rule. |
 | D5 | Scalar `UniqueResult<int>` returns `0` for an SQL NULL and for 0 rows. `UniqueResult<int?>` returns `null` for 0 rows. | `UniqueResult<T>` throws on 0 rows or NULL for a non-nullable value type. `int?`, reference types and typed `UniqueResult()` keep NHibernate's `null`. | A silent `0` hides data. `UniqueResult<int>` cannot represent "no value", so it says so. |
