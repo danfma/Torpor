@@ -1,0 +1,271 @@
+# Query APIs: native SQL and the neutral SQL AST
+
+Make Torpor usable for reads beyond get-by-id: `session.Sql($"...")` returning tracked entities,
+DTOs and scalars, plus commands, with NHibernate's `FlushMode`, and a minimal neutral SQL AST
+(spec §5.1) that the generated statements adopt first. PostgreSQL (Npgsql) only;
+JIT and Native AOT.
+
+Out of scope (later plans, built on this AST): intercepted `session.Query<T>()`, `Criteria<T>`,
+compiled HQL, eager loading (§5.5), relationships and lazy loading, deletes and FK ordering, other
+dialects, the stateless session and JSON columns (spec §8).
+
+## Decisions (confirmed with the user on 2026-12-04)
+
+| Topic | Decision |
+|---|---|
+| Next track after Phase 3 | Query APIs (over completing writes, JSON columns or the stateless session) |
+| Scope of this plan | `session.Sql` complete plus the base of the neutral SQL AST |
+| `session.Sql` results | Tracked entities (identity map + dirty checking), DTOs (`ProjectTo<T>()`), scalars and commands |
+| Flush before queries | NHibernate parity: `FlushMode.Auto` (default), `Commit`, `Manual`. The owner's expectation is that `Auto` flushes everything before native SQL with no declared tables; ADR-0006 verifies NHibernate 5.7.1's actual behaviour (inside and outside a transaction) and any deviation goes back to the owner |
+| Materialization | `ToList`/`ToListAsync`, `Single`/`FirstOrDefault` (and async), streaming via `IAsyncEnumerable<T>` |
+| AST adoption | The existing statements (get by id, insert, update), today rendered at runtime by `PostgreSqlDialect` from the generated `EntityShape` and cached in `EntityStatements`, move onto the AST, so it ships with real consumers |
+
+## Conventions for every phase
+
+Same as `plans/foundation-spikes-and-walking-skeleton.md` ("Conventions for every phase"), plus:
+
+- Work is delegated to agents with tight briefs; the supervisor verifies and runs
+  `backend-reviewer`, `architecture-reviewer` and a blind review (REPROVADO blocks); a PR is only
+  the merge vehicle.
+- Every public API honours nullable reference types (an oblivious type is a diagnostic, never a
+  guess).
+- Every phase that adds runtime behaviour adds scenarios to the shared `[InheritsTests]` suite, so
+  they run under JIT (Testcontainers) and Native AOT (`scripts/test-npgsql-aot.sh`, 0 IL warnings).
+- Every Verification Plan also includes `dotnet csharpier check .` and the required CI checks
+  (`build`, `aot-spikes`, `npgsql-aot`) green on the PR.
+- A phase whose verification names a benchmark also writes that benchmark class and any baseline
+  it needs; that work is part of the phase.
+- Mutation checks follow `tasks/lessons.md`: confirm the mutation was applied and the mutated build
+  compiled with 0 errors before trusting a failing or passing test run.
+- Benchmarks compare against Dapper, EF Core and NHibernate (the semantic reference, already a
+  contender in `benchmarks/Torpor.Benchmarks/Contenders/Hibernate`) running the same raw SQL, in
+  the same run. JIT runs that are published use `scripts/run-benchmarks-cloud.sh` (from PR #23;
+  JIT only) with `--launchCount 3`; Native AOT measurements use `scripts/run-benchmarks.sh`
+  locally.
+- NHibernate is the reference for API shape and semantics; deviations are recorded in the ADR with
+  the reason.
+
+## For Future Agents
+As work proceeds: mark checkboxes `- [x]` as items complete; when a phase is done,
+set its status to `Complete` and write its **Phase Summary** (what was done, key
+decisions, anything needed to continue with zero context); run the phase's
+**Verification Plan** and record the result before moving on. When all phases are
+done, fill in **Final Recap** and **Deployment Plan**.
+
+## Phase 1: ADR-0006, query runtime contract
+Status: Not started
+
+- [ ] Write `docs/adr/0006-query-runtime-contract.md` (context, options, decision, consequences,
+  evidence). It amends ADR-0004 where stated below, and decides:
+  - [ ] **Public contract breaks.** `ISqlDialect` (from `SelectById`/`Insert`/`Update(EntityShape,
+    …)` to rendering nodes) and `IEntityPersistence.Hydrate` (receiving a column map) change; record
+    them as deliberate pre-release breaks (`refactor!:`) with the owner's decision, as ADR-0004 did
+    for the binder.
+  - [ ] **Native SQL and the AST.** Whether native SQL goes through the AST (a literal-text node
+    plus parameters) or not, and who writes its placeholders (the handler with the binder's
+    `PlaceholderWriter`?), given that `ISqlDialect` guarantees a column context only for what it
+    renders.
+  - [ ] **AST and dialect (amends ADR-0004, Decision 1).** The minimal `SqlAst` (select list,
+    from, where, parameters, order by, limit/offset, insert, update): immutable node types and
+    their business namespace. `ISqlDialect` renders nodes to text and stays stateless; placeholders
+    come from the binder's `PlaceholderStyle` (driver knowledge, ADR-0004), not from the dialect.
+    Who caches rendered text (`EntityStatements` today, a query-side equivalent), with what key and
+    what bound. Who builds the AST of the generated statements: the generator at build time (as
+    spec §5.1 says) or the core from `EntityShape` when the factory is built.
+  - [ ] **Interpolated handler (spec §5.2).** `TorporSqlInterpolatedHandler` with generic
+    `AppendFormatted<T>` and no boxing; what is a parameter vs a literal fragment; how unsafe string
+    concatenation is prevented; how parameter values survive from the `$"..."` call to deferred
+    execution (`.ProjectTo<T>().ToList()`): spec §5.2's columnar `ParamBuffer`, or building the
+    command at once. Whether safe fragment composition (spec §5.3, "InterpolatedSql-style") is in
+    this plan or deferred. Whether `Scalar<T>` accepts value objects (`Scalar<OrderId>`, read
+    through a generated converter) in this plan.
+  - [ ] **Typed NULLs without a column context.** ADR-0004 (Slice 4) requires query APIs to type a
+    NULL placeholder that has no column context (`SELECT $1`, `$1 IS NULL`, function arguments);
+    decide how the handler does it.
+  - [ ] **Value objects as parameters across projects (ADR-0003, spec §7 risk 3).** Generated
+    binders are internal to the mapping assembly; a `session.Sql` call in another project needs
+    either an interceptor in that compilation or a runtime registry keyed by a static slot (like
+    `EntitySlot`). Choose one, with AOT and no reflection.
+  - [ ] **API shape** (NHibernate's `CreateSQLQuery`/`AddEntity`/`SetResultTransformer` as
+    reference): entity results, `ProjectTo<T>()`, `Scalar<T>()` (with `Scalar<int>` vs
+    `Scalar<int?>` on SQL `NULL`, and on 0 or 2+ rows), `ExecuteNonQuery`, and the materializers,
+    including whether `SingleOrDefault` exists. What happens when a multi-column value object
+    (e.g. `Money`) is interpolated as a parameter.
+  - [ ] **Projection discovery.** Interceptor on `ProjectTo<T>()` vs an attribute on the DTO,
+    judged on: the dependency direction (domain and shared contracts never reference `Torpor`,
+    spec §2 and §6), ADR-0003 finding 2 (a reference assembly exposes public members only, which
+    matters for records with constructors or `init`), and ADR-0003's generator-in-every-project
+    rule. If interceptors win: how the `Torpor` package enables them (`InterceptorsNamespaces`)
+    and what happens at open-generic call sites, which interceptors cannot rewrite. Supported DTO
+    shapes (positional records, `init`/`set` properties, value-object members).
+  - [ ] **Column matching (amends ADR-0004, Decision 4).** Entities and DTOs match columns by name,
+    resolved to ordinals once per query shape; the shape key and the bound of that cache (dynamic
+    interpolation creates unbounded shapes); how `IEntityPersistence.Hydrate`, which reads fixed
+    ordinals today, receives the column map; the matching rules (mapped column name vs member
+    name, case sensitivity, duplicate names from joins); the error for a missing or extra column;
+    duplicate entity rows in a list.
+  - [ ] **`FlushMode`.** `Auto`, `Commit`, `Manual` on the session; NHibernate 5.7.1's real
+    behaviour verified by an executable parity test against the NHibernate contender (inside and
+    outside a transaction, with and without declared query spaces like `AddSynchronizedQuerySpace`);
+    for `ExecuteNonQuery` under `Auto` outside a transaction, whether the flush and the command are
+    atomic together (implicit transaction or one `DbBatch`), how `IFailureClassifier` settles a
+    failed user command, and that a native command leaves the identity map stale (documented, as
+    in NHibernate). Whether `FlushMode.Always` is included or rejected (with the reason), whether
+    the mode can change during a session (NHibernate allows it), and how `Manual` and `Commit`
+    interact with ADR-0004's "commit flushes first". A native command or read that fails inside the
+    user's transaction: does it make the transaction rollback-only, like a failed flush does
+    (ADR-0004)? Every deviation from NHibernate goes back to the owner.
+  - [ ] **Streaming and connection lifetime.** Closes ADR-0004's "Not decided here: connection
+    lifetime" (Slice 3, sessions): the connection stays open during iteration, and a second
+    command on the session while a reader is open is rejected (or not) with a clear error; what
+    `Dispose`, `Commit` and `Rollback` do while a stream is open.
+  - [ ] **Identity map for entity results.** A loaded instance is reused and its state is not
+    overwritten by the query row, as in NHibernate.
+  - [ ] **Where query execution lives.** A collaborator of its own (e.g. `Torpor.Sessions.Queries`)
+    built from three composed axes, so they do not multiply into one class per combination: one
+    row source, one row reader per result shape (entity, DTO, scalar), and one materializer per
+    cardinality (list, single, first-or-default, stream), each sync and async; plus the flush
+    policy, following the `WriteExecutionFactory` pattern, so `Session` does not grow
+    conditionals.
+- [ ] Update spec §5 to point at ADR-0006; fix §5.2 ("rewritten for the active dialect"), which
+  predates ADR-0004's placeholder decision, and §5.1 ("at build time") if the core builds the AST.
+  At the end of the plan, update §4.1 ("Planned, not implemented") and the README status.
+
+### Verification Plan
+- ADR reviewed by `architecture-reviewer` and a blind review (APROVADO, or APROVADO COM RESSALVAS
+  with every ressalva addressed or recorded).
+- The NHibernate `FlushMode` parity test runs and its result is quoted in the ADR.
+- Owner approves the ADR before Phase 2 starts.
+
+### Phase Summary
+_(write when phase completes)_
+
+## Phase 2: Prerequisites carried over from the foundation plan
+Status: Not started
+
+Done before the new paths exist, so they do not replicate known problems.
+
+- [ ] Extract the tracker registry from `Session` (it grows with `session.Sql` otherwise).
+- [ ] Remove `MappingCatalog.TryGet` (lookup lives in `CompiledCatalog`).
+- [ ] Investigate the hydration gap to hand-written code (9 ns on macOS arm64 in benchmark 0001;
+  about 10–12 ns in unpublished cloud calibration runs of 2026-12-04, to be re-measured and
+  recorded here) and Npgsql `GetFieldValue<T>` allocations; record findings, and fix what is
+  cheap, before Phases 5 and 6 add hydration paths.
+
+### Verification Plan
+- `dotnet build -c Release --no-incremental` → 0 warnings, 0 errors.
+- `dotnet test --solution Torpor.slnx -c Release` → 0 failed.
+- `scripts/test-npgsql-aot.sh` → exit 0, 0 IL warnings.
+- Hydration findings recorded in the benchmark report with same-run numbers.
+
+### Phase Summary
+_(write when phase completes)_
+
+## Phase 3: Neutral SQL AST under the existing statements
+Status: Not started
+
+- [ ] Implement the minimal `SqlAst` node types and PostgreSQL rendering per ADR-0006.
+- [ ] Move the generated get-by-id, insert and update statements onto the AST, with rendered text
+  cached where ADR-0006 says (the 64-mask UPDATE cache keeps its behaviour).
+- [ ] Unit tests: every node renders the exact PostgreSQL text; the rendered statements are
+  identical to today's (no SQL change visible in `CommandLog` scenarios).
+
+### Verification Plan
+- Build 0/0; all tests pass; `scripts/test-npgsql-aot.sh` exit 0 with 0 IL warnings.
+- A test proves the rendered statements are byte-identical to `main`'s (the primary criterion).
+- Performance: `--filter '*GetByIdBenchmarks.Torpor' '*LoadModifyFlushBenchmarks.Torpor'`, 4 interleaved runs of `main` and of the
+  branch on the same machine and day, run locally with `scripts/run-benchmarks.sh` (the cloud
+  runner benchmarks one commit per sandbox). Pass when the branch's allocated bytes and means fall
+  within `main`'s observed run-to-run range (ADR-0004 recorded 5.51–5.54 KB for load-modify-flush).
+
+### Phase Summary
+_(write when phase completes)_
+
+## Phase 4: `session.Sql`, scalars and commands
+Status: Not started
+
+- [ ] `TorporSqlInterpolatedHandler` with generic, non-boxing parameters into `IParameterBinder`,
+  typed NULLs where there is no column context.
+- [ ] `session.Sql($"...").Scalar<T>()` (sync and async) and `ExecuteNonQuery` (sync and async),
+  joining the session's transaction when one is active.
+- [ ] `FlushMode` on the session (`Auto` default, `Commit`, `Manual`) with the semantics ADR-0006
+  settled.
+- [ ] Scenarios: parameter types (value objects, nullable values, `{(int?)null} IS NULL`),
+  placeholders, `Scalar<int>` vs `Scalar<int?>` on SQL `NULL`, transaction joining, auto-flush
+  before the statement, `Manual` skipping it, a failed command outside a transaction, and a
+  failed command inside the user's transaction.
+
+### Verification Plan
+- Build 0/0; all tests pass; `scripts/test-npgsql-aot.sh` exit 0 with 0 IL warnings.
+- `Torpor.Generators.Tests` pass, covering the code generated for value-object parameters (and
+  value-object scalars, if ADR-0006 includes them).
+- Mutation that removes the auto-flush makes a scenario fail (recorded per `tasks/lessons.md`).
+- Same-run benchmark of `Scalar<T>` and `ExecuteNonQuery` against Dapper, EF Core and NHibernate
+  raw SQL: time and allocated bytes in a new section of the benchmark report.
+
+### Phase Summary
+_(write when phase completes)_
+
+## Phase 5: `session.Sql`, tracked entity results
+Status: Not started
+
+- [ ] Entity results for mapped types: hydration through the generated persistence classes with
+  the column map of ADR-0006, identity-map reuse, dirty checking afterwards.
+- [ ] Materializers: `ToList`/`ToListAsync`, `Single`/`SingleAsync`,
+  `FirstOrDefault`/`FirstOrDefaultAsync`, `IAsyncEnumerable<T>` streaming, with nullable
+  annotations matching NHibernate's semantics (`FirstOrDefault` returns `T?`).
+- [ ] Clear errors: missing column, unmapped type, `Single` with 0 or 2+ rows, a second command
+  while streaming (per ADR-0006).
+- [ ] Scenarios under JIT and AOT, including a query that returns an already-loaded entity and a
+  flush after modifying a queried entity.
+
+### Verification Plan
+- Build 0/0; all tests pass, including `Torpor.Generators.Tests` for the generated column
+  matching; `scripts/test-npgsql-aot.sh` exit 0 with 0 IL warnings.
+- Mutation: break identity-map reuse → a scenario fails (recorded per `tasks/lessons.md`).
+- A test proves the query-shape cache stays within its bound under many distinct shapes.
+- Same-run benchmark "load N orders by SQL" (N = 10, 100) against Dapper, EF Core and NHibernate.
+
+### Phase Summary
+_(write when phase completes)_
+
+## Phase 6: `session.Sql`, DTO projections
+Status: Not started
+
+- [ ] Generator support for projection types discovered per ADR-0006: build-time hydration, no
+  reflection, nullability-aware (a non-nullable member rejects SQL `NULL` with a clear error).
+- [ ] `ProjectTo<T>()` with every materializer of Phase 5.
+- [ ] Generator diagnostics (new TORP ids) for unsupported projection members, recorded in
+  ADR-0006 and tested in `Torpor.Generators.Tests`.
+- [ ] Scenarios under JIT and AOT.
+
+### Verification Plan
+- Build 0/0; all tests (including generator tests) pass; `scripts/test-npgsql-aot.sh` exit 0
+  with 0 IL warnings.
+- Same-run benchmark of DTO projection against Dapper, Dapper.AOT, EF Core and NHibernate.
+
+### Phase Summary
+_(write when phase completes)_
+
+## Phase 7: Remaining carry-overs
+Status: Not started
+
+- [ ] Detect an `UPDATE` affecting 0 rows (prerequisite of optimistic concurrency).
+- [ ] Investigate the 3.5–5.8 ms first-query gap to Dapper.AOT (`scripts/measure-startup.sh`).
+- [ ] ADR-0005 (`[MappingSet]` groups, a compiled model separate from the provider): proposed in
+  conversation on 2026-12-03 and listed in the foundation plan's carry-overs; no file yet. Do not
+  start before the owner's answer. Not a blocker for Phases 1–6.
+- Trigger, not a task: when a second adapter arrives, extract the driver-independent scenarios.
+
+### Verification Plan
+- Build 0/0; all tests pass; `scripts/test-npgsql-aot.sh` exit 0 with 0 IL warnings.
+- Findings of the first-query investigation recorded in the benchmark report.
+
+### Phase Summary
+_(write when phase completes)_
+
+## Final Recap
+_(write when all phases complete)_
+
+## Deployment Plan
+_(write when all phases complete)_
