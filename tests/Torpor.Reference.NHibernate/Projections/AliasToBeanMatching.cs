@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+using System;
 using System.Threading.Tasks;
 using NHibernate;
 using NHibernate.Transform;
@@ -19,7 +19,8 @@ public sealed class AliasToBeanMatching(ReferenceDatabase database)
         var summary = Single("""SELECT 'a' AS "Label" """);
 
         await Assert.That(summary.Label).IsEqualTo("a");
-        await Assert.That(summary.Count).IsEqualTo(0);
+        await Assert.That(summary.Id).IsEqualTo(Guid.Empty);
+        await Assert.That(summary.PlacedLabel).IsNull();
     }
 
     [Test]
@@ -35,7 +36,7 @@ public sealed class AliasToBeanMatching(ReferenceDatabase database)
     {
         await Assert
             .That(() => Single("SELECT 'a' AS placed_label"))
-            .Throws<PropertyNotFoundException>();
+            .ThrowsExactly<PropertyNotFoundException>();
     }
 
     [Test]
@@ -43,7 +44,7 @@ public sealed class AliasToBeanMatching(ReferenceDatabase database)
     {
         await Assert
             .That(() => Single("""SELECT 'a' AS "Label", 1 AS "Extra" """))
-            .Throws<PropertyNotFoundException>();
+            .ThrowsExactly<PropertyNotFoundException>();
     }
 
     [Test]
@@ -57,7 +58,8 @@ public sealed class AliasToBeanMatching(ReferenceDatabase database)
     private ParcelSummary Single(string sql)
     {
         using var session = database.Sessions.OpenSession();
-        IList<ParcelSummary> summaries = session
+
+        var summaries = session
             .CreateSQLQuery(sql)
             .SetResultTransformer(Transformers.AliasToBean<ParcelSummary>())
             .List<ParcelSummary>();

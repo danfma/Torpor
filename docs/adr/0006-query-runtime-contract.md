@@ -413,6 +413,9 @@ public sealed class NonUniqueResultException : InvalidOperationException;  // NH
   `InvalidOperationException`. A call after execution throws too (single use, Decision 3).
   `AddEntity<T>()` of an unmapped `T` throws `InvalidOperationException` at once and disposes the
   command.
+- **`AliasToBean<T>()` of a mapped entity type is allowed** (NHibernate parity): it returns plain,
+  untracked instances filled like any DTO, outside the identity map. Unlike `List<Order>()`, whose
+  column-0 read could only fail with a cast error, this has a defined result. Documented.
 - **Typed `ISQLQuery<TResult>`.**
   - `UniqueResult()`: 0 rows return `null`. 2+ rows throw `NonUniqueResultException`, unless
     every row gave the same instance, which it then returns. It reads until a different instance
@@ -503,9 +506,11 @@ public abstract class ResultTransformer<TResult> where TResult : class   // inte
   int ordinal)` reads a single-column value object through Decision 5's registry.
 - `Generated<TProjection>()` wraps the internal adapter
   `ProjectionRowReader<TResult, TProjection> : RowReader<TResult>`.
-- **Binary contract.** `IProjection<T>`, `ProjectionShape`, `ColumnMap` and `ValueConversions` are
-  called by generated code compiled into user assemblies, as `IEntityPersistence` is. They follow
-  its rule:
+- **Binary contract.** `IProjection<T>`, `ProjectionShape`, `ColumnMap`, `ValueConversions`,
+  `ResultTransformer<T>.Generated<TProjection>()` and the signature of
+  `Transformers.AliasToBean<T>()` (which the interceptor reproduces) are called by generated code
+  compiled into user assemblies. This ADR is the source of the rule, and it applies equally to
+  `IEntityPersistence`, `IColumnMap` and `OrderedColumns`:
   - the generator ships in the `Torpor` package (ADR-0003), so a project's generated code matches
     the Torpor version it compiled against;
   - before 1.0, any release may break these types; the break is recorded as `refactor!:` or
@@ -684,7 +689,7 @@ static abstract TEntity Hydrate<TColumns>(DbDataReader reader, TColumns columns,
     keeps its own maps.
 - **Key.** `CommandText`. Holes are always parameters, so a call site always produces the same
   text, and shapes grow with call sites, not with values.
-- **Bound.** 64 entries per result type, like the `UPDATE` cache. Past it, a map is resolved per
+- **Bound.** 64 entries per cache, like the `UPDATE` cache. Past it, a map is resolved per
   execution and not cached. The bound guards conditional or future composed text.
 - **Validation.** An entry stores the full header: every name, `FieldCount` long. Each execution
   compares it with the reader, O(columns), with no allocation. On a mismatch (for example
@@ -750,8 +755,9 @@ singleton per mode, chosen by the setter. It has two strategy members:
   - **Caveat:** `INSERT … RETURNING` read through `UniqueResult` or `List` is a query, so outside
     a transaction it is not atomic with its auto-flush. When that matters, use an explicit
     transaction. This is documented.
-- **At commit, `SessionTransaction` is unchanged.** It still calls
-  `ITransactionOwner.FlushBeforeCommit[Async]`. `Session` implements that by delegating to
+- **At commit, `SessionTransaction`'s flush call is unchanged.** It still calls
+  `ITransactionOwner.FlushBeforeCommit[Async]`. (Decision 11 does change the class: it receives
+  the `OpenReaderGuard`.) `Session` implements that by delegating to
   `FlushPolicy.BeforeCommit[Async]`. `ITransactionOwner` keeps its three members.
 - `QueryCommand`, `Session` and `SessionTransaction` never branch on the mode.
 - **`IFailureClassifier` is not involved.** A native command outside any transaction changes no
@@ -834,7 +840,10 @@ Namespace `Torpor.Sessions.Queries`, folder `src/Torpor/Sessions/Queries`. The p
 because a namespace has no visibility. `ISession`, `FlushMode` and the internal `OpenReaderGuard`
 stay in `Torpor.Sessions`. `ValueConversions`, `ValueSlot<T>` and the entries are in
 `Torpor.Conversion` (Decision 5); `IColumnMap`, `ColumnMap`, `OrderedColumns` and
-`ProjectionShape` are in `Torpor.Sql`.
+`ProjectionShape` are in `Torpor.Sql`. `FlushPolicy`, `StatementKind`, `QueryExecution` and its
+strategies (`ExecuteOnly`, `FlushThenExecute`, `FlushWithCommand`) are in `Torpor.Sessions.Flushing`:
+`FlushPolicy` also serves the commit path, so `Session`'s commit does not depend on the query
+namespace.
 
 The execution is built from three composed axes, so they do not multiply into one class per
 combination. The internals are:

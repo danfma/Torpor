@@ -40,7 +40,7 @@ public sealed class UniqueResultCardinality(ReferenceDatabase database)
 
         await Assert
             .That(() => session.CreateSQLQuery("SELECT 1 UNION ALL SELECT 2").UniqueResult<int>())
-            .Throws<NonUniqueResultException>();
+            .ThrowsExactly<NonUniqueResultException>();
     }
 
     [Test]
@@ -50,7 +50,7 @@ public sealed class UniqueResultCardinality(ReferenceDatabase database)
 
         await Assert
             .That(() => session.CreateSQLQuery("SELECT 1 UNION ALL SELECT 1").UniqueResult<int>())
-            .Throws<NonUniqueResultException>();
+            .ThrowsExactly<NonUniqueResultException>();
     }
 
     [Test]

@@ -261,7 +261,8 @@ Status: Not started
   `Enum.IsDefined`) with `FlushPolicy.ExecutionFor(StatementKind, inTransaction)` choosing
   `ExecuteOnly`, `FlushThenExecute` or `FlushWithCommand` (Decision 9); `Session.FlushBeforeCommit
   [Async]` delegates to `FlushPolicy.BeforeCommit[Async]` (`Manual` does nothing), and
-  `SessionTransaction` and `ITransactionOwner` stay unchanged.
+  `ITransactionOwner` and `SessionTransaction`'s flush call stay unchanged (Phase 5 gives
+  `SessionTransaction` the `OpenReaderGuard` and updates its doc comment).
 - [ ] Rollback-only boundary of Decision 10 for native statements.
 - [ ] Scenarios: parameter types (value objects, nullable values, `{(int?)null} IS NULL`, a
   generic helper with `T = int?`), placeholders, `UniqueResult<int>` vs `UniqueResult<int?>` on
