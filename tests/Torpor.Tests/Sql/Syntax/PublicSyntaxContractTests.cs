@@ -54,7 +54,6 @@ public sealed class PublicSyntaxContractTests
         "ParameterReference.Int32 Index { get; }",
         "ParameterReference.override Void Accept(SqlTextWriter)",
         "ParameterReference.static ParameterReference At(Int32)",
-        "PostgreSqlDialect..ctor()",
         "PostgreSqlDialect.String QuoteIdentifier(String)",
         "PostgreSqlDialect.Void Write(ColumnReference, SqlTextWriter)",
         "PostgreSqlDialect.Void Write(Conjunction, SqlTextWriter)",

@@ -9,7 +9,9 @@ namespace Torpor.Sql.Dialects;
 /// </summary>
 public sealed class PostgreSqlDialect : ISqlDialect
 {
-    /// <summary>Gets the shared, stateless instance.</summary>
+    private PostgreSqlDialect() { }
+
+    /// <summary>Gets the shared, stateless instance; the only one.</summary>
     public static PostgreSqlDialect Instance { get; } = new();
 
     /// <inheritdoc />
