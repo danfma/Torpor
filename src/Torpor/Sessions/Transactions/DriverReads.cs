@@ -102,8 +102,8 @@ internal readonly struct DriverReads
     }
 
     /// <summary>
-    /// Closes the reader. The driver may consume the rest of the result here, and surface a server
-    /// error from it.
+    /// Closes the reader by disposing it. The driver may consume the rest of the result here, and
+    /// surface a server error from it.
     /// </summary>
     public void Close(DbDataReader reader)
     {

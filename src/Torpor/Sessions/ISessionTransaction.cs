@@ -21,7 +21,8 @@ public interface ISessionTransaction : IDisposable, IAsyncDisposable
     /// outcome, so it discards the session before the exception propagates.
     /// </summary>
     /// <exception cref="InvalidOperationException">
-    /// The transaction already completed, or is rollback-only because a flush or a read inside it failed at the database.
+    /// The transaction already completed, or is rollback-only because a flush or a read inside it
+    /// failed at the database.
     /// </exception>
     /// <exception cref="ObjectDisposedException">The transaction is disposed.</exception>
     void Commit();
@@ -30,7 +31,8 @@ public interface ISessionTransaction : IDisposable, IAsyncDisposable
     /// <param name="cancellationToken">Cancels the operation.</param>
     /// <returns>A task that completes when the transaction is committed.</returns>
     /// <exception cref="InvalidOperationException">
-    /// The transaction already completed, or is rollback-only because a flush or a read inside it failed at the database.
+    /// The transaction already completed, or is rollback-only because a flush or a read inside it
+    /// failed at the database.
     /// </exception>
     /// <exception cref="ObjectDisposedException">The transaction is disposed.</exception>
     ValueTask CommitAsync(CancellationToken cancellationToken = default);

@@ -45,7 +45,7 @@ public sealed class NpgsqlParameterBinder : IParameterBinder
     public void Add<T>(DbParameterCollection parameters, T value)
         where T : notnull
     {
-        ThrowIfNullable<T>(nameof(Add));
+        ThrowIfNullable<T>();
 
         var npgsqlParameters = NpgsqlParametersOf(parameters);
 
@@ -86,7 +86,7 @@ public sealed class NpgsqlParameterBinder : IParameterBinder
     public void AddNull<T>(DbParameterCollection parameters)
         where T : notnull
     {
-        ThrowIfNullable<T>(nameof(AddNull));
+        ThrowIfNullable<T>();
         NpgsqlParametersOf(parameters).Add(NullParameter<T>());
     }
 
@@ -113,18 +113,18 @@ public sealed class NpgsqlParameterBinder : IParameterBinder
     /// Inlined, so the constant condition removes the whole check from every other instantiation.
     /// </remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static void ThrowIfNullable<T>(string member)
+    private static void ThrowIfNullable<T>()
     {
         // Constant per instantiation: only a Nullable<X> is a value type whose default is null.
         if (typeof(T).IsValueType && default(T) is null)
         {
-            throw NullableRejected(Nullable.GetUnderlyingType(typeof(T))!, member);
+            throw NullableRejected(Nullable.GetUnderlyingType(typeof(T))!);
         }
     }
 
-    private static ArgumentException NullableRejected(Type underlying, string member) =>
+    private static ArgumentException NullableRejected(Type underlying) =>
         new(
-            $"The Npgsql binder takes the provider type, never a Nullable<{underlying.Name}>: bind a value with Add<{underlying.Name}> and a NULL with AddNull<{underlying.Name}> (called: {member}<{underlying.Name}?>)."
+            $"The Npgsql binder takes the provider type, not Nullable<{underlying.Name}>: bind a value with Add<{underlying.Name}> and a NULL with AddNull<{underlying.Name}>."
         );
 
     private static NpgsqlParameterCollection NpgsqlParametersOf(DbParameterCollection parameters)
