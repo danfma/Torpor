@@ -217,6 +217,9 @@ No driver and no I/O: an in-memory `DbDataReader` positioned on one row.
 | Dapper row parser, then the same restoration | 70.14 ns | 69.49 ns | 73.36 ns | 75.64 ns | 320 B |
 
 Torpor allocates exactly what the hand-written code does (the entity), but takes about 9 ns more.
+Benchmark 0002 found the cause: the hand-written rows call the getters on the sealed in-memory
+reader, and Torpor receives a `DbDataReader`. Through `DbDataReader`, hand-written code is as slow
+as Torpor, and against the real Npgsql reader the two tie (see `0002-hydration.md`).
 
 ### ADR-0004 prototype 8, re-measured
 
@@ -313,11 +316,12 @@ the best JIT start-up it offers, with the compiled model and `EF.CompileAsyncQue
   125 MiB. Against Dapper.AOT, Torpor trails by 3.5 to 5.8 ms at P50 and 3.1 to 7.4 ms at P95 across three
   runs (7.4 ms is 36.1 against 28.7 ms in the tabled run). The cause was not measured; building the session factory (catalog
   compilation, mapping verification and SQL rendering) is the first suspect.
-- **Hydration is 9 ns slower than hand-written code** with identical allocations. The cause was not
-  measured either. The hypothesis to test first: the generated code calls static abstract members
-  through generic methods whose type arguments are classes (the persistence class and the
-  converters), which runs as shared generic code with a runtime lookup per call. Nine
-  nanoseconds per row is invisible next to the driver, so it is a development note, not a claim.
+- **Hydration is 9 ns slower than hand-written code** with identical allocations. The hypothesis
+  at the time was shared generic code; benchmark 0002 measured it and found it wrong. The gap
+  comes from the benchmark's sealed in-memory reader. Hand-written code through `DbDataReader`
+  is as slow as Torpor, and against the real Npgsql reader the two tie under JIT (226.5 against
+  227.6 ns per row). Nine nanoseconds per row is invisible next to the driver, so it is a
+  development note, not a claim.
 
 ## After: single-statement flush
 
@@ -482,8 +486,9 @@ What the data supports:
 
 - `ISession` versus sealed `Session` (see above).
 - EF Core, Dapper and NHibernate end to end under Native AOT: they rely on reflection or IL emit.
-- Npgsql's `GetFieldValue<T>` allocation behaviour (also deferred from Slice 4): the hydration
-  benchmark uses an in-memory reader, so it does not cover the driver.
+- Npgsql's `GetFieldValue<T>` allocation behaviour is no longer on this list: benchmark 0002
+  measured it (0 B for `Guid`, `int`, `decimal` and `DateTimeOffset`; a `string` allocates only
+  itself).
 - EF Core precompiled queries and EF Core under Native AOT (see Method).
 - Tuning the `UPDATE` cache bound (64 masks per entity, ADR-0004): every benchmark changes one
   column, so it never approaches the bound.

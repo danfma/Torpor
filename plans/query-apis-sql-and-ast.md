@@ -223,10 +223,24 @@ Done before the new paths exist, so they do not replicate known problems.
   Done: the nuspec declares `<dependency id="Torpor" … include="All" />`; Ordering.App builds.
 - [x] Remove `MappingCatalog.TryGet` (lookup lives in `CompiledCatalog`).
   Done: its tests look entities up through `CompiledCatalog`.
-- [ ] Investigate the hydration gap to hand-written code (9 ns on macOS arm64 in benchmark 0001;
+- [x] Investigate the hydration gap to hand-written code (9 ns on macOS arm64 in benchmark 0001;
   about 10–12 ns in unpublished cloud calibration runs of 2026-12-04, to be re-measured and
   recorded here) and Npgsql `GetFieldValue<T>` allocations; record findings, and fix what is
   cheap, before Phases 5 and 6 add hydration paths.
+  Done, in `docs/benchmarks/0002-hydration.md` (macOS arm64, 2026-12-04):
+  - Cause: the benchmark, not the generated code. The hand-written rows used the sealed in-memory
+    reader; through `DbDataReader` they take 20.4 ns against Torpor's 21.5 ns (JIT), and 35.2
+    against 35.1 ns (Native AOT).
+  - Shared generics (`FromProvider`, the generic `Hydrate` wrapper): no measurable cost under JIT
+    or Native AOT. The hypothesis is refuted.
+  - Real Npgsql reader (new `NpgsqlRowBenchmarks`): Torpor 226.5 against hand-written 227.6 ns
+    per row (JIT), and 298.5 against 292.9 ns (Native AOT, the cost of `DbDataReader` dispatch).
+  - `GetFieldValue<T>`: 0 B for `Guid`, `int`, `decimal` and `DateTimeOffset`; 48 B for an
+    11-character `string`, the string itself, with either getter.
+  - No generator change (nothing cheap is left). The struct `IRowReader` proposal for Phase 3 is
+    recorded but not recommended (at most about 6 ns per row, under Native AOT only).
+  - Phase 3: judge `Hydrate<TColumns>` on `NpgsqlRowBenchmarks`. On the in-memory reader under JIT,
+    the replica measured 5 ns slower, an inlining artifact.
 
 ### Verification Plan
 - `dotnet build -c Release --no-incremental` → 0 warnings, 0 errors.
