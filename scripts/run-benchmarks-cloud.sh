@@ -4,22 +4,22 @@
 # BenchmarkDotNet, for example:
 #   scripts/run-benchmarks-cloud.sh -- --filter '*' --launchCount 3            # the published run
 #   scripts/run-benchmarks-cloud.sh --size large -- --filter '*GetById*' --job short
-#   scripts/run-benchmarks-cloud.sh --ttl 6h -- --filter '*EndToEnd*.Torpor' '*EndToEnd*.DapperAot' \
+#   scripts/run-benchmarks-cloud.sh -- --filter '*EndToEnd*.Torpor' '*EndToEnd*.DapperAot' \
 #     --runtimes nativeaot10.0                                      # end-to-end under Native AOT
 #
 # Options:
 #   --size micro|small|medium|large|xl  sandbox shape (default medium: 4 vCPU / 8 GiB). The PostgreSQL
 #                                       container keeps run-benchmarks.sh's limits (2 CPUs, 2 GiB), so
 #                                       medium leaves 2 vCPUs to the benchmark process, as locally.
-#   --ttl DURATION                      hard deadline of the sandbox (default 4h); on timeout the
-#                                       sandbox is deleted, never left billing. It also ends a run
-#                                       that takes longer, so give long runs a longer TTL.
+#   --ttl DURATION                      hard deadline of the sandbox (default 4h, 6h for Native AOT);
+#                                       on timeout the sandbox is deleted, never left billing. It also
+#                                       ends a run that takes longer, so give long runs a longer TTL.
 #
-# Native AOT: when an argument names a nativeaot runtime (only the command line is checked, not jobs
-# declared in code), the sandbox also installs clang and zlib1g-dev, the toolchain the ILCompiler
-# links with; JIT runs skip that step. Each AOT benchmark is compiled natively, so AOT runs take
-# longer: give them a longer --ttl. --artifacts is rejected: results always come back from the
-# default folder.
+# Native AOT: when --runtimes names a nativeaot moniker (--runtimes nativeaot10.0, -r nativeaot10.0
+# or --runtimes=nativeaot10.0; jobs declared in code are not detected), the sandbox also installs
+# clang and zlib1g-dev, the toolchain the ILCompiler links with; JIT runs skip that step. Each AOT
+# benchmark is compiled natively for minutes, so the default --ttl rises to 6h. --artifacts is
+# rejected: results always come back from the default folder.
 #
 # Requires a signed-in sbx (run "sbx login" once in a terminal). The sandbox runs the image of the
 # "shell" kit, pinned by digest, on linux/amd64, receives the committed HEAD (git archive, so
@@ -29,18 +29,22 @@
 # removed on exit, on failure, on Ctrl+C and on a closed terminal; only SIGKILL skips that, and then
 # the TTL deletes it.
 #
-# Exit status: run-benchmarks.sh's, which is 3 when a benchmark has no results (NA: BenchmarkDotNet
-# could not build or run it); 2 for a bad argument; 1 when the sandbox or the copy failed.
+# Exit status: run-benchmarks.sh's when the run ended (0 measured; 3 when a benchmark has no results,
+# NA, or nothing ran; any other non-zero for a failed run); 1 when creating, uploading to, setting
+# up, starting or copying from the sandbox failed; 2 for a bad argument; 129, 130 or 143 when a
+# hang-up, Ctrl+C or TERM stopped the script.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 size="medium"
 ttl="4h"
+ttl_given=0
 sandbox=""
 creating=0
 poll_seconds=30
 staging=""
 aot=0
+runtimes=0
 
 # The image of sbx's "shell" kit, pinned by digest: the run does not change when the kit does, and
 # it does not depend on the CLI accepting the kit's descriptor (sbx 0.55 rejected a later one).
@@ -97,6 +101,7 @@ while [ $# -gt 0 ]; do
         size="$2"
       else
         ttl="$2"
+        ttl_given=1
       fi
 
       shift 2
@@ -122,13 +127,34 @@ esac
 
 [ $# -gt 0 ] || fail "pass the BenchmarkDotNet arguments after --." 2
 
+# Native AOT only from the values of --runtimes (-r): a filter naming a NativeAot benchmark is not one.
 for argument in "$@"; do
-  case "$(lowercase "$argument")" in
-    # First: a value such as --artifacts=/x/nativeaot must still be rejected.
+  value="$(lowercase "$argument")"
+
+  case "$value" in
     --artifacts*) fail "--artifacts is not supported: results come back from the default folder." 2 ;;
-    *nativeaot*) aot=1 ;;
+    --runtimes | -r)
+      runtimes=1
+      continue
+      ;;
+    --runtimes=*)
+      runtimes=1
+      value="${value#--runtimes=}"
+      ;;
+    -*)
+      runtimes=0
+      continue
+      ;;
   esac
+
+  if [ "$runtimes" = 1 ] && [[ "$value" == nativeaot* ]]; then
+    aot=1
+  fi
 done
+
+if [ "$ttl_given" = 0 ] && [ "$aot" = 1 ]; then
+  ttl="6h"
+fi
 
 ttl_total="$(ttl_seconds "$ttl")" || exit 2
 
@@ -242,8 +268,10 @@ sandbox="$(printf '%s\n' "$created" | grep -oE 'sbx_[a-z0-9]+' | head -n 1 || tr
 # The sandbox's TTL started at create; stop polling at the same moment.
 deadline=$(($(date +%s) + ttl_total))
 
-git -C "$root" archive --format=tar.gz -o "$staging/source.tar.gz" HEAD
-sbx --cloud cp "$staging/source.tar.gz" "$sandbox:/home/agent/source.tar.gz" > /dev/null
+git -C "$root" archive --format=tar.gz -o "$staging/source.tar.gz" HEAD \
+  || fail "could not archive HEAD."
+sbx --cloud cp "$staging/source.tar.gz" "$sandbox:/home/agent/source.tar.gz" > /dev/null \
+  || fail "could not upload the source to $sandbox."
 
 # The image (Docker Hardened Images, Debian) lacks hostname and logger, which some dpkg
 # post-install scripts call; install them before anything else.
@@ -262,7 +290,7 @@ remote "
     sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends clang zlib1g-dev > /dev/null
   fi
   docker info > /dev/null
-"
+" || fail "could not set up $sandbox (packages, .NET or Docker)."
 
 arguments="$(printf '%q ' "$@")"
 
@@ -282,7 +310,7 @@ SCRIPT
   chmod +x ~/run.sh
   nohup ~/run.sh > /dev/null 2>&1 &
   echo \$! > ~/run.pid
-"
+" || fail "could not start the run on $sandbox."
 
 echo "run-benchmarks-cloud: running on $sandbox; polling every ${poll_seconds}s" >&2
 
@@ -342,11 +370,11 @@ patiently remote "
 " || fail "could not package the results in the sandbox."
 patiently sbx --cloud cp "$sandbox:/home/agent/results.tar.gz" "$staging/results.tar.gz" > /dev/null \
   || fail "could not download the results."
-mkdir -p "$destination"
-tar xzf "$staging/results.tar.gz" -C "$destination"
+mkdir -p "$destination" && tar xzf "$staging/results.tar.gz" -C "$destination" \
+  || fail "could not unpack the results into $destination."
 
 if [ "$status" = 3 ]; then
-  echo "run-benchmarks-cloud: some benchmarks have no results (NA); see \"Benchmarks with issues\" in $destination/bench.log." >&2
+  echo "run-benchmarks-cloud: benchmarks without results (NA, or nothing ran); see the end of $destination/bench.log." >&2
 fi
 
 echo "run-benchmarks-cloud: exit $status; results in $destination" >&2

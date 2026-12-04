@@ -52,16 +52,21 @@ copies the results to `BenchmarkDotNet.Artifacts/cloud/<sandbox name>/`, and rem
 exit, also on failure or Ctrl+C. A `--ttl` deadline (default 4h) deletes the sandbox if the script
 itself dies; it also ends a run that takes longer, so give a long run a longer TTL. Native AOT runs
 (`--runtimes nativeaot10.0`) work too: the sandbox then also installs the AOT toolchain (clang,
-zlib1g-dev), and every benchmark is compiled natively first, so give them a longer `--ttl`. Both
-scripts exit with 3 when a benchmark has no results (NA: BenchmarkDotNet could not build or run it,
-for example reflection under Native AOT); its log lists them under "Benchmarks with issues".
+zlib1g-dev), and every benchmark is compiled natively first, so their default `--ttl` is 6h.
 
 ```sh
 scripts/run-benchmarks-cloud.sh -- --filter '*' --launchCount 3          # the published run
 scripts/run-benchmarks-cloud.sh --size large -- --filter '*GetById*' --job short
-scripts/run-benchmarks-cloud.sh --ttl 6h -- --filter '*EndToEnd*.Torpor' '*EndToEnd*.DapperAot' \
+scripts/run-benchmarks-cloud.sh -- --filter '*EndToEnd*.Torpor' '*EndToEnd*.DapperAot' \
   --runtimes nativeaot10.0                                               # end-to-end, Native AOT
 ```
+
+Both scripts exit with 0 when every selected benchmark was measured and with 3 when one has no
+results (NA: BenchmarkDotNet could not build or run it, for example reflection under Native AOT) or
+nothing ran (a filter that matches nothing, arguments BenchmarkDotNet rejects); the end of the log
+lists what failed. `--list`, `--info`, `--help` and `--version` exit with 0. The cloud script also
+exits with 1 when creating, uploading to, setting up, starting or copying from the sandbox fails,
+2 for a bad argument, and 129, 130 or 143 when a hang-up, Ctrl+C or TERM stops it.
 
 The EF Core baseline (`benchmarks/Baselines/Ordering.EntityFrameworkCore`) commits its compiled
 model. After changing `OrderEntityConfiguration`, regenerate it from that folder with dotnet-ef,
