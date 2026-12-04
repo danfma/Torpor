@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Data;
 using System.Threading;
 using System.Threading.Tasks;
@@ -18,14 +17,12 @@ namespace Torpor.Sessions;
 /// </summary>
 internal sealed class Session : ISession, ITransactionOwner, IWriteTarget
 {
-    private readonly CompiledCatalog _catalog;
     private readonly WriteExecutionFactory _writeExecutions;
     private readonly IParameterBinder _binder;
     private readonly SessionConnection _connection;
     private readonly ImplicitTransaction _implicitTransaction;
     private readonly AutocommitOutcome _autocommit;
-    private readonly EntityTracker?[] _trackersBySlot;
-    private readonly List<EntityTracker> _trackersInCreationOrder = [];
+    private readonly EntityTrackers _trackers;
 
     private SessionTransaction? _transaction;
     private bool _disposed;
@@ -39,13 +36,12 @@ internal sealed class Session : ISession, ITransactionOwner, IWriteTarget
     {
         var discard = Discard;
 
-        _catalog = catalog;
         _writeExecutions = writeExecutions;
         _binder = provider.Binder;
         _connection = new SessionConnection(provider.DataSource);
         _implicitTransaction = new ImplicitTransaction(_connection, discard);
         _autocommit = new AutocommitOutcome(_connection, provider.FailureClassifier, discard);
-        _trackersBySlot = new EntityTracker?[catalog.SlotCount];
+        _trackers = new EntityTrackers(catalog);
     }
 
     SessionConnection IWriteTarget.Connection => _connection;
@@ -62,7 +58,7 @@ internal sealed class Session : ISession, ITransactionOwner, IWriteTarget
     {
         ThrowIfUnusable();
 
-        var tracker = TrackerFor<TEntity, TId>();
+        var tracker = _trackers.For<TEntity, TId>();
 
         if (tracker.TryFind(id, out var tracked))
         {
@@ -87,7 +83,7 @@ internal sealed class Session : ISession, ITransactionOwner, IWriteTarget
     {
         ThrowIfUnusable();
 
-        var tracker = TrackerFor<TEntity, TId>();
+        var tracker = _trackers.For<TEntity, TId>();
 
         if (cancellationToken.IsCancellationRequested)
         {
@@ -108,7 +104,7 @@ internal sealed class Session : ISession, ITransactionOwner, IWriteTarget
         ThrowIfUnusable();
         ArgumentNullException.ThrowIfNull(entity);
 
-        TrackerFor<TEntity>().Add(entity);
+        _trackers.For<TEntity>().Add(entity);
     }
 
     public void Flush()
@@ -116,7 +112,7 @@ internal sealed class Session : ISession, ITransactionOwner, IWriteTarget
         ThrowIfUnusable();
         WriteAll();
         _implicitTransaction.Commit();
-        AcceptWrites();
+        _trackers.AcceptWrites();
     }
 
     public async ValueTask FlushAsync(CancellationToken cancellationToken = default)
@@ -125,7 +121,7 @@ internal sealed class Session : ISession, ITransactionOwner, IWriteTarget
         cancellationToken.ThrowIfCancellationRequested();
         await WriteAllAsync(cancellationToken).ConfigureAwait(false);
         await _implicitTransaction.CommitAsync(cancellationToken).ConfigureAwait(false);
-        AcceptWrites();
+        _trackers.AcceptWrites();
     }
 
     public ISessionTransaction BeginTransaction()
@@ -249,7 +245,7 @@ internal sealed class Session : ISession, ITransactionOwner, IWriteTarget
     /// </summary>
     private void WriteAll()
     {
-        var writes = new PendingWriteCursor(_trackersInCreationOrder);
+        var writes = _trackers.PendingWrites();
 
         try
         {
@@ -275,7 +271,7 @@ internal sealed class Session : ISession, ITransactionOwner, IWriteTarget
 
     private async ValueTask WriteAllAsync(CancellationToken cancellationToken)
     {
-        var writes = new PendingWriteCursor(_trackersInCreationOrder);
+        var writes = _trackers.PendingWrites();
 
         try
         {
@@ -307,55 +303,8 @@ internal sealed class Session : ISession, ITransactionOwner, IWriteTarget
     /// </summary>
     private void FailFlush()
     {
-        foreach (var tracker in _trackersInCreationOrder)
-        {
-            tracker.RejectWrites();
-        }
-
+        _trackers.RejectWrites();
         _transaction?.MarkRollbackOnly();
-    }
-
-    private void AcceptWrites()
-    {
-        foreach (var tracker in _trackersInCreationOrder)
-        {
-            tracker.AcceptWrites();
-        }
-    }
-
-    private EntityTracker<TEntity, TId> TrackerFor<TEntity, TId>()
-        where TEntity : class
-        where TId : notnull, IEquatable<TId>
-    {
-        var index = EntitySlot<TEntity>.Index;
-        var existing = (uint)index < (uint)_trackersBySlot.Length ? _trackersBySlot[index] : null;
-
-        return existing switch
-        {
-            EntityTracker<TEntity, TId> tracker => tracker,
-            null => Track(index, _catalog.CreateTracker<TEntity, TId>()),
-            _ => throw _catalog.WrongIdentifier<TEntity, TId>(),
-        };
-    }
-
-    private EntityTracker<TEntity> TrackerFor<TEntity>()
-        where TEntity : class
-    {
-        var index = EntitySlot<TEntity>.Index;
-        var existing = (uint)index < (uint)_trackersBySlot.Length ? _trackersBySlot[index] : null;
-
-        return existing as EntityTracker<TEntity>
-            ?? Track(index, _catalog.CreateTracker<TEntity>());
-    }
-
-    /// <summary>Keeps a new tracker by slot, for lookup, and in creation order, for flush order.</summary>
-    private T Track<T>(int index, T tracker)
-        where T : EntityTracker
-    {
-        _trackersBySlot[index] = tracker;
-        _trackersInCreationOrder.Add(tracker);
-
-        return tracker;
     }
 
     private void Discard() => _discarded = true;
