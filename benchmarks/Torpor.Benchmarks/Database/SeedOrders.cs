@@ -22,6 +22,12 @@ public static class SeedOrders
     /// <summary>The row number of the order every load-modify-flush and unchanged flush loads.</summary>
     public const int WrittenRow = 500;
 
+    /// <summary>
+    /// The row number of the first order the flush-many benchmarks change; they change at most 100
+    /// rows from there, apart from the rows every other benchmark reads or writes.
+    /// </summary>
+    public const int FirstFlushedRow = 601;
+
     /// <summary>Gets the identifier of the row with the given number (1-based).</summary>
     public static OrderId IdAt(int row) =>
         OrderId.From(new Guid($"00000000-0000-4000-8000-{row:D12}"));
@@ -34,6 +40,21 @@ public static class SeedOrders
         for (var row = 1; row <= count; row++)
         {
             ids[row - 1] = IdAt(row);
+        }
+
+        return ids;
+    }
+
+    /// <summary>
+    /// Gets the identifiers of <paramref name="count"/> rows from <paramref name="firstRow"/> on.
+    /// </summary>
+    public static IReadOnlyList<OrderId> IdsFrom(int firstRow, int count)
+    {
+        var ids = new OrderId[count];
+
+        for (var index = 0; index < count; index++)
+        {
+            ids[index] = IdAt(firstRow + index);
         }
 
         return ids;

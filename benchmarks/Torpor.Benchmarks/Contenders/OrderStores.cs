@@ -10,15 +10,17 @@ using Ordering.Persistence;
 using Torpor.Benchmarks.Contenders.Hibernate;
 using Torpor.Npgsql;
 using Torpor.Sessions;
+using Torpor.Sql.Providers;
 
 namespace Torpor.Benchmarks.Contenders;
 
 /// <summary>
 /// The stores of the libraries opened so far, each over its own connection pool and set up as its
-/// documentation recommends: Torpor over a slim Npgsql data source, EF Core with pooled contexts,
+/// documentation recommends: Torpor over a slim Npgsql data source (plus a control that sends one
+/// command per write instead of one batch), EF Core with pooled contexts,
 /// Dapper over a pooled data source, NHibernate with its own Npgsql connections. A benchmark opens
 /// only the library it measures, so the Native AOT runs never touch the reflection-based ones; the
-/// host's verification opens all six. The properties of libraries not opened stay null.
+/// host's verification opens all of them. The properties of libraries not opened stay null.
 /// </summary>
 public sealed class OrderStores : IDisposable
 {
@@ -28,6 +30,11 @@ public sealed class OrderStores : IDisposable
     public OrderStores(string connectionString) => _connectionString = connectionString;
 
     public TorporOrderStore Torpor { get; private set; } = null!;
+
+    /// <summary>
+    /// Gets Torpor with <see cref="WriteBatching.None"/>: the flush path before batching.
+    /// </summary>
+    public TorporOrderStore TorporPerCommand { get; private set; } = null!;
 
     public EfCoreOrderStore EfCore { get; private set; } = null!;
 
@@ -44,6 +51,20 @@ public sealed class OrderStores : IDisposable
             new NpgsqlSlimDataSourceBuilder(_connectionString).Build(),
             source => new TorporOrderStore(
                 SessionFactory.Create(NpgsqlProvider.Create(source), OrderingMappings.AddTo)
+            )
+        );
+
+    public void OpenTorporPerCommand() =>
+        TorporPerCommand = Own(
+            new NpgsqlSlimDataSourceBuilder(_connectionString).Build(),
+            source => new TorporOrderStore(
+                SessionFactory.Create(
+                    NpgsqlProvider.Create(source) with
+                    {
+                        WriteBatching = WriteBatching.None,
+                    },
+                    OrderingMappings.AddTo
+                )
             )
         );
 
@@ -104,7 +125,7 @@ public sealed class OrderStores : IDisposable
         }
     }
 
-    /// <summary>Opens all six libraries, for the host's verification.</summary>
+    /// <summary>Opens every library and the Torpor control, for the host's verification.</summary>
     public static OrderStores OpenAll(string connectionString)
     {
         var stores = new OrderStores(connectionString);
@@ -112,6 +133,7 @@ public sealed class OrderStores : IDisposable
         try
         {
             stores.OpenTorpor();
+            stores.OpenTorporPerCommand();
             stores.OpenEfCore();
             stores.OpenEfCoreCompiled();
             stores.OpenDapper();

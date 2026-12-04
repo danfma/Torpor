@@ -7,14 +7,17 @@ using Torpor.Sql.Binding;
 
 namespace Torpor.Samples.Tests.Sessions.Fakes;
 
-/// <summary>A positional binder that records each parameter on the <see cref="FakeCommand"/> it is bound to.</summary>
+/// <summary>
+/// A positional binder that records each parameter on the <see cref="FakeParameters"/> of the fake
+/// command, or fake batch command, it is bound to.
+/// </summary>
 internal sealed class FakeBinder : IParameterBinder
 {
     public PlaceholderStyle Placeholders => PlaceholderStyle.Positional;
 
-    public void Add<T>(DbCommand command, T value)
+    public void Add<T>(DbParameterCollection parameters, T value)
         where T : notnull =>
-        FakeCommandOf(command)
+        FakeParametersOf(parameters)
             .Bind(
                 new BoundParameter(
                     typeof(T),
@@ -22,10 +25,10 @@ internal sealed class FakeBinder : IParameterBinder
                 )
             );
 
-    public void AddNull<T>(DbCommand command)
-        where T : notnull => FakeCommandOf(command).Bind(new BoundParameter(typeof(T), null));
+    public void AddNull<T>(DbParameterCollection parameters)
+        where T : notnull => FakeParametersOf(parameters).Bind(new BoundParameter(typeof(T), null));
 
-    private static FakeCommand FakeCommandOf(DbCommand command) =>
-        command as FakeCommand
-        ?? throw new ArgumentException("FakeBinder only binds FakeCommand.", nameof(command));
+    private static FakeParameters FakeParametersOf(DbParameterCollection parameters) =>
+        parameters as FakeParameters
+        ?? throw new ArgumentException("FakeBinder only binds FakeParameters.", nameof(parameters));
 }

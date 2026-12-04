@@ -1,4 +1,5 @@
 using System;
+using Torpor.Sessions.Writes;
 using Torpor.Sql.Providers;
 
 namespace Torpor.Sessions;
@@ -10,11 +11,17 @@ namespace Torpor.Sessions;
 public sealed class SessionFactory
 {
     private readonly CompiledCatalog _catalog;
+    private readonly WriteExecutionFactory _writeExecutions;
 
-    private SessionFactory(DatabaseProvider provider, CompiledCatalog catalog)
+    private SessionFactory(
+        DatabaseProvider provider,
+        CompiledCatalog catalog,
+        WriteExecutionFactory writeExecutions
+    )
     {
         Provider = provider;
         _catalog = catalog;
+        _writeExecutions = writeExecutions;
     }
 
     /// <summary>Gets the provider the factory's sessions talk to.</summary>
@@ -22,11 +29,16 @@ public sealed class SessionFactory
 
     /// <summary>Opens a session. The session opens its connection on first use.</summary>
     /// <returns>The session; dispose it to release its connection.</returns>
-    public ISession OpenSession() => new Session(Provider, _catalog);
+    public ISession OpenSession() => new Session(Provider, _catalog, _writeExecutions);
 
     /// <summary>
     /// Builds a factory: registers the mappings, freezes them, verifies each against its entity and
-    /// renders its SQL with the provider's dialect.
+    /// renders its SQL with the provider's dialect. Unless the provider's
+    /// <see cref="DatabaseProvider.WriteBatching"/> is <see cref="WriteBatching.None"/>, it also
+    /// calls <see cref="System.Data.Common.DbDataSource.CreateConnection"/> on the provider's data
+    /// source once, to read <see cref="System.Data.Common.DbConnection.CanCreateBatch"/>, and
+    /// disposes that connection without ever opening it, so building a factory sends nothing to
+    /// the database.
     /// </summary>
     /// <param name="provider">The database provider.</param>
     /// <param name="register">
@@ -47,7 +59,8 @@ public sealed class SessionFactory
 
         return new SessionFactory(
             provider,
-            CompiledCatalog.Compile(registrations.Models, provider)
+            CompiledCatalog.Compile(registrations.Models, provider),
+            WriteExecutionFactory.Create(provider)
         );
     }
 }

@@ -1,0 +1,116 @@
+using System;
+using System.Data.Common;
+using System.Threading;
+using System.Threading.Tasks;
+using Torpor.Sessions.Tracking;
+using Torpor.Sql.Binding;
+
+namespace Torpor.Sessions.Writes;
+
+/// <summary>
+/// How one flush sends its pending writes: one statement in autocommit, one command per write in a
+/// transaction, or one batch, atomic on its own or in a transaction.
+/// <see cref="WriteExecutionFactory"/> picks one per flush. Each is a stateless singleton; the
+/// session it writes for comes in as an <see cref="IWriteTarget"/>.
+/// </summary>
+/// <remarks>
+/// An execution sends the writes and settles what only it knows about a failure (whether a write
+/// outside any transaction was sent). The session reverts the writes, rolls the implicit
+/// transaction back if one began, commits it and accepts the writes once the whole flush succeeded.
+/// </remarks>
+internal abstract class WriteExecution
+{
+    /// <summary>Sends the flush's writes, starting with the one already found.</summary>
+    /// <param name="target">The session being flushed.</param>
+    /// <param name="writes">
+    /// The cursor that found <paramref name="first"/>; it finds the others.
+    /// </param>
+    /// <param name="first">The first write, which <paramref name="writes"/> returned last.</param>
+    public abstract void Execute(
+        IWriteTarget target,
+        ref PendingWriteCursor writes,
+        in PendingWrite first
+    );
+
+    /// <summary>
+    /// Sends the flush's writes asynchronously, starting with the one already found.
+    /// </summary>
+    /// <param name="target">The session being flushed.</param>
+    /// <param name="writes">
+    /// The cursor that found <paramref name="first"/>; it finds the others.
+    /// </param>
+    /// <param name="first">The first write, which <paramref name="writes"/> returned last.</param>
+    /// <param name="cancellationToken">Cancels the operation.</param>
+    /// <returns>A task that completes when every write is sent.</returns>
+    public abstract ValueTask ExecuteAsync(
+        IWriteTarget target,
+        PendingWriteCursor writes,
+        PendingWrite first,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>Prepares a write into a new command.</summary>
+    protected static void Prepare(
+        DbCommand command,
+        EntityTracker tracker,
+        in PendingWrite write,
+        IParameterBinder binder
+    ) => command.CommandText = tracker.PrepareWrite(write, command.Parameters, binder);
+
+    /// <summary>
+    /// Adds one command per write to a new batch, from <paramref name="first"/> to the last write
+    /// <paramref name="writes"/> finds. CPU only, so the sync and async executions share it.
+    /// </summary>
+    protected static void Fill(
+        DbBatch batch,
+        IParameterBinder binder,
+        ref PendingWriteCursor writes,
+        in PendingWrite first
+    )
+    {
+        var write = first;
+
+        do
+        {
+            var command = batch.CreateBatchCommand();
+
+            command.CommandText = writes.Tracker.PrepareWrite(write, command.Parameters, binder);
+            batch.BatchCommands.Add(command);
+            write = writes.Next();
+        } while (write.Exists);
+    }
+
+    /// <summary>
+    /// Disposes a command or batch whose outcome is already decided, ignoring a failure to do so.
+    /// </summary>
+    protected static void DisposeQuietly(IDisposable statement)
+    {
+        try
+        {
+            statement.Dispose();
+        }
+        catch
+        {
+            // Best-effort: by now the outcome is decided (the write applied, or its exception is
+            // about to propagate). A failed dispose must neither replace that exception nor make
+            // a write that applied look failed, which would invite a retry that duplicates rows.
+            // The connection is released when the session is disposed.
+        }
+    }
+
+    /// <summary>
+    /// Disposes a command or batch whose outcome is already decided, asynchronously, ignoring a
+    /// failure to do so.
+    /// </summary>
+    protected static async ValueTask DisposeQuietlyAsync(IAsyncDisposable statement)
+    {
+        try
+        {
+            await statement.DisposeAsync().ConfigureAwait(false);
+        }
+        catch
+        {
+            // See DisposeQuietly.
+        }
+    }
+}

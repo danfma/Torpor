@@ -9,7 +9,8 @@ namespace Torpor.Npgsql.Binding;
 /// <summary>
 /// Binds values as Npgsql parameters without boxing: every value goes into an
 /// <see cref="NpgsqlParameter{T}"/>, unnamed, so the positional <c>$1</c>, <c>$2</c> placeholders
-/// of the statement reach PostgreSQL as written.
+/// of the statement reach PostgreSQL as written. It binds a command or one command of a batch
+/// alike: each <see cref="NpgsqlBatchCommand"/> numbers its own placeholders from <c>$1</c>.
 /// </summary>
 /// <remarks>
 /// A NULL is typed with the PostgreSQL type Npgsql would send for a non-null value of the same
@@ -28,14 +29,21 @@ public sealed class NpgsqlParameterBinder : IParameterBinder
 
     /// <summary>Appends an unnamed <see cref="NpgsqlParameter{T}"/> holding <paramref name="value"/>.</summary>
     /// <typeparam name="T">The provider type of the value; never nullable.</typeparam>
-    /// <param name="command">An <see cref="NpgsqlCommand"/>, receiving the parameter in placeholder order.</param>
+    /// <param name="parameters">
+    /// The <see cref="NpgsqlParameterCollection"/> of an <see cref="NpgsqlCommand"/> or an
+    /// <see cref="NpgsqlBatchCommand"/>, receiving the parameter in placeholder order.
+    /// </param>
     /// <param name="value">The value; a NULL goes through <see cref="AddNull{T}"/> instead.</param>
-    /// <exception cref="ArgumentNullException"><paramref name="command"/> or <paramref name="value"/> is <see langword="null"/>.</exception>
-    /// <exception cref="ArgumentException"><paramref name="command"/> is not an <see cref="NpgsqlCommand"/>.</exception>
-    public void Add<T>(DbCommand command, T value)
+    /// <exception cref="ArgumentNullException">
+    /// <paramref name="parameters"/> or <paramref name="value"/> is <see langword="null"/>.
+    /// </exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="parameters"/> is not an <see cref="NpgsqlParameterCollection"/>.
+    /// </exception>
+    public void Add<T>(DbParameterCollection parameters, T value)
         where T : notnull
     {
-        var parameters = ParametersOf(command);
+        var npgsqlParameters = NpgsqlParametersOf(parameters);
 
         // A null check, not ArgumentNullException.ThrowIfNull(object), which would box a value type.
         if (value is null)
@@ -46,7 +54,7 @@ public sealed class NpgsqlParameterBinder : IParameterBinder
             );
         }
 
-        parameters.Add(new NpgsqlParameter<T> { TypedValue = value });
+        npgsqlParameters.Add(new NpgsqlParameter<T> { TypedValue = value });
     }
 
     /// <summary>Appends a typed NULL parameter.</summary>
@@ -60,13 +68,20 @@ public sealed class NpgsqlParameterBinder : IParameterBinder
     /// is assigned or compared to.
     /// </remarks>
     /// <typeparam name="T">The provider type of the column the NULL is written to; never nullable.</typeparam>
-    /// <param name="command">An <see cref="NpgsqlCommand"/>, receiving the parameter in placeholder order.</param>
-    /// <exception cref="ArgumentNullException"><paramref name="command"/> is <see langword="null"/>.</exception>
-    /// <exception cref="ArgumentException"><paramref name="command"/> is not an <see cref="NpgsqlCommand"/>.</exception>
-    public void AddNull<T>(DbCommand command)
+    /// <param name="parameters">
+    /// The <see cref="NpgsqlParameterCollection"/> of an <see cref="NpgsqlCommand"/> or an
+    /// <see cref="NpgsqlBatchCommand"/>, receiving the parameter in placeholder order.
+    /// </param>
+    /// <exception cref="ArgumentNullException">
+    /// <paramref name="parameters"/> is <see langword="null"/>.
+    /// </exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="parameters"/> is not an <see cref="NpgsqlParameterCollection"/>.
+    /// </exception>
+    public void AddNull<T>(DbParameterCollection parameters)
         where T : notnull
     {
-        ParametersOf(command).Add(NullParameter<T>());
+        NpgsqlParametersOf(parameters).Add(NullParameter<T>());
     }
 
     private static NpgsqlParameter NullParameter<T>()
@@ -83,15 +98,14 @@ public sealed class NpgsqlParameterBinder : IParameterBinder
             : new NpgsqlParameter { Value = DBNull.Value };
     }
 
-    private static NpgsqlParameterCollection ParametersOf(DbCommand command)
+    private static NpgsqlParameterCollection NpgsqlParametersOf(DbParameterCollection parameters)
     {
-        ArgumentNullException.ThrowIfNull(command);
+        ArgumentNullException.ThrowIfNull(parameters);
 
-        return command is NpgsqlCommand npgsqlCommand
-            ? npgsqlCommand.Parameters
-            : throw new ArgumentException(
-                $"The Npgsql binder binds only an NpgsqlCommand, not '{command.GetType().FullName}'. Pair it with an NpgsqlDataSource.",
-                nameof(command)
+        return parameters as NpgsqlParameterCollection
+            ?? throw new ArgumentException(
+                $"The Npgsql binder binds only into an NpgsqlParameterCollection, not '{parameters.GetType().FullName}'. Pair it with an NpgsqlDataSource.",
+                nameof(parameters)
             );
     }
 }

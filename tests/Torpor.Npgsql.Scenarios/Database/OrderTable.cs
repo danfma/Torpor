@@ -37,6 +37,15 @@ internal sealed class OrderTable
         await command.ExecuteNonQueryAsync();
     }
 
+    public async Task DeleteAsync(Guid id)
+    {
+        await using var command = _dataSource.CreateCommand("DELETE FROM orders WHERE id = $1");
+
+        command.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = id });
+
+        await command.ExecuteNonQueryAsync();
+    }
+
     public async Task<OrderRow?> FindAsync(Guid id)
     {
         await using var command = _dataSource.CreateCommand(

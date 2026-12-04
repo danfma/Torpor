@@ -31,14 +31,14 @@ public class ParameterBinderBenchmarks : IDisposable
     [Benchmark(Baseline = true)]
     public void AddDirect()
     {
-        NpgsqlParameterBinder.Instance.Add(_command, 42);
+        NpgsqlParameterBinder.Instance.Add(_command.Parameters, 42);
         _command.Parameters.Clear();
     }
 
     [Benchmark]
     public void AddThroughInterface()
     {
-        _binder.Add(_command, 42);
+        _binder.Add(_command.Parameters, 42);
         _command.Parameters.Clear();
     }
 
@@ -52,14 +52,14 @@ public class ParameterBinderBenchmarks : IDisposable
     [Benchmark]
     public void AddNullDirect()
     {
-        NpgsqlParameterBinder.Instance.AddNull<int>(_command);
+        NpgsqlParameterBinder.Instance.AddNull<int>(_command.Parameters);
         _command.Parameters.Clear();
     }
 
     [Benchmark]
     public void AddNullThroughInterface()
     {
-        _binder.AddNull<int>(_command);
+        _binder.AddNull<int>(_command.Parameters);
         _command.Parameters.Clear();
     }
 

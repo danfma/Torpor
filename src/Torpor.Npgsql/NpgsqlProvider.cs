@@ -2,6 +2,7 @@ using System;
 using Npgsql;
 using Torpor.Npgsql.Binding;
 using Torpor.Sql.Dialects;
+using Torpor.Sql.Failures;
 using Torpor.Sql.Providers;
 
 namespace Torpor.Npgsql;
@@ -30,13 +31,30 @@ namespace Torpor.Npgsql;
 public static class NpgsqlProvider
 {
     /// <summary>
-    /// Pairs the PostgreSQL dialect with the Npgsql binder over <paramref name="dataSource"/>.
+    /// Pairs the PostgreSQL dialect with the Npgsql binder over <paramref name="dataSource"/>, with
+    /// <see cref="WriteBatching.Atomic"/>: a flush of several writes is one
+    /// <see cref="NpgsqlBatch"/> and, outside a transaction, nothing around it.
     /// </summary>
+    /// <remarks>
+    /// Npgsql sends a batch behind a single Sync unless
+    /// <see cref="NpgsqlBatch.EnableErrorBarriers"/> is set, which Torpor never does, so PostgreSQL
+    /// runs it as one implicit transaction: a failing statement rolls back the ones before it and
+    /// skips the rest. The scenario
+    /// <c>ABatchOutsideATransactionIsAllOrNothingUnlessErrorBarriersSplitIt</c> asserts this
+    /// against the pinned Npgsql. Use <c>with { WriteBatching = WriteBatching.None }</c> to send
+    /// one command per write instead. Failures are classified by the core's
+    /// <see cref="PostgreSqlFailureClassifier"/>, which also treats the PostgreSQL states that end
+    /// the backend session as an unknown outcome.
+    /// </remarks>
     /// <param name="dataSource">
     /// Opens the connections; build it with <see cref="NpgsqlSlimDataSourceBuilder"/> for Native AOT.
     /// </param>
     /// <returns>The provider to build a <c>SessionFactory</c> with.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="dataSource"/> is <see langword="null"/>.</exception>
     public static DatabaseProvider Create(NpgsqlDataSource dataSource) =>
-        new(PostgreSqlDialect.Instance, NpgsqlParameterBinder.Instance, dataSource);
+        new(PostgreSqlDialect.Instance, NpgsqlParameterBinder.Instance, dataSource)
+        {
+            WriteBatching = WriteBatching.Atomic,
+            FailureClassifier = PostgreSqlFailureClassifier.Instance,
+        };
 }

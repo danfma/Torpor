@@ -4,23 +4,26 @@ using System.Data.Common;
 namespace Torpor.Sql.Binding;
 
 /// <summary>
-/// The destination generated code binds values to: a command paired with the binder of its driver.
-/// A default instance is invalid.
+/// The destination generated code binds values to: the parameters of a command, or of one command
+/// of a batch, paired with the binder of its driver. A default instance is invalid.
 /// </summary>
 public readonly struct ParameterSink
 {
-    private readonly DbCommand _command;
+    private readonly DbParameterCollection _parameters;
     private readonly IParameterBinder _binder;
 
     /// <summary>Initializes a new sink.</summary>
-    /// <param name="command">The command receiving the parameters.</param>
+    /// <param name="parameters">
+    /// The parameters of the command receiving them: <see cref="DbCommand.Parameters"/> or
+    /// <see cref="DbBatchCommand.Parameters"/>.
+    /// </param>
     /// <param name="binder">The binder of the driver that owns the command.</param>
-    public ParameterSink(DbCommand command, IParameterBinder binder)
+    public ParameterSink(DbParameterCollection parameters, IParameterBinder binder)
     {
-        ArgumentNullException.ThrowIfNull(command);
+        ArgumentNullException.ThrowIfNull(parameters);
         ArgumentNullException.ThrowIfNull(binder);
 
-        _command = command;
+        _parameters = parameters;
         _binder = binder;
     }
 
@@ -28,10 +31,10 @@ public readonly struct ParameterSink
     /// <typeparam name="T">The provider type of the value; never nullable.</typeparam>
     /// <param name="value">The value.</param>
     public void Add<T>(T value)
-        where T : notnull => _binder.Add(_command, value);
+        where T : notnull => _binder.Add(_parameters, value);
 
     /// <summary>Appends a typed NULL parameter.</summary>
     /// <typeparam name="T">The provider type of the column the NULL is written to; never nullable.</typeparam>
     public void AddNull<T>()
-        where T : notnull => _binder.AddNull<T>(_command);
+        where T : notnull => _binder.AddNull<T>(_parameters);
 }

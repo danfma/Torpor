@@ -133,16 +133,22 @@ Implemented (ADR-0004; measured in
 [`docs/benchmarks/0001-walking-skeleton.md`](benchmarks/0001-walking-skeleton.md)):
 
 - `SessionFactory` and `ISession`: `Get`/`GetAsync`, `Add`, `Flush`/`FlushAsync`, explicit
-  transactions, `Dispose`/`DisposeAsync`. A flush is all-or-nothing: two or more statements run
-  in an implicit transaction, and a single statement runs in autocommit (ADR-0004).
+  transactions, `Dispose`/`DisposeAsync`. A flush is all-or-nothing: a single statement runs in
+  autocommit, and two or more go in one `DbBatch`. Over PostgreSQL that batch needs no
+  transaction, since Npgsql runs it as one implicit transaction. Over another driver it is
+  wrapped in one, and one command per write is used when the driver cannot batch (ADR-0004).
+- Provider ports beyond the dialect and the binder: `WriteBatching` and a failure classifier
+  (`IFailureClassifier`, by default the SQLSTATE of a `DbException`) that decides whether a failed
+  write outside a transaction stays pending or discards the session.
 - Typed identity map plus contiguous snapshots in one table per entity,
   `EntityEntryTable<TEntity, TId, TSnapshot>` (a `Dictionary<TId, int>` into a snapshot buffer),
   instead of a separate `IdentityMap<TEntity, TId>`.
 - Generated `sealed` persistence classes (static abstract `IEntityPersistence` contract): typed-getter
   hydration through `[UnsafeAccessor]`, `Changes` as a `ColumnSet` mask, and an `UPDATE` of only the
   changed columns. A clean entity issues no `UPDATE`.
-- Write path: generic `Add<T>` on `IParameterBinder`; the Npgsql adapter binds
-  `NpgsqlParameter<T>` with positional `$n` placeholders and no boxing.
+- Write path: generic `Add<T>` on `IParameterBinder`, into the parameters of a command or a batch
+  command; the Npgsql adapter binds `NpgsqlParameter<T>` with positional `$n` placeholders and no
+  boxing.
 - Dialects: `ISqlDialect` with `PostgreSqlDialect` only. One adapter: `Torpor.Npgsql`.
 
 Planned, not implemented: SQL Server and SQLite dialects, deletes, relationships and FK ordering,
@@ -201,8 +207,8 @@ string — keeping the database pluggable.
 | Package | Installed in | Depends on | Contents |
 |---|---|---|---|
 | `Torpor.Domain` (optional) | Domain project | nothing | Zero-dependency analyzer/generator that injects the public `LazyRef<T, TId>` / `LazyValue<T>` structs into `<RootNamespace>.LazyLoading` and ships the `DiagnosticSuppressor` for ORM-written fields. No runtime DLL. |
-| `Torpor` | Infrastructure project | BCL (`System.Data.Common`) only | Core: `ISession`, `SessionFactory`, `SqlAst`, `TorporSqlInterpolatedHandler`, mapping / `[UnsafeAccessor]` source generator, and the **ports** adapters implement (SQL dialect, parameter binding, L2 cache store). |
-| `Torpor.Npgsql` | Infrastructure project | `Torpor`, Npgsql | `NpgsqlProvider` (the core's PostgreSQL dialect + `NpgsqlParameterBinder`): zero-boxing writes via `NpgsqlParameter<T>.TypedValue`, typed NULLs, Native AOT-safe with `NpgsqlSlimDataSourceBuilder` (ADR-0004, Slice 4). |
+| `Torpor` | Infrastructure project | BCL (`System.Data.Common`) only | Core: `ISession`, `SessionFactory`, `SqlAst`, `TorporSqlInterpolatedHandler`, mapping / `[UnsafeAccessor]` source generator, and the **ports** adapters implement (SQL dialect, parameter binding, failure classification (`IFailureClassifier`), L2 cache store), plus the provider's `WriteBatching` capability. PostgreSQL's dialect and failure classifier live here. |
+| `Torpor.Npgsql` | Infrastructure project | `Torpor`, Npgsql | `NpgsqlProvider` (the core's PostgreSQL dialect + `NpgsqlParameterBinder`, with `WriteBatching.Atomic` and the core's `PostgreSqlFailureClassifier`): zero-boxing writes via `NpgsqlParameter<T>.TypedValue`, typed NULLs, Native AOT-safe with `NpgsqlSlimDataSourceBuilder` (ADR-0004, Slice 4). |
 | `Torpor.SqlClient` | Infrastructure project | `Torpor`, Microsoft.Data.SqlClient | *Planned:* `SqlClientProvider` (a core SQL Server dialect + the SqlClient parameter binder). |
 | `Torpor.Sqlite` | Infrastructure / tests | `Torpor`, Microsoft.Data.Sqlite | *Planned:* `SqliteProvider` (a core SQLite dialect + the Microsoft.Data.Sqlite parameter binder), also for fast in-memory tests. |
 
@@ -244,9 +250,13 @@ corresponding feature is implemented.
    The infrastructure compiles against the domain's **reference assembly**, which has no private
    class members, so private fields are declared in the mapping by name and type and verified at
    startup by the generated `Verify()`.
-5. **`DbBatch` support varies by provider.** Npgsql and Microsoft.Data.SqlClient support it;
-   Microsoft.Data.Sqlite may report `CanCreateBatch == false`. The batched-fetch design needs a
-   sequential fallback per dialect. *To verify per provider version.*
+5. **`DbBatch` support varies by provider.** Npgsql supports it; Microsoft.Data.SqlClient is
+   reported to (not verified); Microsoft.Data.Sqlite may report `CanCreateBatch == false`.
+   *Resolved for writes (ADR-0004, DbBatch flush):* the provider declares `WriteBatching`, and
+   `WriteExecutionFactory.Create` probes `CanCreateBatch` once per `SessionFactory`, on a
+   connection it never opens; without support a flush falls back to one command per write. The
+   fallback is per provider capability, not per dialect. *Open for batched fetch*, which needs
+   the same kind of sequential fallback.
 6. **Zero boxing is provider-dependent.** Only providers with generic parameters (Npgsql) are truly
    boxing-free on writes; SQL Server and SQLite go through `DbParameter.Value`. The guarantee must be
    documented per dialect.
@@ -268,7 +278,9 @@ corresponding feature is implemented.
     *Resolved by [ADR-0004](adr/0004-dialect-binding-and-runtime-contract.md):* adapters are named
     by driver (`Torpor.Npgsql`, `Torpor.SqlClient`, `Torpor.Sqlite`), dialects are pure text and live
     in the core (`Torpor.Sql.Dialects`), and each adapter package holds a parameter binder plus its
-    provider factory. `Torpor.Npgsql` is the first (Phase 3, Slice 4).
+    provider factory. Other database knowledge, such as which SQLSTATEs leave a write's outcome
+    unknown (`Torpor.Sql.Failures`), also lives in the core; the factory only wires it.
+    `Torpor.Npgsql` is the first (Phase 3, Slice 4).
 12. **Converter placement and overlap.** Domain projects must not reference Torpor (§2), so
     `IValueConverter<,>` implementations belong to the infrastructure, never to the value object
     itself. Its relationship with the generated `ISqlParamBinder<T>` (§5.2), null/`DBNull` handling
@@ -303,11 +315,21 @@ corresponding feature is implemented.
     *Open:* decide in an ADR before lazy-loading semantics are implemented. The mapping DSL must not
     assume synchronous loading.
 
+14. **An ambient `TransactionScope` is invisible to the session.** With Npgsql's default
+    `Enlist=true`, a connection opened inside a `System.Transactions.TransactionScope` joins it,
+    but the session sees no transaction of its own, so a single write or an atomic batch runs as
+    if in autocommit. On success it accepts the snapshots although the scope may still roll back,
+    leaving snapshots of rows that are not in the database; on a server error it keeps the writes
+    pending while PostgreSQL has aborted the ambient transaction. No policy is implemented (ADR-0004,
+    "Implementation details decided in Phase 3, DbBatch flush", "Not decided here").
+    *Open:* detect the scope, refuse it, or defer accepting snapshots to its completion.
+
 ---
 
 ## 8. Roadmap backlog
 
-1. **Batched writes and ID generation.** Native `DbBatch` on `Flush()`; topological ordering of
+1. **Batched writes and ID generation.** Native `DbBatch` on `Flush()` (*done for inserts and
+   updates*, ADR-0004, "DbBatch flush"); topological ordering of
    `INSERT`/`UPDATE`/`DELETE` to respect foreign keys; ID strategies compatible with value objects
    (UUIDv7, HiLo, sequences).
 2. **Optimistic concurrency and transactions.** `Version` / `RowVersion` mapping without polluting

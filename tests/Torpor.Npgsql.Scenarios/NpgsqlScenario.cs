@@ -4,6 +4,7 @@ using Npgsql;
 using Torpor.Npgsql.Scenarios.Database;
 using Torpor.Npgsql.Scenarios.Diagnostics;
 using Torpor.Sessions;
+using Torpor.Sql.Providers;
 
 namespace Torpor.Npgsql.Scenarios;
 
@@ -16,16 +17,24 @@ internal sealed class NpgsqlScenario : IAsyncDisposable
     private readonly NpgsqlDataSource _dataSource;
     private readonly CommandLog _log;
 
-    private NpgsqlScenario(ScenarioDatabase database, NpgsqlDataSource dataSource, CommandLog log)
+    private NpgsqlScenario(
+        ScenarioDatabase database,
+        NpgsqlDataSource dataSource,
+        CommandLog log,
+        WriteBatching? batching
+    )
     {
         _dataSource = dataSource;
         _log = log;
         Orders = new OrderTable(database.DataSource);
 
+        var provider = NpgsqlProvider.Create(dataSource);
+
         Factory = SessionFactory.Create(
-            NpgsqlProvider.Create(dataSource) with
+            provider with
             {
                 Binder = Binder,
+                WriteBatching = batching ?? provider.WriteBatching,
             },
             ScenarioMappings.AddTo
         );
@@ -45,7 +54,13 @@ internal sealed class NpgsqlScenario : IAsyncDisposable
 
     public ValueTask DisposeAsync() => _dataSource.DisposeAsync();
 
-    public static NpgsqlScenario Open(ScenarioDatabase database)
+    /// <summary>Opens a scenario over its own data source.</summary>
+    /// <param name="database">The database.</param>
+    /// <param name="batching">
+    /// Overrides the provider's batching; by default, what NpgsqlProvider sets.
+    /// </param>
+    /// <returns>The scenario.</returns>
+    public static NpgsqlScenario Open(ScenarioDatabase database, WriteBatching? batching = null)
     {
         var log = new CommandLog();
 
@@ -54,6 +69,6 @@ internal sealed class NpgsqlScenario : IAsyncDisposable
             .UseLoggerFactory(log)
             .Build();
 
-        return new NpgsqlScenario(database, dataSource, log);
+        return new NpgsqlScenario(database, dataSource, log, batching);
     }
 }

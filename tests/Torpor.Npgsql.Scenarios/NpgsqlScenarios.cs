@@ -11,6 +11,7 @@ using Torpor.Npgsql.Binding;
 using Torpor.Npgsql.Scenarios.Database;
 using Torpor.Npgsql.Scenarios.Parcels;
 using Torpor.Sessions;
+using Torpor.Sql.Providers;
 using Torpor.Testing.Sessions;
 
 namespace Torpor.Npgsql.Scenarios;
@@ -156,9 +157,52 @@ public abstract class NpgsqlScenarios
     [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
-    public async Task AFlushOfTwoEntitiesSendsThemInATransaction(SessionApi api)
+    public async Task AFlushOfTwoEntitiesSendsThemInOneBatchWithNoTransaction(SessionApi api)
     {
         await using var scenario = NpgsqlScenario.Open(_database);
+        await using var session = scenario.Factory.OpenSession();
+        var first = Guid.NewGuid();
+        var second = Guid.NewGuid();
+
+        session.Add(NewOrder(first));
+        session.Add(NewOrder(second));
+        await session.Flush(api);
+        await session.Flush(api);
+
+        // One round trip: the batch is atomic on its own (see the premise scenario below).
+        await Assert.That(scenario.Statements).IsEqualTo($"BATCH {InsertOrder}; {InsertOrder}");
+        await Assert.That(await scenario.Orders.FindAsync(first)).IsNotNull();
+        await Assert.That(await scenario.Orders.FindAsync(second)).IsNotNull();
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ABatchThatIsNotDeclaredAtomicRunsInATransaction(SessionApi api)
+    {
+        await using var scenario = NpgsqlScenario.Open(_database, WriteBatching.InTransaction);
+        await using var session = scenario.Factory.OpenSession();
+        var first = Guid.NewGuid();
+        var second = Guid.NewGuid();
+
+        session.Add(NewOrder(first));
+        session.Add(NewOrder(second));
+        await session.Flush(api);
+
+        await Assert
+            .That(scenario.Statements)
+            .IsEqualTo($"BEGIN\nBATCH {InsertOrder}; {InsertOrder}\nCOMMIT");
+
+        await Assert.That(await scenario.Orders.FindAsync(first)).IsNotNull();
+        await Assert.That(await scenario.Orders.FindAsync(second)).IsNotNull();
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task WithoutBatchingAFlushSendsOneCommandPerWriteInATransaction(SessionApi api)
+    {
+        await using var scenario = NpgsqlScenario.Open(_database, WriteBatching.None);
         await using var session = scenario.Factory.OpenSession();
         var first = Guid.NewGuid();
         var second = Guid.NewGuid();
@@ -173,6 +217,48 @@ public abstract class NpgsqlScenarios
 
         await Assert.That(await scenario.Orders.FindAsync(first)).IsNotNull();
         await Assert.That(await scenario.Orders.FindAsync(second)).IsNotNull();
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ABatchWhoseSecondStatementFailsAppliesNothingAndKeepsEveryWritePending(
+        SessionApi api
+    )
+    {
+        await using var scenario = NpgsqlScenario.Open(_database);
+        var first = Guid.NewGuid();
+        var duplicate = Guid.NewGuid();
+        var third = Guid.NewGuid();
+
+        await scenario.Orders.InsertAsync(duplicate, "placed", "fragile");
+
+        await using var session = scenario.Factory.OpenSession();
+
+        session.Add(NewOrder(first));
+        session.Add(NewOrder(duplicate));
+        session.Add(NewOrder(third));
+
+        var error = await Assert
+            .That(async () => await session.Flush(api))
+            .Throws<PostgresException>();
+
+        // The server rejected the second INSERT, so the implicit transaction of the batch rolled
+        // the first one back and skipped the third: nothing applied, and the session stays usable.
+        await Assert.That(error!.SqlState).IsEqualTo(PostgresErrorCodes.UniqueViolation);
+        await Assert.That(await scenario.Orders.FindAsync(first)).IsNull();
+        await Assert.That(await scenario.Orders.FindAsync(third)).IsNull();
+
+        await scenario.Orders.DeleteAsync(duplicate);
+        await session.Flush(api);
+
+        // Every write was still pending, so the retry writes each of them once.
+        var batch = $"BATCH {InsertOrder}; {InsertOrder}; {InsertOrder}";
+
+        await Assert.That(scenario.Statements).IsEqualTo($"{batch}\n{batch}");
+        await Assert.That(await scenario.Orders.FindAsync(first)).IsNotNull();
+        await Assert.That((await scenario.Orders.FindAsync(duplicate))!.Status).IsEqualTo("draft");
+        await Assert.That(await scenario.Orders.FindAsync(third)).IsNotNull();
     }
 
     [Test]
@@ -316,6 +402,30 @@ public abstract class NpgsqlScenarios
     }
 
     [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ABatchJoinsTheExplicitTransaction(SessionApi api)
+    {
+        await using var scenario = NpgsqlScenario.Open(_database);
+        await using var session = scenario.Factory.OpenSession();
+        var first = Guid.NewGuid();
+        var second = Guid.NewGuid();
+        var transaction = await session.Begin(api);
+
+        session.Add(NewOrder(first));
+        session.Add(NewOrder(second));
+        await transaction.Commit(api);
+        await transaction.Close(api);
+
+        await Assert
+            .That(scenario.Statements)
+            .IsEqualTo($"BEGIN\nBATCH {InsertOrder}; {InsertOrder}\nCOMMIT");
+
+        await Assert.That(await scenario.Orders.FindAsync(first)).IsNotNull();
+        await Assert.That(await scenario.Orders.FindAsync(second)).IsNotNull();
+    }
+
+    [Test]
     public async Task ACancelledTokenSendsNothing()
     {
         await using var scenario = NpgsqlScenario.Open(_database);
@@ -377,6 +487,46 @@ public abstract class NpgsqlScenarios
         await session.FlushAsync();
 
         await Assert.That((await scenario.Orders.FindAsync(id))!.Notes).IsEqualTo("keep upright");
+    }
+
+    [Test]
+    public async Task CancellingABlockedBatchAppliesNothingAndKeepsEveryChangePending()
+    {
+        await using var scenario = NpgsqlScenario.Open(_database);
+        var free = Guid.NewGuid();
+        var locked = Guid.NewGuid();
+
+        await scenario.Orders.InsertAsync(free, "draft", "fragile");
+        await scenario.Orders.InsertAsync(locked, "draft", "fragile");
+
+        await using var session = scenario.Factory.OpenSession();
+        var freeOrder = await session.GetAsync<Order, OrderId>(OrderId.From(free));
+        var lockedOrder = await session.GetAsync<Order, OrderId>(OrderId.From(locked));
+
+        freeOrder!.Annotate("keep upright");
+        lockedOrder!.Annotate("keep upright");
+
+        await using (await scenario.Orders.LockAsync(locked))
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
+
+            // The batch's first UPDATE applies, the second waits for the row lock until the token
+            // cancels it on the server (57014). The connection stays open, so the whole batch
+            // rolled back as one implicit transaction and both changes stay pending.
+            await Assert
+                .That(async () => await session.FlushAsync(timeout.Token))
+                .Throws<OperationCanceledException>();
+        }
+
+        await Assert.That((await scenario.Orders.FindAsync(free))!.Notes).IsEqualTo("fragile");
+
+        await session.FlushAsync();
+
+        await Assert.That((await scenario.Orders.FindAsync(free))!.Notes).IsEqualTo("keep upright");
+
+        await Assert
+            .That((await scenario.Orders.FindAsync(locked))!.Notes)
+            .IsEqualTo("keep upright");
     }
 
     [Test]
@@ -492,6 +642,56 @@ public abstract class NpgsqlScenarios
             );
     }
 
+    /// <summary>
+    /// The premise of <see cref="WriteBatching.Atomic"/> for Npgsql, asserted against the
+    /// driver itself: a batch outside a transaction goes behind one Sync, so PostgreSQL runs it as
+    /// one implicit transaction and a failing statement rolls back the ones before it. Error
+    /// barriers (a Sync per statement) break that, which is why Torpor never enables them.
+    /// </summary>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ABatchOutsideATransactionIsAllOrNothingUnlessErrorBarriersSplitIt(
+        bool errorBarriers
+    )
+    {
+        var first = Guid.NewGuid();
+        var duplicate = Guid.NewGuid();
+        var third = Guid.NewGuid();
+
+        await new OrderTable(_database.DataSource).InsertAsync(duplicate, "placed", null);
+
+        await using var connection = await _database.DataSource.OpenConnectionAsync();
+        await using var batch = new NpgsqlBatch(connection) { EnableErrorBarriers = errorBarriers };
+
+        foreach (var id in new[] { first, duplicate, third })
+        {
+            var command = new NpgsqlBatchCommand(
+                "INSERT INTO orders (id, number, status, version, total_amount, total_currency) "
+                    + "VALUES ($1, '2026-0042', 'draft', 0, 1, 'BRL')"
+            );
+
+            command.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = id });
+            batch.BatchCommands.Add(command);
+        }
+
+        var error = await Assert
+            .That(async () => await batch.ExecuteNonQueryAsync())
+            .Throws<PostgresException>();
+
+        await Assert.That(error!.SqlState).IsEqualTo(PostgresErrorCodes.UniqueViolation);
+        await Assert.That(connection.State).IsEqualTo(System.Data.ConnectionState.Open);
+
+        var orders = new OrderTable(_database.DataSource);
+        var firstStored = await orders.FindAsync(first) is not null;
+        var thirdStored = await orders.FindAsync(third) is not null;
+
+        // Without barriers: the first INSERT rolled back and the third never ran. With barriers,
+        // each statement commits on its own, so the first and the third persist around the failure.
+        await Assert.That(firstStored).IsEqualTo(errorBarriers);
+        await Assert.That(thirdStored).IsEqualTo(errorBarriers);
+    }
+
     private static Order NewOrder(Guid id) =>
         new(
             OrderId.From(id),
@@ -527,8 +727,8 @@ public abstract class NpgsqlScenarios
             "SELECT pg_typeof($1)::text, pg_typeof($2)::text, $2 IS NULL"
         );
 
-        NpgsqlParameterBinder.Instance.Add(command, value);
-        NpgsqlParameterBinder.Instance.AddNull<T>(command);
+        NpgsqlParameterBinder.Instance.Add(command.Parameters, value);
+        NpgsqlParameterBinder.Instance.AddNull<T>(command.Parameters);
 
         await using var reader = await command.ExecuteReaderAsync();
 

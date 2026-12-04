@@ -3,10 +3,16 @@ using System.Data.Common;
 namespace Torpor.Sql.Binding;
 
 /// <summary>
-/// Adds typed values to a command as driver parameters. Implementations are generic all the way
-/// down so a value never boxes before the driver; a driver without generic parameters boxes inside
-/// its own binder and documents it there.
+/// Adds typed values to the parameter collection of a command, or of one command of a batch, as
+/// driver parameters. Implementations are generic all the way down so a value never boxes before
+/// the driver; a driver without generic parameters boxes inside its own binder and documents it
+/// there.
 /// </summary>
+/// <remarks>
+/// It binds into a <see cref="DbParameterCollection"/> rather than a <see cref="DbCommand"/>, so
+/// one path serves both a <see cref="DbCommand"/> and a <see cref="DbBatchCommand"/>, whose
+/// collections share that type. Placeholders number the parameters of one collection only.
+/// </remarks>
 public interface IParameterBinder
 {
     /// <summary>Gets the placeholder style the driver understands.</summary>
@@ -14,9 +20,11 @@ public interface IParameterBinder
 
     /// <summary>Appends a parameter holding <paramref name="value"/>.</summary>
     /// <typeparam name="T">The provider type of the value; never nullable.</typeparam>
-    /// <param name="command">The command receiving the parameter, in placeholder order.</param>
+    /// <param name="parameters">
+    /// The parameters of the command receiving it, in placeholder order.
+    /// </param>
     /// <param name="value">The value.</param>
-    void Add<T>(DbCommand command, T value)
+    void Add<T>(DbParameterCollection parameters, T value)
         where T : notnull;
 
     /// <summary>Appends a NULL parameter for a column of provider type <typeparamref name="T"/>.</summary>
@@ -26,7 +34,9 @@ public interface IParameterBinder
     /// from which the database infers the type. Each binder documents its strategy.
     /// </remarks>
     /// <typeparam name="T">The provider type of the column the NULL is written to; never nullable.</typeparam>
-    /// <param name="command">The command receiving the parameter, in placeholder order.</param>
-    void AddNull<T>(DbCommand command)
+    /// <param name="parameters">
+    /// The parameters of the command receiving it, in placeholder order.
+    /// </param>
+    void AddNull<T>(DbParameterCollection parameters)
         where T : notnull;
 }

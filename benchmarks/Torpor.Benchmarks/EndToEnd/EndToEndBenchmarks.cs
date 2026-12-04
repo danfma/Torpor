@@ -21,6 +21,9 @@ public abstract class EndToEndBenchmarks
     [GlobalSetup(Target = "Torpor")]
     public void OpenTorpor() => Open(stores => stores.OpenTorpor());
 
+    [GlobalSetup(Target = "TorporPerCommand")]
+    public void OpenTorporPerCommand() => Open(stores => stores.OpenTorporPerCommand());
+
     [GlobalSetup(Target = "EfCore")]
     public void OpenEfCore() => Open(stores => stores.OpenEfCore());
 

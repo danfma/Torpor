@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using Torpor.Samples.Tests.Contract;
 using Torpor.Samples.Tests.Orders;
 
@@ -8,9 +9,10 @@ namespace Torpor.Samples.Tests.Sessions.Fakes;
 /// <summary>
 /// The in-memory database behind the fake ADO.NET classes: it records every executed command and
 /// every connection and transaction event, keeps the commands that survived (committed, or run
-/// outside a transaction), and answers queries from a script of results.
+/// outside a transaction), and answers queries from a script of results. When it supports batches,
+/// a batch outside a transaction is all-or-nothing, as PostgreSQL runs one through Npgsql.
 /// </summary>
-internal sealed class FakeDatabase
+internal sealed class FakeDatabase(bool supportsBatches = false)
 {
     private readonly Queue<RowReader> _results = new();
     private readonly List<ExecutedCommand> _commands = [];
@@ -25,6 +27,9 @@ internal sealed class FakeDatabase
     private bool _failsCommit;
     private bool _failsRollback;
     private bool _failsTransactionDispose;
+    private bool _failsStatementDispose;
+    private bool _failsEnlist;
+    private CancellationTokenSource? _cancelsOnOpen;
 
     /// <summary>Gets every executed command, in order, including those a rollback undid.</summary>
     public IReadOnlyList<ExecutedCommand> Commands => _commands;
@@ -35,8 +40,19 @@ internal sealed class FakeDatabase
     /// <summary>Gets the connection and transaction events, in order: open, begin, commit, rollback, broken, close.</summary>
     public string Events => string.Join(",", _events);
 
+    /// <summary>Gets the number of batches executed, each one round trip.</summary>
+    public int Batches { get; private set; }
+
+    /// <summary>Gets a value indicating whether connections report <c>CanCreateBatch</c>.</summary>
+    public bool SupportsBatches => supportsBatches;
+
     /// <summary>Gets a value indicating whether an injected failure broke the connection.</summary>
     public bool ConnectionBroken { get; private set; }
+
+    /// <summary>
+    /// Gets the number of commands and batches disposed, including those that threw.
+    /// </summary>
+    public int StatementsDisposed { get; private set; }
 
     /// <summary>Scripts the next query to return one row.</summary>
     public void ReturnsRow(IReadOnlyList<(string Name, object? Value)> columns) =>
@@ -45,7 +61,10 @@ internal sealed class FakeDatabase
     /// <summary>Scripts the next query to return no row.</summary>
     public void ReturnsNoRow() => _results.Enqueue(new RowReader([], hasRow: false));
 
-    /// <summary>Makes a command fail when it executes, after <paramref name="successes"/> more succeed.</summary>
+    /// <summary>
+    /// Makes a command fail when it executes, after <paramref name="successes"/> more succeed; each
+    /// command of a batch counts.
+    /// </summary>
     /// <param name="successes">The commands that succeed first.</param>
     /// <param name="failure">
     /// The exception to throw; by default an <see cref="InvalidOperationException"/> naming the SQL.
@@ -77,12 +96,39 @@ internal sealed class FakeDatabase
     /// <summary>Makes the next transaction dispose throw.</summary>
     public void FailsTransactionDispose() => _failsTransactionDispose = true;
 
+    /// <summary>Makes every command and batch dispose throw, once counted.</summary>
+    public void FailsStatementDispose() => _failsStatementDispose = true;
+
+    /// <summary>Makes the next command or batch throw when it is given its transaction.</summary>
+    public void FailsEnlist() => _failsEnlist = true;
+
+    /// <summary>
+    /// Cancels <paramref name="source"/> once the next connection opened, as a caller that gives up
+    /// while the connection is being opened would.
+    /// </summary>
+    /// <param name="source">The source of the token the caller passed.</param>
+    public void CancelsOnOpen(CancellationTokenSource source) => _cancelsOnOpen = source;
+
     public void RecordEvent(string name) => _events.Add(name);
 
     public void Open()
     {
         ThrowIfInjected(ref _failsOpen, "open");
         _events.Add("open");
+        _cancelsOnOpen?.Cancel();
+        _cancelsOnOpen = null;
+    }
+
+    public void Enlist() => ThrowIfInjected(ref _failsEnlist, "enlist");
+
+    public void DisposeStatement()
+    {
+        StatementsDisposed++;
+
+        if (_failsStatementDispose)
+        {
+            throw new InvalidOperationException("Injected statement dispose failure.");
+        }
     }
 
     public void Commit()
@@ -102,6 +148,40 @@ internal sealed class FakeDatabase
 
     public void Execute(ExecutedCommand command)
     {
+        ThrowIfInjected(command);
+        _commands.Add(command);
+        (command.InTransaction ? _uncommitted : _persisted).Add(command);
+    }
+
+    /// <summary>
+    /// Executes a batch in one round trip. Inside a transaction its commands join it; outside one,
+    /// they persist only if every command succeeds, so a failure applies none of them.
+    /// </summary>
+    public void ExecuteBatch(IReadOnlyList<ExecutedCommand> commands)
+    {
+        var applied = new List<ExecutedCommand>(commands.Count);
+
+        Batches++;
+
+        foreach (var command in commands)
+        {
+            ThrowIfInjected(command);
+            _commands.Add(command);
+            (command.InTransaction ? _uncommitted : applied).Add(command);
+        }
+
+        _persisted.AddRange(applied);
+    }
+
+    public void DisposeTransaction() => ThrowIfInjected(ref _failsTransactionDispose, "dispose");
+
+    public RowReader NextResult() =>
+        _results.TryDequeue(out var result)
+            ? result
+            : throw new InvalidOperationException("No result was scripted for this query.");
+
+    private void ThrowIfInjected(ExecutedCommand command)
+    {
         if (_commandsBeforeFailure == 0)
         {
             _commandsBeforeFailure = -1;
@@ -119,17 +199,7 @@ internal sealed class FakeDatabase
         {
             _commandsBeforeFailure--;
         }
-
-        _commands.Add(command);
-        (command.InTransaction ? _uncommitted : _persisted).Add(command);
     }
-
-    public void DisposeTransaction() => ThrowIfInjected(ref _failsTransactionDispose, "dispose");
-
-    public RowReader NextResult() =>
-        _results.TryDequeue(out var result)
-            ? result
-            : throw new InvalidOperationException("No result was scripted for this query.");
 
     private void ThrowIfInjected(ref bool failure, string operation)
     {
@@ -145,11 +215,15 @@ internal sealed class FakeDatabase
     }
 }
 
-/// <summary>One executed command: its SQL, its parameters and whether it ran in a transaction.</summary>
+/// <summary>
+/// One executed command: its SQL, its parameters, whether it ran in a transaction and whether it
+/// was one command of a batch.
+/// </summary>
 internal sealed record ExecutedCommand(
     string Sql,
     IReadOnlyList<BoundParameter> Parameters,
-    bool InTransaction
+    bool InTransaction,
+    bool InBatch = false
 )
 {
     public string ParameterText => string.Join(" | ", Parameters);

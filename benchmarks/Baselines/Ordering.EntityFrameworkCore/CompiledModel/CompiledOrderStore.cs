@@ -65,6 +65,33 @@ public sealed class CompiledOrderStore(IDbContextFactory<CompiledOrderingContext
         await context.SaveChangesAsync();
     }
 
+    /// <summary>Adds <paramref name="count"/> new orders and saves them once.</summary>
+    public async Task InsertNewAsync(int count)
+    {
+        await using var context = contexts.CreateDbContext();
+
+        context.Orders.AddRange(NewOrders.Create(count));
+
+        await context.SaveChangesAsync();
+    }
+
+    /// <summary>
+    /// Loads each order by id with tracking, changes its notes, and saves every change once.
+    /// </summary>
+    public async Task AnnotateManyAsync(IReadOnlyList<OrderId> ids)
+    {
+        await using var context = contexts.CreateDbContext();
+
+        foreach (var id in ids)
+        {
+            var order = await Load(context, id);
+
+            order.Annotate(OrderNotes.Next(order.Notes));
+        }
+
+        await context.SaveChangesAsync();
+    }
+
     public async Task LoadUnchangedAsync(OrderId id)
     {
         await using var context = contexts.CreateDbContext();
