@@ -10,7 +10,11 @@
 #                                       container keeps run-benchmarks.sh's limits (2 CPUs, 2 GiB), so
 #                                       medium leaves 2 vCPUs to the benchmark process, as locally.
 #   --ttl DURATION                      hard deadline of the sandbox (default 4h); on timeout the
-#                                       sandbox is deleted, never left billing.
+#                                       sandbox is deleted, never left billing. It also ends a run
+#                                       that takes longer, so give long runs a longer TTL.
+#
+# JIT only: Native AOT runs (--runtimes nativeaot*) are rejected, since the sandbox does not install
+# the AOT toolchain.
 #
 # Requires a signed-in sbx (run "sbx login" once in a terminal). The sandbox is created from the
 # "shell" kit on linux/amd64, receives the committed HEAD (git archive, so uncommitted changes are
@@ -65,18 +69,54 @@ if [ $# -eq 0 ]; then
   exit 2
 fi
 
-if ! git -C "$root" diff --quiet HEAD; then
+for argument in "$@"; do
+  if [[ "$argument" == *nativeaot* ]]; then
+    echo "run-benchmarks-cloud: Native AOT runs are not supported in the sandbox (JIT only)." >&2
+    exit 2
+  fi
+done
+
+ttl_seconds() {
+  local value seconds
+  value="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')" # bash 3.2 (macOS) has no ${1,,}
+
+  if [[ ! "$value" =~ ^(([0-9]+)h)?(([0-9]+)m)?(([0-9]+)s)?$ ]] || [ -z "$value" ]; then
+    echo "run-benchmarks-cloud: --ttl takes a duration such as 4h, 90m or 1h30m." >&2
+    exit 2
+  fi
+
+  seconds=$((${BASH_REMATCH[2]:-0} * 3600 + ${BASH_REMATCH[4]:-0} * 60 + ${BASH_REMATCH[6]:-0}))
+  echo "$seconds"
+}
+
+ttl_total="$(ttl_seconds "$ttl")" || exit 2
+deadline=$(($(date +%s) + ttl_total))
+
+if [ -n "$(git -C "$root" status --porcelain)" ]; then
   echo "run-benchmarks-cloud: uncommitted changes are not benchmarked; the sandbox gets HEAD." >&2
 fi
 
 sdk_version="$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$root/global.json" | head -n 1)"
+runtime_channel="$(
+  sed -n 's/.*<TargetFramework>net\([0-9.]*\)<.*/\1/p' \
+    "$root/benchmarks/Torpor.Benchmarks/Torpor.Benchmarks.csproj" | head -n 1
+)"
 name="torpor-bench-$(date -u +%Y%m%d-%H%M%S)"
 staging="$(mktemp -d)"
 
+creating=0
+
 cleanup() {
-  if [ -n "$sandbox" ]; then
-    sbx --cloud rm --force "$sandbox" > /dev/null 2>&1 \
-      || echo "run-benchmarks-cloud: could not remove $sandbox; run: sbx --cloud rm --force $sandbox" >&2
+  # By name when create was interrupted before it reported the ID.
+  local target="${sandbox:-}"
+
+  if [ -z "$target" ] && [ "$creating" = 1 ]; then
+    target="$name"
+  fi
+
+  if [ -n "$target" ]; then
+    sbx --cloud rm --force "$target" > /dev/null 2>&1 \
+      || echo "run-benchmarks-cloud: could not remove $target; run: sbx --cloud rm --force $target" >&2
   fi
 
   rm -rf "$staging"
@@ -106,10 +146,11 @@ done
 
 echo "run-benchmarks-cloud: creating $name ($size, linux/amd64, ttl $ttl)" >&2
 
+creating=1
 sandbox="$(
   sbx --cloud create shell --name "$name" "${shape[@]}" --platform linux/amd64 \
     --ttl "$ttl" --on-timeout delete --no-progress "${network[@]}" \
-    | grep -o 'sbx_[a-z0-9]*' | head -n 1
+    | grep -o 'sbx_[a-z0-9]*' | head -n 1 || true
 )"
 
 if [ -z "$sandbox" ]; then
@@ -127,10 +168,10 @@ remote "
   mkdir -p ~/torpor && tar xzf ~/source.tar.gz -C ~/torpor
   sudo apt-get update -qq > /dev/null 2>&1 || true
   sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq hostname bsdutils > /dev/null
-  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq curl ca-certificates libicu76 > /dev/null
+  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq curl ca-certificates libicu-dev > /dev/null
   curl -fsSL https://builds.dotnet.microsoft.com/dotnet/scripts/v1/dotnet-install.sh -o /tmp/dotnet-install.sh
   bash /tmp/dotnet-install.sh --version $sdk_version --install-dir ~/.dotnet > /dev/null
-  bash /tmp/dotnet-install.sh --channel 10.0 --runtime dotnet --install-dir ~/.dotnet > /dev/null
+  bash /tmp/dotnet-install.sh --channel $runtime_channel --runtime dotnet --install-dir ~/.dotnet > /dev/null
   docker info > /dev/null
 "
 
@@ -150,21 +191,57 @@ echo \$? > ~/bench.exit
 SCRIPT
   chmod +x ~/run.sh
   nohup ~/run.sh > /dev/null 2>&1 &
+  echo \$! > ~/run.pid
 "
 
 echo "run-benchmarks-cloud: running on $sandbox; polling every ${poll_seconds}s" >&2
 
-while ! remote 'test -f ~/bench.exit' > /dev/null 2>&1; do
-  sleep "$poll_seconds"
-  remote 'tail -n 1 ~/bench.log 2> /dev/null' 2> /dev/null | cut -c1-160 >&2 || true
-done
+# done: the run wrote its exit status; running: still going; stopped: the run died without one
+# (killed, out of memory). Several failed polls in a row mean the sandbox is gone or unreachable.
+failed_polls=0
+status=""
 
-status="$(remote 'cat ~/bench.exit')"
+while [ -z "$status" ]; do
+  sleep "$poll_seconds"
+
+  state="$(
+    remote 'if [ -f ~/bench.exit ]; then echo done; elif kill -0 "$(cat ~/run.pid)" 2> /dev/null;
+      then echo running; else echo stopped; fi' 2> /dev/null || echo unreachable
+  )"
+
+  case "$state" in
+    *done*)
+      status="$(remote 'cat ~/bench.exit' | tr -dc '0-9')"
+      status="${status:-1}"
+      ;;
+    *running*)
+      failed_polls=0
+      remote 'tail -n 1 ~/bench.log 2> /dev/null' 2> /dev/null | cut -c1-160 >&2 || true
+      ;;
+    *stopped*)
+      echo "run-benchmarks-cloud: the run stopped without an exit status; fetching its log." >&2
+      status=1
+      ;;
+    *)
+      failed_polls=$((failed_polls + 1))
+
+      if [ "$failed_polls" -ge 5 ]; then
+        echo "run-benchmarks-cloud: lost contact with $sandbox (deleted by its TTL?)." >&2
+        exit 1
+      fi
+      ;;
+  esac
+
+  if [ -z "$status" ] && [ "$(date +%s)" -ge "$deadline" ]; then
+    echo "run-benchmarks-cloud: the --ttl of $ttl elapsed; the sandbox is deleted. Use a longer --ttl." >&2
+    exit 1
+  fi
+done
 destination="$root/BenchmarkDotNet.Artifacts/cloud/$name"
 
 remote "
   mkdir -p ~/results
-  cp ~/bench.log ~/results/
+  cp ~/bench.log ~/results/ 2> /dev/null || true
   if [ -d ~/torpor/BenchmarkDotNet.Artifacts ]; then cp -r ~/torpor/BenchmarkDotNet.Artifacts ~/results/; fi
   tar czf ~/results.tar.gz -C ~/results .
 "

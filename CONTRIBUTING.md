@@ -47,9 +47,11 @@ scripts/measure-startup.sh                               # start-up and footprin
 
 To keep a run independent of how busy your machine is, `scripts/run-benchmarks-cloud.sh` runs the
 same `run-benchmarks.sh` on a throwaway Docker cloud sandbox (`sbx`, sign in once with `sbx login`).
-It benchmarks the committed `HEAD`, uses a medium sandbox (4 vCPU / 8 GiB, linux/amd64) by default,
-copies the results to `BenchmarkDotNet.Artifacts/cloud/<sandbox>/`, and removes the sandbox on exit,
-also on failure. A `--ttl` deadline (default 4h) deletes it if the script itself dies.
+It benchmarks the committed `HEAD` under JIT only (no Native AOT toolchain in the sandbox), uses a
+medium sandbox (4 vCPU / 8 GiB, linux/amd64) by default, copies the results to
+`BenchmarkDotNet.Artifacts/cloud/<sandbox name>/`, and removes the sandbox on exit, also on failure
+or Ctrl+C. A `--ttl` deadline (default 4h) deletes the sandbox if the script itself dies; it also
+ends a run that takes longer, so give a long run a longer TTL.
 
 ```sh
 scripts/run-benchmarks-cloud.sh -- --filter '*' --launchCount 3          # the published run
