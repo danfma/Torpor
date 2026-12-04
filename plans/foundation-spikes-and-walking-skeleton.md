@@ -265,7 +265,7 @@ To continue: Phase 3 starts with ADR-0004 (dialect/binding ports, read path, run
 generated code, `IValueConverter` namespace). Today tests call `OrderPersistence.*` directly.
 
 ## Phase 3: Walking skeleton on PostgreSQL
-Status: In progress
+Status: Complete
 
 Design: [ADR-0004](../docs/adr/0004-dialect-binding-and-runtime-contract.md), accepted for prototyping on
 2026-12-03. The owner decided: adapters are named by driver; `IValueConverter` moves to
@@ -298,12 +298,8 @@ Work goes in slices; each slice lands on `main` on its own, after the review age
   - [x] owner decisions: keep `ISession`; commit flushes first. Flush is all-or-nothing (implicit
     transaction), a failed flush makes an explicit transaction rollback-only, and a rollback
     discards the session;
-  - [x] review (backend and architecture, 4 rounds) and merge;
-  - [ ] follow-ups: remove `MappingCatalog.TryGet` (lookup now lives in `CompiledCatalog`; move its
-    tests); extract the tracker registry from `Session` before FK ordering (spec §8.1); detect
-    `UPDATE` affecting 0 rows with optimistic concurrency;
-  - [ ] ADR-0005 (owner question): opt-in `[MappingSet]` groups and a compiled model separate from
-    the provider (tenant per database without recompiling).
+  - [x] review (backend and architecture, 4 rounds) and merge (#14, d32eed4);
+  - open follow-ups moved to "Carried over to the next plan" below.
 - [x] Slice 4: `src/Torpor.Npgsql` (`NpgsqlParameterBinder` via `NpgsqlParameter<T>`, AOT-safe
   data-source setup), `tests/Torpor.Npgsql.IntegrationTests` (Testcontainers),
   `tests/Torpor.Npgsql.AotTests` (Native AOT, `TORPOR_TEST_PG`) and the CI job `npgsql-aot`. The
@@ -337,10 +333,8 @@ Work goes in slices; each slice lands on `main` on its own, after the review age
     `TORPOR_TEST_PG` the hook fails; `git commit --no-verify` is the escape hatch. See
     `CONTRIBUTING.md`;
   - [x] `npgsql-aot` is a required status check on `main` (branch protection, 2026-12-03);
-  - [ ] trigger, not a task yet: when a second adapter arrives, extract the driver-independent
-    session scenarios (insert, get, clean and dirty flush, value objects, NULLs, transactions,
-    cancellation) into their own project shared by every adapter, and keep only the parameter-type
-    and typed-NULL scenarios in `Torpor.Npgsql.Scenarios`.
+  - open trigger (second-adapter scenario extraction) moved to "Carried over to the next plan"
+    below.
 - [x] Slice 5: `samples/Ordering/Ordering.App` (Native AOT console app in CI, run by `scripts/test-npgsql-aot.sh`)
   - [x] the script also publishes and runs the sample (0 IL diagnostics, exit code 0) against the
     same database, passing it explicitly through `TORPOR_ORDERING_PG`;
@@ -348,7 +342,7 @@ Work goes in slices; each slice lands on `main` on its own, after the review age
     DDL source for the sample and the Npgsql scenarios; revisit per dialect when a second provider
     arrives;
   - [x] review (backend and architecture: APROVADO COM RESSALVAS) and fixes;
-  - [x] merge;
+  - [x] merge (#17, 913931d);
 - [x] Slice 6: `benchmarks/Torpor.Benchmarks` (BenchmarkDotNet 0.15.8, `MemoryDiagnoser`) on PostgreSQL. Results in [`docs/benchmarks/0001-walking-skeleton.md`](../docs/benchmarks/0001-walking-skeleton.md) with environment details (CPU, OS, .NET, PostgreSQL and driver versions, container limits). Mean, P50, P95 and P99 plus allocated bytes per operation, BenchmarkDotNet defaults, `--launchCount 3`. `scripts/run-benchmarks.sh` starts one container (`--cpus 2 --memory 2g`) for every library and verifies, before measuring, that all libraries read the same order and send one `UPDATE` for a change and none when unchanged.
   - [x] End-to-end scenarios: get-by-id; N by id (10); load-modify-flush; flush of an unchanged entity (no `UPDATE`).
   - [x] Baselines: EF Core JIT; EF Core compiled model plus `EF.CompileAsyncQuery` (precompiled queries fail for the sealed entity in EF Core 10.0.15; reasons in the report); Dapper and Dapper.AOT; NHibernate 5.7.1 (JIT) as a reference only.
@@ -362,16 +356,31 @@ Work goes in slices; each slice lands on `main` on its own, after the review age
   - [x] merge (#18, 0b70ce2);
   - Follow-ups (owner decisions):
     - [x] skip the implicit transaction when a flush sends a single statement (one extra `COMMIT` round trip made load-modify-flush 30–37% slower than EF Core and Dapper). Branch `phase-3/single-statement-flush`; ADR-0004, "Implementation details decided in Phase 3, single-statement flush"; re-measured in benchmark 0001, "After: single-statement flush";
-      - [x] review (backend and architecture) and merge;
+      - [x] review (backend and architecture) and merge (#19, 2623252);
     - [x] batch several statements (`DbBatch`). Branch `phase-3/dbbatch-flush`; ADR-0004, "Implementation details decided in Phase 3, DbBatch flush"; measured in benchmark 0001, "After: DbBatch flush". Design items from the architecture review of the single-statement flush:
       - [x] (a) an execution strategy (alone, in a transaction, batched) chosen by a factory from the write count and the provider's capabilities, replacing the 0/1/N `if` duplicated in `WriteAll`/`WriteAllAsync` (`Torpor.Sessions.Writes`: `WriteExecution`, `WriteExecutionFactory`; `DatabaseProvider.WriteBatching`, `Atomic` for Npgsql after a premise test against PostgreSQL);
       - [x] (b) failure classification as an optional `DatabaseProvider` port (default: `SqlState`), so SqlClient can map `Number`/`Class`; pull the autocommit outcome out of `ImplicitTransaction` at the same time (`IFailureClassifier`, `AutocommitOutcome`);
       - [x] binding port: `IParameterBinder`/`ParameterSink` bind into a `DbParameterCollection` (command or batch command), a deliberate prerelease break accepted by the owner;
-      - [ ] review (backend and architecture) and merge;
-    - [ ] investigate the 9 ns hydration gap to hand-written code and the 3.5–5.8 ms first-query gap to Dapper.AOT;
-    - [ ] Npgsql `GetFieldValue<T>` allocations (still open from Slice 4).
+      - [x] review (backend and architecture) and merge (#20, d14fd75);
+    - open follow-ups (hydration gap, first-query gap, `GetFieldValue<T>`) moved to "Carried over to the next plan" below.
 - [x] Startup and footprint script `scripts/measure-startup.sh` (separate processes, apps in `benchmarks/Startup`): time to first query and peak RSS (20 interleaved new-process launches per variant, OS file cache warm; P50 and P95) and binary size, Torpor and Dapper.AOT as Native AOT, EF Core as framework-dependent ReadyToRun (no Native AOT without precompiled queries). Results in the same report.
 - [x] Update spec §4 with what is now implemented vs planned (§4.1); README status section
+
+#### Carried over to the next plan
+Not done in Phase 3, still open, none blocks the phase:
+- [ ] Remove `MappingCatalog.TryGet` (lookup now lives in `CompiledCatalog`; move its tests).
+- [ ] Extract the tracker registry from `Session` before FK ordering (spec §8.1).
+- [ ] Detect an `UPDATE` affecting 0 rows with optimistic concurrency.
+- [ ] ADR-0005 (owner question): opt-in `[MappingSet]` groups and a compiled model separate from the
+  provider (tenant per database without recompiling).
+- [ ] Trigger, not a task yet: when a second adapter arrives, extract the driver-independent session
+  scenarios (insert, get, clean and dirty flush, value objects, NULLs, transactions, cancellation)
+  into their own project shared by every adapter, and keep only the parameter-type and typed-NULL
+  scenarios in `Torpor.Npgsql.Scenarios`.
+- [ ] Investigate the 9 ns hydration gap to hand-written code and the 3.5–5.8 ms first-query gap to
+  Dapper.AOT (causes not measured; hypotheses in benchmark 0001, "Analysis").
+- [ ] Npgsql `GetFieldValue<T>` allocations (open since Slice 4; the hydration benchmark uses an
+  in-memory reader, so it does not cover the driver).
 
 ### Verification Plan
 - Docker Desktop running: `dotnet test --project tests/Torpor.Npgsql.IntegrationTests -c Release` → all pass
@@ -381,14 +390,73 @@ Work goes in slices; each slice lands on `main` on its own, after the review age
 - Benchmark report exists and states allocated bytes per operation for Torpor, Dapper and EF Core (no pass/fail threshold yet — the numbers feed the next plan's decision)
 
 ### Phase Summary
-_(write when phase completes)_
+Done on 2026-12-04. The Verification Plan is covered by the CI run of the final commit on `main`
+(d14fd75, PR #20, [run 47342489789](https://github.com/danfma/Torpor/actions/runs/47342489789),
+success): `build` (whole solution, including the Testcontainers integration tests), `aot-spikes`
+and `npgsql-aot` (the Npgsql scenarios and the Ordering sample published and run as Native AOT).
+The `npgsql-aot` job exists since PR #16, so PRs #13 and #14 did not run it; Slice 1 (950ef66)
+had no PR. The commands were not re-run locally when closing the phase.
+
+What was built, each as its own PR on `main`:
+- Slice 1, `IValueConverter` moved to `Torpor.Conversion` with `notnull` (950ef66, no PR number).
+- Slice 2, the generated runtime contract and `PostgreSqlDialect` (#13).
+- Slice 3, `SessionFactory`, `ISession`, identity map and snapshots (#14).
+- Slice 4, `src/Torpor.Npgsql` with integration and Native AOT suites and the `npgsql-aot` job (#16).
+- Slice 5, the `samples/Ordering/Ordering.App` Native AOT sample (#17).
+- Slice 6, `benchmarks/Torpor.Benchmarks`, `scripts/run-benchmarks.sh` and `scripts/measure-startup.sh` (#18).
+- Single-statement flush, no implicit transaction for one write (#19).
+- `DbBatch` flush, with execution strategies chosen by a factory (#20).
+
+Key decisions (all in [ADR-0004](../docs/adr/0004-dialect-binding-and-runtime-contract.md)):
+- Decision 1: dialect in the core, a parameter binder per adapter; adapters named by driver.
+- Decision 2: typed-getter read path, converters never see NULL.
+- Decision 3: generic, zero-boxing writes with a `ColumnSet` mask.
+- Decision 4: static-abstract contract plus a generated registry.
+- Decision 5: nullable reference types are part of the contract (`Get` returns `TEntity?`).
+- Decision 6: sync and async over an I/O-free core.
+- Implementation sections: "Slice 2b (generator)", "Slice 3 (sessions)", "Slice 4 (Npgsql)",
+  "single-statement flush" and "DbBatch flush".
+- Spec risks 11 and 12 are resolved by ADR-0004; risk 14 (ambient `TransactionScope`) was found and
+  is open.
+
+Measured ([benchmark 0001](../docs/benchmarks/0001-walking-skeleton.md), PostgreSQL 17.11 in Docker
+Desktop, .NET 10.0.15, JIT unless noted; the host was busy in the "After" runs, so compare rows
+within a table):
+- Get by id: Torpor 324.1 µs and 4.04 KB, Dapper 328.8 µs and 3.68 KB, EF Core compiled 342.0 µs and
+  4.48 KB. All six libraries are within about 8%, decided by the round trip.
+- Load-modify-flush was a loss (Torpor 1,011.3 µs against Dapper 763.3 µs) because of the extra
+  `COMMIT` round trip. After the single-statement flush, Torpor, EF Core compiled and Dapper lie
+  within about one standard deviation.
+- `DbBatch` flush: the batched insert is 4.9 times faster than the per-command control at N = 10 and
+  10.7 times at N = 100, and 1.6 to 1.8 times faster than EF Core compiled. The batched update flush
+  is on par with EF Core compiled (4.56 against 4.80 ms at N = 10).
+- Allocations: the batched flush allocates 4.4 to 5.4 times fewer bytes than EF Core compiled.
+- In-memory unit of work: an identity-map hit and a clean flush cost 11 to 17 ns with 0 B under JIT.
+- Start-up (Native AOT): Torpor first query 30.7 ms P50, 14.1 MiB RSS and a 4.9 MiB executable,
+  against Dapper.AOT 26.7 ms and EF Core ReadyToRun 280.3 ms and 124.9 MiB.
+
+To continue with zero context:
+- Read ADR-0004 first, then spec §4.1 (what is implemented) and benchmark 0001 ("Read this first").
+- Verify with `dotnet csharpier check .`, `dotnet build -c Release`, `dotnet test --solution
+  Torpor.slnx -c Release` (every suite, Docker running for Testcontainers) and
+  `scripts/test-npgsql-aot.sh` (the Native AOT suite and the sample; it starts a throwaway
+  `postgres:17-alpine` unless `TORPOR_TEST_PG` is set). Benchmarks: `scripts/run-benchmarks.sh`.
+  `CONTRIBUTING.md` explains the Husky.Net `pre-commit` hook.
+- The public surface to build on is `SessionFactory`, `ISession`, `DatabaseProvider` (with
+  `WriteBatching`) and the generated `OrderingMappings.AddTo` wrapper pattern. There is no query API
+  yet: every read is a get by id, so the next plan starts with `session.Sql($"...")`.
+- Open work is the "Carried over to the next plan" list in this phase, plus the spec §7 risks still
+  marked open: 5 (batched fetch), 6 (boxing documentation for future adapters), 7 (L2 cache), 9
+  (`net11.0` beyond unit tests), 13 and 14.
+- Releases are deferred by the owner until they ask: do not publish a NuGet version. Phase 4's
+  release item stays open until then.
 
 ## Phase 4: Consolidation and next plan
-Status: Not started
+Status: In progress
 
-- [ ] Spec §7: mark risks resolved/changed by ADR-0001…0004 with links
+- [x] Spec §7: mark risks resolved/changed by ADR-0001…0004 with links
 - [ ] Decide with the user whether to release `0.2.0-alpha.N` (Actions → Release, channel `alpha`)
-- [ ] Draft the next plan (query APIs, starting with `session.Sql($"...")`) using the measured baseline
+- [x] Draft the next plan (query APIs, starting with `session.Sql($"...")`) using the measured baseline: [`plans/query-apis-sql-and-ast.md`](query-apis-sql-and-ast.md)
 
 ### Verification Plan
 - Every risk in spec §7 is either marked resolved with an ADR link or still explicitly open
