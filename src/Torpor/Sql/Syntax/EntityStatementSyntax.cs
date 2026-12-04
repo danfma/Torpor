@@ -1,0 +1,143 @@
+using System;
+
+namespace Torpor.Sql.Syntax;
+
+/// <summary>
+/// Builds the statements of one entity from its <see cref="EntityShape"/>: select by key, insert,
+/// and update by key of the changed columns. It is the core's composition, not an extension point.
+/// </summary>
+/// <remarks>
+/// <para>
+/// Parameter order is part of the contract, because generated binders add parameters in that order:
+/// the select binds the key columns in key order; the insert binds every column in ordinal order;
+/// the update binds the changed columns in ascending ordinal order, then the key columns in key
+/// order.
+/// </para>
+/// <para>
+/// Every placeholder it builds is assigned to or compared with a column (<c>VALUES</c> of an
+/// <c>INSERT</c>, <c>SET column =</c>, <c>WHERE column =</c>), so the database can infer the type
+/// of a parameter the binder left untyped, such as an untyped NULL.
+/// </para>
+/// <para>
+/// It checks only the rules of the shape; the node factories check the structure.
+/// </para>
+/// </remarks>
+internal sealed class EntityStatementSyntax
+{
+    private readonly EntityShape _shape;
+    private readonly ColumnReference[] _columns;
+
+    public EntityStatementSyntax(EntityShape shape)
+    {
+        ArgumentNullException.ThrowIfNull(shape);
+
+        _shape = shape;
+        _columns = ColumnsOf(shape);
+    }
+
+    /// <summary>Builds the statement that loads one row by its key.</summary>
+    /// <returns>The select of every column, in ordinal order, by the key.</returns>
+    public SelectStatement SelectById() =>
+        SelectStatement.From(_shape.Table, _columns, KeyCondition(firstParameter: 0));
+
+    /// <summary>Builds the statement that inserts one row with every column.</summary>
+    /// <returns>The insert of every column, in ordinal order.</returns>
+    public InsertStatement Insert()
+    {
+        var values = new SqlExpression[_columns.Length];
+
+        for (var i = 0; i < values.Length; i++)
+        {
+            values[i] = ParameterReference.At(i);
+        }
+
+        return InsertStatement.Into(_shape.Table, _columns, values);
+    }
+
+    /// <summary>Builds the statement that updates only the changed columns of one row by its key.</summary>
+    /// <param name="changed">The ordinals of the columns to set.</param>
+    /// <returns>The update of the changed columns, in ascending ordinal order, by the key.</returns>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="changed"/> is empty, holds an ordinal outside the shape, or holds a key ordinal.
+    /// </exception>
+    public UpdateStatement Update(ColumnSet changed)
+    {
+        if (changed.IsEmpty)
+        {
+            throw new ArgumentException(
+                "An UPDATE needs at least one changed column.",
+                nameof(changed)
+            );
+        }
+
+        var assignments = new Assignment[changed.Count];
+        var parameter = 0;
+
+        foreach (var ordinal in changed)
+        {
+            if (ordinal >= _columns.Length)
+            {
+                throw new ArgumentException(
+                    $"Column ordinal {ordinal} is out of range for table '{_shape.Table}' ({_shape.ColumnCount} columns).",
+                    nameof(changed)
+                );
+            }
+
+            if (_shape.KeyOrdinals.Contains(ordinal))
+            {
+                throw new ArgumentException(
+                    $"Column ordinal {ordinal} is a key column of table '{_shape.Table}'; a key is never updated.",
+                    nameof(changed)
+                );
+            }
+
+            assignments[parameter] = Assignment.Of(
+                _columns[ordinal],
+                ParameterReference.At(parameter)
+            );
+
+            parameter++;
+        }
+
+        return UpdateStatement.Of(
+            _shape.Table,
+            assignments,
+            KeyCondition(firstParameter: parameter)
+        );
+    }
+
+    /// <summary>The key columns, in key order, each equal to a parameter from <paramref name="firstParameter"/> on.</summary>
+    private SqlExpression KeyCondition(int firstParameter)
+    {
+        var keys = _shape.KeyOrdinals;
+
+        if (keys.Length == 1)
+        {
+            return KeyEquality(keys[0], firstParameter);
+        }
+
+        var terms = new SqlExpression[keys.Length];
+
+        for (var i = 0; i < keys.Length; i++)
+        {
+            terms[i] = KeyEquality(keys[i], firstParameter + i);
+        }
+
+        return Conjunction.Of(terms);
+    }
+
+    private Equality KeyEquality(int ordinal, int parameter) =>
+        Equality.Of(_columns[ordinal], ParameterReference.At(parameter));
+
+    private static ColumnReference[] ColumnsOf(EntityShape shape)
+    {
+        var columns = new ColumnReference[shape.ColumnCount];
+
+        for (var i = 0; i < columns.Length; i++)
+        {
+            columns[i] = ColumnReference.Named(shape.ColumnAt(i));
+        }
+
+        return columns;
+    }
+}

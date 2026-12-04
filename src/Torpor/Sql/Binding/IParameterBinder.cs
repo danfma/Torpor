@@ -30,8 +30,8 @@ public interface IParameterBinder
     /// <summary>Appends a NULL parameter for a column of provider type <typeparamref name="T"/>.</summary>
     /// <remarks>
     /// The NULL is typed when the driver can type it from <typeparamref name="T"/>; otherwise it may
-    /// stay untyped, and the dialect guarantees a column context (see <see cref="Dialects.ISqlDialect"/>)
-    /// from which the database infers the type. Each binder documents its strategy.
+    /// stay untyped: every placeholder of the entity statements is assigned to or compared with a
+    /// column, a context from which the database infers the type. Each binder documents its strategy.
     /// </remarks>
     /// <typeparam name="T">The provider type of the column the NULL is written to; never nullable.</typeparam>
     /// <param name="parameters">

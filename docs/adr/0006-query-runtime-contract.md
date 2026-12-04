@@ -95,7 +95,8 @@ immutable, sealed, **public** classes in `Torpor.Sql.Syntax`.
   a `ColumnReference` and an `SqlExpression`. It has no `Accept` and no `Write` overload: the
   dialect writes an `UPDATE`'s assignments itself, calling `Accept` on each part.
 - A table is a `string` name, written with `WriteIdentifier`, as `EntityShape` holds it today.
-- Arrays are copied at construction and exposed as `ReadOnlySpan<T>`, like `EntityShape`. The
+- Factories take their lists as `ReadOnlySpan<T>` (an array or a collection expression), copy them
+  at construction and expose them as `ReadOnlySpan<T>`, like `EntityShape`. The
   abstract bases are `SqlStatement` and `SqlExpression`. Their constructors are internal, so the
   node set belongs to Torpor: a third party implements dialects, not nodes.
 - **Not in the public set yet: `ORDER BY`, `LIMIT`, `OFFSET`.** No consumer in this plan uses
@@ -133,7 +134,7 @@ immutable, sealed, **public** classes in `Torpor.Sql.Syntax`.
   A node is therefore valid SQL structure whoever builds it: the core, a generated query or a
   dialect's test. The exact factory names are fixed in Phase 3.
 - **Namespace.** `ISqlDialect` and `SqlTextWriter` are in `Torpor.Sql.Syntax`, next to the nodes
-  they visit and write, because the nodes' `Accept` names both. `PostgreSqlDialect` and the
+  they visit and write, because the nodes' `Accept` names the writer, which names the dialect. `PostgreSqlDialect` and the
   internal `SqlRenderer` stay in `Torpor.Sql.Dialects`. The only edge is `Dialects` → `Syntax`,
   with no cycle (the rule of Decision 5). `Syntax` depends only on `Torpor.Sql`
   (`PlaceholderStyle`, `EntityShape`), which references neither.
@@ -166,9 +167,11 @@ only cost is API surface, and the owner accepts it.
   }
   ```
 
-- **Double dispatch.** Each node has a public `Accept(ISqlDialect dialect, SqlTextWriter writer)`
-  that calls the dialect's `Write` overload for its own type. A dialect writes a child node by
-  calling the child's `Accept`. There is no type switch and no default branch.
+- **Double dispatch.** Each node has a public `Accept(SqlTextWriter writer)` that calls the
+  `Write` overload for its own type on `writer.Dialect`. A dialect writes a child node by calling
+  the child's `Accept(writer)`, never its own `Write`. There is no type switch and no default
+  branch. *(Amended 2026-12-04, Phase 3 review; see "Amendment: the writer owns the dialect"
+  below.)*
 - **A new node is a compile error.** Adding a node adds a `Write` overload to `ISqlDialect`, with
   no default interface implementation. Every dialect, in Torpor or elsewhere, fails to compile
   until it handles the node. Nothing fails at run time with `NotSupportedException`.
@@ -178,6 +181,7 @@ only cost is API surface, and the owner accepts it.
   public sealed class SqlTextWriter
   {
       public SqlTextWriter(ISqlDialect dialect, PlaceholderStyle placeholders);
+      public ISqlDialect Dialect { get; }           // the dialect every Accept dispatches to (amended 2026-12-04)
       public void Write(string text);               // keywords, operators, punctuation: raw text
       public void Write(char character);
       public void WriteIdentifier(string identifier); // dialect.QuoteIdentifier(identifier)
@@ -197,8 +201,36 @@ only cost is API surface, and the owner accepts it.
     through the internal `PlaceholderWriter`. The driver declares the style (adapter); the dialect
     never formats a placeholder itself.
   - The public constructor lets a third-party dialect test its output.
+- **Amendment: the writer owns the dialect (2026-12-04, Phase 3 review, owner's decision).** The
+  first shape, `Accept(ISqlDialect, SqlTextWriter)`, took the dialect twice: once in the writer's
+  constructor, for `WriteIdentifier`, and once in `Accept`, for dispatch. Nothing tied the two.
+  - *Mismatch.* `statement.Accept(dialectB, new SqlTextWriter(dialectA, style))` mixed one
+    dialect's layout with another's quoting.
+  - *Decorators.* A dialect that overrides one `Write` and delegates the rest to
+    `PostgreSqlDialect.Instance` lost its override on every child, because the inner dialect
+    dispatched children with `child.Accept(this, writer)`.
+
+  So `SqlTextWriter` exposes `Dialect`, `Accept` takes only the writer and dispatches to
+  `writer.Dialect`, and dialects dispatch children with `child.Accept(writer)`. A rendering that
+  goes through `Accept` has one dialect by construction, and a decorator sees every node.
+  `ISqlDialect` keeps one `Write` per node and no default implementations.
+  - *Precondition.* `Write` stays public, so it can still be called with a writer of another
+    dialect, and its children would then go to the writer's dialect. The `writer` parameter of
+    every `Write` therefore requires the writer's dialect to be that dialect or a decorator of it;
+    code that renders a node calls `Accept`, not `Write`.
+  - *Decorators.* A decorator delegates the node it is writing with `inner.Write(node, writer)`.
+    Calling `node.Accept(writer)` for that node dispatches back to the decorator and recurses into a
+    stack overflow, which .NET cannot catch. `Accept` is only for children. This is documented on
+    `ISqlDialect`; a run-time guard would need every `Accept` to bracket the call with writer state
+    (a depth counter in a `try`/`finally`), so it is not added.
+- **Precedence belongs to each dialect (2026-12-04, Phase 3 review).** The node factories fix the
+  structure, not the parentheses. `PostgreSqlDialect` parenthesizes an `=` operand that is not a
+  column or a parameter (`=` is non-associative and binds tighter than `AND`), and writes
+  conjunction terms, `VALUES` items and assigned values bare. Adding `OR`, `NOT`, literals or any
+  other operator node means revisiting that rule in every dialect, Torpor's and third parties',
+  because a new node's `Write` overload is a compile error but its precedence is not.
 - **The core renders.** An internal `SqlRenderer` creates the writer with the dialect and the
-  binder's style, calls `statement.Accept(dialect, writer)`, and takes the final text from
+  binder's style, calls `statement.Accept(writer)`, and takes the final text from
   `writer.ToString()`, once. There is no `Render` member on `ISqlDialect`; the `internal` `Render`
   of round 3 is dropped.
 - **Where dialects live.** ADR-0004 placed PostgreSQL's dialect in the core, and it stays there
@@ -225,13 +257,21 @@ only cost is API surface, and the owner accepts it.
 - **Cache.** `EntityStatements` keeps its role, key (`ColumnSet`) and bound (64 masks per entity).
   It now builds the AST and renders it through `SqlRenderer`. The rendered text must stay
   byte-identical to today's (Phase 3).
+  - *Uncached path (noted 2026-12-04, Phase 3 review).* A mask past the bound is rendered on every
+    flush, and rendering now costs more than `main`'s single `StringBuilder`: per changed column
+    one `Assignment` and one `ParameterReference`, the assignment array copied once more by
+    `UpdateStatement.Of`, the set of column names that rejects a column assigned twice, the key's `Equality` (plus a `Conjunction` and its array for a composite
+    key), the writer and its `StringBuilder`, and one quoted string per identifier. A single key
+    allocates no term array, and `QuoteIdentifier` allocates only the quoted string when there is
+    no `"` to escape. Only wide entities that change more than 64 distinct column sets pay it;
+    under the bound the text is cached.
 - **Tests outside `Torpor.Tests`.** `Torpor.Samples.Tests` has no `InternalsVisibleTo` and calls
   `PostgreSqlDialect.Instance.Update(...)` today (`OrderPersistenceTests`,
   `InvoicePersistenceTests`, `SprawlPersistenceTests`). `Update` disappears with the statement
   methods. Public nodes do not change the remedy: building the same `UPDATE` by hand would
   duplicate the internal `EntityStatementSyntax` instead of testing it. Phase 3 rewrites those
-  assertions to check the SQL the session sends (`CommandLog`), as the session scenarios already
-  do. No new `InternalsVisibleTo` is added.
+  assertions to check the SQL the session sends (`FakeDatabase.Commands`, the fake driver's log in
+  that project), as the session scenarios already do. No new `InternalsVisibleTo` is added.
 - **Later compiled queries** (`session.Query<T>()`, compiled HQL). A side benefit of public
   nodes: code generated in the user's assembly can build them directly, at build time or as
   cached static fields. This revises round 3, where generated code would have emitted a
@@ -1190,8 +1230,8 @@ Breaks ship as `refactor!:` or `feat!:`, as ADR-0004 did for the binder.
 | Type | Before | After | Kind |
 |---|---|---|---|
 | `ISqlDialect` | `Torpor.Sql.Dialects`; `SelectById`, `Insert`, `Update(EntityShape, …)`; implementable anywhere | `Torpor.Sql.Syntax`; `QuoteIdentifier` plus one `Write(node, SqlTextWriter)` per AST node (double dispatch); still implementable anywhere | break (namespace and members) |
-| `Torpor.Sql.Syntax` | n/a | public nodes `SqlStatement`, `SqlExpression`, `SelectStatement`, `InsertStatement`, `UpdateStatement`, `ColumnReference`, `ParameterReference`, `Equality`, `Conjunction`, each created by a validating static factory and with `Accept(ISqlDialect, SqlTextWriter)`, plus the supporting `Assignment`; no `ORDER BY`/`LIMIT`/`OFFSET` yet | additive; public contract: before 1.0 every node change is a break marked `!` (Decision 1) |
-| `Torpor.Sql.Syntax` (`SqlTextWriter`) | n/a | sealed class: constructor `(ISqlDialect, PlaceholderStyle)`, `Write(string)`, `Write(char)`, `WriteIdentifier`, `WriteParameter(int)`, `ToString()` | additive; public contract (Decision 1) |
+| `Torpor.Sql.Syntax` | n/a | public nodes `SqlStatement`, `SqlExpression`, `SelectStatement`, `InsertStatement`, `UpdateStatement`, `ColumnReference`, `ParameterReference`, `Equality`, `Conjunction`, each created by a validating static factory and with `Accept(SqlTextWriter)`, plus the supporting `Assignment`; no `ORDER BY`/`LIMIT`/`OFFSET` yet | additive; public contract: before 1.0 every node change is a break marked `!` (Decision 1) |
+| `Torpor.Sql.Syntax` (`SqlTextWriter`) | n/a | sealed class: constructor `(ISqlDialect, PlaceholderStyle)`, `Dialect`, `Write(string)`, `Write(char)`, `WriteIdentifier`, `WriteParameter(int)`, `ToString()` | additive; public contract (Decision 1) |
 | `IEntityPersistence` | `Hydrate(DbDataReader)` | `ReadId<TColumns>` and `Hydrate<TColumns>(reader, columns, id)` | break |
 | `ISessionTransaction.Commit` | always flushes first | flushes first unless `FlushMode.Manual` | break (behaviour) |
 | `ISession` | n/a | `FlushMode`, `CreateSQLQuery`, `PrepareSQLQuery` | additive for callers; breaks other implementations |

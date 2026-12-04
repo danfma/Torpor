@@ -1,8 +1,8 @@
 using System;
 using System.Threading.Tasks;
 using Torpor.Samples.Tests.Contract;
+using Torpor.Samples.Tests.Sessions;
 using Torpor.Sql;
-using Torpor.Sql.Dialects;
 using InvoiceContract = Torpor.Samples.Tests.Contract.PersistenceContract<
     Torpor.Samples.Tests.Invoices.InvoicePersistence,
     Torpor.Samples.Tests.Invoices.Invoice,
@@ -63,37 +63,29 @@ public sealed class InvoicePersistenceTests
     }
 
     [Test]
-    public async Task RendersTheDialectUpdateThatMatchesTheBinding()
+    public async Task SendsAnUpdateOfTheColumnAfterTheKeyThenTheKey()
     {
-        var invoice = new Invoice("A-1", Guid.NewGuid(), 10);
-        var snapshot = InvoiceContract.Capture(invoice);
+        var id = Guid.NewGuid();
 
-        invoice.Revise(20);
-
-        var changes = InvoiceContract.Changes(invoice, snapshot);
-
-        var sql = PostgreSqlDialect.Instance.Update(
-            InvoiceContract.Shape,
-            changes,
-            PlaceholderStyle.Positional
+        var scenario = new SessionScenario(catalog =>
+            catalog.Add<InvoicePersistence, Invoice, Guid, InvoiceSnapshot>()
         );
 
-        await Assert
-            .That(sql)
-            .IsEqualTo("UPDATE \"invoices\" SET \"total\" = $1 WHERE \"id\" = $2");
-    }
+        scenario.Database.ReturnsRow([("number", "A-1"), ("id", id), ("total", 10)]);
 
-    [Test]
-    public async Task RefusesToRenderAnUpdateOfTheKey()
-    {
+        await using var session = scenario.Factory.OpenSession();
+
+        var invoice = await session.GetAsync<Invoice, Guid>(id);
+
+        invoice!.Revise(20);
+        await session.FlushAsync();
+
+        var update = scenario.Database.Commands[^1];
+
         await Assert
-            .That(() =>
-                PostgreSqlDialect.Instance.Update(
-                    InvoiceContract.Shape,
-                    new ColumnSet().With(1),
-                    PlaceholderStyle.Positional
-                )
-            )
-            .Throws<ArgumentException>();
+            .That(update.Sql)
+            .IsEqualTo("UPDATE \"invoices\" SET \"total\" = $1 WHERE \"id\" = $2");
+
+        await Assert.That(update.ParameterText).IsEqualTo($"Int32:20 | Guid:{id}");
     }
 }

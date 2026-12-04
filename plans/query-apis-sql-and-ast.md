@@ -292,9 +292,9 @@ To continue with zero context:
   local.
 
 ## Phase 3: Neutral SQL AST under the existing statements
-Status: Not started
+Status: In progress
 
-- [ ] Implement the minimal AST per ADR-0006 Decision 1. The nodes are public, sealed and
+- [x] Implement the minimal AST per ADR-0006 Decision 1. The nodes are public, sealed and
   immutable, under `SqlStatement` and `SqlExpression` (`Torpor.Sql.Syntax`), with internal base
   constructors.
   - **Only what Phase 3 renders:**
@@ -322,12 +322,15 @@ Status: Not started
   - `ISqlDialect` moves from `Torpor.Sql.Dialects` to `Torpor.Sql.Syntax`.
     - It keeps `QuoteIdentifier` and replaces `SelectById`, `Insert` and `Update` with one
       `Write(node, SqlTextWriter)` per node.
-    - Each node's public `Accept(ISqlDialect, SqlTextWriter)` dispatches to it.
+    - Each node's public `Accept(SqlTextWriter)` dispatches to it on the writer's `Dialect`, and
+      dialects dispatch children the same way (ADR-0006 Decision 1, amended 2026-12-04: the writer
+      owns the dialect, so dialects cannot be mixed and decorators see every node).
     - There are no default interface implementations, so a new node is a compile error in every
       dialect.
   - `SqlTextWriter` (public sealed class, `Torpor.Sql.Syntax`) has exactly the surface listed in
     Decision 1:
     - a constructor taking `(ISqlDialect, PlaceholderStyle)`;
+    - `Dialect`, the dialect every `Accept` dispatches to;
     - `Write(string)` and `Write(char)`;
     - `WriteIdentifier`, through `QuoteIdentifier`;
     - `WriteParameter(int)`, in the binder's style;
@@ -338,7 +341,7 @@ Status: Not started
     - a dialect declared in a test assembly without `InternalsVisibleTo` compiles against the
       public surface and renders a statement;
     - a public API check lists the node types as public contract.
-- [ ] `EntityStatementSyntax` builds the entity statements and keeps only the `EntityShape` rules: it
+- [x] `EntityStatementSyntax` builds the entity statements and keeps only the `EntityShape` rules: it
   rejects an empty mask, an ordinal outside the shape and a key ordinal (moved from
   `PostgreSqlDialect.Update`; tests moved with them). Structural checks belong to the node
   factories.
@@ -348,16 +351,16 @@ Status: Not started
   identity map again only when the row's key differs from the requested one (non-binary
   collation: `Get("ABC")` returning the tracked `"abc"`, with a test); `Load` no longer hydrates a
   tracked row.
-- [ ] Rewrite the `Torpor.Samples.Tests` assertions that call `PostgreSqlDialect.Instance.Update`
+- [x] Rewrite the `Torpor.Samples.Tests` assertions that call `PostgreSqlDialect.Instance.Update`
   (`OrderPersistenceTests`, `InvoicePersistenceTests`, `SprawlPersistenceTests`). That method
   disappears, and building the same `UPDATE` from public nodes would duplicate the internal
   `EntityStatementSyntax` instead of testing it. So the assertions check the SQL the session sends
-  (`CommandLog`). No new `InternalsVisibleTo`.
-- [ ] Move the generated get-by-id, insert and update statements onto the AST, with rendered text
+  (`FakeDatabase.Commands`, that project's log of executed commands). No new `InternalsVisibleTo`.
+- [x] Move the generated get-by-id, insert and update statements onto the AST, with rendered text
   cached where ADR-0006 says (the 64-mask UPDATE cache keeps its behaviour).
-- [ ] Unit tests: every node renders the exact PostgreSQL text through `Accept` and
+- [x] Unit tests: every node renders the exact PostgreSQL text through `Accept` and
   `SqlTextWriter`; the rendered statements are identical to today's (no SQL change visible in
-  `CommandLog` scenarios).
+  the Npgsql scenarios' `CommandLog`, nor in the samples' `FakeDatabase.Commands`).
 
 ### Verification Plan
 - Build 0/0; all tests pass; `scripts/test-npgsql-aot.sh` exit 0 with 0 IL warnings.

@@ -7,6 +7,7 @@ using Torpor.Sessions;
 using Torpor.Sql.Dialects;
 using Torpor.Sql.Failures;
 using Torpor.Sql.Providers;
+using Torpor.Sql.Syntax;
 
 namespace Torpor.Samples.Tests.Sessions;
 
@@ -14,20 +15,22 @@ namespace Torpor.Samples.Tests.Sessions;
 /// A session factory over the PostgreSQL dialect and a fake database, with the real generated
 /// persistences. By default the fake driver cannot batch, so a flush sends one command per write;
 /// with <c>batching</c>, the driver can batch and the provider declares that value. A
-/// <c>classifier</c> replaces the provider's default failure classification.
+/// <c>classifier</c> replaces the provider's default failure classification, and a <c>dialect</c>
+/// replaces PostgreSQL's.
 /// </summary>
 internal sealed class SessionScenario
 {
     public SessionScenario(
         Action<MappingCatalog>? register = null,
         WriteBatching? batching = null,
-        IFailureClassifier? classifier = null
+        IFailureClassifier? classifier = null,
+        ISqlDialect? dialect = null
     )
     {
         Database = new FakeDatabase(supportsBatches: batching is not null);
 
         var provider = new DatabaseProvider(
-            PostgreSqlDialect.Instance,
+            dialect ?? PostgreSqlDialect.Instance,
             new FakeBinder(),
             new FakeDataSource(Database)
         );

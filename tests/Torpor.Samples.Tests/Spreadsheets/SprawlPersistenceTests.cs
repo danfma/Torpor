@@ -1,8 +1,9 @@
 using System;
+using System.Linq;
 using System.Threading.Tasks;
 using Torpor.Samples.Tests.Contract;
+using Torpor.Samples.Tests.Sessions;
 using Torpor.Sql;
-using Torpor.Sql.Dialects;
 using SprawlContract = Torpor.Samples.Tests.Contract.PersistenceContract<
     Torpor.Samples.Tests.Spreadsheets.SprawlPersistence,
     Torpor.Samples.Tests.Spreadsheets.Sprawl,
@@ -27,28 +28,30 @@ public sealed class SprawlPersistenceTests
     }
 
     [Test]
-    public async Task RendersAndBindsAnUpdateBeyondTheInlineMask()
+    public async Task SendsAnUpdateBeyondTheInlineMask()
     {
         var id = Guid.NewGuid();
-        var sprawl = new Sprawl(id);
-        var snapshot = SprawlContract.Capture(sprawl);
 
-        sprawl.SetLast(7);
-
-        var changes = SprawlContract.Changes(sprawl, snapshot);
-        var binder = new RecordingBinder();
-
-        var sql = PostgreSqlDialect.Instance.Update(
-            SprawlContract.Shape,
-            changes,
-            PlaceholderStyle.Positional
+        var scenario = new SessionScenario(catalog =>
+            catalog.Add<SprawlPersistence, Sprawl, Guid, SprawlSnapshot>()
         );
 
-        SprawlContract.BindUpdate(sprawl, changes, binder.Sink());
+        scenario.Database.ReturnsRow(RowOf(id));
 
-        await Assert.That(sql).IsEqualTo("UPDATE \"sprawls\" SET \"c69\" = $1 WHERE \"id\" = $2");
+        await using var session = scenario.Factory.OpenSession();
 
-        await Assert.That(binder.ToString()).IsEqualTo($"Int32:7 | Guid:{id}");
+        var sprawl = await session.GetAsync<Sprawl, Guid>(id);
+
+        sprawl!.SetLast(7);
+        await session.FlushAsync();
+
+        var update = scenario.Database.Commands[^1];
+
+        await Assert
+            .That(update.Sql)
+            .IsEqualTo("UPDATE \"sprawls\" SET \"c69\" = $1 WHERE \"id\" = $2");
+
+        await Assert.That(update.ParameterText).IsEqualTo($"Int32:7 | Guid:{id}");
     }
 
     [Test]
@@ -66,4 +69,8 @@ public sealed class SprawlPersistenceTests
     {
         await Assert.That(SprawlContract.Verify).ThrowsNothing();
     }
+
+    /// <summary>A row of every column of <see cref="Sprawl"/>: the key, then 70 zeroes.</summary>
+    private static (string Name, object? Value)[] RowOf(Guid id) =>
+        [("id", id), .. Enumerable.Range(0, 70).Select(index => ($"c{index:00}", (object?)0))];
 }

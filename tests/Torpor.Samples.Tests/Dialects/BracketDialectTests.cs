@@ -1,0 +1,89 @@
+using System.Threading.Tasks;
+using Torpor.Sql;
+using Torpor.Sql.Syntax;
+
+namespace Torpor.Samples.Tests.Dialects;
+
+/// <summary>A third-party dialect compiles against the public syntax tree alone and renders statements.</summary>
+public sealed class BracketDialectTests
+{
+    private static readonly BracketDialect Dialect = new();
+
+    private static readonly ColumnReference OrderId = ColumnReference.Named("order_id");
+
+    private static readonly ColumnReference Line = ColumnReference.Named("line");
+
+    private static readonly ColumnReference Quantity = ColumnReference.Named("qty");
+
+    private static readonly Conjunction ByKey = Conjunction.Of([
+        Equality.Of(OrderId, ParameterReference.At(1)),
+        Equality.Of(Line, ParameterReference.At(2)),
+    ]);
+
+    [Test]
+    public async Task RendersASelect()
+    {
+        var select = SelectStatement.From("order]lines", [OrderId, Line, Quantity], ByKey);
+
+        await Assert
+            .That(Rendered(select))
+            .IsEqualTo(
+                "select [order_id],[line],[qty] from [order]]lines] where ([order_id]=@p1 and [line]=@p2)"
+            );
+    }
+
+    [Test]
+    public async Task RendersAnInsert()
+    {
+        var insert = InsertStatement.Into(
+            "order_lines",
+            [OrderId, Line],
+            [ParameterReference.At(0), ParameterReference.At(1)]
+        );
+
+        await Assert
+            .That(Rendered(insert))
+            .IsEqualTo("insert into [order_lines]([order_id],[line]) values (@p0,@p1)");
+    }
+
+    [Test]
+    public async Task RendersAnUpdateWithThePositionalStyle()
+    {
+        var update = UpdateStatement.Of(
+            "order_lines",
+            [Assignment.Of(Quantity, ParameterReference.At(0))],
+            ByKey
+        );
+
+        var writer = new SqlTextWriter(Dialect, PlaceholderStyle.Positional);
+
+        update.Accept(writer);
+
+        await Assert
+            .That(writer.ToString())
+            .IsEqualTo("update [order_lines] set [qty]=$1 where ([order_id]=$2 and [line]=$3)");
+    }
+
+    [Test]
+    public async Task ParenthesizesACompoundEqualityOperand()
+    {
+        var select = SelectStatement.From(
+            "order_lines",
+            [Line],
+            Equality.Of(Equality.Of(OrderId, ParameterReference.At(0)), ParameterReference.At(1))
+        );
+
+        await Assert
+            .That(Rendered(select))
+            .IsEqualTo("select [line] from [order_lines] where ([order_id]=@p0)=@p1");
+    }
+
+    private static string Rendered(SqlStatement statement)
+    {
+        var writer = new SqlTextWriter(Dialect, PlaceholderStyle.Named);
+
+        statement.Accept(writer);
+
+        return writer.ToString();
+    }
+}

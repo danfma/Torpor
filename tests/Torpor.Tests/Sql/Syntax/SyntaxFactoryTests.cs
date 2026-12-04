@@ -1,0 +1,330 @@
+using System;
+using System.Threading.Tasks;
+using Torpor.Sql.Syntax;
+
+namespace Torpor.Tests.Sql.Syntax;
+
+/// <summary>One test per validation rule of the node factories.</summary>
+public sealed class SyntaxFactoryTests
+{
+    private static readonly ColumnReference Id = ColumnReference.Named("id");
+
+    private static readonly ParameterReference First = ParameterReference.At(0);
+
+    private static readonly Equality ById = Equality.Of(Id, First);
+
+    [Test]
+    [Arguments(null)]
+    [Arguments("")]
+    [Arguments(" ")]
+    public async Task RejectsANullEmptyOrWhitespaceColumnName(string? name)
+    {
+        await Assert.That(() => ColumnReference.Named(name!)).Throws<ArgumentException>();
+    }
+
+    [Test]
+    [Arguments(null)]
+    [Arguments("")]
+    [Arguments(" ")]
+    public async Task RejectsAnEmptyTableOnFrom(string? table)
+    {
+        await Assert
+            .That(() => SelectStatement.From(table!, [Id], ById))
+            .Throws<ArgumentException>();
+    }
+
+    [Test]
+    [Arguments(null)]
+    [Arguments("")]
+    [Arguments(" ")]
+    public async Task RejectsAnEmptyTableOnInto(string? table)
+    {
+        await Assert
+            .That(() => InsertStatement.Into(table!, [Id], [First]))
+            .Throws<ArgumentException>();
+    }
+
+    [Test]
+    [Arguments(null)]
+    [Arguments("")]
+    [Arguments(" ")]
+    public async Task RejectsAnEmptyTableOnOf(string? table)
+    {
+        await Assert
+            .That(() => UpdateStatement.Of(table!, [Assignment.Of(Id, First)], ById))
+            .Throws<ArgumentException>();
+    }
+
+    [Test]
+    public async Task RejectsAnEmptyColumnListOnFrom()
+    {
+        await Assert
+            .That(() => SelectStatement.From("orders", [], ById))
+            .Throws<ArgumentException>();
+    }
+
+    [Test]
+    public async Task RejectsANullColumnOnFrom()
+    {
+        await Assert
+            .That(() => SelectStatement.From("orders", [Id, null!], ById))
+            .Throws<ArgumentException>();
+    }
+
+    [Test]
+    public async Task RejectsAnEmptyColumnListOnInto()
+    {
+        await Assert
+            .That(() => InsertStatement.Into("orders", [], [First]))
+            .Throws<ArgumentException>();
+    }
+
+    [Test]
+    public async Task RejectsANullColumnOnInto()
+    {
+        await Assert
+            .That(() => InsertStatement.Into("orders", [null!], [First]))
+            .Throws<ArgumentException>();
+    }
+
+    [Test]
+    public async Task RejectsAnEmptyValueListOnInto()
+    {
+        await Assert
+            .That(() => InsertStatement.Into("orders", [Id], []))
+            .Throws<ArgumentException>();
+    }
+
+    [Test]
+    public async Task RejectsANullValueOnInto()
+    {
+        await Assert
+            .That(() => InsertStatement.Into("orders", [Id], [null!]))
+            .Throws<ArgumentException>();
+    }
+
+    [Test]
+    public async Task ReportsANullInsertValueBeforeACountMismatch()
+    {
+        await Assert
+            .That(() =>
+                InsertStatement.Into("orders", [Id, ColumnReference.Named("total")], [null!])
+            )
+            .Throws<ArgumentException>()
+            .WithMessageContaining("null element");
+    }
+
+    [Test]
+    public async Task RejectsARepeatedColumnAmongManyColumns()
+    {
+        var columns = new ColumnReference[71];
+        var values = new SqlExpression[71];
+
+        for (var i = 0; i < columns.Length; i++)
+        {
+            columns[i] = ColumnReference.Named($"c{i}");
+            values[i] = ParameterReference.At(i);
+        }
+
+        columns[70] = ColumnReference.Named("c3");
+
+        await Assert
+            .That(() => InsertStatement.Into("sprawls", columns, values))
+            .Throws<ArgumentException>()
+            .WithMessageContaining("'c3'");
+    }
+
+    [Test]
+    public async Task RejectsAnInsertWhoseValueAndColumnCountsDiffer()
+    {
+        await Assert
+            .That(() => InsertStatement.Into("orders", [Id], [First, ParameterReference.At(1)]))
+            .Throws<ArgumentException>()
+            .WithMessageContaining("one value per column");
+    }
+
+    [Test]
+    public async Task RejectsAnEmptyAssignmentList()
+    {
+        await Assert.That(() => UpdateStatement.Of("orders", [], ById)).Throws<ArgumentException>();
+    }
+
+    [Test]
+    public async Task RejectsANullAssignment()
+    {
+        await Assert
+            .That(() => UpdateStatement.Of("orders", [null!], ById))
+            .Throws<ArgumentException>();
+    }
+
+    [Test]
+    public async Task RejectsAnUpdateWithoutWhere()
+    {
+        await Assert
+            .That(() => UpdateStatement.Of("orders", [Assignment.Of(Id, First)], null!))
+            .Throws<ArgumentNullException>();
+    }
+
+    [Test]
+    public async Task RejectsANegativeParameterIndex()
+    {
+        await Assert.That(() => ParameterReference.At(-1)).Throws<ArgumentOutOfRangeException>();
+    }
+
+    [Test]
+    public async Task RejectsAParameterIndexWhosePlaceholderWouldOverflow()
+    {
+        await Assert
+            .That(() => ParameterReference.At(int.MaxValue))
+            .Throws<ArgumentOutOfRangeException>();
+    }
+
+    [Test]
+    public async Task RejectsARepeatedInsertColumn()
+    {
+        await Assert
+            .That(() =>
+                InsertStatement.Into(
+                    "orders",
+                    [Id, ColumnReference.Named("id")],
+                    [First, ParameterReference.At(1)]
+                )
+            )
+            .Throws<ArgumentException>()
+            .WithMessageContaining("more than once");
+    }
+
+    [Test]
+    public async Task RejectsAColumnAssignedTwice()
+    {
+        await Assert
+            .That(() =>
+                UpdateStatement.Of(
+                    "orders",
+                    [Assignment.Of(Id, First), Assignment.Of(ColumnReference.Named("id"), First)],
+                    ById
+                )
+            )
+            .Throws<ArgumentException>()
+            .WithMessageContaining("more than once");
+    }
+
+    [Test]
+    public async Task TellsColumnsThatDifferOnlyInCaseApart()
+    {
+        // Quoted identifiers are case-sensitive in PostgreSQL, so "id" and "Id" are two columns.
+        var insert = InsertStatement.Into(
+            "orders",
+            [Id, ColumnReference.Named("Id")],
+            [First, ParameterReference.At(1)]
+        );
+
+        await Assert.That(insert.Columns.Length).IsEqualTo(2);
+    }
+
+    [Test]
+    public async Task RejectsNullEqualityOperands()
+    {
+        await Assert.That(() => Equality.Of(null!, First)).Throws<ArgumentNullException>();
+        await Assert.That(() => Equality.Of(Id, null!)).Throws<ArgumentNullException>();
+    }
+
+    [Test]
+    public async Task RejectsANullAssignmentColumnOrValue()
+    {
+        await Assert.That(() => Assignment.Of(null!, First)).Throws<ArgumentNullException>();
+        await Assert.That(() => Assignment.Of(Id, null!)).Throws<ArgumentNullException>();
+    }
+
+    [Test]
+    public async Task RejectsAConjunctionOfFewerThanTwoTerms()
+    {
+        await Assert.That(() => Conjunction.Of([])).Throws<ArgumentException>();
+        await Assert.That(() => Conjunction.Of([ById])).Throws<ArgumentException>();
+    }
+
+    [Test]
+    public async Task RejectsANullConjunctionTerm()
+    {
+        await Assert.That(() => Conjunction.Of([ById, null!])).Throws<ArgumentException>();
+    }
+
+    [Test]
+    public async Task AcceptsASelectWithoutWhere()
+    {
+        var select = SelectStatement.From("orders", [Id], where: null);
+
+        await Assert.That(select.Where).IsNull();
+    }
+
+    [Test]
+    public async Task CopiesTheSelectColumns()
+    {
+        var columns = new[] { Id };
+        var select = SelectStatement.From("orders", columns, ById);
+
+        columns[0] = ColumnReference.Named("other");
+
+        await Assert.That(select.Columns[0].Name).IsEqualTo("id");
+    }
+
+    [Test]
+    public async Task CopiesTheInsertColumnsAndValues()
+    {
+        var columns = new[] { Id };
+        var values = new SqlExpression[] { First };
+        var insert = InsertStatement.Into("orders", columns, values);
+
+        columns[0] = ColumnReference.Named("other");
+        values[0] = ParameterReference.At(7);
+
+        await Assert.That(insert.Columns[0].Name).IsEqualTo("id");
+        await Assert.That(insert.Values[0]).IsSameReferenceAs(First);
+    }
+
+    [Test]
+    public async Task CopiesTheUpdateAssignments()
+    {
+        var assignment = Assignment.Of(Id, First);
+        var assignments = new[] { assignment };
+        var update = UpdateStatement.Of("orders", assignments, ById);
+
+        assignments[0] = Assignment.Of(ColumnReference.Named("other"), First);
+
+        await Assert.That(update.Assignments[0]).IsSameReferenceAs(assignment);
+    }
+
+    [Test]
+    public async Task CopiesTheConjunctionTerms()
+    {
+        var terms = new SqlExpression[] { ById, ById };
+        var conjunction = Conjunction.Of(terms);
+
+        terms[1] = Equality.Of(ColumnReference.Named("other"), First);
+
+        await Assert.That(conjunction.Terms[1]).IsSameReferenceAs(ById);
+    }
+
+    [Test]
+    public async Task RejectsANullWriterInEveryAccept()
+    {
+        SqlStatement[] statements =
+        [
+            SelectStatement.From("orders", [Id], ById),
+            InsertStatement.Into("orders", [Id], [First]),
+            UpdateStatement.Of("orders", [Assignment.Of(Id, First)], ById),
+        ];
+
+        SqlExpression[] expressions = [Id, First, ById, Conjunction.Of([ById, ById])];
+
+        foreach (var statement in statements)
+        {
+            await Assert.That(() => statement.Accept(null!)).Throws<ArgumentNullException>();
+        }
+
+        foreach (var expression in expressions)
+        {
+            await Assert.That(() => expression.Accept(null!)).Throws<ArgumentNullException>();
+        }
+    }
+}
