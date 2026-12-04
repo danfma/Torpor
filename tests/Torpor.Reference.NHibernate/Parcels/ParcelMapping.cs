@@ -3,7 +3,7 @@ using NHibernate.Cfg;
 using NHibernate.Dialect;
 using NHibernate.Driver;
 
-namespace Torpor.Reference.NHibernate.Parcels;
+namespace Torpor.NHibernateReference.Parcels;
 
 /// <summary>
 /// Maps <see cref="Parcel"/> to the <c>parcels</c> table through its private fields, with an
@@ -25,7 +25,7 @@ public static class ParcelMapping
 
     private const string Mapping = """
         <hibernate-mapping xmlns="urn:nhibernate-mapping-2.2" assembly="Torpor.Reference.NHibernate"
-                           namespace="Torpor.Reference.NHibernate.Parcels" default-access="field" default-lazy="false">
+                           namespace="Torpor.NHibernateReference.Parcels" default-access="field" default-lazy="false">
           <class name="Parcel" table="parcels" lazy="false" dynamic-update="true">
             <id name="_id" column="id" type="Guid">
               <generator class="assigned" />

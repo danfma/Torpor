@@ -1,10 +1,11 @@
 using System;
 using System.Threading.Tasks;
 using NHibernate;
-using Torpor.Reference.NHibernate.Database;
-using Torpor.Reference.NHibernate.Parcels;
+using Torpor.NHibernateReference.Database;
+using Torpor.NHibernateReference.NativeSql;
+using Torpor.NHibernateReference.Parcels;
 
-namespace Torpor.Reference.NHibernate.Flushing;
+namespace Torpor.NHibernateReference.Flushing;
 
 /// <summary>
 /// Observes when <see cref="FlushMode.Auto"/>, NHibernate's default, flushes a pending change before
@@ -68,14 +69,10 @@ public sealed class AutoFlushBeforeNativeSql(ReferenceDatabase database)
         using var session = database.Sessions.OpenSession();
         using var transaction = session.BeginTransaction();
         var id = Guid.NewGuid();
-        var parcel = Parcel.Labelled(id, "new");
 
-        session.Save(parcel);
+        session.Save(Parcel.Labelled(id, "new"));
 
-        var loaded = NativeParcelSql.Entities(session, id);
-
-        await Assert.That(loaded.Count).IsEqualTo(1);
-        await Assert.That(loaded[0]).IsSameReferenceAs(parcel);
+        await Assert.That(NativeParcelSql.Entities(session, id).Count).IsEqualTo(1);
     }
 
     [Test]
@@ -91,6 +88,7 @@ public sealed class AutoFlushBeforeNativeSql(ReferenceDatabase database)
         session.Get<Parcel>(id).Relabel("changed");
 
         await Assert.That(NativeParcelSql.Label(session, id)).IsEqualTo("seeded");
+
         await Assert
             .That(NativeParcelSql.Label(session, id, ParcelMapping.Table))
             .IsEqualTo("changed");

@@ -3,10 +3,10 @@ using System.Threading.Tasks;
 using NHibernate;
 using Npgsql;
 using Testcontainers.PostgreSql;
-using Torpor.Reference.NHibernate.Parcels;
+using Torpor.NHibernateReference.Parcels;
 using TUnit.Core.Interfaces;
 
-namespace Torpor.Reference.NHibernate.Database;
+namespace Torpor.NHibernateReference.Database;
 
 /// <summary>
 /// A throwaway PostgreSQL container (Docker), one per test session, with the parcel tables, the
@@ -15,7 +15,10 @@ namespace Torpor.Reference.NHibernate.Database;
 /// </summary>
 public sealed class ReferenceDatabase : IAsyncInitializer, IAsyncDisposable
 {
-    /// <summary>The image, the same as the Torpor integration tests.</summary>
+    /// <summary>
+    /// The image. A copy of <c>PostgresContainer.Image</c> (tests/Torpor.Npgsql.IntegrationTests),
+    /// which ci.yml mirrors: this project references no Torpor test project, so keep the three in step.
+    /// </summary>
     public const string Image = "postgres:17-alpine";
 
     private readonly PostgreSqlContainer _container = new PostgreSqlBuilder(Image).Build();
@@ -52,7 +55,7 @@ public sealed class ReferenceDatabase : IAsyncInitializer, IAsyncDisposable
     public async Task SeedAsync(Guid id, string label)
     {
         await using var command = DataSource.CreateCommand(
-            "INSERT INTO parcels (id, label) VALUES ($1, $2)"
+            $"INSERT INTO {ParcelMapping.Table} (id, label) VALUES ($1, $2)"
         );
 
         command.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = id });
@@ -67,7 +70,7 @@ public sealed class ReferenceDatabase : IAsyncInitializer, IAsyncDisposable
     public async Task<string?> CommittedLabelAsync(Guid id)
     {
         await using var command = DataSource.CreateCommand(
-            "SELECT label FROM parcels WHERE id = $1"
+            $"SELECT label FROM {ParcelMapping.Table} WHERE id = $1"
         );
 
         command.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = id });
@@ -78,13 +81,20 @@ public sealed class ReferenceDatabase : IAsyncInitializer, IAsyncDisposable
     /// <inheritdoc />
     public async ValueTask DisposeAsync()
     {
-        _sessions?.Dispose();
-
-        if (_dataSource is not null)
+        try
         {
-            await _dataSource.DisposeAsync();
+            _sessions?.Dispose();
+
+            if (_dataSource is not null)
+            {
+                await _dataSource.DisposeAsync();
+            }
+        }
+        finally
+        {
+            await _container.DisposeAsync();
         }
 
-        await _container.DisposeAsync();
+        GC.SuppressFinalize(this);
     }
 }

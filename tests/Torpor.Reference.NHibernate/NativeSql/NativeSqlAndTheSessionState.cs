@@ -1,10 +1,10 @@
 using System;
 using System.Threading.Tasks;
 using NHibernate;
-using Torpor.Reference.NHibernate.Database;
-using Torpor.Reference.NHibernate.Parcels;
+using Torpor.NHibernateReference.Database;
+using Torpor.NHibernateReference.Parcels;
 
-namespace Torpor.Reference.NHibernate.Flushing;
+namespace Torpor.NHibernateReference.NativeSql;
 
 /// <summary>
 /// Observes what native SQL does to the session's state: entity rows meeting the identity map, a
@@ -54,6 +54,12 @@ public sealed class NativeSqlAndTheSessionState(ReferenceDatabase database)
         await Assert.That(session.Get<Parcel>(id).Label).IsEqualTo("seeded");
     }
 
+    /// <summary>
+    /// What this observes depends on PostgreSQL and Npgsql as much as on NHibernate: PostgreSQL
+    /// aborts a transaction after a failed statement and answers its <c>COMMIT</c> with a rollback,
+    /// which Npgsql does not report as an error. NHibernate adds no check of its own.
+    /// </summary>
+    /// <returns>A task that completes with the observation.</returns>
     [Test]
     public async Task AFailedStatementInsideATransactionLetsCommitRunAndCommitsNothing()
     {

@@ -1,9 +1,9 @@
 using System;
 using System.Collections.Generic;
 using NHibernate;
-using Torpor.Reference.NHibernate.Parcels;
+using Torpor.NHibernateReference.Parcels;
 
-namespace Torpor.Reference.NHibernate.Flushing;
+namespace Torpor.NHibernateReference.NativeSql;
 
 /// <summary>
 /// The native SQL statements the observations send through <c>ISession.CreateSQLQuery</c>. Whether
@@ -18,7 +18,9 @@ internal static class NativeParcelSql
     /// <returns>1 if the row is visible to the statement, otherwise 0.</returns>
     public static long CountRows(ISession session, Guid id, params string[] synchronizedSpaces)
     {
-        var query = session.CreateSQLQuery("SELECT count(*) FROM parcels WHERE id = :id");
+        var query = session.CreateSQLQuery(
+            $"SELECT count(*) FROM {ParcelMapping.Table} WHERE id = :id"
+        );
 
         Synchronize(query, synchronizedSpaces);
 
@@ -32,7 +34,9 @@ internal static class NativeParcelSql
     /// <returns>The label in the database, or <see langword="null"/> without a visible row.</returns>
     public static string? Label(ISession session, Guid id, params string[] synchronizedSpaces)
     {
-        var query = session.CreateSQLQuery("SELECT label FROM parcels WHERE id = :id");
+        var query = session.CreateSQLQuery(
+            $"SELECT label FROM {ParcelMapping.Table} WHERE id = :id"
+        );
 
         Synchronize(query, synchronizedSpaces);
 
@@ -45,7 +49,7 @@ internal static class NativeParcelSql
     /// <returns>The parcels the statement returned.</returns>
     public static IList<Parcel> Entities(ISession session, Guid id) =>
         session
-            .CreateSQLQuery("SELECT {p.*} FROM parcels p WHERE p.id = :id")
+            .CreateSQLQuery($"SELECT {{p.*}} FROM {ParcelMapping.Table} p WHERE p.id = :id")
             .AddEntity("p", typeof(Parcel))
             .SetParameter("id", id)
             .List<Parcel>();
@@ -63,7 +67,9 @@ internal static class NativeParcelSql
         params string[] synchronizedSpaces
     )
     {
-        var command = session.CreateSQLQuery("UPDATE parcels SET label = :label WHERE id = :id");
+        var command = session.CreateSQLQuery(
+            $"UPDATE {ParcelMapping.Table} SET label = :label WHERE id = :id"
+        );
 
         Synchronize(command, synchronizedSpaces);
 

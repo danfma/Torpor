@@ -1,6 +1,6 @@
 using System;
 
-namespace Torpor.Reference.NHibernate.Parcels;
+namespace Torpor.NHibernateReference.Parcels;
 
 /// <summary>
 /// A parcel, the only entity of the reference mapping. Its identifier is assigned by the caller, so

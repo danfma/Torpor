@@ -1,8 +1,8 @@
 using System.Threading.Tasks;
 using NHibernate;
-using Torpor.Reference.NHibernate.Database;
+using Torpor.NHibernateReference.Database;
 
-namespace Torpor.Reference.NHibernate.Results;
+namespace Torpor.NHibernateReference.Results;
 
 /// <summary>
 /// Observes what <c>ISQLQuery.UniqueResult</c>, NHibernate's single-value read, returns for zero
@@ -19,6 +19,16 @@ public sealed class UniqueResultCardinality(ReferenceDatabase database)
         var result = session.CreateSQLQuery("SELECT 1 WHERE false").UniqueResult<int?>();
 
         await Assert.That(result).IsNull();
+    }
+
+    [Test]
+    public async Task NoRowReadAsAValueTypeGivesItsDefault()
+    {
+        using var session = database.Sessions.OpenSession();
+
+        var result = session.CreateSQLQuery("SELECT 1 WHERE false").UniqueResult<int>();
+
+        await Assert.That(result).IsEqualTo(0);
     }
 
     [Test]

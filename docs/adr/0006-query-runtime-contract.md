@@ -1,438 +1,777 @@
 # ADR-0006: Query runtime contract (native SQL and the neutral SQL AST)
 
-- **Status:** Proposed (2026-12-04). The owner approves it, including every item of "Deviations
-  from NHibernate (owner decision needed)", before Phase 2 of
+- **Status:** Proposed (2026-12-04), revised after review round 1 (architecture review, backend
+  review, blind review) and the owner's API-naming principle. The owner approves it, including
+  both tables of "Deviations from NHibernate (owner decision needed)", before Phase 2 of
   [`plans/query-apis-sql-and-ast.md`](../../plans/query-apis-sql-and-ast.md) starts.
 - **Date:** 2026-12-04
-- **Amends** [ADR-0004](0004-dialect-binding-and-runtime-contract.md): Decision 1 (dialect
-  methods), Decision 4 (`Hydrate` and fixed ordinals), Slice 3 ("`Commit` flushes first"), and
-  the Slice 4 bullet on NULLs without a column context. **Closes** ADR-0004's "Not decided here:
-  connection lifetime".
+- **Amends** [ADR-0004](0004-dialect-binding-and-runtime-contract.md):
+  - Decision 1: the dialect's statement methods, and who may implement `ISqlDialect`;
+  - Decision 2: the generated `ISqlParamBinder<T>` becomes value conversions that `AddTo`
+    registers;
+  - Decision 4: `Hydrate` and fixed ordinals;
+  - Slice 3: "`Commit` flushes first";
+  - Slice 4: the bullet on NULLs without a column context.
+- **Closes** ADR-0004's "Not decided here: connection lifetime".
 - **Risks addressed:** specification §7 risk 3 (interceptors per compilation), for projections.
-- **Evidence:** the code on `main` at `0c45d96` (named below), NHibernate 5.7.1 observed by
-  `tests/Torpor.Reference.NHibernate` (23 tests, all passing; see "Evidence"), and NHibernate's
-  source at tag `5.7.1`.
+- **Evidence:** the code at `0c45d96` (named below); NHibernate 5.7.1, observed by
+  `tests/Torpor.Reference.NHibernate` (25 tests, all passing; see "Evidence"); NHibernate's source
+  at tag `5.7.1`.
+
+## Owner principle: NHibernate's API is the primary surface
+
+The owner's rule (2026-12-04):
+
+- Copy NHibernate's API and most of its behaviour. Someone who knows Hibernate must feel at home
+  reading the code.
+- Behaviour may differ where performance or correctness justify it, and EF Core ideas are welcome.
+- Torpor-only additions are labelled as additions. Each gets a name a Hibernate user recognises.
+
+Decision 6 applies it. "Deviations from NHibernate" lists every behaviour and naming difference,
+each with its reason.
 
 ## Context
 
 What exists today:
 
 - `ISqlDialect` (`src/Torpor/Sql/Dialects/ISqlDialect.cs`) has `QuoteIdentifier`, `SelectById`,
-  `Insert` and `Update(EntityShape, ColumnSet, PlaceholderStyle)`. `PostgreSqlDialect` builds each
-  string with a `StringBuilder` and writes placeholders through the internal `PlaceholderWriter`
-  (`src/Torpor/Sql/PlaceholderWriter.cs`), an extension on `PlaceholderStyle`.
-- The style comes from the driver: `IParameterBinder.Placeholders`. `NpgsqlParameterBinder` answers
-  `PlaceholderStyle.Positional` (`$1`).
-- `EntityStatements` (`src/Torpor/Sessions/EntityStatements.cs`) renders `SELECT` by key and
-  `INSERT` when `CompiledCatalog.Compile` builds the factory, and caches each `UPDATE` per
-  `ColumnSet`, up to 64 masks per entity.
-- Generated `IEntityPersistence.Hydrate(DbDataReader)` reads fixed ordinals
-  (`reader.GetGuid(0)`, `reader.GetString(1)`, ...), in `EntityShape` order.
-- `EntityTracker.Load` hydrates first and then checks the identity map, so a row of a tracked
-  entity allocates an entity that is thrown away.
+  `Insert` and `Update(EntityShape, ColumnSet, PlaceholderStyle)`.
+  - `PostgreSqlDialect` builds each string with a `StringBuilder`.
+  - It writes placeholders through the internal `PlaceholderWriter`, an extension on
+    `PlaceholderStyle`.
+  - It checks the ordinal range and rejects key ordinals in `Update`.
+- The placeholder style comes from the driver, through `IParameterBinder.Placeholders`.
+  `NpgsqlParameterBinder` answers `PlaceholderStyle.Positional` (`$1`).
+- `EntityStatements` renders `SELECT` by key and `INSERT` when `CompiledCatalog.Compile` builds
+  the factory. It caches each `UPDATE` per `ColumnSet`, up to 64 masks per entity.
+- Generated `IEntityPersistence.Hydrate(DbDataReader)` reads fixed ordinals (`reader.GetGuid(0)`,
+  ...) in `EntityShape` order. A non-nullable value-type column has no `IsDBNull` check
+  (ADR-0002).
+- `EntityTracker.Load` hydrates first and checks the identity map after. A row of a tracked
+  entity therefore allocates an entity that is thrown away.
 - `SessionConnection` opens one connection on first use and keeps it until the session is
   disposed. Nothing guards a second command while a reader is open.
-- `SessionTransaction.Commit` always calls `ITransactionOwner.FlushBeforeCommit`. A failed flush
-  calls `MarkRollbackOnly` (`Session.FailFlush`).
-- There is no query API beyond `Get`, no `FlushMode`, and no generated code outside the mapping
-  assembly. No interceptor exists yet.
+- `SessionTransaction.Commit` always calls `ITransactionOwner.FlushBeforeCommit`.
+  - A failed flush calls `MarkRollbackOnly` (`Session.FailFlush`).
+  - A driver error in `Session.Get` does not mark it.
+- `NpgsqlParameterBinder.NullParameter<T>` uses `default(T) is null` to mean "reference type".
+  That test is also true for `Nullable<T>`.
+- No query API exists beyond `Get`. There is no `FlushMode`, no interceptor, and no generated code
+  outside the mapping assembly.
 
-## Decision 1: the neutral SQL AST and the dialect (amends ADR-0004, Decision 1)
+## Decision 1: the neutral SQL AST, and who implements a dialect (amends ADR-0004, Decision 1)
 
 **Who builds the AST of the generated statements?**
 
-| | A. Generator, at build time (spec §5.1) | B. Core, from `EntityShape`, when the factory is built (chosen) | C. No AST; keep one dialect method per statement |
+| | A. Generator, at build time (old spec §5.1) | B. Core, from `EntityShape`, when the factory is built (chosen) | C. No AST: one dialect method per statement |
 |---|---|---|---|
 | Code size | one AST per entity in every user assembly | one builder in the core | none |
 | `UPDATE` per mask | still built at run time | built at run time, as today | as today |
-| Contract | generated code depends on the node types | nodes stay a core detail of entity statements | every new statement adds a dialect method |
-| Future query styles | needed for intercepted queries | they can still emit nodes at build time | each style needs its own dialect methods |
+| Contract | generated code depends on the node types | nodes stay internal (see below) | every new statement adds a dialect method |
+| Future query styles | needed by intercepted queries | they can still emit nodes at build time | each style needs its own methods |
+
+**Decision: B.** The nodes are immutable, sealed classes in `Torpor.Sql.Syntax`.
+
+- Statements:
+  - `SelectStatement`: select list, from, where, order by, limit and offset;
+  - `InsertStatement`;
+  - `UpdateStatement`.
+- Expressions:
+  - `ColumnReference`;
+  - `ParameterReference`: a zero-based index, with no value;
+  - `Comparison`: equality only, for now;
+  - `Conjunction`: `AND`.
+- Arrays are copied at construction and exposed as `ReadOnlySpan<T>`, like `EntityShape`. The
+  abstract base is `SqlStatement`.
+
+**Is `ISqlDialect` an external extension point?**
+
+| | A. Public nodes, with double dispatch: a visitor with one method per node, so a new node breaks every dialect at compile time | B. Not an extension point (chosen) |
+|---|---|---|
+| Contract | every node becomes public API | nodes stay internal and can evolve |
+| Third-party dialect | possible | not possible |
 
 **Decision: B.**
 
-- Namespace `Torpor.Sql.Syntax`: immutable, sealed node classes. Statements: `SelectStatement`
-  (select list, from, where, order by, limit, offset), `InsertStatement`, `UpdateStatement`.
-  Expressions: `ColumnReference`, `ParameterReference` (a zero-based index, no value),
-  `Comparison` (equality only, for now) and `Conjunction` (`AND`). Arrays are copied at
-  construction and exposed as `ReadOnlySpan<T>`, like `EntityShape`.
-- `ISqlDialect` becomes `QuoteIdentifier` plus one method:
-  `string Render(SqlStatement statement, PlaceholderStyle placeholders)`. It stays stateless and
-  BCL-only; an unknown node throws `NotSupportedException`.
-- The dialect writes each `ParameterReference` with the driver's `PlaceholderStyle`, through
+- ADR-0004 placed dialects in the core, because they are database knowledge. Adapters hold only
+  the driver binder. A new database is therefore a core change, and no third party needs to
+  implement a dialect.
+- `ISqlDialect` stays public, because `DatabaseProvider` receives it from the adapter
+  (`NpgsqlProvider.Create` passes `PostgreSqlDialect.Instance`). It keeps the public
+  `QuoteIdentifier`.
+- It gains an `internal` abstract member: `string Render(SqlStatement statement, PlaceholderStyle
+  placeholders)`. Another assembly therefore cannot implement it.
+- The nodes are `internal` too. `Torpor.Tests` reaches them through the existing
+  `InternalsVisibleTo`.
+- The dialect stays stateless and BCL-only. An unknown node throws `NotSupportedException`.
+- It writes each `ParameterReference` in the driver's `PlaceholderStyle`, through
   `PlaceholderWriter`. The driver declares the style (adapter); the core writes it from the enum.
-  Npgsql keeps `$n`.
 - `EntityStatementSyntax` (core, `Torpor.Sql.Syntax`) builds the select-by-key, insert and
-  update-by-key nodes from `EntityShape`, in the parameter order ADR-0004 documents. It rejects an
-  empty mask and a key ordinal. The dialect no longer checks identity immutability; the builder
-  and `BindUpdate` still check it independently.
-- **Cache:** `EntityStatements` keeps its role, key (`ColumnSet`) and bound (64 masks per entity),
-  now as AST then `Render`. The rendered text must stay byte-identical to today's (Phase 3).
-  Native SQL is never rendered, so it needs no text cache (Decision 2).
+  update-by-key nodes from `EntityShape`.
+  - Parameters follow the order ADR-0004 documents.
+  - It rejects an empty mask, an ordinal outside the shape and a key ordinal. These checks move
+    from `PostgreSqlDialect.Update`. `BindUpdate` still checks key ordinals independently.
+- **Column context.** Only `EntityStatementSyntax` guarantees that every placeholder is assigned
+  to or compared with a column. `Render` itself guarantees nothing about it. A future statement
+  whose placeholder has no column context types its NULLs by Decision 4's rule.
+- **Cache.** `EntityStatements` keeps its role, key (`ColumnSet`) and bound (64 masks per entity).
+  It now builds the AST and calls `Render`. The rendered text must stay byte-identical to today's
+  (Phase 3).
 
 ## Decision 2: native SQL does not go through the AST
 
-- A literal-text node would only wrap a string the dialect cannot change. So native SQL bypasses
+- A literal-text node would only wrap a string the dialect cannot change, so native SQL bypasses
   the AST.
-- The interpolated handler (Decision 3) writes the literal text as is and one placeholder per hole,
-  numbered from 0 by the handler, with `PlaceholderWriter` and the binder's `Placeholders`.
-- `ISqlDialect`'s column-context guarantee covers only what it renders. Native SQL has none, which
-  is why Decision 4 types NULLs.
-- Users must not write placeholders (`$1`) in the literal text. Torpor does not parse SQL to detect
-  them.
+- The interpolated handler (Decision 3) writes the literal text as is, plus one placeholder per
+  hole, numbered from 0. It uses `PlaceholderWriter` and the binder's `Placeholders`.
+- Users must not write placeholders (`$1`) in the literal text. Torpor does not parse SQL to
+  detect them.
 
-## Decision 3: the interpolated handler and parameter transport
+## Decision 3: the interpolated handler, parameter transport and lifecycle
 
-`ISession.Sql([InterpolatedStringHandlerArgument("")] ref TorporSqlInterpolatedHandler sql)`.
-The handler is a public `ref struct` in `Torpor.Sessions`. It receives the session in its
-constructor.
+`CreateSQLQuery([InterpolatedStringHandlerArgument("")] ref SqlQueryHandler sql)` is on `ISession`
+(Decision 6). `SqlQueryHandler` is a public `ref struct`, attributed
+`[InterpolatedStringHandler]`. Its constructor receives the session.
 
-- **Literal vs parameter.** `AppendLiteral` is SQL text. Every hole is a parameter, always, whatever
-  its type: `{name}` with a `string` is a parameter, never text. There is no `string` overload of
-  `Sql`, and no `AppendFormatted` overload with a format or an alignment. So a plain string, a
-  concatenated string or `{x:N2}` does not compile.
-- **Generic, no boxing.** `AppendFormatted<T>(T value)` and `AppendFormatted<T>(T? value) where
-  T : struct`, so a `Nullable<T>` unwraps to `T` before binding. That overload resolution picks the
-  second for `int?` is *likely*; Phase 4 verifies it.
-- **Transport: build the command at once (chosen) vs spec §5.2's columnar `ParamBuffer`.**
-  - The handler asks the session for a `DbCommand` from a connection that is created but not
-    opened (`SessionConnection` splits creating its connection from opening it; it is enlisted and
-    opened at execution). Each hole goes straight into `command.Parameters` through `IParameterBinder.Add<T>`,
-    which allocates the `NpgsqlParameter<T>` a write allocates anyway.
-  - `Sql` turns the text into the `CommandText` string and returns the pooled character buffer.
-    The `SqlQuery` it returns owns the command until a materializer executes and disposes it.
-  - A `ParamBuffer` needs one typed column per primitive and a generic slot per value-object
-    type, so it holds values twice and adds a copy. Binding at once keeps zero boxing with no
-    buffer.
-  - Execution is deferred. Nothing opens, flushes or runs before a materializer is called.
-    A `SqlQuery` that is never executed leaves its command to the GC; documented.
-- **Safe fragment composition (spec §5.3, "InterpolatedSql-style") is deferred** to a later plan.
-  It needs parameter renumbering across fragments and a quoted-identifier fragment. No scenario of
-  this plan needs it.
+**Literal or parameter.**
 
-## Decision 4: typed NULLs without a column context
+- `AppendLiteral` is SQL text.
+- Every hole is a parameter, always, whatever its type. `{name}` with a `string` is a parameter,
+  never text.
+- There is no `string` overload of `CreateSQLQuery`, and no `AppendFormatted` overload with a
+  format or an alignment. So a plain string, a concatenated string and `{x:N2}` do not compile.
 
-- The handler binds a NULL with `IParameterBinder.AddNull<TProvider>()`, unwrapped first
-  (`int?` binds `AddNull<int>`, `OrderId?` binds `AddNull<Guid>` through Decision 5).
-- `NpgsqlParameterBinder` already types it: a reference type through `NpgsqlParameter<T>` without
-  a value, which Npgsql types from `T` (`string` → `text`, `byte[]` → `bytea`, verified in
-  ADR-0004 Slice 4), and each value type of `NullParameterTypes` through its `NpgsqlDbType`. So
-  `{(int?)null} IS NULL` is expected to work; a Phase 4 scenario verifies it.
-- What stays untyped: `DateTime` (its PostgreSQL type depends on `Kind`) and value types outside
-  the table. With no column context, PostgreSQL fails with `42P18`. The user writes a cast in the
-  text (`{at}::timestamptz`). This is documented; Torpor does not guess a type.
-- So ADR-0004's "query APIs must type it explicitly" becomes "the binder types every NULL it can;
-  the rest needs an SQL cast". The binder port does not change.
+**Generic, no boxing.** There are two overloads: `AppendFormatted<T>(T value)` and
+`AppendFormatted<T>(T? value) where T : struct`. Decision 4 has the `Nullable<T>` rules.
 
-## Decision 5: value objects as parameters and scalars, across projects
+**Transport: build the command at once (chosen), instead of spec §5.2's columnar `ParamBuffer`.**
 
-A `session.Sql` call in an application project cannot name the internal converters of the mapping
-assembly (ADR-0003).
+- A `ParamBuffer` needs one typed column per primitive and a generic slot per value-object type.
+  It would hold every value twice and add a copy. Binding at once keeps zero boxing with no
+  buffer.
+- The handler's constructor calls `ISession.PrepareSQLQuery()` (Decision 6). That call:
+  - checks that the session is usable, so a disposed or discarded session throws here,
+    `ObjectDisposedException` or `InvalidOperationException`, before anything is created;
+  - returns a `PreparedSqlQuery` that holds a `DbCommand`, the binder and the factory's value
+    conversions.
+- Each hole goes straight into `command.Parameters` through `IParameterBinder.Add<T>`. That
+  allocates the same `NpgsqlParameter<T>` a write allocates.
+- The text is written to a pooled character buffer. `CreateSQLQuery` turns it into the
+  `CommandText` string and returns the buffer to the pool.
+- **Eager work.** Building the query checks usability and binds the values. Nothing opens a
+  connection, flushes or executes before a result method is called.
+
+**Lifecycle.**
+
+- **Single use.** A query executes once. A second result call, or a second enumeration of
+  `AsyncEnumerable`, throws `InvalidOperationException`. It never touches the disposed command.
+- **The command is always disposed**, idempotently:
+  - after execution;
+  - on any failure before it, such as the open-reader guard, a cancelled token or a failed
+    auto-flush;
+  - when the session is disposed.
+  A query that is never executed is left to the GC. This is documented.
+- **A hole that throws.** When `AppendFormatted` itself fails (for example on an ambiguous
+  conversion, Decision 5), it returns the pooled buffer and disposes the command before
+  rethrowing. An exception thrown by the user's own hole expression skips the handler, and the
+  buffer goes to the GC. That is harmless and documented.
+- **Creating the connection is split from opening it.** `SessionConnection` creates its
+  `DbConnection` when the first command needs one, and opens it at the first execution. The
+  rules:
+  - It records "opened" separately from "created". A connection that was opened and is no longer
+    `Open` is never reopened: the operation throws. This keeps "one connection from first use to
+    dispose", and keeps `AutocommitOutcome`'s still-open test meaningful.
+  - A failed or cancelled first open leaves it created and not opened. The next execution tries
+    again on the same object.
+  - Commands are enlisted in the current transaction at execution, not at creation.
+
+**Fragments.** Safe fragment composition (spec §5.3, "InterpolatedSql-style") is deferred to a
+later plan. It needs parameter renumbering across fragments and a quoted-identifier fragment, and
+no scenario of this plan needs it.
+
+## Decision 4: NULLs and `Nullable<T>` without a column context
+
+- **The core never passes `Nullable<X>` to `IParameterBinder`.** The binder's `T` stays non-null,
+  as its contract says.
+  - A `Nullable<X>` hole with a concrete type takes the `where T : struct` overload. It binds `X`
+    or `AddNull<X>`. That overload resolution prefers it for `int?` is *likely*; Phase 4 verifies
+    it.
+  - A generic caller with an unconstrained `T` (for example `Find<T>(…) => …{v}…` called with
+    `T = int?`) reaches `AppendFormatted<T>(T value)`. There, `default(T) is null &&
+    typeof(T).IsValueType` (constant per instantiation) identifies a `Nullable<X>`. The value
+    binds through a nullable conversion that the core pre-registers for the typed set of ADR-0004
+    Decision 2 and the NULL table of the binder. A value object's nullable conversion comes from
+    Decision 5. Any other `Nullable<X>` throws `NotSupportedException`, naming it.
+- **A NULL binds with `IParameterBinder.AddNull<TProvider>()`.** `int?` binds `AddNull<int>`, and
+  `OrderId?` binds `AddNull<Guid>` through Decision 5.
+- **The binder types the NULL when it can.**
+  - A reference type binds `NpgsqlParameter<T>` without a value, which Npgsql types from `T`
+    (`string` → `text`, `byte[]` → `bytea`; verified in ADR-0004 Slice 4).
+  - A value type of `NullParameterTypes` binds its `NpgsqlDbType`.
+  - So `{(int?)null} IS NULL` is expected to work. A Phase 4 scenario verifies it.
+- **What stays untyped:** `DateTime` (its PostgreSQL type depends on `Kind`) and value types
+  outside the table. Without a column context, PostgreSQL fails with `42P18`. The user writes a
+  cast in the text (`{at}::timestamptz`); this is documented. Torpor does not guess a type.
+- ADR-0004's "query APIs must type it explicitly" therefore becomes: "the binder types every NULL
+  it can; the rest needs an SQL cast".
+- **Bug, fixed in Phase 2.** `NpgsqlParameterBinder.NullParameter<T>` tests `default(T) is null`,
+  which is also true for `Nullable<X>`. It must test `!typeof(T).IsValueType`, and both `Add<T>`
+  and `AddNull<T>` must reject a `Nullable<X>` with `ArgumentException`.
+
+## Decision 5: value conversions across projects (amends ADR-0004, Decision 2)
+
+A query in an application project cannot name the internal converters of the mapping assembly
+(ADR-0003).
 
 | | A. Interceptor in the calling compilation | B. Runtime registry keyed by a static slot (chosen) |
 |---|---|---|
-| Reach | lowered `AppendFormatted` calls have no syntax location, so only `Sql(...)` is interceptable, after the handler ran | any project |
+| Reach | lowered `AppendFormatted` calls have no syntax location, so only `CreateSQLQuery(...)` is interceptable, and the handler has already run by then | any project |
 | Converter access | needs the internal converter of another assembly | the mapping assembly registers its own converters |
-| Cost per value | none | one array lookup and one virtual call per value-object hole |
+| Cost | none | one array read per hole; one virtual call per value-object hole |
 
-**Decision: B.**
+**Decision: B.** The generated `ISqlParamBinder<T>` of ADR-0004 becomes these registrations.
 
-- Generated `TorporMappings.AddTo` also calls
-  `catalog.AddConversion<TDomain, TProvider, TConverter>()` once per distinct (field type,
-  converter) pair, for `TDomain` and, for structs, `TDomain?`. This is the generated
-  `ISqlParamBinder<T>` of ADR-0004.
-- The compiled catalog stores one internal `ValueConversion<T>` (bind a value or its NULL, read a
-  column) per `ValueSlot<T>.Index`, an array like `EntitySlot`. No reflection, no hashing.
-- The handler looks up `T`. Found: the conversion binds the provider value. Not found: `T` goes to
-  the binder as is, and a type the driver cannot write fails at execution.
-- Two converters for the same `T` register it as ambiguous. Using it as a parameter then throws,
-  naming both converters. The mappings stay valid.
-- A component (`Money`) registers as multi-column. Interpolating it throws
-  `InvalidOperationException`, naming its columns. The user interpolates its members.
-- `Scalar<OrderId>` reads through the same conversion, with the typed getter of ADR-0004
-  Decision 2 where one exists. Value-object scalars are in this plan (Phase 4).
+New public methods on `MappingCatalog`, called by the generated `TorporMappings.AddTo`:
 
-## Decision 6: API shape
+```csharp
+void AddConversion<TDomain, TProvider, TConverter>()
+    where TDomain : notnull where TProvider : notnull
+    where TConverter : IValueConverter<TDomain, TProvider>;           // slot of TDomain
+void AddNullableConversion<TDomain, TProvider, TConverter>()
+    where TDomain : struct where TProvider : notnull
+    where TConverter : IValueConverter<TDomain, TProvider>;           // slot of TDomain?
+void AddComponent<TComponent>() where TComponent : struct;           // a multi-column marker
+```
 
-NHibernate's `CreateSQLQuery`, `AddEntity`, `SetResultTransformer` and `UniqueResult` are the
-reference.
+- **Slots.** The compiled catalog stores one entry per `ValueSlot<T>.Index`, in an array like
+  `EntitySlot`. There is no reflection and no hashing.
+  - The internal conversion binds a value or its NULL, and reads a column.
+  - The public `ValueConversions` reads a column for generated projection code (Decision 7).
+- **What is registered.** The generator emits one call per distinct (field type, converter) pair,
+  plus `AddNullableConversion` when the type is a struct. It emits `AddComponent` once per
+  component type.
+- **What is not registered.** A converter whose `TDomain` is a provider type is never registered:
+  the typed set of ADR-0004, `string`, `byte[]`, and the `System` value types of the binder's
+  NULL table (`DateTimeOffset`, `DateOnly`, `TimeOnly`, `TimeSpan`, `Guid`, …). Otherwise one
+  mapping's `DateTimeOffset → long` converter would silently apply to every `DateTimeOffset`
+  parameter, scalar and DTO member of the factory. Such a converter applies to its mapped column
+  only.
+- **Idempotent.** Registering the same (`T`, converter) pair again is a no-op, whether from two
+  mappings or from two mapping assemblies.
+- **Ambiguous.** A different converter for the same `T` marks the slot as ambiguous. The mappings
+  stay valid. Using `T` as a parameter, a scalar or a projection member then throws
+  `InvalidOperationException`, naming both converters.
+- **Components.** A component type (`Money`) used as a parameter, a scalar or a projection member
+  throws `InvalidOperationException`: "a multi-column value object; use its members". The message
+  names no columns, because they differ per owner (`total_amount`, `unit_price_amount`).
+  Expanding a component is deferred.
+- **Lookup.** Every hole pays the slot read.
+  - A hit converts to the provider value and binds it.
+  - A miss binds `T` as is, and a type the driver cannot write fails at execution.
+- **Reads** go through the same entry, with the typed getter of ADR-0004 Decision 2 where one
+  exists.
+
+## Decision 6: API shape (NHibernate's names first)
+
+NHibernate's `ISession.CreateSQLQuery`, `ISQLQuery`, `AddEntity`, `List`, `UniqueResult`,
+`ExecuteUpdate` and `SetResultTransformer(Transformers.AliasToBean<T>())` are the surface.
+Everything below is in `Torpor.Sessions.Queries` (Decision 12), except `ISession` and `FlushMode`
+in `Torpor.Sessions`.
 
 ```csharp
 public interface ISession
 {
-    FlushMode FlushMode { get; set; }                     // Auto by default
-    SqlQuery Sql([InterpolatedStringHandlerArgument("")] ref TorporSqlInterpolatedHandler sql);
+    FlushMode FlushMode { get; set; }                                   // Auto by default
+    ISQLQuery CreateSQLQuery([InterpolatedStringHandlerArgument("")] ref SqlQueryHandler sql);
+
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    PreparedSqlQuery PrepareSQLQuery();                                 // the seam the handler calls
 }
 
-public sealed class SqlQuery                              // Torpor.Sessions
+public interface ISQLQuery
 {
-    SqlResults<TEntity> Entities<TEntity>() where TEntity : class;   // AddEntity
-    SqlResults<TResult> ProjectTo<TResult>();             // intercepted, Decision 7
-    T? Scalar<T>();             ValueTask<T?> ScalarAsync<T>(CancellationToken cancellationToken = default);
-    int ExecuteNonQuery();      ValueTask<int> ExecuteNonQueryAsync(CancellationToken cancellationToken = default);
+    ISQLQuery<TEntity> AddEntity<TEntity>() where TEntity : class;      // tracked entities
+    ISQLQuery<TResult> SetResultTransformer<TResult>(ResultTransformer<TResult> transformer)
+        where TResult : class;                                          // Transformers.AliasToBean<T>()
+    T? UniqueResult<T>();          ValueTask<T?> UniqueResultAsync<T>(CancellationToken cancellationToken = default);
+    IList<T> List<T>();            ValueTask<IList<T>> ListAsync<T>(CancellationToken cancellationToken = default);
+    int ExecuteUpdate();           ValueTask<int> ExecuteUpdateAsync(CancellationToken cancellationToken = default);
 }
 
-public sealed class SqlResults<T>
+public interface ISQLQuery<TResult> where TResult : class
 {
-    List<T> ToList();           ValueTask<List<T>> ToListAsync(CancellationToken cancellationToken = default);
-    T Single();                 ValueTask<T> SingleAsync(...);
-    T? SingleOrDefault();       ValueTask<T?> SingleOrDefaultAsync(...);   // NHibernate's UniqueResult
-    T? FirstOrDefault();        ValueTask<T?> FirstOrDefaultAsync(...);
-    IAsyncEnumerable<T> AsAsyncEnumerable(CancellationToken cancellationToken = default);
+    IList<TResult> List();         ValueTask<IList<TResult>> ListAsync(CancellationToken cancellationToken = default);
+    TResult? UniqueResult();       ValueTask<TResult?> UniqueResultAsync(CancellationToken cancellationToken = default);
+    IAsyncEnumerable<TResult> AsyncEnumerable(CancellationToken cancellationToken = default); // Torpor addition
+}
+
+public static class Transformers
+{
+    public static ResultTransformer<TResult> AliasToBean<TResult>() where TResult : class; // intercepted, Decision 7
 }
 ```
 
-- `Scalar<T>` reads column 0 of exactly one row. 2+ rows throw `InvalidOperationException`.
-  Zero rows count as SQL NULL.
-  - SQL NULL with a non-nullable value type (`Scalar<int>`, `Scalar<OrderId>`) throws, naming
-    `T`.
-  - `Scalar<int?>` returns `null`.
-  - A reference type returns `null`: `T?` on an unconstrained `T` makes the compiler see
-    `Scalar<string>` as `string?`. The runtime cannot see reference nullability, so this keeps
-    the annotation honest instead of guessing.
-- `Single`: 0 or 2+ rows throw. `SingleOrDefault`: 0 rows give `default`, 2+ throw.
-  `FirstOrDefault` reads one row and does not check for more.
-- A synchronous stream is deferred. `ToList` covers the sync API, and a sync stream can be added
-  over the same core without changing this contract.
-- A per-query flush mode (NHibernate's `SetFlushMode`) and declared query spaces are deferred
-  (Decision 9).
+- **Untyped `ISQLQuery`** reads column 0, like NHibernate's scalar `UniqueResult<long>()` and
+  `List<string>()`.
+  - `UniqueResult<T>()` has its own materializer. It reads at most two rows.
+    - 2+ rows throw `InvalidOperationException`, as NHibernate's `NonUniqueResultException`
+      does.
+    - 0 rows and SQL NULL are treated alike.
+    - A non-nullable value type (`UniqueResult<int>`, `UniqueResult<OrderId>`) throws, naming
+      `T` (D5).
+    - `UniqueResult<int?>` returns `null`.
+    - A reference type returns `null`. `T?` on an unconstrained `T` makes the compiler see
+      `UniqueResult<string>` as `string?`. The runtime cannot see reference nullability, so the
+      annotation is honest instead of a guess.
+  - `List<T>()`: SQL NULL in a non-nullable value type throws. Nullable and reference types read
+    `null`.
+  - A nullable struct outside the typed set (`UniqueResult<DateTimeOffset?>`) unwraps:
+    `IsDBNull`, then `GetFieldValue<DateTimeOffset>`, as generated `Hydrate` does. That path is
+    verified under Native AOT in Phase 4.
+- **Typed `ISQLQuery<TResult>`.**
+  - `UniqueResult()`: 0 rows return `null`, 2+ throw (NHibernate parity).
+  - `List()` returns a `List<TResult>` typed as `IList<TResult>`, as NHibernate does.
+  - `TResult : class`: a struct result cannot express "no row" in `UniqueResult()`, and a
+    `record struct` has two public constructors. So struct DTOs are rejected (Decision 7).
+- **`AsyncEnumerable`** (Torpor addition: NHibernate's `Enumerable<T>()` throws
+  `NotSupportedException` for SQL queries).
+  - It is an async iterator whose token parameter has `[EnumeratorCancellation]`, so
+    `.WithCancellation(ct)` and the argument are combined.
+  - It is lazy: the flush, the connection open and the execution happen on the first
+    `MoveNextAsync`.
+- **`ExecuteUpdate`** returns the driver's rows affected, as NHibernate's does.
+- **No LINQ-style `Single` or `FirstOrDefault`.** `UniqueResult` is NHibernate's
+  single-or-default. A first row of many is the user's `LIMIT 1`: native SQL is the user's.
+- **`ISession` is wrappable, not fakeable, for native SQL.**
+  - `PrepareSQLQuery` is a public, `[EditorBrowsable(Never)]` seam. A decorator (logging,
+    tracing, tenancy) forwards it and `CreateSQLQuery` to the inner session, so the handler binds
+    into the real session's command.
+  - `PreparedSqlQuery`, `ResultTransformer<T>` and the query classes have internal constructors.
+    A fake `ISession` that wraps no real one cannot build a query: its `PrepareSQLQuery` throws
+    `NotSupportedException`.
+  - A query needs the session's connection, transaction and catalog, so tests use a real session
+    over the fake ADO.NET classes, as `Torpor.Tests` does. This is documented on `ISession`.
+- **Deferred:** a sync stream, a per-query flush mode (`SetFlushMode`) and declared query spaces
+  (`AddSynchronizedQuerySpace`).
 
-## Decision 7: projection discovery
+## Decision 7: projections (`SetResultTransformer(Transformers.AliasToBean<T>())`)
 
-| | A. Interceptor on `ProjectTo<T>()` (chosen) | B. Attribute on the DTO | C. Registration in the infrastructure |
+NHibernate's `AliasToBean<T>` fills a DTO by reflection, which Native AOT cannot do. Torpor keeps
+the call shape and generates the reader.
+
+| | A. Interceptor on `Transformers.AliasToBean<T>()` (chosen) | B. Attribute on the DTO | C. Registration in the infrastructure |
 |---|---|---|---|
 | Dependency direction (spec §2, §6) | DTO references nothing | DTO assembly references `Torpor`: rejected for shared contracts | DTO references nothing |
-| What the generator sees (ADR-0003 finding 2) | public members, the same | the same | the same |
+| What the generator sees (ADR-0003 finding 2) | public members | the same | the same |
 | Open generic call sites | not rewritable | fine | fine |
-| User work | none | one attribute | one line per DTO |
+| User code | NHibernate's own call | an attribute | one line per DTO |
 
 **Decision: A.**
 
-- The generator already runs in every project that uses the API (ADR-0003). It finds each
-  `ProjectTo<T>()` with a concrete `T`, emits a projection reader for `T` and an interceptor that
-  passes it. This sets up the interceptor mechanism that intercepted queries (spec §5.3, style 1)
-  need too.
-- **Enabling.** The `Torpor` package adds `build/Torpor.props` and `buildTransitive/Torpor.props`
-  with `<InterceptorsNamespaces>$(InterceptorsNamespaces);Torpor.Generated</InterceptorsNamespaces>`.
-  SDK 11.0.100's `Microsoft.CSharp.Core.targets` passes that property to the compiler, and
+The generator already runs in every project that uses the API (ADR-0003). For each
+`Transformers.AliasToBean<T>()` with a concrete `T`, it emits a projection type and an
+interceptor. This also sets up the interceptor mechanism that intercepted queries (spec §5.3,
+style 1) need.
+
+**The public port the generated code implements**, following `IEntityPersistence`:
+
+```csharp
+public interface IProjection<TResult> where TResult : class      // Torpor.Sessions.Queries
+{
+    static abstract ProjectionShape Shape { get; }                // the accepted names per member
+    static abstract TResult Read(DbDataReader reader, ColumnMap columns, ValueConversions conversions);
+}
+
+public abstract class ResultTransformer<TResult> where TResult : class   // internal constructor
+{
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public static ResultTransformer<TResult> Generated<TProjection>()     // what the interceptor returns
+        where TProjection : IProjection<TResult>;
+}
+```
+
+- `ProjectionShape` (`Torpor.Sql`) lists each member's two accepted names. It is immutable,
+  like `EntityShape`.
+- `ValueConversions` (`Torpor.Conversion`) is per factory. Its public `Read<T>(DbDataReader,
+  int ordinal)` reads a single-column value object through Decision 5's registry.
+- `Generated<TProjection>()` wraps the internal adapter
+  `ProjectionRowReader<TResult, TProjection> : RowReader<TResult>`.
+- The interceptor is a generated method with the signature of the constructed call, returning
+  `ResultTransformer<OrderSummary>.Generated<OrderSummaryProjection>()`. That a non-generic
+  interceptor may intercept a generic call is *likely*; Phase 6 verifies it.
+
+**Enabling interceptors.**
+
+- The `Torpor` package ships `build/Torpor.targets` and `buildTransitive/Torpor.targets` with
+  `<InterceptorsNamespaces>$(InterceptorsNamespaces);Torpor.Generated</InterceptorsNamespaces>`.
+- They are `.targets`, not `.props`, so they are imported after the project body. A project that
+  sets the property without appending cannot erase Torpor's namespace.
+- SDK 11.0.100's `Microsoft.CSharp.Core.targets` passes the property to the compiler.
   `CSharpExtensions.GetInterceptableLocation` exists in the pinned Roslyn 4.14.0 without an
-  experimental flag (both checked). Projects in this repository that reference the generator as an
-  analyzer set the property themselves.
-- **Open generic call sites** (`ProjectTo<T>()` with `T` a type parameter) cannot be rewritten. The
-  generator reports a new diagnostic there. The body of an un-intercepted `ProjectTo<T>` throws
-  `NotSupportedException`, naming `T`.
-- **Supported DTO shapes**, through public members only:
-  - one public constructor, or a record's primary constructor, whose parameters are filled from
-    columns;
-  - public `set` or `init` properties not covered by the constructor;
-  - members of the typed set and the other provider types of ADR-0004;
-  - single-column value objects, read through Decision 5's registry.
-  - Nullability follows NRT: a non-nullable member rejects SQL NULL with a clear error. An
-    oblivious member is a diagnostic, like TORP0020.
-  - A multi-column value object member is a diagnostic in this plan.
-  - New TORP ids are defined in Phase 6 and recorded here.
+  experimental flag. Both were checked.
+- Projects in this repository that reference the generator as an analyzer set the property
+  themselves.
 
-## Decision 8: column matching and hydration (amends ADR-0004, Decision 4)
+**Open generic call sites** (`AliasToBean<T>()` with `T` a type parameter) cannot be rewritten.
+The generator reports a new diagnostic there. The body of the un-intercepted `AliasToBean<T>`
+throws `NotSupportedException`, naming `T`.
 
-- **Contract break.** `Hydrate(DbDataReader reader)` becomes
-  `Hydrate(DbDataReader reader, ColumnMap columns)`, plus
-  `static abstract TId ReadId(DbDataReader reader, ColumnMap columns)`.
-  - `ColumnMap` is a `readonly struct` in `Torpor.Sql` over an `int[]`: reader ordinal by shape
-    ordinal.
-  - Generated code reads `reader.GetGuid(columns[0])`.
-  - Get-by-id passes a cached identity map, `ColumnMap.Ordered(count)`, built once per entity. The
-    extra array read per column is measured in Phase 3.
-- **Identity map.** `EntityTracker.Load` reads the identifier first. A tracked identifier returns
-  the tracked instance and hydrates nothing, so its state is never overwritten (observed in
-  NHibernate). This also removes the discarded allocation noted in Context.
-- **Matching.** By name, ignoring case (PostgreSQL folds unquoted names to lower case).
-  - Entities use the mapped column names of `EntityShape`.
-  - DTO members accept the snake_case name of ADR-0002's convention (`PlacedAt` matches
-    `placed_at`) or the member name.
-  - A needed name found twice (a join) throws, naming it. The user aliases.
-- **Missing or extra.** A missing needed column throws before the first row is hydrated, naming
-  the missing and the returned columns. Entities need every mapped column, because a partial
-  entity would break dirty checking. Extra columns are ignored.
-- **Duplicate rows of one entity** (a join) give the same instance twice in a list, as in
-  NHibernate without `DistinctRootEntity`.
-- **Cache.** One cache per result type per factory, keyed by `CommandText`, bounded at 64 entries,
-  like the `UPDATE` cache. Past the bound a map is resolved per execution and not cached.
-  - Holes are always parameters, so a call site always produces the same text. Shapes grow with
-    call sites, not with values. The bound protects against conditional or future composed text.
-  - Each execution compares the reader's names with the cached ones. That is O(columns), with no
-    allocation. On a mismatch, for example `SELECT *` after a schema change, the map is resolved
-    again.
+**Supported DTOs: a class or a record class**, read through public members only. A struct is a
+diagnostic.
+
+- **The constructor.** Exactly one public constructor is used: the only one, or a record's
+  primary constructor. A record's copy constructor is ignored. More than one candidate is a
+  diagnostic.
+- **Properties.** Public `set` or `init` properties not covered by the constructor are filled
+  from columns.
+- **Member types.**
+  - The typed set and the other provider types of ADR-0004 are read directly.
+  - Any other type is read through `ValueConversions.Read<T>`: a registered value object
+    converts; an unregistered type goes to `GetFieldValue<T>`.
+  - A component throws at the first row (Decision 5).
+  - A build-time diagnostic for components is impossible across projects. The calling project
+    cannot tell a component from a converted value object, because mapping constructors are not
+    in metadata (ADR-0003 finding 4).
+- **Nullability.** It follows NRT.
+  - Unlike entity hydration, a DTO checks `IsDBNull` for every non-nullable member, and throws a
+    clear error naming the member and the column. Arbitrary SQL (outer joins) returns NULLs that
+    an entity's schema contract excludes.
+  - An oblivious member is a diagnostic, like TORP0020.
+- **Duplicate accepted names.** Two members that accept the same name (`UserId` and `UserID`
+  both accept `user_id`) are a diagnostic.
+- The new TORP ids are defined in Phase 6 and recorded here.
+
+## Decision 8: hydration and column matching (amends ADR-0004, Decision 4)
+
+**Hydration contract.**
+
+```csharp
+// IEntityPersistence<TEntity, TId, TSnapshot>
+static abstract TId ReadId<TColumns>(DbDataReader reader, TColumns columns)
+    where TColumns : struct, IColumnMap;
+static abstract TEntity Hydrate<TColumns>(DbDataReader reader, TColumns columns, TId id)
+    where TColumns : struct, IColumnMap;   // replaces Hydrate(DbDataReader)
+```
+
+- `IColumnMap` (`Torpor.Sql`) maps a shape ordinal to a reader ordinal. It has two structs:
+  - `OrderedColumns`: `columns[i]` is `i`, so after specialization get-by-id reads the same
+    constant ordinals as today;
+  - `ColumnMap`: backed by an `int[]`.
+- Native AOT and RyuJIT specialize a generic method per struct `TColumns`. That leaves no runtime
+  cost to measure and avoids a second break later. The cost is a second instantiation of the
+  hydrate code per entity.
+- **The key is read once.** `Hydrate` receives the identifier and never reads or converts the key
+  column again.
+  - On `Get`, the map was already missed. It calls `ReadId`, the row's own key, which stays
+    correct under a non-binary collation, then `Hydrate`, with no second identity-map probe.
+  - In a query, it calls `ReadId`, then `TryFind`.
+    - A hit returns the tracked instance and hydrates nothing, so its state is not overwritten
+      (that state is observed in NHibernate).
+    - A miss calls `Hydrate`.
+- This also removes the entity that `Load` allocates and throws away today.
+
+**Matching rules.**
+
+- Names match ignoring case, because PostgreSQL folds unquoted names to lower case.
+  - An entity accepts its mapped column names (`EntityShape`).
+  - A DTO member accepts its snake_case name (ADR-0002's convention: `PlacedAt` → `placed_at`)
+    or its member name.
+- Each needed item takes the result column that matches one of its names.
+  - None: missing.
+  - More than one (`placed_at` and `PlacedAt`, or a join's two `id` columns): ambiguous. It
+    throws, naming the columns. The user aliases.
+- **Missing or extra.**
+  - A missing needed column throws before the first row, naming the missing and the returned
+    columns.
+  - An entity needs every mapped column, because a partial entity would break dirty checking.
+  - Extra columns are ignored.
+- **Duplicate entity rows** (from a join) give the same instance twice in a list, as NHibernate
+  does without `DistinctRootEntity`.
+
+**Column-map cache.**
+
+- **Where it lives.**
+  - Entities: one cache per `CompiledEntity`.
+  - Projections: one cache per `ResultSlot<TResult>.Index`, a static slot like `EntitySlot`. It
+    indexes an array the compiled catalog grows lazily, copying it under a lock. A lookup is an
+    array read; there is no `Type` dictionary.
+- **Key.** `CommandText`. Holes are always parameters, so a call site always produces the same
+  text, and shapes grow with call sites, not with values.
+- **Bound.** 64 entries per result type, like the `UPDATE` cache. Past it, a map is resolved per
+  execution and not cached. The bound guards conditional or future composed text.
+- **Validation.** An entry stores the full header: every name, `FieldCount` long. Each execution
+  compares it with the reader, O(columns), with no allocation. On a mismatch (for example
+  `SELECT *` after a migration) the map is resolved again and replaces the entry. So a schema
+  change is resolved once, not on every execution.
 
 ## Decision 9: `FlushMode`
 
-`FlushMode` (`Torpor.Sessions`): `Auto` (default), `Commit`, `Manual`. It is a settable property
-of `ISession`, so it can change mid-session, as in NHibernate (observed).
+`FlushMode` (`Torpor.Sessions`) has three values: `Auto` (the default), `Commit` and `Manual`.
+
+- It is a settable property of `ISession`, so it can change mid-session, as in NHibernate
+  (observed).
+- The setter validates `Enum.IsDefined` (`ArgumentOutOfRangeException`).
+- The getter and setter throw on a disposed or discarded session, like every member.
+- Setting it is allowed while a reader is open, because it does no I/O.
 
 | Mode | Before a native query or command | At `ISessionTransaction.Commit` |
 |---|---|---|
 | `Auto` | flushes everything, inside or outside a transaction | flushes |
 | `Commit` | does not flush | flushes |
-| `Manual` | does not flush | does not flush; changes stay pending |
+| `Manual` | does not flush | does not flush; the changes stay pending |
 
-- **No query spaces.** Torpor does not parse native SQL. Under `Auto` every native statement sees
-  every pending change. A clean flush costs a scan and 0 B (ADR-0004). This deviates from
-  NHibernate (D1, D2).
-- **`Commit` flushes first unless `Manual`** (amends ADR-0004 Slice 3, NHibernate parity:
-  `SessionImpl.FlushBeforeTransactionCompletion`). Under `Manual` the changes stay pending after
-  the commit, and a later `Flush` writes them.
+- **No query spaces.** Torpor does not parse native SQL, so under `Auto` every native statement
+  sees every pending change. A clean flush costs one scan and 0 B (ADR-0004). This is D1 and D2.
+- **`Commit` flushes first unless the mode is `Manual`.** This amends ADR-0004 Slice 3, for
+  NHibernate parity (`SessionImpl.FlushBeforeTransactionCompletion`). Under `Manual` the changes
+  stay pending after the commit, and a later flush writes them. NHibernate does the same
+  (observed: `ManualKeepsTheChangesPendingAfterACommitForALaterFlush`).
 - **`FlushMode.Always` is rejected.** NHibernate's `Always` differs from `Auto` only by ignoring
-  query spaces. Torpor's `Auto` already ignores them, so `Always` would be a second name for the
-  same thing (D3). It returns if declared query spaces are added.
-- **The flush runs when a materializer executes**, not when `Sql(...)` builds the command.
-- **`ExecuteNonQuery` under `Auto`, outside a transaction, is atomic with its flush.**
-  - With no pending write, the command runs alone in autocommit: 1 round trip.
-  - With pending writes, the session starts its `ImplicitTransaction` (`EnsureStarted`), flushes
-    with the execution `WriteExecutionFactory.For(several, inTransaction: true)` picks (so even one
-    write joins it instead of autocommitting), runs the command in it and commits.
-  - On failure, `ImplicitTransaction`'s rules apply: rollback, the writes return to pending, and a
-    failed rollback or commit discards the session.
-  - So a failed call leaves no trace. One atomic `DbBatch` of the writes and the command would
-    save two round trips; it is deferred to a benchmark.
-- **A native query under `Auto` outside a transaction** flushes as `Flush()` does (all-or-nothing),
-  then runs. A query that fails after that leaves the flushed writes committed. Wrapping reads in a
-  transaction would hold it open across a stream.
+  query spaces. Torpor's `Auto` already ignores them, so it would be a second name for the same
+  thing (D3). It returns if declared query spaces are added.
+- **The flush runs when a result method executes**, never when `CreateSQLQuery` builds the
+  command.
+
+**Who decides the execution.** The selection follows `WriteExecutionFactory`. `FlushPolicy` is a
+singleton per mode, chosen by the setter. Its member `QueryExecution ExecutionFor(StatementKind
+kind, bool inTransaction)` picks a stateless `QueryExecution` singleton:
+
+| Mode | `Query` | `Command`, user transaction | `Command`, no transaction |
+|---|---|---|---|
+| `Auto` | `FlushThenExecute` | `FlushThenExecute` | `FlushWithCommand` |
+| `Commit`, `Manual` | `ExecuteOnly` | `ExecuteOnly` | `ExecuteOnly` |
+
+- **`FlushWithCommand`.**
+  - With no pending write, the command runs alone in autocommit: one round trip.
+  - With pending writes:
+    1. It starts the `ImplicitTransaction` (`EnsureStarted`).
+    2. It flushes with the execution `WriteExecutionFactory.For(several, inTransaction: true)`
+       picks, so even one write joins the transaction instead of autocommitting.
+    3. It runs the command in that transaction.
+    4. It commits.
+  - On failure, `ImplicitTransaction`'s rules apply. It rolls back and the writes return to
+    pending. A failed rollback or commit discards the session. So a failed call leaves no trace.
+  - Sending the writes and the command as one atomic `DbBatch` would save two round trips. It is
+    deferred to a benchmark.
+- **`FlushThenExecute`** flushes as `Flush()` does, then executes.
+  - Outside a transaction, a query is not wrapped, because that would hold a transaction open
+    across a stream. A query that fails after the flush leaves the flushed writes committed.
+  - **Caveat:** `INSERT … RETURNING` read through `UniqueResult` or `List` is a query, so outside
+    a transaction it is not atomic with its auto-flush. When that matters, use an explicit
+    transaction. This is documented.
+- **At commit,** `SessionTransaction` asks the policy (`FlushesAtCommit`), through
+  `ITransactionOwner`.
+- `QueryCommand`, `Session` and `SessionTransaction` never branch on the mode.
 - **`IFailureClassifier` is not involved.** A native command outside any transaction changes no
-  tracked state, so whether it applied does not affect the session. The failure propagates and
+  tracked state, so whether it applied does not affect the session. Its failure propagates and
   the session stays usable. Inside the implicit transaction, the rollback decides.
-- **The identity map stays stale after a native command**, as in NHibernate (observed). Documented.
+- **The identity map stays stale after a native command**, as in NHibernate (observed). This is
+  documented.
 
 ## Decision 10: a native statement that fails inside the user's transaction
 
-- Any exception from the driver while executing or reading a native statement makes the user's
-  transaction **rollback-only**, like a failed flush (ADR-0004): `Commit` throws
-  `InvalidOperationException`.
-- PostgreSQL has already aborted the transaction (later statements fail with `25P02`). NHibernate
-  then lets `Commit` succeed, reports `WasCommitted`, and commits nothing (observed). Torpor
-  refuses to report a rollback as a commit (D4).
-- Torpor's own errors do not mark it: a missing column, a cardinality error, a usage error. They
-  do not touch the database transaction.
+- **The boundary.** Exactly the exceptions that escape the driver's I/O calls (`ExecuteReader*`,
+  `ExecuteNonQuery*`, `Read*`, `NextResult*`) after Torpor's pre-I/O checks, whatever their type,
+  make the user's transaction **rollback-only**, like a failed flush (ADR-0004). `Commit` then
+  throws `InvalidOperationException`.
+  - **Included:** `DbException`, `IOException`, `TimeoutException`, and an
+    `OperationCanceledException` raised during those calls. Npgsql wraps a server cancellation
+    (`57014`) in it, and that cancellation aborts the PostgreSQL transaction.
+  - **Excluded:**
+    - the token check before any I/O;
+    - Torpor's own errors: a missing or ambiguous column, a cardinality error, a NULL in a
+      non-nullable value, a usage error;
+    - converter exceptions;
+    - `DbDataReader.Get*` failures such as `InvalidCastException`, which are client-side.
+    None of these touches the database transaction.
+- **A failure while streaming.** `MoveNextAsync` releases the reader before rethrowing, so the
+  user can call `Rollback` (Decision 11).
+- **Why.** PostgreSQL has already aborted the transaction: later statements fail with `25P02`.
+  NHibernate then lets `Commit` succeed, reports `WasCommitted`, and commits nothing (observed).
+  Torpor refuses to report a rollback as a commit (D4).
+- **`Session.Get` has the same gap today.** A driver error in `Get` or `GetAsync` inside the
+  user's transaction does not mark it. D4 covers it. Phase 2 fixes it, with the same boundary,
+  and generalizes the message "rollback-only because a flush inside it failed"
+  (`SessionTransaction`).
 - Savepoints, to continue after an error, are deferred.
 
 ## Decision 11: streaming and connection lifetime (closes ADR-0004's open item)
 
-- The session keeps one connection from first use to dispose, as today. A stream holds its reader
-  on that connection while it is enumerated.
-- `SessionConnection` records the open reader. While it is open, anything that needs the
-  connection throws `InvalidOperationException` ("a query result is still being read; finish or
-  dispose it"): a `Get` miss, `Flush`, another `Sql` execution, `BeginTransaction`, `Commit` and
-  `Rollback`. Npgsql has no MARS, so the driver would fail anyway, with a less clear error.
-- Identity-map hits and `Add` need no connection, so they stay allowed.
-- Disposing the session, or the transaction, closes the open reader first (best-effort), then
-  proceeds as today. Dispose therefore always works. Enumerating after that throws
-  `ObjectDisposedException`.
-- Entities hydrated by a stream join the identity map as they are read.
+- The session keeps one connection from first use to dispose (Decision 3's split rules). A stream
+  holds its reader on that connection while it is enumerated. Entities hydrated by a stream join
+  the identity map as they are read.
+- **The guard.** `SessionConnection` records the open reader. While it is open, these throw
+  `InvalidOperationException` ("a query result is still being read; finish or dispose it"):
+  - a `Get` miss;
+  - every `Flush`, even a clean one, so the rule has no exceptions;
+  - another query's execution;
+  - `BeginTransaction`;
+  - `ISessionTransaction.Commit` and `Rollback`. `SessionTransaction` asks its owner through a
+    new `ITransactionOwner.ThrowIfReading()` before touching the driver transaction.
+
+  Npgsql has no MARS, so the driver would fail anyway, with a less clear error.
+- **Allowed while reading:** identity-map hits, `Add` and `FlushMode`. They need no connection.
+- **Dispose always works.** Disposing the session or a transaction first closes the open reader,
+  best-effort.
+  - The sync path calls `ITransactionOwner.CloseReader()`.
+  - The async path calls `CloseReaderAsync()`, which uses `DbDataReader.DisposeAsync`, so
+    there is no sync-over-async (ADR-0004 Decision 6).
+  - Then it proceeds as today.
+- **After a forced close.** The stream records that its owner closed it. Its next `MoveNextAsync`
+  throws `ObjectDisposedException` itself, instead of relying on the driver's error (Npgsql
+  throws `InvalidOperationException` on a closed reader). The command's dispose is idempotent.
 
 ## Decision 12: where query execution lives
 
-Namespace `Torpor.Sessions.Queries` (internal), three composed axes, so they do not multiply into
-one class per combination:
+Namespace `Torpor.Sessions.Queries`, folder `src/Torpor/Sessions/Queries`. The public query API
+(`ISQLQuery`, `ISQLQuery<T>`, `SqlQueryHandler`, `PreparedSqlQuery`, `ResultTransformer<T>`,
+`Transformers`, `IProjection<T>`) and its internal types share it, because a namespace has no
+visibility. `ISession` and `FlushMode` stay in `Torpor.Sessions`. `ValueConversions` is in
+`Torpor.Conversion`; `IColumnMap`, `ColumnMap`, `OrderedColumns` and `ProjectionShape` are in
+`Torpor.Sql`.
+
+The execution is built from three composed axes, so they do not multiply into one class per
+combination. The internals are:
 
 1. **Row source.** `QueryCommand` executes the prepared command on the session connection, sync
-   or async. It enlists the transaction, applies the flush policy and records the open reader.
-2. **Row reader per result shape.** `RowReader<T>`: `Prepare(DbDataReader)` resolves the column
-   map once; `Read(DbDataReader)` reads one row. Implementations: entity (through the tracker),
-   projection (generated) and scalar.
-3. **Materializer per cardinality.** List, single, single-or-default, first-or-default and stream,
-   each sync and async, written once over `RowReader<T>`.
+   or async. It applies the `QueryExecution` that `FlushPolicy` picked, enlists the transaction,
+   applies Decision 10's boundary and records the open reader.
+2. **Row reader per result shape.** `RowReader<T>` has two members:
+   - `Prepare(DbDataReader)` resolves or validates the column map once per execution;
+   - `Read(DbDataReader)` reads one row.
 
-- **Flush policy.** `FlushPolicy` singletons (`AutoFlush`, `CommitFlush`, `ManualFlush`), chosen by
-  the `FlushMode` setter, following `WriteExecutionFactory`. `Session` and `SessionTransaction`
-  call the policy and do not branch on the mode.
-- **Cost.** `RowReader<T>.Read` is one virtual call per row, never per column. ADR-0004 rejected a
-  virtual call per row for get-by-id and dirty checking. Here it buys one materializer instead of
-  one per shape. Phase 5 benchmarks it against Dapper, and a struct reader can remove it if it
-  shows.
-- The public API is in `Torpor.Sessions`: `SqlQuery`, `SqlResults<T>`,
-  `TorporSqlInterpolatedHandler` and `FlushMode`. Value conversions are in `Torpor.Conversion`;
-  `ColumnMap` is in `Torpor.Sql`.
+   The implementations are the entity reader (through the tracker), `ProjectionRowReader<T,
+   TProjection>` and the scalar reader.
+3. **Materializer per cardinality.** List, unique result and stream, each sync and async, written
+   once over `RowReader<T>`. Scalar `UniqueResult<T>` has its own materializer (Decision 6).
 
-## Public contract breaks (pre-release, owner decision needed)
+**Cost.** `RowReader<T>.Read` is one virtual call per row, never per column.
 
-Each break ships as `refactor!:` or `feat!:`, as ADR-0004 did for the binder.
+- ADR-0004 rejected a virtual call per row for get-by-id and dirty checking.
+- Here it buys one set of materializers instead of one per shape.
+- Phase 5 benchmarks it against Dapper. A struct reader can remove it if it shows.
 
-| Type | Before | After |
-|---|---|---|
-| `ISqlDialect` | `SelectById`, `Insert`, `Update(EntityShape, …)` | `Render(SqlStatement, PlaceholderStyle)` |
-| `IEntityPersistence` | `Hydrate(DbDataReader)` | `Hydrate(DbDataReader, ColumnMap)` plus `ReadId(DbDataReader, ColumnMap)` |
-| `ISession` | n/a | `FlushMode` and `Sql` (additive for callers; it breaks other implementations) |
-| `ISessionTransaction.Commit` | always flushes first | flushes first unless `FlushMode.Manual` |
-| `MappingCatalog` | n/a | `AddConversion<TDomain, TProvider, TConverter>()`, called by generated code (additive) |
+## Public contract changes (pre-release, owner decision needed)
 
-Generated code changes with the generator, so user code is affected only where it implements
-`ISqlDialect` or calls `IEntityPersistence` directly.
+Breaks ship as `refactor!:` or `feat!:`, as ADR-0004 did for the binder.
+
+| Type | Before | After | Kind |
+|---|---|---|---|
+| `ISqlDialect` | `SelectById`, `Insert`, `Update(EntityShape, …)`; implementable anywhere | `QuoteIdentifier` plus an `internal` `Render(SqlStatement, PlaceholderStyle)`; implementable only in `Torpor` | break |
+| `IEntityPersistence` | `Hydrate(DbDataReader)` | `ReadId<TColumns>` and `Hydrate<TColumns>(reader, columns, id)` | break |
+| `ISessionTransaction.Commit` | always flushes first | flushes first unless `FlushMode.Manual` | break (behaviour) |
+| `ISession` | n/a | `FlushMode`, `CreateSQLQuery`, `PrepareSQLQuery` | additive for callers; breaks other implementations |
+| `MappingCatalog` | n/a | `AddConversion`, `AddNullableConversion`, `AddComponent` | additive |
+| `Torpor.Sessions.Queries` | n/a | `ISQLQuery`, `ISQLQuery<T>`, `SqlQueryHandler`, `PreparedSqlQuery`, `ResultTransformer<T>`, `Transformers`, `IProjection<T>` | additive |
+| `Torpor.Sql` / `Torpor.Conversion` | n/a | `IColumnMap`, `ColumnMap`, `OrderedColumns`, `ProjectionShape`, `ValueConversions` | additive |
+
+Generated code changes with the generator. User code is affected only where it implements
+`ISqlDialect` or `ISession`, or calls `IEntityPersistence` directly.
 
 ## Deviations from NHibernate (owner decision needed)
 
+### (a) Behaviour
+
 | # | NHibernate 5.7.1 (observed) | Torpor | Reason |
 |---|---|---|---|
-| D1 | Inside a transaction, `Auto` flushes before native SQL only when its query spaces (`AddSynchronizedQuerySpace`, `AddEntity`) intersect the pending changes; a plain `CreateSQLQuery` or `ExecuteUpdate` does not flush. | `Auto` flushes before every native statement. | Torpor does not parse native SQL, so it has no query spaces. NHibernate's rule then degenerates to "never flush" and returns stale results silently, which is the owner's stated expectation to avoid. A clean flush costs 0 B. |
-| D2 | Outside a transaction, no mode auto-flushes, not even `Always` (`AutoFlushIfRequired`: "do not auto-flush while outside a transaction"). | `Auto` flushes outside a transaction too; a command and its flush run in one implicit transaction. | A Torpor flush outside a transaction is all-or-nothing (ADR-0004); NHibernate's would be a series of autocommitted statements. A result should not depend on whether a transaction is open. **Alternative:** NHibernate parity (no auto-flush outside a transaction). |
+| D1 | Inside a transaction, `Auto` flushes before native SQL only when its query spaces (`AddSynchronizedQuerySpace`, `AddEntity`) intersect the pending changes. A plain `CreateSQLQuery(...).List()` or `ExecuteUpdate()` does not flush. | `Auto` flushes before every native statement. | Torpor does not parse native SQL, so it has no query spaces. NHibernate's rule would then degenerate to "never flush" and return stale results silently, which the owner wants to avoid. A clean flush costs 0 B. |
+| D2 | Outside a transaction, no mode auto-flushes, not even `Always` (`AutoFlushIfRequired`: "do not auto-flush while outside a transaction"). | `Auto` flushes outside a transaction too. `ExecuteUpdate` and its flush run in one implicit transaction. | A Torpor flush outside a transaction is all-or-nothing (ADR-0004); NHibernate's would be a series of autocommitted statements. A result should not depend on whether a transaction is open. **Alternative:** NHibernate parity (no auto-flush outside a transaction). |
 | D3 | `FlushMode.Always` exists. | Not offered. | It equals Torpor's `Auto` (D1). It returns with declared query spaces. |
-| D4 | After a native statement fails inside a transaction, `Commit` succeeds, `WasCommitted` is `true`, and nothing is committed. | The transaction becomes rollback-only, and `Commit` throws. | A commit must not report success for a transaction PostgreSQL rolled back. This matches ADR-0004's failed-flush rule. |
-| D5 | `UniqueResult<int?>` returns `null` on 0 rows, and `UniqueResult<int>` returns `0` for an SQL NULL. | `Scalar<T>` throws on 0 rows or NULL for a non-nullable value type; `SingleOrDefault` keeps NHibernate's 0-row behaviour. | A silent `0` for NULL hides data. `Scalar<int>` cannot represent "no value", so it says so. |
+| D4 | After a native statement fails inside a transaction, `Commit` succeeds, `WasCommitted` is `true`, and nothing is committed. | The transaction becomes rollback-only and `Commit` throws. The same holds for `Get` (Phase 2). | A commit must not report success for a transaction PostgreSQL rolled back. This matches ADR-0004's failed-flush rule. |
+| D5 | Scalar `UniqueResult<int>` returns `0` for an SQL NULL and for 0 rows. `UniqueResult<int?>` returns `null` for 0 rows. | `UniqueResult<T>` throws on 0 rows or NULL for a non-nullable value type. `int?`, reference types and typed `UniqueResult()` keep NHibernate's `null`. | A silent `0` hides data. `UniqueResult<int>` cannot represent "no value", so it says so. |
+
+### (b) Naming and shape
+
+| NHibernate | Torpor | Reason |
+|---|---|---|
+| `CreateSQLQuery(string)` plus `SetParameter("id", v)` and `:id` | `CreateSQLQuery($"… {v} …")`, the interpolated handler; no `string` overload | Every hole is a parameter: no injection through concatenation, no names to parse, zero boxing (Decision 3). |
+| `AddEntity(typeof(T))`, `AddEntity("p", typeof(T))` returning `ISQLQuery`, then `List<T>()` | `AddEntity<T>()` returning `ISQLQuery<T>`, then `List()` | Generic: no `System.Type`, AOT-safe, and the result type is stated once. There is no alias form, because Torpor does not parse `{p.*}`. |
+| `SetResultTransformer(Transformers.AliasToBean<T>())` returning `ISQLQuery`, filled by reflection | The same call, intercepted, returning `ISQLQuery<T>`; generated reader; constructors and `init` supported | Native AOT forbids reflection (Decision 7). |
+| `List<T>()`, `UniqueResult<T>()` on `ISQLQuery` | Kept for single-column results; entity and DTO results use `ISQLQuery<T>.List()` and `UniqueResult()` | Same names; the type comes from `AddEntity` or the transformer. |
+| `ListAsync`, `UniqueResultAsync`, `ExecuteUpdateAsync` return `Task` | The same names return `ValueTask` | ADR-0004 Decision 6. |
+| `Enumerable<T>()` (throws for SQL queries) | Addition: `ISQLQuery<T>.AsyncEnumerable()` | Streaming, which NHibernate lacks for SQL queries; named after `Enumerable`. |
+| `AddScalar`, `AddJoin`, `SetMaxResults`, `SetFirstResult`, `AddSynchronizedQuerySpace`, `SetFlushMode` | Not offered | They need SQL parsing or rewriting (`AddJoin`, paging), or are deferred (`SetFlushMode`, query spaces). Paging is the user's `LIMIT`/`OFFSET`. |
+| `FlushMode.Always`, `Unspecified`, `Never` | Not offered | D3; `Unspecified` has no use without per-query modes; `Never` is NHibernate's obsolete alias of `Manual`. |
+| `ISession` and its queries can be implemented freely | `ISession` is wrappable through `PrepareSQLQuery`, not fakeable for native SQL | A query needs the session's connection, transaction and catalog (Decision 6). |
 
 ## Deferred (with reasons)
 
-- Safe fragment composition and quoted identifiers (Decision 3): not needed by this plan's
-  scenarios. It needs a renumbering design.
-- Declared query spaces and per-query flush mode (Decision 9): only useful as an optimization of D1.
-- One atomic batch for flush plus command (Decision 9): an optimization, to be decided by a
-  benchmark.
-- A sync stream (Decision 6): can be added without a contract change.
-- Multi-column value objects in DTOs and as parameters (Decisions 5 and 7): need a column-expansion
-  rule.
-- Savepoints after a failed native statement (Decision 10).
-- A factory-wide default `FlushMode`: the session property is enough for this plan.
+- **Safe fragment composition and quoted identifiers** (Decision 3). No scenario of this plan
+  needs them, and they need a renumbering design.
+- **Declared query spaces, a per-query flush mode, and `FlushMode.Always`** (Decision 9). They
+  are only an optimization of D1.
+- **One atomic batch for the flush and the command** (Decision 9). It is an optimization, to be
+  decided by a benchmark.
+- **A sync stream** (Decision 6). It can be added without changing the contract.
+- **Expanding a multi-column value object** as a parameter, a scalar or a DTO member
+  (Decision 5). It needs a column-expansion rule. Until then, Torpor throws a clear error.
+- **Savepoints** after a failed native statement (Decision 10).
+- **A factory-wide default `FlushMode`.** The session property is enough for this plan.
 
 ## Consequences
 
-- Spec §5.1 and §5.2 are updated (this ADR). §4.1 and the README are updated at the end of the
-  plan.
-- Phase 3 implements Decision 1 and the hydration change of Decision 8. The rendered statements
-  must stay byte-identical.
-- Phase 4 implements Decisions 3 to 5, 9, 10 and 12 for scalars and commands. Phase 5 covers
-  entity results and Decision 11; Phase 6 covers projections (Decision 7).
-- The zero-boxing guarantee extends to parameters on drivers with generic parameters (Npgsql), as
-  for writes (spec §7 risk 6).
+- **Spec.** This revision updates spec §4 (hydration), §5 and §7 risk 3. §4.1 and the README are
+  updated at the end of the plan.
+- **Phases.**
+  - Phase 2 fixes the binder's `Nullable<T>` test (Decision 4) and `Get`'s rollback-only gap
+    (Decision 10).
+  - Phase 3 implements Decision 1 and Decision 8's hydration contract. The rendered statements
+    must stay byte-identical.
+  - Phase 4 implements Decisions 3, 4, 5, 9, 10 and 12 for scalars and `ExecuteUpdate`.
+  - Phase 5 covers entity results and Decision 11.
+  - Phase 6 covers projections (Decision 7).
+- **Zero boxing.** The guarantee extends to parameters on drivers with generic parameters
+  (Npgsql), as for writes (spec §7 risk 6).
+- **The reference project** (`tests/Torpor.Reference.NHibernate`) is part of `Torpor.slnx`. It
+  runs in CI's required `build` job and in the release workflow's test step; this is intended.
+  - NHibernate is pinned (`Directory.Packages.props`), so the run is deterministic.
+  - A change in the reference's behaviour must fail loudly, because ADR-0006's parity claims
+    rest on it.
+  - Filtering it out of `release.yml` would add a release-only step that cannot be run locally
+    first (`tasks/lessons.md`, 2026-12-03).
+  - The cost is one more `postgres:17-alpine` container and about 10 s per run.
 
 ## Evidence
 
 ### NHibernate 5.7.1, observed
 
-`tests/Torpor.Reference.NHibernate` (JIT only, net10.0, in `Torpor.slnx`, not an AOT suite) maps a
-`Parcel` with an assigned `Guid` identifier, so a saved parcel is inserted only by a flush. It uses
-`PostgreSQL83Dialect` and `NpgsqlDriver`, as the benchmark contender does, against a Testcontainers
-`postgres:17-alpine`. A native statement that sees the parcel proves a flush happened before it.
+`tests/Torpor.Reference.NHibernate` (namespace `Torpor.NHibernateReference`) is JIT only and
+targets net10.0. It is in `Torpor.slnx`, not in an AOT suite.
+
+- It maps a `Parcel` with an assigned `Guid` identifier, so a saved parcel is inserted only by a
+  flush.
+- It uses `PostgreSQL83Dialect` and `NpgsqlDriver`, as the benchmark contender does, against a
+  Testcontainers `postgres:17-alpine`.
+- A native statement that sees the parcel proves a flush happened before it.
+
 Run on 2026-12-04 with `dotnet test --project tests/Torpor.Reference.NHibernate -c Release`:
-23 passed, 0 failed.
+25 passed, 0 failed.
 
 | Test | Observed |
 |---|---|
-| `AutoFlushBeforeNativeSql.ASessionStartsInAutoMode` | default `FlushMode` is `Auto` |
+| `Flushing.AutoFlushBeforeNativeSql.ASessionStartsInAutoMode` | default `FlushMode` is `Auto` |
 | `…InsideATransactionAQueryWithNoQuerySpaceDoesNotFlush` | no flush (count 0) |
 | `…InsideATransactionAQuerySynchronizedOnTheTableFlushes` | flush (count 1) |
 | `…InsideATransactionAQuerySynchronizedOnAnotherTableDoesNotFlush` | no flush |
-| `…InsideATransactionAnEntityQueryFlushesTheEntityTable` | `AddEntity` flushes; the row returns the saved instance |
-| `…InsideATransactionAQuerySynchronizedOnTheTableFlushesADirtyEntity` | without spaces the old label; with them the changed label |
+| `…InsideATransactionAnEntityQueryFlushesTheEntityTable` | `AddEntity` flushes |
+| `…InsideATransactionAQuerySynchronizedOnTheTableFlushesADirtyEntity` | without spaces, the old label; with them, the changed label |
 | `…InsideATransactionACommandWithNoQuerySpaceDoesNotFlush` | `ExecuteUpdate` changes 0 rows |
 | `…InsideATransactionACommandSynchronizedOnTheTableFlushes` | `ExecuteUpdate` changes 1 row |
 | `…OutsideATransactionAQuerySynchronizedOnTheTableDoesNotFlush` | no flush |
 | `…OutsideATransactionAnEntityQueryDoesNotFlush` | no flush |
 | `…OutsideATransactionACommandSynchronizedOnTheTableDoesNotFlush` | no flush |
-| `FlushModesAtQueryAndCommit.AlwaysFlushesInsideATransactionBeforeAQueryWithNoQuerySpace` | flush |
+| `Flushing.FlushModesAtQueryAndCommit.AlwaysFlushesInsideATransactionBeforeAQueryWithNoQuerySpace` | flush |
 | `…AlwaysDoesNotFlushOutsideATransaction` | no flush |
 | `…CommitDoesNotFlushBeforeAQueryButFlushesAtCommit` | no flush before the query; committed at `Commit` |
 | `…ManualDoesNotFlushBeforeAQueryNorAtCommit` | no flush; nothing committed |
+| `…ManualKeepsTheChangesPendingAfterACommitForALaterFlush` | nothing committed by the first `Commit`; a later `Flush` and `Commit` write it |
 | `…AutoFlushesAtCommit` | committed |
-| `…TheModeCanChangeInTheMiddleOfASession` | `Manual` then `Auto` in one transaction: 0 then 1 |
-| `NativeSqlAndTheSessionState.AnEntityQueryReturnsTheLoadedInstanceWithoutOverwritingIt` | same instance; its in-memory label is kept |
+| `…TheModeCanChangeInTheMiddleOfASession` | `Manual`, then `Auto`, in one transaction: 0, then 1 |
+| `NativeSql.NativeSqlAndTheSessionState.AnEntityQueryReturnsTheLoadedInstanceWithoutOverwritingIt` | the same instance; its in-memory state is not overwritten |
 | `…ANativeCommandLeavesALoadedEntityStale` | 1 row changed; the loaded entity and `Get` keep the old label |
-| `…AFailedStatementInsideATransactionLetsCommitRunAndCommitsNothing` | `Commit` throws nothing, `WasCommitted` is `true`, no row committed |
-| `UniqueResultCardinality.NoRowGivesNull` | `UniqueResult<int?>` on 0 rows: `null` |
+| `…AFailedStatementInsideATransactionLetsCommitRunAndCommitsNothing` | `Commit` throws nothing, `WasCommitted` is `true`, no row committed. This rests on PostgreSQL turning that `COMMIT` into a rollback and on Npgsql not reporting it, as much as on NHibernate. |
+| `Results.UniqueResultCardinality.NoRowGivesNull` | `UniqueResult<int?>` on 0 rows: `null` |
+| `…NoRowReadAsAValueTypeGivesItsDefault` | `UniqueResult<int>` on 0 rows: `0`, no error |
 | `…TwoRowsThrow` | `NonUniqueResultException` |
 | `…NullReadAsAValueTypeGivesItsDefault` | `UniqueResult<int>` on an SQL NULL: `0`, no error |
 
@@ -441,8 +780,8 @@ Run on 2026-12-04 with `dotnet test --project tests/Torpor.Reference.NHibernate 
 The observations agree with the source:
 
 - [`SessionImpl.AutoFlushIfRequired`](https://github.com/nhibernate/nhibernate-core/blob/5.7.1/src/NHibernate/Impl/SessionImpl.cs#L1048-L1065)
-  returns early when `!ConnectionManager.IsInActiveTransaction` ("do not auto-flush while outside a
-  transaction"), before any mode is checked.
+  returns early when `!ConnectionManager.IsInActiveTransaction` ("do not auto-flush while outside
+  a transaction"), before any mode is checked.
 - [`ListCustomQuery`](https://github.com/nhibernate/nhibernate-core/blob/5.7.1/src/NHibernate/Impl/SessionImpl.cs#L1789-L1794)
   (native queries) and
   [`ExecuteNativeUpdate`](https://github.com/nhibernate/nhibernate-core/blob/5.7.1/src/NHibernate/Impl/SessionImpl.cs#L2306-L2313)
@@ -452,12 +791,15 @@ The observations agree with the source:
   It skips modes below `Auto`.
 - [`ActionQueue.AreTablesToBeUpdated`](https://github.com/nhibernate/nhibernate-core/blob/5.7.1/src/NHibernate/Engine/ActionQueue.cs#L319-L356)
   intersects each action's spaces with the query's, so an empty set never flushes.
-- The query's spaces are only those added by `AddSynchronizedQuerySpace`/`AddSynchronizedEntity*`
+- A query's spaces are only the ones added by `AddSynchronizedQuerySpace` or
+  `AddSynchronizedEntity*`
   ([`SQLCustomQuery`](https://github.com/nhibernate/nhibernate-core/blob/5.7.1/src/NHibernate/Loader/Custom/Sql/SQLCustomQuery.cs#L25-L40),
   [`SqlQueryImpl`](https://github.com/nhibernate/nhibernate-core/blob/5.7.1/src/NHibernate/Impl/SqlQueryImpl.cs#L393-L417)),
   plus the persister spaces of `AddEntity` returns
   ([`CustomLoader`](https://github.com/nhibernate/nhibernate-core/blob/5.7.1/src/NHibernate/Loader/Custom/CustomLoader.cs#L47-L58),
   line 105).
+- [`SqlQueryImpl.Enumerable<T>`](https://github.com/nhibernate/nhibernate-core/blob/5.7.1/src/NHibernate/Impl/SqlQueryImpl.cs#L196-L204)
+  throws `NotSupportedException` ("SQL queries do not currently support enumeration").
 - [`FlushBeforeTransactionCompletion`](https://github.com/nhibernate/nhibernate-core/blob/5.7.1/src/NHibernate/Impl/SessionImpl.cs#L2018-L2022)
   flushes at commit unless `FlushMode.Manual`.
 - The [`FlushMode` setter](https://github.com/nhibernate/nhibernate-core/blob/5.7.1/src/NHibernate/Impl/AbstractSessionImpl.cs#L343-L347)
@@ -465,8 +807,15 @@ The observations agree with the source:
 
 ### Torpor code checked for this ADR
 
-`ISqlDialect`, `PostgreSqlDialect`, `PlaceholderStyle`, `PlaceholderWriter`, `IParameterBinder`,
-`ParameterSink`, `EntityShape`, `EntityStatements`, `IEntityPersistence`, the generated
-`OrderPersistence.Hydrate` (`samples/Ordering`, Release), `EntityTracker`, `Session`,
-`SessionConnection`, `SessionTransaction`, `WriteExecutionFactory`, `SessionFactory`,
-`CompiledCatalog`, `EntitySlot`, `NpgsqlParameterBinder` and `NullParameterTypes`, at `0c45d96`.
+At `0c45d96`:
+
+- the dialect and binding ports: `ISqlDialect`, `PostgreSqlDialect`, `PlaceholderStyle`,
+  `PlaceholderWriter`, `IParameterBinder`, `ParameterSink`;
+- the catalog and statements: `EntityShape`, `EntityStatements`, `IEntityPersistence`,
+  `CompiledCatalog`, `EntitySlot`;
+- the generated `OrderPersistence.Hydrate` (`samples/Ordering`, Release);
+- the session: `EntityTracker`, `Session`, `SessionConnection`, `SessionTransaction` (its
+  rollback-only message), `WriteExecutionFactory`, `BatchInTransaction` (`EnsureStarted`),
+  `SessionFactory`;
+- the Npgsql adapter: `NpgsqlParameterBinder` (`NullParameter<T>`) and `NullParameterTypes`;
+- `IValueConverter` (`notnull` constraints).

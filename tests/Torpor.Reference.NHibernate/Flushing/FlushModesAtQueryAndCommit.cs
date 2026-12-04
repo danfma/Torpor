@@ -1,10 +1,11 @@
 using System;
 using System.Threading.Tasks;
 using NHibernate;
-using Torpor.Reference.NHibernate.Database;
-using Torpor.Reference.NHibernate.Parcels;
+using Torpor.NHibernateReference.Database;
+using Torpor.NHibernateReference.NativeSql;
+using Torpor.NHibernateReference.Parcels;
 
-namespace Torpor.Reference.NHibernate.Flushing;
+namespace Torpor.NHibernateReference.Flushing;
 
 /// <summary>
 /// Observes <see cref="FlushMode.Always"/>, <see cref="FlushMode.Commit"/> and
@@ -89,6 +90,32 @@ public sealed class FlushModesAtQueryAndCommit(ReferenceDatabase database)
         }
 
         await Assert.That(await database.CommittedLabelAsync(id)).IsNull();
+    }
+
+    [Test]
+    public async Task ManualKeepsTheChangesPendingAfterACommitForALaterFlush()
+    {
+        var id = Guid.NewGuid();
+
+        using (var session = database.Sessions.OpenSession())
+        {
+            session.FlushMode = FlushMode.Manual;
+
+            using (var first = session.BeginTransaction())
+            {
+                session.Save(Parcel.Labelled(id, "new"));
+                first.Commit();
+            }
+
+            await Assert.That(await database.CommittedLabelAsync(id)).IsNull();
+
+            using var second = session.BeginTransaction();
+
+            session.Flush();
+            second.Commit();
+        }
+
+        await Assert.That(await database.CommittedLabelAsync(id)).IsEqualTo("new");
     }
 
     [Test]
