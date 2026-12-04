@@ -217,9 +217,11 @@ No driver and no I/O: an in-memory `DbDataReader` positioned on one row.
 | Dapper row parser, then the same restoration | 70.14 ns | 69.49 ns | 73.36 ns | 75.64 ns | 320 B |
 
 Torpor allocates exactly what the hand-written code does (the entity), but takes about 9 ns more.
-Benchmark 0002 found the cause: the hand-written rows call the getters on the sealed in-memory
-reader, and Torpor receives a `DbDataReader`. Through `DbDataReader`, hand-written code is as slow
-as Torpor, and against the real Npgsql reader the two tie (see `0002-hydration.md`).
+Benchmark 0002 found the cause. The hand-written rows call the getters on the sealed in-memory
+reader, and Torpor receives a `DbDataReader`. Hand-written code that builds the order the same way
+through `DbDataReader` runs level with Torpor. Reaching `Hydrate` through the session's shared
+generic tracker adds 1 to 2 ns per row. Against the real Npgsql reader, Torpor is within 2% of
+hand-written code (see `0002-hydration.md`).
 
 ### ADR-0004 prototype 8, re-measured
 
@@ -317,11 +319,14 @@ the best JIT start-up it offers, with the compiled model and `EF.CompileAsyncQue
   runs (7.4 ms is 36.1 against 28.7 ms in the tabled run). The cause was not measured; building the session factory (catalog
   compilation, mapping verification and SQL rendering) is the first suspect.
 - **Hydration is 9 ns slower than hand-written code** with identical allocations. The hypothesis
-  at the time was shared generic code; benchmark 0002 measured it and found it wrong. The gap
-  comes from the benchmark's sealed in-memory reader. Hand-written code through `DbDataReader`
-  is as slow as Torpor, and against the real Npgsql reader the two tie under JIT (226.5 against
-  227.6 ns per row). Nine nanoseconds per row is invisible next to the driver, so it is a
-  development note, not a claim.
+  at the time was shared generic code with a lookup per call. Benchmark 0002 measured it:
+  - most of the gap comes from the benchmark's sealed in-memory reader;
+  - the `FromProvider` calls are inlined;
+  - the session's shared generic tracker call costs 1 to 2 ns once per row.
+
+  Against the real Npgsql reader, Torpor is within 2% of hand-written code (JIT x64 and Native AOT
+  arm64). Nine nanoseconds per row is invisible next to the driver, so it is a development note,
+  not a claim.
 
 ## After: single-statement flush
 

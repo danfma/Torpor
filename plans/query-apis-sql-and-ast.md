@@ -227,24 +227,26 @@ Done before the new paths exist, so they do not replicate known problems.
   about 10–12 ns in unpublished cloud calibration runs of 2026-12-04, to be re-measured and
   recorded here) and Npgsql `GetFieldValue<T>` allocations; record findings, and fix what is
   cheap, before Phases 5 and 6 add hydration paths.
-  Done, in `docs/benchmarks/0002-hydration.md` (macOS arm64, 2026-12-04):
-  - Re-measured on macOS arm64 only. The cloud (Linux x64) re-measure of the 10–12 ns
-    calibration gap is deferred: the cloud runner benchmarks one commit per sandbox, and these
-    rows have not been published yet. It will happen in the next published cloud run
-    (`scripts/run-benchmarks-cloud.sh`), with `HydrationBenchmarks` and `NpgsqlRowBenchmarks`.
-  - Cause: the benchmark, not the generated code. The hand-written rows used the sealed in-memory
-    reader; through `DbDataReader` they take 20.4 ns against Torpor's 21.5 ns (JIT), and 35.2
-    against 35.1 ns (Native AOT).
-  - Shared generics (`FromProvider`, the generic `Hydrate` wrapper): no measurable cost under JIT
-    or Native AOT. The hypothesis is refuted.
-  - Real Npgsql reader (new `NpgsqlRowBenchmarks`): Torpor 226.5 against hand-written 227.6 ns
-    per row (JIT), and 298.5 against 292.9 ns (Native AOT, the cost of `DbDataReader` dispatch).
+  Done, in `docs/benchmarks/0002-hydration.md` (2026-12-04; JIT on Linux x64, Docker cloud
+  sandbox, medium, 4 vCPU / 8 GiB; Native AOT on macOS arm64):
+  - Cloud re-measure done (it was deferred earlier). On x64 the in-memory gap is 9.2 ns, in line
+    with the 10–12 ns calibration runs.
+  - Cause: mostly the benchmark. The hand-written rows used the sealed in-memory reader. Built the
+    same way through `DbDataReader`, hand-written code takes 33.1 against Torpor's 33.9 ns (JIT
+    x64), and 36.3 against 35.7 ns (Native AOT).
+  - Shared generics: `FromProvider` is inlined (JIT disassembly) and costs nothing measurable. The
+    session's shape (a virtual call into shared generic tracker code, replicated in
+    `TorporThroughTracker`) costs 1.1 to 1.9 ns once per row, not once per call.
+  - Real Npgsql reader (new `NpgsqlRowBenchmarks`): Torpor is within 2% of hand-written code on
+    the sealed reader. That is 340.1 against 333.9 ns (JIT x64, noise of about 10 ns), and 306.0
+    against 301.8 ns (Native AOT).
   - `GetFieldValue<T>`: 0 B for `Guid`, `int`, `decimal` and `DateTimeOffset`; 48 B for an
     11-character `string`, the string itself, with either getter.
-  - No generator change (nothing cheap is left). The struct `IRowReader` proposal for Phase 3 is
-    recorded but not recommended (at most about 6 ns per row, under Native AOT only).
-  - Phase 3: judge `Hydrate<TColumns>` on `NpgsqlRowBenchmarks`. On the in-memory reader under JIT,
-    the replica measured 5 ns slower, an inlining artifact.
+  - No generator change (nothing cheap is left). Two Phase 3 proposals are recorded:
+    - hoist the row loop into the tracker (1 to 2 ns per row, unmeasured);
+    - a struct `IRowReader` (at most about 6 ns per row, under Native AOT only), not recommended.
+  - Phase 3: judge `Hydrate<TColumns>` (with `ReadId`) on `NpgsqlRowBenchmarks`. Under Native AOT
+    it is unmeasured; on the in-memory reader under JIT the replica was 5 ns slower.
 
 ### Verification Plan
 - `dotnet build -c Release --no-incremental` → 0 warnings, 0 errors.
@@ -269,8 +271,9 @@ What was done:
   (Decision 10), with fake-database and PostgreSQL (`lock_timeout`) tests.
 - `Torpor.Npgsql` declares `include="All"` on its `Torpor` dependency (Decision 7).
 - `MappingCatalog.TryGet` is gone; lookups go through `CompiledCatalog`.
-- The hydration gap was the benchmark's sealed in-memory reader, not generated code. Torpor ties
-  with hand-written code through `DbDataReader`, and against the real Npgsql reader.
+- The hydration gap was mostly the benchmark's sealed in-memory reader, not generated code.
+  Torpor runs level with hand-written code through `DbDataReader`, and is within 2% against the
+  real Npgsql reader. The session's shared generic tracker call costs 1 to 2 ns per row.
   `GetFieldValue<T>` allocates nothing for the value types Torpor reads. No generator change.
 
 Key decisions:
@@ -278,12 +281,15 @@ Key decisions:
 - Keep `DbDataReader` in ADR-0006's hydrate shape. A provider-typed struct reader would save at
   most about 6 ns per row, under Native AOT only, at the cost of a contract break and per-provider
   trackers (benchmark 0002).
+- For many-row reads (Phase 5), try hoisting the row loop into the tracker: one shared generic
+  call per query instead of per row (unmeasured proposal, benchmark 0002).
 
 To continue with zero context:
 
 - Start Phase 3. Judge `Hydrate<TColumns>` with `NpgsqlRowBenchmarks` (Phase 3 Verification Plan),
   not with the in-memory benchmark.
-- The cloud (Linux x64) re-measure of the hydration rows waits for the next published cloud run.
+- Benchmark JIT runs go through `scripts/run-benchmarks-cloud.sh` (Linux x64); Native AOT stays
+  local.
 
 ## Phase 3: Neutral SQL AST under the existing statements
 Status: Not started
@@ -356,11 +362,15 @@ Status: Not started
 ### Verification Plan
 - Build 0/0; all tests pass; `scripts/test-npgsql-aot.sh` exit 0 with 0 IL warnings.
 - A test proves the rendered statements are byte-identical to `main`'s (the primary criterion).
-- Hydration (ADR-0006 Decision 8, `Hydrate<TColumns>`): `NpgsqlRowBenchmarks.Torpor` and the
-  `NpgsqlRowBenchmarks.HandWritten*` rows, under JIT and Native AOT, on `main` and on the branch.
-  Pass when Torpor stays within the run-to-run margin of the hand-written rows. Benchmark 0002 tied
-  under JIT and found +1.9% against the sealed reader under Native AOT. Do not judge it on the
-  in-memory `HydrationBenchmarks`: under JIT that benchmark measures getter inlining (0002).
+- Hydration (ADR-0006 Decision 8, `Hydrate<TColumns>` with `ReadId<TColumns>`):
+  - **Rows.** `NpgsqlRowBenchmarks.Torpor`, `NpgsqlRowBenchmarks.TorporThroughTracker` (the
+    session's shape) and the `NpgsqlRowBenchmarks.HandWritten*` rows, updated to the new shape.
+  - **Runs.** On `main` and on the branch, JIT on the cloud sandbox and Native AOT locally.
+  - **Pass.** Torpor and TorporThroughTracker stay within the run-to-run margin of the
+    hand-written rows. Benchmark 0002's baseline: within 2% of the sealed reader, under JIT (x64)
+    and Native AOT (arm64).
+  - **Do not judge it on the in-memory `HydrationBenchmarks`.** Under JIT that benchmark measures
+    getter inlining (0002).
 - Performance: `--filter '*GetByIdBenchmarks.Torpor' '*LoadModifyFlushBenchmarks.Torpor'`, 4 interleaved runs of `main` and of the
   branch on the same machine and day, run locally with `scripts/run-benchmarks.sh` (the cloud
   runner benchmarks one commit per sandbox). Pass when the branch's allocated bytes and means fall
