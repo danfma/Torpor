@@ -4,6 +4,8 @@
 # BenchmarkDotNet, for example:
 #   scripts/run-benchmarks-cloud.sh -- --filter '*' --launchCount 3            # the published run
 #   scripts/run-benchmarks-cloud.sh --size large -- --filter '*GetById*' --job short
+#   scripts/run-benchmarks-cloud.sh --ttl 6h -- --filter '*EndToEnd*.Torpor' '*EndToEnd*.DapperAot' \
+#     --runtimes nativeaot10.0                                      # end-to-end under Native AOT
 #
 # Options:
 #   --size micro|small|medium|large|xl  sandbox shape (default medium: 4 vCPU / 8 GiB). The PostgreSQL
@@ -13,8 +15,11 @@
 #                                       sandbox is deleted, never left billing. It also ends a run
 #                                       that takes longer, so give long runs a longer TTL.
 #
-# JIT only: Native AOT runs (--runtimes nativeaot*) are rejected, since the sandbox does not install
-# the AOT toolchain. --artifacts is rejected too: results always come back from the default folder.
+# Native AOT: when an argument names a nativeaot runtime (only the command line is checked, not jobs
+# declared in code), the sandbox also installs clang and zlib1g-dev, the toolchain the ILCompiler
+# links with; JIT runs skip that step. Each AOT benchmark is compiled natively, so AOT runs take
+# longer: give them a longer --ttl. --artifacts is rejected: results always come back from the
+# default folder.
 #
 # Requires a signed-in sbx (run "sbx login" once in a terminal). The sandbox runs the image of the
 # "shell" kit, pinned by digest, on linux/amd64, receives the committed HEAD (git archive, so
@@ -32,6 +37,7 @@ sandbox=""
 creating=0
 poll_seconds=30
 staging=""
+aot=0
 
 # The image of sbx's "shell" kit, pinned by digest: the run does not change when the kit does, and
 # it does not depend on the CLI accepting the kit's descriptor (sbx 0.55 rejected a later one).
@@ -115,8 +121,9 @@ esac
 
 for argument in "$@"; do
   case "$(lowercase "$argument")" in
-    *nativeaot*) fail "Native AOT runs are not supported in the sandbox (JIT only)." 2 ;;
+    # First: a value such as --artifacts=/x/nativeaot must still be rejected.
     --artifacts*) fail "--artifacts is not supported: results come back from the default folder." 2 ;;
+    *nativeaot*) aot=1 ;;
   esac
 done
 
@@ -200,6 +207,19 @@ allowed=(
   # Image blobs come from the CDN host; a wildcard matches one label only, so it is named in full.
   registry-1.docker.io auth.docker.io '*.docker.io' production.cloudfront.docker.com
 )
+
+# The image's base libraries (libc6, zlib1g, gcc-14-base, libcrypt1...) are Docker Hardened Images
+# rebuilds (versions ending in +dhiN), and Debian's -dev packages depend on the exact Debian builds,
+# so clang cannot come from deb.debian.org. dhi.io, the image's own apt source (signed with a keyring
+# the image ships), has the matching -dev builds. BenchmarkDotNet's NativeAOT toolchain adds the
+# dnceng feed on pkgs.dev.azure.com to the restore of its generated project, and a source it cannot
+# reach fails that restore (the host opens all of Azure DevOps, not only that feed). Only AOT runs
+# reach either host, so JIT runs keep their setup. On AOT runs the shared apt-get update also sees
+# dhi.io, so ICU and curl may come as its +dhiN builds of the same Debian versions.
+if [ "$aot" = 1 ]; then
+  allowed+=(dhi.io pkgs.dev.azure.com)
+fi
+
 network=()
 
 for host in "${allowed[@]}"; do
@@ -235,6 +255,9 @@ remote "
   curl -fsSL https://builds.dotnet.microsoft.com/dotnet/scripts/v1/dotnet-install.sh -o /tmp/dotnet-install.sh
   bash /tmp/dotnet-install.sh --version '$sdk_version' --install-dir ~/.dotnet > /dev/null
   bash /tmp/dotnet-install.sh --channel '$runtime_channel' --runtime dotnet --install-dir ~/.dotnet > /dev/null
+  if [ '$aot' = 1 ]; then
+    sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends clang zlib1g-dev > /dev/null
+  fi
   docker info > /dev/null
 "
 

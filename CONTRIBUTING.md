@@ -47,15 +47,18 @@ scripts/measure-startup.sh                               # start-up and footprin
 
 To keep a run independent of how busy your machine is, `scripts/run-benchmarks-cloud.sh` runs the
 same `run-benchmarks.sh` on a throwaway Docker cloud sandbox (`sbx`, sign in once with `sbx login`).
-It benchmarks the committed `HEAD` under JIT only (no Native AOT toolchain in the sandbox), uses a
-medium sandbox (4 vCPU / 8 GiB, linux/amd64) by default, copies the results to
-`BenchmarkDotNet.Artifacts/cloud/<sandbox name>/`, and removes the sandbox on exit, also on failure
-or Ctrl+C. A `--ttl` deadline (default 4h) deletes the sandbox if the script itself dies; it also
-ends a run that takes longer, so give a long run a longer TTL.
+It benchmarks the committed `HEAD`, uses a medium sandbox (4 vCPU / 8 GiB, linux/amd64) by default,
+copies the results to `BenchmarkDotNet.Artifacts/cloud/<sandbox name>/`, and removes the sandbox on
+exit, also on failure or Ctrl+C. A `--ttl` deadline (default 4h) deletes the sandbox if the script
+itself dies; it also ends a run that takes longer, so give a long run a longer TTL. Native AOT runs
+(`--runtimes nativeaot10.0`) work too: the sandbox then also installs the AOT toolchain (clang,
+zlib1g-dev), and every benchmark is compiled natively first, so give them a longer `--ttl`.
 
 ```sh
 scripts/run-benchmarks-cloud.sh -- --filter '*' --launchCount 3          # the published run
 scripts/run-benchmarks-cloud.sh --size large -- --filter '*GetById*' --job short
+scripts/run-benchmarks-cloud.sh --ttl 6h -- --filter '*EndToEnd*.Torpor' '*EndToEnd*.DapperAot' \
+  --runtimes nativeaot10.0                                               # end-to-end, Native AOT
 ```
 
 The EF Core baseline (`benchmarks/Baselines/Ordering.EntityFrameworkCore`) commits its compiled
