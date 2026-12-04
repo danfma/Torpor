@@ -1,0 +1,162 @@
+using System;
+using System.Data.Common;
+using System.Diagnostics.CodeAnalysis;
+using BenchmarkDotNet.Attributes;
+using Npgsql;
+using Ordering.Domain.Orders;
+using Ordering.Persistence.Orders;
+using Torpor.Benchmarks.Database;
+
+namespace Torpor.Benchmarks.Hydration;
+
+/// <summary>
+/// Reads one seeded <c>orders</c> row through the real Npgsql reader, with no round trip per
+/// operation: the setup runs the query once and keeps the reader positioned on the row, which the
+/// default (non-sequential) behaviour lets every column be read again. It measures what the getters
+/// and the hydration code cost against the real driver, and what each getter allocates. A
+/// development guide, not a public claim.
+/// <para>
+/// The getter rows stay in this class on purpose: they share the positioned reader with the
+/// hydration rows, and they break a hydration row's cost down column by column in the same run.
+/// </para>
+/// </summary>
+[MemoryDiagnoser]
+public class NpgsqlRowBenchmarks : IDisposable
+{
+    private const string Query =
+        "SELECT id, number, status, notes, placed_at, version, total_amount, total_currency FROM orders WHERE id = $1";
+
+    // Typed as the abstract base, as Session holds its trackers.
+    private readonly EntityLoader<Order, OrderId> _loader =
+        new GeneratedEntityLoader<Order, OrderId, OrderSnapshot, OrderPersistence>();
+
+    private NpgsqlDataSource _dataSource = null!;
+    private NpgsqlConnection _connection = null!;
+    private NpgsqlCommand _command = null!;
+    private NpgsqlDataReader _reader = null!;
+
+    // The same reader typed as the base class, as Torpor's provider-neutral generated code sees it.
+    [SuppressMessage(
+        "Performance",
+        "CA1859:Use concrete types when possible for improved performance",
+        Justification = "The virtual and generic virtual calls are what this benchmark measures."
+    )]
+    private DbDataReader _row = null!;
+
+    [GlobalSetup]
+    public void OpenReader()
+    {
+        _dataSource = NpgsqlDataSource.Create(BenchmarkDatabase.ConnectionString);
+        _connection = _dataSource.OpenConnection();
+        _command = new NpgsqlCommand(Query, _connection);
+
+        _command.Parameters.Add(
+            new NpgsqlParameter<Guid> { TypedValue = SeedOrders.IdAt(SeedOrders.ReadRow).Value }
+        );
+
+        _reader = _command.ExecuteReader();
+
+        if (!_reader.Read())
+        {
+            throw new InvalidOperationException("The seeded order to read is missing.");
+        }
+
+        _row = _reader;
+
+        VerifyHydrated("Torpor", Torpor());
+        VerifyHydrated("Torpor through the tracker", TorporThroughTracker());
+        VerifyHydrated("Hand-written on NpgsqlDataReader", HandWrittenNpgsqlReader());
+        VerifyHydrated("Hand-written on DbDataReader", HandWrittenDbDataReader());
+    }
+
+    /// <summary>Torpor's generated <c>OrderPersistence.Hydrate</c>, through <see cref="DbDataReader"/>.</summary>
+    [Benchmark(Baseline = true)]
+    public Order Torpor() =>
+        GeneratedHydration.Hydrate<OrderPersistence, Order, OrderId, OrderSnapshot>(_row);
+
+    /// <summary>
+    /// The same generated <c>Hydrate</c>, reached as the session reaches it: a virtual call on an
+    /// abstract tracker whose override is shared generic code (a replica, see
+    /// <see cref="GeneratedEntityLoader{TEntity, TId, TSnapshot, TPersistence}"/>).
+    /// </summary>
+    [Benchmark]
+    public Order TorporThroughTracker() => _loader.Load(_row);
+
+    /// <summary>Hand-written, built like the generated code, on the sealed <see cref="NpgsqlDataReader"/>.</summary>
+    [Benchmark]
+    public Order HandWrittenNpgsqlReader() => HandWrittenHydration.Hydrate(_reader);
+
+    /// <summary>The same hand-written code through <see cref="DbDataReader"/>, as Torpor receives it.</summary>
+    [Benchmark]
+    public Order HandWrittenDbDataReader() => HandWrittenHydration.Hydrate(_row);
+
+    // One row per getter, each through DbDataReader as the generated code calls it: column 0 is
+    // uuid, 1 text, 3 nullable text, 4 timestamptz, 5 integer and 6 numeric.
+
+    [Benchmark]
+    public Guid GetGuid() => _row.GetGuid(0);
+
+    [Benchmark]
+    public Guid GetFieldValueGuid() => _row.GetFieldValue<Guid>(0);
+
+    [Benchmark]
+    public string GetString() => _row.GetString(1);
+
+    [Benchmark]
+    public string GetFieldValueString() => _row.GetFieldValue<string>(1);
+
+    [Benchmark]
+    public bool IsDBNull() => _row.IsDBNull(3);
+
+    /// <summary>The <c>timestamptz</c> column as Npgsql's default type, <see cref="DateTime"/>.</summary>
+    [Benchmark]
+    public DateTime GetDateTime() => _row.GetDateTime(4);
+
+    /// <summary>The same column as the type Torpor maps it to, <see cref="DateTimeOffset"/>.</summary>
+    [Benchmark]
+    public DateTimeOffset GetFieldValueDateTimeOffset() => _row.GetFieldValue<DateTimeOffset>(4);
+
+    [Benchmark]
+    public int GetInt32() => _row.GetInt32(5);
+
+    [Benchmark]
+    public int GetFieldValueInt32() => _row.GetFieldValue<int>(5);
+
+    [Benchmark]
+    public decimal GetDecimal() => _row.GetDecimal(6);
+
+    [Benchmark]
+    public decimal GetFieldValueDecimal() => _row.GetFieldValue<decimal>(6);
+
+    public void Dispose()
+    {
+        _reader?.Dispose();
+        _command?.Dispose();
+        _connection?.Dispose();
+        _dataSource?.Dispose();
+        GC.SuppressFinalize(this);
+    }
+
+    // Fails the run when the query's column order and the ordinals the code reads disagree.
+    private static void VerifyHydrated(string reader, Order order)
+    {
+        var row = SeedOrders.ReadRow;
+
+        var matches =
+            order.Id == SeedOrders.IdAt(row)
+            && order.Number.Value == SeedOrders.NumberAt(row)
+            && order.Status == OrderStatus.Placed
+            && order.Notes == SeedOrders.Notes
+            && order.PlacedAt == SeedOrders.PlacedAt
+            && order.Version == SeedOrders.Version
+            && order.Total.Amount == SeedOrders.AmountAt(row)
+            && order.Total.Currency.Value == SeedOrders.Currency;
+
+        if (!matches)
+        {
+            throw new InvalidOperationException(
+                $"{reader} hydrated an order that differs from seeded row {row}."
+            );
+        }
+    }
+}

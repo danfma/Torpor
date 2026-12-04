@@ -1,11 +1,11 @@
 using System;
 using System.Data.Common;
+using System.Diagnostics.CodeAnalysis;
 using BenchmarkDotNet.Attributes;
 using Dapper;
 using Ordering.Dapper.Orders;
 using Ordering.Domain.Orders;
 using Ordering.Persistence.Orders;
-using Torpor.Sessions;
 
 namespace Torpor.Benchmarks.Hydration;
 
@@ -17,18 +17,46 @@ namespace Torpor.Benchmarks.Hydration;
 public class HydrationBenchmarks : IDisposable
 {
     private readonly InMemoryOrderReader _reader = new();
+
+    // Typed as the abstract base, as Session holds its trackers.
+    private readonly EntityLoader<Order, OrderId> _loader =
+        new GeneratedEntityLoader<Order, OrderId, OrderSnapshot, OrderPersistence>();
+
     private Func<DbDataReader, OrderRow> _dapperRow = null!;
 
+    // The same reader typed as the base class, as Torpor's provider-neutral generated code sees it.
+    // Through the sealed type, the compiler calls this reader's tiny typed getters directly and
+    // inlines them, with no type guard and no generic virtual dispatch; see benchmark report 0002.
+    [SuppressMessage(
+        "Performance",
+        "CA1859:Use concrete types when possible for improved performance",
+        Justification = "The virtual and generic virtual calls are what this row measures."
+    )]
+    private DbDataReader _row = null!;
+
     [GlobalSetup]
-    public void PositionReader()
+    public void PositionReader() => PositionOnRow();
+
+    // Separate, so the other benchmarks also run under Native AOT: Dapper's parser emits IL.
+    [GlobalSetup(Target = nameof(Dapper))]
+    public void PrepareDapper()
     {
-        _reader.Read();
+        PositionOnRow();
         _dapperRow = _reader.GetRowParser<OrderRow>();
     }
 
     /// <summary>Torpor's generated <c>OrderPersistence.Hydrate</c>.</summary>
     [Benchmark(Baseline = true)]
-    public Order Torpor() => Hydrate<OrderPersistence, Order, OrderId, OrderSnapshot>(_reader);
+    public Order Torpor() =>
+        GeneratedHydration.Hydrate<OrderPersistence, Order, OrderId, OrderSnapshot>(_row);
+
+    /// <summary>
+    /// The same generated <c>Hydrate</c>, reached as the session reaches it: a virtual call on an
+    /// abstract tracker whose override is shared generic code (a replica, see
+    /// <see cref="GeneratedEntityLoader{TEntity, TId, TSnapshot, TPersistence}"/>).
+    /// </summary>
+    [Benchmark]
+    public Order TorporThroughTracker() => _loader.Load(_row);
 
     /// <summary>The same typed getters, written by hand: the floor for this entity.</summary>
     [Benchmark]
@@ -43,6 +71,20 @@ public class HydrationBenchmarks : IDisposable
             _reader.GetDecimal(6),
             _reader.GetString(7)
         );
+
+    /// <summary>
+    /// Hand-written, built like the generated code (<see cref="HandWrittenHydration"/>), on the sealed
+    /// reader.
+    /// </summary>
+    [Benchmark]
+    public Order HandWrittenSealedReader() => HandWrittenHydration.Hydrate(_reader);
+
+    /// <summary>
+    /// The same hand-written code through <see cref="DbDataReader"/>: the floor for provider-neutral
+    /// code.
+    /// </summary>
+    [Benchmark]
+    public Order HandWrittenDbDataReader() => HandWrittenHydration.Hydrate(_row);
 
     /// <summary>Hand-written with <c>GetFieldValue&lt;T&gt;</c> for every column.</summary>
     [Benchmark]
@@ -68,9 +110,9 @@ public class HydrationBenchmarks : IDisposable
         GC.SuppressFinalize(this);
     }
 
-    private static TEntity Hydrate<TPersistence, TEntity, TId, TSnapshot>(DbDataReader reader)
-        where TPersistence : IEntityPersistence<TEntity, TId, TSnapshot>
-        where TEntity : class
-        where TId : notnull, IEquatable<TId>
-        where TSnapshot : struct => TPersistence.Hydrate(reader);
+    private void PositionOnRow()
+    {
+        _reader.Read();
+        _row = _reader;
+    }
 }

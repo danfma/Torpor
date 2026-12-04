@@ -856,6 +856,18 @@ static abstract TEntity Hydrate<TColumns>(DbDataReader reader, TColumns columns,
 - Native AOT and RyuJIT specialize a generic method per struct `TColumns`. That leaves no runtime
   cost to measure and avoids a second break later. The cost is a second instantiation of the
   hydrate code per entity.
+  - *Note, 2026-12-04 (benchmark 0002).* The claim is qualified, not refuted.
+    - JIT, in-memory reader: a replica of this shape took about 5 ns more than today's
+      `Hydrate(DbDataReader)`, while it neither read nor converted the key. The ordinals reach the
+      getters through `columns[i]`, and the inliner decides before they fold to constants, so it
+      kept a getter as a call.
+    - Native AOT: unmeasured. The only numbers came from a closed-world throwaway program and
+      compared unequal work.
+    - The session will call `Hydrate<TColumns>` from shared tracker code. That costs 1 to 2 ns per
+      row today and should carry over.
+
+    Phase 3 judges `ReadId<TColumns>` plus `Hydrate<TColumns>` against today's `Hydrate` on
+    `NpgsqlRowBenchmarks`, under JIT and Native AOT. See `docs/benchmarks/0002-hydration.md`.
 - **The key is read once.** `Hydrate` receives the identifier and never reads or converts the key
   column again.
   - On `Get(requestedId)`, the map was already missed for `requestedId`. It calls `ReadId`, the

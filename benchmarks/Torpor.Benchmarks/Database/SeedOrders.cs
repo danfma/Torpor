@@ -28,6 +28,27 @@ public static class SeedOrders
     /// </summary>
     public const int FirstFlushedRow = 601;
 
+    /// <summary>The notes of every seeded row.</summary>
+    public const string Notes = "Seeded order";
+
+    /// <summary>The status every seeded row stores (placed).</summary>
+    public const string Status = "placed";
+
+    /// <summary>The currency of every seeded row's total.</summary>
+    public const string Currency = "BRL";
+
+    /// <summary>The version of every seeded row.</summary>
+    public const int Version = 1;
+
+    /// <summary>The time every seeded order was placed.</summary>
+    public static readonly DateTimeOffset PlacedAt = new(2026, 12, 1, 12, 0, 0, TimeSpan.Zero);
+
+    /// <summary>Gets the order number of the row with the given number (1-based).</summary>
+    public static string NumberAt(int row) => $"2026-{row:D6}";
+
+    /// <summary>Gets the total amount of the row with the given number (1-based).</summary>
+    public static decimal AmountAt(int row) => 99.90m + row;
+
     /// <summary>Gets the identifier of the row with the given number (1-based).</summary>
     public static OrderId IdAt(int row) =>
         OrderId.From(new Guid($"00000000-0000-4000-8000-{row:D12}"));
@@ -70,19 +91,17 @@ public static class SeedOrders
             "COPY orders (id, number, status, notes, placed_at, version, total_amount, total_currency) FROM STDIN (FORMAT BINARY)"
         );
 
-        var placedAt = new DateTimeOffset(2026, 12, 1, 12, 0, 0, TimeSpan.Zero);
-
         for (var row = 1; row <= Count; row++)
         {
             await writer.StartRowAsync();
             await writer.WriteAsync(IdAt(row).Value, NpgsqlDbType.Uuid);
-            await writer.WriteAsync($"2026-{row:D6}", NpgsqlDbType.Text);
-            await writer.WriteAsync("placed", NpgsqlDbType.Text);
-            await writer.WriteAsync("Seeded order", NpgsqlDbType.Text);
-            await writer.WriteAsync(placedAt, NpgsqlDbType.TimestampTz);
-            await writer.WriteAsync(1, NpgsqlDbType.Integer);
-            await writer.WriteAsync(99.90m + row, NpgsqlDbType.Numeric);
-            await writer.WriteAsync("BRL", NpgsqlDbType.Text);
+            await writer.WriteAsync(NumberAt(row), NpgsqlDbType.Text);
+            await writer.WriteAsync(Status, NpgsqlDbType.Text);
+            await writer.WriteAsync(Notes, NpgsqlDbType.Text);
+            await writer.WriteAsync(PlacedAt, NpgsqlDbType.TimestampTz);
+            await writer.WriteAsync(Version, NpgsqlDbType.Integer);
+            await writer.WriteAsync(AmountAt(row), NpgsqlDbType.Numeric);
+            await writer.WriteAsync(Currency, NpgsqlDbType.Text);
         }
 
         await writer.CompleteAsync();
