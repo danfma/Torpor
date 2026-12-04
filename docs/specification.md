@@ -332,6 +332,14 @@ corresponding feature is implemented.
    updates*, ADR-0004, "DbBatch flush"); topological ordering of
    `INSERT`/`UPDATE`/`DELETE` to respect foreign keys; ID strategies compatible with value objects
    (UUIDv7, HiLo, sequences).
+   - **Configurable batch size (NHibernate parity).** NHibernate caps a batch with
+     `adonet.batch_size` (0, the default, disables batching) and lets a session override it with
+     `ISession.SetBatchSize`. Torpor batches by default and sends a whole flush as one batch, with
+     no cap. Planned: a factory-wide batch size plus a per-session override, keeping "batch
+     everything" as the default.
+     - Once a cap splits a flush into several batches, the flush is no longer all-or-nothing
+       outside a transaction. The choice of execution then needs the write count, and it belongs
+       in `WriteExecutionFactory`, not in the executions (ADR-0004, "Not decided here").
 2. **Optimistic concurrency and transactions.** `Version` / `RowVersion` mapping without polluting
    the domain; soft delete and static global filters; transaction integration.
 3. **Mapping DSL in the infrastructure.** A static fluent syntax (`ClassMapping<T>` style) that
@@ -372,3 +380,18 @@ corresponding feature is implemented.
    - **Storage first, then queries.** Storage (mapping, hydration, binding, dirty checking) can
      ship before §5. Query support ships with §5, and both belong to the first JSON version.
    - **Later:** partial updates (`jsonb_set`) instead of rewriting the whole document.
+5. **Stateless session (NHibernate parity).** NHibernate's `IStatelessSession` is a session
+   without a unit of work, for bulk work such as imports and ETL:
+   - **No unit of work:** no first-level cache (identity map), no snapshots and so no dirty
+     checking, no cascades, and no events or interceptors.
+   - **Immediate writes:** `Insert`, `Update` and `Delete` each run their statement immediately.
+     There is no flush.
+   - **Detached reads:** `Get` and queries return entities the session does not track. Lazy
+     associations are not loaded.
+
+   Not the same feature as the `DbBatch` flush (item 1), which is how a stateful session sends its
+   flush. Torpor can reuse the generated persistence classes for hydration and binding. Without a
+   snapshot, an `Update` writes every mapped column. Open, decide in its ADR:
+   - the API shape (a separate `IStatelessSession` from `SessionFactory`, as in NHibernate);
+   - whether explicit batching is offered on top of immediate execution;
+   - how lazy references behave on detached entities.
