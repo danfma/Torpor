@@ -8,6 +8,7 @@
 #   scripts/run-benchmarks.sh --filter '*ParameterBinder*' '*IdentityMapHit*Torpor*' \
 #     '*CleanFlush*Torpor*' --runtimes nativeaot10.0 --launchCount 3  # unit of work, Native AOT
 # Under Native AOT only Torpor and Dapper.AOT run: EF Core, Dapper and NHibernate need reflection.
+# Exits 3 when a benchmark has no results (NA: BenchmarkDotNet could not build or run it).
 #
 # Database: TORPOR_BENCH_PG when set; otherwise one throwaway Docker container with fixed resource
 # limits (TORPOR_BENCH_CPUS, default 2; TORPOR_BENCH_MEMORY, default 2g), removed on exit, also on

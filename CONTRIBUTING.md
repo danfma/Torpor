@@ -52,7 +52,9 @@ copies the results to `BenchmarkDotNet.Artifacts/cloud/<sandbox name>/`, and rem
 exit, also on failure or Ctrl+C. A `--ttl` deadline (default 4h) deletes the sandbox if the script
 itself dies; it also ends a run that takes longer, so give a long run a longer TTL. Native AOT runs
 (`--runtimes nativeaot10.0`) work too: the sandbox then also installs the AOT toolchain (clang,
-zlib1g-dev), and every benchmark is compiled natively first, so give them a longer `--ttl`.
+zlib1g-dev), and every benchmark is compiled natively first, so give them a longer `--ttl`. Both
+scripts exit with 3 when a benchmark has no results (NA: BenchmarkDotNet could not build or run it,
+for example reflection under Native AOT); its log lists them under "Benchmarks with issues".
 
 ```sh
 scripts/run-benchmarks-cloud.sh -- --filter '*' --launchCount 3          # the published run

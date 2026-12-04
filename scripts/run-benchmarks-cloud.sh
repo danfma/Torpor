@@ -28,6 +28,9 @@
 # Results land in BenchmarkDotNet.Artifacts/cloud/<sandbox name>/ (git-ignored). The sandbox is
 # removed on exit, on failure, on Ctrl+C and on a closed terminal; only SIGKILL skips that, and then
 # the TTL deletes it.
+#
+# Exit status: run-benchmarks.sh's, which is 3 when a benchmark has no results (NA: BenchmarkDotNet
+# could not build or run it); 2 for a bad argument; 1 when the sandbox or the copy failed.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -341,6 +344,10 @@ patiently sbx --cloud cp "$sandbox:/home/agent/results.tar.gz" "$staging/results
   || fail "could not download the results."
 mkdir -p "$destination"
 tar xzf "$staging/results.tar.gz" -C "$destination"
+
+if [ "$status" = 3 ]; then
+  echo "run-benchmarks-cloud: some benchmarks have no results (NA); see \"Benchmarks with issues\" in $destination/bench.log." >&2
+fi
 
 echo "run-benchmarks-cloud: exit $status; results in $destination" >&2
 exit "$status"
