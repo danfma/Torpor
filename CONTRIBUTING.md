@@ -45,6 +45,17 @@ scripts/run-benchmarks.sh --filter '*' --launchCount 3   # BenchmarkDotNet, JIT,
 scripts/measure-startup.sh                               # start-up and footprint, 20 launches
 ```
 
+To keep a run independent of how busy your machine is, `scripts/run-benchmarks-cloud.sh` runs the
+same `run-benchmarks.sh` on a throwaway Docker cloud sandbox (`sbx`, sign in once with `sbx login`).
+It benchmarks the committed `HEAD`, uses a medium sandbox (4 vCPU / 8 GiB, linux/amd64) by default,
+copies the results to `BenchmarkDotNet.Artifacts/cloud/<sandbox>/`, and removes the sandbox on exit,
+also on failure. A `--ttl` deadline (default 4h) deletes it if the script itself dies.
+
+```sh
+scripts/run-benchmarks-cloud.sh -- --filter '*' --launchCount 3          # the published run
+scripts/run-benchmarks-cloud.sh --size large -- --filter '*GetById*' --job short
+```
+
 The EF Core baseline (`benchmarks/Baselines/Ordering.EntityFrameworkCore`) commits its compiled
 model. After changing `OrderEntityConfiguration`, regenerate it from that folder with dotnet-ef,
 which is not in the tool manifest so CI does not restore it:
