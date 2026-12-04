@@ -197,7 +197,7 @@ To continue with zero context:
   declared query spaces.
 
 ## Phase 2: Prerequisites carried over from the foundation plan
-Status: Not started
+Status: Complete
 
 Done before the new paths exist, so they do not replicate known problems.
 
@@ -228,6 +228,10 @@ Done before the new paths exist, so they do not replicate known problems.
   recorded here) and Npgsql `GetFieldValue<T>` allocations; record findings, and fix what is
   cheap, before Phases 5 and 6 add hydration paths.
   Done, in `docs/benchmarks/0002-hydration.md` (macOS arm64, 2026-12-04):
+  - Re-measured on macOS arm64 only. The cloud (Linux x64) re-measure of the 10–12 ns
+    calibration gap is deferred: the cloud runner benchmarks one commit per sandbox, and these
+    rows have not been published yet. It will happen in the next published cloud run
+    (`scripts/run-benchmarks-cloud.sh`), with `HydrationBenchmarks` and `NpgsqlRowBenchmarks`.
   - Cause: the benchmark, not the generated code. The hand-written rows used the sealed in-memory
     reader; through `DbDataReader` they take 20.4 ns against Torpor's 21.5 ns (JIT), and 35.2
     against 35.1 ns (Native AOT).
@@ -248,8 +252,38 @@ Done before the new paths exist, so they do not replicate known problems.
 - `scripts/test-npgsql-aot.sh` → exit 0, 0 IL warnings.
 - Hydration findings recorded in the benchmark report with same-run numbers.
 
+Result: items 1–5 landed in #27 (`096770c`) and were verified there (their notes above list
+the tests and mutations). Re-checked on `perf/hydration-gap`: item 6 changed no `src/` code: build 0/0, 726 tests with 0
+failed (40 skipped, the Native AOT suite, which runs through its script), csharpier clean, and
+the findings in `docs/benchmarks/0002-hydration.md` with same-run numbers.
+
 ### Phase Summary
-_(write when phase completes)_
+Complete. Items 1–5 landed in PR #27 (`096770c`); item 6 on `perf/hydration-gap`.
+
+What was done:
+
+- `EntityTrackers` (`Torpor.Sessions.Tracking`) holds the tracker registry outside `Session`.
+- `NpgsqlParameterBinder` routes `Nullable<X>` correctly: `AddNull<T>` tests
+  `!typeof(T).IsValueType`, and `Add<T>`/`AddNull<T>` reject `Nullable<X>` (ADR-0006, Decision 4).
+- A driver error escaping `Get`/`GetAsync` inside the user's transaction makes it rollback-only
+  (Decision 10), with fake-database and PostgreSQL (`lock_timeout`) tests.
+- `Torpor.Npgsql` declares `include="All"` on its `Torpor` dependency (Decision 7).
+- `MappingCatalog.TryGet` is gone; lookups go through `CompiledCatalog`.
+- The hydration gap was the benchmark's sealed in-memory reader, not generated code. Torpor ties
+  with hand-written code through `DbDataReader`, and against the real Npgsql reader.
+  `GetFieldValue<T>` allocates nothing for the value types Torpor reads. No generator change.
+
+Key decisions:
+
+- Keep `DbDataReader` in ADR-0006's hydrate shape. A provider-typed struct reader would save at
+  most about 6 ns per row, under Native AOT only, at the cost of a contract break and per-provider
+  trackers (benchmark 0002).
+
+To continue with zero context:
+
+- Start Phase 3. Judge `Hydrate<TColumns>` with `NpgsqlRowBenchmarks` (Phase 3 Verification Plan),
+  not with the in-memory benchmark.
+- The cloud (Linux x64) re-measure of the hydration rows waits for the next published cloud run.
 
 ## Phase 3: Neutral SQL AST under the existing statements
 Status: Not started
@@ -322,6 +356,11 @@ Status: Not started
 ### Verification Plan
 - Build 0/0; all tests pass; `scripts/test-npgsql-aot.sh` exit 0 with 0 IL warnings.
 - A test proves the rendered statements are byte-identical to `main`'s (the primary criterion).
+- Hydration (ADR-0006 Decision 8, `Hydrate<TColumns>`): `NpgsqlRowBenchmarks.Torpor` and the
+  `NpgsqlRowBenchmarks.HandWritten*` rows, under JIT and Native AOT, on `main` and on the branch.
+  Pass when Torpor stays within the run-to-run margin of the hand-written rows. Benchmark 0002 tied
+  under JIT and found +1.9% against the sealed reader under Native AOT. Do not judge it on the
+  in-memory `HydrationBenchmarks`: under JIT that benchmark measures getter inlining (0002).
 - Performance: `--filter '*GetByIdBenchmarks.Torpor' '*LoadModifyFlushBenchmarks.Torpor'`, 4 interleaved runs of `main` and of the
   branch on the same machine and day, run locally with `scripts/run-benchmarks.sh` (the cloud
   runner benchmarks one commit per sandbox). Pass when the branch's allocated bytes and means fall

@@ -33,7 +33,7 @@ a public claim.**
 
 Same host as benchmark 0001: Apple M1 Pro, 10 cores, 16 GB, macOS 26.7.3 (25G342); SDK 11.0.100,
 .NET 10.0.15 (Arm64 RyuJIT) and Native AOT with ILCompiler 10.0; BenchmarkDotNet 0.15.8 with
-`MemoryDiagnoser`, the default job and **one launch** (not `--launchCount 3`). PostgreSQL 17.11
+`MemoryDiagnoser` and the default job, with **one launch** except where a table says otherwise. PostgreSQL 17.11
 (`postgres:17-alpine`) in one container with `--cpus 2 --memory 2g`, Docker Desktop server
 29.10.1 (6 CPUs, 3.8 GiB VM), Npgsql 11.0.0. The host was not idle: its load average was 3 to 5
 during the runs. Standard deviations stayed under 3 ns, so the ratios below are stable, but the
@@ -141,7 +141,10 @@ too large to inline, so that part does not exist outside this benchmark.
 
 ### In-memory reader (`HydrationBenchmarks`)
 
-Same-run numbers, JIT and Native AOT:
+The JIT column comes from one run (`hydration-gap-jit`). The Native AOT column comes from a second
+run (`hydration-gap-aot-inmemory`): in the first Native AOT run these rows failed in their setup,
+because Dapper's row parser emits IL. The fix gave Dapper its own setup. Within each column the
+numbers are from the same run:
 
 | Method | JIT mean | JIT P50 / P95 | Native AOT mean | Native AOT P50 / P95 | Allocated |
 |---|---:|---:|---:|---:|---:|
@@ -170,6 +173,16 @@ too large to inline either way. Under Native AOT the sealed type saves 5.6 to 6.
 (about 2%), the cost of virtual dispatch. Both are invisible next to a 300 µs round trip. The
 272 B are the entity (104 B) and the four strings the driver decodes (168 B); the in-memory reader
 returns literals, hence its 104 B.
+
+**Run-to-run check.** The three hydration rows ran again under JIT with `--launchCount 3`
+(`hydration-gap-jit-launch3`), on a busier host (load average up to 25): Torpor 239.3 ns (P50 /
+P95 238.3 / 246.8 ns), hand-written on `NpgsqlDataReader` 238.8 ns (239.0 / 240.7 ns), and on
+`DbDataReader` 245.4 ns (246.0 / 248.4 ns), at 272 B each. The absolute numbers moved up by about
+5%. The order of the rows did not change: Torpor stays within 0.5 ns of the sealed reader. The recorded Native AOT command
+(below Method), re-run as a single invocation (`hydration-gap-aot-combined`, load average about
+10), also ran every row. It gave Torpor 36.20 ns against 22.94 ns sealed and 37.11 ns
+`DbDataReader` (in-memory), and 315.9 / 311.2 / 316.8 ns on the real reader. The order of the rows
+is the same, and the absolute numbers are 3 to 6% higher than in the tables.
 
 ### `GetFieldValue<T>` allocations through the real driver
 
@@ -213,6 +226,12 @@ between them (ADR-0004, Decision 2) does not need to change.
   shared code (the `EntityTracker` wrapper) cost nothing measurable in the throwaway project:
   26.87 ns through the shared wrapper against 27.66 ns direct (JIT), and 20.72 against 20.81 ns
   (Native AOT).
+- **ADR-0006's claim, qualified.** Decision 8 says that with `OrderedColumns`, "after
+  specialization get-by-id reads the same constant ordinals as today", and that specialization
+  "leaves no runtime cost to measure". The ordinals do fold to constants after inlining. But the
+  JIT decides whether to inline a getter before that, and on the in-memory reader it decides
+  differently, so the claim held under Native AOT and not under JIT here (next item). Whether it
+  holds against the real driver is for Phase 3 to measure.
 - **A trap for Phase 3's measurement.** On the in-memory reader under JIT, the `Hydrate<TColumns>`
   replica took 26.5 to 27.7 ns, 5 ns more than today's shape, although it does not read or convert
   the key. Its ordinals arrive through `columns[i]`, so the inliner no longer sees literal
@@ -226,13 +245,19 @@ The one cost left is dispatch through `DbDataReader`: up to about 6 ns per row u
 against Npgsql, and nothing under JIT. To remove it, the hydrate would take the adapter's reader
 as a struct type argument, for example
 `Hydrate<TReader, TColumns>(TReader reader, TColumns columns, TId id) where TReader : struct, IRowReader`,
-with `Torpor.Npgsql` providing `NpgsqlRowReader` over the sealed `NpgsqlDataReader`. A class type
-argument would not do: it runs as shared code, which neither the JIT nor ILC devirtualizes.
-Struct specialization makes every getter a direct call. It costs:
+with `Torpor.Npgsql` providing `NpgsqlRowReader` over the sealed `NpgsqlDataReader`. Under
+Native AOT a class type argument would not do: ILC compiles it as shared code and cannot
+devirtualize the getters there. (The JIT's dynamic PGO already guards and devirtualizes them,
+which is why JIT has nothing left to gain.) Struct specialization makes every getter a direct
+call. It costs:
 
 - a provider-level reader port in the core contract;
 - one hydrate instantiation per adapter and per `TColumns`;
-- a binary break in generated code.
+- a binary break in generated code;
+- carrying `TReader` up to the tracker. `Session` calls `EntityTracker<TEntity, TId>.Load(DbDataReader)`
+  through an abstract override. A struct reader needs either a generic virtual `Load<TReader>`,
+  which brings back the dispatch the change removes, or one tracker instantiated per provider and
+  entity, composed by the adapter, which moves the composition of the session into the adapter.
 
 **Recommendation: do not adopt it** unless a hydration-bound workload (thousands of rows per query
 under Native AOT) shows the 2% in a profile. Keep `DbDataReader` in ADR-0006's shape.
@@ -240,7 +265,8 @@ under Native AOT) shows the 2% in a profile. Keep `DbDataReader` in ADR-0006's s
 ## Not measured, and why
 
 - Linux and x64: the throwaway disassembly is Arm64 only, and `DisassemblyDiagnoser` does not run on
-  macOS.
+  macOS. The cloud re-measure of the 10–12 ns calibration gap is deferred to the next published
+  cloud run (`scripts/run-benchmarks-cloud.sh`), which will include both hydration classes.
 - Native AOT disassembly: the Native AOT numbers support the conclusions, but the ILC output was not
   inspected.
 - Rows with NULLs, and many rows per query: every seeded row is non-null, and the positioned reader
