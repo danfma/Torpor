@@ -172,7 +172,9 @@ remote "
   mkdir -p ~/torpor && tar xzf ~/source.tar.gz -C ~/torpor
   sudo apt-get update -qq > /dev/null 2>&1 || true
   sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq hostname bsdutils > /dev/null
-  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq curl ca-certificates libicu-dev > /dev/null
+  # ICU for .NET: the runtime package of whatever Debian release the image is on (libicuNN).
+  icu=\$(apt-cache search --names-only '^libicu[0-9]+\$' | cut -d ' ' -f 1 | sort -V | tail -n 1)
+  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq curl ca-certificates \"\$icu\" > /dev/null
   curl -fsSL https://builds.dotnet.microsoft.com/dotnet/scripts/v1/dotnet-install.sh -o /tmp/dotnet-install.sh
   bash /tmp/dotnet-install.sh --version $sdk_version --install-dir ~/.dotnet > /dev/null
   bash /tmp/dotnet-install.sh --channel $runtime_channel --runtime dotnet --install-dir ~/.dotnet > /dev/null
