@@ -29,11 +29,9 @@
 # removed on exit, on failure, on Ctrl+C and on a closed terminal; only SIGKILL skips that, and then
 # the TTL deletes it.
 #
-# Exit status: run-benchmarks.sh's when the run ended (0 measured; 3 when a benchmark has no results,
-# NA, or nothing ran; any other non-zero for a failed run); 1 when creating, uploading to, setting
-# up, starting or copying from the sandbox failed; 2 for a bad argument; 129, 130 or 143 when a
-# hang-up, Ctrl+C or TERM stopped the script; 4, over any of these, when the sandbox could not be
-# removed (the message names it and the command that removes it; its TTL deletes it at the latest).
+# Exit status: 0 measured, 1 local or sandbox failure, 2 bad argument, 3 benchmarks failed or nothing
+# ran, 4 sandbox not removed (over any other status), 5 the run failed inside the sandbox, 129/130/143
+# hang-up, Ctrl+C or TERM. CONTRIBUTING.md ("Run the benchmarks") lists every case behind each code.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -204,16 +202,23 @@ patiently() {
   return 1
 }
 
-# sbx 0.55 reports success when removing an unknown ID, and "not found" for an unknown name, which
-# means create never registered it: nothing to remove either way.
 remove_sandbox() {
-  local output
+  sbx --cloud rm --force "$1" > /dev/null 2>&1
+}
 
-  if output="$(sbx --cloud rm --force "$1" 2>&1)"; then
-    return 0
+# Removal is confirmed only by a listing that succeeds and shows neither the name nor the ID: sbx 0.55
+# reports success when removing an unknown ID, so a successful rm proves nothing.
+sandbox_absent() {
+  local listing json_array='^[[:space:]]*\['
+
+  listing="$(sbx --cloud ls --format json 2> /dev/null)" || return 1
+  [[ "$listing" =~ $json_array ]] || return 1
+
+  if grep -qF "\"$name\"" <<< "$listing"; then
+    return 1
   fi
 
-  [[ "$output" == *"not found"* ]]
+  ! { [ -n "$sandbox" ] && grep -qF "\"$sandbox\"" <<< "$listing"; }
 }
 
 cleanup() {
@@ -228,10 +233,16 @@ cleanup() {
   fi
 
   # A sandbox left behind bills until its TTL: exit 4 over any other status, so it is never missed.
+  # Removal by name fails when create never registered it; the listing then decides.
   if [ -n "$target" ]; then
-    if ! patiently remove_sandbox "$target" \
-      && ! { [ "$target" != "$name" ] && patiently remove_sandbox "$name"; }; then
-      echo "run-benchmarks-cloud: could not remove the sandbox $name (${sandbox:-no ID reported}); its --ttl of $ttl deletes it at the latest. Remove it now: sbx --cloud rm --force ${sandbox:-$name}" >&2
+    patiently remove_sandbox "$target" || true
+
+    if [ "$target" != "$name" ] && ! sandbox_absent; then
+      patiently remove_sandbox "$name" || true
+    fi
+
+    if ! patiently sandbox_absent; then
+      echo "run-benchmarks-cloud: could not confirm the removal of the sandbox $name (${sandbox:-no ID reported}); its --ttl of $ttl deletes it at the latest. Remove it now: sbx --cloud rm --force ${sandbox:-$name}" >&2
       status=4
     fi
   fi
@@ -251,9 +262,11 @@ remote() {
 }
 
 # Egress the sandbox needs: Debian packages, the .NET install script and builds, NuGet, Docker Hub.
+# dotnet-install.sh downloads GA builds from builds.dotnet.microsoft.com only (its aka.ms lookup falls
+# back to it); the retired dotnetcli.azureedge.net CDN is no longer among its feeds.
 allowed=(
   deb.debian.org security.debian.org
-  builds.dotnet.microsoft.com dotnetcli.azureedge.net '*.microsoft.com'
+  builds.dotnet.microsoft.com
   api.nuget.org '*.nuget.org'
   # Image blobs come from the CDN host; a wildcard matches one label only, so it is named in full.
   registry-1.docker.io auth.docker.io '*.docker.io' production.cloudfront.docker.com
@@ -311,7 +324,9 @@ remote "
     # BenchmarkDotNet 0.15.8 writes the dnceng feed (pkgs.dev.azure.com) into the NuGet.Config of its
     # generated NativeAOT project, as source nativeAotNuGetFeed; an unreachable source fails that
     # restore. The ILCompiler of a GA SDK comes from nuget.org, so the user configuration disables
-    # the feed instead of opening the host.
+    # the feed instead of opening the host. Coupled to BenchmarkDotNet: a new key name re-enables
+    # the feed, and a generated config with <clear/> (written when its toolchain sets
+    # useNuGetClearTag, which the command line does not) would also drop the nuget.org source here.
     mkdir -p ~/.nuget/NuGet
     cat > ~/.nuget/NuGet/NuGet.Config << 'NUGET'
 <?xml version='1.0' encoding='utf-8'?>
@@ -355,6 +370,7 @@ echo "run-benchmarks-cloud: running on $sandbox; polling every ${poll_seconds}s"
 # sandbox is gone or unreachable.
 failed_polls=0
 status=""
+run_ended=0
 
 while [ -z "$status" ]; do
   pause "$poll_seconds"
@@ -375,6 +391,8 @@ while [ -z "$status" ]; do
       if [ -z "$status" ] || [ "$status" -gt 255 ]; then
         echo "run-benchmarks-cloud: could not read the run's exit status; treating it as failed." >&2
         status=1
+      else
+        run_ended=1
       fi
       ;;
     running)
@@ -382,8 +400,8 @@ while [ -z "$status" ]; do
       remote 'tail -n 1 ~/bench.log 2> /dev/null' 2> /dev/null | cut -c1-160 >&2 || true
       ;;
     stopped)
-      echo "run-benchmarks-cloud: the run stopped without an exit status; fetching its log." >&2
-      status=1
+      echo "run-benchmarks-cloud: the run stopped without an exit status (killed?); fetching its log." >&2
+      status=5
       ;;
     *)
       failed_polls=$((failed_polls + 1))
@@ -409,8 +427,17 @@ patiently sbx --cloud cp "$sandbox:/home/agent/results.tar.gz" "$staging/results
 mkdir -p "$destination" && tar xzf "$staging/results.tar.gz" -C "$destination" \
   || fail "could not unpack the results into $destination."
 
-if [ "$status" = 3 ]; then
-  echo "run-benchmarks-cloud: benchmarks without results (NA, or nothing ran); see the end of $destination/bench.log." >&2
+# run-benchmarks.sh's own failures (PostgreSQL did not start, the build failed, the host crashed)
+# become 5, so they cannot be mistaken for this script's 1, 129, 130 or 143.
+if [ "$run_ended" = 1 ]; then
+  case "$status" in
+    0) ;;
+    3) echo "run-benchmarks-cloud: benchmarks failed or nothing ran; see the end of $destination/bench.log." >&2 ;;
+    *)
+      echo "run-benchmarks-cloud: the run failed inside the sandbox (run-benchmarks.sh exited $status); see $destination/bench.log." >&2
+      status=5
+      ;;
+  esac
 fi
 
 echo "run-benchmarks-cloud: exit $status; results in $destination" >&2

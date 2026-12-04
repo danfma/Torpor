@@ -61,15 +61,27 @@ scripts/run-benchmarks-cloud.sh -- --filter '*EndToEnd*.Torpor' '*EndToEnd*.Dapp
   --runtimes nativeaot10.0                                               # end-to-end, Native AOT
 ```
 
-Both scripts exit with 0 when every selected benchmark was measured and with 3 when one failed (NA:
-BenchmarkDotNet could not build or run it, for example reflection under Native AOT; or one of its
-launches failed after an earlier one measured) or nothing ran (a filter that matches nothing,
-arguments BenchmarkDotNet rejects); the end of the log lists what failed. An information request
-(`--info`, `--help` or `--version` alone, or `--list flat|tree` with at most a `--filter`) exits
-with 0. The cloud script also exits with 1 when creating, uploading to, setting up, starting or
-copying from the sandbox fails, 2 for a bad argument, 129, 130 or 143 when a hang-up, Ctrl+C or TERM
-stops it, and 4, over any other status, when it could not remove the sandbox: the message names the
-sandbox and the command that removes it, and its TTL deletes it at the latest.
+Exit codes of `scripts/run-benchmarks.sh`:
+
+| Code | Meaning |
+| --- | --- |
+| 0 | Every selected benchmark was measured, or the arguments were an information request: `--info`, `--help` or `--version` alone, or `--list flat`/`--list tree` with at most one filter (`--filter` or `-f` with its patterns, or `--filter=pattern`). |
+| 1 | Docker is not running and `TORPOR_BENCH_PG` is not set; the PostgreSQL container stopped or was not ready within 60 s; or the benchmark project failed to build. |
+| 3 | A benchmark failed: NA (BenchmarkDotNet could not build or run it, for example reflection under Native AOT), one of its launches failed after an earlier one measured, or one of its processes exited with a non-zero code. Also a critical validation error, or nothing ran (a filter that matches nothing, arguments BenchmarkDotNet rejects). The end of the log lists what failed. |
+| 130, 143 | Ctrl+C or TERM stopped it. |
+| Any other | The benchmark host crashed before BenchmarkDotNet reported, for example a store verification failed. |
+
+Exit codes of `scripts/run-benchmarks-cloud.sh` (the results are copied back for 0, 3 and 5):
+
+| Code | Meaning |
+| --- | --- |
+| 0 | `run-benchmarks.sh` exited with 0 in the sandbox. |
+| 1 | A local or sandbox step failed: reading the SDK version or the benchmark TargetFramework from `HEAD`, `git archive`, creating the sandbox or reading its ID, uploading the source, the setup (packages, .NET, Docker), starting the run, packaging, downloading or unpacking the results; contact with the sandbox was lost (five failed polls in a row); the `--ttl` elapsed before the run ended; or the run's exit status could not be read. |
+| 2 | A bad argument: an unknown option, an invalid `--size` or `--ttl`, nothing after `--`, or `--artifacts` (`-a`). |
+| 3 | `run-benchmarks.sh` exited with 3 in the sandbox (see above). |
+| 4 | The sandbox's removal could not be confirmed: removing it failed, or listing the sandboxes failed or still shows it. It overrides any other code; the message names the sandbox and the command that removes it, and its TTL deletes it at the latest. |
+| 5 | The run failed inside the sandbox: `run-benchmarks.sh` exited with a code other than 0 or 3 (PostgreSQL did not start, the build failed, the host crashed), or the run stopped without an exit status (killed, for example out of memory). |
+| 129, 130, 143 | A hang-up, Ctrl+C or TERM stopped the script. |
 
 The EF Core baseline (`benchmarks/Baselines/Ordering.EntityFrameworkCore`) commits its compiled
 model. After changing `OrderEntityConfiguration`, regenerate it from that folder with dotnet-ef,
