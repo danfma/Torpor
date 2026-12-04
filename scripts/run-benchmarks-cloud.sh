@@ -15,11 +15,11 @@
 #                                       on timeout the sandbox is deleted, never left billing. It also
 #                                       ends a run that takes longer, so give long runs a longer TTL.
 #
-# Native AOT: when --runtimes names a nativeaot moniker (--runtimes nativeaot10.0, -r nativeaot10.0
-# or --runtimes=nativeaot10.0; jobs declared in code are not detected), the sandbox also installs
-# clang and zlib1g-dev, the toolchain the ILCompiler links with; JIT runs skip that step. Each AOT
-# benchmark is compiled natively for minutes, so the default --ttl rises to 6h. --artifacts is
-# rejected: results always come back from the default folder.
+# Native AOT: when --runtimes names a nativeaot moniker (--runtimes nativeaot10.0, -r nativeaot10.0,
+# -rnativeaot10.0 or --runtimes=nativeaot10.0; jobs declared in code are not detected), the sandbox
+# also installs clang and zlib1g-dev, the toolchain the ILCompiler links with; JIT runs skip that
+# step. Each AOT benchmark is compiled natively for minutes, so the default --ttl rises to 6h.
+# --artifacts (-a) is rejected: results always come back from the default folder.
 #
 # Requires a signed-in sbx (run "sbx login" once in a terminal). The sandbox runs the image of the
 # "shell" kit, pinned by digest, on linux/amd64, receives the committed HEAD (git archive, so
@@ -32,7 +32,8 @@
 # Exit status: run-benchmarks.sh's when the run ended (0 measured; 3 when a benchmark has no results,
 # NA, or nothing ran; any other non-zero for a failed run); 1 when creating, uploading to, setting
 # up, starting or copying from the sandbox failed; 2 for a bad argument; 129, 130 or 143 when a
-# hang-up, Ctrl+C or TERM stopped the script.
+# hang-up, Ctrl+C or TERM stopped the script; 4, over any of these, when the sandbox could not be
+# removed (the message names it and the command that removes it; its TTL deletes it at the latest).
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -128,11 +129,12 @@ esac
 [ $# -gt 0 ] || fail "pass the BenchmarkDotNet arguments after --." 2
 
 # Native AOT only from the values of --runtimes (-r): a filter naming a NativeAot benchmark is not one.
+# Long options take --name=VALUE, short ones -xVALUE (CommandLineParser 2.9.1, case-insensitive here).
 for argument in "$@"; do
   value="$(lowercase "$argument")"
 
   case "$value" in
-    --artifacts*) fail "--artifacts is not supported: results come back from the default folder." 2 ;;
+    --artifacts* | -a*) fail "--artifacts (-a) is not supported: results come back from the default folder." 2 ;;
     --runtimes | -r)
       runtimes=1
       continue
@@ -140,6 +142,11 @@ for argument in "$@"; do
     --runtimes=*)
       runtimes=1
       value="${value#--runtimes=}"
+      ;;
+    -r*)
+      # CommandLineParser 2.9.1 reads -rVALUE as -r VALUE (and -r=VALUE as the value =VALUE).
+      runtimes=1
+      value="${value#-r}"
       ;;
     -*)
       runtimes=0
@@ -175,6 +182,40 @@ runtime_channel="$(checked_version "the TargetFramework of Torpor.Benchmarks" "$
 name="torpor-bench-$(date -u +%Y%m%d-%H%M%S)-$$-$RANDOM"
 staging="$(mktemp -d)"
 
+# Interruptible: a signal ends the wait at once instead of after the sleep.
+pause() {
+  sleep "$1" &
+  wait $!
+}
+
+# Retries a step whose loss would throw away a finished run (results, exit status) or leak the
+# sandbox.
+patiently() {
+  local attempt
+
+  for attempt in 1 2 3; do
+    if "$@"; then
+      return 0
+    fi
+
+    [ "$attempt" -eq 3 ] || pause 10
+  done
+
+  return 1
+}
+
+# sbx 0.55 reports success when removing an unknown ID, and "not found" for an unknown name, which
+# means create never registered it: nothing to remove either way.
+remove_sandbox() {
+  local output
+
+  if output="$(sbx --cloud rm --force "$1" 2>&1)"; then
+    return 0
+  fi
+
+  [[ "$output" == *"not found"* ]]
+}
+
 cleanup() {
   local status=$? target="$sandbox"
 
@@ -186,10 +227,12 @@ cleanup() {
     target="$name"
   fi
 
+  # A sandbox left behind bills until its TTL: exit 4 over any other status, so it is never missed.
   if [ -n "$target" ]; then
-    if ! sbx --cloud rm --force "$target" > /dev/null 2>&1 \
-      && ! { [ "$target" != "$name" ] && sbx --cloud rm --force "$name" > /dev/null 2>&1; }; then
-      echo "run-benchmarks-cloud: could not remove $target; run: sbx --cloud rm --force $name" >&2
+    if ! patiently remove_sandbox "$target" \
+      && ! { [ "$target" != "$name" ] && patiently remove_sandbox "$name"; }; then
+      echo "run-benchmarks-cloud: could not remove the sandbox $name (${sandbox:-no ID reported}); its --ttl of $ttl deletes it at the latest. Remove it now: sbx --cloud rm --force ${sandbox:-$name}" >&2
+      status=4
     fi
   fi
 
@@ -207,27 +250,6 @@ remote() {
   sbx --cloud exec "$sandbox" bash -c "$1"
 }
 
-# Interruptible: a signal ends the wait at once instead of after the sleep.
-pause() {
-  sleep "$1" &
-  wait $!
-}
-
-# Retries a remote step whose loss would throw away a finished run (results, exit status).
-patiently() {
-  local attempt
-
-  for attempt in 1 2 3; do
-    if "$@"; then
-      return 0
-    fi
-
-    [ "$attempt" -eq 3 ] || pause 10
-  done
-
-  return 1
-}
-
 # Egress the sandbox needs: Debian packages, the .NET install script and builds, NuGet, Docker Hub.
 allowed=(
   deb.debian.org security.debian.org
@@ -240,13 +262,11 @@ allowed=(
 # The image's base libraries (libc6, zlib1g, gcc-14-base, libcrypt1...) are Docker Hardened Images
 # rebuilds (versions ending in +dhiN), and Debian's -dev packages depend on the exact Debian builds,
 # so clang cannot come from deb.debian.org. dhi.io, the image's own apt source (signed with a keyring
-# the image ships), has the matching -dev builds. BenchmarkDotNet's NativeAOT toolchain adds the
-# dnceng feed on pkgs.dev.azure.com to the restore of its generated project, and a source it cannot
-# reach fails that restore (the host opens all of Azure DevOps, not only that feed). Only AOT runs
-# reach either host, so JIT runs keep their setup. On AOT runs the shared apt-get update also sees
-# dhi.io, so ICU and curl may come as its +dhiN builds of the same Debian versions.
+# the image ships), has the matching -dev builds. Only AOT runs reach it, so JIT runs keep their
+# setup. On AOT runs the shared apt-get update also sees dhi.io, so ICU and curl may come as its
+# +dhiN builds of the same Debian versions.
 if [ "$aot" = 1 ]; then
-  allowed+=(dhi.io pkgs.dev.azure.com)
+  allowed+=(dhi.io)
 fi
 
 network=()
@@ -288,6 +308,22 @@ remote "
   bash /tmp/dotnet-install.sh --channel '$runtime_channel' --runtime dotnet --install-dir ~/.dotnet > /dev/null
   if [ '$aot' = 1 ]; then
     sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends clang zlib1g-dev > /dev/null
+    # BenchmarkDotNet 0.15.8 writes the dnceng feed (pkgs.dev.azure.com) into the NuGet.Config of its
+    # generated NativeAOT project, as source nativeAotNuGetFeed; an unreachable source fails that
+    # restore. The ILCompiler of a GA SDK comes from nuget.org, so the user configuration disables
+    # the feed instead of opening the host.
+    mkdir -p ~/.nuget/NuGet
+    cat > ~/.nuget/NuGet/NuGet.Config << 'NUGET'
+<?xml version='1.0' encoding='utf-8'?>
+<configuration>
+  <packageSources>
+    <add key='nuget.org' value='https://api.nuget.org/v3/index.json' protocolVersion='3' />
+  </packageSources>
+  <disabledPackageSources>
+    <add key='nativeAotNuGetFeed' value='true' />
+  </disabledPackageSources>
+</configuration>
+NUGET
   fi
   docker info > /dev/null
 " || fail "could not set up $sandbox (packages, .NET or Docker)."

@@ -61,12 +61,15 @@ scripts/run-benchmarks-cloud.sh -- --filter '*EndToEnd*.Torpor' '*EndToEnd*.Dapp
   --runtimes nativeaot10.0                                               # end-to-end, Native AOT
 ```
 
-Both scripts exit with 0 when every selected benchmark was measured and with 3 when one has no
-results (NA: BenchmarkDotNet could not build or run it, for example reflection under Native AOT) or
-nothing ran (a filter that matches nothing, arguments BenchmarkDotNet rejects); the end of the log
-lists what failed. `--list`, `--info`, `--help` and `--version` exit with 0. The cloud script also
-exits with 1 when creating, uploading to, setting up, starting or copying from the sandbox fails,
-2 for a bad argument, and 129, 130 or 143 when a hang-up, Ctrl+C or TERM stops it.
+Both scripts exit with 0 when every selected benchmark was measured and with 3 when one failed (NA:
+BenchmarkDotNet could not build or run it, for example reflection under Native AOT; or one of its
+launches failed after an earlier one measured) or nothing ran (a filter that matches nothing,
+arguments BenchmarkDotNet rejects); the end of the log lists what failed. An information request
+alone (`--list flat`, `--list tree`, `--info`, `--help` or `--version`, with nothing else) exits
+with 0. The cloud script also exits with 1 when creating, uploading to, setting up, starting or
+copying from the sandbox fails, 2 for a bad argument, 129, 130 or 143 when a hang-up, Ctrl+C or TERM
+stops it, and 4, over any other status, when it could not remove the sandbox: the message names the
+sandbox and the command that removes it, and its TTL deletes it at the latest.
 
 The EF Core baseline (`benchmarks/Baselines/Ordering.EntityFrameworkCore`) commits its compiled
 model. After changing `OrderEntityConfiguration`, regenerate it from that folder with dotnet-ef,
