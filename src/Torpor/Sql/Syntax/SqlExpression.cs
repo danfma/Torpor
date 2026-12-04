@@ -9,8 +9,11 @@ public abstract class SqlExpression
 {
     internal SqlExpression() { }
 
-    /// <summary>Writes this expression through the <paramref name="dialect"/> overload for its type.</summary>
-    /// <param name="dialect">The dialect that writes the expression.</param>
-    /// <param name="writer">The writer that collects the text.</param>
-    public abstract void Accept(ISqlDialect dialect, SqlTextWriter writer);
+    /// <summary>
+    /// Writes this expression through the <see cref="ISqlDialect.Write(SelectStatement, SqlTextWriter)"/>
+    /// overload for its type, on the dialect of <paramref name="writer"/>.
+    /// </summary>
+    /// <param name="writer">The writer that collects the text; its dialect writes the expression.</param>
+    /// <exception cref="System.ArgumentNullException"><paramref name="writer"/> is null.</exception>
+    public abstract void Accept(SqlTextWriter writer);
 }

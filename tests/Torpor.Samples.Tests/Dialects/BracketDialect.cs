@@ -22,7 +22,7 @@ internal sealed class BracketDialect : ISqlDialect
         if (statement.Where is { } where)
         {
             writer.Write(" where ");
-            where.Accept(this, writer);
+            where.Accept(writer);
         }
     }
 
@@ -52,13 +52,13 @@ internal sealed class BracketDialect : ISqlDialect
                 writer.Write(',');
             }
 
-            assignments[i].Column.Accept(this, writer);
+            assignments[i].Column.Accept(writer);
             writer.Write('=');
-            assignments[i].Value.Accept(this, writer);
+            assignments[i].Value.Accept(writer);
         }
 
         writer.Write(" where ");
-        statement.Where.Accept(this, writer);
+        statement.Where.Accept(writer);
     }
 
     public void Write(ColumnReference expression, SqlTextWriter writer) =>
@@ -69,9 +69,9 @@ internal sealed class BracketDialect : ISqlDialect
 
     public void Write(Equality expression, SqlTextWriter writer)
     {
-        expression.Left.Accept(this, writer);
+        expression.Left.Accept(writer);
         writer.Write('=');
-        expression.Right.Accept(this, writer);
+        expression.Right.Accept(writer);
     }
 
     public void Write(Conjunction expression, SqlTextWriter writer)
@@ -87,13 +87,16 @@ internal sealed class BracketDialect : ISqlDialect
                 writer.Write(" and ");
             }
 
-            terms[i].Accept(this, writer);
+            terms[i].Accept(writer);
         }
 
         writer.Write(')');
     }
 
-    private void WriteList<TExpression>(ReadOnlySpan<TExpression> expressions, SqlTextWriter writer)
+    private static void WriteList<TExpression>(
+        ReadOnlySpan<TExpression> expressions,
+        SqlTextWriter writer
+    )
         where TExpression : SqlExpression
     {
         for (var i = 0; i < expressions.Length; i++)
@@ -103,7 +106,7 @@ internal sealed class BracketDialect : ISqlDialect
                 writer.Write(',');
             }
 
-            expressions[i].Accept(this, writer);
+            expressions[i].Accept(writer);
         }
     }
 }

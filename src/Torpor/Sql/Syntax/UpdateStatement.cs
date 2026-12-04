@@ -27,12 +27,11 @@ public sealed class UpdateStatement : SqlStatement
     public SqlExpression Where { get; }
 
     /// <inheritdoc />
-    public override void Accept(ISqlDialect dialect, SqlTextWriter writer)
+    public override void Accept(SqlTextWriter writer)
     {
-        ArgumentNullException.ThrowIfNull(dialect);
         ArgumentNullException.ThrowIfNull(writer);
 
-        dialect.Write(this, writer);
+        writer.Dialect.Write(this, writer);
     }
 
     /// <summary>Creates an update of the rows of <paramref name="table"/> that match <paramref name="where"/>.</summary>

@@ -13,12 +13,11 @@ public sealed class Conjunction : SqlExpression
     public ReadOnlySpan<SqlExpression> Terms => _terms;
 
     /// <inheritdoc />
-    public override void Accept(ISqlDialect dialect, SqlTextWriter writer)
+    public override void Accept(SqlTextWriter writer)
     {
-        ArgumentNullException.ThrowIfNull(dialect);
         ArgumentNullException.ThrowIfNull(writer);
 
-        dialect.Write(this, writer);
+        writer.Dialect.Write(this, writer);
     }
 
     /// <summary>Creates the conjunction of <paramref name="terms"/>.</summary>

@@ -14,12 +14,14 @@ namespace Torpor.Sql.Syntax;
 /// </remarks>
 public sealed class SqlTextWriter
 {
-    private readonly ISqlDialect _dialect;
     private readonly PlaceholderStyle _placeholders;
     private readonly StringBuilder _text = new();
 
     /// <summary>Initializes a new writer.</summary>
-    /// <param name="dialect">The dialect whose quoting <see cref="WriteIdentifier"/> uses.</param>
+    /// <param name="dialect">
+    /// The dialect that writes every node rendered with this writer, and whose quoting
+    /// <see cref="WriteIdentifier"/> uses.
+    /// </param>
     /// <param name="placeholders">The driver's placeholder style, used by <see cref="WriteParameter"/>.</param>
     /// <exception cref="ArgumentNullException"><paramref name="dialect"/> is null.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="placeholders"/> is not a defined style.</exception>
@@ -36,9 +38,15 @@ public sealed class SqlTextWriter
             );
         }
 
-        _dialect = dialect;
+        Dialect = dialect;
         _placeholders = placeholders;
     }
+
+    /// <summary>
+    /// Gets the dialect of this writer. Each node's <c>Accept</c> dispatches to it, so every node of
+    /// one rendering, children included, is written by the same dialect, a decorator included.
+    /// </summary>
+    public ISqlDialect Dialect { get; }
 
     /// <summary>Writes raw text: a keyword, an operator or punctuation.</summary>
     /// <param name="text">The text, written as is.</param>
@@ -51,7 +59,7 @@ public sealed class SqlTextWriter
     /// <summary>Writes an identifier, quoted by the dialect's <see cref="ISqlDialect.QuoteIdentifier"/>.</summary>
     /// <param name="identifier">The identifier, unquoted.</param>
     public void WriteIdentifier(string identifier) =>
-        _text.Append(_dialect.QuoteIdentifier(identifier));
+        _text.Append(Dialect.QuoteIdentifier(identifier));
 
     /// <summary>Writes the placeholder of the parameter at <paramref name="index"/>, in the driver's style.</summary>
     /// <param name="index">The zero-based position of the parameter.</param>

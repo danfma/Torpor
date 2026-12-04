@@ -1,62 +1,76 @@
 namespace Torpor.Sql.Syntax;
 
 /// <summary>
-/// Writes the nodes of the neutral syntax tree as the text of one database: quoting, keywords and
-/// statement layout. A dialect is pure text, stateless, and knows nothing about drivers; Torpor
-/// caches what it renders.
+/// Writes the nodes of the neutral syntax tree as the text of one database: quoting, keywords,
+/// operator precedence and statement layout. A dialect is pure text, stateless, and knows nothing
+/// about drivers; Torpor caches what it renders.
 /// </summary>
 /// <remarks>
 /// <para>
-/// Each node's <c>Accept</c> calls the <c>Write</c> overload for its own type, and a dialect writes
-/// a child node by calling the child's <c>Accept</c>. There is one overload per node and no default
-/// implementation, so a node added to Torpor is a compile error in every dialect until it handles
-/// it, never a failure at run time.
+/// The writer is the single authority on the dialect: a node's <c>Accept(writer)</c> calls the
+/// <c>Write</c> overload for its own type on <see cref="SqlTextWriter.Dialect"/>, and a dialect
+/// writes a child node by calling the child's <c>Accept(writer)</c>, never its own <c>Write</c>.
+/// So every node of one rendering is written by the writer's dialect, and a dialect that decorates
+/// another sees the children too. There is one overload per node and no default implementation, so
+/// a node added to Torpor is a compile error in every dialect until it handles it, never a failure
+/// at run time.
 /// </para>
 /// <para>
 /// A dialect writes identifiers with <see cref="SqlTextWriter.WriteIdentifier"/>, which calls
 /// <see cref="QuoteIdentifier"/>, and parameters with <see cref="SqlTextWriter.WriteParameter"/>,
-/// which uses the driver's placeholder style.
+/// which uses the driver's placeholder style. The node factories guarantee the structure; the
+/// dialect adds the parentheses its operator precedence needs.
 /// </para>
 /// </remarks>
 public interface ISqlDialect
 {
     /// <summary>Quotes an identifier, escaping any embedded quote character.</summary>
-    /// <param name="identifier">The unquoted identifier.</param>
-    /// <returns>The quoted identifier.</returns>
+    /// <param name="identifier">The unquoted identifier; never null, empty or whitespace when called by <see cref="SqlTextWriter"/>.</param>
+    /// <returns>The quoted identifier; never null or empty.</returns>
+    /// <exception cref="System.ArgumentException">
+    /// <paramref name="identifier"/> is null, empty, whitespace, or cannot be an identifier of this database.
+    /// </exception>
     string QuoteIdentifier(string identifier);
 
     /// <summary>Writes a <c>SELECT</c>.</summary>
     /// <param name="statement">The statement.</param>
-    /// <param name="writer">The writer that collects the text.</param>
+    /// <param name="writer">The writer that collects the text; its dialect is this one or a decorator of it.</param>
+    /// <exception cref="System.ArgumentNullException"><paramref name="statement"/> or <paramref name="writer"/> is null.</exception>
     void Write(SelectStatement statement, SqlTextWriter writer);
 
     /// <summary>Writes an <c>INSERT</c>.</summary>
     /// <param name="statement">The statement.</param>
-    /// <param name="writer">The writer that collects the text.</param>
+    /// <param name="writer">The writer that collects the text; its dialect is this one or a decorator of it.</param>
+    /// <exception cref="System.ArgumentNullException"><paramref name="statement"/> or <paramref name="writer"/> is null.</exception>
     void Write(InsertStatement statement, SqlTextWriter writer);
 
     /// <summary>Writes an <c>UPDATE</c>, including its assignments.</summary>
     /// <param name="statement">The statement.</param>
-    /// <param name="writer">The writer that collects the text.</param>
+    /// <param name="writer">The writer that collects the text; its dialect is this one or a decorator of it.</param>
+    /// <exception cref="System.ArgumentNullException"><paramref name="statement"/> or <paramref name="writer"/> is null.</exception>
     void Write(UpdateStatement statement, SqlTextWriter writer);
 
     /// <summary>Writes a column reference.</summary>
     /// <param name="expression">The expression.</param>
-    /// <param name="writer">The writer that collects the text.</param>
+    /// <param name="writer">The writer that collects the text; its dialect is this one or a decorator of it.</param>
+    /// <exception cref="System.ArgumentNullException"><paramref name="expression"/> or <paramref name="writer"/> is null.</exception>
     void Write(ColumnReference expression, SqlTextWriter writer);
 
     /// <summary>Writes a parameter placeholder.</summary>
     /// <param name="expression">The expression.</param>
-    /// <param name="writer">The writer that collects the text.</param>
+    /// <param name="writer">The writer that collects the text; its dialect is this one or a decorator of it.</param>
+    /// <exception cref="System.ArgumentNullException"><paramref name="expression"/> or <paramref name="writer"/> is null.</exception>
     void Write(ParameterReference expression, SqlTextWriter writer);
 
-    /// <summary>Writes an equality.</summary>
+    /// <summary>Writes an equality, parenthesizing operands its grammar requires.</summary>
     /// <param name="expression">The expression.</param>
-    /// <param name="writer">The writer that collects the text.</param>
+    /// <param name="writer">The writer that collects the text; its dialect is this one or a decorator of it.</param>
+    /// <exception cref="System.ArgumentNullException"><paramref name="expression"/> or <paramref name="writer"/> is null.</exception>
     void Write(Equality expression, SqlTextWriter writer);
 
     /// <summary>Writes a conjunction.</summary>
     /// <param name="expression">The expression.</param>
-    /// <param name="writer">The writer that collects the text.</param>
+    /// <param name="writer">The writer that collects the text; its dialect is this one or a decorator of it.</param>
+    /// <exception cref="System.ArgumentNullException"><paramref name="expression"/> or <paramref name="writer"/> is null.</exception>
     void Write(Conjunction expression, SqlTextWriter writer);
 }

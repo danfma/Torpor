@@ -29,7 +29,7 @@ internal sealed class SqlRenderer
 
         var writer = new SqlTextWriter(_dialect, _placeholders);
 
-        statement.Accept(_dialect, writer);
+        statement.Accept(writer);
 
         return writer.ToString();
     }

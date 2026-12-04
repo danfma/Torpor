@@ -25,12 +25,11 @@ public sealed class InsertStatement : SqlStatement
     public ReadOnlySpan<SqlExpression> Values => _values;
 
     /// <inheritdoc />
-    public override void Accept(ISqlDialect dialect, SqlTextWriter writer)
+    public override void Accept(SqlTextWriter writer)
     {
-        ArgumentNullException.ThrowIfNull(dialect);
         ArgumentNullException.ThrowIfNull(writer);
 
-        dialect.Write(this, writer);
+        writer.Dialect.Write(this, writer);
     }
 
     /// <summary>Creates an insert of one row into <paramref name="table"/>.</summary>

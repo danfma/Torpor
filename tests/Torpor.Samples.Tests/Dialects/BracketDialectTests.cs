@@ -57,7 +57,7 @@ public sealed class BracketDialectTests
 
         var writer = new SqlTextWriter(Dialect, PlaceholderStyle.Positional);
 
-        update.Accept(Dialect, writer);
+        update.Accept(writer);
 
         await Assert
             .That(writer.ToString())
@@ -68,7 +68,7 @@ public sealed class BracketDialectTests
     {
         var writer = new SqlTextWriter(Dialect, PlaceholderStyle.Named);
 
-        statement.Accept(Dialect, writer);
+        statement.Accept(writer);
 
         return writer.ToString();
     }

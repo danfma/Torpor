@@ -24,12 +24,11 @@ public sealed class SelectStatement : SqlStatement
     public SqlExpression? Where { get; }
 
     /// <inheritdoc />
-    public override void Accept(ISqlDialect dialect, SqlTextWriter writer)
+    public override void Accept(SqlTextWriter writer)
     {
-        ArgumentNullException.ThrowIfNull(dialect);
         ArgumentNullException.ThrowIfNull(writer);
 
-        dialect.Write(this, writer);
+        writer.Dialect.Write(this, writer);
     }
 
     /// <summary>Creates a select of <paramref name="columns"/> from <paramref name="table"/>.</summary>

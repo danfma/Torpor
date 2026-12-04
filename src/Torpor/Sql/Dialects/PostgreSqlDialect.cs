@@ -95,9 +95,9 @@ public sealed class PostgreSqlDialect : ISqlDialect
         for (var i = 0; i < assignments.Length; i++)
         {
             WriteSeparator(i, writer);
-            assignments[i].Column.Accept(this, writer);
+            assignments[i].Column.Accept(writer);
             writer.Write(" = ");
-            assignments[i].Value.Accept(this, writer);
+            assignments[i].Value.Accept(writer);
         }
 
         WriteWhere(statement.Where, writer);
@@ -127,9 +127,9 @@ public sealed class PostgreSqlDialect : ISqlDialect
         ArgumentNullException.ThrowIfNull(expression);
         ArgumentNullException.ThrowIfNull(writer);
 
-        expression.Left.Accept(this, writer);
+        expression.Left.Accept(writer);
         writer.Write(" = ");
-        expression.Right.Accept(this, writer);
+        expression.Right.Accept(writer);
     }
 
     /// <inheritdoc />
@@ -147,23 +147,26 @@ public sealed class PostgreSqlDialect : ISqlDialect
                 writer.Write(" AND ");
             }
 
-            terms[i].Accept(this, writer);
+            terms[i].Accept(writer);
         }
     }
 
-    private void WriteWhere(SqlExpression where, SqlTextWriter writer)
+    private static void WriteWhere(SqlExpression where, SqlTextWriter writer)
     {
         writer.Write(" WHERE ");
-        where.Accept(this, writer);
+        where.Accept(writer);
     }
 
-    private void WriteList<TExpression>(ReadOnlySpan<TExpression> expressions, SqlTextWriter writer)
+    private static void WriteList<TExpression>(
+        ReadOnlySpan<TExpression> expressions,
+        SqlTextWriter writer
+    )
         where TExpression : SqlExpression
     {
         for (var i = 0; i < expressions.Length; i++)
         {
             WriteSeparator(i, writer);
-            expressions[i].Accept(this, writer);
+            expressions[i].Accept(writer);
         }
     }
 

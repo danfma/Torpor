@@ -209,7 +209,7 @@ public sealed class PostgreSqlDialectTests
     {
         var writer = new SqlTextWriter(Dialect, placeholders);
 
-        statement.Accept(Dialect, writer);
+        statement.Accept(writer);
 
         return writer.ToString();
     }
@@ -221,7 +221,7 @@ public sealed class PostgreSqlDialectTests
     {
         var writer = new SqlTextWriter(Dialect, placeholders);
 
-        expression.Accept(Dialect, writer);
+        expression.Accept(writer);
 
         return writer.ToString();
     }

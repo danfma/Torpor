@@ -11,12 +11,11 @@ public sealed class ColumnReference : SqlExpression
     public string Name { get; }
 
     /// <inheritdoc />
-    public override void Accept(ISqlDialect dialect, SqlTextWriter writer)
+    public override void Accept(SqlTextWriter writer)
     {
-        ArgumentNullException.ThrowIfNull(dialect);
         ArgumentNullException.ThrowIfNull(writer);
 
-        dialect.Write(this, writer);
+        writer.Dialect.Write(this, writer);
     }
 
     /// <summary>Creates a reference to the column <paramref name="name"/>.</summary>

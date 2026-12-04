@@ -322,12 +322,15 @@ Status: Not started
   - `ISqlDialect` moves from `Torpor.Sql.Dialects` to `Torpor.Sql.Syntax`.
     - It keeps `QuoteIdentifier` and replaces `SelectById`, `Insert` and `Update` with one
       `Write(node, SqlTextWriter)` per node.
-    - Each node's public `Accept(ISqlDialect, SqlTextWriter)` dispatches to it.
+    - Each node's public `Accept(SqlTextWriter)` dispatches to it on the writer's `Dialect`, and
+      dialects dispatch children the same way (ADR-0006 Decision 1, amended 2026-12-04: the writer
+      owns the dialect, so dialects cannot be mixed and decorators see every node).
     - There are no default interface implementations, so a new node is a compile error in every
       dialect.
   - `SqlTextWriter` (public sealed class, `Torpor.Sql.Syntax`) has exactly the surface listed in
     Decision 1:
     - a constructor taking `(ISqlDialect, PlaceholderStyle)`;
+    - `Dialect`, the dialect every `Accept` dispatches to;
     - `Write(string)` and `Write(char)`;
     - `WriteIdentifier`, through `QuoteIdentifier`;
     - `WriteParameter(int)`, in the binder's style;
@@ -352,7 +355,7 @@ Status: Not started
   (`OrderPersistenceTests`, `InvoicePersistenceTests`, `SprawlPersistenceTests`). That method
   disappears, and building the same `UPDATE` from public nodes would duplicate the internal
   `EntityStatementSyntax` instead of testing it. So the assertions check the SQL the session sends
-  (`CommandLog`). No new `InternalsVisibleTo`.
+  (`FakeDatabase.Commands`, that project's log of executed commands). No new `InternalsVisibleTo`.
 - [ ] Move the generated get-by-id, insert and update statements onto the AST, with rendered text
   cached where ADR-0006 says (the 64-mask UPDATE cache keeps its behaviour).
 - [ ] Unit tests: every node renders the exact PostgreSQL text through `Accept` and
