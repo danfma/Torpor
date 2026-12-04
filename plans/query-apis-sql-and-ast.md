@@ -236,20 +236,40 @@ Status: Not started
 - [ ] Implement the minimal AST per ADR-0006 Decision 1. The nodes are public, sealed and
   immutable, under `SqlStatement` and `SqlExpression` (`Torpor.Sql.Syntax`), with internal base
   constructors.
-  - `ISqlDialect` keeps `QuoteIdentifier` and replaces `SelectById`, `Insert` and `Update` with
-    one `Write(node, SqlTextWriter)` per node. Each node's public `Accept(ISqlDialect,
-    SqlTextWriter)` dispatches to it. There are no default interface implementations, so a new
-    node is a compile error in every dialect.
-  - `SqlTextWriter` (public, `Torpor.Sql`) writes placeholders in the binder's style.
-  - The internal `SqlRenderer` renders a statement.
-  - `PostgreSqlDialect` implements the port.
+  - Each node has a private constructor and a public static factory that validates its input:
+    - an empty name, table or column list;
+    - a negative parameter index;
+    - null operands;
+    - a conjunction of fewer than two terms;
+    - an insert whose value and column counts differ;
+    - an update without assignments or `WHERE`;
+    - a negative `LIMIT` or `OFFSET`.
+
+    One test per rule.
+  - Equality is its own node (`Equality`); a new operator is always a new node, never an enum.
+  - `ISqlDialect` moves from `Torpor.Sql.Dialects` to `Torpor.Sql.Syntax`.
+    - It keeps `QuoteIdentifier` and replaces `SelectById`, `Insert` and `Update` with one
+      `Write(node, SqlTextWriter)` per node.
+    - Each node's public `Accept(ISqlDialect, SqlTextWriter)` dispatches to it.
+    - There are no default interface implementations, so a new node is a compile error in every
+      dialect.
+  - `SqlTextWriter` (public sealed class, `Torpor.Sql.Syntax`) has exactly the surface listed in
+    Decision 1:
+    - a constructor taking `(ISqlDialect, PlaceholderStyle)`;
+    - `Write(string)` and `Write(char)`;
+    - `WriteIdentifier`, through `QuoteIdentifier`;
+    - `WriteParameter(int)`, in the binder's style;
+    - `ToString()`.
+  - The internal `SqlRenderer` and `PostgreSqlDialect` stay in `Torpor.Sql.Dialects`. The only
+    namespace edge is `Dialects` → `Syntax`.
   - Tests:
     - a dialect declared in a test assembly without `InternalsVisibleTo` compiles against the
       public surface and renders a statement;
     - a public API check lists the node types as public contract.
-- [ ] `EntityStatementSyntax` builds the entity statements and rejects an empty mask, an ordinal
-  outside the shape and a key ordinal (moved from `PostgreSqlDialect.Update`; tests moved with
-  them).
+- [ ] `EntityStatementSyntax` builds the entity statements and keeps only the `EntityShape` rules: it
+  rejects an empty mask, an ordinal outside the shape and a key ordinal (moved from
+  `PostgreSqlDialect.Update`; tests moved with them). Structural checks belong to the node
+  factories.
 - [ ] Hydration contract (ADR-0006 Decision 8): `IColumnMap` with `OrderedColumns` and
   `ColumnMap`; `ReadId<TColumns>` and `Hydrate<TColumns>(reader, columns, id)` in
   `IEntityPersistence` and the generator; `Get` reads the key once (`ReadId`) and probes the

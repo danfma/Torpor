@@ -172,9 +172,11 @@ API follows NHibernate's names (`CreateSQLQuery`, `AddEntity`, `List`, `UniqueRe
 ### 5.1 Neutral SQL AST
 
 Statements are described by a lightweight, immutable SQL syntax tree (the "SqlAst": public node
-types under `SqlStatement` and `SqlExpression`, namespace `Torpor.Sql.Syntax`). The active dialect
-renders it to database-specific SQL by double dispatch (one `ISqlDialect.Write` method per node,
-so a new node is a compile error in every dialect), writing placeholders in the binder's style,
+types under `SqlStatement` and `SqlExpression`, created by validating static factories, namespace
+`Torpor.Sql.Syntax`, together with `ISqlDialect` and `SqlTextWriter`). The active dialect renders
+it to database-specific SQL by double dispatch (one `ISqlDialect.Write` method per node, so a new
+node, or a new operator, which is always a new node, is a compile error in every dialect), writing
+placeholders in the binder's style,
 and the core caches the text — keeping the database pluggable. `ISqlDialect` is a public extension
 point: Torpor's dialects live in the core, and a third party may ship its own. The generated
 entity statements (get by id, insert, update) are built by the core from `EntityShape` when the
@@ -320,7 +322,9 @@ corresponding feature is implemented.
     in the core (`Torpor.Sql.Dialects`), and each adapter package holds a parameter binder plus its
     provider factory. Other database knowledge, such as which SQLSTATEs leave a write's outcome
     unknown (`Torpor.Sql.Failures`), also lives in the core; the factory only wires it.
-    `Torpor.Npgsql` is the first (Phase 3, Slice 4).
+    `Torpor.Npgsql` is the first (Phase 3, Slice 4). [ADR-0006](adr/0006-query-runtime-contract.md)
+    (Decision 1) moves the port `ISqlDialect` to `Torpor.Sql.Syntax`, next to the public AST
+    nodes, and lets third parties implement it; Torpor's own dialects stay in `Torpor.Sql.Dialects`.
 12. **Converter placement and overlap.** Domain projects must not reference Torpor (§2), so
     `IValueConverter<,>` implementations belong to the infrastructure, never to the value object
     itself. Its relationship with the generated `ISqlParamBinder<T>` (§5.2), null/`DBNull` handling
@@ -454,3 +458,7 @@ corresponding feature is implemented.
      version);
    - whether a lock outside an explicit transaction is an error, since an implicit transaction
      would release it at once.
+
+Items that need new AST nodes (JSON paths and predicates in item 4, the lock clause in item 6)
+break every third-party dialect, because each node adds an `ISqlDialect.Write` overload
+(ADR-0006, Decision 1). After 1.0 they ship only in a major release.
