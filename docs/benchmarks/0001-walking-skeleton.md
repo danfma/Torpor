@@ -12,7 +12,8 @@ start-up and footprint comparison. Measured on 2026-12-03.
 - The one large end-to-end difference is a Torpor **loss**: a load-modify-flush costs 233 to 275 µs
   (30 to 37%) more than EF Core or Dapper. Torpor's flush wraps its single `UPDATE` in a
   transaction and pays one extra round trip for the `COMMIT`; in one invocation, Dapper sending the
-  same statements takes 1,063.0 µs against Torpor's 1,062.1 µs (plain Dapper: 774.6 µs).
+  same statements takes 1,063.0 µs against Torpor's 1,062.1 µs (plain Dapper: 774.6 µs). Since
+  fixed: a single-statement flush now skips the transaction (see "After: single-statement flush").
 - Allocations: Torpor allocates far less than EF Core JIT and NHibernate (2.4 to 9 times), but only
   1.11 times less than EF Core compiled on get-by-id, and **5 to 15% more than Dapper** in 3 of 4 scenarios
   (get-by-id, load-modify-flush, unchanged flush).
@@ -317,6 +318,64 @@ the best JIT start-up it offers, with the compiled model and `EF.CompileAsyncQue
   through generic methods whose type arguments are classes (the persistence class and the
   converters), which runs as shared generic code with a runtime lookup per call. Nine
   nanoseconds per row is invisible next to the driver, so it is a development note, not a claim.
+
+## After: single-statement flush
+
+The follow-up from the analysis above, approved by the owner: a flush with exactly one write runs it
+in autocommit (no `BEGIN`, no `COMMIT`); two or more writes keep the implicit transaction (ADR-0004,
+"Implementation details decided in Phase 3, single-statement flush"). Only the two scenarios with a
+flush were re-run, for Torpor, EF Core compiled, Dapper and NHibernate, in **one invocation** (same
+container, `--launchCount 3`, JIT), measured on 2026-12-03:
+
+```sh
+scripts/run-benchmarks.sh --filter '*LoadModifyFlushBenchmarks.Torpor' '*LoadModifyFlushBenchmarks.Dapper' \
+  '*LoadModifyFlushBenchmarks.EfCoreCompiled' '*LoadModifyFlushBenchmarks.NHibernate' \
+  '*UnchangedFlushBenchmarks.Torpor' '*UnchangedFlushBenchmarks.Dapper' \
+  '*UnchangedFlushBenchmarks.EfCoreCompiled' '*UnchangedFlushBenchmarks.NHibernate' \
+  --launchCount 3 --artifacts artifacts/benchmarks/single-statement
+```
+
+**This run was noisy.** The host was busy (a load average of 11.7 on 10 cores, read once during
+the run), and the standard deviations are 76 to 289 µs. Every library is
+slower than in the main tables, including the unchanged flush that this change does not touch
+(Torpor 326 → 443 µs). So compare rows **within** each "after" column, not before against after;
+the "before" columns are the main tables above, from another container.
+
+### Load, modify, flush
+
+| Library | Before mean | Before allocated | After mean | After P50 / P95 / P99 | After StdDev | After allocated |
+|---|---:|---:|---:|---:|---:|---:|
+| Torpor | 1,011.3 µs | 5.97 KB | 871.0 µs | 860.2 / 1,034.7 / 1,166.9 µs | 86.8 µs | 5.47 KB |
+| EF Core compiled | 736.4 µs | 17.94 KB | 857.7 µs | 831.9 / 1,022.6 / 1,087.7 µs | 75.9 µs | 17.78 KB |
+| Dapper | 763.3 µs | 5.19 KB | 956.8 µs | 963.6 / 1,116.8 / 1,176.1 µs | 97.7 µs | 5.32 KB |
+| NHibernate | 1,056.8 µs | 38.60 KB | 1,472.3 µs | 1,399.5 / 2,027.4 / 2,633.4 µs | 289.1 µs | 38.60 KB |
+
+### Load and flush an unchanged entity (no `UPDATE`)
+
+| Library | Before mean | Before allocated | After mean | After P50 / P95 / P99 | After StdDev | After allocated |
+|---|---:|---:|---:|---:|---:|---:|
+| Torpor | 325.9 µs | 4.05 KB | 442.6 µs | 412.8 / 680.4 / 865.1 µs | 105.5 µs | 3.96 KB |
+| EF Core compiled | 342.1 µs | 6.02 KB | 452.0 µs | 412.8 / 636.3 / 964.4 µs | 113.3 µs | 5.95 KB |
+| Dapper | 328.3 µs | 3.84 KB | 415.5 µs | 381.5 / 635.3 / 677.8 µs | 83.0 µs | 3.72 KB |
+| NHibernate | 621.9 µs | 29.64 KB | 793.4 µs | 753.3 / 1,073.1 / 1,185.5 µs | 135.2 µs | 29.78 KB |
+
+What the change shows, within the noise:
+
+- **The load-modify-flush loss is gone: Torpor is on par with EF Core compiled and Dapper.** The
+  `COMMIT` round trip is gone; that comes from the command log and the tests (the Npgsql scenarios
+  assert no `BEGIN`/`COMMIT` for one entity), not from these timings. Before, Torpor was 1.37 times EF Core compiled and 1.32 times
+  Dapper. After, the three means lie within about one standard deviation of each other. This run
+  does **not** show Torpor beating Dapper: Dapper's own time moved from 763.3 µs (774.6 µs in the
+  control) to 956.8 µs, which is noise from the busy host, not a change in Dapper. Both now send a
+  `SELECT`, then an `UPDATE`. NHibernate still pays its `COMMIT` and is the slowest.
+- **Allocations: Torpor's load-modify-flush allocates about 0.5 KB less** (5.97 → 5.47 KB), against
+  a run-to-run drift of about ±0.15 KB: rows the change does not touch moved too (Dapper 5.19 →
+  5.32 KB, Torpor's unchanged flush 4.05 → 3.96 KB). That the saving is the implicit transaction's
+  objects is an inference, not measured. Torpor is now 0.15 KB above Dapper instead of 0.78 KB.
+- **The unchanged flush did not change** relative to the others, as expected, since it sends no
+  write: Torpor 442.6 µs against Dapper's 415.5 µs and EF Core compiled's 452.0 µs, inside the
+  noise.
+- A quieter re-run is needed before quoting absolute times from this section.
 
 ## Not measured, and why
 

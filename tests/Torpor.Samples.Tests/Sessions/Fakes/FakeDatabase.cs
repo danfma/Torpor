@@ -19,6 +19,9 @@ internal sealed class FakeDatabase
     private readonly List<string> _events = [];
 
     private int _commandsBeforeFailure = -1;
+    private Exception? _failure;
+    private bool _failureBreaksConnection;
+    private bool _failsOpen;
     private bool _failsCommit;
     private bool _failsRollback;
     private bool _failsTransactionDispose;
@@ -29,8 +32,11 @@ internal sealed class FakeDatabase
     /// <summary>Gets the commands whose effect survived: committed, or run outside a transaction.</summary>
     public IReadOnlyList<ExecutedCommand> Persisted => _persisted;
 
-    /// <summary>Gets the connection and transaction events, in order: open, begin, commit, rollback, close.</summary>
+    /// <summary>Gets the connection and transaction events, in order: open, begin, commit, rollback, broken, close.</summary>
     public string Events => string.Join(",", _events);
+
+    /// <summary>Gets a value indicating whether an injected failure broke the connection.</summary>
+    public bool ConnectionBroken { get; private set; }
 
     /// <summary>Scripts the next query to return one row.</summary>
     public void ReturnsRow(IReadOnlyList<(string Name, object? Value)> columns) =>
@@ -40,7 +46,27 @@ internal sealed class FakeDatabase
     public void ReturnsNoRow() => _results.Enqueue(new RowReader([], hasRow: false));
 
     /// <summary>Makes a command fail when it executes, after <paramref name="successes"/> more succeed.</summary>
-    public void FailsCommand(int successes = 0) => _commandsBeforeFailure = successes;
+    /// <param name="successes">The commands that succeed first.</param>
+    /// <param name="failure">
+    /// The exception to throw; by default an <see cref="InvalidOperationException"/> naming the SQL.
+    /// </param>
+    /// <param name="breaksConnection">
+    /// Whether the failure also breaks the connection, as a network failure would, so it is no
+    /// longer open; otherwise it stays open.
+    /// </param>
+    public void FailsCommand(
+        int successes = 0,
+        Exception? failure = null,
+        bool breaksConnection = false
+    )
+    {
+        _commandsBeforeFailure = successes;
+        _failure = failure;
+        _failureBreaksConnection = breaksConnection;
+    }
+
+    /// <summary>Makes the next connection open throw, as a database that is down would.</summary>
+    public void FailsOpen() => _failsOpen = true;
 
     /// <summary>Makes the next transaction commit throw.</summary>
     public void FailsCommit() => _failsCommit = true;
@@ -52,6 +78,12 @@ internal sealed class FakeDatabase
     public void FailsTransactionDispose() => _failsTransactionDispose = true;
 
     public void RecordEvent(string name) => _events.Add(name);
+
+    public void Open()
+    {
+        ThrowIfInjected(ref _failsOpen, "open");
+        _events.Add("open");
+    }
 
     public void Commit()
     {
@@ -74,7 +106,13 @@ internal sealed class FakeDatabase
         {
             _commandsBeforeFailure = -1;
 
-            throw new InvalidOperationException($"Injected failure for: {command.Sql}");
+            if (_failureBreaksConnection)
+            {
+                ConnectionBroken = true;
+                _events.Add("broken");
+            }
+
+            throw _failure ?? new InvalidOperationException($"Injected failure for: {command.Sql}");
         }
 
         if (_commandsBeforeFailure > 0)

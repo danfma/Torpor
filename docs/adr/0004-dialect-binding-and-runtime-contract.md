@@ -447,9 +447,11 @@ Prototypes 1 (runtime side), 4 (session side), 6 and 8. These details were left 
   entities flush in add/load order. The order across entity types is **unspecified** until
   foreign-key ordering (spec §8.1) defines it.
 - **Flush outside an explicit transaction is all-or-nothing** (Hibernate/EF semantics). A flush
-  that has something to write opens an implicit transaction and commits it at the end; a clean
-  flush opens neither a transaction nor a connection. Entries being written are marked `Inserting`
-  or `Updating`, and their snapshots are re-captured only after the commit.
+  that has two or more writes opens an implicit transaction and commits it at the end; a flush with
+  a single write runs it in autocommit instead (amended later: see "Implementation details decided
+  in Phase 3, single-statement flush"); a clean flush opens neither a transaction nor a connection.
+  Entries being written are marked `Inserting` or `Updating`, and their snapshots are re-captured
+  only after the commit (or after the single autocommit statement succeeds).
   - A failed **command** rolls the implicit transaction back and reverts every mark to pending, so
     a retry writes the same changes once.
   - A failed **rollback** is swallowed so the command's exception propagates, and the session is
@@ -459,7 +461,7 @@ Prototypes 1 (runtime side), 4 (session side), 6 and 8. These details were left 
   - Disposing the implicit transaction is best-effort once commit or rollback has decided the
     outcome: a throwing `Dispose` neither masks that outcome's exception nor skips accepting the
     writes of a successful commit (otherwise a retry would insert committed rows again).
-  - The lifecycle (lazy begin at the first write, commit, best-effort rollback, end) lives in
+  - The lifecycle (begin before the first write, commit, best-effort rollback, end) lives in
     `ImplicitTransaction`, one instance per session, which calls back into the session to discard
     it.
 - **Flush inside an explicit transaction** issues the same commands in the user's transaction and
@@ -573,7 +575,9 @@ Npgsql claims above are now verified for the pinned version; no decision had to 
 - **Cancellation (prototype 6).** A cancelled token sends nothing (`GetAsync`, `FlushAsync`) and the
   add stays pending. A flush blocked on a row lock held by another transaction is cancelled on the
   server by the token; the session rolls the implicit transaction back and a later flush writes the
-  same change. Cancellation is async-only, so those two scenarios have no sync flavour.
+  same change. Since the single-statement flush, that lone `UPDATE` runs in autocommit: the server
+  cancels the statement (SQLSTATE 57014), the connection stays open, and the change stays pending
+  the same way. Cancellation is async-only, so those two scenarios have no sync flavour.
 - **Consequence for the ports: each binder owns its NULL strategy.** `IParameterBinder.AddNull<T>`
   types the NULL when the driver can; otherwise the NULL may stay untyped, and `ISqlDialect`
   guarantees that every placeholder it renders is assigned to or compared with a column, so the
@@ -584,6 +588,98 @@ Npgsql claims above are now verified for the pinned version; no decision had to 
 - **Not done here:** the prototype 3 benchmark (`binder.Add<T>` through the interface vs direct, and
   load-modify-flush allocations under Native AOT) and the allocation behaviour of Npgsql's
   `GetFieldValue<T>` move to Slice 6.
+
+## Implementation details decided in Phase 3, single-statement flush
+
+A follow-up of Slice 6, approved by the owner. It amends one case of "Flush outside an explicit
+transaction is all-or-nothing" (Slice 3) and leaves the rest of that bullet as it was.
+
+- **Rule.** With no explicit transaction, a flush with exactly one pending write runs it in
+  autocommit: no `BEGIN`, no `COMMIT`, one round trip. A flush with two or more writes keeps the
+  implicit transaction, unchanged, and a clean flush issues nothing, unchanged. Inside an explicit
+  transaction nothing changes: the commands join it, and `Commit` flushes first. All-or-nothing
+  still holds, because a single statement is atomic in autocommit: the transaction added a round
+  trip and no guarantee. EF Core does the same since version 7 ("Unneeded transactions are
+  eliminated" in [What's new in EF Core 7.0](https://learn.microsoft.com/ef/core/what-is-new/ef-core-7.0/whatsnew),
+  checked 2026-12-03), and benchmark 0001's `log_statement=all` run shows EF Core 10.0.15 sending
+  `SELECT`; `UPDATE` with no transaction. Batching several statements (`DbBatch`) is a later slice.
+- **The choice is made before anything executes.** `PendingWriteCursor` (`Torpor.Sessions.Tracking`)
+  is a struct local that walks the trackers in flush order; it is the CPU-only core the sync and
+  async flushes share. `Next` finds a write through `NextWrite`, which marks it. After the first
+  write, `HasNext` asks each remaining tracker `EntityTracker.HasWrite(start)`, which looks for one
+  more write without marking it. The flush then executes the first write alone, or begins the
+  implicit transaction and executes it with the others.
+  - Each tracker visited costs one virtual call, like `NextWrite`, so the
+    one-virtual-call-per-operation rule holds.
+  - A flush with one write scans its entries once.
+  - With two or more writes, the entries between the first write and the second are scanned
+    twice, and the second write's `Changes` is computed twice. That costs CPU only, except for an
+    entity with more than 64 columns whose change touches a column past the 64th: its `ColumnSet`
+    overflow array is allocated twice.
+  - A lookahead that marks the second write was rejected: it keeps two `PendingWrite` values
+    (24 B each) live across the `BEGIN` await, so the async state machine of every flush with
+    several writes would grow.
+- **Allocations.** Hits and a clean flush stay at 0 B (`AFlushOfCleanEntitiesDoesNotAllocate`
+  asserts the sync clean flush). The fake ADO.NET classes, Release build, in bytes per flush against
+  `main` (sync and async are equal, because the fakes complete synchronously):
+
+  | Writes | Before | After |
+  |---:|---:|---:|
+  | 1 | 504.8 | 436.6 |
+  | 2 | 940.6 | 940.6 |
+  | 3 | 1,422.8 | 1,422.8 |
+
+  When the driver suspends, the async state machine holds the cursor (16 B) instead of the list
+  enumerator and the tracker (32 B). That comes from counting the fields; it was not measured.
+- **Failure of the single statement.** `ImplicitTransaction.SettleFailedStatement` settles it in
+  autocommit. In every case the original exception propagates.
+  - **Not sent, so not applied**: a failure before the statement was handed to the driver (the
+    connection failed to open, for example because the database is down, or the command could not
+    be prepared). `Session.ExecuteAlone` records this explicitly, with a flag set just before
+    `ExecuteNonQuery`, not inferred from the connection state. The entry goes back to pending and
+    the session stays usable, so a retry after the database recovers writes the change once.
+  - **Sent and not applied** only when both hold: the connection is still open
+    (`State == Open`), and the exception or its `InnerException` chain holds a `DbException` whose
+    `SqlState` is not null. A
+    SQLSTATE means the server reported an error for this statement, so it did not apply: a
+    constraint violation, or a server-side cancellation (Npgsql wraps SQLSTATE 57014 in an
+    `OperationCanceledException`). The entry goes back to pending, the session stays usable, and a
+    retry writes the change once. `SqlState` is virtual on `DbException`, so the core stays
+    driver-independent.
+  - **Unknown outcome** in every other case of a sent statement: a connection that is no longer
+    open, a `DbException` without a SQLSTATE (Npgsql's I/O and timeout errors), an
+    `OperationCanceledException` with no server error inside, or any other exception. The server
+    may have committed the statement before the client lost track of it, so the session is
+    **discarded**, consistent with the failed-commit rule, and a retry cannot insert the same row
+    twice. The open connection alone was not enough: a client-side failure can leave it open after
+    the statement committed.
+  - **Only the `InnerException` chain is walked**, at most 32 steps (a guard against a cyclic
+    chain). An `AggregateException` exposes only its first inner exception there, so a server error
+    among its later ones is not seen and the session is discarded: the conservative side.
+  - **Inside an explicit transaction**, a failed single statement follows that transaction's
+    rules (rollback-only), whatever the exception.
+  - **Each new provider must validate the `SqlState` premise** before relying on it. Npgsql's
+    `PostgresException` overrides `SqlState`; its other exceptions (I/O, timeout) do not. SqlClient
+    and Microsoft.Data.Sqlite probably do not override it (not verified), so there a constraint
+    violation on a single statement would discard the session: safe, but asymmetric with Npgsql.
+    The planned fix is a failure-classification port on the provider (see the plan).
+- **Evidence.** The control in
+  [`docs/benchmarks/0001-walking-skeleton.md`](../benchmarks/0001-walking-skeleton.md) ran Dapper
+  with Torpor's statements in one invocation: plain Dapper took 774.6 µs, Dapper with the `UPDATE`
+  in a transaction took 1,063.0 µs, and Torpor took 1,062.1 µs. The implicit transaction's
+  `COMMIT` round trip explained the whole load-modify-flush gap. The re-run, one invocation with
+  `--launchCount 3` (the same report's section "After: single-statement flush"), ran on a busy
+  host, so its absolute times are noisy (Dapper took 956.8 µs, against 774.6 µs before). Within
+  it, Torpor's load-modify-flush (871.0 µs) is on par with EF Core compiled (857.7 µs) and
+  Dapper; the command log and the tests show the `COMMIT` round trip is gone. It does not show Torpor beating Dapper. Torpor's allocation fell
+  from 5.97 to 5.47 KB.
+- **How the tests observe it.** The fakes record `begin`/`commit` events, and a failure can break
+  the fake connection (`FailsCommand(breaksConnection: true)`). The Npgsql `CommandLog` now also
+  records Npgsql's `StartedTransaction`, `CommittedTransaction` and `RolledBackTransaction` events
+  as `BEGIN`, `COMMIT` and `ROLLBACK` lines, so the scenarios assert what the driver did: one
+  entity flushes with no transaction, two entities flush inside one. Against PostgreSQL, a
+  duplicate key on a single `INSERT` (23505) leaves it pending and the session usable, and a flush
+  cancelled on the server by the token (57014) keeps the change pending.
 
 ## Consequences
 

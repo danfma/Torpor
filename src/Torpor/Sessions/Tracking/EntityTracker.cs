@@ -14,6 +14,8 @@ namespace Torpor.Sessions.Tracking;
 /// A flush calls <see cref="NextWrite"/> and <see cref="PrepareWrite"/> for each pending write,
 /// executes it, and then calls <see cref="AcceptWrites"/> once every write succeeded, or
 /// <see cref="RejectWrites"/> if one failed, so the same changes are written by the next flush.
+/// After the first write, it calls <see cref="HasWrite"/> to learn, before executing anything,
+/// whether that write is the only one.
 /// </remarks>
 internal abstract class EntityTracker
 {
@@ -21,6 +23,11 @@ internal abstract class EntityTracker
     /// <param name="start">The entry index to start from.</param>
     /// <returns>The write, or <c>default</c> when no entry at or after <paramref name="start"/> needs one.</returns>
     public abstract PendingWrite NextWrite(int start);
+
+    /// <summary>Tells whether an entry needs a write, without marking it.</summary>
+    /// <param name="start">The entry index to start from.</param>
+    /// <returns><see langword="true"/> if an entry at or after <paramref name="start"/> needs a write.</returns>
+    public abstract bool HasWrite(int start);
 
     /// <summary>Writes the statement and parameters of a pending write into a command.</summary>
     /// <param name="write">The write <see cref="NextWrite"/> returned.</param>
@@ -145,30 +152,28 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
     {
         for (var index = start; index < _entries.Count; index++)
         {
-            switch (_entries.StateAt(index))
+            if (NeedsWrite(index, out var write))
             {
-                case EntryState.New:
-                    Mark(index, EntryState.Inserting);
+                Mark(index, StateWhileWriting(write.Kind));
 
-                    return new PendingWrite(index, WriteKind.Insert, default);
-                case EntryState.Loaded:
-                    var changes = TPersistence.Changes(
-                        _entries.EntityAt(index),
-                        in _entries.SnapshotAt(index)
-                    );
-
-                    if (changes.IsEmpty)
-                    {
-                        break;
-                    }
-
-                    Mark(index, EntryState.Updating);
-
-                    return new PendingWrite(index, WriteKind.Update, changes);
+                return write;
             }
         }
 
         return default;
+    }
+
+    public override bool HasWrite(int start)
+    {
+        for (var index = start; index < _entries.Count; index++)
+        {
+            if (NeedsWrite(index, out _))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public override void PrepareWrite(
@@ -227,11 +232,42 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
         }
     }
 
+    /// <summary>
+    /// Decides whether an entry needs a write, without marking it: the one decision behind both
+    /// <see cref="NextWrite"/> and the lookahead of <see cref="HasWrite"/>, so they cannot diverge.
+    /// </summary>
+    private bool NeedsWrite(int index, out PendingWrite write)
+    {
+        switch (_entries.StateAt(index))
+        {
+            case EntryState.New:
+                write = new PendingWrite(index, WriteKind.Insert, default);
+
+                return true;
+            case EntryState.Loaded:
+                var changes = TPersistence.Changes(
+                    _entries.EntityAt(index),
+                    in _entries.SnapshotAt(index)
+                );
+
+                write = new PendingWrite(index, WriteKind.Update, changes);
+
+                return !changes.IsEmpty;
+            default:
+                write = default;
+
+                return false;
+        }
+    }
+
     private void Mark(int index, EntryState state)
     {
         _entries.SetState(index, state);
         _pendingWrites++;
     }
+
+    private static EntryState StateWhileWriting(WriteKind kind) =>
+        kind == WriteKind.Insert ? EntryState.Inserting : EntryState.Updating;
 
     private static EntryState StateBefore(EntryState writing) =>
         writing == EntryState.Inserting ? EntryState.New : EntryState.Loaded;

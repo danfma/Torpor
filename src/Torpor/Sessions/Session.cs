@@ -223,25 +223,38 @@ internal sealed class Session : ISession, ITransactionOwner
     }
 
     /// <summary>
-    /// Issues every pending write, starting the implicit transaction at the first one when the user
-    /// has none. On failure it reverts the writes, rolls the implicit transaction back and rethrows
-    /// the original exception.
+    /// Issues every pending write. When the user has no transaction, a single write runs in
+    /// autocommit, where the statement is atomic on its own, and two or more run in the implicit
+    /// transaction; the lookahead decides which before anything executes. On failure it reverts the
+    /// writes, rolls the implicit transaction back and rethrows the original exception.
     /// </summary>
     private void WriteAll()
     {
+        var writes = new PendingWriteCursor(_trackersInCreationOrder);
+
         try
         {
-            foreach (var tracker in _trackersInCreationOrder)
-            {
-                var write = tracker.NextWrite(0);
+            var write = writes.Next();
 
-                while (write.Exists)
-                {
-                    _implicitTransaction.EnsureStarted();
-                    Execute(tracker, write);
-                    write = tracker.NextWrite(write.Index + 1);
-                }
+            if (!write.Exists)
+            {
+                return;
             }
+
+            if (!writes.HasNext())
+            {
+                ExecuteAlone(writes.Tracker, write);
+
+                return;
+            }
+
+            _implicitTransaction.EnsureStarted();
+
+            do
+            {
+                Execute(writes.Tracker, write);
+                write = writes.Next();
+            } while (write.Exists);
         }
         catch
         {
@@ -254,21 +267,32 @@ internal sealed class Session : ISession, ITransactionOwner
 
     private async ValueTask WriteAllAsync(CancellationToken cancellationToken)
     {
+        var writes = new PendingWriteCursor(_trackersInCreationOrder);
+
         try
         {
-            foreach (var tracker in _trackersInCreationOrder)
-            {
-                var write = tracker.NextWrite(0);
+            var write = writes.Next();
 
-                while (write.Exists)
-                {
-                    await _implicitTransaction
-                        .EnsureStartedAsync(cancellationToken)
-                        .ConfigureAwait(false);
-                    await ExecuteAsync(tracker, write, cancellationToken).ConfigureAwait(false);
-                    write = tracker.NextWrite(write.Index + 1);
-                }
+            if (!write.Exists)
+            {
+                return;
             }
+
+            if (!writes.HasNext())
+            {
+                await ExecuteAloneAsync(writes.Tracker, write, cancellationToken)
+                    .ConfigureAwait(false);
+
+                return;
+            }
+
+            await _implicitTransaction.EnsureStartedAsync(cancellationToken).ConfigureAwait(false);
+
+            do
+            {
+                await ExecuteAsync(writes.Tracker, write, cancellationToken).ConfigureAwait(false);
+                write = writes.Next();
+            } while (write.Exists);
         }
         catch
         {
@@ -299,6 +323,60 @@ internal sealed class Session : ISession, ITransactionOwner
         {
             tracker.PrepareWrite(write, command, _binder);
             await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// Executes the flush's only write, in autocommit unless the user's transaction is active, and
+    /// settles a failure. It records whether the statement was sent: a failure before that (the
+    /// connection did not open, the command could not be prepared) applied nothing.
+    /// </summary>
+    private void ExecuteAlone(EntityTracker tracker, in PendingWrite write)
+    {
+        var sent = false;
+
+        try
+        {
+            using var command = _connection.CreateCommand();
+
+            tracker.PrepareWrite(write, command, _binder);
+            sent = true;
+            command.ExecuteNonQuery();
+        }
+        catch (Exception failure)
+        {
+            _implicitTransaction.SettleFailedStatement(failure, sent);
+
+            throw;
+        }
+    }
+
+    private async ValueTask ExecuteAloneAsync(
+        EntityTracker tracker,
+        PendingWrite write,
+        CancellationToken cancellationToken
+    )
+    {
+        var sent = false;
+
+        try
+        {
+            var command = await _connection
+                .CreateCommandAsync(cancellationToken)
+                .ConfigureAwait(false);
+
+            await using (command.ConfigureAwait(false))
+            {
+                tracker.PrepareWrite(write, command, _binder);
+                sent = true;
+                await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            }
+        }
+        catch (Exception failure)
+        {
+            _implicitTransaction.SettleFailedStatement(failure, sent);
+
+            throw;
         }
     }
 

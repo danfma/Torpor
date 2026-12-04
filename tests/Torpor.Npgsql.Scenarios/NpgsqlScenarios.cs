@@ -133,6 +133,51 @@ public abstract class NpgsqlScenarios
     [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
+    public async Task AFlushOfOneEntitySendsNoTransaction(SessionApi api)
+    {
+        await using var scenario = NpgsqlScenario.Open(_database);
+        var id = Guid.NewGuid();
+
+        await scenario.Orders.InsertAsync(id, "draft", "fragile");
+
+        await using var session = scenario.Factory.OpenSession();
+        var order = await session.Get<Order, OrderId>(api, OrderId.From(id));
+
+        order!.Annotate("keep upright");
+        await session.Flush(api);
+
+        await Assert
+            .That(scenario.Statements)
+            .IsEqualTo($"{SelectOrder}\nUPDATE \"orders\" SET \"notes\" = $1 WHERE \"id\" = $2");
+
+        await Assert.That((await scenario.Orders.FindAsync(id))!.Notes).IsEqualTo("keep upright");
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AFlushOfTwoEntitiesSendsThemInATransaction(SessionApi api)
+    {
+        await using var scenario = NpgsqlScenario.Open(_database);
+        await using var session = scenario.Factory.OpenSession();
+        var first = Guid.NewGuid();
+        var second = Guid.NewGuid();
+
+        session.Add(NewOrder(first));
+        session.Add(NewOrder(second));
+        await session.Flush(api);
+
+        await Assert
+            .That(scenario.Statements)
+            .IsEqualTo($"BEGIN\n{InsertOrder}\n{InsertOrder}\nCOMMIT");
+
+        await Assert.That(await scenario.Orders.FindAsync(first)).IsNotNull();
+        await Assert.That(await scenario.Orders.FindAsync(second)).IsNotNull();
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
     public async Task ValueObjectsRoundTrip(SessionApi api)
     {
         await using var scenario = NpgsqlScenario.Open(_database);
@@ -243,7 +288,7 @@ public abstract class NpgsqlScenarios
         await transaction.Rollback(api);
         await transaction.Close(api);
 
-        await Assert.That(scenario.Statements).IsEqualTo(InsertOrder);
+        await Assert.That(scenario.Statements).IsEqualTo($"BEGIN\n{InsertOrder}\nROLLBACK");
         await Assert.That(await scenario.Orders.FindAsync(id)).IsNull();
 
         await Assert
@@ -266,7 +311,7 @@ public abstract class NpgsqlScenarios
         await transaction.Commit(api);
         await transaction.Close(api);
 
-        await Assert.That(scenario.Statements).IsEqualTo(InsertOrder);
+        await Assert.That(scenario.Statements).IsEqualTo($"BEGIN\n{InsertOrder}\nCOMMIT");
         await Assert.That(await scenario.Orders.FindAsync(id)).IsNotNull();
     }
 
@@ -303,7 +348,7 @@ public abstract class NpgsqlScenarios
     }
 
     [Test]
-    public async Task CancellingABlockedFlushRollsItBackAndKeepsTheChangePending()
+    public async Task CancellingABlockedFlushKeepsTheChangePending()
     {
         await using var scenario = NpgsqlScenario.Open(_database);
         var id = Guid.NewGuid();
@@ -319,7 +364,9 @@ public abstract class NpgsqlScenarios
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
 
-            // The UPDATE waits for the row lock until the token cancels it on the server.
+            // The UPDATE waits for the row lock until the token cancels it on the server. It runs alone,
+            // in autocommit: the server cancels the statement and the connection stays open, so the
+            // change stays pending and the session usable.
             await Assert
                 .That(async () => await session.FlushAsync(timeout.Token))
                 .Throws<OperationCanceledException>();
@@ -330,6 +377,42 @@ public abstract class NpgsqlScenarios
         await session.FlushAsync();
 
         await Assert.That((await scenario.Orders.FindAsync(id))!.Notes).IsEqualTo("keep upright");
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ADuplicateKeyOnASingleInsertKeepsItPendingAndTheSessionUsable(SessionApi api)
+    {
+        await using var scenario = NpgsqlScenario.Open(_database);
+        var id = Guid.NewGuid();
+        var otherId = Guid.NewGuid();
+
+        await scenario.Orders.InsertAsync(id, "placed", "fragile");
+        await scenario.Orders.InsertAsync(otherId, "draft", null);
+
+        await using var session = scenario.Factory.OpenSession();
+
+        session.Add(NewOrder(id));
+
+        // The server rejects the INSERT (23505), so it applied nothing: the add stays pending.
+        var error = await Assert
+            .That(async () => await session.Flush(api))
+            .Throws<PostgresException>();
+
+        await Assert.That(error!.SqlState).IsEqualTo(PostgresErrorCodes.UniqueViolation);
+
+        var other = await session.Get<Order, OrderId>(api, OrderId.From(otherId));
+
+        await Assert.That(other).IsNotNull();
+
+        await Assert.That(async () => await session.Flush(api)).Throws<PostgresException>();
+
+        await Assert
+            .That(scenario.Statements)
+            .IsEqualTo($"{InsertOrder}\n{SelectOrder}\n{InsertOrder}");
+
+        await Assert.That((await scenario.Orders.FindAsync(id))!.Status).IsEqualTo("placed");
     }
 
     [Test]

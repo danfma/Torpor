@@ -7,9 +7,11 @@ using Npgsql;
 namespace Torpor.Npgsql.Scenarios.Diagnostics;
 
 /// <summary>
-/// The statements one data source sent to PostgreSQL, taken from Npgsql's own command logging
-/// (<see cref="NpgsqlEventId.ExecutingCommand"/>), so it records what the driver executed, not what
-/// Torpor meant to. One log per data source keeps parallel scenarios apart.
+/// The statements one data source sent to PostgreSQL, taken from Npgsql's own logging, so it records
+/// what the driver executed, not what Torpor meant to: each command
+/// (<see cref="NpgsqlEventId.ExecutingCommand"/>), and each transaction the driver started,
+/// committed or rolled back, as <c>BEGIN</c>, <c>COMMIT</c> and <c>ROLLBACK</c>. One log per data
+/// source keeps parallel scenarios apart.
 /// </summary>
 internal sealed class CommandLog : ILoggerFactory
 {
@@ -39,6 +41,13 @@ internal sealed class CommandLog : ILoggerFactory
             Func<TState, Exception?, string> formatter
         )
         {
+            if (TransactionStatement(eventId.Id) is { } transactionStatement)
+            {
+                statements.Enqueue(transactionStatement);
+
+                return;
+            }
+
             if (
                 eventId.Id != NpgsqlEventId.ExecutingCommand
                 || state is not IReadOnlyList<KeyValuePair<string, object?>> fields
@@ -55,5 +64,14 @@ internal sealed class CommandLog : ILoggerFactory
                 }
             }
         }
+
+        private static string? TransactionStatement(int eventId) =>
+            eventId switch
+            {
+                NpgsqlEventId.StartedTransaction => "BEGIN",
+                NpgsqlEventId.CommittedTransaction => "COMMIT",
+                NpgsqlEventId.RolledBackTransaction => "ROLLBACK",
+                _ => null,
+            };
     }
 }

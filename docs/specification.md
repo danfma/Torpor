@@ -133,7 +133,8 @@ Implemented (ADR-0004; measured in
 [`docs/benchmarks/0001-walking-skeleton.md`](benchmarks/0001-walking-skeleton.md)):
 
 - `SessionFactory` and `ISession`: `Get`/`GetAsync`, `Add`, `Flush`/`FlushAsync`, explicit
-  transactions, `Dispose`/`DisposeAsync`. A flush is all-or-nothing (implicit transaction).
+  transactions, `Dispose`/`DisposeAsync`. A flush is all-or-nothing: two or more statements run
+  in an implicit transaction, and a single statement runs in autocommit (ADR-0004).
 - Typed identity map plus contiguous snapshots in one table per entity,
   `EntityEntryTable<TEntity, TId, TSnapshot>` (a `Dictionary<TId, int>` into a snapshot buffer),
   instead of a separate `IdentityMap<TEntity, TId>`.
