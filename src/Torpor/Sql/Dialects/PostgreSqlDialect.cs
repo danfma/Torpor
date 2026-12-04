@@ -1,5 +1,4 @@
 using System;
-using System.Text;
 using Torpor.Sql.Syntax;
 
 namespace Torpor.Sql.Dialects;
@@ -33,19 +32,11 @@ public sealed class PostgreSqlDialect : ISqlDialect
             );
         }
 
-        var quoted = new StringBuilder(identifier.Length + 2).Append('"');
+        var escaped = identifier.Contains('"', StringComparison.Ordinal)
+            ? identifier.Replace("\"", "\"\"", StringComparison.Ordinal)
+            : identifier;
 
-        foreach (var character in identifier)
-        {
-            if (character == '"')
-            {
-                quoted.Append('"');
-            }
-
-            quoted.Append(character);
-        }
-
-        return quoted.Append('"').ToString();
+        return string.Concat("\"", escaped, "\"");
     }
 
     /// <inheritdoc />

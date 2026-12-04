@@ -242,6 +242,14 @@ only cost is API surface, and the owner accepts it.
 - **Cache.** `EntityStatements` keeps its role, key (`ColumnSet`) and bound (64 masks per entity).
   It now builds the AST and renders it through `SqlRenderer`. The rendered text must stay
   byte-identical to today's (Phase 3).
+  - *Uncached path (noted 2026-12-04, Phase 3 review).* A mask past the bound is rendered on every
+    flush, and rendering now costs more than `main`'s single `StringBuilder`: per changed column
+    one `Assignment` and one `ParameterReference`, the assignment array copied once more by
+    `UpdateStatement.Of`, the key's `Equality` (plus a `Conjunction` and its array for a composite
+    key), the writer and its `StringBuilder`, and one quoted string per identifier. A single key
+    allocates no term array, and `QuoteIdentifier` allocates only the quoted string when there is
+    no `"` to escape. Only wide entities that change more than 64 distinct column sets pay it;
+    under the bound the text is cached.
 - **Tests outside `Torpor.Tests`.** `Torpor.Samples.Tests` has no `InternalsVisibleTo` and calls
   `PostgreSqlDialect.Instance.Update(...)` today (`OrderPersistenceTests`,
   `InvoicePersistenceTests`, `SprawlPersistenceTests`). `Update` disappears with the statement

@@ -110,15 +110,24 @@ internal sealed class EntityStatementSyntax
     private SqlExpression KeyCondition(int firstParameter)
     {
         var keys = _shape.KeyOrdinals;
+
+        if (keys.Length == 1)
+        {
+            return KeyEquality(keys[0], firstParameter);
+        }
+
         var terms = new SqlExpression[keys.Length];
 
         for (var i = 0; i < keys.Length; i++)
         {
-            terms[i] = Equality.Of(_columns[keys[i]], ParameterReference.At(firstParameter + i));
+            terms[i] = KeyEquality(keys[i], firstParameter + i);
         }
 
-        return terms.Length == 1 ? terms[0] : Conjunction.Of(terms);
+        return Conjunction.Of(terms);
     }
+
+    private Equality KeyEquality(int ordinal, int parameter) =>
+        Equality.Of(_columns[ordinal], ParameterReference.At(parameter));
 
     private static ColumnReference[] ColumnsOf(EntityShape shape)
     {
