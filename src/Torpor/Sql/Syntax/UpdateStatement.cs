@@ -53,14 +53,14 @@ public sealed class UpdateStatement : SqlStatement
         ArgumentException.ThrowIfNullOrWhiteSpace(table);
         ArgumentNullException.ThrowIfNull(where);
 
-        var assignmentCopy = SyntaxList.CopyNonEmpty(assignments, nameof(assignments));
+        SyntaxList.ThrowIfEmptyOrHoldsNull(assignments, nameof(assignments));
 
         SyntaxList.ThrowIfColumnRepeated(
-            assignmentCopy,
+            assignments,
             static assignment => assignment.Column,
             nameof(assignments)
         );
 
-        return new UpdateStatement(table, assignmentCopy, where);
+        return new UpdateStatement(table, assignments.ToArray(), where);
     }
 }

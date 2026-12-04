@@ -245,7 +245,7 @@ only cost is API surface, and the owner accepts it.
   - *Uncached path (noted 2026-12-04, Phase 3 review).* A mask past the bound is rendered on every
     flush, and rendering now costs more than `main`'s single `StringBuilder`: per changed column
     one `Assignment` and one `ParameterReference`, the assignment array copied once more by
-    `UpdateStatement.Of`, the key's `Equality` (plus a `Conjunction` and its array for a composite
+    `UpdateStatement.Of`, the set of column names that rejects a column assigned twice, the key's `Equality` (plus a `Conjunction` and its array for a composite
     key), the writer and its `StringBuilder`, and one quoted string per identifier. A single key
     allocates no term array, and `QuoteIdentifier` allocates only the quoted string when there is
     no `"` to escape. Only wide entities that change more than 64 distinct column sets pay it;

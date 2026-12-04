@@ -49,6 +49,8 @@ public sealed class InsertStatement : SqlStatement
     )
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(table);
+        SyntaxList.ThrowIfEmptyOrHoldsNull(columns, nameof(columns));
+        SyntaxList.ThrowIfEmptyOrHoldsNull(values, nameof(values));
 
         if (values.Length != columns.Length)
         {
@@ -58,11 +60,8 @@ public sealed class InsertStatement : SqlStatement
             );
         }
 
-        var columnCopy = SyntaxList.CopyNonEmpty(columns, nameof(columns));
-        var valueCopy = SyntaxList.CopyNonEmpty(values, nameof(values));
+        SyntaxList.ThrowIfColumnRepeated(columns, static column => column, nameof(columns));
 
-        SyntaxList.ThrowIfColumnRepeated(columnCopy, static column => column, nameof(columns));
-
-        return new InsertStatement(table, columnCopy, valueCopy);
+        return new InsertStatement(table, columns.ToArray(), values.ToArray());
     }
 }

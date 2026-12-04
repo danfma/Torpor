@@ -104,6 +104,37 @@ public sealed class SyntaxFactoryTests
     }
 
     [Test]
+    public async Task ReportsANullInsertValueBeforeACountMismatch()
+    {
+        await Assert
+            .That(() =>
+                InsertStatement.Into("orders", [Id, ColumnReference.Named("total")], [null!])
+            )
+            .Throws<ArgumentException>()
+            .WithMessageContaining("null element");
+    }
+
+    [Test]
+    public async Task RejectsARepeatedColumnAmongManyColumns()
+    {
+        var columns = new ColumnReference[71];
+        var values = new SqlExpression[71];
+
+        for (var i = 0; i < columns.Length; i++)
+        {
+            columns[i] = ColumnReference.Named($"c{i}");
+            values[i] = ParameterReference.At(i);
+        }
+
+        columns[70] = ColumnReference.Named("c3");
+
+        await Assert
+            .That(() => InsertStatement.Into("sprawls", columns, values))
+            .Throws<ArgumentException>()
+            .WithMessageContaining("'c3'");
+    }
+
+    [Test]
     public async Task RejectsAnInsertWhoseValueAndColumnCountsDiffer()
     {
         await Assert

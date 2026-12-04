@@ -31,6 +31,8 @@ public sealed class Conjunction : SqlExpression
             throw new ArgumentException("A conjunction needs at least two terms.", nameof(terms));
         }
 
-        return new Conjunction(SyntaxList.Copy(terms, nameof(terms)));
+        SyntaxList.ThrowIfHoldsNull(terms, nameof(terms));
+
+        return new Conjunction(terms.ToArray());
     }
 }

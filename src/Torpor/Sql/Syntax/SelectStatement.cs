@@ -48,6 +48,8 @@ public sealed class SelectStatement : SqlStatement
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(table);
 
-        return new SelectStatement(table, SyntaxList.CopyNonEmpty(columns, nameof(columns)), where);
+        SyntaxList.ThrowIfEmptyOrHoldsNull(columns, nameof(columns));
+
+        return new SelectStatement(table, columns.ToArray(), where);
     }
 }
