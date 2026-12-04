@@ -293,6 +293,72 @@ public sealed class PostgreSqlDialectTests
             .Throws<ArgumentException>();
     }
 
+    [Test]
+    public async Task RejectsANullNodeInEveryWrite()
+    {
+        var writer = new SqlTextWriter(Dialect, PlaceholderStyle.Positional);
+
+        await Assert
+            .That(() => Dialect.Write((SelectStatement)null!, writer))
+            .Throws<ArgumentNullException>();
+        await Assert
+            .That(() => Dialect.Write((InsertStatement)null!, writer))
+            .Throws<ArgumentNullException>();
+        await Assert
+            .That(() => Dialect.Write((UpdateStatement)null!, writer))
+            .Throws<ArgumentNullException>();
+        await Assert
+            .That(() => Dialect.Write((ColumnReference)null!, writer))
+            .Throws<ArgumentNullException>();
+        await Assert
+            .That(() => Dialect.Write((ParameterReference)null!, writer))
+            .Throws<ArgumentNullException>();
+        await Assert
+            .That(() => Dialect.Write((Equality)null!, writer))
+            .Throws<ArgumentNullException>();
+        await Assert
+            .That(() => Dialect.Write((Conjunction)null!, writer))
+            .Throws<ArgumentNullException>();
+    }
+
+    [Test]
+    public async Task RejectsANullWriterInEveryWrite()
+    {
+        var where = Equality.Of(Id, ParameterReference.At(0));
+
+        await Assert
+            .That(() => Dialect.Write(SelectStatement.From("orders", [Id], where), null!))
+            .Throws<ArgumentNullException>();
+        await Assert
+            .That(() =>
+                Dialect.Write(
+                    InsertStatement.Into("orders", [Id], [ParameterReference.At(0)]),
+                    null!
+                )
+            )
+            .Throws<ArgumentNullException>();
+        await Assert
+            .That(() =>
+                Dialect.Write(
+                    UpdateStatement.Of(
+                        "orders",
+                        [Assignment.Of(Notes, ParameterReference.At(0))],
+                        where
+                    ),
+                    null!
+                )
+            )
+            .Throws<ArgumentNullException>();
+        await Assert.That(() => Dialect.Write(Id, null!)).Throws<ArgumentNullException>();
+        await Assert
+            .That(() => Dialect.Write(ParameterReference.At(0), null!))
+            .Throws<ArgumentNullException>();
+        await Assert.That(() => Dialect.Write(where, null!)).Throws<ArgumentNullException>();
+        await Assert
+            .That(() => Dialect.Write(Conjunction.Of([where, where]), null!))
+            .Throws<ArgumentNullException>();
+    }
+
     private static string Rendered(
         SqlStatement statement,
         PlaceholderStyle placeholders = PlaceholderStyle.Positional

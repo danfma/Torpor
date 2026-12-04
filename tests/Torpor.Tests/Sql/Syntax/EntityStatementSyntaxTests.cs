@@ -15,6 +15,13 @@ public sealed class EntityStatementSyntaxTests
         ["id"]
     );
 
+    /// <summary>A composite key whose key order (order_id, line) is not its ordinal order.</summary>
+    private static readonly EntityShape OrderLines = EntityShape.Create(
+        "order_lines",
+        ["line", "qty", "order_id"],
+        ["order_id", "line"]
+    );
+
     private static readonly SqlRenderer Renderer = new(
         PostgreSqlDialect.Instance,
         PlaceholderStyle.Positional
@@ -53,22 +60,56 @@ public sealed class EntityStatementSyntaxTests
     }
 
     [Test]
-    public async Task BuildsACompositeKeyAsAConjunctionInKeyOrder()
+    public async Task BuildsACompositeKeyInKeyOrderNotOrdinalOrder()
     {
-        var shape = EntityShape.Create(
-            "order_lines",
-            ["line", "qty", "order_id"],
-            ["order_id", "line"]
-        );
-
-        var syntax = new EntityStatementSyntax(shape);
+        var syntax = new EntityStatementSyntax(OrderLines);
 
         await Assert.That(syntax.SelectById().Where).IsTypeOf<Conjunction>();
+
+        await Assert
+            .That(Renderer.Render(syntax.SelectById()))
+            .IsEqualTo(
+                "SELECT \"line\", \"qty\", \"order_id\" FROM \"order_lines\" WHERE \"order_id\" = $1 AND \"line\" = $2"
+            );
+
         await Assert
             .That(Renderer.Render(syntax.Update(new ColumnSet().With(1))))
             .IsEqualTo(
                 "UPDATE \"order_lines\" SET \"qty\" = $1 WHERE \"order_id\" = $2 AND \"line\" = $3"
             );
+    }
+
+    [Test]
+    public async Task RejectsANonZeroKeyOrdinal()
+    {
+        var invoices = EntityShape.Create("invoices", ["number", "id", "total"], ["id"]);
+
+        await Assert
+            .That(() => new EntityStatementSyntax(invoices).Update(new ColumnSet().With(1)))
+            .Throws<ArgumentException>()
+            .WithMessageContaining("key");
+    }
+
+    [Test]
+    public async Task RejectsEachOrdinalOfACompositeKey()
+    {
+        var syntax = new EntityStatementSyntax(OrderLines);
+
+        await Assert
+            .That(() => syntax.Update(new ColumnSet().With(0)))
+            .Throws<ArgumentException>()
+            .WithMessageContaining("key");
+
+        await Assert
+            .That(() => syntax.Update(new ColumnSet().With(2)))
+            .Throws<ArgumentException>()
+            .WithMessageContaining("key");
+    }
+
+    [Test]
+    public async Task RejectsANullShape()
+    {
+        await Assert.That(() => new EntityStatementSyntax(null!)).Throws<ArgumentNullException>();
     }
 
     [Test]

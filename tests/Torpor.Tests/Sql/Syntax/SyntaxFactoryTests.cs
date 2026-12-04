@@ -227,7 +227,7 @@ public sealed class SyntaxFactoryTests
     }
 
     [Test]
-    public async Task CopiesTheListsAtConstruction()
+    public async Task CopiesTheSelectColumns()
     {
         var columns = new[] { Id };
         var select = SelectStatement.From("orders", columns, ById);
@@ -235,5 +235,65 @@ public sealed class SyntaxFactoryTests
         columns[0] = ColumnReference.Named("other");
 
         await Assert.That(select.Columns[0].Name).IsEqualTo("id");
+    }
+
+    [Test]
+    public async Task CopiesTheInsertColumnsAndValues()
+    {
+        var columns = new[] { Id };
+        var values = new SqlExpression[] { First };
+        var insert = InsertStatement.Into("orders", columns, values);
+
+        columns[0] = ColumnReference.Named("other");
+        values[0] = ParameterReference.At(7);
+
+        await Assert.That(insert.Columns[0].Name).IsEqualTo("id");
+        await Assert.That(insert.Values[0]).IsSameReferenceAs(First);
+    }
+
+    [Test]
+    public async Task CopiesTheUpdateAssignments()
+    {
+        var assignment = Assignment.Of(Id, First);
+        var assignments = new[] { assignment };
+        var update = UpdateStatement.Of("orders", assignments, ById);
+
+        assignments[0] = Assignment.Of(ColumnReference.Named("other"), First);
+
+        await Assert.That(update.Assignments[0]).IsSameReferenceAs(assignment);
+    }
+
+    [Test]
+    public async Task CopiesTheConjunctionTerms()
+    {
+        var terms = new SqlExpression[] { ById, ById };
+        var conjunction = Conjunction.Of(terms);
+
+        terms[1] = Equality.Of(ColumnReference.Named("other"), First);
+
+        await Assert.That(conjunction.Terms[1]).IsSameReferenceAs(ById);
+    }
+
+    [Test]
+    public async Task RejectsANullWriterInEveryAccept()
+    {
+        SqlStatement[] statements =
+        [
+            SelectStatement.From("orders", [Id], ById),
+            InsertStatement.Into("orders", [Id], [First]),
+            UpdateStatement.Of("orders", [Assignment.Of(Id, First)], ById),
+        ];
+
+        SqlExpression[] expressions = [Id, First, ById, Conjunction.Of([ById, ById])];
+
+        foreach (var statement in statements)
+        {
+            await Assert.That(() => statement.Accept(null!)).Throws<ArgumentNullException>();
+        }
+
+        foreach (var expression in expressions)
+        {
+            await Assert.That(() => expression.Accept(null!)).Throws<ArgumentNullException>();
+        }
     }
 }

@@ -18,6 +18,59 @@ public sealed class PublicSyntaxContractTests
         .OrderBy(type => type.Name, StringComparer.Ordinal)
         .ToArray();
 
+    /// <summary>The public members of the syntax types; a new or changed member is a break marked <c>!</c>.</summary>
+    private static readonly string[] PublicMembers =
+    [
+        "Assignment.ColumnReference Column { get; }",
+        "Assignment.SqlExpression Value { get; }",
+        "Assignment.static Assignment Of(ColumnReference, SqlExpression)",
+        "ColumnReference.String Name { get; }",
+        "ColumnReference.Void Accept(SqlTextWriter)",
+        "ColumnReference.static ColumnReference Named(String)",
+        "Conjunction.ReadOnlySpan<SqlExpression> Terms { get; }",
+        "Conjunction.Void Accept(SqlTextWriter)",
+        "Conjunction.static Conjunction Of(ReadOnlySpan<SqlExpression>)",
+        "Equality.SqlExpression Left { get; }",
+        "Equality.SqlExpression Right { get; }",
+        "Equality.Void Accept(SqlTextWriter)",
+        "Equality.static Equality Of(SqlExpression, SqlExpression)",
+        "ISqlDialect.abstract String QuoteIdentifier(String)",
+        "ISqlDialect.abstract Void Write(ColumnReference, SqlTextWriter)",
+        "ISqlDialect.abstract Void Write(Conjunction, SqlTextWriter)",
+        "ISqlDialect.abstract Void Write(Equality, SqlTextWriter)",
+        "ISqlDialect.abstract Void Write(InsertStatement, SqlTextWriter)",
+        "ISqlDialect.abstract Void Write(ParameterReference, SqlTextWriter)",
+        "ISqlDialect.abstract Void Write(SelectStatement, SqlTextWriter)",
+        "ISqlDialect.abstract Void Write(UpdateStatement, SqlTextWriter)",
+        "InsertStatement.ReadOnlySpan<ColumnReference> Columns { get; }",
+        "InsertStatement.ReadOnlySpan<SqlExpression> Values { get; }",
+        "InsertStatement.String Table { get; }",
+        "InsertStatement.Void Accept(SqlTextWriter)",
+        "InsertStatement.static InsertStatement Into(String, ReadOnlySpan<ColumnReference>, ReadOnlySpan<SqlExpression>)",
+        "ParameterReference.Int32 Index { get; }",
+        "ParameterReference.Void Accept(SqlTextWriter)",
+        "ParameterReference.static ParameterReference At(Int32)",
+        "SelectStatement.ReadOnlySpan<ColumnReference> Columns { get; }",
+        "SelectStatement.SqlExpression Where { get; }",
+        "SelectStatement.String Table { get; }",
+        "SelectStatement.Void Accept(SqlTextWriter)",
+        "SelectStatement.static SelectStatement From(String, ReadOnlySpan<ColumnReference>, SqlExpression)",
+        "SqlExpression.abstract Void Accept(SqlTextWriter)",
+        "SqlStatement.abstract Void Accept(SqlTextWriter)",
+        "SqlTextWriter..ctor(ISqlDialect, PlaceholderStyle)",
+        "SqlTextWriter.ISqlDialect Dialect { get; }",
+        "SqlTextWriter.String ToString()",
+        "SqlTextWriter.Void Write(Char)",
+        "SqlTextWriter.Void Write(String)",
+        "SqlTextWriter.Void WriteIdentifier(String)",
+        "SqlTextWriter.Void WriteParameter(Int32)",
+        "UpdateStatement.ReadOnlySpan<Assignment> Assignments { get; }",
+        "UpdateStatement.SqlExpression Where { get; }",
+        "UpdateStatement.String Table { get; }",
+        "UpdateStatement.Void Accept(SqlTextWriter)",
+        "UpdateStatement.static UpdateStatement Of(String, ReadOnlySpan<Assignment>, SqlExpression)",
+    ];
+
     [Test]
     public async Task ListsThePublicSyntaxTypes()
     {
@@ -40,6 +93,7 @@ public sealed class PublicSyntaxContractTests
             );
 
             await Assert.That(type.IsAbstract).IsTrue();
+            await Assert.That(constructors).IsNotEmpty();
             await Assert.That(constructors.All(constructor => constructor.IsAssembly)).IsTrue();
         }
     }
@@ -60,8 +114,54 @@ public sealed class PublicSyntaxContractTests
 
         foreach (var node in nodes)
         {
+            var constructors = node.GetConstructors(
+                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic
+            );
+
             await Assert.That(node.IsSealed).IsTrue();
-            await Assert.That(node.GetConstructors()).IsEmpty();
+            await Assert.That(constructors.All(constructor => constructor.IsPrivate)).IsTrue();
         }
+    }
+
+    [Test]
+    public async Task DeclaresOneAbstractWritePerConcreteNodeAndNoDefaultImplementation()
+    {
+        var nodes = PublicTypes
+            .Where(type =>
+                !type.IsAbstract
+                && (
+                    typeof(SqlStatement).IsAssignableFrom(type)
+                    || typeof(SqlExpression).IsAssignableFrom(type)
+                )
+            )
+            .Select(type => type.Name)
+            .Order(StringComparer.Ordinal);
+
+        var writes = typeof(ISqlDialect)
+            .GetMethods()
+            .Where(method => method.Name == nameof(ISqlDialect.Write))
+            .ToArray();
+
+        var written = writes
+            .Where(method =>
+                method.GetParameters() is [_, { ParameterType: var writer }]
+                && writer == typeof(SqlTextWriter)
+            )
+            .Select(method => method.GetParameters()[0].ParameterType.Name)
+            .Order(StringComparer.Ordinal);
+
+        await Assert.That(string.Join(", ", written)).IsEqualTo(string.Join(", ", nodes));
+        await Assert.That(written.Count()).IsEqualTo(writes.Length);
+        await Assert
+            .That(typeof(ISqlDialect).GetMethods().All(method => method.IsAbstract))
+            .IsTrue();
+    }
+
+    [Test]
+    public async Task KeepsThePublicMembersOfTheSyntaxTypes()
+    {
+        var surface = PublicTypes.SelectMany(PublicSurface.Of);
+
+        await Assert.That(string.Join("\n", surface)).IsEqualTo(string.Join("\n", PublicMembers));
     }
 }
