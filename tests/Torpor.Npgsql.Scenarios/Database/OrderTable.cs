@@ -77,34 +77,10 @@ internal sealed class OrderTable
     /// Locks a row in a transaction of its own until the returned lock is disposed, so a session
     /// writing that row blocks.
     /// </summary>
-    public async Task<IAsyncDisposable> LockAsync(Guid id)
-    {
-        var connection = await _dataSource.OpenConnectionAsync();
-
-        try
-        {
-            var transaction = await connection.BeginTransactionAsync();
-
-            try
-            {
-                await LockRowAsync(connection, transaction, id);
-
-                return new RowLock(connection, transaction);
-            }
-            catch
-            {
-                await transaction.DisposeAsync();
-
-                throw;
-            }
-        }
-        catch
-        {
-            await connection.DisposeAsync();
-
-            throw;
-        }
-    }
+    public Task<IAsyncDisposable> LockAsync(Guid id) =>
+        HeldLock.AcquireAsync(_dataSource, (connection, transaction) =>
+            LockRowAsync(connection, transaction, id)
+        );
 
     private static async Task LockRowAsync(
         NpgsqlConnection connection,
@@ -120,28 +96,5 @@ internal sealed class OrderTable
 
         command.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = id });
         await command.ExecuteNonQueryAsync();
-    }
-
-    private sealed class RowLock(NpgsqlConnection connection, NpgsqlTransaction transaction)
-        : IAsyncDisposable
-    {
-        public async ValueTask DisposeAsync()
-        {
-            try
-            {
-                await transaction.RollbackAsync();
-            }
-            finally
-            {
-                try
-                {
-                    await transaction.DisposeAsync();
-                }
-                finally
-                {
-                    await connection.DisposeAsync();
-                }
-            }
-        }
     }
 }

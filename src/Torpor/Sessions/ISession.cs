@@ -33,6 +33,13 @@ public interface ISession : IDisposable, IAsyncDisposable
     /// Gets an entity by its identifier: from the identity map when it is tracked, otherwise from
     /// the database, after which it is tracked.
     /// </summary>
+    /// <remarks>
+    /// Inside an explicit transaction, an exception from the driver while it loads the row
+    /// (executing the query, reading the row or closing the reader, a cancellation included) makes
+    /// the transaction rollback-only: its commit throws, and it can only be rolled back or
+    /// disposed. A failure before the query is sent, or while the row becomes the entity (a
+    /// converter, a value of the wrong type), leaves it committable.
+    /// </remarks>
     /// <typeparam name="TEntity">The entity type.</typeparam>
     /// <typeparam name="TId">The identifier type of <typeparamref name="TEntity"/>'s mapping.</typeparam>
     /// <param name="id">The identifier.</param>
@@ -59,6 +66,8 @@ public interface ISession : IDisposable, IAsyncDisposable
     /// Usage errors (a disposed or discarded session, an unregistered entity, a wrong identifier
     /// type) throw synchronously from the call instead of faulting the returned task, which keeps
     /// the hit path free of a state machine. A cancelled token yields a cancelled task, even on a hit.
+    /// A driver error inside an explicit transaction makes it rollback-only, as in
+    /// <see cref="Get{TEntity, TId}"/>.
     /// </remarks>
     /// <typeparam name="TEntity">The entity type.</typeparam>
     /// <typeparam name="TId">The identifier type of <typeparamref name="TEntity"/>'s mapping.</typeparam>

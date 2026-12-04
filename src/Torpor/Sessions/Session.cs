@@ -60,18 +60,7 @@ internal sealed class Session : ISession, ITransactionOwner, IWriteTarget
 
         var tracker = _trackers.For<TEntity, TId>();
 
-        if (tracker.TryFind(id, out var tracked))
-        {
-            return tracked;
-        }
-
-        using var command = _connection.CreateCommand();
-
-        tracker.PrepareSelectById(id, command, _binder);
-
-        using var reader = command.ExecuteReader(CommandBehavior.SingleRow);
-
-        return reader.Read() ? tracker.Load(reader) : null;
+        return tracker.TryFind(id, out var tracked) ? tracked : Load(tracker, id);
     }
 
     public ValueTask<TEntity?> GetAsync<TEntity, TId>(
@@ -210,6 +199,32 @@ internal sealed class Session : ISession, ITransactionOwner, IWriteTarget
         }
     }
 
+    /// <summary>
+    /// Loads one row by identifier. A driver error inside the user's transaction makes it
+    /// rollback-only (see <see cref="DriverReads"/>).
+    /// </summary>
+    private TEntity? Load<TEntity, TId>(EntityTracker<TEntity, TId> tracker, TId id)
+        where TEntity : class
+        where TId : notnull, IEquatable<TId>
+    {
+        var reads = new DriverReads(_transaction);
+
+        using var command = _connection.CreateCommand();
+
+        tracker.PrepareSelectById(id, command, _binder);
+
+        var reader = reads.ExecuteReader(command, CommandBehavior.SingleRow);
+
+        try
+        {
+            return reads.Read(reader) ? tracker.Load(reader) : null;
+        }
+        finally
+        {
+            reads.Close(reader);
+        }
+    }
+
     private async ValueTask<TEntity?> LoadAsync<TEntity, TId>(
         EntityTracker<TEntity, TId> tracker,
         TId id,
@@ -218,21 +233,26 @@ internal sealed class Session : ISession, ITransactionOwner, IWriteTarget
         where TEntity : class
         where TId : notnull, IEquatable<TId>
     {
+        var reads = new DriverReads(_transaction);
         var command = await _connection.CreateCommandAsync(cancellationToken).ConfigureAwait(false);
 
         await using (command.ConfigureAwait(false))
         {
             tracker.PrepareSelectById(id, command, _binder);
 
-            var reader = await command
-                .ExecuteReaderAsync(CommandBehavior.SingleRow, cancellationToken)
+            var reader = await reads
+                .ExecuteReaderAsync(command, CommandBehavior.SingleRow, cancellationToken)
                 .ConfigureAwait(false);
 
-            await using (reader.ConfigureAwait(false))
+            try
             {
-                return await reader.ReadAsync(cancellationToken).ConfigureAwait(false)
+                return await reads.ReadAsync(reader, cancellationToken).ConfigureAwait(false)
                     ? tracker.Load(reader)
                     : null;
+            }
+            finally
+            {
+                await reads.CloseAsync(reader).ConfigureAwait(false);
             }
         }
     }

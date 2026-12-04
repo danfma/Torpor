@@ -27,6 +27,7 @@ internal sealed class NpgsqlScenario : IAsyncDisposable
         _dataSource = dataSource;
         _log = log;
         Orders = new OrderTable(database.DataSource);
+        Parcels = new ParcelTable(database.DataSource);
 
         var provider = NpgsqlProvider.Create(dataSource);
 
@@ -52,6 +53,9 @@ internal sealed class NpgsqlScenario : IAsyncDisposable
     /// <summary>Gets plain access to the <c>orders</c> table.</summary>
     public OrderTable Orders { get; }
 
+    /// <summary>Gets plain access to the <c>parcels</c> table.</summary>
+    public ParcelTable Parcels { get; }
+
     public ValueTask DisposeAsync() => _dataSource.DisposeAsync();
 
     /// <summary>Opens a scenario over its own data source.</summary>
@@ -59,16 +63,33 @@ internal sealed class NpgsqlScenario : IAsyncDisposable
     /// <param name="batching">
     /// Overrides the provider's batching; by default, what NpgsqlProvider sets.
     /// </param>
+    /// <param name="lockTimeout">
+    /// The server's <c>lock_timeout</c> for the scenario's connections: a statement that waits
+    /// longer for a lock fails with 55P03. By default, PostgreSQL's (no timeout).
+    /// </param>
     /// <returns>The scenario.</returns>
-    public static NpgsqlScenario Open(ScenarioDatabase database, WriteBatching? batching = null)
+    public static NpgsqlScenario Open(
+        ScenarioDatabase database,
+        WriteBatching? batching = null,
+        TimeSpan? lockTimeout = null
+    )
     {
         var log = new CommandLog();
+        var connectionString = ConnectionString(database, lockTimeout);
 
         // The slim builder is the AOT-safe setup NpgsqlProvider documents.
-        var dataSource = new NpgsqlSlimDataSourceBuilder(database.ConnectionString)
+        var dataSource = new NpgsqlSlimDataSourceBuilder(connectionString)
             .UseLoggerFactory(log)
             .Build();
 
         return new NpgsqlScenario(database, dataSource, log, batching);
     }
+
+    private static string ConnectionString(ScenarioDatabase database, TimeSpan? lockTimeout) =>
+        lockTimeout is { } timeout
+            ? new NpgsqlConnectionStringBuilder(database.ConnectionString)
+            {
+                Options = $"-c lock_timeout={(int)timeout.TotalMilliseconds}",
+            }.ConnectionString
+            : database.ConnectionString;
 }
