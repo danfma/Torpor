@@ -211,9 +211,24 @@ only cost is API surface, and the owner accepts it.
     dispatched children with `child.Accept(this, writer)`.
 
   So `SqlTextWriter` exposes `Dialect`, `Accept` takes only the writer and dispatches to
-  `writer.Dialect`, and dialects dispatch children with `child.Accept(writer)`. One rendering has
-  one dialect by construction, and a decorator sees every node. `ISqlDialect` keeps one `Write` per
-  node and no default implementations.
+  `writer.Dialect`, and dialects dispatch children with `child.Accept(writer)`. A rendering that
+  goes through `Accept` has one dialect by construction, and a decorator sees every node.
+  `ISqlDialect` keeps one `Write` per node and no default implementations.
+  - *Precondition.* `Write` stays public, so it can still be called with a writer of another
+    dialect, and its children would then go to the writer's dialect. The `writer` parameter of
+    every `Write` therefore requires the writer's dialect to be that dialect or a decorator of it;
+    code that renders a node calls `Accept`, not `Write`.
+  - *Decorators.* A decorator delegates the node it is writing with `inner.Write(node, writer)`.
+    Calling `node.Accept(writer)` for that node dispatches back to the decorator and recurses into a
+    stack overflow, which .NET cannot catch. `Accept` is only for children. This is documented on
+    `ISqlDialect`; a run-time guard would need every `Accept` to bracket the call with writer state
+    (a depth counter in a `try`/`finally`), so it is not added.
+- **Precedence belongs to each dialect (2026-12-04, Phase 3 review).** The node factories fix the
+  structure, not the parentheses. `PostgreSqlDialect` parenthesizes an `=` operand that is not a
+  column or a parameter (`=` is non-associative and binds tighter than `AND`), and writes
+  conjunction terms, `VALUES` items and assigned values bare. Adding `OR`, `NOT`, literals or any
+  other operator node means revisiting that rule in every dialect, Torpor's and third parties',
+  because a new node's `Write` overload is a compile error but its precedence is not.
 - **The core renders.** An internal `SqlRenderer` creates the writer with the dialect and the
   binder's style, calls `statement.Accept(writer)`, and takes the final text from
   `writer.ToString()`, once. There is no `Render` member on `ISqlDialect`; the `internal` `Render`

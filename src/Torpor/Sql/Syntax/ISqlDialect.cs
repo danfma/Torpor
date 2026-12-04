@@ -10,10 +10,16 @@ namespace Torpor.Sql.Syntax;
 /// The writer is the single authority on the dialect: a node's <c>Accept(writer)</c> calls the
 /// <c>Write</c> overload for its own type on <see cref="SqlTextWriter.Dialect"/>, and a dialect
 /// writes a child node by calling the child's <c>Accept(writer)</c>, never its own <c>Write</c>.
-/// So every node of one rendering is written by the writer's dialect, and a dialect that decorates
-/// another sees the children too. There is one overload per node and no default implementation, so
-/// a node added to Torpor is a compile error in every dialect until it handles it, never a failure
-/// at run time.
+/// So every node of a rendering that goes through <c>Accept</c> is written by the writer's dialect,
+/// and a dialect that decorates another sees the children too. There is one overload per node and no
+/// default implementation, so a node added to Torpor is a compile error in every dialect until it
+/// handles it, never a failure at run time.
+/// </para>
+/// <para>
+/// A decorator delegates the node it is writing with <c>inner.Write(node, writer)</c>, never
+/// <c>node.Accept(writer)</c>: <c>Accept</c> dispatches back to the writer's dialect, the decorator
+/// itself, and recurses until the stack overflows, which cannot be caught. <c>Accept</c> is only for
+/// children.
 /// </para>
 /// <para>
 /// A dialect writes identifiers with <see cref="SqlTextWriter.WriteIdentifier"/>, which calls
@@ -34,43 +40,78 @@ public interface ISqlDialect
 
     /// <summary>Writes a <c>SELECT</c>.</summary>
     /// <param name="statement">The statement.</param>
-    /// <param name="writer">The writer that collects the text; its dialect is this one or a decorator of it.</param>
+    /// <param name="writer">
+    /// The writer that collects the text. Its <see cref="SqlTextWriter.Dialect"/> must be this
+    /// dialect or a decorator of it: children are dispatched to the writer's dialect, so a writer of
+    /// another dialect would mix two dialects in one statement. To render a node with any writer,
+    /// call the node's <c>Accept</c>.
+    /// </param>
     /// <exception cref="System.ArgumentNullException"><paramref name="statement"/> or <paramref name="writer"/> is null.</exception>
     void Write(SelectStatement statement, SqlTextWriter writer);
 
     /// <summary>Writes an <c>INSERT</c>.</summary>
     /// <param name="statement">The statement.</param>
-    /// <param name="writer">The writer that collects the text; its dialect is this one or a decorator of it.</param>
+    /// <param name="writer">
+    /// The writer that collects the text. Its <see cref="SqlTextWriter.Dialect"/> must be this
+    /// dialect or a decorator of it: children are dispatched to the writer's dialect, so a writer of
+    /// another dialect would mix two dialects in one statement. To render a node with any writer,
+    /// call the node's <c>Accept</c>.
+    /// </param>
     /// <exception cref="System.ArgumentNullException"><paramref name="statement"/> or <paramref name="writer"/> is null.</exception>
     void Write(InsertStatement statement, SqlTextWriter writer);
 
     /// <summary>Writes an <c>UPDATE</c>, including its assignments.</summary>
     /// <param name="statement">The statement.</param>
-    /// <param name="writer">The writer that collects the text; its dialect is this one or a decorator of it.</param>
+    /// <param name="writer">
+    /// The writer that collects the text. Its <see cref="SqlTextWriter.Dialect"/> must be this
+    /// dialect or a decorator of it: children are dispatched to the writer's dialect, so a writer of
+    /// another dialect would mix two dialects in one statement. To render a node with any writer,
+    /// call the node's <c>Accept</c>.
+    /// </param>
     /// <exception cref="System.ArgumentNullException"><paramref name="statement"/> or <paramref name="writer"/> is null.</exception>
     void Write(UpdateStatement statement, SqlTextWriter writer);
 
     /// <summary>Writes a column reference.</summary>
     /// <param name="expression">The expression.</param>
-    /// <param name="writer">The writer that collects the text; its dialect is this one or a decorator of it.</param>
+    /// <param name="writer">
+    /// The writer that collects the text. Its <see cref="SqlTextWriter.Dialect"/> must be this
+    /// dialect or a decorator of it: children are dispatched to the writer's dialect, so a writer of
+    /// another dialect would mix two dialects in one statement. To render a node with any writer,
+    /// call the node's <c>Accept</c>.
+    /// </param>
     /// <exception cref="System.ArgumentNullException"><paramref name="expression"/> or <paramref name="writer"/> is null.</exception>
     void Write(ColumnReference expression, SqlTextWriter writer);
 
     /// <summary>Writes a parameter placeholder.</summary>
     /// <param name="expression">The expression.</param>
-    /// <param name="writer">The writer that collects the text; its dialect is this one or a decorator of it.</param>
+    /// <param name="writer">
+    /// The writer that collects the text. Its <see cref="SqlTextWriter.Dialect"/> must be this
+    /// dialect or a decorator of it: children are dispatched to the writer's dialect, so a writer of
+    /// another dialect would mix two dialects in one statement. To render a node with any writer,
+    /// call the node's <c>Accept</c>.
+    /// </param>
     /// <exception cref="System.ArgumentNullException"><paramref name="expression"/> or <paramref name="writer"/> is null.</exception>
     void Write(ParameterReference expression, SqlTextWriter writer);
 
     /// <summary>Writes an equality, parenthesizing operands its grammar requires.</summary>
     /// <param name="expression">The expression.</param>
-    /// <param name="writer">The writer that collects the text; its dialect is this one or a decorator of it.</param>
+    /// <param name="writer">
+    /// The writer that collects the text. Its <see cref="SqlTextWriter.Dialect"/> must be this
+    /// dialect or a decorator of it: children are dispatched to the writer's dialect, so a writer of
+    /// another dialect would mix two dialects in one statement. To render a node with any writer,
+    /// call the node's <c>Accept</c>.
+    /// </param>
     /// <exception cref="System.ArgumentNullException"><paramref name="expression"/> or <paramref name="writer"/> is null.</exception>
     void Write(Equality expression, SqlTextWriter writer);
 
     /// <summary>Writes a conjunction.</summary>
     /// <param name="expression">The expression.</param>
-    /// <param name="writer">The writer that collects the text; its dialect is this one or a decorator of it.</param>
+    /// <param name="writer">
+    /// The writer that collects the text. Its <see cref="SqlTextWriter.Dialect"/> must be this
+    /// dialect or a decorator of it: children are dispatched to the writer's dialect, so a writer of
+    /// another dialect would mix two dialects in one statement. To render a node with any writer,
+    /// call the node's <c>Accept</c>.
+    /// </param>
     /// <exception cref="System.ArgumentNullException"><paramref name="expression"/> or <paramref name="writer"/> is null.</exception>
     void Write(Conjunction expression, SqlTextWriter writer);
 }

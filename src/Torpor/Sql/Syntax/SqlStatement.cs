@@ -10,8 +10,8 @@ public abstract class SqlStatement
     internal SqlStatement() { }
 
     /// <summary>
-    /// Writes this statement through the <see cref="ISqlDialect.Write(SelectStatement, SqlTextWriter)"/>
-    /// overload for its type, on the dialect of <paramref name="writer"/>.
+    /// Writes this statement through the <c>Write</c> overload of its type on the
+    /// <see cref="ISqlDialect"/> of <paramref name="writer"/>.
     /// </summary>
     /// <param name="writer">The writer that collects the text; its dialect writes the statement.</param>
     /// <exception cref="System.ArgumentNullException"><paramref name="writer"/> is null.</exception>
