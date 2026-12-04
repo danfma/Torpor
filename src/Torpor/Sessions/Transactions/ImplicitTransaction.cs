@@ -6,21 +6,19 @@ using System.Threading.Tasks;
 namespace Torpor.Sessions.Transactions;
 
 /// <summary>
-/// The transaction a flush opens around its commands when the user has none, so the flush is
-/// all-or-nothing. One instance per session, reused by every flush: it begins before the first
-/// write of a flush that has two or more. A flush with a single write runs it in autocommit, where
-/// the statement is atomic on its own, and a flush that writes nothing begins nothing.
+/// The transaction a flush opens around its writes when the user has none, so the flush is
+/// all-or-nothing. One instance per session, reused by every flush: the executions that need it
+/// (<see cref="Writes.StatementsInTransaction"/>, <see cref="Writes.BatchInTransaction"/>) begin it
+/// before their first write. A single statement in autocommit, an atomic batch and a flush that
+/// writes nothing begin nothing; a failure of the first two is settled by
+/// <see cref="Writes.AutocommitOutcome"/>.
 /// </summary>
 /// <remarks>
-/// A failed commit, a failed rollback, or a sent autocommit statement that failed leaves the
-/// database state unknown, unless the server reported an error and the connection is still open,
-/// so it calls the discard callback: the session must not be retried against snapshots the
-/// database may not hold.
+/// A failed commit or a failed rollback leaves the database state unknown, so it calls the discard
+/// callback: the session must not be retried against snapshots the database may not hold.
 /// </remarks>
 internal sealed class ImplicitTransaction
 {
-    private const int MaxInnerExceptionDepth = 32;
-
     private readonly SessionConnection _connection;
     private readonly Action _discardSession;
 
@@ -153,28 +151,6 @@ internal sealed class ImplicitTransaction
         }
     }
 
-    /// <summary>
-    /// Settles the failure of a flush's only statement. A statement never sent applied nothing.
-    /// Inside the user's transaction there is nothing to settle here: the session makes that
-    /// transaction rollback-only. In autocommit, a sent statement is known not to have applied only
-    /// when the server reported an error for it (a <see cref="DbException"/> with a
-    /// <see cref="DbException.SqlState"/>, possibly wrapped, as a server-side cancellation is) and the
-    /// connection is still open. Any other failure (a lost connection, a client-side timeout or
-    /// cancellation, an I/O error) may hide a statement that committed, so the outcome is unknown
-    /// and the session is discarded, as after a failed commit.
-    /// </summary>
-    /// <param name="failure">The exception the statement threw.</param>
-    /// <param name="sent">Whether the failure happened after the statement was handed to the driver.</param>
-    public void SettleFailedStatement(Exception failure, bool sent)
-    {
-        if (!sent || _connection.InTransaction || (_connection.IsOpen && IsServerError(failure)))
-        {
-            return;
-        }
-
-        _discardSession();
-    }
-
     private void End(DbTransaction transaction)
     {
         _transaction = null;
@@ -205,30 +181,5 @@ internal sealed class ImplicitTransaction
         {
             // See End: disposing is best-effort once the outcome is decided.
         }
-    }
-
-    /// <summary>
-    /// Tells whether the failure, or an exception it wraps, is an error the server reported. Only the
-    /// <see cref="Exception.InnerException"/> chain is walked: an <see cref="AggregateException"/>
-    /// exposes its first inner exception there, so a server error among its later ones is not seen
-    /// and the session is discarded, which is the conservative side. The walk stops after
-    /// <see cref="MaxInnerExceptionDepth"/> steps, in case a pathological chain has a cycle.
-    /// </summary>
-    private static bool IsServerError(Exception failure)
-    {
-        var current = failure;
-        var depth = 0;
-
-        while (current is not DbException { SqlState: not null })
-        {
-            if (current.InnerException is not { } inner || ++depth == MaxInnerExceptionDepth)
-            {
-                return false;
-            }
-
-            current = inner;
-        }
-
-        return true;
     }
 }

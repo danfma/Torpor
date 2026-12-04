@@ -8,8 +8,8 @@ namespace Torpor.Sessions;
 
 /// <summary>
 /// The connection of one session, opened from the data source on first use, and the driver
-/// transaction its commands join while one is active. It has a sync and an async flavour of every
-/// member that may perform I/O.
+/// transaction its commands and batches join while one is active. It has a sync and an async
+/// flavour of every member that may perform I/O.
 /// </summary>
 /// <remarks>
 /// The caller that begins a transaction owns it: it ends it, detaches it and disposes it. As a
@@ -46,6 +46,22 @@ internal sealed class SessionConnection : IDisposable, IAsyncDisposable
         var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
 
         return Enlist(connection.CreateCommand());
+    }
+
+    /// <summary>Creates a batch on the connection, opening it first if needed.</summary>
+    /// <returns>A batch that joins the active transaction, if any.</returns>
+    public DbBatch CreateBatch() => Enlist(Open().CreateBatch());
+
+    /// <summary>
+    /// Creates a batch on the connection, opening it asynchronously first if needed.
+    /// </summary>
+    /// <param name="cancellationToken">Cancels opening the connection.</param>
+    /// <returns>A batch that joins the active transaction, if any.</returns>
+    public async ValueTask<DbBatch> CreateBatchAsync(CancellationToken cancellationToken)
+    {
+        var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
+
+        return Enlist(connection.CreateBatch());
     }
 
     /// <summary>Begins the transaction the commands join until <see cref="Detach"/>.</summary>
@@ -147,9 +163,34 @@ internal sealed class SessionConnection : IDisposable, IAsyncDisposable
 
     private DbCommand Enlist(DbCommand command)
     {
-        command.Transaction = _transaction;
+        try
+        {
+            command.Transaction = _transaction;
+        }
+        catch
+        {
+            command.Dispose();
+
+            throw;
+        }
 
         return command;
+    }
+
+    private DbBatch Enlist(DbBatch batch)
+    {
+        try
+        {
+            batch.Transaction = _transaction;
+        }
+        catch
+        {
+            batch.Dispose();
+
+            throw;
+        }
+
+        return batch;
     }
 
     private void ThrowIfInTransaction()

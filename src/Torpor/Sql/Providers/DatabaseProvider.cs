@@ -3,19 +3,23 @@ using System.Data.Common;
 using System.Runtime.CompilerServices;
 using Torpor.Sql.Binding;
 using Torpor.Sql.Dialects;
+using Torpor.Sql.Failures;
 
 namespace Torpor.Sql.Providers;
 
 /// <summary>
 /// Pairs the SQL text a database speaks with the driver that talks to it. It lives above
 /// <c>Torpor.Sql</c>, which stays the base vocabulary that dialects and binders depend on. Every
-/// part is validated, on construction and on <c>with</c> expressions alike.
+/// part is validated, on construction and on <c>with</c> expressions alike. The parts the
+/// constructor does not take are optional, with defaults that suit any ADO.NET driver.
 /// </summary>
 public sealed record DatabaseProvider
 {
     private readonly ISqlDialect _dialect;
     private readonly IParameterBinder _binder;
     private readonly DbDataSource _dataSource;
+    private readonly WriteBatching _writeBatching = WriteBatching.InTransaction;
+    private readonly IFailureClassifier _failureClassifier = SqlStateFailureClassifier.Instance;
 
     /// <summary>Initializes a new provider.</summary>
     /// <param name="dialect">Renders statements as text; pure and driver-independent.</param>
@@ -49,6 +53,32 @@ public sealed record DatabaseProvider
         init => _dataSource = Required(value);
     }
 
+    /// <summary>
+    /// Gets how a flush with two or more writes reaches the database. Defaults to
+    /// <see cref="WriteBatching.InTransaction"/>, which is safe for any driver that can batch; a
+    /// driver adapter that verified its batches are all-or-nothing sets
+    /// <see cref="WriteBatching.Atomic"/>. Without batch support on the connection, every value
+    /// behaves as <see cref="WriteBatching.None"/>.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// The value is not a defined <see cref="Providers.WriteBatching"/>.
+    /// </exception>
+    public WriteBatching WriteBatching
+    {
+        get => _writeBatching;
+        init => _writeBatching = Defined(value);
+    }
+
+    /// <summary>
+    /// Gets what tells a write the server rejected from one with an unknown outcome. Defaults to a
+    /// classifier that reads <see cref="DbException.SqlState"/> through the inner-exception chain.
+    /// </summary>
+    public IFailureClassifier FailureClassifier
+    {
+        get => _failureClassifier;
+        init => _failureClassifier = Required(value);
+    }
+
     private static T Required<T>(
         T value,
         [CallerArgumentExpression(nameof(value))] string? name = null
@@ -59,4 +89,12 @@ public sealed record DatabaseProvider
 
         return value;
     }
+
+    private static WriteBatching Defined(
+        WriteBatching value,
+        [CallerArgumentExpression(nameof(value))] string? name = null
+    ) =>
+        Enum.IsDefined(value)
+            ? value
+            : throw new ArgumentOutOfRangeException(name, value, "Unknown write batching.");
 }

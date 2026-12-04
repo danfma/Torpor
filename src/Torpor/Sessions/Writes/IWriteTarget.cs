@@ -1,0 +1,27 @@
+using Torpor.Sessions.Transactions;
+using Torpor.Sql.Binding;
+
+namespace Torpor.Sessions.Writes;
+
+/// <summary>
+/// What a <see cref="WriteExecution"/> needs from the session it flushes: the connection, the
+/// binder, the implicit transaction and how a failed write outside any transaction is settled. It
+/// keeps the executions independent of the session class, as <see cref="ITransactionOwner"/> does
+/// for the explicit transaction.
+/// </summary>
+internal interface IWriteTarget
+{
+    /// <summary>Gets the session's connection, which creates the commands and batches.</summary>
+    SessionConnection Connection { get; }
+
+    /// <summary>Gets the binder of the connection's driver.</summary>
+    IParameterBinder Binder { get; }
+
+    /// <summary>
+    /// Gets the transaction a flush opens around its writes when the user has none.
+    /// </summary>
+    ImplicitTransaction ImplicitTransaction { get; }
+
+    /// <summary>Gets how a failed write outside any transaction is settled.</summary>
+    AutocommitOutcome Autocommit { get; }
+}

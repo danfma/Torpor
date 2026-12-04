@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 using Npgsql;
 using Ordering.Benchmarks;
@@ -10,9 +11,11 @@ namespace Torpor.Benchmarks.Contenders;
 
 /// <summary>
 /// Checks once, before anything is measured, that every library does the same work: each reads the
-/// same order, each load-modify-flush sends exactly one <c>UPDATE</c> that stores the new notes, and
-/// each unchanged flush sends none and leaves the notes alone. PostgreSQL itself is the judge: the
-/// statements are counted by <see cref="UpdateAudit"/> and the notes read back with plain SQL.
+/// same order, each load-modify-flush sends exactly one <c>UPDATE</c> that stores the new notes,
+/// and each unchanged flush sends none and leaves the notes alone. PostgreSQL itself is the judge:
+/// the statements are counted by <see cref="UpdateAudit"/> and the notes read back with plain SQL.
+/// The flush-many contenders are checked the same way: N inserted rows for N new orders, and N
+/// <c>UPDATE</c>s that store N new notes for N changed orders.
 /// </summary>
 public static class StoreVerification
 {
@@ -22,6 +25,7 @@ public static class StoreVerification
 
         await VerifyReadsAsync(stores);
         await VerifyWritesAsync(stores, connectionString);
+        await VerifyFlushesAsync(stores, connectionString);
     }
 
     private static async Task VerifyReadsAsync(OrderStores stores)
@@ -109,6 +113,90 @@ public static class StoreVerification
                 $"// Verified: {library} sends 1 UPDATE that stores the new notes, and none for an unchanged flush"
             );
         }
+    }
+
+    private static async Task VerifyFlushesAsync(OrderStores stores, string connectionString)
+    {
+        const int count = 10;
+
+        var ids = SeedOrders.IdsFrom(SeedOrders.FirstFlushedRow, count);
+
+        var flushers = new List<(
+            string Library,
+            Func<int, Task> InsertNew,
+            Func<IReadOnlyList<OrderId>, Task> AnnotateMany
+        )>
+        {
+            ("Torpor", stores.Torpor.InsertNewAsync, stores.Torpor.AnnotateManyAsync),
+            (
+                "Torpor per command (control)",
+                stores.TorporPerCommand.InsertNewAsync,
+                stores.TorporPerCommand.AnnotateManyAsync
+            ),
+            (
+                "EF Core compiled",
+                stores.EfCoreCompiled.InsertNewAsync,
+                stores.EfCoreCompiled.AnnotateManyAsync
+            ),
+        };
+
+        await using var dataSource = NpgsqlDataSource.Create(connectionString);
+        await using var audit = await UpdateAudit.StartAsync(connectionString);
+
+        foreach (var (library, insertNew, annotateMany) in flushers)
+        {
+            var rowsBefore = await CountInsertedAsync(dataSource);
+
+            await insertNew(count);
+
+            var inserted = await CountInsertedAsync(dataSource) - rowsBefore;
+            var notesBefore = await ReadAllNotesAsync(dataSource, ids);
+            var updates = await audit.CountAsync(() => annotateMany(ids));
+            var notesAfter = await ReadAllNotesAsync(dataSource, ids);
+
+            var stored = Enumerable
+                .Range(0, count)
+                .Count(index => notesAfter[index] == OrderNotes.Next(notesBefore[index]));
+
+            if (inserted != count || updates != count || stored != count)
+            {
+                throw new InvalidOperationException(
+                    $"{library} inserted {inserted} row(s) for {count} new orders, and sent {updates} UPDATE(s) that stored {stored} new notes for {count} changed orders (expected {count} each)."
+                );
+            }
+
+            Console.WriteLine(
+                $"// Verified: {library} inserts {count} rows for {count} new orders, and sends {count} UPDATEs that store {count} new notes"
+            );
+        }
+
+        BenchmarkDatabase.DeleteInsertedOrders(connectionString);
+    }
+
+    private static async Task<long> CountInsertedAsync(NpgsqlDataSource dataSource)
+    {
+        await using var command = dataSource.CreateCommand(
+            "SELECT count(*) FROM orders WHERE number = $1"
+        );
+
+        command.Parameters.Add(new NpgsqlParameter<string> { TypedValue = NewOrders.Number });
+
+        return (long)(await command.ExecuteScalarAsync())!;
+    }
+
+    private static async Task<string?[]> ReadAllNotesAsync(
+        NpgsqlDataSource dataSource,
+        IReadOnlyList<OrderId> ids
+    )
+    {
+        var notes = new string?[ids.Count];
+
+        for (var index = 0; index < ids.Count; index++)
+        {
+            notes[index] = await ReadNotesAsync(dataSource, ids[index]);
+        }
+
+        return notes;
     }
 
     private static async Task<string?> ReadNotesAsync(NpgsqlDataSource dataSource, OrderId id)

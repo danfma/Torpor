@@ -19,16 +19,16 @@ internal sealed class RecordingBinder : IParameterBinder
 
     public IReadOnlyList<BoundParameter> Parameters => _parameters;
 
-    /// <summary>A sink over a command that only the binder ever sees.</summary>
-    public ParameterSink Sink() => new(new InertCommand(), this);
+    /// <summary>A sink over parameters that only the binder ever sees.</summary>
+    public ParameterSink Sink() => new(new InertParameters(), this);
 
-    public void Add<T>(DbCommand command, T value)
+    public void Add<T>(DbParameterCollection parameters, T value)
         where T : notnull =>
         _parameters.Add(
             new BoundParameter(typeof(T), string.Create(CultureInfo.InvariantCulture, $"{value}"))
         );
 
-    public void AddNull<T>(DbCommand command)
+    public void AddNull<T>(DbParameterCollection parameters)
         where T : notnull => _parameters.Add(new BoundParameter(typeof(T), null));
 
     /// <summary>The parameters in binding order: <c>Type:value</c>, or <c>Type:NULL</c> for AddNull.</summary>

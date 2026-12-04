@@ -12,8 +12,9 @@ namespace Torpor.Sessions.Tracking;
 /// </summary>
 /// <remarks>
 /// A flush calls <see cref="NextWrite"/> and <see cref="PrepareWrite"/> for each pending write,
-/// executes it, and then calls <see cref="AcceptWrites"/> once every write succeeded, or
-/// <see cref="RejectWrites"/> if one failed, so the same changes are written by the next flush.
+/// executes it (alone, or in one batch with the others), and then calls
+/// <see cref="AcceptWrites"/> once every write succeeded, or <see cref="RejectWrites"/> if one
+/// failed, so the same changes are written by the next flush.
 /// After the first write, it calls <see cref="HasWrite"/> to learn, before executing anything,
 /// whether that write is the only one.
 /// </remarks>
@@ -29,13 +30,17 @@ internal abstract class EntityTracker
     /// <returns><see langword="true"/> if an entry at or after <paramref name="start"/> needs a write.</returns>
     public abstract bool HasWrite(int start);
 
-    /// <summary>Writes the statement and parameters of a pending write into a command.</summary>
+    /// <summary>
+    /// Binds the parameters of a pending write and returns its statement, for a command or for one
+    /// command of a batch alike.
+    /// </summary>
     /// <param name="write">The write <see cref="NextWrite"/> returned.</param>
-    /// <param name="command">A new command with no parameters.</param>
+    /// <param name="parameters">The parameters of a new command, still empty.</param>
     /// <param name="binder">The binder of the command's driver.</param>
-    public abstract void PrepareWrite(
+    /// <returns>The statement, to set as the command's text.</returns>
+    public abstract string PrepareWrite(
         in PendingWrite write,
-        DbCommand command,
+        DbParameterCollection parameters,
         IParameterBinder binder
     );
 
@@ -109,7 +114,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
     public override void PrepareSelectById(TId id, DbCommand command, IParameterBinder binder)
     {
         command.CommandText = _statements.SelectById;
-        TPersistence.BindId(id, new ParameterSink(command, binder));
+        TPersistence.BindId(id, new ParameterSink(command.Parameters, binder));
     }
 
     public override TEntity Load(DbDataReader reader)
@@ -176,27 +181,25 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
         return false;
     }
 
-    public override void PrepareWrite(
+    public override string PrepareWrite(
         in PendingWrite write,
-        DbCommand command,
+        DbParameterCollection parameters,
         IParameterBinder binder
     )
     {
         var entity = _entries.EntityAt(write.Index);
-        var sink = new ParameterSink(command, binder);
+        var sink = new ParameterSink(parameters, binder);
 
         switch (write.Kind)
         {
             case WriteKind.Insert:
-                command.CommandText = _statements.Insert;
                 TPersistence.BindInsert(entity, sink);
 
-                break;
+                return _statements.Insert;
             case WriteKind.Update:
-                command.CommandText = _statements.Update(write.Changes);
                 TPersistence.BindUpdate(entity, write.Changes, sink);
 
-                break;
+                return _statements.Update(write.Changes);
             default:
                 throw new ArgumentOutOfRangeException(
                     nameof(write),

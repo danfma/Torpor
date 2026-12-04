@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using Torpor.Sql;
 using Torpor.Sql.Binding;
 using Torpor.Sql.Dialects;
+using Torpor.Sql.Failures;
 using Torpor.Sql.Providers;
 
 namespace Torpor.Tests.Sql.Providers;
@@ -59,6 +60,7 @@ public sealed class DatabaseProviderTests
 
         await Assert.That(() => provider with { Dialect = null! }).Throws<ArgumentNullException>();
         await Assert.That(() => provider with { Binder = null! }).Throws<ArgumentNullException>();
+
         await Assert
             .That(() => provider with { DataSource = null! })
             .Throws<ArgumentNullException>();
@@ -77,14 +79,42 @@ public sealed class DatabaseProviderTests
         await Assert.That(changed.Dialect).IsSameReferenceAs(provider.Dialect);
     }
 
+    [Test]
+    public async Task BatchesInATransactionAndClassifiesBySqlStateByDefault()
+    {
+        await using var source = new NoopDataSource();
+        var provider = new DatabaseProvider(PostgreSqlDialect.Instance, Binder, source);
+
+        await Assert.That(provider.WriteBatching).IsEqualTo(WriteBatching.InTransaction);
+
+        await Assert
+            .That(provider.FailureClassifier)
+            .IsSameReferenceAs(SqlStateFailureClassifier.Instance);
+    }
+
+    [Test]
+    public async Task RejectsAnUndefinedWriteBatchingAndANullClassifier()
+    {
+        await using var source = new NoopDataSource();
+        var provider = new DatabaseProvider(PostgreSqlDialect.Instance, Binder, source);
+
+        await Assert
+            .That(() => provider with { WriteBatching = (WriteBatching)42 })
+            .Throws<ArgumentOutOfRangeException>();
+
+        await Assert
+            .That(() => provider with { FailureClassifier = null! })
+            .Throws<ArgumentNullException>();
+    }
+
     private sealed class NoopBinder : IParameterBinder
     {
         public PlaceholderStyle Placeholders => PlaceholderStyle.Positional;
 
-        public void Add<T>(DbCommand command, T value)
+        public void Add<T>(DbParameterCollection parameters, T value)
             where T : notnull { }
 
-        public void AddNull<T>(DbCommand command)
+        public void AddNull<T>(DbParameterCollection parameters)
             where T : notnull { }
     }
 

@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Sessions.Tracking;
 using Torpor.Sessions.Transactions;
+using Torpor.Sessions.Writes;
 using Torpor.Sql.Binding;
 using Torpor.Sql.Providers;
 
@@ -15,12 +16,14 @@ namespace Torpor.Sessions;
 /// hydrate, accept) and differs between its sync and async flavours only in how the command is
 /// executed. Not thread-safe; see <see cref="ISession"/>.
 /// </summary>
-internal sealed class Session : ISession, ITransactionOwner
+internal sealed class Session : ISession, ITransactionOwner, IWriteTarget
 {
     private readonly CompiledCatalog _catalog;
+    private readonly WriteExecutionFactory _writeExecutions;
     private readonly IParameterBinder _binder;
     private readonly SessionConnection _connection;
     private readonly ImplicitTransaction _implicitTransaction;
+    private readonly AutocommitOutcome _autocommit;
     private readonly EntityTracker?[] _trackersBySlot;
     private readonly List<EntityTracker> _trackersInCreationOrder = [];
 
@@ -28,14 +31,30 @@ internal sealed class Session : ISession, ITransactionOwner
     private bool _disposed;
     private bool _discarded;
 
-    public Session(DatabaseProvider provider, CompiledCatalog catalog)
+    public Session(
+        DatabaseProvider provider,
+        CompiledCatalog catalog,
+        WriteExecutionFactory writeExecutions
+    )
     {
+        var discard = Discard;
+
         _catalog = catalog;
+        _writeExecutions = writeExecutions;
         _binder = provider.Binder;
         _connection = new SessionConnection(provider.DataSource);
-        _implicitTransaction = new ImplicitTransaction(_connection, Discard);
+        _implicitTransaction = new ImplicitTransaction(_connection, discard);
+        _autocommit = new AutocommitOutcome(_connection, provider.FailureClassifier, discard);
         _trackersBySlot = new EntityTracker?[catalog.SlotCount];
     }
+
+    SessionConnection IWriteTarget.Connection => _connection;
+
+    IParameterBinder IWriteTarget.Binder => _binder;
+
+    ImplicitTransaction IWriteTarget.ImplicitTransaction => _implicitTransaction;
+
+    AutocommitOutcome IWriteTarget.Autocommit => _autocommit;
 
     public TEntity? Get<TEntity, TId>(TId id)
         where TEntity : class
@@ -223,10 +242,10 @@ internal sealed class Session : ISession, ITransactionOwner
     }
 
     /// <summary>
-    /// Issues every pending write. When the user has no transaction, a single write runs in
-    /// autocommit, where the statement is atomic on its own, and two or more run in the implicit
-    /// transaction; the lookahead decides which before anything executes. On failure it reverts the
-    /// writes, rolls the implicit transaction back and rethrows the original exception.
+    /// Issues every pending write through the execution <see cref="WriteExecutionFactory"/> picks
+    /// from the number of writes (the lookahead decides one or several before anything executes),
+    /// the user's transaction and the provider's batching. On failure it reverts the writes, rolls
+    /// the implicit transaction back if one began and rethrows the original exception.
     /// </summary>
     private void WriteAll()
     {
@@ -234,27 +253,16 @@ internal sealed class Session : ISession, ITransactionOwner
 
         try
         {
-            var write = writes.Next();
+            var first = writes.Next();
 
-            if (!write.Exists)
+            if (!first.Exists)
             {
                 return;
             }
 
-            if (!writes.HasNext())
-            {
-                ExecuteAlone(writes.Tracker, write);
+            var execution = _writeExecutions.For(writes.HasNext(), _transaction is not null);
 
-                return;
-            }
-
-            _implicitTransaction.EnsureStarted();
-
-            do
-            {
-                Execute(writes.Tracker, write);
-                write = writes.Next();
-            } while (write.Exists);
+            execution.Execute(this, ref writes, first);
         }
         catch
         {
@@ -271,110 +279,23 @@ internal sealed class Session : ISession, ITransactionOwner
 
         try
         {
-            var write = writes.Next();
+            var first = writes.Next();
 
-            if (!write.Exists)
+            if (!first.Exists)
             {
                 return;
             }
 
-            if (!writes.HasNext())
-            {
-                await ExecuteAloneAsync(writes.Tracker, write, cancellationToken)
-                    .ConfigureAwait(false);
+            var execution = _writeExecutions.For(writes.HasNext(), _transaction is not null);
 
-                return;
-            }
-
-            await _implicitTransaction.EnsureStartedAsync(cancellationToken).ConfigureAwait(false);
-
-            do
-            {
-                await ExecuteAsync(writes.Tracker, write, cancellationToken).ConfigureAwait(false);
-                write = writes.Next();
-            } while (write.Exists);
+            await execution
+                .ExecuteAsync(this, writes, first, cancellationToken)
+                .ConfigureAwait(false);
         }
         catch
         {
             FailFlush();
             await _implicitTransaction.TryRollbackAsync().ConfigureAwait(false);
-
-            throw;
-        }
-    }
-
-    private void Execute(EntityTracker tracker, in PendingWrite write)
-    {
-        using var command = _connection.CreateCommand();
-
-        tracker.PrepareWrite(write, command, _binder);
-        command.ExecuteNonQuery();
-    }
-
-    private async ValueTask ExecuteAsync(
-        EntityTracker tracker,
-        PendingWrite write,
-        CancellationToken cancellationToken
-    )
-    {
-        var command = await _connection.CreateCommandAsync(cancellationToken).ConfigureAwait(false);
-
-        await using (command.ConfigureAwait(false))
-        {
-            tracker.PrepareWrite(write, command, _binder);
-            await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-        }
-    }
-
-    /// <summary>
-    /// Executes the flush's only write, in autocommit unless the user's transaction is active, and
-    /// settles a failure. It records whether the statement was sent: a failure before that (the
-    /// connection did not open, the command could not be prepared) applied nothing.
-    /// </summary>
-    private void ExecuteAlone(EntityTracker tracker, in PendingWrite write)
-    {
-        var sent = false;
-
-        try
-        {
-            using var command = _connection.CreateCommand();
-
-            tracker.PrepareWrite(write, command, _binder);
-            sent = true;
-            command.ExecuteNonQuery();
-        }
-        catch (Exception failure)
-        {
-            _implicitTransaction.SettleFailedStatement(failure, sent);
-
-            throw;
-        }
-    }
-
-    private async ValueTask ExecuteAloneAsync(
-        EntityTracker tracker,
-        PendingWrite write,
-        CancellationToken cancellationToken
-    )
-    {
-        var sent = false;
-
-        try
-        {
-            var command = await _connection
-                .CreateCommandAsync(cancellationToken)
-                .ConfigureAwait(false);
-
-            await using (command.ConfigureAwait(false))
-            {
-                tracker.PrepareWrite(write, command, _binder);
-                sent = true;
-                await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-            }
-        }
-        catch (Exception failure)
-        {
-            _implicitTransaction.SettleFailedStatement(failure, sent);
 
             throw;
         }

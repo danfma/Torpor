@@ -98,21 +98,29 @@ public interface ISession : IDisposable, IAsyncDisposable
     /// </summary>
     /// <remarks>
     /// <para>
-    /// Outside an explicit transaction, two or more commands run in an implicit transaction
-    /// committed at the end. If a command fails, it rolls back and every change stays pending, so the
-    /// flush is all-or-nothing in the database and in memory and can simply be retried. If the commit
-    /// itself fails, or the rollback does, the outcome is unknown: the original exception propagates
-    /// and the session must be discarded, so no retry can write the same rows twice.
+    /// Outside an explicit transaction a flush is all-or-nothing in the database and in memory. How
+    /// it gets there depends on the provider's
+    /// <see cref="Sql.Providers.DatabaseProvider.WriteBatching"/>. Two or more writes go in one
+    /// batch with nothing around it when the driver applies a batch atomically
+    /// (<see cref="Sql.Providers.WriteBatching.Atomic"/>, as Npgsql does), or otherwise in an
+    /// implicit transaction committed at the end, as one batch or one command per write. If a write
+    /// in the implicit transaction fails, it rolls back and every change stays pending, so the
+    /// flush can simply be retried. If the commit itself fails, or the rollback does, the outcome
+    /// is unknown: the original exception propagates and the session must be discarded, so no retry
+    /// can write the same rows twice.
     /// </para>
     /// <para>
-    /// A flush with a single command runs it in autocommit, with no transaction: one statement is
-    /// atomic on its own, and it saves the commit round trip. If it fails before it is sent (the
-    /// connection does not open, or the command cannot be prepared), the change stays pending. If
-    /// the server reports an error for it
-    /// (a <see cref="System.Data.Common.DbException"/> with a SQLSTATE, possibly wrapped, as in a
-    /// server-side cancellation) and the connection stays open, the database applied nothing and the
-    /// change stays pending, as above. Any other failure leaves the outcome unknown: the exception
-    /// propagates and the session must be discarded.
+    /// A single write runs in autocommit, with no transaction: one statement is atomic on its own,
+    /// and it saves the commit round trip. An atomic batch is settled the same way. If it fails
+    /// before it is sent (the connection does not open, the command cannot be prepared, or the
+    /// token is cancelled first), every change stays pending. If the provider's
+    /// <see cref="Sql.Providers.DatabaseProvider.FailureClassifier"/> recognizes an error the
+    /// server reported (by default a <see cref="System.Data.Common.DbException"/> whose SQLSTATE
+    /// rejects the statement, possibly wrapped, as in a server-side cancellation; see
+    /// <see cref="Sql.Failures.SqlStateFailureClassifier"/>) and the connection stays open, the
+    /// database applied nothing and every change stays pending, as above. Any other failure,
+    /// including a classifier that throws, leaves the outcome unknown: the exception propagates and
+    /// the session must be discarded.
     /// </para>
     /// <para>
     /// Inside an explicit transaction, a failed flush keeps every change pending and makes the

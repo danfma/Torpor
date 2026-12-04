@@ -377,6 +377,107 @@ What the change shows, within the noise:
   noise.
 - A quieter re-run is needed before quoting absolute times from this section.
 
+## After: DbBatch flush
+
+The next follow-up: a flush of N ≥ 2 writes goes in one `DbBatch`. Over Npgsql, the provider
+declares that batch atomic, so the session sends it with no `BEGIN`/`COMMIT`: one round trip
+instead of N + 2 (ADR-0004, "Implementation details decided in Phase 3, DbBatch flush"). Two new
+end-to-end classes compare three contenders in the same invocation:
+- `Torpor`: the batched flush;
+- `TorporPerCommand`: a control, Torpor with `WriteBatching.None`, which sends the previous flush
+  (`BEGIN`, one command per write, `COMMIT`);
+- `EfCoreCompiled`: EF Core's compiled model, which batches its `SaveChanges` too.
+
+The host verified before measuring that each contender inserts N rows for N new orders and sends N
+`UPDATE`s (`UpdateAudit`) that store N new notes. Measured on 2026-12-04, JIT, `--launchCount 3`.
+
+- **Insert N** (`InsertManyBenchmarks`): add N new orders to a fresh session or context, one flush.
+  The inserted rows are deleted after every iteration, outside the measurement, so the table stays
+  at the seed. That needs a fixed `InvocationCount(32)`.
+- **Update N** (`UpdateManyBenchmarks`): load N seeded orders by id, change each one's notes, one
+  flush. Torpor has no query API yet, so every contender loads with N single-row reads; that cost
+  is the same in each row and dominates at N = 100.
+
+```sh
+scripts/run-benchmarks.sh --filter '*InsertMany*' '*UpdateMany*' '*LoadModifyFlush*.Torpor' --launchCount 3
+scripts/run-benchmarks.sh --filter '*UpdateMany*' '*LoadModifyFlush*.Torpor' --launchCount 3   # re-run, see below
+```
+
+**Two invocations, and a busy host.** Docker Desktop restarted during the first invocation (its
+server went from 29.9.2 to 29.10.1). The PostgreSQL container died with it, so every benchmark
+after the inserts failed with a connection error. The second invocation re-ran those benchmarks
+in a fresh container (same image and limits).
+
+Each table below therefore comes from one invocation, and its rows compare within it. The host
+was busy: a load average of 5.6 to 10.5 on 10 cores, read before and after the runs. The standard
+deviations are wide, and BenchmarkDotNet flagged bimodal distributions for Torpor's insert of 10
+and update of 10 and for EF Core's insert of 10. Ratios are more trustworthy than absolute times.
+
+### Insert N new orders (first invocation)
+
+| Contender | N | Mean | P50 / P95 / P99 | StdDev | Ratio | Allocated |
+|---|---:|---:|---:|---:|---:|---:|
+| Torpor (batch) | 10 | 736.7 µs | 715.8 / 944.5 / 1,074.2 µs | 112.8 µs | 1.00 | 27.44 KB |
+| Torpor per command (control) | 10 | 3,545.9 µs | 3,533.3 / 4,230.4 / 4,808.5 µs | 416.6 µs | 4.92 | 29.87 KB |
+| EF Core compiled | 10 | 1,278.1 µs | 1,189.8 / 1,928.7 / 2,230.6 µs | 312.7 µs | 1.77 | 139.44 KB |
+| Torpor (batch) | 100 | 3,075.9 µs | 3,103.7 / 3,807.9 / 4,180.7 µs | 447.2 µs | 1.00 | 247.75 KB |
+| Torpor per command (control) | 100 | 32,306.8 µs | 31,730.0 / 38,534.0 / 39,982.0 µs | 3,085.3 µs | 10.73 | 269.68 KB |
+| EF Core compiled | 100 | 4,880.2 µs | 4,993.0 / 6,111.5 / 6,754.1 µs | 779.9 µs | 1.62 | 1,341.11 KB |
+
+### Load N orders, change each, flush (second invocation)
+
+| Contender | N | Mean | P50 / P95 / P99 | StdDev | Ratio | Allocated |
+|---|---:|---:|---:|---:|---:|---:|
+| Torpor (batch) | 10 | 4.560 ms | 4.538 / 5.371 / 5.76 ms | 0.518 ms | 1.00 | 29.59 KB |
+| Torpor per command (control) | 10 | 6.764 ms | 6.758 / 6.884 / 6.90 ms | 0.057 ms | 1.50 | 32.68 KB |
+| EF Core compiled | 10 | 4.800 ms | 4.530 / 5.987 / 6.50 ms | 0.568 ms | 1.07 | 129.85 KB |
+| Torpor (batch) | 100 | 34.948 ms | 35.017 / 35.697 / 35.97 ms | 0.454 ms | 1.00 | 266.73 KB |
+| Torpor per command (control) | 100 | 63.964 ms | 63.992 / 65.211 / 65.95 ms | 0.903 ms | 1.83 | 298.15 KB |
+| EF Core compiled | 100 | 37.115 ms | 37.131 / 37.503 / 37.61 ms | 0.246 ms | 1.06 | 1,252.99 KB |
+
+What the data supports:
+
+- **Batching removes the per-write round trips.** Against the control in the same invocation, the
+  batched insert is 4.9 times faster at N = 10 and 10.7 times at N = 100. The batched update
+  flush saves about 2.2 ms at N = 10 and 29 ms at N = 100, which is the whole gap: the N loads are
+  the same work in both rows. The saving grows with N, as removing N + 1 round trips predicts.
+  That the round trips are gone comes from the command log, not from these timings: the PostgreSQL
+  scenarios assert a single `BATCH` line with no `BEGIN`/`COMMIT`.
+- **Against EF Core compiled, Torpor is faster on inserts and on par for updates.** It is 1.6 to
+  1.8 times faster on inserts, beyond the spread of either. For updates, 4.56 against 4.80 ms at
+  N = 10 lies within one standard deviation. At N = 100 Torpor is about 6% faster (34.9 against
+  37.1 ms, with standard deviations of 0.45 and 0.25 ms), on a busy host. This run did not inspect
+  the statements EF Core sends.
+- **Allocations.** The batched flush allocates 8 to 11% less than the per-command control. It
+  allocates between a fifth and a quarter of EF Core compiled's bytes (4.4 to 5.4 times fewer).
+  The bytes still grow linearly with N, about 2.4 KB per insert and about 2.6 KB per loaded and
+  updated order, most of it Npgsql's per-command and per-parameter objects (an inference, not
+  profiled).
+- **The single-statement path did not regress in allocation or time.** The 5.54 KB of the second
+  invocation, against 5.47 KB in the previous section, compared runs from different days. On the
+  same machine and day, `--filter '*LoadModifyFlush*.Torpor'` ran four times on `main` (2623252)
+  and four times on this branch, each run with its own container (measured):
+
+  | Run | Job | `main` | This branch |
+  |---|---|---|---|
+  | 1 (`main` first) | short | 744.2 µs, 5.54 KB | 819.5 µs, 5.45 KB |
+  | 2 (`main` first) | short | 782.0 µs, 5.53 KB | 892.6 µs, 5.38 KB |
+  | 3 (`main` first) | short | 749.8 µs, 5.51 KB | 764.0 µs, 5.53 KB |
+  | 4 (branch first) | default | 781.3 ± 27.6 µs, 5.54 KB | 758.1 ± 19.0 µs, 5.53 KB |
+
+  - The branch's range (5.38 to 5.53 KB) lies within or below `main`'s (5.51 to 5.54 KB); it
+    allocated less in three pairs and 0.02 KB more in one, so there is no stable delta to
+    attribute. The bytes vary between runs of the same code, probably because an async method allocates its state
+    machine box only when an await suspends, which depends on timing (an inference, not
+    profiled).
+  - In the short runs the branch ran second and was slower; with the order reversed and the
+    default job it was faster, within one standard deviation. That points to run order, not code.
+  - By field layout (computed, not measured), each session is 32 B larger: the factory reference
+    and the 24-byte `AutocommitOutcome` struct. No run shows it, so it was left as is.
+  - The executions are shared singletons, so a flush allocates no strategy object.
+- Not measured: Native AOT runs of these two classes, and a batch-size cap (ADR-0004 leaves one
+  open).
+
 ## Not measured, and why
 
 - `ISession` versus sealed `Session` (see above).

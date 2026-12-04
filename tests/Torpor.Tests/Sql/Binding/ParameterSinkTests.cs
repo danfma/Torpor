@@ -1,7 +1,6 @@
 using System;
-using System.Data;
+using System.Collections;
 using System.Data.Common;
-using System.Diagnostics.CodeAnalysis;
 using System.Threading.Tasks;
 using Torpor.Sql;
 using Torpor.Sql.Binding;
@@ -11,7 +10,7 @@ namespace Torpor.Tests.Sql.Binding;
 public sealed class ParameterSinkTests
 {
     [Test]
-    public async Task RejectsANullCommand()
+    public async Task RejectsNullParameters()
     {
         await Assert
             .That(() => new ParameterSink(null!, new NoopBinder()))
@@ -22,7 +21,7 @@ public sealed class ParameterSinkTests
     public async Task RejectsANullBinder()
     {
         await Assert
-            .That(() => new ParameterSink(new NoopCommand(), null!))
+            .That(() => new ParameterSink(new NoopParameters(), null!))
             .Throws<ArgumentNullException>();
     }
 
@@ -30,7 +29,7 @@ public sealed class ParameterSinkTests
     public async Task ForwardsValuesAndNullsToTheBinder()
     {
         var binder = new NoopBinder();
-        var sink = new ParameterSink(new NoopCommand(), binder);
+        var sink = new ParameterSink(new NoopParameters(), binder);
 
         sink.Add(5);
         sink.AddNull<string>();
@@ -46,47 +45,57 @@ public sealed class ParameterSinkTests
 
         public string Calls => _calls;
 
-        public void Add<T>(DbCommand command, T value)
+        public void Add<T>(DbParameterCollection parameters, T value)
             where T : notnull => Record("Add", typeof(T));
 
-        public void AddNull<T>(DbCommand command)
+        public void AddNull<T>(DbParameterCollection parameters)
             where T : notnull => Record("AddNull", typeof(T));
 
         private void Record(string call, Type type) =>
             _calls += (_calls.Length == 0 ? "" : ",") + call + ":" + type.Name;
     }
 
-    private sealed class NoopCommand : DbCommand
+    private sealed class NoopParameters : DbParameterCollection
     {
-        [AllowNull]
-        public override string CommandText { get; set; } = "";
+        public override int Count => throw new NotSupportedException();
 
-        public override int CommandTimeout { get; set; }
+        public override object SyncRoot => throw new NotSupportedException();
 
-        public override CommandType CommandType { get; set; }
+        public override int Add(object value) => throw new NotSupportedException();
 
-        public override bool DesignTimeVisible { get; set; }
+        public override void AddRange(Array values) => throw new NotSupportedException();
 
-        public override UpdateRowSource UpdatedRowSource { get; set; }
+        public override void Clear() => throw new NotSupportedException();
 
-        protected override DbConnection? DbConnection { get; set; }
+        public override bool Contains(object value) => throw new NotSupportedException();
 
-        protected override DbParameterCollection DbParameterCollection =>
+        public override bool Contains(string value) => throw new NotSupportedException();
+
+        public override void CopyTo(Array array, int index) => throw new NotSupportedException();
+
+        public override IEnumerator GetEnumerator() => throw new NotSupportedException();
+
+        public override int IndexOf(object value) => throw new NotSupportedException();
+
+        public override int IndexOf(string parameterName) => throw new NotSupportedException();
+
+        public override void Insert(int index, object value) => throw new NotSupportedException();
+
+        public override void Remove(object value) => throw new NotSupportedException();
+
+        public override void RemoveAt(int index) => throw new NotSupportedException();
+
+        public override void RemoveAt(string parameterName) => throw new NotSupportedException();
+
+        protected override DbParameter GetParameter(int index) => throw new NotSupportedException();
+
+        protected override DbParameter GetParameter(string parameterName) =>
             throw new NotSupportedException();
 
-        protected override DbTransaction? DbTransaction { get; set; }
+        protected override void SetParameter(int index, DbParameter value) =>
+            throw new NotSupportedException();
 
-        public override void Cancel() => throw new NotSupportedException();
-
-        public override int ExecuteNonQuery() => throw new NotSupportedException();
-
-        public override object ExecuteScalar() => throw new NotSupportedException();
-
-        public override void Prepare() => throw new NotSupportedException();
-
-        protected override DbParameter CreateDbParameter() => throw new NotSupportedException();
-
-        protected override DbDataReader ExecuteDbDataReader(CommandBehavior behavior) =>
+        protected override void SetParameter(string parameterName, DbParameter value) =>
             throw new NotSupportedException();
     }
 }

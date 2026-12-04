@@ -72,9 +72,11 @@ namespace Torpor.Sql.Binding;
 public interface IParameterBinder
 {
     PlaceholderStyle Placeholders { get; }          // "$1" or "@p0"
-    void Add<T>(DbCommand command, T value) where T : notnull;
-    void AddNull<T>(DbCommand command) where T : notnull;   // typed NULL
+    void Add<T>(DbParameterCollection parameters, T value) where T : notnull;
+    void AddNull<T>(DbParameterCollection parameters) where T : notnull;   // typed NULL
 }
+// Took a DbCommand until the DbBatch flush, which made it bind a DbBatchCommand too (see
+// "Implementation details decided in Phase 3, DbBatch flush").
 
 namespace Torpor.Sql.Providers;          // above Torpor.Sql, which stays the base vocabulary
 
@@ -84,7 +86,11 @@ public sealed record DatabaseProvider    // non-positional: ctor and init access
     public ISqlDialect Dialect { get; init; }
     public IParameterBinder Binder { get; init; }
     public DbDataSource DataSource { get; init; }
+    public WriteBatching WriteBatching { get; init; }            // optional, default InTransaction
+    public IFailureClassifier FailureClassifier { get; init; }   // optional, default SqlStateFailureClassifier.Instance
 }
+// WriteBatching and FailureClassifier were added by the DbBatch flush (see "Implementation details
+// decided in Phase 3, DbBatch flush"); NpgsqlProvider.Create sets Atomic and PostgreSqlFailureClassifier.
 
 // Torpor.Npgsql
 var provider = NpgsqlProvider.Create(dataSource);   // PostgreSqlDialect + NpgsqlParameterBinder
@@ -191,7 +197,9 @@ static void BindInsert(Order entity, ParameterSink sink)
 }
 ```
 
-`ParameterSink` is a `readonly struct` pairing the `DbCommand` and the `IParameterBinder`.
+`ParameterSink` is a `readonly struct` pairing the parameter collection of the command or batch
+command (`DbParameterCollection`) and the `IParameterBinder`. It paired the `DbCommand` until the
+DbBatch flush (see "Implementation details decided in Phase 3, DbBatch flush").
 
 **Dirty tracking for `UPDATE`:**
 
@@ -449,7 +457,9 @@ Prototypes 1 (runtime side), 4 (session side), 6 and 8. These details were left 
 - **Flush outside an explicit transaction is all-or-nothing** (Hibernate/EF semantics). A flush
   that has two or more writes opens an implicit transaction and commits it at the end; a flush with
   a single write runs it in autocommit instead (amended later: see "Implementation details decided
-  in Phase 3, single-statement flush"); a clean flush opens neither a transaction nor a connection.
+  in Phase 3, single-statement flush"), and several writes may go in one batch (amended later: see
+  "Implementation details decided in Phase 3, DbBatch flush"); a clean flush opens neither a
+  transaction nor a connection.
   Entries being written are marked `Inserting` or `Updating`, and their snapshots are re-captured
   only after the commit (or after the single autocommit statement succeeds).
   - A failed **command** rolls the implicit transaction back and reverts every mark to pending, so
@@ -538,7 +548,8 @@ Npgsql claims above are now verified for the pinned version; no decision had to 
   with `TypedValue` (no boxing), and Npgsql sends the dialect's `$1…$n` as written. Every scenario
   binds this way, and `ParametersAreGenericNpgsqlParameters` asserts the parameter types and empty
   names through the session. `Add<T>` rejects a null value (a null check that does not box) and a
-  command that is not an `NpgsqlCommand`. The `@name` path was not exercised: nothing uses it.
+  parameter collection that is not an `NpgsqlParameterCollection` (a command that is not an
+  `NpgsqlCommand` until the DbBatch flush changed the binding port). The `@name` path was not exercised: nothing uses it.
 - **A typed NULL has the PostgreSQL type of a non-null value of the same `T`**, so a column never sees
   a different type depending on whether the value is NULL. `NpgsqlParameter<T>` cannot hold NULL
   for a value type: its `Value` setter casts (`(T)value`), so `DBNull` throws
@@ -632,16 +643,19 @@ transaction is all-or-nothing" (Slice 3) and leaves the rest of that bullet as i
   When the driver suspends, the async state machine holds the cursor (16 B) instead of the list
   enumerator and the tracker (32 B). That comes from counting the fields; it was not measured.
 - **Failure of the single statement.** `ImplicitTransaction.SettleFailedStatement` settles it in
-  autocommit. In every case the original exception propagates.
+  autocommit (moved since to `AutocommitOutcome`, with the server-error test behind the provider's
+  `IFailureClassifier`; see "Implementation details decided in Phase 3, DbBatch flush"). In every
+  case the original exception propagates.
   - **Not sent, so not applied**: a failure before the statement was handed to the driver (the
     connection failed to open, for example because the database is down, or the command could not
-    be prepared). `Session.ExecuteAlone` records this explicitly, with a flag set just before
-    `ExecuteNonQuery`, not inferred from the connection state. The entry goes back to pending and
+    be prepared). `Session.ExecuteAlone` recorded this explicitly, with a flag set just before
+    `ExecuteNonQuery`, not inferred from the connection state; since the DbBatch flush,
+    `AutocommitStatement` and `AtomicBatch` do, after a last cancellation check. The entry goes back to pending and
     the session stays usable, so a retry after the database recovers writes the change once.
   - **Sent and not applied** only when both hold: the connection is still open
     (`State == Open`), and the exception or its `InnerException` chain holds a `DbException` whose
-    `SqlState` is not null. A
-    SQLSTATE means the server reported an error for this statement, so it did not apply: a
+    `SqlState` is not null (narrowed in the DbBatch flush: not a blank state, class `08` or
+    `40003`). A SQLSTATE means the server reported an error for this statement, so it did not apply: a
     constraint violation, or a server-side cancellation (Npgsql wraps SQLSTATE 57014 in an
     `OperationCanceledException`). The entry goes back to pending, the session stays usable, and a
     retry writes the change once. `SqlState` is virtual on `DbException`, so the core stays
@@ -662,7 +676,8 @@ transaction is all-or-nothing" (Slice 3) and leaves the rest of that bullet as i
     `PostgresException` overrides `SqlState`; its other exceptions (I/O, timeout) do not. SqlClient
     and Microsoft.Data.Sqlite probably do not override it (not verified), so there a constraint
     violation on a single statement would discard the session: safe, but asymmetric with Npgsql.
-    The planned fix is a failure-classification port on the provider (see the plan).
+    The planned fix is a failure-classification port on the provider (see the plan); done in the
+    DbBatch flush.
 - **Evidence.** The control in
   [`docs/benchmarks/0001-walking-skeleton.md`](../benchmarks/0001-walking-skeleton.md) ran Dapper
   with Torpor's statements in one invocation: plain Dapper took 774.6 µs, Dapper with the `UPDATE`
@@ -681,13 +696,252 @@ transaction is all-or-nothing" (Slice 3) and leaves the rest of that bullet as i
   duplicate key on a single `INSERT` (23505) leaves it pending and the session usable, and a flush
   cancelled on the server by the token (57014) keeps the change pending.
 
+## Implementation details decided in Phase 3, DbBatch flush
+
+A follow-up of the single-statement flush, approved by the owner, with design items (a) and (b) of
+that flush's architecture review. It amends "Flush outside an explicit transaction is
+all-or-nothing" (Slice 3) for flushes with two or more writes; one write and no write behave as
+before.
+
+- **Rule.** A flush of N ≥ 2 writes sends them as one ADO.NET `DbBatch` when the provider batches
+  and its connection reports `CanCreateBatch`. All-or-nothing still holds, in the database and in
+  memory.
+
+  | Writes | User transaction | `WriteBatching` | Execution | Round trips |
+  |---|---|---|---|---|
+  | 0 | any | any | nothing | 0 |
+  | 1 | none | any | `AutocommitStatement` | 1 |
+  | 1 | active | any | `StatementsInTransaction` (joins it) | 1 |
+  | ≥ 2 | none | `Atomic` (Npgsql) | `AtomicBatch` | 1 |
+  | ≥ 2 | none | `InTransaction` (default) | `BatchInTransaction` | 3 (`BEGIN`, batch, `COMMIT`) |
+  | ≥ 2 | none | `None`, or no `CanCreateBatch` | `StatementsInTransaction` | N + 2 |
+  | ≥ 2 | active | `Atomic` or `InTransaction` | `BatchInTransaction` (joins it) | 1 |
+  | ≥ 2 | active | `None`, or no `CanCreateBatch` | `StatementsInTransaction` (joins it) | N |
+
+- **Execution strategy (design item (a)).** The 0/1/N `if` that `WriteAll` and `WriteAllAsync`
+  duplicated is gone. Namespace `Torpor.Sessions.Writes`:
+  - `WriteExecution`: abstract, with a sync and an async `Execute`. Its four subclasses are
+    stateless singletons: `AutocommitStatement`, `StatementsInTransaction`, `BatchInTransaction`
+    and `AtomicBatch`.
+  - `WriteExecutionFactory` picks one from (several writes?, user transaction?) and the effective
+    batching. `SessionFactory.Create` builds it once. It asks `DbConnection.CanCreateBatch` there,
+    once: it calls `DataSource.CreateConnection()`, reads the property and disposes the connection
+    without opening it, so a flush decides with no I/O and building a factory sends nothing.
+    `WriteBatching.None` skips the probe. Npgsql answers `true` on such a connection (the scenarios
+    batch through it) and the base class `false`. That other drivers also answer from their type,
+    without a server, is an assumption, and the claim that SqlClient answers `true` is **not
+    verified**. Without batch support every provider behaves as `None`.
+  - `IWriteTarget` is what an execution needs from the session (connection, binder, implicit
+    transaction, `AutocommitOutcome`). `Session` implements it explicitly, as it does
+    `ITransactionOwner`, so a session allocates nothing more than before: the executions are
+    singletons, and `AutocommitOutcome` is a struct field that shares the session's one discard
+    delegate with `ImplicitTransaction`.
+  - `Session.WriteAll` keeps what is the session's: the cursor and its lookahead, the pick (one
+    virtual call per flush), and on failure the revert to pending, the rollback-only mark of the
+    user's transaction and the best-effort rollback of the implicit one. `Flush` then commits the
+    implicit transaction, if one began, and accepts the writes.
+  - An execution owns only what it alone knows: whether a write outside any transaction was sent.
+  - The batch is filled by a CPU-only `Fill`, shared by the sync and async executions: one
+    `DbBatchCommand` per write, in flush order.
+- **Provider capability.** `DatabaseProvider.WriteBatching`, a public enum: `None`,
+  `InTransaction` or `Atomic`. It is an optional `init` property, validated like the others
+  (`Enum.IsDefined`, also on `with`).
+  - The default is `InTransaction`: `BEGIN`, batch, `COMMIT` has the semantics of `BEGIN`, one
+    command per write, `COMMIT`, so it is safe for any driver whose `CanCreateBatch` is true, and
+    it saves N − 1 round trips.
+  - `NpgsqlProvider.Create` sets `Atomic`, after the premise below was verified.
+  - `with { WriteBatching = WriteBatching.None }` restores one command per write. The benchmark
+    uses it as its control.
+- **Atomicity evidence for `Atomic` (Npgsql 11.0.0, PostgreSQL 17).**
+  - PostgreSQL, [protocol flow §53.2.3 and §53.2.4](https://www.postgresql.org/docs/17/protocol-flow.html)
+    (checked 2026-12-04): Sync "causes the backend to close the current transaction if it's not
+    inside a `BEGIN`/`COMMIT` transaction block ('close' meaning to commit if no error, or roll
+    back if error)". After an error the backend "reads and discards messages until a Sync is
+    reached". And "if the client has not issued an explicit `BEGIN`, then each Sync ordinarily
+    causes an implicit `COMMIT` if the preceding step(s) succeeded, or an implicit `ROLLBACK` if
+    they failed". The exception, DDL such as `CREATE DATABASE`, never occurs in a flush.
+  - Npgsql, [basic usage](https://www.npgsql.org/doc/basic-usage.html) and the
+    [`NpgsqlBatch` API](https://www.npgsql.org/doc/api/Npgsql.NpgsqlBatch.html) (checked
+    2026-12-04): without an explicit transaction "a batch is automatically wrapped in an implicit
+    transaction", and "if a statement within the batch fails, all later statements are skipped and
+    the entire batch is rolled back".
+    - `EnableErrorBarriers` (default `false`) "corresponds to inserting a Sync message between each
+      command", so errors "do not affect other commands in the batch". `NpgsqlBatchCommand.AppendErrorBarrier`
+      does the same per command.
+    - Atomicity therefore depends on neither being set. Torpor creates its batches with
+      `DbConnection.CreateBatch()` and never sets them.
+    - Inside an explicit transaction, the first error puts the transaction in a failed state, which
+      is why a failure there makes the user's transaction rollback-only.
+  - Verified against the driver, not assumed. `ABatchOutsideATransactionIsAllOrNothingUnlessErrorBarriersSplitIt`
+    runs a raw `NpgsqlBatch` of three `INSERT`s whose second violates the primary key:
+    - without error barriers it throws 23505, the connection stays `Open`, and neither the first
+      nor the third row exists;
+    - with error barriers both exist.
+
+    It runs in the JIT suite (Testcontainers) and in the Native AOT suite, so a change in Npgsql's
+    behaviour fails both.
+  - Through the session, `ABatchWhoseSecondStatementFailsAppliesNothingAndKeepsEveryWritePending`
+    asserts the same three `INSERT`s: one `BATCH` line, no `BEGIN`, no row, the session usable, and
+    after the conflicting row is removed a retry writes all three once.
+  - `CancellingABlockedBatchAppliesNothingAndKeepsEveryChangePending`: the first `UPDATE` of a
+    batch applies, the second waits on a row lock until the token cancels it on the server (57014),
+    and the first is rolled back with it.
+- **Failure semantics of a batch.**
+  - **Atomic batch, no user transaction.** `AtomicBatch` settles a failure exactly like a single
+    statement in autocommit, through `AutocommitOutcome.Settle(failure, sent)`. The rule is
+    unchanged:
+    - every write stays pending only if the batch was never sent (`sent` is set just before
+      `ExecuteNonQuery`, after a last `ThrowIfCancellationRequested` in the async path, so a token
+      cancelled while the connection opened sends nothing), or the connection is still open and
+      the provider's `IFailureClassifier` recognizes a server error (the implicit transaction then
+      rolled every statement back: a constraint violation, a server-side cancellation);
+    - in every other case the outcome is unknown and the session is **discarded**: a lost or broken
+      connection, an I/O error, a client-side timeout or cancellation, a classifier that does not
+      recognize the failure, or one that throws anything but `OutOfMemoryException`
+      (`AutocommitOutcome` fails closed; the write's
+      exception still propagates, not the classifier's).
+    - The command or batch is created before the classified `try`, so a failure to open the
+      connection or to create it is simply not sent. It is disposed in a `finally`, best-effort, as
+      the driver transaction already was: once the outcome is decided, a dispose that throws must
+      neither fail a write that applied (a retry would duplicate it) nor replace the server's
+      exception. `SessionConnection` disposes a command or batch whose `Transaction` setter throws,
+      before rethrowing.
+
+    The race of a cancellation or connection loss against the Sync's implicit `COMMIT` falls in the
+    unknown case, so a retry can never insert the same rows twice. Snapshots are accepted only after
+    `ExecuteNonQuery` returns for the whole batch, so no partial success is ever accepted.
+  - **Batch in a transaction.** In the implicit one (`InTransaction`), a failure rolls it back and
+    every write stays pending, exactly as for one command per write. In the user's transaction, the
+    flush makes it rollback-only, whatever the exception.
+- **Failure-classification port (design item (b)).** `IFailureClassifier.IsServerError(Exception)`
+  (public, `Torpor.Sql.Failures`). `DatabaseProvider.FailureClassifier` is an optional, validated
+  `init` property.
+  - The default, the public `SqlStateFailureClassifier.Instance`, finds the first `DbException`
+    with a non-null `SqlState` in the `InnerException` chain (at most 32 steps; an
+    `AggregateException` is seen only through its first inner exception) and calls it a server
+    error unless that state reports an unknown outcome: empty or blank, the SQL-standard class
+    `08` (connection exception, which includes `08007`, transaction resolution unknown), or
+    `40003` (statement completion unknown). The single-statement flush accepted any non-null
+    `SqlState`; review round 1 of this slice narrowed it.
+  - `PostgreSqlFailureClassifier` (core, `Torpor.Sql.Failures`, beside `PostgreSqlDialect`)
+    applies the same SQLSTATE rule and also treats `57P01` (admin shutdown), `57P02` (crash
+    shutdown) and `57P03` (cannot connect now) as an unknown outcome; `57014` (query canceled)
+    stays a server rejection. These are PostgreSQL server states, not Npgsql types, so by the
+    dialect/driver split they are database knowledge and live in the core; `NpgsqlProvider.Create`
+    only wires it. It is a concrete classifier on the SQLSTATE rule, not a decorator of an
+    arbitrary `IFailureClassifier`, so its extra rule never reads a state the wrapped classifier
+    ignored. `SqlStateFailureClassifier.FindSqlState` is public for other databases' classifiers.
+  - Its contract is to answer `false` whenever unsure, because a wrong `true` invites a duplicate
+    write.
+  - The connection-still-open condition stays in the core (`AutocommitOutcome`), so a classifier
+    only reads the exception.
+  - A SqlClient adapter can map `Number`/`Class` here instead of relying on `SqlState`.
+  - The autocommit settlement left `ImplicitTransaction`, which now only begins, commits and rolls
+    back. It lives in `AutocommitOutcome` (`Torpor.Sessions.Writes`), shared by
+    `AutocommitStatement` and `AtomicBatch`.
+- **Binding port change: a deliberate prerelease break** (owner decision, 2026-12-04).
+  - `IParameterBinder.Add<T>`/`AddNull<T>` and the `ParameterSink` constructor take a
+    `DbParameterCollection` instead of a `DbCommand`. `DbCommand.Parameters` and
+    `DbBatchCommand.Parameters` share that type, so one path binds both: no branch, no second
+    member per method, and no extra allocation, since the collection is the one the command
+    already has.
+  - Overloads for `DbBatchCommand` were rejected: four binder methods instead of two in every
+    adapter, and a two-field `ParameterSink` that branches on every value.
+  - Generated code is unaffected: it only calls the sink.
+  - `EntityTracker.PrepareWrite` binds into the collection and returns the statement text, which
+    the execution sets on its command or batch command.
+  - `NpgsqlParameterBinder` casts to `NpgsqlParameterCollection` and still adds typed, unnamed
+    `NpgsqlParameter<T>`s. Each `NpgsqlBatchCommand` numbers its own positional placeholders from
+    `$1`, which is what the dialect renders per statement.
+- **How the tests observe it.**
+  - **`CommandLog`.** Npgsql 11.0.0 logs a batch with the same event as a command
+    (`ExecutingCommand`), its statements in a `BatchCommands` field. That is a `string[]` without
+    parameter logging, which the scenarios do not enable. The log records it as one line,
+    `BATCH s1; s2`: one round trip. The scenarios assert those lines, so a different field shape
+    in the pinned Npgsql would fail them.
+  - **The fakes.** `FakeConnection` reports `CanCreateBatch` only when the scenario asks for
+    batching. By default it does not, so the existing `SessionTests` keep covering the
+    one-command-per-write fallback, and `BatchedFlushTests` cover the batched executions and the
+    custom classifier.
+    - A fake batch outside a transaction is all-or-nothing, as PostgreSQL's is.
+    - `FakeDatabase.Batches` counts round trips, and `ExecutedCommand.InBatch` marks batch
+      commands.
+    - The binder records into a `FakeParameters` collection.
+    - `FailsStatementDispose`, `FailsEnlist` and `CancelsOnOpen` inject the failures around the
+      write, and `StatementsDisposed` counts disposals; `AutocommitFailureTests` uses them, for one
+      statement and for an atomic batch, sync and async.
+    - `SqlStateFailureClassifierTests` cover each state class, and
+      `PostgreSqlFailureClassifierTests` the 57P0x states; `NpgsqlProviderTests` (JIT suite) the
+      provider wiring and that a `PostgresException` exposes the state the classifier reads.
+  - **Mutation checks.** Each was applied, built (the build is asserted to succeed first) and
+    reverted. Unit-test counts cover both target frameworks.
+    - A `BatchInTransaction` without the transaction wrapper fails 4 fake tests and 2 PostgreSQL
+      scenarios (before review round 1, code unchanged since).
+    - An `AtomicBatch` that sends one autocommit command per write (atomicity broken) fails 11 and
+      5.
+    - A classifier that calls every failure a server error fails 26 unit tests and 10 fake tests.
+    - A classifier that accepts class `08` fails 14 unit tests; one that accepts `40003` fails 4;
+      one that accepts a blank state fails 8.
+    - A `PostgreSqlFailureClassifier` that ignores the 57P0x states fails 6 unit tests and the
+      `PostgresException` test; an `NpgsqlProvider.Create` that does not wire it fails the wiring
+      test.
+    - A `Settle` that lets a throwing classifier escape fails 4 fake tests.
+    - A dispose that is not best-effort fails 8 fake tests.
+    - Removing the cancellation check before `sent` fails 1 fake test for one statement and 1 for
+      an atomic batch.
+    - An `Enlist` that does not dispose on failure fails 4 fake tests.
+    - A factory that never batches fails 20 fake tests and 8 PostgreSQL scenarios.
+- **Evidence.** [`docs/benchmarks/0001-walking-skeleton.md`](../benchmarks/0001-walking-skeleton.md),
+  "After: DbBatch flush", ran on a busy host, with Docker Desktop restarting between two
+  invocations, so only within-invocation ratios count.
+  - Against Torpor's previous per-command flush in the same invocation, inserting 10 and 100 new
+    orders is 4.9 and 10.7 times faster. Loading and updating 10 and 100 orders is 1.5 and 1.8
+    times faster; there the N loads, unchanged, dominate.
+  - The batched flush allocates 8 to 11% less than the per-command one.
+  - Against EF Core compiled: inserts 1.6 to 1.8 times faster; updates on par at N = 10 and about
+    6% faster at N = 100.
+  - The single-statement load-modify-flush shows no stable allocation change against `main`:
+    four runs of each on the same machine and day measured 5.51 to 5.54 KB on `main` and 5.38 to
+    5.53 KB on this branch (measured; see the report). The earlier 5.54 against 5.47 KB compared
+    runs from different days.
+
+- **Not decided here.**
+  - **A cap on the batch size.** Today one batch carries every write of a flush, whatever N.
+    PostgreSQL's 65,535-parameter limit applies per statement, not per batch, but a very large
+    flush builds one large message. A cap changes the atomicity rule: a flush split into several
+    batches outside a transaction is no longer all-or-nothing, since each batch commits on its own
+    Sync. So the choice belongs in `WriteExecutionFactory` (for instance, more than one batch's
+    worth of writes outside a transaction picks `BatchInTransaction` or a multi-batch execution in
+    a transaction), not as an `if` inside `AtomicBatch` or the other executions.
+  - **An ambient `System.Transactions.TransactionScope`.** No policy is implemented. With Npgsql's
+    default `Enlist=true`, a connection opened inside a scope joins the ambient transaction, but
+    Torpor sees no `DbTransaction` of its own (`InTransaction` is false), so a single write or an
+    atomic batch runs as "autocommit":
+    - on success the snapshots are accepted at once, although the scope may still roll back, so
+      the session then holds snapshots of rows that are not in the database, and the next flush
+      writes nothing for them;
+    - on a server error the writes stay pending and the session usable, while PostgreSQL has
+      aborted the ambient transaction, so a retry in the same scope fails;
+    - before the batched flush, a flush of two or more writes called `BeginTransaction` on the
+      enlisted connection, which Npgsql is expected to reject (not verified here), so it likely
+      failed loudly; with `Atomic` it now joins the scope silently.
+
+    Spec §7 lists it as risk 14.
+
+    Detecting the scope (`Transaction.Current`), refusing it, or deferring acceptance to its
+    completion is a decision for a later slice.
+  - Also open: the rows-affected check of `UPDATE` (§8.2) and foreign-key ordering (§8.1), which
+    will reorder the commands inside the batch, not change how it is sent.
+
 ## Consequences
 
 - Generated `<Stem>Persistence` changes from `static class` to `sealed class`. Tests that call
   `OrderPersistence.*` move to the interface or the session.
 - `Table`/`Columns` become `EntityShape`, and `IsDirty` becomes `Changes`.
-- The core gains `Torpor.Sql.Dialects` (PostgreSQL first) and `Torpor.Sql.Binding`. Adapters
-  depend on the core only (§6 unchanged in direction).
+- The core gains `Torpor.Sql.Dialects` (PostgreSQL first) and `Torpor.Sql.Binding`, and with the
+  DbBatch flush `Torpor.Sql.Failures` (failure classification, PostgreSQL first) and
+  `Torpor.Sessions.Writes` (the flush's write executions). Adapters depend on the core only (§6
+  unchanged in direction).
 - Spec updates on acceptance:
   - §3: converter namespace, no NULL;
   - §4: two ports, mask, read path;

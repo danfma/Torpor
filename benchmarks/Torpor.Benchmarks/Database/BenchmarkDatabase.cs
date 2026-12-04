@@ -1,6 +1,7 @@
 using System;
 using System.Threading.Tasks;
 using Npgsql;
+using Ordering.Benchmarks;
 using Ordering.Persistence;
 
 namespace Torpor.Benchmarks.Database;
@@ -23,6 +24,19 @@ public static class BenchmarkDatabase
             : throw new InvalidOperationException(
                 $"Set {ConnectionStringVariable} to a PostgreSQL connection string, or run scripts/run-benchmarks.sh."
             );
+
+    /// <summary>
+    /// Deletes the orders the insert benchmarks added (see <see cref="NewOrders"/>), so the table
+    /// stays at the seed between iterations. Synchronous, for BenchmarkDotNet's cleanup hooks.
+    /// </summary>
+    public static void DeleteInsertedOrders(string connectionString)
+    {
+        using var dataSource = NpgsqlDataSource.Create(connectionString);
+        using var command = dataSource.CreateCommand("DELETE FROM orders WHERE number = $1");
+
+        command.Parameters.Add(new NpgsqlParameter<string> { TypedValue = NewOrders.Number });
+        command.ExecuteNonQuery();
+    }
 
     /// <summary>
     /// Creates the table and replaces its rows with the seed, once per benchmark run. It first removes

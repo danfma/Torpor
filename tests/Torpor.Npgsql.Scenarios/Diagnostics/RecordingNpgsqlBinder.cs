@@ -19,20 +19,20 @@ internal sealed class RecordingNpgsqlBinder : IParameterBinder
 
     public PlaceholderStyle Placeholders => NpgsqlParameterBinder.Instance.Placeholders;
 
-    public void Add<T>(DbCommand command, T value)
+    public void Add<T>(DbParameterCollection parameters, T value)
         where T : notnull
     {
-        NpgsqlParameterBinder.Instance.Add(command, value);
-        Record(command);
+        NpgsqlParameterBinder.Instance.Add(parameters, value);
+        Record(parameters);
     }
 
-    public void AddNull<T>(DbCommand command)
+    public void AddNull<T>(DbParameterCollection parameters)
         where T : notnull
     {
-        NpgsqlParameterBinder.Instance.AddNull<T>(command);
-        Record(command);
+        NpgsqlParameterBinder.Instance.AddNull<T>(parameters);
+        Record(parameters);
     }
 
-    private void Record(DbCommand command) =>
-        _parameters.Add((NpgsqlParameter)command.Parameters[command.Parameters.Count - 1]);
+    private void Record(DbParameterCollection parameters) =>
+        _parameters.Add((NpgsqlParameter)parameters[parameters.Count - 1]);
 }

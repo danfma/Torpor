@@ -40,3 +40,13 @@ mutation". That looked like a weak test, but no mutation had happened.
 trusting the result. Use a script that fails if nothing changed, e.g. Python
 `assert new != old`, or `git diff --stat` on the file. A plain `sed` returns 0 even when it
 matches nothing.
+
+## 2026-12-04: A mutation that did not compile, tested against stale binaries
+
+**What happened:** a mutation of the failure classifier broke the nullable flow analysis
+(CS8602), so the build failed. The script ran the tests anyway with `--no-build`, against the
+binaries of the previous mutation. One suite showed 0 failures and the other showed the previous
+mutation's failures, which looked like a real result.
+
+**Rule:** a mutation check must assert that the mutated build succeeded (0 errors) before running
+any test, and rebuild after restoring. Asserting that the text changed is not enough.

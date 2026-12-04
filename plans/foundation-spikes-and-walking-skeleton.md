@@ -363,9 +363,11 @@ Work goes in slices; each slice lands on `main` on its own, after the review age
   - Follow-ups (owner decisions):
     - [x] skip the implicit transaction when a flush sends a single statement (one extra `COMMIT` round trip made load-modify-flush 30–37% slower than EF Core and Dapper). Branch `phase-3/single-statement-flush`; ADR-0004, "Implementation details decided in Phase 3, single-statement flush"; re-measured in benchmark 0001, "After: single-statement flush";
       - [x] review (backend and architecture) and merge;
-    - [ ] batch several statements (`DbBatch`), the next follow-up. Design items from the architecture review of the single-statement flush (not implemented yet):
-      - [ ] (a) an execution strategy (alone, in a transaction, batched) chosen by a factory from the write count and the provider's capabilities, replacing the 0/1/N `if` duplicated in `WriteAll`/`WriteAllAsync`;
-      - [ ] (b) failure classification as an optional `DatabaseProvider` port (default: `SqlState`), so SqlClient can map `Number`/`Class`; pull the autocommit outcome out of `ImplicitTransaction` at the same time;
+    - [x] batch several statements (`DbBatch`). Branch `phase-3/dbbatch-flush`; ADR-0004, "Implementation details decided in Phase 3, DbBatch flush"; measured in benchmark 0001, "After: DbBatch flush". Design items from the architecture review of the single-statement flush:
+      - [x] (a) an execution strategy (alone, in a transaction, batched) chosen by a factory from the write count and the provider's capabilities, replacing the 0/1/N `if` duplicated in `WriteAll`/`WriteAllAsync` (`Torpor.Sessions.Writes`: `WriteExecution`, `WriteExecutionFactory`; `DatabaseProvider.WriteBatching`, `Atomic` for Npgsql after a premise test against PostgreSQL);
+      - [x] (b) failure classification as an optional `DatabaseProvider` port (default: `SqlState`), so SqlClient can map `Number`/`Class`; pull the autocommit outcome out of `ImplicitTransaction` at the same time (`IFailureClassifier`, `AutocommitOutcome`);
+      - [x] binding port: `IParameterBinder`/`ParameterSink` bind into a `DbParameterCollection` (command or batch command), a deliberate prerelease break accepted by the owner;
+      - [ ] review (backend and architecture) and merge;
     - [ ] investigate the 9 ns hydration gap to hand-written code and the 3.5–5.8 ms first-query gap to Dapper.AOT;
     - [ ] Npgsql `GetFieldValue<T>` allocations (still open from Slice 4).
 - [x] Startup and footprint script `scripts/measure-startup.sh` (separate processes, apps in `benchmarks/Startup`): time to first query and peak RSS (20 interleaved new-process launches per variant, OS file cache warm; P50 and P95) and binary size, Torpor and Dapper.AOT as Native AOT, EF Core as framework-dependent ReadyToRun (no Native AOT without precompiled queries). Results in the same report.

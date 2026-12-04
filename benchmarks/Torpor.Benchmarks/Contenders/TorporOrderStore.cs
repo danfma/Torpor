@@ -47,6 +47,35 @@ public sealed class TorporOrderStore(SessionFactory sessions)
         await session.FlushAsync();
     }
 
+    /// <summary>Adds <paramref name="count"/> new orders and flushes them once.</summary>
+    public async Task InsertNewAsync(int count)
+    {
+        await using var session = sessions.OpenSession();
+
+        foreach (var order in NewOrders.Create(count))
+        {
+            session.Add(order);
+        }
+
+        await session.FlushAsync();
+    }
+
+    /// <summary>Loads each order by id, changes its notes, and flushes every change once.</summary>
+    public async Task AnnotateManyAsync(IReadOnlyList<OrderId> ids)
+    {
+        await using var session = sessions.OpenSession();
+
+        foreach (var id in ids)
+        {
+            var order = await session.GetAsync<Order, OrderId>(id)
+                ?? throw new InvalidOperationException($"Order {id.Value} is not seeded.");
+
+            order.Annotate(OrderNotes.Next(order.Notes));
+        }
+
+        await session.FlushAsync();
+    }
+
     public async Task LoadUnchangedAsync(OrderId id)
     {
         await using var session = sessions.OpenSession();
