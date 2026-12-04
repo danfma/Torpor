@@ -1,7 +1,7 @@
 # Query APIs: native SQL and the neutral SQL AST
 
-Make Torpor usable for reads beyond get-by-id: `session.Sql($"...")` returning tracked entities,
-DTOs and scalars, plus commands, with NHibernate's `FlushMode`, and a minimal neutral SQL AST
+Make Torpor usable for reads beyond get-by-id: `session.CreateSQLQuery($"...")` (NHibernate's API,
+with an interpolated handler) returning tracked entities, DTOs and scalars, plus commands, with NHibernate's `FlushMode`, and a minimal neutral SQL AST
 (spec §5.1) that the generated statements adopt first. PostgreSQL (Npgsql) only;
 JIT and Native AOT.
 
@@ -14,10 +14,11 @@ dialects, the stateless session and JSON columns (spec §8).
 | Topic | Decision |
 |---|---|
 | Next track after Phase 3 | Query APIs (over completing writes, JSON columns or the stateless session) |
-| Scope of this plan | `session.Sql` complete plus the base of the neutral SQL AST |
-| `session.Sql` results | Tracked entities (identity map + dirty checking), DTOs (`ProjectTo<T>()`), scalars and commands |
+| Scope of this plan | Native SQL (`session.CreateSQLQuery`) complete plus the base of the neutral SQL AST |
+| Native SQL results | Tracked entities (identity map + dirty checking), DTOs, scalars and commands |
+| API naming (owner, 2026-12-04, after ADR-0006 review round 1) | NHibernate's API is the primary surface: `CreateSQLQuery`, `AddEntity<T>()`, `List`/`ListAsync`, `UniqueResult`/`UniqueResultAsync`, `ExecuteUpdate`/`ExecuteUpdateAsync`, `SetResultTransformer(Transformers.AliasToBean<T>())`. Torpor-only additions are labelled; behaviour may differ where performance or correctness justify it (ADR-0006, Deviations) |
 | Flush before queries | NHibernate parity: `FlushMode.Auto` (default), `Commit`, `Manual`. The owner's expectation is that `Auto` flushes everything before native SQL with no declared tables; ADR-0006 verifies NHibernate 5.7.1's actual behaviour (inside and outside a transaction) and any deviation goes back to the owner |
-| Materialization | `ToList`/`ToListAsync`, `Single`/`FirstOrDefault` (and async), streaming via `IAsyncEnumerable<T>` |
+| Materialization | `List`/`ListAsync`, `UniqueResult`/`UniqueResultAsync`, and the addition `AsyncEnumerable()` (`IAsyncEnumerable<T>`); the earlier LINQ names (`ToList`, `Single`, `FirstOrDefault`) were replaced by the naming decision above |
 | AST adoption | The existing statements (get by id, insert, update), today rendered at runtime by `PostgreSqlDialect` from the generated `EntityShape` and cached in `EntityStatements`, move onto the AST, so it ships with real consumers |
 
 ## Conventions for every phase
@@ -53,61 +54,68 @@ decisions, anything needed to continue with zero context); run the phase's
 done, fill in **Final Recap** and **Deployment Plan**.
 
 ## Phase 1: ADR-0006, query runtime contract
-Status: Not started
+Status: In progress (ADR-0006 proposed; awaiting review and owner approval)
 
-- [ ] Write `docs/adr/0006-query-runtime-contract.md` (context, options, decision, consequences,
+- [x] Write `docs/adr/0006-query-runtime-contract.md` (context, options, decision, consequences,
   evidence). It amends ADR-0004 where stated below, and decides:
-  - [ ] **Public contract breaks.** `ISqlDialect` (from `SelectById`/`Insert`/`Update(EntityShape,
+  - [x] **Public contract breaks.** `ISqlDialect` (from `SelectById`/`Insert`/`Update(EntityShape,
     …)` to rendering nodes) and `IEntityPersistence.Hydrate` (receiving a column map) change; record
     them as deliberate pre-release breaks (`refactor!:`) with the owner's decision, as ADR-0004 did
     for the binder.
-  - [ ] **Native SQL and the AST.** Whether native SQL goes through the AST (a literal-text node
+  - [x] **Native SQL and the AST.** Whether native SQL goes through the AST (a literal-text node
     plus parameters) or not, and who writes its placeholders (the handler with the binder's
     `PlaceholderWriter`?), given that `ISqlDialect` guarantees a column context only for what it
     renders.
-  - [ ] **AST and dialect (amends ADR-0004, Decision 1).** The minimal `SqlAst` (select list,
+  - [x] **AST and dialect (amends ADR-0004, Decision 1).** The minimal `SqlAst` (select list,
     from, where, parameters, order by, limit/offset, insert, update): immutable node types and
     their business namespace. `ISqlDialect` renders nodes to text and stays stateless; placeholders
     come from the binder's `PlaceholderStyle` (driver knowledge, ADR-0004), not from the dialect.
     Who caches rendered text (`EntityStatements` today, a query-side equivalent), with what key and
     what bound. Who builds the AST of the generated statements: the generator at build time (as
     spec §5.1 says) or the core from `EntityShape` when the factory is built.
-  - [ ] **Interpolated handler (spec §5.2).** `TorporSqlInterpolatedHandler` with generic
+  - [x] **Interpolated handler (spec §5.2).** `TorporSqlInterpolatedHandler` (decided as
+    `SqlQueryHandler` in ADR-0006) with generic
     `AppendFormatted<T>` and no boxing; what is a parameter vs a literal fragment; how unsafe string
     concatenation is prevented; how parameter values survive from the `$"..."` call to deferred
-    execution (`.ProjectTo<T>().ToList()`): spec §5.2's columnar `ParamBuffer`, or building the
-    command at once. Whether safe fragment composition (spec §5.3, "InterpolatedSql-style") is in
-    this plan or deferred. Whether `Scalar<T>` accepts value objects (`Scalar<OrderId>`, read
-    through a generated converter) in this plan.
-  - [ ] **Typed NULLs without a column context.** ADR-0004 (Slice 4) requires query APIs to type a
+    execution (`.ProjectTo<T>().ToList()`, decided as
+    `.SetResultTransformer(Transformers.AliasToBean<T>()).List()`): spec §5.2's columnar
+    `ParamBuffer`, or building the command at once. Whether safe fragment composition (spec §5.3,
+    "InterpolatedSql-style") is in this plan or deferred. Whether `Scalar<T>` (decided as
+    `UniqueResult<T>`) accepts value objects (`Scalar<OrderId>`, read through a generated
+    converter) in this plan.
+  - [x] **Typed NULLs without a column context.** ADR-0004 (Slice 4) requires query APIs to type a
     NULL placeholder that has no column context (`SELECT $1`, `$1 IS NULL`, function arguments);
     decide how the handler does it.
-  - [ ] **Value objects as parameters across projects (ADR-0003, spec §7 risk 3).** Generated
-    binders are internal to the mapping assembly; a `session.Sql` call in another project needs
+  - [x] **Value objects as parameters across projects (ADR-0003, spec §7 risk 3).** Generated
+    binders are internal to the mapping assembly; a `session.Sql` call (decided as
+    `session.CreateSQLQuery`) in another project needs
     either an interceptor in that compilation or a runtime registry keyed by a static slot (like
     `EntitySlot`). Choose one, with AOT and no reflection.
-  - [ ] **API shape** (NHibernate's `CreateSQLQuery`/`AddEntity`/`SetResultTransformer` as
+  - [x] **API shape** (NHibernate's `CreateSQLQuery`/`AddEntity`/`SetResultTransformer` as
     reference): entity results, `ProjectTo<T>()`, `Scalar<T>()` (with `Scalar<int>` vs
     `Scalar<int?>` on SQL `NULL`, and on 0 or 2+ rows), `ExecuteNonQuery`, and the materializers,
-    including whether `SingleOrDefault` exists. What happens when a multi-column value object
+    including whether `SingleOrDefault` exists. (Decided in ADR-0006 with NHibernate's names:
+    `AddEntity<T>()`, `SetResultTransformer(Transformers.AliasToBean<T>())`, `UniqueResult<T>()`,
+    `ExecuteUpdate()`, `List`/`UniqueResult`/`AsyncEnumerable`; no `SingleOrDefault`.) What happens when a multi-column value object
     (e.g. `Money`) is interpolated as a parameter.
-  - [ ] **Projection discovery.** Interceptor on `ProjectTo<T>()` vs an attribute on the DTO,
+  - [x] **Projection discovery.** Interceptor on `ProjectTo<T>()` (decided as an interceptor on
+    `Transformers.AliasToBean<T>()` in ADR-0006) vs an attribute on the DTO,
     judged on: the dependency direction (domain and shared contracts never reference `Torpor`,
     spec §2 and §6), ADR-0003 finding 2 (a reference assembly exposes public members only, which
     matters for records with constructors or `init`), and ADR-0003's generator-in-every-project
     rule. If interceptors win: how the `Torpor` package enables them (`InterceptorsNamespaces`)
     and what happens at open-generic call sites, which interceptors cannot rewrite. Supported DTO
     shapes (positional records, `init`/`set` properties, value-object members).
-  - [ ] **Column matching (amends ADR-0004, Decision 4).** Entities and DTOs match columns by name,
+  - [x] **Column matching (amends ADR-0004, Decision 4).** Entities and DTOs match columns by name,
     resolved to ordinals once per query shape; the shape key and the bound of that cache (dynamic
     interpolation creates unbounded shapes); how `IEntityPersistence.Hydrate`, which reads fixed
     ordinals today, receives the column map; the matching rules (mapped column name vs member
     name, case sensitivity, duplicate names from joins); the error for a missing or extra column;
     duplicate entity rows in a list.
-  - [ ] **`FlushMode`.** `Auto`, `Commit`, `Manual` on the session; NHibernate 5.7.1's real
+  - [x] **`FlushMode`.** `Auto`, `Commit`, `Manual` on the session; NHibernate 5.7.1's real
     behaviour verified by an executable parity test against the NHibernate contender (inside and
     outside a transaction, with and without declared query spaces like `AddSynchronizedQuerySpace`);
-    for `ExecuteNonQuery` under `Auto` outside a transaction, whether the flush and the command are
+    for `ExecuteNonQuery` (decided as `ExecuteUpdate`) under `Auto` outside a transaction, whether the flush and the command are
     atomic together (implicit transaction or one `DbBatch`), how `IFailureClassifier` settles a
     failed user command, and that a native command leaves the identity map stale (documented, as
     in NHibernate). Whether `FlushMode.Always` is included or rejected (with the reason), whether
@@ -115,21 +123,23 @@ Status: Not started
     interact with ADR-0004's "commit flushes first". A native command or read that fails inside the
     user's transaction: does it make the transaction rollback-only, like a failed flush does
     (ADR-0004)? Every deviation from NHibernate goes back to the owner.
-  - [ ] **Streaming and connection lifetime.** Closes ADR-0004's "Not decided here: connection
+  - [x] **Streaming and connection lifetime.** Closes ADR-0004's "Not decided here: connection
     lifetime" (Slice 3, sessions): the connection stays open during iteration, and a second
     command on the session while a reader is open is rejected (or not) with a clear error; what
     `Dispose`, `Commit` and `Rollback` do while a stream is open.
-  - [ ] **Identity map for entity results.** A loaded instance is reused and its state is not
+  - [x] **Identity map for entity results.** A loaded instance is reused and its state is not
     overwritten by the query row, as in NHibernate.
-  - [ ] **Where query execution lives.** A collaborator of its own (e.g. `Torpor.Sessions.Queries`)
+  - [x] **Where query execution lives.** A collaborator of its own (e.g. `Torpor.Sessions.Queries`)
     built from three composed axes, so they do not multiply into one class per combination: one
     row source, one row reader per result shape (entity, DTO, scalar), and one materializer per
-    cardinality (list, single, first-or-default, stream), each sync and async; plus the flush
+    cardinality (list, single, first-or-default, stream; decided as list, unique result and stream
+    in ADR-0006), each sync and async; plus the flush
     policy, following the `WriteExecutionFactory` pattern, so `Session` does not grow
     conditionals.
-- [ ] Update spec §5 to point at ADR-0006; fix §5.2 ("rewritten for the active dialect"), which
+- [x] Update spec §5 to point at ADR-0006; fix §5.2 ("rewritten for the active dialect"), which
   predates ADR-0004's placeholder decision, and §5.1 ("at build time") if the core builds the AST.
-  At the end of the plan, update §4.1 ("Planned, not implemented") and the README status.
+  (Also §4 hydration and §7 risk 3, after review round 1.)
+- [ ] At the end of the plan, update §4.1 ("Planned, not implemented") and the README status.
 
 ### Verification Plan
 - ADR reviewed by `architecture-reviewer` and a blind review (APROVADO, or APROVADO COM RESSALVAS
@@ -145,7 +155,21 @@ Status: Not started
 
 Done before the new paths exist, so they do not replicate known problems.
 
-- [ ] Extract the tracker registry from `Session` (it grows with `session.Sql` otherwise).
+- [ ] Extract the tracker registry from `Session` (it grows with native SQL otherwise).
+- [ ] Bug (ADR-0006, Decision 4): `NpgsqlParameterBinder.NullParameter<T>` tests
+  `default(T) is null`, which is also true for `Nullable<X>`, so `AddNull<int?>` bypasses
+  the NULL table and builds an `NpgsqlParameter<int?>`. Test `!typeof(T).IsValueType` instead, and make `Add<T>`
+  and `AddNull<T>` reject `Nullable<X>` with `ArgumentException`. Unit test per path.
+- [ ] Bug (ADR-0006, Decision 10, D4): a driver error escaping `Get`/`GetAsync` I/O inside the
+  user's transaction must make it rollback-only, with the boundary of Decision 10 (driver I/O
+  calls after the pre-I/O checks, `OperationCanceledException` included). Generalize the
+  `SessionTransaction` message "because a flush inside it failed". Fake-database tests, sync and
+  async, plus a PostgreSQL scenario.
+- [ ] Packaging (ADR-0006 Decision 7, pre-existing): `Torpor.Npgsql.csproj` references `Torpor`
+  with `PrivateAssets="none"`, so the packed dependency is `include="All"` instead of
+  `exclude="Build,Analyzers"`, declaring the flow the SDK today performs despite the exclusion
+  (probed in ADR-0006). Verify in the packed `.nuspec`; check that `samples/Ordering/Ordering.App`
+  still builds.
 - [ ] Remove `MappingCatalog.TryGet` (lookup lives in `CompiledCatalog`).
 - [ ] Investigate the hydration gap to hand-written code (9 ns on macOS arm64 in benchmark 0001;
   about 10–12 ns in unpublished cloud calibration runs of 2026-12-04, to be re-measured and
@@ -164,7 +188,22 @@ _(write when phase completes)_
 ## Phase 3: Neutral SQL AST under the existing statements
 Status: Not started
 
-- [ ] Implement the minimal `SqlAst` node types and PostgreSQL rendering per ADR-0006.
+- [ ] Implement the minimal AST (internal nodes under `SqlStatement`, `Torpor.Sql.Syntax`) and
+  PostgreSQL rendering per ADR-0006 Decision 1: `ISqlDialect` keeps public `QuoteIdentifier` and
+  gains an `internal` `Render(SqlStatement, PlaceholderStyle)`, so it cannot be implemented
+  outside `Torpor`.
+- [ ] `EntityStatementSyntax` builds the entity statements and rejects an empty mask, an ordinal
+  outside the shape and a key ordinal (moved from `PostgreSqlDialect.Update`; tests moved with
+  them).
+- [ ] Hydration contract (ADR-0006 Decision 8): `IColumnMap` with `OrderedColumns` and
+  `ColumnMap`; `ReadId<TColumns>` and `Hydrate<TColumns>(reader, columns, id)` in
+  `IEntityPersistence` and the generator; `Get` reads the key once (`ReadId`) and probes the
+  identity map again only when the row's key differs from the requested one (non-binary
+  collation: `Get("ABC")` returning the tracked `"abc"`, with a test); `Load` no longer hydrates a
+  tracked row.
+- [ ] Rewrite the `Torpor.Samples.Tests` assertions that call `PostgreSqlDialect.Instance.Update`
+  (`OrderPersistenceTests`, `InvoicePersistenceTests`, `SprawlPersistenceTests`) to check the SQL
+  the session sends (`CommandLog`); no new `InternalsVisibleTo`.
 - [ ] Move the generated get-by-id, insert and update statements onto the AST, with rendered text
   cached where ADR-0006 says (the 64-mask UPDATE cache keeps its behaviour).
 - [ ] Unit tests: every node renders the exact PostgreSQL text; the rendered statements are
@@ -181,41 +220,110 @@ Status: Not started
 ### Phase Summary
 _(write when phase completes)_
 
-## Phase 4: `session.Sql`, scalars and commands
+## Phase 4: native SQL, scalars and commands
 Status: Not started
 
-- [ ] `TorporSqlInterpolatedHandler` with generic, non-boxing parameters into `IParameterBinder`,
-  typed NULLs where there is no column context.
-- [ ] `session.Sql($"...").Scalar<T>()` (sync and async) and `ExecuteNonQuery` (sync and async),
-  joining the session's transaction when one is active.
-- [ ] `FlushMode` on the session (`Auto` default, `Commit`, `Manual`) with the semantics ADR-0006
-  settled.
-- [ ] Scenarios: parameter types (value objects, nullable values, `{(int?)null} IS NULL`),
-  placeholders, `Scalar<int>` vs `Scalar<int?>` on SQL `NULL`, transaction joining, auto-flush
-  before the statement, `Manual` skipping it, a failed command outside a transaction, and a
-  failed command inside the user's transaction.
+- [ ] `ISession.CreateSQLQuery(ref SqlQueryHandler)` and the `[EditorBrowsable(Never)]` seam
+  `PrepareSQLQuery()` (ADR-0006 Decisions 3 and 6): generic, non-boxing holes into
+  `IParameterBinder`; NULLs per Decision 4. `PreparedSqlQuery` carries its origin session:
+  `CreateSQLQuery` throws `ArgumentException` for a handler with no prepared query
+  (`default(SqlQueryHandler)`, or one already consumed) and `InvalidOperationException` for one
+  prepared by another session.
+- [ ] The core's nullable set (Decision 4): exactly `bool?`, `byte?`, `short?`, `int?`, `long?`,
+  `float?`, `double?`, `decimal?`, `char?`, `Guid?`, `DateTime?`, `sbyte?`, `DateTimeOffset?`,
+  `DateOnly?`, `TimeOnly?`, `TimeSpan?` (16), owned by `Torpor.Conversion`, plus value objects'
+  `AddStructConversion`; any other `Nullable<X>` as an unconstrained-`T` hole or a scalar read
+  throws `NotSupportedException` before any I/O.
+- [ ] Query lifecycle (Decision 3): usability checked in the handler's constructor and again by
+  every result method before any flush, open or execution; single use (a second execution throws
+  `InvalidOperationException`); the query disposes its command idempotently after execution and on
+  any pre-execution failure; the session tracks no query (an unexecuted one goes to the GC);
+  check whether `NpgsqlCommand` suppresses `Component`'s finalizer and record it; a failing
+  `AppendFormatted` returns the pooled buffer and disposes the command before rethrowing.
+- [ ] `SessionConnection` split (Decision 3): created on first command, opened at first
+  execution, "opened" tracked separately; never reopen a connection that was opened and is no
+  longer `Open`; a failed or cancelled first open is retried on the same object; enlist at
+  execution.
+- [ ] Value conversions (Decision 5): `ValueConversions`, `ValueSlot<T>` and the entries in
+  `Torpor.Conversion` (no reference to `Torpor.Sessions`; `CompiledCatalog` holds the instance);
+  `MappingCatalog.AddStructConversion` (registers `T` and `T?` atomically), `AddClassConversion`
+  and `AddComponent` forward to its builder, and throw `ArgumentException` for a provider-type
+  `TDomain` (unit test per method);
+  generated `AddTo` keys registrations by the converter's `TDomain` (a lifted `OrderId?` field
+  emits the same `AddStructConversion<OrderId, …>`) and skips the 18 provider types, `sbyte`
+  included (a generator test asserts its copy of the list equals the core's); idempotent for the same pair; ambiguous for two converters
+  or a converter plus `AddComponent` on one `T`; `AddComponent<T>` marks `T` and `T?`, which throw
+  "multi-column value object".
+- [ ] `ISQLQuery.UniqueResult<T>()`/`UniqueResultAsync<T>()` (own materializer, D5 rules, 2+ rows
+  throw `NonUniqueResultException : InvalidOperationException`), `List<T>()`/`ListAsync<T>()`
+  returning `IList<T?>` for single-column results, both rejecting a mapped entity type before any
+  I/O ("use AddEntity<T>()"), and `ExecuteUpdate`/`ExecuteUpdateAsync`, joining the session's
+  transaction when one is active.
+- [ ] `FlushMode` on the session (`Auto` default, `Commit`, `Manual`; setter validates
+  `Enum.IsDefined`) with `FlushPolicy.ExecutionFor(StatementKind, inTransaction)` choosing
+  `ExecuteOnly`, `FlushThenExecute`, `FlushWithStatement` or `RejectPendingThenExecute`
+  (Decision 9), with the no-transaction cells of `Auto` set by the owner's D2 choice (recommended
+  default (iii): reads and commands wrap their flush in one implicit transaction, a stream with
+  pending writes throws); measure whether Npgsql sends `BEGIN` with the first statement and record
+  the round trips of (iii); `Session.FlushBeforeCommit
+  [Async]` delegates to `FlushPolicy.BeforeCommit[Async]` (`Manual` does nothing), and
+  `ITransactionOwner` and `SessionTransaction`'s flush call stay unchanged (Phase 5 gives
+  `SessionTransaction` the `OpenReaderGuard` and updates its doc comment).
+- [ ] Rollback-only boundary of Decision 10 for native statements.
+- [ ] Scenarios: parameter types (value objects, nullable values, `{(int?)null} IS NULL`, a
+  generic helper with `T = int?`), placeholders, `UniqueResult<int>` vs `UniqueResult<int?>` on
+  SQL `NULL` and on 0 rows, 2+ rows, transaction joining, auto-flush before the statement,
+  `Manual` and `Commit` skipping it, `Manual` not flushing at commit, `ExecuteUpdate` with pending
+  writes outside a transaction (one implicit transaction; a failure leaves the writes pending), the
+  same for `List`/`UniqueResult` under (iii) (a failing query leaves nothing committed), a stream
+  with pending writes outside a transaction (throws before any I/O), a
+  failed command outside a transaction, a failed command inside the user's transaction
+  (rollback-only), a server-cancelled statement inside it, a second execution of one query, a
+  query executed after its session was disposed or discarded, a handler prepared by another
+  session (a routing decorator), `default(SqlQueryHandler)`, `UniqueResult<uint?>`
+  (`NotSupportedException`), `UniqueResult<DateTimeOffset?>` under AOT, and `List<Order>()`
+  without `AddEntity`.
 
 ### Verification Plan
 - Build 0/0; all tests pass; `scripts/test-npgsql-aot.sh` exit 0 with 0 IL warnings.
-- `Torpor.Generators.Tests` pass, covering the code generated for value-object parameters (and
-  value-object scalars, if ADR-0006 includes them).
+- `Torpor.Generators.Tests` pass, covering the generated `AddStructConversion`/`AddClassConversion`/
+  `AddComponent` calls (value-object parameters and scalars are both in, per ADR-0006).
 - Mutation that removes the auto-flush makes a scenario fail (recorded per `tasks/lessons.md`).
-- Same-run benchmark of `Scalar<T>` and `ExecuteNonQuery` against Dapper, EF Core and NHibernate
+- Same-run benchmark of `UniqueResult<T>` and `ExecuteUpdate` against Dapper, EF Core and NHibernate
   raw SQL: time and allocated bytes in a new section of the benchmark report.
 
 ### Phase Summary
 _(write when phase completes)_
 
-## Phase 5: `session.Sql`, tracked entity results
+## Phase 5: native SQL, tracked entity results
 Status: Not started
 
-- [ ] Entity results for mapped types: hydration through the generated persistence classes with
-  the column map of ADR-0006, identity-map reuse, dirty checking afterwards.
-- [ ] Materializers: `ToList`/`ToListAsync`, `Single`/`SingleAsync`,
-  `FirstOrDefault`/`FirstOrDefaultAsync`, `IAsyncEnumerable<T>` streaming, with nullable
-  annotations matching NHibernate's semantics (`FirstOrDefault` returns `T?`).
-- [ ] Clear errors: missing column, unmapped type, `Single` with 0 or 2+ rows, a second command
-  while streaming (per ADR-0006).
+- [ ] `AddEntity<T>()` returning `ISQLQuery<T>`: hydration through the generated persistence
+  classes with the column map of ADR-0006 Decision 8 (`ReadId`, then `TryFind`, then `Hydrate`),
+  identity-map reuse without overwriting, dirty checking afterwards.
+- [ ] `AddEntity`/`SetResultTransformer` once, before execution: the untyped query is consumed, a
+  second call or a call after execution throws `InvalidOperationException`; an unmapped `T`
+  throws at once and disposes the command.
+- [ ] Materializers on `ISQLQuery<T>`: `List`/`ListAsync`, `UniqueResult`/`UniqueResultAsync`
+  (0 rows → `null`; 2+ rows throw `NonUniqueResultException` unless every row is the same
+  instance, which is returned, as NHibernate's `UniqueElement`), and the addition
+  `AsyncEnumerable()` (async iterator with `[EnumeratorCancellation]`, lazy: nothing runs before
+  the first `MoveNextAsync`).
+- [ ] Column matching and cache (Decision 8): names compared with
+  `StringComparison.OrdinalIgnoreCase`, ambiguous and missing columns throw before the first row,
+  extra columns ignored for entities; cache per `CompiledEntity`, keyed by
+  `CommandText`, bound 64, full-header validation that replaces a stale entry.
+- [ ] Open-reader guards (Decision 11) in a collaborator of their own, `OpenReaderGuard`, owned by
+  `SessionConnection` and given to `Session` and `SessionTransaction` (`ITransactionOwner` keeps
+  its three members): `Get` miss, every `Flush` (clean included), another execution,
+  `BeginTransaction`, and `Commit`/`Rollback` throw; session dispose, and dispose of a transaction
+  that has not completed, close the reader first (`Close`/`CloseAsync`, async stays async); a
+  completed transaction's dispose closes nothing (test: a stream started after `Commit` survives
+  the transaction's dispose); after a forced close the stream throws `ObjectDisposedException`
+  itself; a failure in `MoveNextAsync` releases the reader before rethrowing; a failure in the
+  reader's dispose inside the user's transaction makes it rollback-only (Decision 10).
+- [ ] Clear errors: missing or ambiguous column, unmapped type, `UniqueResult` with 2+ rows, a
+  second command while streaming (per ADR-0006).
 - [ ] Scenarios under JIT and AOT, including a query that returns an already-loaded entity and a
   flush after modifying a queried entity.
 
@@ -229,14 +337,55 @@ Status: Not started
 ### Phase Summary
 _(write when phase completes)_
 
-## Phase 6: `session.Sql`, DTO projections
+## Phase 6: native SQL, DTO projections
 Status: Not started
 
-- [ ] Generator support for projection types discovered per ADR-0006: build-time hydration, no
-  reflection, nullability-aware (a non-nullable member rejects SQL `NULL` with a clear error).
-- [ ] `ProjectTo<T>()` with every materializer of Phase 5.
-- [ ] Generator diagnostics (new TORP ids) for unsupported projection members, recorded in
-  ADR-0006 and tested in `Torpor.Generators.Tests`.
+- [ ] Public port `IProjection<TResult>` (`Shape`, `Validate(ValueConversions)`,
+  `Read(reader, ColumnMap, ValueConversions)`), `ProjectionShape`, `ValueConversions.Read<T>` and
+  `EnsureReadable<T>`, `ResultTransformer<T>.Generated<TProjection>()` returning one cached,
+  stateless `ProjectionTransformer<TResult, TProjection>` whose internal
+  `CreateReader(CompiledCatalog)` creates a new `ProjectionRowReader<T, TProjection>` per
+  execution (ADR-0006 Decision 7). Tests: one transformer in a `static readonly` field used by two
+  factories and concurrent sessions; `Validate` rejects a component or ambiguous member (nullable
+  included) with 0 rows, on NULL, and before an auto-flush writes anything.
+- [ ] Generator: intercept `Transformers.AliasToBean<T>()` for a concrete class `T`; one `file`
+  projection type per `T` per compilation and one `file` interceptor method per `T` with one
+  `[InterceptsLocation]` per call site (no `CS0433` under `InternalsVisibleTo`, with a test); emit
+  the projection (build-time hydration, no reflection, `IsDBNull` check for every non-nullable
+  member, value objects through `ValueConversions`, a nullable member read as `IsDBNull` then
+  `X`); one projection per `T` under `SymbolEqualityComparer.IncludeNullability` (test:
+  `PageItem<string>` and `PageItem<string?>` get two projections and no nullability warning);
+  constructor parameters match properties by `OrdinalIgnoreCase` name; a `required` property
+  matched by a parameter is still set in the object initializer unless the constructor has
+  `[SetsRequiredMembers]` (`CS9035`); a missing non-optional parameter, `required` property or
+  `init` property throws before the first row, an optional parameter gets its default, a `set`
+  property is left as constructed; an extra column throws (NHibernate parity, D6); verify a non-generic interceptor of
+  the generic call compiles; an un-intercepted `AliasToBean<T>` throws `NotSupportedException`
+  naming the escape hatches and the possibility that the generator did not run in the calling
+  project.
+- [ ] Package: `build/Torpor.targets` and `buildTransitive/Torpor.targets` append `Torpor.Generated`
+  to `InterceptorsNamespaces` (`.targets`, not `.props`); `buildTransitive/Torpor.targets` adds
+  `../analyzers/dotnet/cs/Torpor.Generators.dll` as an `Analyzer` item
+  `AfterTargets="ResolveLockFileAnalyzers"` only when no `Torpor.Generators` analyzer is present.
+  A packed-package test with the real packages covers three consumers: a direct `Torpor`
+  reference, a `Torpor.Npgsql`-only project, and `App → ProjectReference(Infrastructure) →
+  PackageReference(Torpor.Npgsql)`. In each, the generator runs exactly once (no duplicate
+  generated types) and intercepts, and a consumer that sets `InterceptorsNamespaces` without
+  appending still intercepts.
+- [ ] Projection column-map cache per projection type, `ProjectionCacheSlot<TProjection>.Index`
+  (array grown under a lock, no `Type` dictionary), same key, bound and validation as entities.
+- [ ] `SetResultTransformer(Transformers.AliasToBean<T>())` with every materializer of Phase 5.
+- [ ] Generator diagnostics (new TORP ids): open generic `AliasToBean<X>` (`X` a type parameter
+  or containing one: `Envelope<T>`, `T[]`), any non-invocation reference (method group; `nameof`
+  allowed), and any call whose `GetInterceptableLocation` is `null` (an expression tree), all naming the escape hatches (pass the transformer
+  from a concrete caller, or a hand-written `IProjection<T>` through
+  `ResultTransformer<T>.Generated<TProjection>()`); an inaccessible DTO (`private`/`protected`
+  nested, `file` type of another file); an abstract class; no public constructor; a non-class
+  type that passes `where TResult : class` (interface, delegate, array, `string`, `object`); more
+  than one candidate constructor; two members accepting the same name; oblivious member. No struct
+  diagnostic (`CS0452` already covers it). Recorded in ADR-0006 and tested in
+  `Torpor.Generators.Tests`. A component member fails in `Validate`, before any I/O (no
+  build-time diagnostic is possible across projects).
 - [ ] Scenarios under JIT and AOT.
 
 ### Verification Plan

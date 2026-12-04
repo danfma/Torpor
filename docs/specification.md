@@ -15,7 +15,7 @@ architecture that is 100% compatible with .NET Native AOT, with a focus on **zer
 
 | Premise | Decision |
 |---|---|
-| Legacy compatibility | None. No binary or API compatibility with classic NHibernate. |
+| Legacy compatibility | None: no binary or source compatibility with classic NHibernate. The API is deliberately familiar instead: NHibernate's names and shapes where they fit, with every difference recorded ([ADR-0006](adr/0006-query-runtime-contract.md), "Deviations from NHibernate"). |
 | Runtime | `net10.0` minimum (generic `[UnsafeAccessor]` and `[UnsafeAccessorType]` require .NET 10); also targets `net11.0`. |
 | License | MIT — permits static linking into a single native executable without LGPL constraints. |
 | Build pipeline | Roslyn **incremental source generators** and **C# interceptors** only. Analysis uses the syntax tree and semantic model at compile time; the user's binary is **never executed** during the build (unlike EF Core's compiled-model `optimize` step). |
@@ -117,8 +117,9 @@ are eliminated.
   methods compare the entity's current fields (read via `[UnsafeAccessor]`) against the snapshot
   struct — cache-friendly and allocation-free.
 - **ADO.NET boundary and pluggable databases:**
-  - **Read:** hydration by typed ordinal (`reader.IsDBNull(i)` + `reader.GetGuid(i)` /
-    `reader.GetInt64(i)`).
+  - **Read:** hydration by typed getter at an ordinal (`reader.IsDBNull(i)` + `reader.GetGuid(i)` /
+    `reader.GetInt64(i)`). Per ADR-0006 (Decision 8, proposed) the ordinal comes from a column map
+    resolved by name, specialized per struct so get-by-id still reads constant ordinals.
   - **Write:** generic, non-boxing parameters where the driver supports them (e.g.
     `NpgsqlParameter<T>.TypedValue`); any `DbParameter.Value` fallback is isolated in the final
     driver layer for legacy providers.
@@ -162,28 +163,44 @@ loading, and the L2 cache.
 No dynamic `IQueryable`, and no dependency on Dapper.AOT or other external packages that box or
 that cannot chain with Torpor's generators.
 
+The runtime contract of native SQL, the AST, `FlushMode`, column matching and streaming is
+[ADR-0006](adr/0006-query-runtime-contract.md). It is **proposed**: the owner approves it before
+implementation, so §5.1–§5.3 below describe the intended design, not shipped behaviour. The query
+API follows NHibernate's names (`CreateSQLQuery`, `AddEntity`, `List`, `UniqueResult`,
+`ExecuteUpdate`, `SetResultTransformer(Transformers.AliasToBean<T>())`).
+
 ### 5.1 Neutral SQL AST
 
-Compiled queries produce a lightweight, immutable SQL syntax tree (`SqlAst`) at build time. On first
-execution, the active dialect translates the `SqlAst` into database-specific SQL and caches the final
-string — keeping the database pluggable.
+Statements are described by a lightweight, immutable SQL syntax tree (the "SqlAst": internal
+node types under `SqlStatement`, namespace `Torpor.Sql.Syntax`). The active dialect renders it to
+database-specific SQL, writing placeholders in the binder's style, and the core caches the text —
+keeping the database pluggable. Dialects live in the core and `ISqlDialect` is not an external
+extension point. The generated entity statements (get by id, insert, update) are built by the core
+from `EntityShape` when the `SessionFactory` is built, not by the generator. Later compiled query
+styles follow the same model: their generated code emits a public description of the query, and
+the core builds the nodes from it, because generated code cannot name the internal nodes. Native SQL (`session.CreateSQLQuery($"...")`) does not go
+through the AST ([ADR-0006](adr/0006-query-runtime-contract.md), Decisions 1 and 2).
 
 ### 5.2 Zero-boxing parameter transport
 
-- A custom `[InterpolatedStringHandler]` (`TorporSqlInterpolatedHandler`) with generic
-  `AppendFormatted<T>(T value)` overloads and support for generated `ISqlParamBinder<T>` for value
-  objects.
-- Parameters are stored in columnar buffers typed per primitive (`ParamBuffer`); placeholders are
-  rewritten for the active dialect (`$1` vs `@p0`).
+- A custom `[InterpolatedStringHandler]` (`SqlQueryHandler`, the argument of
+  `ISession.CreateSQLQuery`) with generic `AppendFormatted<T>(T value)` overloads. Every hole is a
+  parameter, never SQL text. Value objects bind through the conversions the mapping assembly's
+  generated `AddTo` registers (what ADR-0004 called the generated `ISqlParamBinder<T>`), found at
+  run time by a static slot.
+- Each value is bound at once, through `IParameterBinder.Add<T>`, into the parameters of the
+  command the query will execute; there is no intermediate `ParamBuffer`. The handler writes each
+  placeholder in the style the binder declares (`$1` for Npgsql, `@p0` for named drivers); nothing
+  is rewritten afterwards ([ADR-0006](adr/0006-query-runtime-contract.md), Decisions 3 to 5).
 
 ### 5.3 Four integrated query styles
 
 | # | Style | API | Use case | Mechanism |
 |---|---|---|---|---|
-| 1 | Intercepted fluent | `session.Query<T>()` | Fixed, everyday queries | C# interceptors capture locals into generated stack structs; the `SqlAst` is built at compile time. |
+| 1 | Intercepted fluent | `session.Query<T>()` | Fixed, everyday queries | C# interceptors capture locals into generated stack structs; a description of the query is generated at compile time, and the core builds the AST (`SqlStatement`) from it (ADR-0006, Decision 1). |
 | 2 | Descriptor-based dynamic | `session.Criteria<T>()` | Search screens with many runtime `if`s | Static generated descriptors (`OrderProps.Total`); no `Expression`, no reflection. |
 | 3 | Compiled HQL | `[Hql("...")]` on `partial` methods | Complex, named queries | Validated against the domain model at compile time; invalid properties or types are **build errors**. |
-| 4 | Native interpolated SQL | `session.Sql($"...")` | Hand-written SQL, DTO projection | Safe composition (InterpolatedSql-style), `ProjectTo<SummaryDto>()`; replaces Dapper inside the same transaction. |
+| 4 | Native interpolated SQL | `session.CreateSQLQuery($"...")` | Hand-written SQL, DTO projection | NHibernate's API: `AddEntity<T>()` (tracked entities), `SetResultTransformer(Transformers.AliasToBean<SummaryDto>())` (generated, intercepted), `UniqueResult<T>()`/`List<T>()` (scalars), `ExecuteUpdate()`; replaces Dapper inside the same transaction. Safe composition (InterpolatedSql-style) is deferred (ADR-0006). |
 
 ### 5.4 Safe value-object semantics in filters
 
@@ -207,8 +224,8 @@ string — keeping the database pluggable.
 | Package | Installed in | Depends on | Contents |
 |---|---|---|---|
 | `Torpor.Domain` (optional) | Domain project | nothing | Zero-dependency analyzer/generator that injects the public `LazyRef<T, TId>` / `LazyValue<T>` structs into `<RootNamespace>.LazyLoading` and ships the `DiagnosticSuppressor` for ORM-written fields. No runtime DLL. |
-| `Torpor` | Infrastructure project | BCL (`System.Data.Common`) only | Core: `ISession`, `SessionFactory`, `SqlAst`, `TorporSqlInterpolatedHandler`, mapping / `[UnsafeAccessor]` source generator, and the **ports** adapters implement (SQL dialect, parameter binding, failure classification (`IFailureClassifier`), L2 cache store), plus the provider's `WriteBatching` capability. PostgreSQL's dialect and failure classifier live here. |
-| `Torpor.Npgsql` | Infrastructure project | `Torpor`, Npgsql | `NpgsqlProvider` (the core's PostgreSQL dialect + `NpgsqlParameterBinder`, with `WriteBatching.Atomic` and the core's `PostgreSqlFailureClassifier`): zero-boxing writes via `NpgsqlParameter<T>.TypedValue`, typed NULLs, Native AOT-safe with `NpgsqlSlimDataSourceBuilder` (ADR-0004, Slice 4). |
+| `Torpor` | Infrastructure project | BCL (`System.Data.Common`) only | Core: `ISession`, `SessionFactory`, the SQL AST, `SqlQueryHandler`, mapping / `[UnsafeAccessor]` source generator, the **ports** adapters implement (parameter binding, failure classification (`IFailureClassifier`), L2 cache store), plus the provider's `WriteBatching` capability. The SQL dialects live here too: an adapter selects one (`ISqlDialect`) but cannot implement it (ADR-0006, Decision 1). PostgreSQL's dialect and failure classifier live here. |
+| `Torpor.Npgsql` | Infrastructure project | `Torpor` (with its generator and build targets flowing to consumers, also through project references; ADR-0006 Decision 7), Npgsql | `NpgsqlProvider` (the core's PostgreSQL dialect + `NpgsqlParameterBinder`, with `WriteBatching.Atomic` and the core's `PostgreSqlFailureClassifier`): zero-boxing writes via `NpgsqlParameter<T>.TypedValue`, typed NULLs, Native AOT-safe with `NpgsqlSlimDataSourceBuilder` (ADR-0004, Slice 4). |
 | `Torpor.SqlClient` | Infrastructure project | `Torpor`, Microsoft.Data.SqlClient | *Planned:* `SqlClientProvider` (a core SQL Server dialect + the SqlClient parameter binder). |
 | `Torpor.Sqlite` | Infrastructure / tests | `Torpor`, Microsoft.Data.Sqlite | *Planned:* `SqliteProvider` (a core SQLite dialect + the Microsoft.Data.Sqlite parameter binder), also for fast in-memory tests. |
 
@@ -242,6 +259,13 @@ corresponding feature is implemented.
    reference the Torpor generator, not just the infrastructure project that holds the mappings.
    *Decided by [ADR-0003](adr/0003-generator-placement.md):* the generator ships inside the
    `Torpor` package, so every project using the API runs it. Confirm when interceptors are built.
+   [ADR-0006](adr/0006-query-runtime-contract.md) (Decision 7, proposed) uses this for projections:
+   the package's `build`/`buildTransitive` `.targets` append `Torpor.Generated` to
+   `InterceptorsNamespaces`, and an open generic call site or a method group, which no interceptor
+   can rewrite, is a diagnostic plus a run-time `NotSupportedException`. The generator must also
+   reach projects that reference Torpor only transitively (an adapter-only project, or spec §6's
+   `App → Infrastructure → Torpor.Npgsql`): the adapter declares the flow (`PrivateAssets="none"`)
+   and `buildTransitive/Torpor.targets` adds the generator when the SDK did not, deduplicated.
 4. **Generators do not see each other's output in the same compilation.** Code generated by
    `Torpor.Domain` is visible to the infrastructure only as compiled metadata of the domain
    assembly. Mappings and domain types must therefore live in different projects, or the two

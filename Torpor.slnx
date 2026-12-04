@@ -25,6 +25,7 @@
     <Project Path="tests/Torpor.Npgsql.Scenarios/Torpor.Npgsql.Scenarios.csproj" />
     <Project Path="tests/Torpor.Npgsql.IntegrationTests/Torpor.Npgsql.IntegrationTests.csproj" />
     <Project Path="tests/Torpor.Npgsql.AotTests/Torpor.Npgsql.AotTests.csproj" />
+    <Project Path="tests/Torpor.Reference.NHibernate/Torpor.Reference.NHibernate.csproj" />
   </Folder>
   <Folder Name="/tests/spikes/">
     <Project Path="tests/Torpor.Spikes.AotAccess/Torpor.Spikes.AotAccess.csproj" />

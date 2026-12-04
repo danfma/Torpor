@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Executable observations of NHibernate 5.7.1, the semantic reference for Torpor's session API
+    (ADR-0006). JIT only: NHibernate needs reflection, so this suite is not part of the Native AOT
+    suites. It runs against a Testcontainers PostgreSQL.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <!-- Not Torpor.Reference.NHibernate: that namespace would shadow NHibernate.X inside it. -->
+    <RootNamespace>Torpor.NHibernateReference</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="TUnit" />
+    <PackageReference Include="Testcontainers.PostgreSql" />
+    <PackageReference Include="NHibernate" />
+    <PackageReference Include="Npgsql" />
+  </ItemGroup>
+</Project>
