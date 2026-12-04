@@ -202,7 +202,7 @@ Status: Not started
 Done before the new paths exist, so they do not replicate known problems.
 
 - [x] Extract the tracker registry from `Session` (it grows with native SQL otherwise).
-  Done: `EntityTrackers` (sealed class, `Torpor.Sessions.Tracking`); the 0 B tests still pass.
+  Done: `EntityTrackers` (readonly struct, `Torpor.Sessions.Tracking`); the 0 B tests still pass.
 - [x] Bug (ADR-0006, Decision 4): `NpgsqlParameterBinder.NullParameter<T>` tests
   `default(T) is null`, which is also true for `Nullable<X>`, so `AddNull<int?>` bypasses
   the NULL table and builds an `NpgsqlParameter<int?>`. Test `!typeof(T).IsValueType` instead, and make `Add<T>`
@@ -213,8 +213,8 @@ Done before the new paths exist, so they do not replicate known problems.
   calls after the pre-I/O checks, `OperationCanceledException` included). Generalize the
   `SessionTransaction` message "because a flush inside it failed". Fake-database tests, sync and
   async, plus a PostgreSQL scenario.
-  Done: `DriverReads` (`Torpor.Sessions.Transactions`), `GetInTransactionTests`, and a
-  `lock_timeout` scenario (55P03); mutations failed the fake and the PostgreSQL tests.
+  Done: try/catch around each driver call in `Session.Load`/`LoadAsync`, `GetInTransactionTests`,
+  and a `lock_timeout` scenario (55P03); mutations failed the fake and the PostgreSQL tests.
 - [x] Packaging (ADR-0006 Decision 7, pre-existing): `Torpor.Npgsql.csproj` references `Torpor`
   with `PrivateAssets="none"`, so the packed dependency is `include="All"` instead of
   `exclude="Build,Analyzers"`, declaring the flow the SDK today performs despite the exclusion
@@ -366,15 +366,22 @@ Status: Not started
   `ITransactionOwner` and `SessionTransaction`'s flush call stay unchanged (Phase 5 gives
   `SessionTransaction` the `OpenReaderGuard` and updates its doc comment).
 - [ ] Rollback-only boundary of Decision 10 for native statements.
-- [ ] Generalize the I/O boundary that Phase 2 introduced for `Get` (`DriverReads`):
-  - Rename it for its role, the native-statement I/O boundary, not just reads. Cover
+- [ ] Generalize the driver I/O boundary that Phase 2 wrote inline in `Session.Load`/`LoadAsync`:
+  - Make it the native-statement I/O boundary, named for that role, not just reads. Cover
     `ExecuteNonQuery*` (Decision 10).
-  - Make the failure reaction pluggable, for example a struct strategy, so it stays
-    allocation-free: rollback-only inside the user's transaction (Decision 10), or discard the
-    session for a stream in autocommit that added entities (Decision 9).
+  - No per-call async wrapper: the boundary is a try/catch (or exception filter) inside the one
+    async method that awaits the driver, so it adds no state machine and no awaiter per call or
+    per row. Phase 2 measured a pooled-wrapper version and removed it.
+  - Make the failure reaction pluggable without allocating, for example a struct strategy:
+    rollback-only inside the user's transaction (Decision 10), or discard the session for a
+    stream in autocommit that added entities (Decision 9).
   - Move the "execute, read, close inside the boundary" sequence that `Session.Load` and
     `LoadAsync` build by hand into `QueryCommand` (Decision 12), so `Get` and every materializer
     reuse it.
+  - A failure in close must not mask the primary exception: when reading or hydrating already
+    failed, a close failure still applies the reaction but the primary exception propagates, as
+    `AutocommitStatement`, `AtomicBatch` and `SessionTransaction` already do. Today the close
+    exception replaces it, as `using` did before Phase 2.
   - A port contract test, reused by every `IParameterBinder` adapter (today the Npgsql binder),
     that `Add<T>` and `AddNull<T>` reject `Nullable<X>` (Decision 4).
 - [ ] Scenarios: parameter types (value objects, nullable values, `{(int?)null} IS NULL`, a

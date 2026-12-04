@@ -8,8 +8,7 @@ namespace Torpor.Sessions.Transactions;
 /// <summary>
 /// An explicit transaction of a session. Commit flushes the session first. Disposing it without a
 /// commit rolls it back explicitly, so the behaviour does not depend on the driver. A flush, or a
-/// driver call of a read (see <see cref="DriverReads"/>), that fails inside it makes it
-/// rollback-only. It reaches its session only through
+/// driver call of a read, that fails inside it makes it rollback-only. It reaches its session only through
 /// <see cref="ITransactionOwner"/>.
 /// </summary>
 internal sealed class SessionTransaction : ISessionTransaction
