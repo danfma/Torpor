@@ -165,7 +165,12 @@ internal sealed class PersistenceEmitter
         _code.Line(InheritDoc);
         _code.Open(signature);
 
-        var value = ColumnReadExpression.For(_code, key.Map, key.Ordinal, _map.Table);
+        var value = ColumnReadExpression.WriteOrdinalAndRead(
+            _code,
+            key.Map,
+            key.Ordinal,
+            _map.Table
+        );
 
         _code.Line($"return {value};");
         _code.Close();

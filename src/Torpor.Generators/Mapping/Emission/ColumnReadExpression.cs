@@ -17,7 +17,12 @@ internal static class ColumnReadExpression
     /// (<c>var ordinal3 = columns[3];</c>), and returns the expression that reads the column
     /// through that local. One call does both, so the expression can never precede its local.
     /// </summary>
-    public static string For(CodeWriter code, MappedColumn column, int shapeOrdinal, string table)
+    public static string WriteOrdinalAndRead(
+        CodeWriter code,
+        MappedColumn column,
+        int shapeOrdinal,
+        string table
+    )
     {
         var ordinal = OrdinalLocal(shapeOrdinal);
 

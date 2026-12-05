@@ -9,7 +9,12 @@ internal sealed class ScalarMemberWriter(MemberMap member) : IMemberWriter
 {
     public void WriteHydration(CodeWriter code, int firstOrdinal, string table)
     {
-        var value = ColumnReadExpression.For(code, member.Columns[0], firstOrdinal, table);
+        var value = ColumnReadExpression.WriteOrdinalAndRead(
+            code,
+            member.Columns[0],
+            firstOrdinal,
+            table
+        );
 
         code.Line($"{AccessorsClass}.{member.AccessorName}(entity) = {value};");
     }

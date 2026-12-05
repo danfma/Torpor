@@ -160,7 +160,8 @@ public class NpgsqlRowBenchmarks : IDisposable
         GC.SuppressFinalize(this);
     }
 
-    // Only Torpor creates a ColumnMap; the benchmark reaches its internal constructor as Torpor does.
+    // Only Torpor creates a ColumnMap; the benchmark reaches its internal constructor through
+    // UnsafeAccessor.
     [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
     private static extern ColumnMap NewColumnMap(int[] readerOrdinals);
 

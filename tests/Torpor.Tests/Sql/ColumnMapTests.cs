@@ -62,6 +62,35 @@ public sealed class ColumnMapTests
             .WithMessageContaining("Reader ordinal 1");
     }
 
+    /// <summary>An ordinal above the stack-allocated presence span goes through the sorted check.</summary>
+    [Test]
+    public async Task ColumnMapAcceptsALargeReaderOrdinal()
+    {
+        var columns = new ColumnMap([1_000_000, 0, 256]);
+
+        await Assert.That(columns[0]).IsEqualTo(1_000_000);
+        await Assert.That(columns[1]).IsEqualTo(0);
+        await Assert.That(columns[2]).IsEqualTo(256);
+    }
+
+    [Test]
+    public async Task ColumnMapRejectsALargeReaderOrdinalMappedTwice()
+    {
+        await Assert
+            .That(() => new ColumnMap([300, 2, 300]))
+            .Throws<ArgumentException>()
+            .WithMessageContaining("Reader ordinal 300");
+    }
+
+    [Test]
+    public async Task ColumnMapRejectsARepeatAtTheHighestStackOrdinal()
+    {
+        await Assert
+            .That(() => new ColumnMap([255, 0, 255]))
+            .Throws<ArgumentException>()
+            .WithMessageContaining("Reader ordinal 255");
+    }
+
     /// <summary>Invalid by contract; only that it fails is promised, not how.</summary>
     [Test]
     public async Task ADefaultColumnMapCannotBeRead()
