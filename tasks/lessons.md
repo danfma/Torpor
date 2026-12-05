@@ -61,3 +61,29 @@ and an `App → ProjectReference → PackageReference` chain.
 **Rule:** before calling a packaging or asset-flow claim real, build a throwaway consumer from
 locally packed packages and check what it actually imports. The nuspec only shows what was
 declared.
+
+## 2026-12-05: a benchmark comparison whose baseline changed with the code under test
+
+**What happened:** to judge Phase 3's hydration contract, I compared `main` and the branch by
+their ratio to hand-written rows in the same run. But I had rewritten the hand-written code on the
+branch only, and the tracker replicas did different work. I also reran Native AOT only after an
+unfavourable result, and pooled two rows into one range. A blind review rejected the conclusions,
+and the measurement was redone with one harness.
+
+**Rules:**
+- When comparing two commits, the baseline rows must be the same code on both sides. Run the old
+  commit with the new harness, change only what its API forces, and list each difference.
+- Decide the number of runs before looking at results, and report every run, per row. Never
+  rerun one side because a result looks wrong.
+- Before calling a difference noise, measure the noise. Identical code still moves its ratio
+  between sandboxes (up to 3 to 5 points here).
+
+## 2026-12-05: "csharpier clean" read from the wrong line
+
+**What happened:** I reported csharpier clean after reading only the last line of
+`dotnet csharpier check .` (the file count). The "Was not formatted" errors were printed above it.
+The file list I gave to `format` came from condensed `git status` output, so it was incomplete.
+
+**Rule:** judge a check by its exit code (`cmd >/dev/null 2>&1; echo $?`), never by a tail of its
+output. Build file lists with `git ls-files` or `git diff --name-only`, not from tool output
+meant for reading.
