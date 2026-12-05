@@ -1,0 +1,122 @@
+using System;
+using System.Collections.Generic;
+
+namespace Torpor.Conversion;
+
+/// <summary>
+/// Collects the value conversions of one session factory and builds its
+/// <see cref="ValueConversions"/> (ADR-0006, Decision 5). <c>MappingCatalog</c> forwards its
+/// registrations here. Not thread-safe: registration belongs to configuration time.
+/// </summary>
+/// <remarks>
+/// Each registration claims one slot, or two for a struct (<c>T</c> and <c>T?</c>, so neither can
+/// be registered without the other). A slot keeps its distinct claims: registering the same claim
+/// again is a no-op, and two different claims make the slot ambiguous when the registry is built,
+/// whatever their order.
+/// </remarks>
+internal sealed class ValueConversionsBuilder
+{
+    private List<ValueConversion>?[] _claims = [];
+
+    /// <summary>Registers a struct value object and its nullable.</summary>
+    /// <exception cref="ArgumentException"><typeparamref name="TDomain"/> is a provider type.</exception>
+    public void AddStruct<TDomain, TProvider, TConverter>()
+        where TDomain : struct
+        where TProvider : notnull
+        where TConverter : IValueConverter<TDomain, TProvider>
+    {
+        RejectProviderType<TDomain>();
+
+        Claim(new StructConversion<TDomain, TProvider, TConverter>());
+        Claim(new NullableStructConversion<TDomain, TProvider, TConverter>());
+    }
+
+    /// <summary>Registers a class value object.</summary>
+    /// <exception cref="ArgumentException"><typeparamref name="TDomain"/> is a provider type.</exception>
+    public void AddClass<TDomain, TProvider, TConverter>()
+        where TDomain : class
+        where TProvider : notnull
+        where TConverter : IValueConverter<TDomain, TProvider>
+    {
+        RejectProviderType<TDomain>();
+
+        Claim(new ClassConversion<TDomain, TProvider, TConverter>());
+    }
+
+    /// <summary>Marks a component type and its nullable as multi-column.</summary>
+    /// <exception cref="ArgumentException"><typeparamref name="TComponent"/> is a provider type.</exception>
+    public void AddComponent<TComponent>()
+        where TComponent : struct
+    {
+        RejectProviderType<TComponent>();
+
+        Claim(new ComponentConversion<TComponent>());
+        Claim(new ComponentConversion<TComponent?>());
+    }
+
+    /// <summary>
+    /// Builds the registry: the core's nullable set, plus one entry per claimed slot, ambiguous
+    /// when the slot has two or more claims. The registry shares nothing mutable with the builder.
+    /// </summary>
+    /// <returns>The registry.</returns>
+    public ValueConversions Build()
+    {
+        var entries = new ValueConversion?[Math.Max(_claims.Length, CoreLength())];
+
+        foreach (var entry in CoreNullableConversions.All)
+        {
+            entries[entry.Slot] = entry;
+        }
+
+        for (var slot = 0; slot < _claims.Length; slot++)
+        {
+            if (_claims[slot] is { Count: > 0 } claims)
+            {
+                entries[slot] = claims.Count == 1 ? claims[0] : claims[0].AmbiguousWith(claims);
+            }
+        }
+
+        return new ValueConversions(entries);
+    }
+
+    private void Claim(ValueConversion conversion)
+    {
+        var slot = conversion.Slot;
+
+        if (slot >= _claims.Length)
+        {
+            Array.Resize(ref _claims, Math.Max(slot + 1, _claims.Length * 2));
+        }
+
+        var claims = _claims[slot] ??= [];
+
+        if (!claims.Exists(conversion.IsSameRegistrationAs))
+        {
+            claims.Add(conversion);
+        }
+    }
+
+    private static int CoreLength()
+    {
+        var length = 0;
+
+        foreach (var entry in CoreNullableConversions.All)
+        {
+            length = Math.Max(length, entry.Slot + 1);
+        }
+
+        return length;
+    }
+
+    private static void RejectProviderType<T>()
+    {
+        if (ProviderTypes.Contains(typeof(T)))
+        {
+            throw new ArgumentException(
+                $"'{TypeNames.Of<T>()}' is a provider type: a converter or a component of it applies "
+                    + "to its mapped columns only, and is never registered for a whole session factory, "
+                    + $"where it would change every {TypeNames.Of<T>()} parameter, scalar and projection member."
+            );
+        }
+    }
+}

@@ -59,7 +59,7 @@ public sealed class SessionFactory
 
         return new SessionFactory(
             provider,
-            CompiledCatalog.Compile(registrations.Models, provider),
+            CompiledCatalog.Compile(registrations, provider),
             WriteExecutionFactory.Create(provider)
         );
     }

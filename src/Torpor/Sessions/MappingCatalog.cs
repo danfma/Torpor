@@ -1,11 +1,12 @@
 using System;
+using Torpor.Conversion;
 
 namespace Torpor.Sessions;
 
 /// <summary>
-/// The set of entity persistences a session factory is built from. Registration is explicit and
-/// belongs to configuration time: <see cref="Add{TPersistence, TEntity, TId, TSnapshot}"/> is not
-/// thread-safe, and the catalog must not change once sessions read it.
+/// The set of entity persistences and value conversions a session factory is built from.
+/// Registration is explicit and belongs to configuration time: no method is thread-safe, and the
+/// catalog must not change once sessions read it.
 /// </summary>
 /// <remarks>
 /// Models are stored by <see cref="EntitySlot{TEntity}"/> index. Slot indices are process-global,
@@ -14,6 +15,7 @@ namespace Torpor.Sessions;
 /// </remarks>
 public sealed class MappingCatalog
 {
+    private readonly ValueConversionsBuilder _conversions = new();
     private EntityModel?[] _models;
 
     /// <summary>Initializes an empty catalog.</summary>
@@ -24,6 +26,57 @@ public sealed class MappingCatalog
 
     /// <summary>Gets the registered models by slot index; unused slots are null.</summary>
     internal ReadOnlySpan<EntityModel?> Models => _models;
+
+    /// <summary>
+    /// Registers a struct value object and its <see cref="Nullable{T}"/> together, so a parameter, a
+    /// scalar or a projection member of either type goes through <typeparamref name="TConverter"/>.
+    /// Registering the same converter again is a no-op; a second, different registration of
+    /// <typeparamref name="TDomain"/> makes both types ambiguous.
+    /// </summary>
+    /// <typeparam name="TDomain">The value object.</typeparam>
+    /// <typeparam name="TProvider">The type the driver reads and writes.</typeparam>
+    /// <typeparam name="TConverter">The converter.</typeparam>
+    /// <exception cref="ArgumentException">
+    /// <typeparamref name="TDomain"/> is a provider type, whose converter applies to its mapped
+    /// column only.
+    /// </exception>
+    public void AddStructConversion<TDomain, TProvider, TConverter>()
+        where TDomain : struct
+        where TProvider : notnull
+        where TConverter : IValueConverter<TDomain, TProvider> =>
+        _conversions.AddStruct<TDomain, TProvider, TConverter>();
+
+    /// <summary>
+    /// Registers a class value object, so a parameter, a scalar or a projection member of that type
+    /// goes through <typeparamref name="TConverter"/>. Registering the same converter again is a
+    /// no-op; a second, different registration of <typeparamref name="TDomain"/> makes it ambiguous.
+    /// </summary>
+    /// <typeparam name="TDomain">The value object.</typeparam>
+    /// <typeparam name="TProvider">The type the driver reads and writes.</typeparam>
+    /// <typeparam name="TConverter">The converter.</typeparam>
+    /// <exception cref="ArgumentException">
+    /// <typeparamref name="TDomain"/> is a provider type, whose converter applies to its mapped
+    /// column only.
+    /// </exception>
+    public void AddClassConversion<TDomain, TProvider, TConverter>()
+        where TDomain : class
+        where TProvider : notnull
+        where TConverter : IValueConverter<TDomain, TProvider> =>
+        _conversions.AddClass<TDomain, TProvider, TConverter>();
+
+    /// <summary>
+    /// Marks a component type and its <see cref="Nullable{T}"/> as multi-column value objects: used
+    /// as a parameter, a scalar or a projection member, either throws, naming the type. Marking it
+    /// again is a no-op; a converter of the same type makes both types ambiguous.
+    /// </summary>
+    /// <typeparam name="TComponent">The component type.</typeparam>
+    /// <exception cref="ArgumentException"><typeparamref name="TComponent"/> is a provider type.</exception>
+    public void AddComponent<TComponent>()
+        where TComponent : struct => _conversions.AddComponent<TComponent>();
+
+    /// <summary>Builds the value conversions registered so far; later registrations do not reach them.</summary>
+    /// <returns>The registry of the session factory.</returns>
+    internal ValueConversions BuildConversions() => _conversions.Build();
 
     /// <summary>Registers the persistence of one entity.</summary>
     /// <typeparam name="TPersistence">The generated persistence type.</typeparam>
