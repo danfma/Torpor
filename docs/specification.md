@@ -468,13 +468,21 @@ corresponding feature is implemented.
    - The accessors live in the mapping assembly, where the generator knows each entity's key.
      Callers in other projects see them as ordinary public members, with no generator needed on
      their side.
-   - A safety net for the generic calls: a TORP0025-style diagnostic in every project that uses
-     the API. The mapping assembly would emit one assembly attribute per entity
+   - A safety net for the generic calls: a new compile-time diagnostic (the next free id, TORP0025
+     today) in every project that uses the API, reporting an identifier type that is not the
+     entity's key. The mapping assembly would emit one assembly attribute per entity
      (`[assembly: TorporEntityKey(typeof(Order), typeof(OrderId))]`), read only by the compiler and
      never by reflection, and the generator would check each `Get<TEntity, TId>` call site against
      it. The run-time check stays for generic call sites the compiler cannot see through.
    - NHibernate familiarity (`ISession.Get<T>(object id)`) argues for keeping the session-level
-     methods; the accessors would be an addition, as `DbSet<T>` is in EF Core.
+     methods (ADR-0006, Decision 6); the accessors would be an addition, as `DbSet<T>` is in EF
+     Core.
+
+   Open, decide in its ADR:
+   - the shape: extension methods on `ISession`, a generated set type per entity, or a property on
+     a generated context;
+   - naming that stays familiar to NHibernate users;
+   - how the accessors reach the future query entry points (`CreateSQLQuery(...).AddEntity<T>()`).
 
 Items that need new AST nodes (JSON paths and predicates in item 4, the lock clause in item 6)
 break every third-party dialect, because each node adds an `ISqlDialect.Write` overload
