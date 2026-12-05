@@ -912,20 +912,30 @@ static abstract TEntity Hydrate<TColumns>(DbDataReader reader, TColumns columns,
 
     Phase 3 judges `ReadId<TColumns>` plus `Hydrate<TColumns>` against today's `Hydrate` on
     `NpgsqlRowBenchmarks`, under JIT and Native AOT. See `docs/benchmarks/0002-hydration.md`.
-  - *Outcome, 2026-12-05 (Phase 3, benchmark 0002, "Phase 3: the new hydration contract").* The
-    contract is implemented. The comparisons below are within one run, on the cloud sandbox (x64):
-    - JIT: `ReadId` plus `Hydrate<OrderedColumns>` is level with hand-written code. Torpor is
-      +0.5% against the sealed reader, and the tracker shape −0.2%.
-    - Native AOT x64: Torpor and the tracker shape stay within the run-to-run margin of
-      hand-written code that builds the order through `DbDataReader` (−2.1% to +0.3%).
-    - Against the sealed `NpgsqlDataReader`, under Native AOT x64, they are 1.6 to 4.7% slower.
-      `main`'s `Hydrate(DbDataReader)` is 2.1 to 4.6% slower in the same setup, so the 2% baseline,
-      measured on arm64, does not carry over to x64 Native AOT, before or after this change.
-    - No regression against `main` beyond noise.
+  - *Outcome, 2026-12-05 (Phase 3, benchmark 0002, "Phase 3: the new hydration contract"),
+    corrected after review.* The contract is implemented. The first measurement, in `0b9f727`, was
+    withdrawn: its hand-written baseline differed between `main` and the branch. In the corrected
+    runs, both sides use one baseline and three cloud runs each (x64), compared per row by P50
+    against the sealed `NpgsqlDataReader`:
+    - JIT: `ReadId` plus `Hydrate<OrderedColumns>` is −2.5 to +2.1%, against +2.1 to +4.8% on
+      `main`. The session's shape is −1.1 to +2.8%, against +7.2 to +9.5% on `main`, whose replica
+      calls `IdOf` too.
+    - Native AOT x64: Torpor is +1.0 to +3.2%, against +0.7 to +2.1% on `main`. The tracker shape
+      is +3.4 to +4.3%, against +1.6 to +2.6%. It is further from the sealed row in every run,
+      within the cross-sandbox noise of identical code (about 3 points). That suggests a cost of
+      about 6 to 13 ns per row in the session's shape under Native AOT x64, without establishing
+      it. Not isolated: the ILC output was not inspected.
+    - Native AOT arm64, on a quiet local machine with two pairs:
+      - Torpor is level with hand-written code through `DbDataReader`, and 0.7 to 2.2 ns faster
+        than `main`.
+      - The tracker shape is 1.4 to 2.4 ns slower than `main`'s, with launch spreads of about 1 ns.
+        That is a small cost (under 1%) in the same direction as on x64.
+    - A resolved `ColumnMap` costs 0.1 to 2.6% over `OrderedColumns` under Native AOT x64, 0.4 to
+      0.5% on arm64, and nothing measurable under JIT.
 
-    So the claim stands as qualified above. The specialized code costs nothing measurable next to
-    hand-written code through the same reader type. What remains is the dispatch through
-    `DbDataReader`, larger on x64 Native AOT than on arm64.
+    The claim that specialization "leaves no runtime cost to measure" therefore holds under JIT.
+    Under Native AOT, the session's shape pays a small cost: about 2 ns on arm64, and probably 6 to
+    13 ns on x64, where that is within the noise. The 2% gate is the owner's decision.
 - **The key is read once.** `Hydrate` receives the identifier and never reads or converts the key
   column again.
   - On `Get(requestedId)`, the map was already missed for `requestedId`. It calls `ReadId`, the

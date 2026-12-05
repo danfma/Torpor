@@ -351,26 +351,31 @@ Status: In progress
   identity map again only when the row's key differs from the requested one (non-binary
   collation: `Get("ABC")` returning the tracked `"abc"`, with a test); `Load` no longer hydrates a
   tracked row.
-  - Implemented on `refactor/hydration-contract` (`737a990`). Tests:
-    - generator tests for the emitted `ReadId`/`Hydrate<TColumns>`;
+  - Implemented on `refactor/hydration-contract`: `737a990`, review fixes in `7dd65d0` and
+    `564cf99`. Tests:
+    - generator tests for the emitted `ReadId`/`Hydrate<TColumns>`, with one ordinal local per
+      column;
     - `ColumnMapTests`;
-    - samples hydration through a reversed `IColumnMap`;
+    - samples hydration through a reversed `IColumnMap`, and a key that is not the first column;
     - `GetUnderCollationTests` (fake database);
-    - two PostgreSQL scenarios under a case-insensitive ICU collation (JIT and Native AOT).
+    - PostgreSQL scenarios under a case-insensitive ICU collation, including a flush by the
+      canonical key, and generated hydration over a real `ColumnMap` (JIT and Native AOT);
+    - a key read as null.
 
     Mutation: probing only when the keys are equal fails 4 of the 6 collation tests.
-  - **Gate not passed, so the item stays open.** On the cloud sandbox (x64), Torpor and the tracker
-    shape stay within the run-to-run margin of the hand-written rows under JIT and Native AOT, and
-    within 2% of the sealed reader under JIT. Under Native AOT x64 they are 1.6 to 4.7% slower than
-    the sealed reader. `main` is 2.1 to 4.6% slower in the same setup, so this is not a regression
-    (benchmark 0002, "Phase 3: the new hydration contract"). The owner decides whether the
-    criterion becomes "within the margin of hand-written code through `DbDataReader`" for x64
-    Native AOT.
-  - Local JIT gate (four interleaved rounds, load 3.5 to 4.0 at each start):
-    - get by id falls within `main`'s range for both time and allocations;
-    - load-modify-flush falls just outside it: one mean is 1.7% above `main`'s slowest run, and
-      the allocations extend `main`'s range by 10 to 20 B. `main`'s own allocations vary by 130 B
-      between runs.
+  - **Not ticked: the gate decision is with the owner.** Benchmark 0002, "Phase 3: the new
+    hydration contract", compares per row by P50 against the sealed reader, with one harness on
+    both sides:
+    - JIT x64: Torpor −2.5 to +2.1%, the tracker shape −1.1 to +2.8%, both closer than `main`'s
+      rows.
+    - Native AOT x64: Torpor +1.0 to +3.2%, the tracker shape +3.4 to +4.3%. On `main` they are
+      +0.7 to +2.1% and +1.6 to +2.6%.
+    - Native AOT arm64, local and quiet: Torpor +2.3 to +2.7% against the sealed row, level with
+      hand-written `DbDataReader` code. The tracker shape is +3.5 to +3.8%, about 2 ns slower than
+      `main`'s. The sealed row is 1.6 to 3.0% ahead of hand-written `DbDataReader` code on both
+      sides.
+    - The local JIT gate (load-modify-flush) is pending, to be rerun on an idle machine. The first
+      attempt ran under load and is withdrawn.
 - [x] Rewrite the `Torpor.Samples.Tests` assertions that call `PostgreSqlDialect.Instance.Update`
   (`OrderPersistenceTests`, `InvoicePersistenceTests`, `SprawlPersistenceTests`). That method
   disappears, and building the same `UPDATE` from public nodes would duplicate the internal

@@ -37,10 +37,9 @@ Measured on 2026-12-04. **Development notes, not a public claim.**
 - **`GetFieldValue<T>` allocates nothing** for the value types Torpor reads (`Guid`, `int`,
   `decimal`, `DateTimeOffset`). A `string` allocates the string itself (48 B for an 11-character
   value), whichever getter reads it.
-- **Phase 3 (the new contract) is recorded in its own section** near the end: Torpor sits level
-  with hand-written code through `DbDataReader` under JIT and Native AOT x64. Under Native AOT x64,
-  the sealed reader is up to 5% faster than code that goes through `DbDataReader`, so the 2%
-  baseline fails there, on `main` as on the branch.
+- **Phase 3 (the new contract) is in its own section near the end.** Its first measurement was
+  withdrawn after a review: the hand-written baseline differed between `main` and the branch. The
+  corrected runs use one baseline.
 - **No generator change.** Nothing cheap is left to fix. Two costs remain:
   - the reader is a `DbDataReader`: virtual calls, plus one generic virtual call per
     `GetFieldValue<T>` column, about 4 to 6 ns per row under Native AOT;
@@ -357,143 +356,237 @@ under Native AOT) shows the 1 to 2% in a profile. Keep `DbDataReader` in ADR-000
 
 ## Phase 3: the new hydration contract (`ReadId<TColumns>` and `Hydrate<TColumns>`)
 
-Measured on 2026-12-04 and 2026-12-05 for Phase 3, item 3 (ADR-0006, Decision 8), on `main`
-(`a26326f`) and on `refactor/hydration-contract` (`737a990`). **Development notes, not a public
-claim.**
+Measured on 2026-12-05 for Phase 3, item 3 (ADR-0006, Decision 8): `main` (`a26326f`) against
+`refactor/hydration-contract` (`564cf99`). **Development notes, not a public claim.**
 
-**What changed in the rows.** All four rows on the branch read the key once and then hydrate with
-it.
+**The first measurement is withdrawn.** The first version of this section (`0b9f727`) compared
+`main` and the branch through different hand-written code: only the branch's copy was rewritten
+to read the key first. It also used different tracker replicas, reran Native AOT selectively, and
+pooled the rows. Its conclusions are withdrawn:
 
-- `Torpor` calls the generated `ReadId<OrderedColumns>`, then `Hydrate<OrderedColumns>(reader, columns,
-  id)` (`GeneratedHydration.ReadIdAndHydrate`).
-- `TorporThroughTracker` replicates the new `EntityTracker.Load(reader, requestedId)`: `ReadId`, one
-  `EqualityComparer<TId>.Default.Equals` against the requested identifier, then `Hydrate`, from
-  shared generic code. On `main` the replica called only `Hydrate`, while the real tracker also
-  called `IdOf` through the same dispatch. The branch replica makes the same calls as the real
-  tracker, so its row is not directly comparable with `main`'s.
-- `HandWritten…` read the key into an `OrderId` first, then build the order with it, at constant
-  ordinals (what `OrderedColumns` folds to), so they stay symmetric with the generated code.
+- "identical hand-written code";
+- "ran at the same time";
+- the `DbDataReader` dispatch as the cause of the Native AOT x64 gap;
+- "the tracker cost did not reproduce";
+- its margins.
+
+This section replaces it. The local JIT gate recorded there is withdrawn too: it ran under load.
+The owner reruns it on an idle machine.
+
+### Harness: identical except where `main`'s API forces a difference
+
+`main` ran from a local-only commit, `5719f0a` on `main`, carrying the branch's harness.
+
+- **Identical files:** `HandWrittenHydration.cs`, `EntityLoader.cs` and `InMemoryOrderReader.cs`.
+- **Hand-written rows.** On both sides they read the key into an `OrderId` (`ReadId`), then build
+  the order with it at constant ordinals.
+- **Differences in code:**
+  - **`GeneratedHydration.Load`.** `main` calls `Hydrate(reader)`, which reads the key itself.
+    The branch calls `ReadId<OrderedColumns>`, then `Hydrate<OrderedColumns>(reader, columns, id)`.
+  - **`GeneratedEntityLoader.Load`,** the tracker replica. `main` calls `Hydrate`, then `IdOf`,
+    then compares the key with the requested one. The branch calls `ReadId`, compares, then
+    `Hydrate`. Neither has an identity map. The real tracker on `main` also probes the map on
+    every load; on the branch it probes only when the keys differ. That probe is the residual
+    difference, so the replicas leave it out on both sides.
+  - **`TorporColumnMap`** exists only on the branch, because `main` has no `ColumnMap`. The row
+    comes with its field, its `UnsafeAccessor` to the internal constructor and its setup check.
+- **Differences in documentation only:** `NpgsqlRowBenchmarks.cs` and `HydrationBenchmarks.cs`
+  differ elsewhere only in doc comments.
+- **The `TorporColumnMap` row** maps each shape ordinal to itself (`[0..7]`). Every ordinal is
+  then an array read instead of a constant, which is what Phase 5's queries will pay per column.
+
+### Runs
+
+- **Command:** `scripts/run-benchmarks-cloud.sh -- --filter '*NpgsqlRowBenchmarks.Torpor*'
+  '*NpgsqlRowBenchmarks.HandWritten*' --launchCount 3`, plus `--runtimes nativeaot10.0` for
+  Native AOT.
+- **Sandboxes:** each run used medium sandboxes: 4 vCPU / 8 GiB, AMD EPYC 2.65 GHz, Debian 13,
+  linux/amd64. The software was .NET 10.0.15, SDK 11.0.100, BenchmarkDotNet 0.15.8, and PostgreSQL
+  17 in Docker (`--cpus 2 --memory 2g`).
+- **Concurrency:** each run started the four sandboxes together (`main` and the branch, JIT and
+  Native AOT) and waited for all four before the next run.
+- **Every completed run is reported.** None was rerun selectively.
+  - Run 1 started at 02:38 UTC.
+  - Run 2 started at 02:51 UTC and was stopped from outside before any result. Its sandboxes were
+    removed by hand, and it has no numbers.
+  - Runs 3 and 4 started at 21:17 and 21:30 UTC.
+- **How the columns are computed:**
+  - mean and P50 come from BenchmarkDotNet's report;
+  - the P50 equals the median of all workload iterations in every row (checked);
+  - the launch spread is the largest minus the smallest of the three per-launch means, from the
+    BenchmarkDotNet log.
+
+| Run | `main` JIT | branch JIT | `main` Native AOT | branch Native AOT |
+|---|---|---|---|---|
+| 1 | `torpor-bench-20261205-023813-23747-24490` | `torpor-bench-20261205-023813-23745-23581` | `torpor-bench-20261205-023814-23748-8560` | `torpor-bench-20261205-023813-23746-7651` |
+| 2 (stopped, no results) | `torpor-bench-20261205-025138-27650-676` | `torpor-bench-20261205-025138-27652-1584` | `torpor-bench-20261205-025138-27651-17514` | `torpor-bench-20261205-025138-27653-18423` |
+| 3 | `torpor-bench-20261205-211736-64671-26252` | `torpor-bench-20261205-211736-64668-8505` | `torpor-bench-20261205-211736-64670-9414` | `torpor-bench-20261205-211736-64669-25343` |
+| 4 | `torpor-bench-20261205-213041-70767-22990` | `torpor-bench-20261205-213041-70764-5243` | `torpor-bench-20261205-213041-70766-6152` | `torpor-bench-20261205-213041-70765-22081` |
+
+Every row allocates 272 B in every run.
+
+### Results per row
+
+#### JIT x64, `main` (mean / P50 / launch spread, ns)
+
+| Row | Run 1 | Run 3 | Run 4 |
+|---|---:|---:|---:|
+| Torpor (`OrderedColumns`) | 384.1 / 335.7 / 149.1 | 334.6 / 332.9 / 11.0 | 331.4 / 326.0 / 20.3 |
+| TorporThroughTracker | 341.2 / 343.1 / 11.8 | 349.9 / 353.4 / 12.0 | 344.1 / 342.8 / 11.5 |
+| Hand-written, sealed | 323.0 / 320.2 / 12.2 | 321.5 / 322.7 / 10.5 | 320.1 / 319.3 / 9.0 |
+| Hand-written, `DbDataReader` | 331.7 / 334.6 / 10.5 | 332.6 / 332.4 / 3.0 | 330.9 / 329.1 / 7.5 |
+
+#### JIT x64, `branch` (mean / P50 / launch spread, ns)
+
+| Row | Run 1 | Run 3 | Run 4 |
+|---|---:|---:|---:|
+| Torpor (`OrderedColumns`) | 323.3 / 320.8 / 6.1 | 327.3 / 327.6 / 5.9 | 325.9 / 324.7 / 17.9 |
+| Torpor (`ColumnMap`) | 322.0 / 322.5 / 4.8 | 323.8 / 322.9 / 14.8 | 331.8 / 331.1 / 10.7 |
+| TorporThroughTracker | 327.7 / 325.3 / 14.4 | 329.8 / 329.7 / 8.9 | 329.2 / 327.1 / 11.2 |
+| Hand-written, sealed | 330.8 / 329.0 / 9.2 | 320.7 / 320.8 / 4.7 | 322.4 / 321.8 / 5.5 |
+| Hand-written, `DbDataReader` | 325.0 / 326.4 / 11.9 | 327.3 / 326.6 / 5.2 | 323.9 / 321.5 / 13.2 |
+
+#### JIT x64: P50 against the same run's sealed row (mean in brackets)
+
+| Row | `main` 1 | `main` 3 | `main` 4 | branch 1 | branch 3 | branch 4 |
+|---|---:|---:|---:|---:|---:|---:|
+| Torpor (`OrderedColumns`) | +4.8% (+18.9%) | +3.2% (+4.1%) | +2.1% (+3.5%) | -2.5% (-2.3%) | +2.1% (+2.1%) | +0.9% (+1.1%) |
+| Torpor (`ColumnMap`) | n/a | n/a | n/a | -2.0% (-2.7%) | +0.7% (+1.0%) | +2.9% (+2.9%) |
+| TorporThroughTracker | +7.2% (+5.6%) | +9.5% (+8.8%) | +7.4% (+7.5%) | -1.1% (-0.9%) | +2.8% (+2.8%) | +1.6% (+2.1%) |
+| Hand-written, `DbDataReader` | +4.5% (+2.7%) | +3.0% (+3.5%) | +3.1% (+3.4%) | -0.8% (-1.8%) | +1.8% (+2.1%) | -0.1% (+0.5%) |
+
+#### AOT x64, `main` (mean / P50 / launch spread, ns)
+
+| Row | Run 1 | Run 3 | Run 4 |
+|---|---:|---:|---:|
+| Torpor (`OrderedColumns`) | 475.4 / 474.9 / 7.0 | 493.8 / 479.2 / 48.0 | 475.6 / 471.4 / 16.6 |
+| TorporThroughTracker | 485.2 / 484.2 / 6.4 | 479.7 / 477.0 / 12.9 | 478.3 / 478.3 / 2.9 |
+| Hand-written, sealed | 474.1 / 471.8 / 15.0 | 470.0 / 469.3 / 11.8 | 468.2 / 468.3 / 2.4 |
+| Hand-written, `DbDataReader` | 483.5 / 474.7 / 31.9 | 481.0 / 484.7 / 15.6 | 469.0 / 468.7 / 2.9 |
+
+#### AOT x64, `branch` (mean / P50 / launch spread, ns)
+
+| Row | Run 1 | Run 3 | Run 4 |
+|---|---:|---:|---:|
+| Torpor (`OrderedColumns`) | 472.4 / 472.4 / 12.4 | 477.6 / 477.5 / 5.9 | 472.5 / 471.8 / 3.7 |
+| Torpor (`ColumnMap`) | 485.3 / 484.6 / 7.0 | 477.0 / 477.8 / 6.0 | 478.4 / 479.4 / 3.8 |
+| TorporThroughTracker | 504.3 / 486.5 / 73.6 | 484.6 / 482.7 / 7.1 | 480.4 / 480.1 / 0.8 |
+| Hand-written, sealed | 471.8 / 467.8 / 18.4 | 463.2 / 462.6 / 1.5 | 465.5 / 464.5 / 8.1 |
+| Hand-written, `DbDataReader` | 474.3 / 474.4 / 7.0 | 469.8 / 469.4 / 3.8 | 472.0 / 471.5 / 7.1 |
+
+#### AOT x64: P50 against the same run's sealed row (mean in brackets)
+
+| Row | `main` 1 | `main` 3 | `main` 4 | branch 1 | branch 3 | branch 4 |
+|---|---:|---:|---:|---:|---:|---:|
+| Torpor (`OrderedColumns`) | +0.7% (+0.3%) | +2.1% (+5.1%) | +0.7% (+1.6%) | +1.0% (+0.1%) | +3.2% (+3.1%) | +1.6% (+1.5%) |
+| Torpor (`ColumnMap`) | n/a | n/a | n/a | +3.6% (+2.9%) | +3.3% (+3.0%) | +3.2% (+2.8%) |
+| TorporThroughTracker | +2.6% (+2.3%) | +1.6% (+2.1%) | +2.1% (+2.2%) | +4.0% (+6.9%) | +4.3% (+4.6%) | +3.4% (+3.2%) |
+| Hand-written, `DbDataReader` | +0.6% (+2.0%) | +3.3% (+2.3%) | +0.1% (+0.2%) | +1.4% (+0.5%) | +1.5% (+1.4%) | +1.5% (+1.4%) |
+
+### Reading
+
+- **The noise floor between sandboxes.** The hand-written `DbDataReader` row is the same code on
+  both sides. Its distance to the sealed row still varies between sandboxes:
+  - JIT: +3.0 to +4.5% on `main`, −0.8 to +1.8% on the branch;
+  - Native AOT: +0.1 to +3.3% on `main`, +1.4 to +1.5% on the branch.
+
+  So a ratio compared across sandboxes carries up to about 3 points of noise under Native AOT and
+  5 under JIT. Within one run, launch spreads are mostly 1 to 20 ns. Three rows have one outlier
+  launch: 149 ns (`main` JIT run 1, Torpor), 74 ns (branch Native AOT run 1, tracker) and 48 ns
+  (`main` Native AOT run 3, Torpor). Medians are therefore the better summary.
+- **JIT x64.**
+  - On the branch, Torpor's P50 is −2.5, +2.1 and +0.9% against the sealed row, and the tracker
+    shape's −1.1, +2.8 and +1.6%.
+  - On `main`, Torpor is +4.8, +3.2 and +2.1%, and the tracker shape +7.2, +9.5 and +7.4%.
+    `main`'s replica now calls `IdOf` as the real tracker does.
+  - The branch is closer to the sealed row in every run. Its tracker shape is clearly cheaper
+    than `main`'s, with no `IdOf` and no second dispatched call.
+  - Against "within 2% of the sealed row", the branch misses in run 3: Torpor by 0.1 point, the
+    tracker by 0.8. `main` misses in every run.
+- **Native AOT x64.**
+  - Torpor's P50 against the sealed row is +1.0, +3.2 and +1.6% on the branch, against +0.7, +2.1
+    and +0.7% on `main`.
+  - The tracker shape is +4.0, +4.3 and +3.4% on the branch, against +2.6, +1.6 and +2.1% on
+    `main`. That puts it 1.3 to 2.7 points (about 6 to 13 ns) further from the sealed row in all
+    three runs.
+  - On the branch, the tracker's launches lie above every launch of the hand-written
+    `DbDataReader` row in all three runs. On `main` they overlap in runs 1 and 3.
+  - The direction is the same in every run, but the size is inside the 3-point noise floor
+    above. That suggests a cost in the session's shape under Native AOT x64, without establishing
+    it.
+  - Not isolated. The ILC output was not inspected. One hypothesis: the branch's replica makes two
+    shared-generic calls to generic static methods (`ReadId<OrderedColumns>`,
+    `Hydrate<OrderedColumns>`) where `main` makes two non-generic ones (`Hydrate`, `IdOf`).
+  - Against "within 2% of the sealed row": Torpor misses in run 3 (+3.2%), and the tracker shape
+    misses in all three runs. `main`'s tracker misses in runs 1 and 4, and its Torpor in run 3.
+- **`ColumnMap`.**
+  - Under Native AOT, the resolved map costs 0.1 to 2.6% over `OrderedColumns`: P50 484.6 against
+    472.4 ns, 477.8 against 477.5 ns, and 479.4 against 471.8 ns.
+  - Under JIT the difference is −1.4 to +2.0%, inside the noise.
+  - It is +3.2 to +3.6% from the sealed row under Native AOT.
+- **`DbDataReader` against the sealed reader.** With the identical baseline, Native AOT x64 puts
+  hand-written code through `DbDataReader` at +0.1 to +3.3% from the sealed row. That is not a
+  stable 4 to 5% gap, so this report no longer explains the Native AOT x64 results by that
+  dispatch.
+
+### Local Native AOT arm64 (the plan's Verification Plan)
 
 **Method.**
 
-- `scripts/run-benchmarks-cloud.sh -- --filter '*NpgsqlRowBenchmarks.Torpor*'
-  '*NpgsqlRowBenchmarks.HandWritten*' --launchCount 3`, plus `--runtimes nativeaot10.0` for
-  Native AOT. `main` ran from a temporary worktree.
-- Every run used its own medium sandbox: 4 vCPU / 8 GiB, AMD EPYC 2.65 GHz, Debian 13, linux/amd64.
-  The software was .NET 10.0.15, SDK 11.0.100, BenchmarkDotNet 0.15.8, and PostgreSQL 17 in Docker
-  (`--cpus 2 --memory 2g`).
-- `main` and the branch ran at the same time, in separate sandboxes. The Native AOT pair ran twice,
-  because the first branch run showed a tracker cost that the second did not reproduce.
-- Sandboxes:
+- Machine: Apple M1 Pro, macOS 26.7.3, .NET 10.0.15 Native AOT (ILCompiler 10.0), arm64.
+  PostgreSQL 17 ran in Docker Desktop (`postgres:17-alpine`, `--cpus 2 --memory 2g`).
+- Command: `scripts/run-benchmarks.sh --filter '*NpgsqlRowBenchmarks.Torpor*'
+  '*NpgsqlRowBenchmarks.HandWritten*' --runtimes nativeaot10.0 --launchCount 3`.
+- Order: two pairs, `main` then the branch, run back to back on the same machine. The same
+  harnesses and commits as the cloud runs.
+- Load: before each run the script waited for a 1-minute load average below 4. Each run started
+  at 2.51, 2.46, 2.49 and 2.11; the 5-minute averages were 2.6 to 3.3.
+- A first attempt, inside the 60-minute window, failed at once because Docker Desktop was not
+  running. It measured nothing. Docker was started, and the four runs followed.
+- Because these runs share one machine, their absolute times can be compared across runs too.
 
-  | Run | `main` | branch |
-  |---|---|---|
-  | JIT x64 | `torpor-bench-20261204-235910-72287-29970` | `torpor-bench-20261205-000756-74668-23535` |
-  | Native AOT x64, run 1 | `torpor-bench-20261204-235911-72385-25795` | `torpor-bench-20261205-000758-74727-2096` |
-  | Native AOT x64, run 2 | `torpor-bench-20261205-003022-78428-16695` | `torpor-bench-20261205-003025-78494-31658` |
+Mean / P50 / launch spread, in ns (every row allocates 272 B):
 
-- Comparisons are made within one run. Across sandboxes the same row moves by up to 20 ns (for
-  example, the sealed row under JIT: 334.9 on `main` against 325.2 ns on the branch, with identical
-  hand-written code).
-- Within one run, the per-launch means of a single row spread by up to about 23 ns under JIT and
-  13 ns under Native AOT. That spread is the run-to-run margin used below.
-
-**JIT x64** (mean; P50 / P95; every row allocates 272 B):
-
-| Row | `main` | vs sealed | branch | vs sealed |
+| Row | `main` (run 1) | branch (run 2) | `main` (run 3) | branch (run 4) |
 |---|---:|---:|---:|---:|
-| Torpor | 335.1 ns; 335.7 / 337.6 | +0.1% | 326.7 ns; 327.2 / 339.3 | +0.5% |
-| TorporThroughTracker | 363.7 ns; 371.2 / 375.8 | +8.6% | 324.7 ns; 325.1 / 328.7 | −0.2% |
-| Hand-written, sealed `NpgsqlDataReader` | 334.9 ns; 335.7 / 341.5 | | 325.2 ns; 325.2 / 334.2 | |
-| Hand-written, `DbDataReader` | 346.5 ns; 346.3 / 353.1 | +3.5% | 330.0 ns; 329.4 / 337.3 | +1.5% |
+| Torpor (`OrderedColumns`) | 297.5 / 297.6 / 2.8 | 296.5 / 296.1 / 0.5 | 298.9 / 296.8 / 0.5 | 295.5 / 295.4 / 1.6 |
+| Torpor (`ColumnMap`) | n/a | 297.3 / 297.2 / 1.6 | n/a | 296.6 / 296.9 / 1.5 |
+| TorporThroughTracker | 297.6 / 296.8 / 1.2 | 299.5 / 299.2 / 0.9 | 297.6 / 297.5 / 0.9 | 298.9 / 298.9 / 1.3 |
+| Hand-written, sealed | 288.4 / 287.7 / 0.6 | 288.5 / 288.2 / 2.3 | 290.5 / 289.9 / 5.1 | 288.8 / 288.7 / 0.9 |
+| Hand-written, `DbDataReader` | 296.6 / 296.3 / 2.1 | 296.6 / 296.5 / 1.5 | 294.7 / 294.5 / 0.8 | 296.3 / 296.1 / 0.3 |
 
-`main`'s tracker row is that run's outlier: its launches gave 369.5, 346.3 and 374.6 ns. On the
-branch, every row is within 1.5% of the sealed row.
+P50 against the same run's sealed row / against its hand-written `DbDataReader` row:
 
-**Native AOT x64** (mean; P50 / P95; 272 B everywhere):
-
-| Row | `main` run 1 | `main` run 2 | branch run 1 | branch run 2 |
+| Row | `main` (run 1) | branch (run 2) | `main` (run 3) | branch (run 4) |
 |---|---:|---:|---:|---:|
-| Torpor | 498.4; 500.3 / 506.1 | 507.2; 506.0 / 513.9 | 477.1; 475.4 / 484.7 | 487.2; 485.2 / 496.1 |
-| TorporThroughTracker | 499.7; 499.6 / 504.4 | 502.9; 503.1 / 508.7 | 488.6; 488.1 / 495.7 | 489.6; 492.1 / 494.1 |
-| Hand-written, sealed | 488.2; 488.6 / 493.6 | 484.8; 486.1 / 487.5 | 469.7; 469.1 / 474.9 | 467.5; 465.2 / 476.7 |
-| Hand-written, `DbDataReader` | 484.5; 482.6 / 498.8 | 510.4; 491.9 / 553.3 | 487.1; 486.5 / 495.3 | 490.8; 490.3 / 498.0 |
+| Torpor (`OrderedColumns`) | +3.4% / +0.4% | +2.7% / -0.1% | +2.4% / +0.8% | +2.3% / -0.2% |
+| Torpor (`ColumnMap`) | n/a | +3.1% / +0.2% | n/a | +2.8% / +0.3% |
+| TorporThroughTracker | +3.2% / +0.2% | +3.8% / +0.9% | +2.6% / +1.0% | +3.5% / +0.9% |
+| Hand-written, `DbDataReader` | +3.0% / +0.0% | +2.9% / +0.0% | +1.6% / +0.0% | +2.6% / +0.0% |
 
-The same table as ratios, each against its own run's sealed row:
-
-| Row | `main` run 1 | `main` run 2 | branch run 1 | branch run 2 |
-|---|---:|---:|---:|---:|
-| Torpor | +2.1% | +4.6% | +1.6% | +4.2% |
-| TorporThroughTracker | +2.4% | +3.7% | +4.0% | +4.7% |
-| Hand-written, `DbDataReader` | −0.8% | +5.3% (one launch at 551.8 ns) | +3.7% | +5.0% |
-
-- **Against the hand-written rows.** On the branch, Torpor and the tracker shape stay within the
-  run-to-run margin of the hand-written `DbDataReader` row. That row builds the order the same way
-  from the same static reader type: Torpor is 2.1% and 0.7% below it, the tracker 0.3% above it
-  and 0.2% below it. Under JIT, both are level with every hand-written row.
-- **Against the sealed row, under Native AOT x64, the 2% baseline does not hold, on `main` or on
-  the branch.** Torpor is more than 2% above the sealed row in three of the four runs, and the
-  tracker shape in all four.
-  - In both branch runs, hand-written code through `DbDataReader` is itself 3.7 and 5.0% slower
-    than the same code on the sealed reader, 17 to 23 ns per row. This report measured 4 to 6 ns
-    on arm64.
-  - On `main`, run 1 shows no such gap, and run 2's +5.3% comes from one launch (by median,
-    +1.2%).
-  - Code that receives a `DbDataReader` cannot sit within 2% of the sealed reader when
-    hand-written code through that same type does not.
-  - The 2% figure came from the arm64 Native AOT run in this report: 306.0 against 301.8 ns.
-  - x64 Native AOT had not been measured before #29 gave the sandbox its toolchain.
-- **The tracker cost.** In branch run 1 the tracker shape took 11.5 ns more than the direct call;
-  run 2 measured 2.4 ns. On `main`, the same difference was +1.3 and −4.3 ns. One run is not
-  enough to separate a cost of a few nanoseconds from the noise.
-- **Branch against `main`.** No regression beyond noise.
-  - Against each run's sealed row, Torpor is 1.6 and 4.2% above it on the branch, against 2.1 and
-    4.6% on `main`.
-  - The tracker shape is 4.0 and 4.7% above it on the branch, against 2.4 and 3.7% on `main`. That
-    is within the per-launch spread, and `main`'s replica made one dispatched call fewer than the
-    session does.
-  - The absolute means are lower on the branch in every row, but they come from different sandboxes.
-- **Allocations.** 272 B in every row, as before. `Get` no longer allocates the entity that it
-  hydrated and dropped when the row was already tracked. No row here measures that case.
-
-**Local JIT gate.**
-
-- Rows: `scripts/run-benchmarks.sh --filter '*GetByIdBenchmarks.Torpor'
-  '*LoadModifyFlushBenchmarks.Torpor'`, default job.
-- Rounds: four interleaved rounds of `main` (a worktree) and the branch, on the same machine and
-  day.
-- Machine: Apple M1 Pro, macOS 26.7.3, .NET 10.0.15 Arm64 RyuJIT, PostgreSQL 17 in Docker
-  (`--cpus 2 --memory 2g`).
-- Load: before each run the script waited, at most 20 minutes, for a 1-minute load average below
-  4. Every run started between 3.52 and 3.98. The 5-minute averages were 5.6 to 7.9, so the
-  machine was not idle: the desktop apps kept it near 4, and each run's own build raised it.
-- An earlier attempt was discarded because the `sbx` client polling the concurrent cloud runs
-  kept the load above 10. It contributes no numbers here.
-
-| Round | `main` get by id | branch get by id | `main` load-modify-flush | branch load-modify-flush |
-|---|---:|---:|---:|---:|
-| 1 | 357.8 µs, 4.04 KB | 350.9 µs, 4.05 KB | 784.4 µs, 5.38 KB | 781.2 µs, 5.36 KB |
-| 2 | 356.8 µs, 3.92 KB | 367.7 µs, 3.94 KB | 775.4 µs, 5.42 KB | 849.4 µs, 5.51 KB |
-| 3 | 377.2 µs, 4.05 KB | 346.0 µs, 4.05 KB | 840.7 µs, 5.40 KB | 872.5 µs, 5.51 KB |
-| 4 | 372.6 µs, 3.94 KB | 366.4 µs, 4.05 KB | 858.0 µs, 5.50 KB | 840.6 µs, 5.36 KB |
-| Range | 356.8–377.2 µs, 3.92–4.05 KB | 346.0–367.7 µs, 3.94–4.05 KB | 775.4–858.0 µs, 5.38–5.50 KB | 781.2–872.5 µs, 5.36–5.51 KB |
-
-- **Get by id.** The branch's allocations fall within `main`'s range. Its means fall within it or
-  below it (346.0 and 350.9 µs).
-- **Load-modify-flush.** Outside `main`'s range, by a little:
-  - one branch mean, 872.5 µs, is 1.7% above `main`'s slowest run;
-  - the branch's allocations, 5.36–5.51 KB, extend `main`'s range by 20 B at the bottom and 10 B
-    at the top.
-
-  `main`'s own allocations move by 120 to 130 B between runs of the same code (3.92–4.05 KB for
-  get by id). The branch allocates the same objects on this path: the row is not tracked, so one
-  entity is hydrated, as before. These edges therefore look like noise, but by the letter of the
-  criterion this row did not pass cleanly.
+- **Torpor (`OrderedColumns`)** is level with hand-written code through `DbDataReader` on both
+  sides (−0.2 to +0.8%).
+  - Against the sealed row it is +2.3 and +2.7% on the branch, and +2.4 and +3.4% on `main`.
+  - By absolute P50, the branch is 0.7 to 2.2 ns faster than `main`: 296.1 and 295.4 ns, against
+    297.6 and 296.8 ns.
+- **The tracker shape** is +0.9% against the hand-written `DbDataReader` row on the branch, and
+  +0.2 and +1.0% on `main`. Against the sealed row it is +3.8 and +3.5% on the branch, and +3.2
+  and +2.6% on `main`.
+  - By absolute P50, the branch is 1.4 to 2.4 ns slower than `main`: 299.2 and 298.9 ns, against
+    296.8 and 297.5 ns. The launch spreads are about 1 ns, so this small cost (under 1%) looks
+    real. Its direction matches Native AOT x64.
+- **`ColumnMap`** costs 0.4 to 0.5% over `OrderedColumns`: 297.2 and 296.9 ns, against 296.1 and
+  295.4 ns.
+- **The 2% baseline against the sealed row is not met here, on either side.** Hand-written code
+  through `DbDataReader` is itself 1.6 to 3.0% from the sealed row in these runs. Benchmark 0002's
+  original arm64 figure (306.0 against 301.8 ns, +1.4%) was measured with the earlier hand-written
+  code, which read the key inside one method.
 
 ## Not measured, and why
 
-- Native AOT on Linux x64, and JIT disassembly on x64: the sandbox has no Native AOT toolchain, and
-  the disassembly was taken on the Mac (where `DisassemblyDiagnoser` does not run).
+- Native AOT on Linux x64 before Phase 3, and JIT disassembly on x64. The sandbox had no Native
+  AOT toolchain until #29; Phase 3's section measures Native AOT x64. The disassembly was taken on
+  the Mac, where `DisassemblyDiagnoser` does not run.
 - Native AOT disassembly: the Native AOT numbers support the conclusions, but the ILC output
   (`FromProvider` inlining, `GetFieldValue<__Canon>`) was not inspected.
 - The real `EntityTracker`: the rows use a replica of its call shape (see Method).
