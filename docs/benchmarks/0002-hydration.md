@@ -37,6 +37,10 @@ Measured on 2026-12-04. **Development notes, not a public claim.**
 - **`GetFieldValue<T>` allocates nothing** for the value types Torpor reads (`Guid`, `int`,
   `decimal`, `DateTimeOffset`). A `string` allocates the string itself (48 B for an 11-character
   value), whichever getter reads it.
+- **Phase 3 (the new contract) is recorded in its own section** near the end: Torpor sits level
+  with hand-written code through `DbDataReader` under JIT and Native AOT x64. Under Native AOT x64,
+  the sealed reader is up to 5% faster than code that goes through `DbDataReader`, so the 2%
+  baseline fails there, on `main` as on the branch.
 - **No generator change.** Nothing cheap is left to fix. Two costs remain:
   - the reader is a `DbDataReader`: virtual calls, plus one generic virtual call per
     `GetFieldValue<T>` column, about 4 to 6 ns per row under Native AOT;
@@ -350,6 +354,141 @@ many-row benchmark, which does not exist yet.
 
 Recommendation: do not adopt it unless a hydration-bound workload (thousands of rows per query,
 under Native AOT) shows the 1 to 2% in a profile. Keep `DbDataReader` in ADR-0006's shape.
+
+## Phase 3: the new hydration contract (`ReadId<TColumns>` and `Hydrate<TColumns>`)
+
+Measured on 2026-12-04 and 2026-12-05 for Phase 3, item 3 (ADR-0006, Decision 8), on `main`
+(`a26326f`) and on `refactor/hydration-contract` (`737a990`). **Development notes, not a public
+claim.**
+
+**What changed in the rows.** All four rows on the branch read the key once and then hydrate with
+it.
+
+- `Torpor` calls the generated `ReadId<OrderedColumns>`, then `Hydrate<OrderedColumns>(reader, columns,
+  id)` (`GeneratedHydration.ReadIdAndHydrate`).
+- `TorporThroughTracker` replicates the new `EntityTracker.Load(reader, requestedId)`: `ReadId`, one
+  `EqualityComparer<TId>.Default.Equals` against the requested identifier, then `Hydrate`, from
+  shared generic code. On `main` the replica called only `Hydrate`, while the real tracker also
+  called `IdOf` through the same dispatch. The branch replica makes the same calls as the real
+  tracker, so its row is not directly comparable with `main`'s.
+- `HandWritten…` read the key into an `OrderId` first, then build the order with it, at constant
+  ordinals (what `OrderedColumns` folds to), so they stay symmetric with the generated code.
+
+**Method.**
+
+- `scripts/run-benchmarks-cloud.sh -- --filter '*NpgsqlRowBenchmarks.Torpor*'
+  '*NpgsqlRowBenchmarks.HandWritten*' --launchCount 3`, plus `--runtimes nativeaot10.0` for
+  Native AOT. `main` ran from a temporary worktree.
+- Every run used its own medium sandbox: 4 vCPU / 8 GiB, AMD EPYC 2.65 GHz, Debian 13, linux/amd64.
+  The software was .NET 10.0.15, SDK 11.0.100, BenchmarkDotNet 0.15.8, and PostgreSQL 17 in Docker
+  (`--cpus 2 --memory 2g`).
+- `main` and the branch ran at the same time, in separate sandboxes. The Native AOT pair ran twice,
+  because the first branch run showed a tracker cost that the second did not reproduce.
+- Sandboxes:
+
+  | Run | `main` | branch |
+  |---|---|---|
+  | JIT x64 | `torpor-bench-20261204-235910-72287-29970` | `torpor-bench-20261205-000756-74668-23535` |
+  | Native AOT x64, run 1 | `torpor-bench-20261204-235911-72385-25795` | `torpor-bench-20261205-000758-74727-2096` |
+  | Native AOT x64, run 2 | `torpor-bench-20261205-003022-78428-16695` | `torpor-bench-20261205-003025-78494-31658` |
+
+- Comparisons are made within one run. Across sandboxes the same row moves by up to 20 ns (for
+  example, the sealed row under JIT: 334.9 on `main` against 325.2 ns on the branch, with identical
+  hand-written code).
+- Within one run, the per-launch means of a single row spread by up to about 23 ns under JIT and
+  13 ns under Native AOT. That spread is the run-to-run margin used below.
+
+**JIT x64** (mean; P50 / P95; every row allocates 272 B):
+
+| Row | `main` | vs sealed | branch | vs sealed |
+|---|---:|---:|---:|---:|
+| Torpor | 335.1 ns; 335.7 / 337.6 | +0.1% | 326.7 ns; 327.2 / 339.3 | +0.5% |
+| TorporThroughTracker | 363.7 ns; 371.2 / 375.8 | +8.6% | 324.7 ns; 325.1 / 328.7 | −0.2% |
+| Hand-written, sealed `NpgsqlDataReader` | 334.9 ns; 335.7 / 341.5 | | 325.2 ns; 325.2 / 334.2 | |
+| Hand-written, `DbDataReader` | 346.5 ns; 346.3 / 353.1 | +3.5% | 330.0 ns; 329.4 / 337.3 | +1.5% |
+
+`main`'s tracker row is that run's outlier: its launches gave 369.5, 346.3 and 374.6 ns. On the
+branch, every row is within 1.5% of the sealed row.
+
+**Native AOT x64** (mean; P50 / P95; 272 B everywhere):
+
+| Row | `main` run 1 | `main` run 2 | branch run 1 | branch run 2 |
+|---|---:|---:|---:|---:|
+| Torpor | 498.4; 500.3 / 506.1 | 507.2; 506.0 / 513.9 | 477.1; 475.4 / 484.7 | 487.2; 485.2 / 496.1 |
+| TorporThroughTracker | 499.7; 499.6 / 504.4 | 502.9; 503.1 / 508.7 | 488.6; 488.1 / 495.7 | 489.6; 492.1 / 494.1 |
+| Hand-written, sealed | 488.2; 488.6 / 493.6 | 484.8; 486.1 / 487.5 | 469.7; 469.1 / 474.9 | 467.5; 465.2 / 476.7 |
+| Hand-written, `DbDataReader` | 484.5; 482.6 / 498.8 | 510.4; 491.9 / 553.3 | 487.1; 486.5 / 495.3 | 490.8; 490.3 / 498.0 |
+
+The same table as ratios, each against its own run's sealed row:
+
+| Row | `main` run 1 | `main` run 2 | branch run 1 | branch run 2 |
+|---|---:|---:|---:|---:|
+| Torpor | +2.1% | +4.6% | +1.6% | +4.2% |
+| TorporThroughTracker | +2.4% | +3.7% | +4.0% | +4.7% |
+| Hand-written, `DbDataReader` | −0.8% | +5.3% (one launch at 551.8 ns) | +3.7% | +5.0% |
+
+- **Against the hand-written rows.** On the branch, Torpor and the tracker shape stay within the
+  run-to-run margin of the hand-written `DbDataReader` row. That row builds the order the same way
+  from the same static reader type: Torpor is 2.1% and 0.7% below it, the tracker 0.3% above it
+  and 0.2% below it. Under JIT, both are level with every hand-written row.
+- **Against the sealed row, under Native AOT x64, the 2% baseline does not hold, on `main` or on
+  the branch.** Torpor is more than 2% above the sealed row in three of the four runs, and the
+  tracker shape in all four.
+  - In both branch runs, hand-written code through `DbDataReader` is itself 3.7 and 5.0% slower
+    than the same code on the sealed reader, 17 to 23 ns per row. This report measured 4 to 6 ns
+    on arm64.
+  - On `main`, run 1 shows no such gap, and run 2's +5.3% comes from one launch (by median,
+    +1.2%).
+  - Code that receives a `DbDataReader` cannot sit within 2% of the sealed reader when
+    hand-written code through that same type does not.
+  - The 2% figure came from the arm64 Native AOT run in this report: 306.0 against 301.8 ns.
+  - x64 Native AOT had not been measured before #29 gave the sandbox its toolchain.
+- **The tracker cost.** In branch run 1 the tracker shape took 11.5 ns more than the direct call;
+  run 2 measured 2.4 ns. On `main`, the same difference was +1.3 and −4.3 ns. One run is not
+  enough to separate a cost of a few nanoseconds from the noise.
+- **Branch against `main`.** No regression beyond noise.
+  - Against each run's sealed row, Torpor is 1.6 and 4.2% above it on the branch, against 2.1 and
+    4.6% on `main`.
+  - The tracker shape is 4.0 and 4.7% above it on the branch, against 2.4 and 3.7% on `main`. That
+    is within the per-launch spread, and `main`'s replica made one dispatched call fewer than the
+    session does.
+  - The absolute means are lower on the branch in every row, but they come from different sandboxes.
+- **Allocations.** 272 B in every row, as before. `Get` no longer allocates the entity that it
+  hydrated and dropped when the row was already tracked. No row here measures that case.
+
+**Local JIT gate.**
+
+- Rows: `scripts/run-benchmarks.sh --filter '*GetByIdBenchmarks.Torpor'
+  '*LoadModifyFlushBenchmarks.Torpor'`, default job.
+- Rounds: four interleaved rounds of `main` (a worktree) and the branch, on the same machine and
+  day.
+- Machine: Apple M1 Pro, macOS 26.7.3, .NET 10.0.15 Arm64 RyuJIT, PostgreSQL 17 in Docker
+  (`--cpus 2 --memory 2g`).
+- Load: before each run the script waited, at most 20 minutes, for a 1-minute load average below
+  4. Every run started between 3.52 and 3.98. The 5-minute averages were 5.6 to 7.9, so the
+  machine was not idle: the desktop apps kept it near 4, and each run's own build raised it.
+- An earlier attempt was discarded because the `sbx` client polling the concurrent cloud runs
+  kept the load above 10. It contributes no numbers here.
+
+| Round | `main` get by id | branch get by id | `main` load-modify-flush | branch load-modify-flush |
+|---|---:|---:|---:|---:|
+| 1 | 357.8 µs, 4.04 KB | 350.9 µs, 4.05 KB | 784.4 µs, 5.38 KB | 781.2 µs, 5.36 KB |
+| 2 | 356.8 µs, 3.92 KB | 367.7 µs, 3.94 KB | 775.4 µs, 5.42 KB | 849.4 µs, 5.51 KB |
+| 3 | 377.2 µs, 4.05 KB | 346.0 µs, 4.05 KB | 840.7 µs, 5.40 KB | 872.5 µs, 5.51 KB |
+| 4 | 372.6 µs, 3.94 KB | 366.4 µs, 4.05 KB | 858.0 µs, 5.50 KB | 840.6 µs, 5.36 KB |
+| Range | 356.8–377.2 µs, 3.92–4.05 KB | 346.0–367.7 µs, 3.94–4.05 KB | 775.4–858.0 µs, 5.38–5.50 KB | 781.2–872.5 µs, 5.36–5.51 KB |
+
+- **Get by id.** The branch's allocations fall within `main`'s range. Its means fall within it or
+  below it (346.0 and 350.9 µs).
+- **Load-modify-flush.** Outside `main`'s range, by a little:
+  - one branch mean, 872.5 µs, is 1.7% above `main`'s slowest run;
+  - the branch's allocations, 5.36–5.51 KB, extend `main`'s range by 20 B at the bottom and 10 B
+    at the top.
+
+  `main`'s own allocations move by 120 to 130 B between runs of the same code (3.92–4.05 KB for
+  get by id). The branch allocates the same objects on this path: the row is not tracked, so one
+  entity is hydrated, as before. These edges therefore look like noise, but by the letter of the
+  criterion this row did not pass cleanly.
 
 ## Not measured, and why
 

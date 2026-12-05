@@ -908,11 +908,26 @@ static abstract TEntity Hydrate<TColumns>(DbDataReader reader, TColumns columns,
 
     Phase 3 judges `ReadId<TColumns>` plus `Hydrate<TColumns>` against today's `Hydrate` on
     `NpgsqlRowBenchmarks`, under JIT and Native AOT. See `docs/benchmarks/0002-hydration.md`.
+  - *Outcome, 2026-12-05 (Phase 3, benchmark 0002, "Phase 3: the new hydration contract").* The
+    contract is implemented. The comparisons below are within one run, on the cloud sandbox (x64):
+    - JIT: `ReadId` plus `Hydrate<OrderedColumns>` is level with hand-written code. Torpor is
+      +0.5% against the sealed reader, and the tracker shape −0.2%.
+    - Native AOT x64: Torpor and the tracker shape stay within the run-to-run margin of
+      hand-written code that builds the order through `DbDataReader` (−2.1% to +0.3%).
+    - Against the sealed `NpgsqlDataReader`, under Native AOT x64, they are 1.6 to 4.7% slower.
+      `main`'s `Hydrate(DbDataReader)` is 2.1 to 4.6% slower in the same setup, so the 2% baseline,
+      measured on arm64, does not carry over to x64 Native AOT, before or after this change.
+    - No regression against `main` beyond noise.
+
+    So the claim stands as qualified above. The specialized code costs nothing measurable next to
+    hand-written code through the same reader type. What remains is the dispatch through
+    `DbDataReader`, larger on x64 Native AOT than on arm64.
 - **The key is read once.** `Hydrate` receives the identifier and never reads or converts the key
   column again.
   - On `Get(requestedId)`, the map was already missed for `requestedId`. It calls `ReadId`, the
     row's own key.
-    - When the row's key equals `requestedId` (`TId : IEquatable<TId>`, so one `Equals` call), the
+    - When the row's key equals `requestedId` (one `EqualityComparer<TId>.Default.Equals` call, the
+      comparer of the identity map; for `TId : IEquatable<TId>` it calls `IEquatable<TId>.Equals`), the
       first probe already covered it, and it calls `Hydrate` with no second probe. That is the
       common case.
     - When they differ, it probes `TryFind(rowId)` before hydrating. Under a non-binary collation,

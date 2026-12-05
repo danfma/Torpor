@@ -351,6 +351,26 @@ Status: In progress
   identity map again only when the row's key differs from the requested one (non-binary
   collation: `Get("ABC")` returning the tracked `"abc"`, with a test); `Load` no longer hydrates a
   tracked row.
+  - Implemented on `refactor/hydration-contract` (`737a990`). Tests:
+    - generator tests for the emitted `ReadId`/`Hydrate<TColumns>`;
+    - `ColumnMapTests`;
+    - samples hydration through a reversed `IColumnMap`;
+    - `GetUnderCollationTests` (fake database);
+    - two PostgreSQL scenarios under a case-insensitive ICU collation (JIT and Native AOT).
+
+    Mutation: probing only when the keys are equal fails 4 of the 6 collation tests.
+  - **Gate not passed, so the item stays open.** On the cloud sandbox (x64), Torpor and the tracker
+    shape stay within the run-to-run margin of the hand-written rows under JIT and Native AOT, and
+    within 2% of the sealed reader under JIT. Under Native AOT x64 they are 1.6 to 4.7% slower than
+    the sealed reader. `main` is 2.1 to 4.6% slower in the same setup, so this is not a regression
+    (benchmark 0002, "Phase 3: the new hydration contract"). The owner decides whether the
+    criterion becomes "within the margin of hand-written code through `DbDataReader`" for x64
+    Native AOT.
+  - Local JIT gate (four interleaved rounds, load 3.5 to 4.0 at each start):
+    - get by id falls within `main`'s range for both time and allocations;
+    - load-modify-flush falls just outside it: one mean is 1.7% above `main`'s slowest run, and
+      the allocations extend `main`'s range by 10 to 20 B. `main`'s own allocations vary by 130 B
+      between runs.
 - [x] Rewrite the `Torpor.Samples.Tests` assertions that call `PostgreSqlDialect.Instance.Update`
   (`OrderPersistenceTests`, `InvoicePersistenceTests`, `SprawlPersistenceTests`). That method
   disappears, and building the same `UPDATE` from public nodes would duplicate the internal
