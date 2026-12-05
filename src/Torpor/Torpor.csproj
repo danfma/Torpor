@@ -19,6 +19,8 @@
   <ItemGroup>
     <!-- Session internals (catalog, statements, entry table) are exercised directly by the unit tests. -->
     <InternalsVisibleTo Include="Torpor.Tests" />
+    <!-- The generator keeps a copy of ProviderTypes; its tests compare the copy with this list. -->
+    <InternalsVisibleTo Include="Torpor.Generators.Tests" />
   </ItemGroup>
 
   <Target Name="PackMappingGenerator" BeforeTargets="_GetPackageFiles">

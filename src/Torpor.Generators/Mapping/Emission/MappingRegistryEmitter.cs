@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Microsoft.CodeAnalysis.CSharp;
@@ -13,6 +14,9 @@ namespace Torpor.Generators.Mapping.Emission;
 /// the assembly name, so a test project that sees the infrastructure's internals
 /// (<c>InternalsVisibleTo</c>) does not get two conflicting registries. The class stays internal: an
 /// application exposes it through a one-line public wrapper of its own (ADR-0004, Decision 4).
+/// <c>AddTo</c> also registers the assembly's value conversions (ADR-0006, Decision 5): one
+/// <c>AddStructConversion</c> or <c>AddClassConversion</c> per distinct (domain type, converter)
+/// pair and one <c>AddComponent</c> per component type, sorted so the file is stable.
 /// While an entity is mapped more than once (TORP0023), <c>AddTo</c> is left out instead of emitted
 /// with a registration the catalog would reject at run time; <c>VerifyAll()</c> still covers every
 /// mapping.
@@ -67,7 +71,7 @@ internal static class MappingRegistryEmitter
 
         if (registry.CanRegister)
         {
-            WriteAddTo(code, mappings);
+            WriteAddTo(code, registry);
             code.Line();
         }
 
@@ -101,7 +105,7 @@ internal static class MappingRegistryEmitter
         return code.ToString();
     }
 
-    private static void WriteAddTo(CodeWriter code, IEnumerable<RegistryEntry> mappings)
+    private static void WriteAddTo(CodeWriter code, MappingRegistry registry)
     {
         code.Line(AddToSummary);
         code.Line(CatalogParameterDoc);
@@ -109,12 +113,41 @@ internal static class MappingRegistryEmitter
         code.Line($"{GeneratedSyntax.ArgumentNullException}.ThrowIfNull(catalog);");
         code.Line();
 
-        foreach (var mapping in mappings)
+        foreach (var mapping in registry.Entries)
         {
             code.Line($"catalog.Add<{TypeArguments(mapping)}>();");
         }
 
+        var conversions = ConversionStatements(registry).ToList();
+
+        if (conversions.Count > 0)
+        {
+            code.Line();
+        }
+
+        foreach (var statement in conversions)
+        {
+            code.Line(statement);
+        }
+
         code.Close();
+    }
+
+    /// <summary>The value conversion and component registrations of <c>AddTo</c>, in ordinal order.</summary>
+    private static IEnumerable<string> ConversionStatements(MappingRegistry registry) =>
+        registry
+            .ValueConversions.Select(ConversionStatement)
+            .Concat(registry.ComponentTypes.Select(type => $"catalog.AddComponent<{type}>();"))
+            .OrderBy(statement => statement, StringComparer.Ordinal);
+
+    private static string ConversionStatement(ValueConversionEntry conversion)
+    {
+        var method =
+            conversion.Registration == DomainRegistration.Struct
+                ? "AddStructConversion"
+                : "AddClassConversion";
+
+        return $"catalog.{method}<{conversion.Domain}, {conversion.Provider}, {conversion.Converter}>();";
     }
 
     private static string TypeArguments(RegistryEntry mapping) =>

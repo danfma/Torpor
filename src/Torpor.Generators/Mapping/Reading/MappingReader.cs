@@ -581,7 +581,8 @@ internal sealed class MappingReader
         var conversion = new ColumnConversion(
             TypeDisplay.Qualified(converter),
             TypeDisplay.Qualified(domain),
-            TypeDisplay.Qualified(provider)
+            TypeDisplay.Qualified(provider),
+            RegistrationOf(domain)
         );
 
         return settings with
@@ -590,6 +591,15 @@ internal sealed class MappingReader
             ProviderGetter = TypedGetters.Of(provider),
         };
     }
+
+    /// <summary>
+    /// How <c>AddTo</c> registers a converter's domain type: keyed by that type, not by the field's,
+    /// so a lifted <c>OrderId?</c> field registers <c>OrderId</c>; never a provider type.
+    /// </summary>
+    private static DomainRegistration RegistrationOf(ITypeSymbol domain) =>
+        ProviderTypes.Contains(domain) ? DomainRegistration.None
+        : domain.IsValueType ? DomainRegistration.Struct
+        : DomainRegistration.Class;
 
     /// <summary>
     /// The converter, the domain type and the provider type of one <c>ConvertedBy</c>. The lifted
