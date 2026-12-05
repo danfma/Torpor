@@ -370,8 +370,8 @@ pooled the rows. Its conclusions are withdrawn:
 - "the tracker cost did not reproduce";
 - its margins.
 
-This section replaces it. The local JIT gate recorded there is withdrawn too: it ran under load.
-The owner reruns it on an idle machine.
+This section replaces it. The local JIT gate recorded there is withdrawn too, because it ran
+under load. "Local JIT gate" below replaces it.
 
 ### Harness: identical except where `main`'s API forces a difference
 
@@ -511,9 +511,11 @@ Every row allocates 272 B in every run.
     three runs.
   - On the branch, the tracker's launches lie above every launch of the hand-written
     `DbDataReader` row in all three runs. On `main` they overlap in runs 1 and 3.
-  - The direction is the same in every run, but the size is inside the 3-point noise floor
-    above. That suggests a cost in the session's shape under Native AOT x64, without establishing
-    it.
+  - Against the hand-written `DbDataReader` row of the same run, the tracker shape is +2.6, +2.8
+    and +1.8% on the branch, so it fails the restated criterion (≤2%) in two of three runs. Torpor
+    is −0.4, +1.7 and +0.1%. The tracker shape is slower than `main`'s in every measurement: the
+    three cloud runs here and the two local arm64 pairs below. This is a cost, not noise, and it is
+    accepted as an exception (see "Gate decision").
   - Not isolated. The ILC output was not inspected. One hypothesis: the branch's replica makes two
     shared-generic calls to generic static methods (`ReadId<OrderedColumns>`,
     `Hydrate<OrderedColumns>`) where `main` makes two non-generic ones (`Hydrate`, `IdOf`).
@@ -524,6 +526,8 @@ Every row allocates 272 B in every run.
     472.4 ns, 477.8 against 477.5 ns, and 479.4 against 471.8 ns.
   - Under JIT the difference is −1.4 to +2.0%, inside the noise.
   - It is +3.2 to +3.6% from the sealed row under Native AOT.
+  - Against the hand-written `DbDataReader` row it is +2.15, +1.8 and +1.7% under Native AOT x64,
+    already at the 2% limit before Phase 5 adds per-row work.
 - **`DbDataReader` against the sealed reader.** With the identical baseline, Native AOT x64 puts
   hand-written code through `DbDataReader` at +0.1 to +3.3% from the sealed row. That is not a
   stable 4 to 5% gap, so this report no longer explains the Native AOT x64 results by that
@@ -581,6 +585,57 @@ P50 against the same run's sealed row / against its hand-written `DbDataReader` 
   through `DbDataReader` is itself 1.6 to 3.0% from the sealed row in these runs. Benchmark 0002's
   original arm64 figure (306.0 against 301.8 ns, +1.4%) was measured with the earlier hand-written
   code, which read the key inside one method.
+
+### Local JIT gate (get by id and load-modify-flush)
+
+- Run by the supervisor on 2026-12-05: Apple M1 Pro, `scripts/run-benchmarks.sh --filter
+  '*GetByIdBenchmarks.Torpor' '*LoadModifyFlushBenchmarks.Torpor'`.
+- `main` ran from `origin/main` (`2beca11`), in four interleaved rounds with the branch.
+- 1-minute load at each start: 2.65 to 4.99.
+- It replaces the attempt withdrawn above, which ran under load.
+
+| Round | `main` get by id | branch get by id | `main` load-modify-flush | branch load-modify-flush |
+|---|---:|---:|---:|---:|
+| 1 | 329.2 µs, 4.05 KB | 326.2 µs, 4.05 KB | 784.9 µs, 5.51 KB | 750.2 µs, 5.51 KB |
+| 2 | 332.1 µs, 4.05 KB | 329.8 µs, 4.05 KB | 776.8 µs, 5.37 KB | 757.1 µs, 5.51 KB |
+| 3 | 328.5 µs, 4.05 KB | 326.5 µs, 4.05 KB | 760.0 µs, 5.51 KB | 803.1 µs, 5.51 KB |
+| 4 | 327.8 µs, 4.05 KB | 327.0 µs, 4.05 KB | 781.3 µs, 5.51 KB | 749.0 µs, 5.51 KB |
+
+- **Get by id passes.** Every branch round is at or below `main`'s range, with the same 4.05 KB.
+- **Load-modify-flush passes on the median of rounds.** The branch's median is about 753.7 µs,
+  against about 779.1 µs on `main`.
+  - Three branch rounds are faster than `main`'s fastest. Round 3, at 803.1 µs, is 2.3% above
+    `main`'s slowest.
+  - The allocations, 5.51 KB, are within `main`'s range of 5.37 to 5.51 KB.
+- **The strict rule is not met, because of that one round.** The rule asks every branch round to
+  fall within `main`'s min–max. The median is used because of how often that rule fails by chance.
+  For two identical distributions, all four samples of one fall inside the other's four-sample
+  range with probability 4/8 × 3/7 ≈ 21%. The min–max rule therefore rejects identical code most
+  of the time.
+
+### Gate decision
+
+Decided by the supervisor under the owner's delegation, 2026-12-05.
+
+- **The criterion is restated.** Torpor must stay within 2% of hand-written `DbDataReader` code
+  in the same run, by P50 (median). There must also be no regression against `main` beyond the
+  measured noise floor.
+  - "Within 2% of the sealed reader" becomes informative only. With the identical baseline,
+    hand-written code through `DbDataReader` is itself 1.6 to 3.0% from the sealed reader, on
+    `main` too.
+- **Torpor's direct shape passes:** −0.4, +1.7 and +0.1% on Native AOT x64, −0.2 to +0.8% on
+  Native AOT arm64, and level under JIT.
+- **Accepted exception, not "within noise": the session's tracker shape under Native AOT x64.**
+  - It fails the criterion in two of three runs (+2.6, +2.8 and +1.8% against hand-written
+    `DbDataReader` code).
+  - It is slower than `main` in all five measurements.
+  - It costs about 2 ns (0.7%) on arm64, with tight launches, and an estimated 6 to 13 ns on x64,
+    on get-by-id under Native AOT.
+  - It is accepted as a trade for a clear JIT win, a key read once, and a `Load` that no longer
+    hydrates tracked rows.
+  - Exit condition: a Phase 5 item. Inspect the ILC output of the tracker's `Load` path on `main`
+    and on the branch, name the cause, then fix it or record that there is no fix, before
+    `Materialize`'s shape is fixed.
 
 ## Not measured, and why
 

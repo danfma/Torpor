@@ -292,7 +292,7 @@ To continue with zero context:
   local.
 
 ## Phase 3: Neutral SQL AST under the existing statements
-Status: In progress
+Status: Complete
 
 - [x] Implement the minimal AST per ADR-0006 Decision 1. The nodes are public, sealed and
   immutable, under `SqlStatement` and `SqlExpression` (`Torpor.Sql.Syntax`), with internal base
@@ -345,7 +345,7 @@ Status: In progress
   rejects an empty mask, an ordinal outside the shape and a key ordinal (moved from
   `PostgreSqlDialect.Update`; tests moved with them). Structural checks belong to the node
   factories.
-- [ ] Hydration contract (ADR-0006 Decision 8): `IColumnMap` with `OrderedColumns` and
+- [x] Hydration contract (ADR-0006 Decision 8): `IColumnMap` with `OrderedColumns` and
   `ColumnMap`; `ReadId<TColumns>` and `Hydrate<TColumns>(reader, columns, id)` in
   `IEntityPersistence` and the generator; `Get` reads the key once (`ReadId`) and probes the
   identity map again only when the row's key differs from the requested one (non-binary
@@ -363,19 +363,22 @@ Status: In progress
     - a key read as null.
 
     Mutation: probing only when the keys are equal fails 4 of the 6 collation tests.
-  - **Not ticked: the gate decision is with the owner.** Benchmark 0002, "Phase 3: the new
-    hydration contract", compares per row by P50 against the sealed reader, with one harness on
-    both sides:
-    - JIT x64: Torpor −2.5 to +2.1%, the tracker shape −1.1 to +2.8%, both closer than `main`'s
-      rows.
-    - Native AOT x64: Torpor +1.0 to +3.2%, the tracker shape +3.4 to +4.3%. On `main` they are
-      +0.7 to +2.1% and +1.6 to +2.6%.
-    - Native AOT arm64, local and quiet: Torpor +2.3 to +2.7% against the sealed row, level with
-      hand-written `DbDataReader` code. The tracker shape is +3.5 to +3.8%, about 2 ns slower than
-      `main`'s. The sealed row is 1.6 to 3.0% ahead of hand-written `DbDataReader` code on both
-      sides.
-    - The local JIT gate (load-modify-flush) is pending, to be rerun on an idle machine. The first
-      attempt ran under load and is withdrawn.
+  - **Gate decision (supervisor, under the owner's delegation, 2026-12-05).**
+    - **The criterion is restated.** Torpor must stay within 2% of hand-written `DbDataReader`
+      code in the same run, by P50 (median), with no regression against `main` beyond the noise
+      floor. "Within 2% of the sealed reader" becomes informative only: with the identical
+      baseline, hand-written `DbDataReader` code is itself 1.6 to 3.0% from it, on `main` too.
+    - **Torpor's direct shape passes:** Native AOT x64 −0.4, +1.7 and +0.1%; Native AOT arm64
+      −0.2 to +0.8%; level under JIT.
+    - **Accepted exception: the session's tracker shape under Native AOT x64.**
+      - It fails the criterion in two of three runs (+2.6, +2.8 and +1.8%).
+      - It is slower than `main` in all five measurements: about 2 ns (0.7%) on arm64, and an
+        estimated 6 to 13 ns on x64.
+      - It is accepted for the JIT win, the key read once, and `Load` no longer hydrating tracked
+        rows. The exit condition is the first item of Phase 5.
+    - Local JIT gate: get by id passes. Load-modify-flush passes on the median of four rounds
+      (about 753.7 against 779.1 µs), though one round is 2.3% above `main`'s slowest.
+    - Details: benchmark 0002, "Phase 3: the new hydration contract".
 - [x] Rewrite the `Torpor.Samples.Tests` assertions that call `PostgreSqlDialect.Instance.Update`
   (`OrderPersistenceTests`, `InvoicePersistenceTests`, `SprawlPersistenceTests`). That method
   disappears, and building the same `UPDATE` from public nodes would duplicate the internal
@@ -404,8 +407,74 @@ Status: In progress
   runner benchmarks one commit per sandbox). Pass when the branch's allocated bytes and means fall
   within `main`'s observed run-to-run range (ADR-0004 recorded 5.51–5.54 KB for load-modify-flush).
 
+Result (2026-12-05), on `refactor/hydration-contract` at `564cf99` and later:
+
+- Build 0/0; 954 tests with 0 failed (47 skipped: the Native AOT suite, which runs through its
+  script); `scripts/test-npgsql-aot.sh` exit 0, 47/47, 0 IL warnings; csharpier exit 0.
+- Byte-identical statements: `EntityStatementsGoldenTests.RendersEveryStatementByteIdenticalToMain`
+  (slice A, #30).
+- Hydration:
+  - The rows, including a new `TorporColumnMap` row, ran on `main` and on the branch with one
+    harness.
+  - Cloud: JIT and Native AOT x64, three complete runs each. Locally: Native AOT arm64, two
+    pairs.
+  - Judged by the restated criterion. The direct shape passes. The session's tracker shape under
+    Native AOT x64 is an accepted exception (see item 3 and benchmark 0002).
+- Local JIT gate: get by id passes. Load-modify-flush passes on the median of rounds; the strict
+  min–max rule fails on one round.
+
 ### Phase Summary
-_(write when phase completes)_
+Complete. Slice A landed in PR #30 (`a26326f`). Slice B is on `refactor/hydration-contract`:
+`737a990`, `7dd65d0`, `564cf99` and the documentation commits.
+
+What was done:
+
+- **Slice A (#30).** The entity statements come from a public, immutable SQL syntax tree under
+  `Torpor.Sql.Syntax`.
+  - The nodes are `SelectStatement`, `InsertStatement`, `UpdateStatement`, `ColumnReference`,
+    `ParameterReference`, `Equality` and `Conjunction`, plus `Assignment`. Validating factories
+    create them.
+  - Each node's `Accept(SqlTextWriter)` renders it through the writer's `ISqlDialect`, by double
+    dispatch.
+  - `EntityStatementSyntax` builds the statements from an `EntityShape`.
+  - The rendered text is byte-identical to before, and the samples assert the SQL the session
+    sends.
+- **Slice B.** `IColumnMap` (`Torpor.Sql`) has two structs: `OrderedColumns`, which folds to
+  constant ordinals, and `ColumnMap`, a resolved, internally created map.
+  - `IEntityPersistence` has `ReadId<TColumns>` and `Hydrate<TColumns>(reader, columns, id)`. The
+    generator emits one ordinal local per column.
+  - `Get` reads the key once. It probes the identity map again only when the row's key differs
+    from the requested one, which covers non-binary collations, so `Load` no longer hydrates a
+    tracked row.
+  - A key that reads as null is a Torpor error.
+  - Tests cover the collation case on a fake database and on PostgreSQL with an ICU collation,
+    plus `ColumnMap` hydration under Native AOT and a key that is not the first column.
+
+Key decisions:
+
+- **Breaks.** `ISqlDialect` and `IEntityPersistence` broke, marked `!`. `IColumnMap` may be
+  implemented outside Torpor and grows only by default interface members.
+- **The gate criterion is restated, with one accepted exception** (item 3): Torpor against
+  hand-written `DbDataReader` code. The exception is the session's tracker shape under Native
+  AOT x64.
+- **`IProjection.Read` keeps the concrete `ColumnMap`,** because a projection always matches by
+  name (ADR-0006, Decision 7 note).
+- **The benchmark method changed.** `main` and a branch are compared with one harness (benchmark
+  0002 lists the allowed differences). Every run is reported, per row, with P50 and the launch
+  spread.
+
+To continue with zero context:
+
+- **Phase 4** (native SQL, scalars and commands) does not depend on the hydration contract. It
+  starts from ADR-0006 Decisions 3 to 6, 9, 10 and 12. Placeholders come from the binder's
+  `PlaceholderStyle`, not from the dialect (Decision 1).
+- **Before Phase 5 fixes `Materialize`,** do its first item: the ILC inspection of the tracker's
+  `Load` path.
+- **Benchmarks.** Run cloud runs through `scripts/run-benchmarks-cloud.sh`, which supports JIT and
+  Native AOT, at most four sandboxes at a time, and confirm that `sbx --cloud ls` is empty
+  afterwards. Run local benchmarks only with the 1-minute load below about 4. Docker Desktop must
+  be running.
+- **csharpier.** Judge `dotnet csharpier check .` by its exit code, not by its last line.
 
 ## Phase 4: native SQL, scalars and commands
 Status: Not started
@@ -512,6 +581,17 @@ _(write when phase completes)_
 ## Phase 5: native SQL, tracked entity results
 Status: Not started
 
+- [ ] Before `Materialize`'s shape is fixed: name the cause of the Native AOT cost of the tracker's
+  `Load` path (Phase 3's accepted exception: about 2 ns on arm64, an estimated 6 to 13 ns on x64,
+  per get-by-id). Queries repeat that call per row, which is why it comes first.
+  - Inspect the ILC output of that path on `main` and on the branch. `main` also calls static
+    abstract `Hydrate` and `IdOf` from shared code, so a dictionary lookup alone does not explain
+    the cost. The hypothesis is the instantiation of the generic method `Hydrate<TColumns>` (and
+    `ReadId<TColumns>`) from canonical code.
+  - Then fix it, or record that there is no fix. Moving the row loop into the tracker does not
+    help get-by-id.
+  - The `ColumnMap` row already sits at the limit: +2.15, +1.8 and +1.7% against hand-written
+    `DbDataReader` code on Native AOT x64 (benchmark 0002).
 - [ ] `AddEntity<T>()` returning `ISQLQuery<T>`: hydration through the generated persistence
   classes with the column map of ADR-0006 Decision 8 (`ReadId`, then `TryFind`, then `Hydrate`),
   identity-map reuse without overwriting, dirty checking afterwards.
