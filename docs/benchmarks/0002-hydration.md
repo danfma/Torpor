@@ -356,10 +356,15 @@ under Native AOT) shows the 1 to 2% in a profile. Keep `DbDataReader` in ADR-000
 
 ## Phase 3: the new hydration contract (`ReadId<TColumns>` and `Hydrate<TColumns>`)
 
-Measured on 2026-12-05 for Phase 3, item 3 (ADR-0006, Decision 8): `main` (`a26326f`) against
-`refactor/hydration-contract` (`564cf99`). **Development notes, not a public claim.**
+Measured on 2026-12-05 for Phase 3, item 3 (ADR-0006, Decision 8): `main` (`a26326f`) against the
+slice B branch before its last review round. **Development notes, not a public claim.**
 
-**The first measurement is withdrawn.** The first version of this section (`0b9f727`) compared
+The merged code differs from the measured code in two ways that leave the measured path alone. The
+generator refactor that came later emits identical code. The other change is `ColumnMap`'s
+non-allocating duplicate check, which runs only when a map is built, not in any measured row.
+
+**The first measurement is withdrawn.** The first version of this section, superseded in the same
+pull request, compared
 `main` and the branch through different hand-written code: only the branch's copy was rewritten
 to read the key first. It also used different tracker replicas, reran Native AOT selectively, and
 pooled the rows. Its conclusions are withdrawn:
@@ -627,7 +632,8 @@ P50 against the same run's sealed row / against its hand-written `DbDataReader` 
 
 - Run by the supervisor on 2026-12-05: Apple M1 Pro, `scripts/run-benchmarks.sh --filter
   '*GetByIdBenchmarks.Torpor' '*LoadModifyFlushBenchmarks.Torpor'`.
-- Commits measured: `main` at `2beca11` (`origin/main` at the time) and the branch at `1498d3e`.
+- Commits measured: `main` at `2beca11` (`origin/main` at the time), and the branch with the same
+  code as the cloud runs (only documentation had changed since).
   They ran in four interleaved rounds.
 - 1-minute load at each start: 2.65 in round 1, then 4.17 to 4.99 in rounds 2 to 4. Rounds 2 to
   4 broke the load rule (below about 4).

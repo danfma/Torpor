@@ -292,7 +292,9 @@ To continue with zero context:
   local.
 
 ## Phase 3: Neutral SQL AST under the existing statements
-Status: Complete
+Status: Complete (with an accepted exception: the session's tracker shape under Native AOT x64
+sits at the 2% limit, on `main` too; exit via Phase 5's ILC item. Criteria restated after
+measurement, see item 3.)
 
 - [x] Implement the minimal AST per ADR-0006 Decision 1. The nodes are public, sealed and
   immutable, under `SqlStatement` and `SqlExpression` (`Torpor.Sql.Syntax`), with internal base
@@ -351,8 +353,8 @@ Status: Complete
   identity map again only when the row's key differs from the requested one (non-binary
   collation: `Get("ABC")` returning the tracked `"abc"`, with a test); `Load` no longer hydrates a
   tracked row.
-  - Implemented on `refactor/hydration-contract`: `737a990`, review fixes in `7dd65d0` and
-    `564cf99`. Tests:
+  - Implemented in the Phase 3 slice B pull request (the hydration contract, merged after #30),
+    with two review rounds. Tests:
     - generator tests for the emitted `ReadId`/`Hydrate<TColumns>`, with one ordinal local per
       column;
     - `ColumnMapTests`;
@@ -389,7 +391,7 @@ Status: Complete
       shape passes; and no regression is established. No JIT advantage is claimed: `main`'s JIT
       tracker numbers are unreliable (benchmark 0002, "Reading").
     - **Local JIT gate:** passes on the median of four interleaved rounds.
-      - The commits were `main` `2beca11` and the branch `1498d3e`.
+      - The commits were `main` `2beca11` and the branch with the code the cloud runs measured.
       - Get by id is within `main`'s range. Load-modify-flush is about 753.7 against 779.1 µs.
       - Caveats: rounds 2 to 4 started at a 1-minute load of 4.17 to 4.99, above the rule. The pass
         rule was changed after the run, from min–max to the median of rounds (see the Verification
@@ -433,7 +435,7 @@ Status: Complete
       four-sample min–max with probability 4/8 × 3/7 ≈ 21%. The min–max rule therefore rejects
       identical code most of the time.
 
-Result (2026-12-05), on `refactor/hydration-contract` at `564cf99` and later:
+Result (2026-12-05), on the slice B branch as merged:
 
 - Build 0/0; 954 tests with 0 failed (47 skipped: the Native AOT suite, which runs through its
   script); `scripts/test-npgsql-aot.sh` exit 0, 47/47, 0 IL warnings; csharpier exit 0.
@@ -449,15 +451,15 @@ Result (2026-12-05), on `refactor/hydration-contract` at `564cf99` and later:
     - Torpor (`ColumnMap`) does not pass in two of six runs; it is unused until Phase 5.
     - The session's tracker shape is at the 2% limit under Native AOT x64 on both sides. It is an
       accepted exception, not established as a regression.
-- Local JIT gate (`main` `2beca11`, branch `1498d3e`): passes on the median of rounds, with
+- Local JIT gate (`main` `2beca11` against the slice B branch): passes on the median of rounds, with
   caveats.
   - Rounds 2 to 4 started above the load rule.
   - The min–max rule as written fails on one load-modify-flush round. It was replaced by the
     median rule after the run.
 
 ### Phase Summary
-Complete. Slice A landed in PR #30 (`a26326f`). Slice B is on `refactor/hydration-contract`:
-`737a990`, `7dd65d0`, `564cf99` and the documentation commits.
+Complete. Slice A landed in PR #30 (`a26326f`). Slice B, the hydration contract, merged after #30
+in its own pull request.
 
 What was done:
 
@@ -624,6 +626,9 @@ Status: Not started
     `ReadId<TColumns>`) from canonical code.
   - Then fix it, or record that there is no fix. Moving the row loop into the tracker does not
     help get-by-id.
+  - The column-map resolver validates what `ColumnMap`'s constructor cannot see: one entry per
+    shape column (the shape's column count) and every reader ordinal below the reader's
+    `FieldCount`. The constructor only rejects an empty map, negative ordinals and repeats.
   - Benchmark the real Phase 5 shape: the tracker path over a `ColumnMap`
     (`Materialize(DbDataReader, ColumnMap)`), against the same harness's hand-written rows.
     Phase 3's `TorporColumnMap` row measured only the direct call, and it already did not pass in

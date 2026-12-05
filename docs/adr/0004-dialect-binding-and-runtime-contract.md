@@ -7,6 +7,9 @@
   internal `EntityStatementSyntax` now builds the entity statements, owns their parameter order and
   rejects a key ordinal in an update. The text below describes the design as decided on
   2026-12-03; where it names those dialect methods, read `EntityStatementSyntax`.
+- **Amended by ADR-0006, Decision 8 (2026-12-05):** `IEntityPersistence.Hydrate(DbDataReader)`
+  was replaced by `ReadId<TColumns>(reader, columns)` and `Hydrate<TColumns>(reader, columns, id)`, with `TColumns : struct, IColumnMap`. The key is read once; `Hydrate` receives it and never reads the
+  key column. Where the text below shows `Hydrate(DbDataReader)`, read that pair.
 - **Risks addressed:** specification §7 risks 11 and 12; risk 13 only as a constraint (no lazy
   loading here)
 - **Closes ADR-0002 open items:** the provisional read path, NULL and converters, the
@@ -22,7 +25,7 @@ What Phase 2 generates today, per mapping (`OrderMapping` → `OrderPersistence`
 
 - `internal readonly struct OrderSnapshot` and `internal static class OrderPersistence` with
   `Table`, `Columns`, `Hydrate(DbDataReader)`, `Capture`, `IsDirty`, `Verify` and private
-  `[UnsafeAccessor]` declarations.
+  `[UnsafeAccessor]` declarations. *(Since ADR-0006, 2026-12-05: `ReadId<TColumns>(reader, columns)` and `Hydrate<TColumns>(reader, columns, id)`, with `TColumns : struct, IColumnMap`, Decision 8.)*
 - `Hydrate` reads every column with `reader.GetFieldValue<T>(ordinal)`, then applies
   `TConverter.FromProvider` through a static-abstract helper. NULL is short-circuited before the
   converter (`IsDBNull ? default(T?) : …`), so **a converter never sees NULL**.
@@ -250,6 +253,10 @@ public interface IEntityPersistence<TEntity, TId, TSnapshot>
 {
     static abstract EntityShape Shape { get; }
     static abstract TEntity Hydrate(DbDataReader reader);
+    // Since ADR-0006, 2026-12-05 (Decision 8): replaced by
+    //   static abstract TId ReadId<TColumns>(DbDataReader reader, TColumns columns)
+    //   static abstract TEntity Hydrate<TColumns>(DbDataReader reader, TColumns columns, TId id)
+    // where TColumns : struct, IColumnMap.
     static abstract TSnapshot Capture(TEntity entity);
     static abstract TId IdOf(TEntity entity);
     static abstract ColumnSet Changes(TEntity entity, in TSnapshot snapshot);

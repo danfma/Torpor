@@ -941,7 +941,8 @@ static abstract TEntity Hydrate<TColumns>(DbDataReader reader, TColumns columns,
     `NpgsqlRowBenchmarks`, under JIT and Native AOT. See `docs/benchmarks/0002-hydration.md`.
   - *Outcome and gate decision, 2026-12-05 (Phase 3, benchmark 0002, "Phase 3: the new hydration
     contract"). Decided by the supervisor under the owner's delegation, and restated after review.*
-    - **The first measurement is withdrawn.** It is in `0b9f727`, and its hand-written baseline
+    - **The first measurement is withdrawn.** It was an earlier version of benchmark 0002's
+      section, superseded in the same pull request, and its hand-written baseline
       differed between `main` and the branch. The corrected runs use one baseline. That gives
       three cloud runs each, on x64 under JIT and Native AOT, and two local Native AOT arm64
       pairs.
