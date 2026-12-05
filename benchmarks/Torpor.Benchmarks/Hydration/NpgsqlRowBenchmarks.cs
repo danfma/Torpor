@@ -86,8 +86,9 @@ public class NpgsqlRowBenchmarks : IDisposable
 
     /// <summary>
     /// The same generated code over a resolved <see cref="ColumnMap"/> (each shape ordinal mapped to
-    /// itself), so every ordinal is an array read instead of a constant: what Phase 5's queries will
-    /// pay per column.
+    /// itself), so every ordinal is an array read instead of a constant. It measures the direct,
+    /// statically dispatched call; Phase 5's queries will reach it through the tracker's shared
+    /// generic code, which this row does not measure.
     /// </summary>
     [Benchmark]
     public Order TorporColumnMap() =>

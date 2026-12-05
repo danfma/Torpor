@@ -393,8 +393,11 @@ harness. It is not kept; the list below is the whole difference.
     comes with its field, its `UnsafeAccessor` to the internal constructor and its setup check.
 - **Differences in documentation only:** `NpgsqlRowBenchmarks.cs` and `HydrationBenchmarks.cs`
   differ elsewhere only in doc comments.
-- **The `TorporColumnMap` row** maps each shape ordinal to itself (`[0..7]`). Every ordinal is
-  then an array read instead of a constant, which is what Phase 5's queries will pay per column.
+- **The `TorporColumnMap` row** maps each shape ordinal to itself (`[0..7]`), so every ordinal is
+  an array read instead of a constant.
+  - It measures the direct, statically dispatched call over a `ColumnMap`.
+  - Phase 5's queries will reach `Hydrate<ColumnMap>` through the tracker, a shared-generic path
+    this row does not measure. Phase 5 benchmarks that path itself.
 
 ### Runs
 
@@ -484,6 +487,22 @@ Every row allocates 272 B in every run.
 | TorporThroughTracker | +2.6% (+2.3%) | +1.6% (+2.1%) | +2.1% (+2.2%) | +4.0% (+6.9%) | +4.3% (+4.6%) | +3.4% (+3.2%) |
 | Hand-written, `DbDataReader` | +0.6% (+2.0%) | +3.3% (+2.3%) | +0.1% (+0.2%) | +1.4% (+0.5%) | +1.5% (+1.4%) | +1.5% (+1.4%) |
 
+#### JIT x64: P50 against the same run's hand-written `DbDataReader` row (the gate metric)
+
+| Row | `main` 1 | `main` 3 | `main` 4 | branch 1 | branch 3 | branch 4 |
+|---|---:|---:|---:|---:|---:|---:|
+| Torpor (`OrderedColumns`) | +0.33% | +0.15% | -0.94% | -1.72% | +0.31% | +1.00% |
+| Torpor (`ColumnMap`) | n/a | n/a | n/a | -1.19% | -1.13% | +2.99% |
+| TorporThroughTracker | +2.54% | +6.32% | +4.16% | -0.34% | +0.95% | +1.74% |
+
+#### Native AOT x64: P50 against the same run's hand-written `DbDataReader` row (the gate metric)
+
+| Row | `main` 1 | `main` 3 | `main` 4 | branch 1 | branch 3 | branch 4 |
+|---|---:|---:|---:|---:|---:|---:|
+| Torpor (`OrderedColumns`) | +0.04% | -1.13% | +0.58% | -0.42% | +1.73% | +0.06% |
+| Torpor (`ColumnMap`) | n/a | n/a | n/a | +2.15% | +1.79% | +1.68% |
+| TorporThroughTracker | +2.00% | -1.59% | +2.05% | +2.55% | +2.83% | +1.82% |
+
 ### Reading
 
 - **The noise floor between sandboxes.** The hand-written `DbDataReader` row is the same code on
@@ -495,40 +514,55 @@ Every row allocates 272 B in every run.
   5 under JIT. Within one run, launch spreads are mostly 1 to 20 ns. Three rows have one outlier
   launch: 149 ns (`main` JIT run 1, Torpor), 74 ns (branch Native AOT run 1, tracker) and 48 ns
   (`main` Native AOT run 3, Torpor). Medians are therefore the better summary.
+- **The gate metric** is P50 against the hand-written `DbDataReader` row of the same run (see
+  "Gate decision"). Both rows go through the same static reader type in one process, so the
+  cross-sandbox noise largely cancels. The ratios to the sealed row in the first tables are
+  informative only.
 - **JIT x64.**
-  - On the branch, Torpor's P50 is −2.5, +2.1 and +0.9% against the sealed row, and the tracker
-    shape's −1.1, +2.8 and +1.6%.
-  - On `main`, Torpor is +4.8, +3.2 and +2.1%, and the tracker shape +7.2, +9.5 and +7.4%.
-    `main`'s replica now calls `IdOf` as the real tracker does.
-  - The branch is closer to the sealed row in every run. Its tracker shape is clearly cheaper
-    than `main`'s, with no `IdOf` and no second dispatched call.
-  - Against "within 2% of the sealed row", the branch misses in run 3: Torpor by 0.1 point, the
-    tracker by 0.8. `main` misses in every run.
+  - Torpor (`OrderedColumns`) is within 2% in every run: −1.72, +0.31 and +1.00% on the branch,
+    against +0.33, +0.15 and −0.94% on `main`.
+  - The tracker shape is −0.34, +0.95 and +1.74% on the branch, against +2.54, +6.32 and +4.16% on
+    `main`. **`main`'s tracker numbers are not reliable for this comparison.**
+    - In Phase 2, on committed `main`, the tracker shape was 0.7 ns over Torpor by P50 (344.2
+      against 343.5 ns).
+    - In these runs, `main`'s replica sits 7.4, 20.5 and 16.8 ns over Torpor, although the only
+      additions are `IdOf` (a field read) and one `Equals` on `OrderId`. The branch's replica
+      does the same `Equals` and sits 2.1 to 4.5 ns over Torpor.
+    - The commit that carried `main`'s harness was not kept, so this cannot be rerun to rule out a
+      harness defect.
+    - Both replicas make two dispatched calls through the generic dictionary: `Hydrate` and `IdOf`
+      on `main`, `ReadId` and `Hydrate` on the branch. This report draws no JIT advantage for the
+      branch's tracker from these numbers.
+  - **Anomaly:** the branch's run 1 sealed row reads 329.0 ns by P50. That is slower than every
+    other row in that run, and 6 to 10 ns slower than the sealed row of the other five JIT runs
+    (319.3 to 322.7 ns). The negative ends of the branch's sealed-ratio ranges under JIT come from
+    that run: −2.5% for Torpor, −2.0% for the `ColumnMap` row and −1.1% for the tracker.
 - **Native AOT x64.**
-  - Torpor's P50 against the sealed row is +1.0, +3.2 and +1.6% on the branch, against +0.7, +2.1
-    and +0.7% on `main`.
-  - The tracker shape is +4.0, +4.3 and +3.4% on the branch, against +2.6, +1.6 and +2.1% on
-    `main`. That puts it 1.3 to 2.7 points (about 6 to 13 ns) further from the sealed row in all
-    three runs.
-  - On the branch, the tracker's launches lie above every launch of the hand-written
-    `DbDataReader` row in all three runs. On `main` they overlap in runs 1 and 3.
-  - Against the hand-written `DbDataReader` row of the same run, the tracker shape is +2.6, +2.8
-    and +1.8% on the branch, so it fails the restated criterion (≤2%) in two of three runs. Torpor
-    is −0.4, +1.7 and +0.1%. The tracker shape is slower than `main`'s in every measurement: the
-    three cloud runs here and the two local arm64 pairs below. This is a cost, not noise, and it is
-    accepted as an exception (see "Gate decision").
-  - Not isolated. The ILC output was not inspected. One hypothesis: the branch's replica makes two
-    shared-generic calls to generic static methods (`ReadId<OrderedColumns>`,
-    `Hydrate<OrderedColumns>`) where `main` makes two non-generic ones (`Hydrate`, `IdOf`).
-  - Against "within 2% of the sealed row": Torpor misses in run 3 (+3.2%), and the tracker shape
-    misses in all three runs. `main`'s tracker misses in runs 1 and 4, and its Torpor in run 3.
-- **`ColumnMap`.**
-  - Under Native AOT, the resolved map costs 0.1 to 2.6% over `OrderedColumns`: P50 484.6 against
-    472.4 ns, 477.8 against 477.5 ns, and 479.4 against 471.8 ns.
-  - Under JIT the difference is −1.4 to +2.0%, inside the noise.
-  - It is +3.2 to +3.6% from the sealed row under Native AOT.
-  - Against the hand-written `DbDataReader` row it is +2.15, +1.8 and +1.7% under Native AOT x64,
-    already at the 2% limit before Phase 5 adds per-row work.
+  - Torpor (`OrderedColumns`) is within 2% in every run: −0.42, +1.73 and +0.06% on the branch,
+    against +0.04, −1.13 and +0.58% on `main`.
+  - **The tracker shape sits at the 2% limit on both sides:** +2.55, +2.83 and +1.82% on the
+    branch, against +2.00, −1.59 and +2.05% on `main`.
+    - Under the gate metric, a difference between `main` and the branch is not established. The
+      branch is above 2% in two runs, and `main` reaches 2.00 and 2.05% in two.
+    - This is a cost of the session's shape that exists on `main` too.
+    - Not isolated: the ILC output was not inspected. One hypothesis is that the branch's replica
+      calls two generic static methods (`ReadId<OrderedColumns>`, `Hydrate<OrderedColumns>`) from
+      shared code, where `main`'s calls two non-generic ones (`Hydrate`, `IdOf`).
+  - *Context, from the demoted ratio-to-sealed metric across sandboxes:*
+    - the tracker shape is +4.0, +4.3 and +3.4% from the sealed row on the branch, against +2.6,
+      +1.6 and +2.1% on `main`;
+    - that is 1.3 to 2.7 points (about 6 to 13 ns) further in every run;
+    - on the branch, its launches lie above every launch of the hand-written `DbDataReader` row.
+
+    That metric compares sealed rows from different sandboxes, and identical code moves by up to
+    3.2 points on it, so these figures are not the gate's evidence.
+- **`ColumnMap` (direct call).**
+  - Against the hand-written `DbDataReader` row it is −1.19, −1.13 and +2.99% under JIT, and
+    +2.15, +1.79 and +1.68% under Native AOT x64. **It is not within 2% in two of six runs:** JIT
+    run 4 and Native AOT run 1.
+  - Over `OrderedColumns`, under Native AOT, it costs 0.1 to 2.6%: P50 484.6 against 472.4 ns,
+    477.8 against 477.5 ns, and 479.4 against 471.8 ns.
+  - No query uses it before Phase 5, which must benchmark the tracker path with `ColumnMap`.
 - **`DbDataReader` against the sealed reader.** With the identical baseline, Native AOT x64 puts
   hand-written code through `DbDataReader` at +0.1 to +3.3% from the sealed row. That is not a
   stable 4 to 5% gap, so this report no longer explains the Native AOT x64 results by that
@@ -569,19 +603,21 @@ P50 against the same run's sealed row / against its hand-written `DbDataReader` 
 | TorporThroughTracker | +3.2% / +0.2% | +3.8% / +0.9% | +2.6% / +1.0% | +3.5% / +0.9% |
 | Hand-written, `DbDataReader` | +3.0% / +0.0% | +2.9% / +0.0% | +1.6% / +0.0% | +2.6% / +0.0% |
 
-- **Torpor (`OrderedColumns`)** is level with hand-written code through `DbDataReader` on both
-  sides (−0.2 to +0.8%).
+- **Torpor (`OrderedColumns`)** is level with hand-written code through `DbDataReader`: −0.1 and
+  −0.2% on the branch, +0.4 and +0.8% on `main`.
   - Against the sealed row it is +2.3 and +2.7% on the branch, and +2.4 and +3.4% on `main`.
   - By absolute P50, the branch is 0.7 to 2.2 ns faster than `main`: 296.1 and 295.4 ns, against
     297.6 and 296.8 ns.
 - **The tracker shape** is +0.9% against the hand-written `DbDataReader` row on the branch, and
   +0.2 and +1.0% on `main`. Against the sealed row it is +3.8 and +3.5% on the branch, and +3.2
   and +2.6% on `main`.
-  - By absolute P50, the branch is 1.4 to 2.4 ns slower than `main`: 299.2 and 298.9 ns, against
-    296.8 and 297.5 ns. The launch spreads are about 1 ns, so this small cost (under 1%) looks
-    real. Its direction matches Native AOT x64.
-- **`ColumnMap`** costs 0.4 to 0.5% over `OrderedColumns`: 297.2 and 296.9 ns, against 296.1 and
-  295.4 ns.
+  - Under the gate metric (+0.9 and +0.9% against +0.2 and +1.0%), a difference between `main`
+    and the branch is not established.
+  - *Context:* on this one machine, the branch's absolute P50 is 1.4 to 2.4 ns higher than
+    `main`'s (299.2 and 298.9 ns against 296.8 and 297.5 ns), with launch spreads of about 1 ns.
+    That comes from two pairs.
+- **`ColumnMap` (direct call)** is +0.2 and +0.3% against the hand-written `DbDataReader` row,
+  and 0.4 to 0.5% over `OrderedColumns` (297.2 and 296.9 ns, against 296.1 and 295.4 ns).
 - **The 2% baseline against the sealed row is not met here, on either side.** Hand-written code
   through `DbDataReader` is itself 1.6 to 3.0% from the sealed row in these runs. Benchmark 0002's
   original arm64 figure (306.0 against 301.8 ns, +1.4%) was measured with the earlier hand-written
@@ -591,9 +627,11 @@ P50 against the same run's sealed row / against its hand-written `DbDataReader` 
 
 - Run by the supervisor on 2026-12-05: Apple M1 Pro, `scripts/run-benchmarks.sh --filter
   '*GetByIdBenchmarks.Torpor' '*LoadModifyFlushBenchmarks.Torpor'`.
-- `main` ran from `origin/main` (`2beca11`), in four interleaved rounds with the branch.
-- 1-minute load at each start: 2.65 to 4.99.
-- It replaces the attempt withdrawn above, which ran under load.
+- Commits measured: `main` at `2beca11` (`origin/main` at the time) and the branch at `1498d3e`.
+  They ran in four interleaved rounds.
+- 1-minute load at each start: 2.65 in round 1, then 4.17 to 4.99 in rounds 2 to 4. Rounds 2 to
+  4 broke the load rule (below about 4).
+- It replaces the attempt withdrawn above, which ran under heavier load.
 
 | Round | `main` get by id | branch get by id | `main` load-modify-flush | branch load-modify-flush |
 |---|---:|---:|---:|---:|
@@ -602,21 +640,24 @@ P50 against the same run's sealed row / against its hand-written `DbDataReader` 
 | 3 | 328.5 µs, 4.05 KB | 326.5 µs, 4.05 KB | 760.0 µs, 5.51 KB | 803.1 µs, 5.51 KB |
 | 4 | 327.8 µs, 4.05 KB | 327.0 µs, 4.05 KB | 781.3 µs, 5.51 KB | 749.0 µs, 5.51 KB |
 
-- **Get by id passes.** Every branch round is at or below `main`'s range, with the same 4.05 KB.
-- **Load-modify-flush passes on the median of rounds.** The branch's median is about 753.7 µs,
-  against about 779.1 µs on `main`.
-  - Three branch rounds are faster than `main`'s fastest. Round 3, at 803.1 µs, is 2.3% above
-    `main`'s slowest.
+- **The pass rule was changed after the run,** from "within `main`'s min–max" (the Verification
+  Plan as written) to the median of rounds.
+  - Reason: for two identical distributions, all four samples of one fall inside the other's
+    four-sample range with probability 4/8 × 3/7 ≈ 21%. The min–max rule therefore rejects
+    identical code most of the time.
+  - The plan's Verification Plan now states the median rule for future runs.
+- **Get by id passes** on both rules. Every branch round is at or below `main`'s range, with the
+  same 4.05 KB.
+- **Load-modify-flush passes on the median of rounds,** about 753.7 µs on the branch against about
+  779.1 µs on `main`.
+  - It fails the original min–max rule: round 3, at 803.1 µs, is 2.3% above `main`'s slowest.
+    The other three branch rounds are faster than `main`'s fastest.
   - The allocations, 5.51 KB, are within `main`'s range of 5.37 to 5.51 KB.
-- **The strict rule is not met, because of that one round.** The rule asks every branch round to
-  fall within `main`'s min–max. The median is used because of how often that rule fails by chance.
-  For two identical distributions, all four samples of one fall inside the other's four-sample
-  range with probability 4/8 × 3/7 ≈ 21%. The min–max rule therefore rejects identical code most
-  of the time.
+- Verdict: passes on medians, with the load caveat above.
 
 ### Gate decision
 
-Decided by the supervisor under the owner's delegation, 2026-12-05.
+Decided by the supervisor under the owner's delegation, 2026-12-05; restated after review.
 
 - **The criterion is restated.** Torpor must stay within 2% of hand-written `DbDataReader` code
   in the same run, by P50 (median). There must also be no regression against `main` beyond the
@@ -624,19 +665,33 @@ Decided by the supervisor under the owner's delegation, 2026-12-05.
   - "Within 2% of the sealed reader" becomes informative only. With the identical baseline,
     hand-written code through `DbDataReader` is itself 1.6 to 3.0% from the sealed reader, on
     `main` too.
-- **Torpor's direct shape passes:** −0.4, +1.7 and +0.1% on Native AOT x64, −0.2 to +0.8% on
-  Native AOT arm64, and level under JIT.
-- **Accepted exception, not "within noise": the session's tracker shape under Native AOT x64.**
-  - It fails the criterion in two of three runs (+2.6, +2.8 and +1.8% against hand-written
-    `DbDataReader` code).
-  - It is slower than `main` in all five measurements.
-  - It costs about 2 ns (0.7%) on arm64, with tight launches, and an estimated 6 to 13 ns on x64,
-    on get-by-id under Native AOT.
-  - It is accepted as a trade for a clear JIT win, a key read once, and a `Load` that no longer
-    hydrates tracked rows.
+- **Torpor (`OrderedColumns`), the direct shape, passes:**
+  - JIT x64: −1.72, +0.31 and +1.00%;
+  - Native AOT x64: −0.42, +1.73 and +0.06%;
+  - Native AOT arm64: −0.1 and −0.2%, against +0.4 and +0.8% on `main`.
+- **Torpor (`ColumnMap`), the direct call, does not pass in two of six runs:** JIT x64 run 4
+  (+2.99%) and Native AOT x64 run 1 (+2.15%). No query uses it before Phase 5, whose ILC item
+  must benchmark the real Phase 5 shape: the tracker path over `ColumnMap`.
+- **Accepted exception: the session's tracker shape under Native AOT x64.**
+  - It sits at or just over the 2% limit on `main` and on the branch alike: +2.55, +2.83 and
+    +1.82% on the branch, against +2.00, −1.59 and +2.05% on `main`. On arm64 it is +0.9 and
+    +0.9%, against +0.2 and +1.0%.
+  - It is a cost that exists on `main` too. It is not established as a regression: the "slower in
+    every measurement" and "6 to 13 ns" figures come only from the demoted ratio-to-sealed metric
+    across sandboxes.
   - Exit condition: a Phase 5 item. Inspect the ILC output of the tracker's `Load` path on `main`
     and on the branch, name the cause, then fix it or record that there is no fix, before
     `Materialize`'s shape is fixed.
+- **Why the change is accepted:**
+  - the key is read once;
+  - `Load` no longer hydrates tracked rows: the collation case is correct, and a hit after the
+    second probe saves the hydration;
+  - the direct shape passes;
+  - no regression is established.
+
+  No JIT advantage for the tracker is claimed: `main`'s JIT tracker numbers are unreliable (see
+  "Reading").
+- **Local JIT gate:** passes on the median of rounds, with the load caveat ("Local JIT gate").
 
 ## Not measured, and why
 

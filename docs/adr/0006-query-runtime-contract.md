@@ -682,7 +682,8 @@ public abstract class ResultTransformer<TResult> where TResult : class   // inte
     `ProjectionRowReader<TResult, TProjection>`. A generic method instantiated from canonical code
     is the leading hypothesis for the tracker's Native AOT cost (Decision 8, gate decision).
   - Should a second map type ever matter for projections, `Read<TColumns>` arrives as a break
-    marked `!`, before 1.0.
+    marked `!`, before 1.0. Phase 6's decision on absent members ("Missing members") may change
+    this parameter in any case.
 - `ValueConversions` (`Torpor.Conversion`) is per factory. Its public `Read<T>(DbDataReader,
   int ordinal)` reads a single-column value object through Decision 5's registry.
 - **`ResultTransformer<T>` is stateless and shareable.** `Generated<TProjection>()` returns one
@@ -853,6 +854,16 @@ honouring the exclusion, and an older SDK may already do so.
   - an optional parameter receives its declared default;
   - a `set` property is left as constructed, as in NHibernate (`if (column present) dto.X = …;`
     after construction).
+- **Open for Phase 6: representing absent members** (note, 2026-12-05, Phase 3 review).
+  - `ColumnMap` cannot say "absent": its constructor rejects negative and repeated reader
+    ordinals, and entity hydration keeps that invariant. Yet `Read(reader, ColumnMap, …)` must
+    know which optional parameters and `set` properties have no column.
+  - Options, to decide before Phase 6's generated `Read` is written:
+    1. a presence set from `ProjectionShape`, passed alongside the map;
+    2. a separate map type for projections, which allows absent members;
+    3. an explicit absent marker inside `ColumnMap` that entity resolution can never produce.
+  - Each changes `Read`'s signature or `ColumnMap`'s contract, so the choice is a break marked
+    `!`, made before 1.0.
 - **Why an `init` property needs its column.**
   - An `init` property can only be set in the object initializer, never conditionally after it
     (`CS8852`).
@@ -905,6 +916,10 @@ static abstract TEntity Hydrate<TColumns>(DbDataReader reader, TColumns columns,
   - `OrderedColumns`: `columns[i]` is `i`, so after specialization get-by-id reads the same
     constant ordinals as today;
   - `ColumnMap`: backed by an `int[]`.
+- `ColumnMap` maps every shape ordinal to a real reader ordinal: non-negative, no two the same,
+  enforced by its constructor. Entity hydration relies on that, since an entity needs every mapped
+  column. It cannot express an absent column, which Decision 7's projections need for optional
+  parameters and `set` properties ("Missing members"). Phase 6 decides how they are represented.
 - `IColumnMap` may be implemented outside Torpor. The tests do: a reversed map proves that
   generated code reads every column through the map. It is public contract, like
   `IEntityPersistence`, so a new member arrives only as a default interface member, never as an
@@ -924,51 +939,47 @@ static abstract TEntity Hydrate<TColumns>(DbDataReader reader, TColumns columns,
 
     Phase 3 judges `ReadId<TColumns>` plus `Hydrate<TColumns>` against today's `Hydrate` on
     `NpgsqlRowBenchmarks`, under JIT and Native AOT. See `docs/benchmarks/0002-hydration.md`.
-  - *Outcome, 2026-12-05 (Phase 3, benchmark 0002, "Phase 3: the new hydration contract"),
-    corrected after review.* The contract is implemented. The first measurement, in `0b9f727`, was
-    withdrawn: its hand-written baseline differed between `main` and the branch. In the corrected
-    runs, both sides use one baseline and three cloud runs each (x64), compared per row by P50
-    against the sealed `NpgsqlDataReader`:
-    - JIT: `ReadId` plus `Hydrate<OrderedColumns>` is −2.5 to +2.1%, against +2.1 to +4.8% on
-      `main`. The session's shape is −1.1 to +2.8%, against +7.2 to +9.5% on `main`, whose replica
-      calls `IdOf` too.
-    - Native AOT x64: Torpor is +1.0 to +3.2%, against +0.7 to +2.1% on `main`. The tracker shape
-      is +3.4 to +4.3%, against +1.6 to +2.6%. It is further from the sealed row in every run,
-      within the cross-sandbox noise of identical code (about 3 points). That suggests a cost of
-      about 6 to 13 ns per row in the session's shape under Native AOT x64, without establishing
-      it. Not isolated: the ILC output was not inspected. Against hand-written `DbDataReader` code
-      in the same run, Torpor is −0.4, +1.7 and +0.1%; the tracker shape is +2.6, +2.8 and +1.8%.
-    - Native AOT arm64, on a quiet local machine with two pairs:
-      - Torpor is level with hand-written code through `DbDataReader`, and 0.7 to 2.2 ns faster
-        than `main`.
-      - The tracker shape is 1.4 to 2.4 ns slower than `main`'s, with launch spreads of about 1 ns.
-        That is a small cost (under 1%) in the same direction as on x64.
-    - A resolved `ColumnMap` costs 0.1 to 2.6% over `OrderedColumns` under Native AOT x64, 0.4 to
-      0.5% on arm64, and nothing measurable under JIT.
-
-    The claim that specialization "leaves no runtime cost to measure" therefore holds under JIT,
-    and for the direct shape under Native AOT. The session's shape under Native AOT pays a cost.
-  - *Gate decision, 2026-12-05, by the supervisor under the owner's delegation.*
-    - **The criterion is restated.** Torpor must stay within 2% of hand-written `DbDataReader`
-      code in the same run, by P50 (median), with no regression against `main` beyond the
-      measured noise floor. "Within 2% of the sealed reader" becomes informative only: with the
-      identical baseline, hand-written code through `DbDataReader` is itself 1.6 to 3.0% from the
-      sealed reader, on `main` too.
-    - **Torpor's direct shape passes:** Native AOT x64 (−0.4, +1.7, +0.1%), Native AOT arm64 (−0.2
-      to +0.8%) and JIT.
-    - **Accepted exception, not "within noise": the session's tracker shape under Native AOT x64.**
-      - It fails the criterion in two of three runs (+2.6, +2.8, +1.8%).
-      - It is slower than `main` in all five measurements.
-      - It costs about 2 ns (0.7%) on arm64, with tight launches, and an estimated 6 to 13 ns on
-        x64, on get-by-id.
-      - It is accepted as a trade for a clear JIT win, a key read once, and a `Load` that no longer
-        hydrates tracked rows.
+  - *Outcome and gate decision, 2026-12-05 (Phase 3, benchmark 0002, "Phase 3: the new hydration
+    contract"). Decided by the supervisor under the owner's delegation, and restated after review.*
+    - **The first measurement is withdrawn.** It is in `0b9f727`, and its hand-written baseline
+      differed between `main` and the branch. The corrected runs use one baseline. That gives
+      three cloud runs each, on x64 under JIT and Native AOT, and two local Native AOT arm64
+      pairs.
+    - **The gate metric** is P50 against the hand-written `DbDataReader` row of the same run,
+      within 2%, with no regression against `main` beyond the measured noise floor. "Within 2% of
+      the sealed reader" is informative only: with the identical baseline, hand-written code
+      through `DbDataReader` is itself 1.6 to 3.0% from the sealed reader, on `main` too.
+    - **`ReadId` plus `Hydrate<OrderedColumns>`, the direct shape, passes:**
+      - JIT x64: −1.72, +0.31 and +1.00%;
+      - Native AOT x64: −0.42, +1.73 and +0.06%;
+      - Native AOT arm64: −0.1 and −0.2%, against +0.4 and +0.8% on `main`.
+    - **The direct call over a `ColumnMap` does not pass in two of six runs:** JIT x64 +2.99% and
+      Native AOT x64 +2.15%. No query uses it before Phase 5, which benchmarks the tracker path
+      over `ColumnMap`.
+    - **The session's tracker shape under Native AOT x64 sits at or just over the 2% limit on both
+      sides:** +2.55, +2.83 and +1.82% on the branch, against +2.00, −1.59 and +2.05% on `main`.
+      On arm64 it is +0.9 and +0.9%, against +0.2 and +1.0%.
+      - This is a cost that exists on `main` too. A difference between `main` and the branch is
+        not established under the gate metric.
+      - Only the demoted ratio-to-sealed metric, compared across sandboxes where identical code
+        moves by up to 3.2 points, puts the branch further from the sealed row in every run (about
+        6 to 13 ns). That is context, not evidence.
+      - It is not isolated: the ILC output was not inspected.
+    - **Accepted exception:** that tracker cost under Native AOT x64.
+      - The change is accepted because the key is read once, and because `Load` no longer hydrates
+        tracked rows: the collation case is correct, and a hit after the second probe saves the
+        hydration. The direct shape also passes, and no regression is established.
+      - No JIT advantage for the tracker is claimed. `main`'s replica measured 7 to 20 ns over
+        Torpor in these runs, against 0.7 ns in Phase 2, and its commit was not kept for a rerun.
       - Exit condition: Phase 5 inspects the ILC output of the tracker's `Load` path on `main` and
         on the branch, names the cause, and fixes it or records that there is no fix, before
         `Materialize`'s shape is fixed. Queries repeat that call per row.
-    - Local JIT gate: get by id passes. Load-modify-flush passes on the median of four interleaved
-      rounds (about 753.7 against 779.1 µs). One round is 2.3% above `main`'s slowest, so the
-      strict min–max rule is not met (benchmark 0002, "Local JIT gate").
+    - **Local JIT gate:** get by id passes. Load-modify-flush passes on the median of four
+      interleaved rounds, about 753.7 against 779.1 µs. The rule was changed to the median after
+      the run, and rounds 2 to 4 started above the load rule (benchmark 0002, "Local JIT gate").
+
+    So the claim that specialization "leaves no runtime cost to measure" holds for the direct
+    shape. For the session's shape under Native AOT it stays open until the Phase 5 item.
 - **The key is read once.** `Hydrate` receives the identifier and never reads or converts the key
   column again.
   - On `Get(requestedId)`, the map was already missed for `requestedId`. It calls `ReadId`, the

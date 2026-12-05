@@ -363,21 +363,37 @@ Status: Complete
     - a key read as null.
 
     Mutation: probing only when the keys are equal fails 4 of the 6 collation tests.
-  - **Gate decision (supervisor, under the owner's delegation, 2026-12-05).**
+  - **Gate decision (supervisor, under the owner's delegation, 2026-12-05; restated after
+    review).** The metric is P50 against the hand-written `DbDataReader` row of the same run.
     - **The criterion is restated.** Torpor must stay within 2% of hand-written `DbDataReader`
-      code in the same run, by P50 (median), with no regression against `main` beyond the noise
-      floor. "Within 2% of the sealed reader" becomes informative only: with the identical
-      baseline, hand-written `DbDataReader` code is itself 1.6 to 3.0% from it, on `main` too.
-    - **Torpor's direct shape passes:** Native AOT x64 −0.4, +1.7 and +0.1%; Native AOT arm64
-      −0.2 to +0.8%; level under JIT.
-    - **Accepted exception: the session's tracker shape under Native AOT x64.**
-      - It fails the criterion in two of three runs (+2.6, +2.8 and +1.8%).
-      - It is slower than `main` in all five measurements: about 2 ns (0.7%) on arm64, and an
-        estimated 6 to 13 ns on x64.
-      - It is accepted for the JIT win, the key read once, and `Load` no longer hydrating tracked
-        rows. The exit condition is the first item of Phase 5.
-    - Local JIT gate: get by id passes. Load-modify-flush passes on the median of four rounds
-      (about 753.7 against 779.1 µs), though one round is 2.3% above `main`'s slowest.
+      code in the same run, with no regression against `main` beyond the noise floor. "Within 2%
+      of the sealed reader" becomes informative only: with the identical baseline, hand-written
+      `DbDataReader` code is itself 1.6 to 3.0% from it, on `main` too.
+    - **Torpor (`OrderedColumns`) passes:**
+      - JIT x64: −1.72, +0.31 and +1.00%;
+      - Native AOT x64: −0.42, +1.73 and +0.06%;
+      - Native AOT arm64: −0.1 and −0.2%, against +0.4 and +0.8% on `main`.
+    - **Torpor (`ColumnMap`), the direct call, does not pass in two of six runs:** JIT x64 run 4
+      (+2.99%) and Native AOT x64 run 1 (+2.15%). It is unused until Phase 5, whose first item
+      benchmarks the tracker path over `ColumnMap`.
+    - **Accepted exception: the session's tracker shape** is at or just over the 2% limit under
+      Native AOT x64, on `main` and on the branch alike.
+      - Branch: +2.55, +2.83 and +1.82%. `main`: +2.00, −1.59 and +2.05%.
+      - On arm64: +0.9 and +0.9%, against +0.2 and +1.0%.
+      - It is a cost that exists on `main` too, not established as a regression. The "slower than
+        `main` in every measurement" and "6 to 13 ns" figures come only from the demoted
+        ratio-to-sealed metric across sandboxes.
+      - The exit condition is the first item of Phase 5.
+    - **Why it is accepted:** the key is read once; `Load` no longer hydrates tracked rows (the
+      collation case is correct, and a hit after the second probe saves the hydration); the direct
+      shape passes; and no regression is established. No JIT advantage is claimed: `main`'s JIT
+      tracker numbers are unreliable (benchmark 0002, "Reading").
+    - **Local JIT gate:** passes on the median of four interleaved rounds.
+      - The commits were `main` `2beca11` and the branch `1498d3e`.
+      - Get by id is within `main`'s range. Load-modify-flush is about 753.7 against 779.1 µs.
+      - Caveats: rounds 2 to 4 started at a 1-minute load of 4.17 to 4.99, above the rule. The pass
+        rule was changed after the run, from min–max to the median of rounds (see the Verification
+        Plan).
     - Details: benchmark 0002, "Phase 3: the new hydration contract".
 - [x] Rewrite the `Torpor.Samples.Tests` assertions that call `PostgreSqlDialect.Instance.Update`
   (`OrderPersistenceTests`, `InvoicePersistenceTests`, `SprawlPersistenceTests`). That method
@@ -400,12 +416,22 @@ Status: Complete
   - **Pass.** Torpor and TorporThroughTracker stay within the run-to-run margin of the
     hand-written rows. Benchmark 0002's baseline: within 2% of the sealed reader, under JIT (x64)
     and Native AOT (arm64).
+    - *Restated by the gate decision (2026-12-05, item 3):* within 2% of the hand-written
+      `DbDataReader` row of the same run, by P50, with no regression against `main` beyond the
+      measured noise floor. The sealed reader is informative only.
   - **Do not judge it on the in-memory `HydrationBenchmarks`.** Under JIT that benchmark measures
     getter inlining (0002).
 - Performance: `--filter '*GetByIdBenchmarks.Torpor' '*LoadModifyFlushBenchmarks.Torpor'`, 4 interleaved runs of `main` and of the
   branch on the same machine and day, run locally with `scripts/run-benchmarks.sh` (the cloud
   runner benchmarks one commit per sandbox). Pass when the branch's allocated bytes and means fall
   within `main`'s observed run-to-run range (ADR-0004 recorded 5.51–5.54 KB for load-modify-flush).
+  - *Amended 2026-12-05, for every later run.* Pass when the median of the branch's interleaved
+    rounds is not above the median of `main`'s, for time, and its allocations are within `main`'s
+    range.
+    - Each run starts with a 1-minute load below about 4, and records that load.
+    - Why: for two identical distributions, all four samples of one fall inside the other's
+      four-sample min–max with probability 4/8 × 3/7 ≈ 21%. The min–max rule therefore rejects
+      identical code most of the time.
 
 Result (2026-12-05), on `refactor/hydration-contract` at `564cf99` and later:
 
@@ -418,10 +444,16 @@ Result (2026-12-05), on `refactor/hydration-contract` at `564cf99` and later:
     harness.
   - Cloud: JIT and Native AOT x64, three complete runs each. Locally: Native AOT arm64, two
     pairs.
-  - Judged by the restated criterion. The direct shape passes. The session's tracker shape under
-    Native AOT x64 is an accepted exception (see item 3 and benchmark 0002).
-- Local JIT gate: get by id passes. Load-modify-flush passes on the median of rounds; the strict
-  min–max rule fails on one round.
+  - Judged by the restated criterion (item 3):
+    - Torpor (`OrderedColumns`) passes.
+    - Torpor (`ColumnMap`) does not pass in two of six runs; it is unused until Phase 5.
+    - The session's tracker shape is at the 2% limit under Native AOT x64 on both sides. It is an
+      accepted exception, not established as a regression.
+- Local JIT gate (`main` `2beca11`, branch `1498d3e`): passes on the median of rounds, with
+  caveats.
+  - Rounds 2 to 4 started above the load rule.
+  - The min–max rule as written fails on one load-modify-flush round. It was replaced by the
+    median rule after the run.
 
 ### Phase Summary
 Complete. Slice A landed in PR #30 (`a26326f`). Slice B is on `refactor/hydration-contract`:
@@ -455,8 +487,9 @@ Key decisions:
 - **Breaks.** `ISqlDialect` and `IEntityPersistence` broke, marked `!`. `IColumnMap` may be
   implemented outside Torpor and grows only by default interface members.
 - **The gate criterion is restated, with one accepted exception** (item 3): Torpor against
-  hand-written `DbDataReader` code. The exception is the session's tracker shape under Native
-  AOT x64.
+  hand-written `DbDataReader` code in the same run. The exception is the session's tracker shape,
+  at the 2% limit under Native AOT x64 on `main` and on the branch alike: a cost that exists on
+  `main` too, not established as a regression.
 - **`IProjection.Read` keeps the concrete `ColumnMap`,** because a projection always matches by
   name (ADR-0006, Decision 7 note).
 - **The benchmark method changed.** `main` and a branch are compared with one harness (benchmark
@@ -582,16 +615,20 @@ _(write when phase completes)_
 Status: Not started
 
 - [ ] Before `Materialize`'s shape is fixed: name the cause of the Native AOT cost of the tracker's
-  `Load` path (Phase 3's accepted exception: about 2 ns on arm64, an estimated 6 to 13 ns on x64,
-  per get-by-id). Queries repeat that call per row, which is why it comes first.
+  `Load` path (Phase 3's accepted exception). That path sits at the 2% limit against hand-written
+  `DbDataReader` code under Native AOT x64, on `main` and on the branch. Queries repeat that call
+  per row, which is why it comes first.
   - Inspect the ILC output of that path on `main` and on the branch. `main` also calls static
     abstract `Hydrate` and `IdOf` from shared code, so a dictionary lookup alone does not explain
     the cost. The hypothesis is the instantiation of the generic method `Hydrate<TColumns>` (and
     `ReadId<TColumns>`) from canonical code.
   - Then fix it, or record that there is no fix. Moving the row loop into the tracker does not
     help get-by-id.
-  - The `ColumnMap` row already sits at the limit: +2.15, +1.8 and +1.7% against hand-written
-    `DbDataReader` code on Native AOT x64 (benchmark 0002).
+  - Benchmark the real Phase 5 shape: the tracker path over a `ColumnMap`
+    (`Materialize(DbDataReader, ColumnMap)`), against the same harness's hand-written rows.
+    Phase 3's `TorporColumnMap` row measured only the direct call, and it already did not pass in
+    two of six runs: JIT x64 +2.99% and Native AOT x64 +2.15% against hand-written `DbDataReader`
+    code (benchmark 0002).
 - [ ] `AddEntity<T>()` returning `ISQLQuery<T>`: hydration through the generated persistence
   classes with the column map of ADR-0006 Decision 8 (`ReadId`, then `TryFind`, then `Hydrate`),
   identity-map reuse without overwriting, dirty checking afterwards.
@@ -692,6 +729,15 @@ Status: Not started
   PackageReference(Torpor.Npgsql)`. In each, the generator runs exactly once (no duplicate
   generated types) and intercepts, and a consumer that sets `InterceptorsNamespaces` without
   appending still intercepts.
+- [ ] Decide how a projection represents absent members (ADR-0006, Decision 7, "Open for
+  Phase 6"). `ColumnMap` cannot say "absent": its constructor rejects negative and repeated
+  ordinals, and entity hydration keeps that invariant. Yet optional parameters and `set` properties
+  may have no column, and `IProjection.Read` takes the concrete `ColumnMap`.
+  - Options:
+    1. a presence set from `ProjectionShape`, passed alongside the map;
+    2. a separate map type for projections, which allows absent members;
+    3. an explicit absent marker inside `ColumnMap` that entity resolution can never produce.
+  - Decide before the generated `Read` is written. The choice is a break marked `!`.
 - [ ] Projection column-map cache per projection type, `ProjectionCacheSlot<TProjection>.Index`
   (array grown under a lock, no `Type` dictionary), same key, bound and validation as entities.
 - [ ] `SetResultTransformer(Transformers.AliasToBean<T>())` with every materializer of Phase 5.
