@@ -1,0 +1,95 @@
+using System;
+using System.Collections.Generic;
+
+namespace Torpor.Tests.Sessions.Fakes;
+
+/// <summary>
+/// The script behind the scripted ADO.NET classes: what each driver call does, and a log of the
+/// calls that reached it. Failures are <see cref="InvalidOperationException"/>s naming the call, so
+/// a test can tell which one propagated.
+/// </summary>
+internal sealed class ScriptedDriver
+{
+    private readonly List<string> _events = [];
+
+    /// <summary>Gets the driver calls, in order: open, begin, execute, read, close.</summary>
+    public string Events => string.Join(",", _events);
+
+    /// <summary>Gets the number of connection objects created, opened or not.</summary>
+    public int ConnectionsCreated { get; private set; }
+
+    /// <summary>Gets the number of commands disposed.</summary>
+    public int CommandsDisposed { get; private set; }
+
+    /// <summary>Gets or sets a value indicating whether the next open throws.</summary>
+    public bool FailsOpen { get; set; }
+
+    /// <summary>Gets or sets a value indicating whether every execution throws.</summary>
+    public bool FailsExecute { get; set; }
+
+    /// <summary>Gets or sets the number of rows a reader returns.</summary>
+    public int Rows { get; set; }
+
+    /// <summary>Gets or sets the zero-based read call that throws; -1 for none.</summary>
+    public int FailsReadAt { get; set; } = -1;
+
+    /// <summary>Gets or sets a value indicating whether closing a reader throws.</summary>
+    public bool FailsClose { get; set; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether an opened connection reports itself broken, as after
+    /// a network failure.
+    /// </summary>
+    public bool Broken { get; set; }
+
+    public void ConnectionCreated() => ConnectionsCreated++;
+
+    public void CommandDisposed() => CommandsDisposed++;
+
+    public void Open()
+    {
+        if (FailsOpen)
+        {
+            FailsOpen = false;
+
+            throw Failure("open");
+        }
+
+        _events.Add("open");
+    }
+
+    public void Begin() => _events.Add("begin");
+
+    public void Execute(bool inTransaction)
+    {
+        if (FailsExecute)
+        {
+            throw Failure("execute");
+        }
+
+        _events.Add(inTransaction ? "execute-in-transaction" : "execute");
+    }
+
+    public void Read(int call)
+    {
+        if (call == FailsReadAt)
+        {
+            throw Failure("read");
+        }
+
+        _events.Add("read");
+    }
+
+    public void Close()
+    {
+        if (FailsClose)
+        {
+            throw Failure("close");
+        }
+
+        _events.Add("close");
+    }
+
+    private static InvalidOperationException Failure(string call) =>
+        new($"Injected {call} failure.");
+}

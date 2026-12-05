@@ -221,6 +221,7 @@ internal sealed class Session : ISession, ITransactionOwner, IWriteTarget
         using var command = _connection.CreateCommand();
 
         tracker.PrepareSelectById(id, command, _binder);
+        _connection.OpenFor(command);
 
         DbDataReader reader;
 
@@ -273,11 +274,12 @@ internal sealed class Session : ISession, ITransactionOwner, IWriteTarget
         where TEntity : class
         where TId : notnull, IEquatable<TId>
     {
-        var command = await _connection.CreateCommandAsync(cancellationToken).ConfigureAwait(false);
+        var command = _connection.CreateCommand();
 
         await using (command.ConfigureAwait(false))
         {
             tracker.PrepareSelectById(id, command, _binder);
+            await _connection.OpenForAsync(command, cancellationToken).ConfigureAwait(false);
 
             DbDataReader reader;
 
