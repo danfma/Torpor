@@ -1,0 +1,362 @@
+using System.Data;
+using System.Data.Common;
+using System.Threading;
+using System.Threading.Tasks;
+using Torpor.Sessions.Transactions;
+
+namespace Torpor.Sessions.Queries;
+
+/// <summary>
+/// Executes one statement on the session connection inside the native-statement I/O boundary
+/// (ADR-0006, Decisions 10 and 12): it opens the connection at the first execution and enlists the
+/// command (Decision 3), executes it, reads the rows into a materializer and closes the reader. It
+/// owns the command from its construction and disposes it once the execution ends, whatever
+/// happens, including a failure to open. It allocates nothing of its own.
+/// </summary>
+/// <remarks>
+/// <para>
+/// <b>The boundary.</b> Each driver I/O call (<c>ExecuteReader*</c>, <c>ExecuteNonQuery*</c>,
+/// <c>Read*</c>, and the reader's <c>Dispose*</c>) sits in a <c>try</c> whose catch filter applies
+/// the statement's <see cref="IStatementFailureReaction"/> and declines the exception, so the
+/// exception propagates unchanged and the catch is never entered. Its body is empty, or a
+/// <c>throw;</c> that never runs where the compiler needs a value definitely assigned. The async
+/// flavours write the filters inside the method that awaits the driver, so the boundary adds no
+/// state machine and no awaiter per call or per row. Opening the connection, preparing the
+/// command and the materializer's work are outside it.
+/// </para>
+/// <para>
+/// <b>Closing the reader.</b> When reading or materializing failed, a close failure applies the
+/// reaction and is swallowed, so the first failure propagates. When nothing failed before, a close
+/// failure applies the reaction and propagates: a driver may report a later statement's server
+/// error there.
+/// </para>
+/// <para>
+/// <b>The reaction.</b> The entry points choose it: <see cref="Read{TResult, TMaterializer}"/>,
+/// <see cref="ExecuteNonQuery()"/> and their async flavours make the user's transaction
+/// rollback-only (<see cref="RollbackOnlyOnFailure"/>). The overloads that take a reaction run the
+/// same sequence with another one.
+/// </para>
+/// </remarks>
+internal readonly struct QueryCommand
+{
+    private readonly SessionConnection _connection;
+    private readonly DbCommand _command;
+    private readonly SessionTransaction? _transaction;
+
+    /// <summary>Takes ownership of a prepared command of <paramref name="connection"/>.</summary>
+    /// <param name="connection">The session connection that created the command.</param>
+    /// <param name="command">The prepared command; disposed once the execution ends.</param>
+    /// <param name="transaction">The user's transaction, if one is active.</param>
+    public QueryCommand(
+        SessionConnection connection,
+        DbCommand command,
+        SessionTransaction? transaction
+    )
+    {
+        _connection = connection;
+        _command = command;
+        _transaction = transaction;
+    }
+
+    /// <summary>Executes the command and reads its rows into <paramref name="materializer"/>.</summary>
+    /// <typeparam name="TResult">The result of the execution.</typeparam>
+    /// <typeparam name="TMaterializer">The materializer of the result's cardinality.</typeparam>
+    /// <param name="materializer">The materializer; this call works on its own copy.</param>
+    /// <param name="behavior">The behaviour of the reader.</param>
+    /// <returns>The materializer's result.</returns>
+    public TResult Read<TResult, TMaterializer>(
+        TMaterializer materializer,
+        CommandBehavior behavior
+    )
+        where TMaterializer : struct, IMaterializer<TResult> =>
+        Read<TResult, TMaterializer, RollbackOnlyOnFailure>(
+            materializer,
+            new RollbackOnlyOnFailure(_transaction),
+            behavior
+        );
+
+    /// <summary>
+    /// Executes the command and reads its rows into <paramref name="materializer"/>, reacting to a
+    /// failed driver call with <paramref name="reaction"/>.
+    /// </summary>
+    /// <typeparam name="TResult">The result of the execution.</typeparam>
+    /// <typeparam name="TMaterializer">The materializer of the result's cardinality.</typeparam>
+    /// <typeparam name="TReaction">The reaction to a failed driver call.</typeparam>
+    /// <param name="materializer">The materializer; this call works on its own copy.</param>
+    /// <param name="reaction">The reaction to a failed driver call.</param>
+    /// <param name="behavior">The behaviour of the reader.</param>
+    /// <returns>The materializer's result.</returns>
+    public TResult Read<TResult, TMaterializer, TReaction>(
+        TMaterializer materializer,
+        TReaction reaction,
+        CommandBehavior behavior
+    )
+        where TMaterializer : struct, IMaterializer<TResult>
+        where TReaction : struct, IStatementFailureReaction
+    {
+        using var command = _command;
+
+        _connection.OpenFor(command);
+
+        DbDataReader reader;
+
+        try
+        {
+            reader = command.ExecuteReader(behavior);
+        }
+        catch when (reaction.DriverCallFailed())
+        {
+            throw;
+        }
+
+        var completed = false;
+
+        try
+        {
+            while (ReadRow(reader, reaction))
+            {
+                if (!materializer.Take(reader))
+                {
+                    break;
+                }
+            }
+
+            completed = true;
+        }
+        finally
+        {
+            Close(reader, reaction, completed);
+        }
+
+        return materializer.Result;
+    }
+
+    /// <summary>
+    /// Executes the command and reads its rows into <paramref name="materializer"/>, asynchronously.
+    /// </summary>
+    /// <typeparam name="TResult">The result of the execution.</typeparam>
+    /// <typeparam name="TMaterializer">The materializer of the result's cardinality.</typeparam>
+    /// <param name="materializer">The materializer; this call works on its own copy.</param>
+    /// <param name="behavior">The behaviour of the reader.</param>
+    /// <param name="cancellationToken">Cancels opening, executing and reading.</param>
+    /// <returns>The materializer's result.</returns>
+    public ValueTask<TResult> ReadAsync<TResult, TMaterializer>(
+        TMaterializer materializer,
+        CommandBehavior behavior,
+        CancellationToken cancellationToken
+    )
+        where TMaterializer : struct, IMaterializer<TResult> =>
+        ReadAsync<TResult, TMaterializer, RollbackOnlyOnFailure>(
+            materializer,
+            new RollbackOnlyOnFailure(_transaction),
+            behavior,
+            cancellationToken
+        );
+
+    /// <summary>
+    /// Executes the command and reads its rows into <paramref name="materializer"/>,
+    /// asynchronously, reacting to a failed driver call with <paramref name="reaction"/>.
+    /// </summary>
+    /// <typeparam name="TResult">The result of the execution.</typeparam>
+    /// <typeparam name="TMaterializer">The materializer of the result's cardinality.</typeparam>
+    /// <typeparam name="TReaction">The reaction to a failed driver call.</typeparam>
+    /// <param name="materializer">The materializer; this call works on its own copy.</param>
+    /// <param name="reaction">The reaction to a failed driver call.</param>
+    /// <param name="behavior">The behaviour of the reader.</param>
+    /// <param name="cancellationToken">Cancels opening, executing and reading.</param>
+    /// <returns>The materializer's result.</returns>
+    public async ValueTask<TResult> ReadAsync<TResult, TMaterializer, TReaction>(
+        TMaterializer materializer,
+        TReaction reaction,
+        CommandBehavior behavior,
+        CancellationToken cancellationToken
+    )
+        where TMaterializer : struct, IMaterializer<TResult>
+        where TReaction : struct, IStatementFailureReaction
+    {
+        var command = _command;
+
+        await using (command.ConfigureAwait(false))
+        {
+            await _connection.OpenForAsync(command, cancellationToken).ConfigureAwait(false);
+
+            DbDataReader reader;
+
+            try
+            {
+                reader = await command
+                    .ExecuteReaderAsync(behavior, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            catch when (reaction.DriverCallFailed())
+            {
+                throw;
+            }
+
+            var completed = false;
+
+            try
+            {
+                while (true)
+                {
+                    bool hasRow;
+
+                    try
+                    {
+                        hasRow = await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
+                    }
+                    catch when (reaction.DriverCallFailed())
+                    {
+                        throw;
+                    }
+
+                    if (!hasRow || !materializer.Take(reader))
+                    {
+                        break;
+                    }
+                }
+
+                completed = true;
+            }
+            finally
+            {
+                if (completed)
+                {
+                    try
+                    {
+                        await reader.DisposeAsync().ConfigureAwait(false);
+                    }
+                    catch when (reaction.DriverCallFailed())
+                    {
+                        // Never entered: see the remarks on the type.
+                    }
+                }
+                else
+                {
+                    try
+                    {
+                        await reader.DisposeAsync().ConfigureAwait(false);
+                    }
+                    catch
+                    {
+                        // Swallowed on purpose: reading or materializing failed first, and that
+                        // failure is the one to report. The close is still a failed driver call.
+                        _ = reaction.DriverCallFailed();
+                    }
+                }
+            }
+
+            return materializer.Result;
+        }
+    }
+
+    /// <summary>Executes the command as a statement that returns no rows.</summary>
+    /// <returns>The number of rows affected, as the driver reports it.</returns>
+    public int ExecuteNonQuery() => ExecuteNonQuery(new RollbackOnlyOnFailure(_transaction));
+
+    /// <summary>
+    /// Executes the command as a statement that returns no rows, reacting to a failed driver call
+    /// with <paramref name="reaction"/>.
+    /// </summary>
+    /// <typeparam name="TReaction">The reaction to a failed driver call.</typeparam>
+    /// <param name="reaction">The reaction to a failed driver call.</param>
+    /// <returns>The number of rows affected, as the driver reports it.</returns>
+    public int ExecuteNonQuery<TReaction>(TReaction reaction)
+        where TReaction : struct, IStatementFailureReaction
+    {
+        using var command = _command;
+
+        _connection.OpenFor(command);
+
+        try
+        {
+            return command.ExecuteNonQuery();
+        }
+        catch when (reaction.DriverCallFailed())
+        {
+            throw;
+        }
+    }
+
+    /// <summary>Executes the command as a statement that returns no rows, asynchronously.</summary>
+    /// <param name="cancellationToken">Cancels opening and executing.</param>
+    /// <returns>The number of rows affected, as the driver reports it.</returns>
+    public ValueTask<int> ExecuteNonQueryAsync(CancellationToken cancellationToken) =>
+        ExecuteNonQueryAsync(new RollbackOnlyOnFailure(_transaction), cancellationToken);
+
+    /// <summary>
+    /// Executes the command as a statement that returns no rows, asynchronously, reacting to a
+    /// failed driver call with <paramref name="reaction"/>.
+    /// </summary>
+    /// <typeparam name="TReaction">The reaction to a failed driver call.</typeparam>
+    /// <param name="reaction">The reaction to a failed driver call.</param>
+    /// <param name="cancellationToken">Cancels opening and executing.</param>
+    /// <returns>The number of rows affected, as the driver reports it.</returns>
+    public async ValueTask<int> ExecuteNonQueryAsync<TReaction>(
+        TReaction reaction,
+        CancellationToken cancellationToken
+    )
+        where TReaction : struct, IStatementFailureReaction
+    {
+        var command = _command;
+
+        await using (command.ConfigureAwait(false))
+        {
+            await _connection.OpenForAsync(command, cancellationToken).ConfigureAwait(false);
+
+            try
+            {
+                return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch when (reaction.DriverCallFailed())
+            {
+                throw;
+            }
+        }
+    }
+
+    private static bool ReadRow<TReaction>(DbDataReader reader, TReaction reaction)
+        where TReaction : struct, IStatementFailureReaction
+    {
+        try
+        {
+            return reader.Read();
+        }
+        catch when (reaction.DriverCallFailed())
+        {
+            throw;
+        }
+    }
+
+    /// <summary>Closes the reader by the rules of the remarks on the type.</summary>
+    /// <param name="reader">The reader.</param>
+    /// <param name="reaction">The reaction to a failed close.</param>
+    /// <param name="completed">Whether reading and materializing succeeded.</param>
+    private static void Close<TReaction>(DbDataReader reader, TReaction reaction, bool completed)
+        where TReaction : struct, IStatementFailureReaction
+    {
+        if (completed)
+        {
+            try
+            {
+                reader.Dispose();
+            }
+            catch when (reaction.DriverCallFailed())
+            {
+                // Never entered: see the remarks on the type.
+            }
+
+            return;
+        }
+
+        try
+        {
+            reader.Dispose();
+        }
+        catch
+        {
+            // Swallowed on purpose: see ReadAsync.
+            _ = reaction.DriverCallFailed();
+        }
+    }
+}

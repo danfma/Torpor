@@ -107,6 +107,85 @@ public sealed class GetInTransactionTests
     [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
+    public async Task ACloseFailureAfterAReadFailureKeepsTheReadFailure(SessionApi api)
+    {
+        var scenario = new SessionScenario();
+        await using var session = scenario.Factory.OpenSession();
+        var transaction = await session.Begin(api);
+
+        scenario.Database.ReturnsRow(
+            OrderRows.Columns(Id, "placed", null, null),
+            ReaderFailure.ReadAndDispose
+        );
+
+        // The read failed first: the close failure that follows must not replace it.
+        await Assert
+            .That(async () => await session.Get<Order, OrderId>(api, OrderId.From(Id)))
+            .Throws<InvalidOperationException>()
+            .WithMessage("Injected read failure.");
+
+        await AssertRollbackOnly(scenario, transaction, api);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ACloseFailureAfterAHydrationErrorKeepsTheHydrationErrorAndMakesTheTransactionRollbackOnly(
+        SessionApi api
+    )
+    {
+        var scenario = new SessionScenario();
+        await using var session = scenario.Factory.OpenSession();
+        var transaction = await session.Begin(api);
+
+        // The converter fails on the client; closing the reader then fails in the driver, which is
+        // what makes the transaction rollback-only.
+        scenario.Database.ReturnsRow(
+            OrderRows.Columns(Id, "no-such-status", null, null),
+            ReaderFailure.Dispose
+        );
+
+        await Assert
+            .That(async () => await session.Get<Order, OrderId>(api, OrderId.From(Id)))
+            .Throws<ArgumentOutOfRangeException>()
+            .WithMessageContaining("Unknown order status");
+
+        await AssertRollbackOnly(scenario, transaction, api);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ACloseFailureOutsideATransactionPropagatesAndLeavesTheSessionUsable(
+        SessionApi api
+    )
+    {
+        var scenario = new SessionScenario();
+        await using var session = scenario.Factory.OpenSession();
+
+        scenario.Database.ReturnsRow(
+            OrderRows.Columns(Id, "placed", null, null),
+            ReaderFailure.Dispose
+        );
+
+        // Nothing failed before the close, so its failure is the call's: it may be a server error.
+        await Assert
+            .That(async () => await session.Get<Order, OrderId>(api, OrderId.From(Id)))
+            .Throws<InvalidOperationException>()
+            .WithMessage("Injected reader dispose failure.");
+
+        var other = Guid.NewGuid();
+
+        scenario.Database.ReturnsRow(OrderRows.Columns(other, "placed", null, null));
+
+        await Assert.That(await session.Get<Order, OrderId>(api, OrderId.From(other))).IsNotNull();
+
+        await Assert.That(scenario.Database.Commands).Count().IsEqualTo(2);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
     public async Task AHydrationErrorLeavesTheTransactionCommittable(SessionApi api)
     {
         var scenario = new SessionScenario();

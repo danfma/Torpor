@@ -1,8 +1,8 @@
 using System;
 using System.Data;
-using System.Data.Common;
 using System.Threading;
 using System.Threading.Tasks;
+using Torpor.Sessions.Queries;
 using Torpor.Sessions.Tracking;
 using Torpor.Sessions.Transactions;
 using Torpor.Sessions.Writes;
@@ -201,129 +201,58 @@ internal sealed class Session : ISession, ITransactionOwner, IWriteTarget
     }
 
     /// <summary>
-    /// Loads one row by identifier. An exception that escapes a driver I/O call (executing the
-    /// reader, reading the row, closing the reader), whatever its type, makes the user's
-    /// transaction rollback-only (ADR-0006, Decision 10): the database may have aborted it already.
-    /// Preparing the command and hydrating the row (a converter, a typed getter) are client-side,
-    /// so their failures leave it committable.
+    /// Loads one row by identifier through <see cref="QueryCommand"/>, whose boundary makes the
+    /// user's transaction rollback-only when a driver I/O call fails (ADR-0006, Decision 10).
+    /// Preparing the command and hydrating the row are client-side, so their failures leave it
+    /// committable.
     /// </summary>
-    /// <remarks>
-    /// The boundary is a try/catch around each driver call, not a wrapper, so the async flavour
-    /// awaits the driver's tasks directly and adds no state machine. The reader is declared before
-    /// its try so that only the driver call sits inside it; it is assigned once. Reading and
-    /// closing use <see cref="DriverCallFailed"/> as an exception filter, which also works inside
-    /// the <c>finally</c>, where a rethrow is not allowed (CA2219).
-    /// </remarks>
     private TEntity? Load<TEntity, TId>(EntityTracker<TEntity, TId> tracker, TId id)
         where TEntity : class
-        where TId : notnull, IEquatable<TId>
-    {
-        using var command = _connection.CreateCommand();
-
-        tracker.PrepareSelectById(id, command, _binder);
-        _connection.OpenFor(command);
-
-        DbDataReader reader;
-
-        try
-        {
-            reader = command.ExecuteReader(CommandBehavior.SingleRow);
-        }
-        catch
-        {
-            DriverCallFailed();
-
-            throw;
-        }
-
-        try
-        {
-            try
-            {
-                if (!reader.Read())
-                {
-                    return null;
-                }
-            }
-            catch when (DriverCallFailed())
-            {
-                // Never entered: the filter marks the transaction and declines the exception.
-            }
-
-            return tracker.Load(reader, id);
-        }
-        finally
-        {
-            try
-            {
-                reader.Dispose();
-            }
-            catch when (DriverCallFailed())
-            {
-                // Never entered: the filter marks the transaction and declines the exception.
-            }
-        }
-    }
+        where TId : notnull, IEquatable<TId> =>
+        SelectById(tracker, id)
+            .Read<TEntity?, EntityById<TEntity, TId>>(
+                new EntityById<TEntity, TId>(tracker, id),
+                CommandBehavior.SingleRow
+            );
 
     /// <summary>Loads one row by identifier, asynchronously; see <see cref="Load"/>.</summary>
-    private async ValueTask<TEntity?> LoadAsync<TEntity, TId>(
+    private ValueTask<TEntity?> LoadAsync<TEntity, TId>(
         EntityTracker<TEntity, TId> tracker,
         TId id,
         CancellationToken cancellationToken
     )
         where TEntity : class
+        where TId : notnull, IEquatable<TId> =>
+        SelectById(tracker, id)
+            .ReadAsync<TEntity?, EntityById<TEntity, TId>>(
+                new EntityById<TEntity, TId>(tracker, id),
+                CommandBehavior.SingleRow,
+                cancellationToken
+            );
+
+    /// <summary>
+    /// Prepares the select of one identifier, CPU only, and hands its command to the
+    /// <see cref="QueryCommand"/> that executes and disposes it. A failure to prepare disposes it
+    /// here.
+    /// </summary>
+    private QueryCommand SelectById<TEntity, TId>(EntityTracker<TEntity, TId> tracker, TId id)
+        where TEntity : class
         where TId : notnull, IEquatable<TId>
     {
         var command = _connection.CreateCommand();
 
-        await using (command.ConfigureAwait(false))
+        try
         {
             tracker.PrepareSelectById(id, command, _binder);
-            await _connection.OpenForAsync(command, cancellationToken).ConfigureAwait(false);
-
-            DbDataReader reader;
-
-            try
-            {
-                reader = await command
-                    .ExecuteReaderAsync(CommandBehavior.SingleRow, cancellationToken)
-                    .ConfigureAwait(false);
-            }
-            catch
-            {
-                DriverCallFailed();
-
-                throw;
-            }
-
-            try
-            {
-                try
-                {
-                    if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
-                    {
-                        return null;
-                    }
-                }
-                catch when (DriverCallFailed())
-                {
-                    // Never entered: the filter marks the transaction and declines the exception.
-                }
-
-                return tracker.Load(reader, id);
-            }
-            finally
-            {
-                try
-                {
-                    await reader.DisposeAsync().ConfigureAwait(false);
-                }
-                catch when (DriverCallFailed())
-                {
-                    // Never entered: the filter marks the transaction and declines the exception.
-                }
-            }
         }
+        catch
+        {
+            command.Dispose();
+
+            throw;
+        }
+
+        return new QueryCommand(_connection, command, _transaction);
     }
 
     /// <summary>
@@ -394,18 +323,6 @@ internal sealed class Session : ISession, ITransactionOwner, IWriteTarget
     {
         _trackers.RejectWrites();
         _transaction?.MarkRollbackOnly();
-    }
-
-    /// <summary>
-    /// The exception filter of a driver call: makes the user's transaction rollback-only (outside
-    /// one, does nothing) and declines the exception, so it propagates unchanged.
-    /// </summary>
-    /// <returns>Always <see langword="false"/>.</returns>
-    private bool DriverCallFailed()
-    {
-        _transaction?.MarkRollbackOnly();
-
-        return false;
     }
 
     private void Discard() => _discarded = true;
