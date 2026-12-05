@@ -39,6 +39,14 @@ public interface ISession : IDisposable, IAsyncDisposable
     /// the transaction rollback-only: its commit throws, and it can only be rolled back or
     /// disposed. A failure before the query is sent, or while the row becomes the entity (a
     /// converter, a value of the wrong type), leaves it committable.
+    /// <para>
+    /// The identity map compares identifiers with <see cref="System.Collections.Generic.EqualityComparer{T}.Default"/>,
+    /// not with the database's collation. Under a case-insensitive collation, <c>Get("ABC")</c>
+    /// returns the row stored as <c>"abc"</c>, tracked under <c>"abc"</c>: the instance already
+    /// tracked for <c>"abc"</c> when there is one. A repeated <c>Get("ABC")</c> still queries the
+    /// database each time, because <c>"ABC"</c> itself is never tracked. An entity added as
+    /// <c>"ABC"</c> and a <c>Get("abc")</c> of the same row give two instances.
+    /// </para>
     /// </remarks>
     /// <typeparam name="TEntity">The entity type.</typeparam>
     /// <typeparam name="TId">The identifier type of <typeparamref name="TEntity"/>'s mapping.</typeparam>

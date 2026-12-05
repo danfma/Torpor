@@ -59,7 +59,7 @@ internal sealed record EntityMap(
     public string QualifiedMappingName => NamespacePrefix + MappingName;
 
     /// <summary>Columns in the ordinal order hydration reads them.</summary>
-    public IEnumerable<ColumnMap> Columns => Members.SelectMany(member => member.Columns);
+    public IEnumerable<MappedColumn> Columns => Members.SelectMany(member => member.Columns);
 
     /// <summary>The ordinal of each member's first column: members own consecutive ordinals.</summary>
     public IEnumerable<int> FirstOrdinals =>
@@ -94,7 +94,7 @@ internal sealed record MemberMap(
     string FieldName,
     string FieldType,
     string FieldTypeDisplay,
-    EquatableArray<ColumnMap> Columns
+    EquatableArray<MappedColumn> Columns
 )
 {
     /// <summary>The identifier is never compared for dirty checking.</summary>
@@ -116,10 +116,10 @@ internal sealed record MemberMap(
         IsComponent ? $"field {FieldName} ({FieldTypeDisplay})" : Columns[0].Description;
 
     /// <summary>Accessor of a component field: <c>Total</c> + <c>Amount</c> gives <c>TotalAmount</c>.</summary>
-    public string AccessorOf(ColumnMap column) => AccessorName + column.Name;
+    public string AccessorOf(MappedColumn column) => AccessorName + column.Name;
 
     /// <summary>How a component field is named in <c>Verify()</c> messages.</summary>
-    public string DescriptionOf(ColumnMap column) => $"{FieldTypeDisplay}.{column.Description}";
+    public string DescriptionOf(MappedColumn column) => $"{FieldTypeDisplay}.{column.Description}";
 }
 
 /// <summary>Whether a column is read into a named field or into an auto-property's backing field.</summary>
@@ -169,7 +169,7 @@ internal enum TypedGetter
 /// provider returns: the converter's provider type when there is a conversion, else
 /// <see cref="ReadType"/>.
 /// </summary>
-internal sealed record ColumnMap(
+internal sealed record MappedColumn(
     ColumnSource Source,
     string Name,
     string FieldName,

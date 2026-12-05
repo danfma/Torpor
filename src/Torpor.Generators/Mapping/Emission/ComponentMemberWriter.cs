@@ -20,6 +20,7 @@ internal sealed class ComponentMemberWriter(MemberMap member) : IMemberWriter
         {
             var value = ColumnReadExpression.For(column, firstOrdinal + index, table);
 
+            code.Line(ColumnReadExpression.OrdinalDeclaration(firstOrdinal + index));
             code.Line($"{AccessorsClass}.{member.AccessorOf(column)}(ref {Local}) = {value};");
         }
 

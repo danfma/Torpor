@@ -47,7 +47,8 @@ internal sealed class PersistenceEmitter
     private string SeeEntity => $"<see cref=\"{_map.EntityType}\"/>";
 
     /// <summary>The reader and column-map parameters of <c>ReadId</c> and <c>Hydrate</c>.</summary>
-    private static string ColumnMapParameters => $"{GeneratedSyntax.DataReader} reader, TColumns columns";
+    private static string ColumnMapParameters =>
+        $"{GeneratedSyntax.DataReader} {ReaderParameter}, TColumns {ColumnsParameter}";
 
     /// <summary>The closed runtime contract, the prefix of every explicit implementation.</summary>
     private string Contract =>
@@ -164,6 +165,7 @@ internal sealed class PersistenceEmitter
 
         _code.Line(InheritDoc);
         _code.Open(signature);
+        _code.Line(ColumnReadExpression.OrdinalDeclaration(key.Ordinal));
         _code.Line($"return {value};");
         _code.Close();
     }
@@ -399,5 +401,5 @@ internal sealed class PersistenceEmitter
     }
 
     /// <summary>A column, the expression of its current value and its ordinal.</summary>
-    private sealed record BoundColumn(ColumnMap Map, string Value, int Ordinal);
+    private sealed record BoundColumn(MappedColumn Map, string Value, int Ordinal);
 }

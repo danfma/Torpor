@@ -510,6 +510,12 @@ Status: Not started
 - [ ] `AddEntity<T>()` returning `ISQLQuery<T>`: hydration through the generated persistence
   classes with the column map of ADR-0006 Decision 8 (`ReadId`, then `TryFind`, then `Hydrate`),
   identity-map reuse without overwriting, dirty checking afterwards.
+  - Tracker shape (from the Phase 3 review): the query path is a non-generic
+    `Materialize(DbDataReader, ColumnMap)` on `EntityTracker<TEntity, TId>`. The closed tracker
+    calls `ReadId<ColumnMap>` and `Hydrate<ColumnMap>`. It is not a generic virtual
+    `Materialize<TColumns>`, which would bring back the dispatch that the struct map removes. It
+    does not reuse `Load(reader, requestedId)`: that method assumes the caller has just missed the
+    requested key.
 - [ ] Entity staging (ADR-0006 Decision 9, "Entity rows are staged").
   - Outside an explicit transaction, `List`/`UniqueResult` probe the identity map, then a
     per-call staging set (which dedupes duplicate rows), then hydrate and stage.

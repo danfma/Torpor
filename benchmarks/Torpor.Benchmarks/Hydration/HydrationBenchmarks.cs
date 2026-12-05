@@ -51,7 +51,7 @@ public class HydrationBenchmarks : IDisposable
     /// <summary>Torpor's generated <c>OrderPersistence.ReadId</c>, then <c>Hydrate</c> with that identifier.</summary>
     [Benchmark(Baseline = true)]
     public Order Torpor() =>
-        GeneratedHydration.ReadIdAndHydrate<OrderPersistence, Order, OrderId, OrderSnapshot>(_row);
+        GeneratedHydration.Load<OrderPersistence, Order, OrderId, OrderSnapshot>(_row);
 
     /// <summary>
     /// The same generated <c>ReadId</c> and <c>Hydrate</c>, reached as the session reaches them: a virtual call on an

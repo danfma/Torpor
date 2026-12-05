@@ -7,7 +7,7 @@ namespace Torpor.Npgsql.Scenarios.Topics;
 public sealed class Topic
 {
     private readonly string _code;
-    private readonly string _title;
+    private string _title;
 
     public Topic(string code, string title)
     {
@@ -24,4 +24,6 @@ public sealed class Topic
     public string Code => _code;
 
     public string Title => _title;
+
+    public void Retitle(string title) => _title = title;
 }

@@ -893,6 +893,10 @@ static abstract TEntity Hydrate<TColumns>(DbDataReader reader, TColumns columns,
   - `OrderedColumns`: `columns[i]` is `i`, so after specialization get-by-id reads the same
     constant ordinals as today;
   - `ColumnMap`: backed by an `int[]`.
+- `IColumnMap` may be implemented outside Torpor. The tests do: a reversed map proves that
+  generated code reads every column through the map. It is public contract, like
+  `IEntityPersistence`, so a new member arrives only as a default interface member, never as an
+  abstract one that would break those implementations. (Note, 2026-12-05, from the Phase 3 review.)
 - Native AOT and RyuJIT specialize a generic method per struct `TColumns`. That leaves no runtime
   cost to measure and avoids a second break later. The cost is a second instantiation of the
   hydrate code per entity.

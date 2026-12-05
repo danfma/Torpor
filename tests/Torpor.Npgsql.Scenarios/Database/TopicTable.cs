@@ -22,6 +22,17 @@ internal sealed class TopicTable
         await command.ExecuteNonQueryAsync();
     }
 
+    public async Task<string?> FindTitleAsync(string code)
+    {
+        await using var command = _dataSource.CreateCommand(
+            "SELECT title FROM topics WHERE code = $1"
+        );
+
+        command.Parameters.Add(new NpgsqlParameter<string> { TypedValue = code });
+
+        return (string?)await command.ExecuteScalarAsync();
+    }
+
     public async Task SetTitleAsync(string code, string title)
     {
         await using var command = _dataSource.CreateCommand(

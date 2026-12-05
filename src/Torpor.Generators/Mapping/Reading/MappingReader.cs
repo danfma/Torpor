@@ -300,7 +300,7 @@ internal sealed class MappingReader
 
         var columns = ExpressionsOf(lambda.ExpressionBody, lambda.Block)
             .Select(expression => ReadComponentColumn(expression, component, fields, name))
-            .OfType<ColumnMap>()
+            .OfType<MappedColumn>()
             .ToList();
 
         // A failed column call was already reported; "maps no column" or "leaves fields unmapped"
@@ -332,7 +332,7 @@ internal sealed class MappingReader
         );
     }
 
-    private ColumnMap? ReadComponentColumn(
+    private MappedColumn? ReadComponentColumn(
         ExpressionSyntax expression,
         INamedTypeSymbol component,
         ComponentFields fields,
@@ -858,7 +858,7 @@ internal sealed class MappingReader
         InvocationExpressionSyntax call,
         INamedTypeSymbol component,
         ComponentFields fields,
-        IEnumerable<ColumnMap> columns
+        IEnumerable<MappedColumn> columns
     )
     {
         var unmapped = fields.NotIn(columns.Select(column => column.FieldName));
@@ -1019,11 +1019,11 @@ internal sealed class MappingReader
         return reader.ReadMapping(declaration, mapping);
     }
 
-    private static ColumnMap Column(FieldTarget target, string columnName, ColumnSettings settings)
+    private static MappedColumn Column(FieldTarget target, string columnName, ColumnSettings settings)
     {
         var valueType = ColumnValueType.Of(target.FieldType);
 
-        return new ColumnMap(
+        return new MappedColumn(
             target.Source,
             target.Name,
             target.FieldName,

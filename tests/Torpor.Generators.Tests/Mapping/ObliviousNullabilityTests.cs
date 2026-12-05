@@ -149,7 +149,7 @@ public sealed class ObliviousNullabilityTests
             .ToString();
 
         await Assert.That(ReportedIds(run)).IsEqualTo(Id);
-        await Assert.That(source).Contains("reader.IsDBNull(columns[1]) ? default(string?) :");
+        await Assert.That(source).Contains("reader.IsDBNull(ordinal1) ? default(string?) :");
 
         var problems = output
             .GetDiagnostics()

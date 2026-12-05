@@ -11,6 +11,7 @@ internal sealed class ScalarMemberWriter(MemberMap member) : IMemberWriter
     {
         var value = ColumnReadExpression.For(member.Columns[0], firstOrdinal, table);
 
+        code.Line(ColumnReadExpression.OrdinalDeclaration(firstOrdinal));
         code.Line($"{AccessorsClass}.{member.AccessorName}(entity) = {value};");
     }
 

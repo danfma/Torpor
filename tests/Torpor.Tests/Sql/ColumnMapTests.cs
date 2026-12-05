@@ -45,11 +45,30 @@ public sealed class ColumnMapTests
     }
 
     [Test]
+    public async Task ColumnMapRejectsAnEmptyMap()
+    {
+        await Assert
+            .That(() => new ColumnMap([]))
+            .Throws<ArgumentException>()
+            .WithParameterName("readerOrdinals");
+    }
+
+    [Test]
+    public async Task ColumnMapRejectsAReaderOrdinalMappedTwice()
+    {
+        await Assert
+            .That(() => new ColumnMap([1, 0, 1]))
+            .Throws<ArgumentException>()
+            .WithMessageContaining("Reader ordinal 1");
+    }
+
+    /// <summary>Invalid by contract; only that it fails is promised, not how.</summary>
+    [Test]
     public async Task ADefaultColumnMapCannotBeRead()
     {
         var columns = default(ColumnMap);
 
-        await Assert.That(() => columns[0]).Throws<NullReferenceException>();
+        await Assert.That(() => columns[0]).Throws<Exception>();
     }
 
     [Test]

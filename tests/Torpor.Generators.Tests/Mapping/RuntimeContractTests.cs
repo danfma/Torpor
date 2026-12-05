@@ -155,21 +155,21 @@ public sealed class RuntimeContractTests
 
         string[] typed =
         [
-            "reader.GetGuid(columns[0])",
-            "reader.GetBoolean(columns[1])",
-            "reader.GetByte(columns[2])",
-            "reader.GetInt16(columns[3])",
-            "reader.GetInt32(columns[4])",
-            "reader.GetInt64(columns[5])",
-            "reader.GetFloat(columns[6])",
-            "reader.GetDouble(columns[7])",
-            "reader.GetDecimal(columns[8])",
-            "reader.GetChar(columns[9])",
-            "reader.GetString(columns[10])",
-            "reader.GetDateTime(columns[11])",
-            "reader.GetFieldValue<global::System.DateTimeOffset>(columns[12])",
-            "reader.GetFieldValue<global::Shop.Grade>(columns[13])",
-            "reader.IsDBNull(columns[14]) ? default(int?) : reader.GetInt32(columns[14])",
+            "reader.GetGuid(ordinal0)",
+            "reader.GetBoolean(ordinal1)",
+            "reader.GetByte(ordinal2)",
+            "reader.GetInt16(ordinal3)",
+            "reader.GetInt32(ordinal4)",
+            "reader.GetInt64(ordinal5)",
+            "reader.GetFloat(ordinal6)",
+            "reader.GetDouble(ordinal7)",
+            "reader.GetDecimal(ordinal8)",
+            "reader.GetChar(ordinal9)",
+            "reader.GetString(ordinal10)",
+            "reader.GetDateTime(ordinal11)",
+            "reader.GetFieldValue<global::System.DateTimeOffset>(ordinal12)",
+            "reader.GetFieldValue<global::Shop.Grade>(ordinal13)",
+            "reader.IsDBNull(ordinal14) ? default(int?) : reader.GetInt32(ordinal14)",
         ];
 
         var missing = typed.Where(read => !source.Contains(read)).ToList();
@@ -190,7 +190,9 @@ public sealed class RuntimeContractTests
                 $"static global::System.Guid {Contract}.ReadId<TColumns>({DataReader} reader, TColumns columns)"
             );
 
-        await Assert.That(readId.Trim()).IsEqualTo("return reader.GetGuid(columns[0]);");
+        await Assert
+            .That(Lines(readId))
+            .IsEqualTo("var ordinal0 = columns[0]; | return reader.GetGuid(ordinal0);");
     }
 
     [Test]
@@ -206,10 +208,53 @@ public sealed class RuntimeContractTests
             );
 
         await Assert.That(hydrate).Contains("Accessors.Id(entity) = id;");
-        await Assert.That(hydrate).Contains("reader.GetString(columns[1])");
-        await Assert.That(hydrate).Contains("reader.GetDecimal(columns[4])");
+        await Assert.That(hydrate).Contains("reader.GetString(ordinal1)");
+        await Assert.That(hydrate).Contains("reader.GetDecimal(ordinal4)");
         await Assert.That(hydrate).DoesNotContain("columns[0]");
         await Assert.That(source).DoesNotContain($"Hydrate({DataReader} reader)");
+    }
+
+    [Test]
+    public async Task IndexesTheColumnMapOncePerColumn()
+    {
+        var source = PersistenceSource(ShopSources.ValidBody);
+        var hydrate = MethodBody(source, ".Hydrate<TColumns>(");
+
+        var indexed = System
+            .Text.RegularExpressions.Regex.Matches(hydrate, @"columns\[(\d+)\]")
+            .Select(match => match.Groups[1].Value);
+
+        await Assert.That(string.Join(",", indexed)).IsEqualTo("1,2,3,4");
+
+        await Assert
+            .That(hydrate)
+            .Contains("reader.IsDBNull(ordinal2) ? default(string?) : reader.GetString(ordinal2)");
+    }
+
+    [Test]
+    public async Task ReadsAKeyThatIsNotTheFirstColumnAtItsOwnOrdinal()
+    {
+        const string body = """
+            Table("orders");
+            Property(order => order.Number);
+            Id<Guid>("_id");
+            """;
+
+        var (run, output) = GeneratorHarness.Run(ShopSources.Mapping(body));
+        var source = Generated(run, "OrderMapping.g.cs");
+        var readId = MethodBody(source, ".ReadId<TColumns>(");
+        var hydrate = MethodBody(source, ".Hydrate<TColumns>(");
+
+        await Assert.That(run.Diagnostics).IsEmpty();
+        await Assert.That(WarningsAndErrors(output)).IsEmpty();
+
+        await Assert
+            .That(Lines(readId))
+            .IsEqualTo("var ordinal1 = columns[1]; | return reader.GetGuid(ordinal1);");
+
+        await Assert.That(hydrate).Contains("var ordinal0 = columns[0];");
+        await Assert.That(hydrate).Contains("Accessors.Id(entity) = id;");
+        await Assert.That(hydrate).DoesNotContain("columns[1]");
     }
 
     [Test]
@@ -236,9 +281,10 @@ public sealed class RuntimeContractTests
         await Assert.That(WarningsAndErrors(output)).IsEmpty();
 
         await Assert
-            .That(readId.Trim())
+            .That(Lines(readId))
             .IsEqualTo(
-                "return FromProvider<global::Shop.Persistence.GuidConverter, global::System.Guid, string>(reader.GetString(columns[0]));"
+                "var ordinal0 = columns[0]; | "
+                    + "return FromProvider<global::Shop.Persistence.GuidConverter, global::System.Guid, string>(reader.GetString(ordinal0));"
             );
     }
 
@@ -269,10 +315,11 @@ public sealed class RuntimeContractTests
         await Assert.That(WarningsAndErrors(output)).IsEmpty();
 
         await Assert
-            .That(readId.Trim())
+            .That(Lines(readId))
             .IsEqualTo(
-                "return reader.IsDBNull(columns[0]) ? throw new global::System.InvalidOperationException("
-                    + "\"Column number of orders is NULL but field _number (string) is not nullable\") : reader.GetString(columns[0]);"
+                "var ordinal0 = columns[0]; | "
+                    + "return reader.IsDBNull(ordinal0) ? throw new global::System.InvalidOperationException("
+                    + "\"Column number of orders is NULL but field _number (string) is not nullable\") : reader.GetString(ordinal0);"
             );
     }
 
@@ -654,15 +701,42 @@ public sealed class RuntimeContractTests
         return (driver.GetRunResult(), output);
     }
 
-    /// <summary>The body of the first generated method whose signature contains <paramref name="marker"/>.</summary>
+    /// <summary>
+    /// The body of the first generated method whose signature contains <paramref name="marker"/>,
+    /// between its braces, matched by depth.
+    /// </summary>
     private static string MethodBody(string source, string marker)
     {
         var signature = source.IndexOf(marker, System.StringComparison.Ordinal);
         var open = source.IndexOf('{', signature);
-        var close = source.IndexOf("\n    }", open, System.StringComparison.Ordinal);
+        var depth = 0;
 
-        return source.Substring(open + 1, close - open - 1);
+        for (var index = open; index < source.Length; index++)
+        {
+            depth += source[index] switch
+            {
+                '{' => 1,
+                '}' => -1,
+                _ => 0,
+            };
+
+            if (depth == 0)
+            {
+                return source.Substring(open + 1, index - open - 1);
+            }
+        }
+
+        throw new System.InvalidOperationException($"No closing brace after {marker}.");
     }
+
+    /// <summary>The non-blank lines of <paramref name="body"/>, trimmed and joined with " | ".</summary>
+    private static string Lines(string body) =>
+        string.Join(
+            " | ",
+            body.Split('\n')
+                .Select(line => line.Trim())
+                .Where(line => line.Length > 0)
+        );
 
     private static string PersistenceSource(string body)
     {
