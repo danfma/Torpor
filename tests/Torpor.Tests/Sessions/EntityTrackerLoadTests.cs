@@ -1,0 +1,64 @@
+using System;
+using System.Data.Common;
+using System.Threading.Tasks;
+using Torpor.Sessions;
+using Torpor.Sessions.Tracking;
+using Torpor.Sql;
+using Torpor.Sql.Binding;
+using Torpor.Sql.Dialects;
+
+namespace Torpor.Tests.Sessions;
+
+/// <summary>What the get-by-id load does with a key the identity map cannot hold.</summary>
+public sealed class EntityTrackerLoadTests
+{
+    [Test]
+    public async Task ANullKeyIsATorporErrorNamingTheEntityAndThePersistence()
+    {
+        var tracker = new EntityTracker<Widget, string, WidgetSnapshot, NullKeyPersistence>(
+            new EntityStatements(
+                NullKeyPersistence.Shape,
+                PostgreSqlDialect.Instance,
+                PlaceholderStyle.Positional
+            )
+        );
+
+        await Assert
+            .That(() => tracker.Load(null!, "abc"))
+            .ThrowsExactly<InvalidOperationException>()
+            .WithMessageContaining("read as null")
+            .And.HasMessageContaining(nameof(Widget))
+            .And.HasMessageContaining(nameof(NullKeyPersistence));
+    }
+
+    private sealed class Widget;
+
+    private readonly struct WidgetSnapshot;
+
+    /// <summary>A hand-written persistence whose key reads as null, as a broken converter could.</summary>
+    private sealed class NullKeyPersistence : IEntityPersistence<Widget, string, WidgetSnapshot>
+    {
+        public static EntityShape Shape { get; } = EntityShape.Create("widgets", ["id"], ["id"]);
+
+        public static string ReadId<TColumns>(DbDataReader reader, TColumns columns)
+            where TColumns : struct, IColumnMap => null!;
+
+        public static Widget Hydrate<TColumns>(DbDataReader reader, TColumns columns, string id)
+            where TColumns : struct, IColumnMap =>
+            throw new InvalidOperationException("Hydrate must not run.");
+
+        public static WidgetSnapshot Capture(Widget entity) => default;
+
+        public static string IdOf(Widget entity) => "";
+
+        public static ColumnSet Changes(Widget entity, in WidgetSnapshot snapshot) => default;
+
+        public static void BindId(string id, ParameterSink sink) { }
+
+        public static void BindInsert(Widget entity, ParameterSink sink) { }
+
+        public static void BindUpdate(Widget entity, ColumnSet changes, ParameterSink sink) { }
+
+        public static void Verify() { }
+    }
+}

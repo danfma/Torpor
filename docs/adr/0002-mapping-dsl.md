@@ -138,7 +138,8 @@ The runtime contract of this code is decided in ADR-0004 (Decision 4); this is i
   constrained to the interface. `TId` is the field type of `Id<T>` (TORP0022). Its members:
   - `Shape`, a cached `EntityShape`: the table, the columns in ordinal order and the identifier as
     the only key column (no composite keys);
-  - `Hydrate(DbDataReader)`;
+  - `Hydrate(DbDataReader)`; *(since ADR-0006, 2026-12-05: `ReadId<TColumns>(reader, columns)` and `Hydrate<TColumns>(reader, columns, id)`, with `TColumns : struct, IColumnMap`, Decision 8;
+    every column is read through the column map)*
   - `Capture(entity)`;
   - `IdOf(entity)`;
   - `Changes(entity, in snapshot)`, a `ColumnSet` of the changed columns. It compares every member

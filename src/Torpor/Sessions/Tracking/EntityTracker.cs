@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
+using Torpor.Sql;
 using Torpor.Sql.Binding;
 
 namespace Torpor.Sessions.Tracking;
@@ -82,12 +84,24 @@ internal abstract class EntityTracker<TEntity, TId> : EntityTracker<TEntity>
     public abstract void PrepareSelectById(TId id, DbCommand command, IParameterBinder binder);
 
     /// <summary>
-    /// Hydrates the current row and tracks it as loaded. When its identifier is already tracked, the
-    /// tracked instance wins, so the identity map never holds two instances of one row.
+    /// Turns the row read for <paramref name="requestedId"/>, which missed the identity map, into a
+    /// tracked entity. The key is read once. When it differs from <paramref name="requestedId"/>
+    /// (a non-binary collation matched <c>"ABC"</c> to the row <c>"abc"</c>), the row's own
+    /// identifier may be tracked: the tracked instance wins and nothing is hydrated, so the identity
+    /// map never holds two instances of one row.
     /// </summary>
+    /// <remarks>
+    /// It assumes the caller has just probed <paramref name="requestedId"/> and missed it, as
+    /// <c>Get</c> does, so a row whose key equals it is never probed again. It is the get-by-id path
+    /// only: a query, which has probed nothing, must not reuse it. The map compares keys with
+    /// <see cref="EqualityComparer{T}.Default"/>, not with the database's collation, so an entity
+    /// added as <c>"ABC"</c> and a row loaded as <c>"abc"</c> remain two instances.
+    /// </remarks>
     /// <param name="reader">The reader positioned on the row.</param>
+    /// <param name="requestedId">The identifier the row was selected by, already missed.</param>
     /// <returns>The tracked entity.</returns>
-    public abstract TEntity Load(DbDataReader reader);
+    /// <exception cref="InvalidOperationException">The row's key reads as null.</exception>
+    public abstract TEntity Load(DbDataReader reader, TId requestedId);
 }
 
 /// <summary>
@@ -117,15 +131,21 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
         TPersistence.BindId(id, new ParameterSink(command.Parameters, binder));
     }
 
-    public override TEntity Load(DbDataReader reader)
+    public override TEntity Load(DbDataReader reader, TId requestedId)
     {
-        var entity = TPersistence.Hydrate(reader);
-        var id = TPersistence.IdOf(entity);
+        var columns = default(OrderedColumns);
+        var id = TPersistence.ReadId(reader, columns) ?? throw NullKey();
 
-        if (_entries.TryFind(id, out TEntity? tracked))
+        // Get already probed requestedId, so only a different key needs a second probe.
+        if (
+            !EqualityComparer<TId>.Default.Equals(id, requestedId)
+            && _entries.TryFind(id, out TEntity? tracked)
+        )
         {
             return tracked;
         }
+
+        var entity = TPersistence.Hydrate(reader, columns, id);
 
         _entries.AddLoaded(id, entity, TPersistence.Capture(entity));
 
@@ -268,6 +288,15 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
         _entries.SetState(index, state);
         _pendingWrites++;
     }
+
+    /// <summary>
+    /// A persistence that is not generated, or a converter that breaks its contract, can return a
+    /// null key; the identity map cannot hold one.
+    /// </summary>
+    private static InvalidOperationException NullKey() =>
+        new(
+            $"The key of a '{typeof(TEntity).FullName}' row was read as null by '{typeof(TPersistence).FullName}'."
+        );
 
     private static EntryState StateWhileWriting(WriteKind kind) =>
         kind == WriteKind.Insert ? EntryState.Inserting : EntryState.Updating;

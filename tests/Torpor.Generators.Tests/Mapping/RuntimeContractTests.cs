@@ -8,6 +8,8 @@ namespace Torpor.Generators.Tests.Mapping;
 /// <summary>The generated code implements the ADR-0004 runtime contract.</summary>
 public sealed class RuntimeContractTests
 {
+    private const string DataReader = "global::System.Data.Common.DbDataReader";
+
     private const string Contract =
         "global::Torpor.Sessions.IEntityPersistence<global::Shop.Order, global::System.Guid, OrderSnapshot>";
 
@@ -153,27 +155,197 @@ public sealed class RuntimeContractTests
 
         string[] typed =
         [
-            "reader.GetGuid(0)",
-            "reader.GetBoolean(1)",
-            "reader.GetByte(2)",
-            "reader.GetInt16(3)",
-            "reader.GetInt32(4)",
-            "reader.GetInt64(5)",
-            "reader.GetFloat(6)",
-            "reader.GetDouble(7)",
-            "reader.GetDecimal(8)",
-            "reader.GetChar(9)",
-            "reader.GetString(10)",
-            "reader.GetDateTime(11)",
-            "reader.GetFieldValue<global::System.DateTimeOffset>(12)",
-            "reader.GetFieldValue<global::Shop.Grade>(13)",
-            "reader.IsDBNull(14) ? default(int?) : reader.GetInt32(14)",
+            "reader.GetGuid(ordinal0)",
+            "reader.GetBoolean(ordinal1)",
+            "reader.GetByte(ordinal2)",
+            "reader.GetInt16(ordinal3)",
+            "reader.GetInt32(ordinal4)",
+            "reader.GetInt64(ordinal5)",
+            "reader.GetFloat(ordinal6)",
+            "reader.GetDouble(ordinal7)",
+            "reader.GetDecimal(ordinal8)",
+            "reader.GetChar(ordinal9)",
+            "reader.GetString(ordinal10)",
+            "reader.GetDateTime(ordinal11)",
+            "reader.GetFieldValue<global::System.DateTimeOffset>(ordinal12)",
+            "reader.GetFieldValue<global::Shop.Grade>(ordinal13)",
+            "reader.IsDBNull(ordinal14) ? default(int?) : reader.GetInt32(ordinal14)",
         ];
 
         var missing = typed.Where(read => !source.Contains(read)).ToList();
 
         await Assert.That(string.Join(" | ", missing)).IsEqualTo("");
         await Assert.That(source).DoesNotContain("GetValue(");
+    }
+
+    [Test]
+    public async Task ReadIdReadsOnlyTheKeyColumnThroughTheColumnMap()
+    {
+        var source = PersistenceSource(ShopSources.ValidBody);
+        var readId = MethodBody(source, ".ReadId<TColumns>(");
+
+        await Assert
+            .That(source)
+            .Contains(
+                $"static global::System.Guid {Contract}.ReadId<TColumns>({DataReader} reader, TColumns columns)"
+            );
+
+        await Assert
+            .That(Lines(readId))
+            .IsEqualTo("var ordinal0 = columns[0]; | return reader.GetGuid(ordinal0);");
+    }
+
+    [Test]
+    public async Task HydrateTakesTheIdentifierAndNeverReadsTheKeyColumn()
+    {
+        var source = PersistenceSource(ShopSources.ValidBody);
+        var hydrate = MethodBody(source, ".Hydrate<TColumns>(");
+
+        await Assert
+            .That(source)
+            .Contains(
+                $"static global::Shop.Order {Contract}.Hydrate<TColumns>({DataReader} reader, TColumns columns, global::System.Guid id)"
+            );
+
+        await Assert.That(hydrate).Contains("Accessors.Id(entity) = id;");
+        await Assert.That(hydrate).Contains("reader.GetString(ordinal1)");
+        await Assert.That(hydrate).Contains("reader.GetDecimal(ordinal4)");
+        await Assert.That(hydrate).DoesNotContain("columns[0]");
+        await Assert.That(source).DoesNotContain($"Hydrate({DataReader} reader)");
+    }
+
+    [Test]
+    public async Task IndexesTheColumnMapOncePerColumn()
+    {
+        var source = PersistenceSource(ShopSources.ValidBody);
+        var hydrate = MethodBody(source, ".Hydrate<TColumns>(");
+
+        var indexed = System
+            .Text.RegularExpressions.Regex.Matches(hydrate, @"columns\[(\d+)\]")
+            .Select(match => match.Groups[1].Value);
+
+        await Assert.That(string.Join(",", indexed)).IsEqualTo("1,2,3,4");
+
+        await Assert
+            .That(hydrate)
+            .Contains("reader.IsDBNull(ordinal2) ? default(string?) : reader.GetString(ordinal2)");
+    }
+
+    [Test]
+    public async Task ReadsAKeyThatIsNotTheFirstColumnAtItsOwnOrdinal()
+    {
+        const string body = """
+            Table("orders");
+            Property(order => order.Number);
+            Id<Guid>("_id");
+            """;
+
+        var (run, output) = GeneratorHarness.Run(ShopSources.Mapping(body));
+        var source = Generated(run, "OrderMapping.g.cs");
+        var readId = MethodBody(source, ".ReadId<TColumns>(");
+        var hydrate = MethodBody(source, ".Hydrate<TColumns>(");
+
+        await Assert.That(run.Diagnostics).IsEmpty();
+        await Assert.That(WarningsAndErrors(output)).IsEmpty();
+
+        await Assert
+            .That(Lines(readId))
+            .IsEqualTo("var ordinal1 = columns[1]; | return reader.GetGuid(ordinal1);");
+
+        await Assert.That(hydrate).Contains("var ordinal0 = columns[0];");
+        await Assert.That(hydrate).Contains("Accessors.Id(entity) = id;");
+        await Assert.That(hydrate).DoesNotContain("columns[1]");
+    }
+
+    [Test]
+    public async Task ReadsEveryColumnThroughTheColumnMapAndNeverAtAConstantOrdinal()
+    {
+        var (run, output) = RunWithDomain(ScalarsMapping, ScalarsDomain);
+        var source = Generated(run, "SampleMapping.g.cs");
+
+        var constantReads = System.Text.RegularExpressions.Regex.Matches(
+            source,
+            @"reader\.\w+(<[^>]+>)?\(\d"
+        );
+
+        await Assert.That(WarningsAndErrors(output)).IsEmpty();
+        await Assert.That(constantReads.Count).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task ReadIdConvertsTheKeyThroughItsConverter()
+    {
+        var (run, output) = GeneratorHarness.Run(ShopSources.Mapping(ConvertedBody), Converters);
+        var readId = MethodBody(Generated(run, "OrderMapping.g.cs"), ".ReadId<TColumns>(");
+
+        await Assert.That(WarningsAndErrors(output)).IsEmpty();
+
+        await Assert
+            .That(Lines(readId))
+            .IsEqualTo(
+                "var ordinal0 = columns[0]; | "
+                    + "return FromProvider<global::Shop.Persistence.GuidConverter, global::System.Guid, string>(reader.GetString(ordinal0));"
+            );
+    }
+
+    [Test]
+    public async Task ReadIdRejectsANullReferenceKey()
+    {
+        const string body = """
+            Table("orders");
+            Id<string>("_number");
+            """;
+
+        const string domain = """
+            // A field only the generated accessors touch.
+            #pragma warning disable CS0414
+
+            namespace Shop;
+
+            public sealed class Order
+            {
+                private string _number = "";
+            }
+            """;
+
+        var (run, output) = RunWithDomain(ShopSources.Mapping(body), domain);
+        var readId = MethodBody(Generated(run, "OrderMapping.g.cs"), ".ReadId<TColumns>(");
+
+        await Assert.That(run.Diagnostics).IsEmpty();
+        await Assert.That(WarningsAndErrors(output)).IsEmpty();
+
+        await Assert
+            .That(Lines(readId))
+            .IsEqualTo(
+                "var ordinal0 = columns[0]; | "
+                    + "return reader.IsDBNull(ordinal0) ? throw new global::System.InvalidOperationException("
+                    + "\"Column number of orders is NULL but field _number (string) is not nullable\") : reader.GetString(ordinal0);"
+            );
+    }
+
+    [Test]
+    public async Task ConstrainsTheColumnMapToAStructIColumnMap()
+    {
+        var (_, output) = GeneratorHarness.Run(ShopSources.Mapping(ShopSources.ValidBody));
+        var persistence = output.GetTypeByMetadataName("Shop.Persistence.OrderPersistence")!;
+
+        var methods = persistence
+            .GetMembers()
+            .OfType<IMethodSymbol>()
+            .Where(method =>
+                method.Name.EndsWith(".ReadId", System.StringComparison.Ordinal)
+                || method.Name.EndsWith(".Hydrate", System.StringComparison.Ordinal)
+            )
+            .ToList();
+
+        var constraints = methods.Select(method =>
+            method.TypeParameters.Single() is var columns
+            && columns.HasValueTypeConstraint
+            && columns.ConstraintTypes.Single().ToDisplayString() == "Torpor.Sql.IColumnMap"
+        );
+
+        await Assert.That(methods.Count).IsEqualTo(2);
+        await Assert.That(constraints.All(constrained => constrained)).IsTrue();
     }
 
     [Test]
@@ -530,6 +702,41 @@ public sealed class RuntimeContractTests
 
         return (driver.GetRunResult(), output);
     }
+
+    /// <summary>
+    /// The body of the first generated method whose signature contains <paramref name="marker"/>,
+    /// between its braces, matched by depth.
+    /// </summary>
+    private static string MethodBody(string source, string marker)
+    {
+        var signature = source.IndexOf(marker, System.StringComparison.Ordinal);
+        var open = source.IndexOf('{', signature);
+        var depth = 0;
+
+        for (var index = open; index < source.Length; index++)
+        {
+            depth += source[index] switch
+            {
+                '{' => 1,
+                '}' => -1,
+                _ => 0,
+            };
+
+            if (depth == 0)
+            {
+                return source.Substring(open + 1, index - open - 1);
+            }
+        }
+
+        throw new System.InvalidOperationException($"No closing brace after {marker}.");
+    }
+
+    /// <summary>The non-blank lines of <paramref name="body"/>, trimmed and joined with " | ".</summary>
+    private static string Lines(string body) =>
+        string.Join(
+            " | ",
+            body.Split('\n').Select(line => line.Trim()).Where(line => line.Length > 0)
+        );
 
     private static string PersistenceSource(string body)
     {

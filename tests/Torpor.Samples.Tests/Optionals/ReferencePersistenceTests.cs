@@ -32,7 +32,7 @@ public sealed class ReferencePersistenceTests
             ("slug", "first")
         );
 
-        var reference = ReferenceContract.Hydrate(reader);
+        var reference = ReferenceContract.Load(reader);
 
         await Assert.That(reference.ParentId).IsEqualTo(parent);
         await Assert.That(reference.Slug).IsEqualTo(new Slug("first"));
@@ -45,7 +45,7 @@ public sealed class ReferencePersistenceTests
     {
         using var reader = Row(("id", Guid.NewGuid()), ("parent_id", null), ("slug", null));
 
-        var reference = ReferenceContract.Hydrate(reader);
+        var reference = ReferenceContract.Load(reader);
 
         await Assert.That(reference.ParentId).IsNull();
         await Assert.That(reference.Slug).IsNull();
@@ -82,7 +82,7 @@ public sealed class ReferencePersistenceTests
         using var nullRow = Row(("id", Id), ("slug", null));
         using var valueRow = Row(("id", Id), ("slug", "first"));
 
-        _ = BookmarkContract.Hydrate(nullRow);
+        _ = BookmarkContract.Load(nullRow);
         BookmarkContract.BindInsert(new Bookmark(Id, null), binder.Sink());
 
         await Assert.That(CountingSlugConverter.FromProviderCalls).IsEqualTo(0);
@@ -90,7 +90,7 @@ public sealed class ReferencePersistenceTests
         await Assert.That(binder.ToString()).IsEqualTo($"Guid:{Id} | String:NULL");
 
         // The same paths with a value do call it, so the zeros above are not vacuous.
-        _ = BookmarkContract.Hydrate(valueRow);
+        _ = BookmarkContract.Load(valueRow);
         BookmarkContract.BindInsert(new Bookmark(Id, new Slug("first")), binder.Sink());
 
         await Assert.That(CountingSlugConverter.FromProviderCalls).IsEqualTo(1);

@@ -17,7 +17,7 @@ internal static class ColumnBinding
     /// </summary>
     public static void Write(
         CodeWriter code,
-        ColumnMap column,
+        MappedColumn column,
         string value,
         int ordinal,
         string table
@@ -56,12 +56,12 @@ internal static class ColumnBinding
         }
     }
 
-    private static string Provided(ColumnMap column, string value) =>
+    private static string Provided(MappedColumn column, string value) =>
         column.Conversion is { } conversion
             ? $"{ToProvider}<{conversion.Converter}, {conversion.Domain}, {conversion.Provider}>({value})"
             : value;
 
-    private static string NullFieldError(ColumnMap column, string table)
+    private static string NullFieldError(MappedColumn column, string table)
     {
         var message =
             $"Column {column.ColumnName} of {table} cannot be written: {column.Description} is null but not nullable";

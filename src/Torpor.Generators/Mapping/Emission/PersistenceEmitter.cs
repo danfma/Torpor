@@ -8,8 +8,9 @@ namespace Torpor.Generators.Mapping.Emission;
 /// <summary>
 /// Writes, for one mapping, the <c>&lt;Stem&gt;Snapshot</c> struct and the <c>&lt;Stem&gt;Persistence</c>
 /// class, which implements the runtime contract <c>IEntityPersistence</c> explicitly (ADR-0004,
-/// Decision 4): the shape, hydration by ordinal, snapshot capture, the changed-column mask,
-/// parameter binding, startup verification and the <c>[UnsafeAccessor]</c> declarations they use.
+/// Decision 4): the shape, the key read and hydration through a column map (ADR-0006, Decision 8),
+/// snapshot capture, the changed-column mask, parameter binding, startup verification and the
+/// <c>[UnsafeAccessor]</c> declarations they use.
 /// </summary>
 internal sealed class PersistenceEmitter
 {
@@ -44,6 +45,10 @@ internal sealed class PersistenceEmitter
     }
 
     private string SeeEntity => $"<see cref=\"{_map.EntityType}\"/>";
+
+    /// <summary>The reader and column-map parameters of <c>ReadId</c> and <c>Hydrate</c>.</summary>
+    private static string ColumnMapParameters =>
+        $"{GeneratedSyntax.DataReader} {ReaderParameter}, TColumns {ColumnsParameter}";
 
     /// <summary>The closed runtime contract, the prefix of every explicit implementation.</summary>
     private string Contract =>
@@ -109,6 +114,8 @@ internal sealed class PersistenceEmitter
         _code.Line(InheritDoc);
         _code.Line($"static {TorporRuntime.EntityShape} {Contract}.Shape => {CachedShape};");
         _code.Line();
+        WriteReadId();
+        _code.Line();
         WriteHydrate();
         _code.Line();
         WriteCapture();
@@ -147,10 +154,36 @@ internal sealed class PersistenceEmitter
         _code.Line($"        new string[] {{ {key} }});");
     }
 
+    /// <summary>The key is one scalar column: <c>Id&lt;T&gt;</c> never maps a component.</summary>
+    private void WriteReadId()
+    {
+        var key = _identity.Columns.Single();
+
+        var signature =
+            $"static {_map.Identity.FieldType} {Contract}.ReadId<TColumns>({ColumnMapParameters})";
+
+        _code.Line(InheritDoc);
+        _code.Open(signature);
+
+        var value = ColumnReadExpression.WriteOrdinalAndRead(
+            _code,
+            key.Map,
+            key.Ordinal,
+            _map.Table
+        );
+
+        _code.Line($"return {value};");
+        _code.Close();
+    }
+
+    /// <summary>
+    /// The identifier comes from <c>ReadId</c>, so the key column is neither read nor converted
+    /// again (ADR-0006, Decision 8).
+    /// </summary>
     private void WriteHydrate()
     {
-        var signature =
-            $"static {_map.EntityType} {Contract}.Hydrate({GeneratedSyntax.DataReader} reader)";
+        var parameters = $"{ColumnMapParameters}, {_map.Identity.FieldType} id";
+        var signature = $"static {_map.EntityType} {Contract}.Hydrate<TColumns>({parameters})";
 
         _code.Line(InheritDoc);
         _code.Open(signature);
@@ -158,6 +191,13 @@ internal sealed class PersistenceEmitter
 
         foreach (var member in _members)
         {
+            if (member.Map.IsIdentity)
+            {
+                _code.Line($"{AccessorsClass}.{member.Map.AccessorName}(entity) = id;");
+
+                continue;
+            }
+
             member.Writer.WriteHydration(_code, member.FirstOrdinal, _map.Table);
         }
 
@@ -367,5 +407,5 @@ internal sealed class PersistenceEmitter
     }
 
     /// <summary>A column, the expression of its current value and its ordinal.</summary>
-    private sealed record BoundColumn(ColumnMap Map, string Value, int Ordinal);
+    private sealed record BoundColumn(MappedColumn Map, string Value, int Ordinal);
 }

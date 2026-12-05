@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Data.Common;
 using System.Globalization;
 using System.Linq;
 using System.Threading;
@@ -9,7 +10,9 @@ using Ordering.Domain.Orders;
 using Ordering.Domain.Pricing;
 using Torpor.Npgsql.Binding;
 using Torpor.Npgsql.Scenarios.Database;
+using Torpor.Npgsql.Scenarios.Hydration;
 using Torpor.Npgsql.Scenarios.Parcels;
+using Torpor.Npgsql.Scenarios.Topics;
 using Torpor.Sessions;
 using Torpor.Sql.Providers;
 using Torpor.Testing.Sessions;
@@ -39,6 +42,12 @@ public abstract class NpgsqlScenarios
 
     private const string SelectParcel =
         "SELECT \"id\", \"order_id\" FROM \"parcels\" WHERE \"id\" = $1";
+
+    private const string UpdateTopicTitle =
+        "UPDATE \"topics\" SET \"title\" = $1 WHERE \"code\" = $2";
+
+    private const string SelectTopic =
+        "SELECT \"code\", \"title\" FROM \"topics\" WHERE \"code\" = $1";
 
     private static readonly DateTimeOffset PlacedAt = new(2026, 12, 3, 10, 30, 15, TimeSpan.Zero);
 
@@ -90,6 +99,158 @@ public abstract class NpgsqlScenarios
 
         // One SELECT for the first Get, none for the hit, one for the missing row.
         await Assert.That(scenario.Statements).IsEqualTo($"{SelectOrder}\n{SelectOrder}");
+    }
+
+    /// <summary>
+    /// ADR-0006, Decision 8: under a case-insensitive collation the row of <c>Get(upper)</c> has the
+    /// key <c>lower</c>, already tracked, so the tracked instance comes back and nothing is
+    /// hydrated over it.
+    /// </summary>
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task GetByAKeyEqualUnderTheCollationReturnsTheTrackedInstance(SessionApi api)
+    {
+        await using var scenario = NpgsqlScenario.Open(_database);
+        var code = TopicCode();
+
+        await scenario.Topics.InsertAsync(code, "About");
+
+        await using var session = scenario.Factory.OpenSession();
+
+        var tracked = await session.Get<Topic, string>(api, code);
+
+        await scenario.Topics.SetTitleAsync(code, "Changed on the server");
+
+        var found = await session.Get<Topic, string>(api, code.ToUpperInvariant());
+
+        await Assert.That(found).IsSameReferenceAs(tracked);
+        await Assert.That(found!.Title).IsEqualTo("About");
+        await Assert.That(scenario.Statements).IsEqualTo($"{SelectTopic}\n{SelectTopic}");
+        await Assert
+            .That(string.Join(" | ", scenario.Binder.Parameters.Select(Describe)))
+            .IsEqualTo($"String:{code} | String:{code.ToUpperInvariant()}");
+    }
+
+    /// <summary>
+    /// The tracked instance keeps its unflushed change across a second non-canonical <c>Get</c>, and
+    /// the flush updates the row by its canonical key.
+    /// </summary>
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AChangeToAnEntityGotByANonCanonicalKeyIsFlushedByItsCanonicalKey(
+        SessionApi api
+    )
+    {
+        await using var scenario = NpgsqlScenario.Open(_database);
+        var code = TopicCode();
+        var upper = code.ToUpperInvariant();
+
+        await scenario.Topics.InsertAsync(code, "About");
+
+        await using var session = scenario.Factory.OpenSession();
+
+        var topic = await session.Get<Topic, string>(api, upper);
+
+        topic!.Retitle("Renamed");
+
+        var again = await session.Get<Topic, string>(api, upper);
+
+        await session.Flush(api);
+
+        await Assert.That(again).IsSameReferenceAs(topic);
+        await Assert.That(again!.Title).IsEqualTo("Renamed");
+        await Assert.That(await scenario.Topics.FindTitleAsync(code)).IsEqualTo("Renamed");
+
+        // Each non-canonical Get queries again; the UPDATE binds the canonical key.
+        await Assert
+            .That(scenario.Statements)
+            .IsEqualTo($"{SelectTopic}\n{SelectTopic}\n{UpdateTopicTitle}");
+
+        await Assert
+            .That(string.Join(" | ", scenario.Binder.Parameters.Select(Describe)))
+            .IsEqualTo($"String:{upper} | String:{upper} | String:Renamed | String:{code}");
+    }
+
+    /// <summary>
+    /// Generated <c>ReadId</c> and <c>Hydrate</c> over a resolved <c>ColumnMap</c>, against the real
+    /// reader: the result's columns arrive in reverse order, with a NULL in a nullable column, and
+    /// a reference-type key.
+    /// </summary>
+    [Test]
+    [NotInParallel(new[] { nameof(CountingOrderIdConverter), ParcelsTable })]
+    public async Task GeneratedHydrationReadsColumnsInAnotherOrderThroughAColumnMap()
+    {
+        await using var scenario = NpgsqlScenario.Open(_database);
+        var assigned = Guid.NewGuid();
+        var orderId = Guid.NewGuid();
+        var unassigned = Guid.NewGuid();
+        var code = TopicCode();
+
+        await scenario.Parcels.InsertAsync(assigned, orderId);
+        await scenario.Parcels.InsertAsync(unassigned, null);
+        await scenario.Topics.InsertAsync(code, "About");
+
+        // Shape (id, order_id) and (code, title); the queries select them the other way round.
+        var reversed = ResolvedColumns.Map([1, 0]);
+
+        var withOrder = await ReadReversedAsync(
+            "SELECT order_id, id FROM parcels WHERE id = $1",
+            assigned,
+            reader =>
+                ResolvedColumns.Read<ParcelPersistence, Parcel, Guid, ParcelSnapshot>(
+                    reader,
+                    reversed
+                )
+        );
+
+        var withoutOrder = await ReadReversedAsync(
+            "SELECT order_id, id FROM parcels WHERE id = $1",
+            unassigned,
+            reader =>
+                ResolvedColumns.Read<ParcelPersistence, Parcel, Guid, ParcelSnapshot>(
+                    reader,
+                    reversed
+                )
+        );
+
+        var topic = await ReadReversedAsync(
+            "SELECT title, code FROM topics WHERE code = $1",
+            code,
+            reader =>
+                ResolvedColumns.Read<TopicPersistence, Topic, string, TopicSnapshot>(
+                    reader,
+                    reversed
+                )
+        );
+
+        await Assert.That(withOrder.Id).IsEqualTo(assigned);
+        await Assert.That(withOrder.OrderId).IsEqualTo(OrderId.From(orderId));
+        await Assert.That(withoutOrder.Id).IsEqualTo(unassigned);
+        await Assert.That(withoutOrder.OrderId).IsNull();
+        await Assert.That(topic.Code).IsEqualTo(code);
+        await Assert.That(topic.Title).IsEqualTo("About");
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task GetByAKeyEqualUnderTheCollationTracksTheRowUnderItsOwnKey(SessionApi api)
+    {
+        await using var scenario = NpgsqlScenario.Open(_database);
+        var code = TopicCode();
+
+        await scenario.Topics.InsertAsync(code, "About");
+
+        await using var session = scenario.Factory.OpenSession();
+
+        var loaded = await session.Get<Topic, string>(api, code.ToUpperInvariant());
+        var hit = await session.Get<Topic, string>(api, code);
+
+        await Assert.That(loaded!.Code).IsEqualTo(code);
+        await Assert.That(hit).IsSameReferenceAs(loaded);
+        await Assert.That(scenario.Statements).IsEqualTo(SelectTopic);
     }
 
     [Test]
@@ -740,6 +901,31 @@ public abstract class NpgsqlScenarios
         await Assert.That(firstStored).IsEqualTo(errorBarriers);
         await Assert.That(thirdStored).IsEqualTo(errorBarriers);
     }
+
+    /// <summary>Runs <paramref name="sql"/> with one key parameter and reads its only row.</summary>
+    private async Task<TEntity> ReadReversedAsync<TKey, TEntity>(
+        string sql,
+        TKey key,
+        Func<DbDataReader, TEntity> read
+    )
+        where TKey : notnull
+    {
+        await using var command = _database.DataSource.CreateCommand(sql);
+
+        command.Parameters.Add(new NpgsqlParameter<TKey> { TypedValue = key });
+
+        await using var reader = await command.ExecuteReaderAsync();
+
+        if (!await reader.ReadAsync())
+        {
+            throw new InvalidOperationException($"No row for {key}.");
+        }
+
+        return read(reader);
+    }
+
+    /// <summary>A lower-case topic code of its own, so scenarios run in parallel and on a reused database.</summary>
+    private static string TopicCode() => $"topic-{Guid.NewGuid():N}";
 
     private static Order NewOrder(Guid id) =>
         new(

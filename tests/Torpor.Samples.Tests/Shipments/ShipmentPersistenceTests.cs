@@ -18,7 +18,7 @@ public sealed class ShipmentPersistenceTests
     {
         using var reader = Row(complement: null, floor: null);
 
-        var shipment = ShipmentContract.Hydrate(reader);
+        var shipment = ShipmentContract.Load(reader);
 
         await Assert.That(shipment.Destination.Street).IsEqualTo("Main St");
         await Assert.That(shipment.Destination.Complement).IsNull();
@@ -30,7 +30,7 @@ public sealed class ShipmentPersistenceTests
     {
         using var reader = Row(complement: "Apt 2", floor: 3);
 
-        var shipment = ShipmentContract.Hydrate(reader);
+        var shipment = ShipmentContract.Load(reader);
 
         await Assert.That(shipment.Destination).IsEqualTo(Address.From("Main St", "Apt 2", 3));
     }
@@ -55,7 +55,7 @@ public sealed class ShipmentPersistenceTests
     public async Task ChangedComponentSetsAllItsColumns()
     {
         using var reader = Row(complement: null, floor: 3);
-        var shipment = ShipmentContract.Hydrate(reader);
+        var shipment = ShipmentContract.Load(reader);
         var snapshot = ShipmentContract.Capture(shipment);
 
         DestinationOf(shipment) = Address.From("Main St", "Apt 2", 3);

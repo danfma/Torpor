@@ -11,19 +11,26 @@ using Ordering.Persistence.Pricing;
 namespace Torpor.Benchmarks.Hydration;
 
 /// <summary>
-/// Hand-written hydration that builds the order exactly as the generated
-/// <c>OrderPersistence.Hydrate</c> does: the same accessors, converters and getters, with the reader
-/// as a parameter. The overloads differ only in the reader's static type. They are written out
-/// rather than generic, because a method generic over a class reader type runs as shared code and
-/// would lose the sealed type the first two overloads exist to measure.
+/// Hand-written hydration that builds the order exactly as the generated <c>OrderPersistence</c>
+/// does: it reads the key once (<c>ReadId</c>), then hydrates with it (<c>Hydrate</c>), with the
+/// same accessors, converters and getters, the reader as a parameter and constant ordinals (what
+/// <c>OrderedColumns</c> folds to). The overloads differ only in the reader's static type. They are
+/// written out rather than generic, because a method generic over a class reader type runs as
+/// shared code and would lose the sealed type the first two overloads exist to measure.
 /// </summary>
 internal static class HandWrittenHydration
 {
-    public static Order Hydrate(NpgsqlDataReader reader)
+    public static Order ReadIdAndHydrate(NpgsqlDataReader reader) =>
+        Hydrate(reader, ReadId(reader));
+
+    private static OrderId ReadId(NpgsqlDataReader reader) =>
+        OrderIdConverter.FromProvider(reader.GetGuid(0));
+
+    private static Order Hydrate(NpgsqlDataReader reader, OrderId id)
     {
         var order = Accessors.Instantiate();
 
-        Accessors.Id(order) = OrderIdConverter.FromProvider(reader.GetGuid(0));
+        Accessors.Id(order) = id;
         Accessors.Number(order) = OrderNumberConverter.FromProvider(reader.GetString(1));
         Accessors.Status(order) = OrderStatusConverter.FromProvider(reader.GetString(2));
         Accessors.Notes(order) = reader.IsDBNull(3) ? null : reader.GetString(3);
@@ -43,11 +50,17 @@ internal static class HandWrittenHydration
         return order;
     }
 
-    public static Order Hydrate(InMemoryOrderReader reader)
+    public static Order ReadIdAndHydrate(InMemoryOrderReader reader) =>
+        Hydrate(reader, ReadId(reader));
+
+    private static OrderId ReadId(InMemoryOrderReader reader) =>
+        OrderIdConverter.FromProvider(reader.GetGuid(0));
+
+    private static Order Hydrate(InMemoryOrderReader reader, OrderId id)
     {
         var order = Accessors.Instantiate();
 
-        Accessors.Id(order) = OrderIdConverter.FromProvider(reader.GetGuid(0));
+        Accessors.Id(order) = id;
         Accessors.Number(order) = OrderNumberConverter.FromProvider(reader.GetString(1));
         Accessors.Status(order) = OrderStatusConverter.FromProvider(reader.GetString(2));
         Accessors.Notes(order) = reader.IsDBNull(3) ? null : reader.GetString(3);
@@ -67,11 +80,16 @@ internal static class HandWrittenHydration
         return order;
     }
 
-    public static Order Hydrate(DbDataReader reader)
+    public static Order ReadIdAndHydrate(DbDataReader reader) => Hydrate(reader, ReadId(reader));
+
+    private static OrderId ReadId(DbDataReader reader) =>
+        OrderIdConverter.FromProvider(reader.GetGuid(0));
+
+    private static Order Hydrate(DbDataReader reader, OrderId id)
     {
         var order = Accessors.Instantiate();
 
-        Accessors.Id(order) = OrderIdConverter.FromProvider(reader.GetGuid(0));
+        Accessors.Id(order) = id;
         Accessors.Number(order) = OrderNumberConverter.FromProvider(reader.GetString(1));
         Accessors.Status(order) = OrderStatusConverter.FromProvider(reader.GetString(2));
         Accessors.Notes(order) = reader.IsDBNull(3) ? null : reader.GetString(3);

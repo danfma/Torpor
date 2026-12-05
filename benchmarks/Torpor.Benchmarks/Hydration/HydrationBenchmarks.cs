@@ -24,6 +24,9 @@ public class HydrationBenchmarks : IDisposable
 
     private Func<DbDataReader, OrderRow> _dapperRow = null!;
 
+    // The identifier the tracker replica is asked for, as Get passes it: the row's own.
+    private OrderId _requestedId;
+
     // The same reader typed as the base class, as Torpor's provider-neutral generated code sees it.
     // Through the sealed type, the compiler calls this reader's tiny typed getters directly and
     // inlines them, with no type guard and no generic virtual dispatch; see benchmark report 0002.
@@ -45,18 +48,18 @@ public class HydrationBenchmarks : IDisposable
         _dapperRow = _reader.GetRowParser<OrderRow>();
     }
 
-    /// <summary>Torpor's generated <c>OrderPersistence.Hydrate</c>.</summary>
+    /// <summary>Torpor's generated <c>OrderPersistence.ReadId</c>, then <c>Hydrate</c> with that identifier.</summary>
     [Benchmark(Baseline = true)]
     public Order Torpor() =>
-        GeneratedHydration.Hydrate<OrderPersistence, Order, OrderId, OrderSnapshot>(_row);
+        GeneratedHydration.Load<OrderPersistence, Order, OrderId, OrderSnapshot>(_row);
 
     /// <summary>
-    /// The same generated <c>Hydrate</c>, reached as the session reaches it: a virtual call on an
-    /// abstract tracker whose override is shared generic code (a replica, see
+    /// The same generated <c>ReadId</c> and <c>Hydrate</c>, reached as the session reaches them: a virtual
+    /// call on an abstract tracker whose override is shared generic code (a replica, see
     /// <see cref="GeneratedEntityLoader{TEntity, TId, TSnapshot, TPersistence}"/>).
     /// </summary>
     [Benchmark]
-    public Order TorporThroughTracker() => _loader.Load(_row);
+    public Order TorporThroughTracker() => _loader.Load(_row, _requestedId);
 
     /// <summary>The same typed getters, written by hand: the floor for this entity.</summary>
     [Benchmark]
@@ -77,14 +80,14 @@ public class HydrationBenchmarks : IDisposable
     /// reader.
     /// </summary>
     [Benchmark]
-    public Order HandWrittenSealedReader() => HandWrittenHydration.Hydrate(_reader);
+    public Order HandWrittenSealedReader() => HandWrittenHydration.ReadIdAndHydrate(_reader);
 
     /// <summary>
     /// The same hand-written code through <see cref="DbDataReader"/>: the floor for provider-neutral
     /// code.
     /// </summary>
     [Benchmark]
-    public Order HandWrittenDbDataReader() => HandWrittenHydration.Hydrate(_row);
+    public Order HandWrittenDbDataReader() => HandWrittenHydration.ReadIdAndHydrate(_row);
 
     /// <summary>Hand-written with <c>GetFieldValue&lt;T&gt;</c> for every column.</summary>
     [Benchmark]
@@ -114,5 +117,6 @@ public class HydrationBenchmarks : IDisposable
     {
         _reader.Read();
         _row = _reader;
+        _requestedId = OrderId.From(_reader.GetGuid(0));
     }
 }

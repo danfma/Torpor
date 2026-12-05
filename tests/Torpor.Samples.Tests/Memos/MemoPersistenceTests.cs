@@ -27,7 +27,7 @@ public sealed class MemoPersistenceTests
         using var reader = Row(("id", Guid.NewGuid()), ("title", null), ("body", "text"));
 
         var error = await Assert
-            .That(() => MemoContract.Hydrate(reader))
+            .That(() => MemoContract.Load(reader))
             .Throws<InvalidOperationException>();
 
         await Assert
@@ -40,7 +40,7 @@ public sealed class MemoPersistenceTests
     {
         using var reader = Row(("id", Guid.NewGuid()), ("title", "Groceries"), ("body", null));
 
-        var memo = MemoContract.Hydrate(reader);
+        var memo = MemoContract.Load(reader);
 
         await Assert.That(memo.Title).IsEqualTo("Groceries");
         await Assert.That(memo.Body).IsNull();
@@ -51,7 +51,7 @@ public sealed class MemoPersistenceTests
     {
         using var reader = Row(("id", Guid.NewGuid()), ("remark", null));
 
-        var memo = ObliviousMemoContract.Hydrate(reader);
+        var memo = ObliviousMemoContract.Load(reader);
 
         await Assert.That(memo.Remark).IsNull();
     }
@@ -61,7 +61,7 @@ public sealed class MemoPersistenceTests
     {
         using var reader = Row(("id", Guid.NewGuid()), ("remark", "urgent"));
 
-        var memo = ObliviousMemoContract.Hydrate(reader);
+        var memo = ObliviousMemoContract.Load(reader);
 
         await Assert.That(memo.Remark).IsEqualTo("urgent");
     }

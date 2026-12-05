@@ -295,7 +295,7 @@ public sealed class GeneratedCodeTests
         await Assert
             .That(source)
             .Contains(
-                "reader.IsDBNull(1) ? throw new global::System.InvalidOperationException("
+                "reader.IsDBNull(ordinal1) ? throw new global::System.InvalidOperationException("
                     + "\"Column notes of orders is NULL but field _notes (string) is not nullable\")"
             );
     }
@@ -331,7 +331,7 @@ public sealed class GeneratedCodeTests
             .That(run.Diagnostics.Select(diagnostic => diagnostic.Id))
             .IsEquivalentTo(["TORP0020"]);
         await Assert.That(WarningsAndErrors(output)).IsEmpty();
-        await Assert.That(source).Contains("reader.IsDBNull(1) ? default(string?) :");
+        await Assert.That(source).Contains("reader.IsDBNull(ordinal1) ? default(string?) :");
     }
 
     [Test]

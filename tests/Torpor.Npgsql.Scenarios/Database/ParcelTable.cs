@@ -4,12 +4,24 @@ using Npgsql;
 
 namespace Torpor.Npgsql.Scenarios.Database;
 
-/// <summary>Locks the <c>parcels</c> table with plain Npgsql, outside the session under test.</summary>
+/// <summary>Seeds and locks the <c>parcels</c> table with plain Npgsql, outside the session under test.</summary>
 internal sealed class ParcelTable
 {
     private readonly NpgsqlDataSource _dataSource;
 
     public ParcelTable(NpgsqlDataSource dataSource) => _dataSource = dataSource;
+
+    public async Task InsertAsync(Guid id, Guid? orderId)
+    {
+        await using var command = _dataSource.CreateCommand(
+            "INSERT INTO parcels (id, order_id) VALUES ($1, $2)"
+        );
+
+        command.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = id });
+        command.Parameters.Add(new NpgsqlParameter { Value = (object?)orderId ?? DBNull.Value });
+
+        await command.ExecuteNonQueryAsync();
+    }
 
     /// <summary>
     /// Locks the whole table in ACCESS EXCLUSIVE mode, in a transaction of its own, until the

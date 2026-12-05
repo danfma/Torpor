@@ -28,6 +28,7 @@ internal sealed class NpgsqlScenario : IAsyncDisposable
         _log = log;
         Orders = new OrderTable(database.DataSource);
         Parcels = new ParcelTable(database.DataSource);
+        Topics = new TopicTable(database.DataSource);
 
         var provider = NpgsqlProvider.Create(dataSource);
 
@@ -55,6 +56,9 @@ internal sealed class NpgsqlScenario : IAsyncDisposable
 
     /// <summary>Gets plain access to the <c>parcels</c> table.</summary>
     public ParcelTable Parcels { get; }
+
+    /// <summary>Gets plain access to the <c>topics</c> table.</summary>
+    public TopicTable Topics { get; }
 
     public ValueTask DisposeAsync() => _dataSource.DisposeAsync();
 

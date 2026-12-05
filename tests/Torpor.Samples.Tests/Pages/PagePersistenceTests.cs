@@ -21,7 +21,7 @@ public sealed class PagePersistenceTests
 
         reader.Read();
 
-        var page = PageContract.Hydrate(reader);
+        var page = PageContract.Load(reader);
 
         await Assert.That(page.Slug).IsEqualTo("intro");
         await Assert.That(reader.ValueReads).IsEqualTo(0);
@@ -35,7 +35,7 @@ public sealed class PagePersistenceTests
         reader.Read();
 
         await Assert
-            .That(() => PageContract.Hydrate(reader))
+            .That(() => PageContract.Load(reader))
             .Throws<InvalidOperationException>()
             .WithMessageContaining("slug");
     }

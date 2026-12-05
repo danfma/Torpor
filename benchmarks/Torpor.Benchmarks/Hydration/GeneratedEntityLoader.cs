@@ -1,15 +1,19 @@
 using System;
+using System.Collections.Generic;
 using System.Data.Common;
 using System.Runtime.CompilerServices;
 using Torpor.Sessions;
+using Torpor.Sql;
 
 namespace Torpor.Benchmarks.Hydration;
 
 /// <summary>
-/// A replica of <c>EntityTracker&lt;TEntity, TId, TSnapshot, TPersistence&gt;</c>'s hydration call:
-/// the same type parameters and constraints, so over a class entity and a class persistence type it
-/// runs as shared generic code and reaches <c>TPersistence.Hydrate</c> through the class's generic
-/// dictionary, as the session does. <see cref="Load"/> is never inlined, so that shared body is what
+/// A replica of <c>EntityTracker&lt;TEntity, TId, TSnapshot, TPersistence&gt;</c>'s load: the same
+/// type parameters and constraints, so over a class entity and a class persistence type it runs as
+/// shared generic code and reaches <c>TPersistence.ReadId</c> and <c>TPersistence.Hydrate</c>
+/// through the class's generic dictionary, as the session does. It reads the key once and compares
+/// it with the requested one, as the tracker does; it has no identity map, so a different key
+/// throws instead of probing one. <see cref="Load"/> is never inlined, so that shared body is what
 /// runs even when the caller's virtual call is devirtualized.
 /// </summary>
 internal sealed class GeneratedEntityLoader<TEntity, TId, TSnapshot, TPersistence>
@@ -20,5 +24,18 @@ internal sealed class GeneratedEntityLoader<TEntity, TId, TSnapshot, TPersistenc
     where TPersistence : IEntityPersistence<TEntity, TId, TSnapshot>
 {
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override TEntity Load(DbDataReader reader) => TPersistence.Hydrate(reader);
+    public override TEntity Load(DbDataReader reader, TId requestedId)
+    {
+        var columns = default(OrderedColumns);
+        var id = TPersistence.ReadId(reader, columns);
+
+        if (!EqualityComparer<TId>.Default.Equals(id, requestedId))
+        {
+            throw new InvalidOperationException(
+                "The replica has no identity map: the row's key must be the requested one."
+            );
+        }
+
+        return TPersistence.Hydrate(reader, columns, id);
+    }
 }

@@ -20,7 +20,7 @@ public sealed class TagPersistenceTests
 
         reader.Read();
 
-        var tag = TagContract.Hydrate(reader);
+        var tag = TagContract.Load(reader);
 
         await Assert.That(tag.Id).IsEqualTo(id);
         await Assert.That(tag.Name).IsEqualTo("urgent");

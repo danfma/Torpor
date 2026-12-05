@@ -30,6 +30,17 @@ internal static class GeneratedCodeNames
     /// <summary>Helper of parameter binding that calls a value converter.</summary>
     public const string ToProvider = "ToProvider";
 
+    /// <summary>The reader parameter of the generated <c>ReadId</c> and <c>Hydrate</c>.</summary>
+    public const string ReaderParameter = "reader";
+
+    /// <summary>The column-map parameter of the generated <c>ReadId</c> and <c>Hydrate</c>.</summary>
+    public const string ColumnsParameter = "columns";
+
+    /// <summary>
+    /// Prefix of the local that holds a column's reader ordinal: <c>ordinal3</c> for shape ordinal 3.
+    /// </summary>
+    public const string OrdinalLocalPrefix = "ordinal";
+
     /// <summary>Private static field of the persistence class that holds its <c>EntityShape</c>.</summary>
     public const string CachedShape = "CachedShape";
 

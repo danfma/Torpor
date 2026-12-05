@@ -1,11 +1,13 @@
 using System;
 using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
 using BenchmarkDotNet.Attributes;
 using Npgsql;
 using Ordering.Domain.Orders;
 using Ordering.Persistence.Orders;
 using Torpor.Benchmarks.Database;
+using Torpor.Sql;
 
 namespace Torpor.Benchmarks.Hydration;
 
@@ -30,6 +32,12 @@ public class NpgsqlRowBenchmarks : IDisposable
     private readonly EntityLoader<Order, OrderId> _loader =
         new GeneratedEntityLoader<Order, OrderId, OrderSnapshot, OrderPersistence>();
 
+    // A resolved map of the query's columns, which are in shape order.
+    private readonly ColumnMap _columnMap = NewColumnMap([0, 1, 2, 3, 4, 5, 6, 7]);
+
+    // The identifier the tracker replica was asked for, as Get passes it.
+    private readonly OrderId _requestedId = SeedOrders.IdAt(SeedOrders.ReadRow);
+
     private NpgsqlDataSource _dataSource = null!;
     private NpgsqlConnection _connection = null!;
     private NpgsqlCommand _command = null!;
@@ -50,9 +58,7 @@ public class NpgsqlRowBenchmarks : IDisposable
         _connection = _dataSource.OpenConnection();
         _command = new NpgsqlCommand(Query, _connection);
 
-        _command.Parameters.Add(
-            new NpgsqlParameter<Guid> { TypedValue = SeedOrders.IdAt(SeedOrders.ReadRow).Value }
-        );
+        _command.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = _requestedId.Value });
 
         _reader = _command.ExecuteReader();
 
@@ -64,31 +70,48 @@ public class NpgsqlRowBenchmarks : IDisposable
         _row = _reader;
 
         VerifyHydrated("Torpor", Torpor());
+        VerifyHydrated("Torpor through a ColumnMap", TorporColumnMap());
         VerifyHydrated("Torpor through the tracker", TorporThroughTracker());
         VerifyHydrated("Hand-written on NpgsqlDataReader", HandWrittenNpgsqlReader());
         VerifyHydrated("Hand-written on DbDataReader", HandWrittenDbDataReader());
     }
 
-    /// <summary>Torpor's generated <c>OrderPersistence.Hydrate</c>, through <see cref="DbDataReader"/>.</summary>
+    /// <summary>
+    /// Torpor's generated <c>OrderPersistence.ReadId</c>, then <c>Hydrate</c> with that identifier,
+    /// over <see cref="OrderedColumns"/>, through <see cref="DbDataReader"/>.
+    /// </summary>
     [Benchmark(Baseline = true)]
     public Order Torpor() =>
-        GeneratedHydration.Hydrate<OrderPersistence, Order, OrderId, OrderSnapshot>(_row);
+        GeneratedHydration.Load<OrderPersistence, Order, OrderId, OrderSnapshot>(_row);
 
     /// <summary>
-    /// The same generated <c>Hydrate</c>, reached as the session reaches it: a virtual call on an
-    /// abstract tracker whose override is shared generic code (a replica, see
+    /// The same generated code over a resolved <see cref="ColumnMap"/> (each shape ordinal mapped to
+    /// itself), so every ordinal is an array read instead of a constant. It measures the direct,
+    /// statically dispatched call; Phase 5's queries will reach it through the tracker's shared
+    /// generic code, which this row does not measure.
+    /// </summary>
+    [Benchmark]
+    public Order TorporColumnMap() =>
+        GeneratedHydration.Load<OrderPersistence, Order, OrderId, OrderSnapshot, ColumnMap>(
+            _row,
+            _columnMap
+        );
+
+    /// <summary>
+    /// The same generated <c>ReadId</c> and <c>Hydrate</c>, reached as the session reaches them: a virtual
+    /// call on an abstract tracker whose override is shared generic code (a replica, see
     /// <see cref="GeneratedEntityLoader{TEntity, TId, TSnapshot, TPersistence}"/>).
     /// </summary>
     [Benchmark]
-    public Order TorporThroughTracker() => _loader.Load(_row);
+    public Order TorporThroughTracker() => _loader.Load(_row, _requestedId);
 
     /// <summary>Hand-written, built like the generated code, on the sealed <see cref="NpgsqlDataReader"/>.</summary>
     [Benchmark]
-    public Order HandWrittenNpgsqlReader() => HandWrittenHydration.Hydrate(_reader);
+    public Order HandWrittenNpgsqlReader() => HandWrittenHydration.ReadIdAndHydrate(_reader);
 
     /// <summary>The same hand-written code through <see cref="DbDataReader"/>, as Torpor receives it.</summary>
     [Benchmark]
-    public Order HandWrittenDbDataReader() => HandWrittenHydration.Hydrate(_row);
+    public Order HandWrittenDbDataReader() => HandWrittenHydration.ReadIdAndHydrate(_row);
 
     // One row per getter, each through DbDataReader as the generated code calls it: column 0 is
     // uuid, 1 text, 3 nullable text, 4 timestamptz, 5 integer and 6 numeric.
@@ -136,6 +159,11 @@ public class NpgsqlRowBenchmarks : IDisposable
         _dataSource?.Dispose();
         GC.SuppressFinalize(this);
     }
+
+    // Only Torpor creates a ColumnMap; the benchmark reaches its internal constructor through
+    // UnsafeAccessor.
+    [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
+    private static extern ColumnMap NewColumnMap(int[] readerOrdinals);
 
     // Fails the run when the query's column order and the ordinals the code reads disagree.
     private static void VerifyHydrated(string reader, Order order)
