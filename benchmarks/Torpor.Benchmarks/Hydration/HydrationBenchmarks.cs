@@ -54,8 +54,8 @@ public class HydrationBenchmarks : IDisposable
         GeneratedHydration.Load<OrderPersistence, Order, OrderId, OrderSnapshot>(_row);
 
     /// <summary>
-    /// The same generated <c>ReadId</c> and <c>Hydrate</c>, reached as the session reaches them: a virtual call on an
-    /// abstract tracker whose override is shared generic code (a replica, see
+    /// The same generated <c>ReadId</c> and <c>Hydrate</c>, reached as the session reaches them: a virtual
+    /// call on an abstract tracker whose override is shared generic code (a replica, see
     /// <see cref="GeneratedEntityLoader{TEntity, TId, TSnapshot, TPersistence}"/>).
     /// </summary>
     [Benchmark]

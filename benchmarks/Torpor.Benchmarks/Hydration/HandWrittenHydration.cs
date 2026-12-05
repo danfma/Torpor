@@ -20,9 +20,11 @@ namespace Torpor.Benchmarks.Hydration;
 /// </summary>
 internal static class HandWrittenHydration
 {
-    public static Order ReadIdAndHydrate(NpgsqlDataReader reader) => Hydrate(reader, ReadId(reader));
+    public static Order ReadIdAndHydrate(NpgsqlDataReader reader) =>
+        Hydrate(reader, ReadId(reader));
 
-    private static OrderId ReadId(NpgsqlDataReader reader) => OrderIdConverter.FromProvider(reader.GetGuid(0));
+    private static OrderId ReadId(NpgsqlDataReader reader) =>
+        OrderIdConverter.FromProvider(reader.GetGuid(0));
 
     private static Order Hydrate(NpgsqlDataReader reader, OrderId id)
     {
@@ -48,9 +50,11 @@ internal static class HandWrittenHydration
         return order;
     }
 
-    public static Order ReadIdAndHydrate(InMemoryOrderReader reader) => Hydrate(reader, ReadId(reader));
+    public static Order ReadIdAndHydrate(InMemoryOrderReader reader) =>
+        Hydrate(reader, ReadId(reader));
 
-    private static OrderId ReadId(InMemoryOrderReader reader) => OrderIdConverter.FromProvider(reader.GetGuid(0));
+    private static OrderId ReadId(InMemoryOrderReader reader) =>
+        OrderIdConverter.FromProvider(reader.GetGuid(0));
 
     private static Order Hydrate(InMemoryOrderReader reader, OrderId id)
     {
@@ -78,7 +82,8 @@ internal static class HandWrittenHydration
 
     public static Order ReadIdAndHydrate(DbDataReader reader) => Hydrate(reader, ReadId(reader));
 
-    private static OrderId ReadId(DbDataReader reader) => OrderIdConverter.FromProvider(reader.GetGuid(0));
+    private static OrderId ReadId(DbDataReader reader) =>
+        OrderIdConverter.FromProvider(reader.GetGuid(0));
 
     private static Order Hydrate(DbDataReader reader, OrderId id)
     {

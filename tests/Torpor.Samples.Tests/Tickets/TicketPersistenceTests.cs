@@ -48,7 +48,11 @@ public sealed class TicketPersistenceTests
         reader.Read();
 
         var columns = new ReversedColumns(2);
-        var ticket = TicketContract.Hydrate(reader, columns, TicketContract.ReadId(reader, columns));
+        var ticket = TicketContract.Hydrate(
+            reader,
+            columns,
+            TicketContract.ReadId(reader, columns)
+        );
 
         await Assert.That(ticket.Id).IsEqualTo(Id);
         await Assert.That(ticket.Summary).IsEqualTo("Broken link");

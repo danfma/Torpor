@@ -58,9 +58,7 @@ public class NpgsqlRowBenchmarks : IDisposable
         _connection = _dataSource.OpenConnection();
         _command = new NpgsqlCommand(Query, _connection);
 
-        _command.Parameters.Add(
-            new NpgsqlParameter<Guid> { TypedValue = _requestedId.Value }
-        );
+        _command.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = _requestedId.Value });
 
         _reader = _command.ExecuteReader();
 
@@ -99,8 +97,8 @@ public class NpgsqlRowBenchmarks : IDisposable
         );
 
     /// <summary>
-    /// The same generated <c>ReadId</c> and <c>Hydrate</c>, reached as the session reaches them: a virtual call on an
-    /// abstract tracker whose override is shared generic code (a replica, see
+    /// The same generated <c>ReadId</c> and <c>Hydrate</c>, reached as the session reaches them: a virtual
+    /// call on an abstract tracker whose override is shared generic code (a replica, see
     /// <see cref="GeneratedEntityLoader{TEntity, TId, TSnapshot, TPersistence}"/>).
     /// </summary>
     [Benchmark]

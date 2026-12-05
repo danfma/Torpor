@@ -21,10 +21,8 @@ internal static class GeneratedHydration
         where TPersistence : IEntityPersistence<TEntity, TId, TSnapshot>
         where TEntity : class
         where TId : notnull, IEquatable<TId>
-        where TSnapshot : struct => Load<TPersistence, TEntity, TId, TSnapshot, OrderedColumns>(
-        reader,
-        default
-    );
+        where TSnapshot : struct =>
+        Load<TPersistence, TEntity, TId, TSnapshot, OrderedColumns>(reader, default);
 
     /// <summary>Over any column map, a resolved <see cref="ColumnMap"/> included.</summary>
     public static TEntity Load<TPersistence, TEntity, TId, TSnapshot, TColumns>(

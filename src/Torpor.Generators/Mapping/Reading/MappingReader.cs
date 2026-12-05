@@ -1019,7 +1019,11 @@ internal sealed class MappingReader
         return reader.ReadMapping(declaration, mapping);
     }
 
-    private static MappedColumn Column(FieldTarget target, string columnName, ColumnSettings settings)
+    private static MappedColumn Column(
+        FieldTarget target,
+        string columnName,
+        ColumnSettings settings
+    )
     {
         var valueType = ColumnValueType.Of(target.FieldType);
 

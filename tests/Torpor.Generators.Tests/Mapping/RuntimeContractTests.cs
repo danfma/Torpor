@@ -332,8 +332,10 @@ public sealed class RuntimeContractTests
         var methods = persistence
             .GetMembers()
             .OfType<IMethodSymbol>()
-            .Where(method => method.Name.EndsWith(".ReadId", System.StringComparison.Ordinal)
-                || method.Name.EndsWith(".Hydrate", System.StringComparison.Ordinal))
+            .Where(method =>
+                method.Name.EndsWith(".ReadId", System.StringComparison.Ordinal)
+                || method.Name.EndsWith(".Hydrate", System.StringComparison.Ordinal)
+            )
             .ToList();
 
         var constraints = methods.Select(method =>
@@ -733,9 +735,7 @@ public sealed class RuntimeContractTests
     private static string Lines(string body) =>
         string.Join(
             " | ",
-            body.Split('\n')
-                .Select(line => line.Trim())
-                .Where(line => line.Length > 0)
+            body.Split('\n').Select(line => line.Trim()).Where(line => line.Length > 0)
         );
 
     private static string PersistenceSource(string body)
