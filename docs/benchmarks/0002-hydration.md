@@ -375,7 +375,8 @@ under load. "Local JIT gate" below replaces it.
 
 ### Harness: identical except where `main`'s API forces a difference
 
-`main` ran from a local-only commit, `5719f0a` on `main`, carrying the branch's harness.
+`main` ran from an unpublished commit on top of `main` (`a26326f`) that carried the branch's
+harness. It is not kept; the list below is the whole difference.
 
 - **Identical files:** `HandWrittenHydration.cs`, `EntityLoader.cs` and `InMemoryOrderReader.cs`.
 - **Hand-written rows.** On both sides they read the key into an `OrderId` (`ReadId`), then build
