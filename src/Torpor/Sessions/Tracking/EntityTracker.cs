@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
+using Torpor.Sql;
 using Torpor.Sql.Binding;
 
 namespace Torpor.Sessions.Tracking;
@@ -82,12 +84,16 @@ internal abstract class EntityTracker<TEntity, TId> : EntityTracker<TEntity>
     public abstract void PrepareSelectById(TId id, DbCommand command, IParameterBinder binder);
 
     /// <summary>
-    /// Hydrates the current row and tracks it as loaded. When its identifier is already tracked, the
-    /// tracked instance wins, so the identity map never holds two instances of one row.
+    /// Turns the row read for <paramref name="requestedId"/>, which missed the identity map, into a
+    /// tracked entity. The key is read once. When it differs from <paramref name="requestedId"/>
+    /// (a non-binary collation matched <c>"ABC"</c> to the row <c>"abc"</c>), the row's own
+    /// identifier may be tracked: the tracked instance wins and nothing is hydrated, so the identity
+    /// map never holds two instances of one row.
     /// </summary>
     /// <param name="reader">The reader positioned on the row.</param>
+    /// <param name="requestedId">The identifier the row was selected by, already missed.</param>
     /// <returns>The tracked entity.</returns>
-    public abstract TEntity Load(DbDataReader reader);
+    public abstract TEntity Load(DbDataReader reader, TId requestedId);
 }
 
 /// <summary>
@@ -117,15 +123,21 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
         TPersistence.BindId(id, new ParameterSink(command.Parameters, binder));
     }
 
-    public override TEntity Load(DbDataReader reader)
+    public override TEntity Load(DbDataReader reader, TId requestedId)
     {
-        var entity = TPersistence.Hydrate(reader);
-        var id = TPersistence.IdOf(entity);
+        var columns = default(OrderedColumns);
+        var id = TPersistence.ReadId(reader, columns);
 
-        if (_entries.TryFind(id, out TEntity? tracked))
+        // Get already probed requestedId, so only a different key needs a second probe.
+        if (
+            !EqualityComparer<TId>.Default.Equals(id, requestedId)
+            && _entries.TryFind(id, out TEntity? tracked)
+        )
         {
             return tracked;
         }
+
+        var entity = TPersistence.Hydrate(reader, columns, id);
 
         _entries.AddLoaded(id, entity, TPersistence.Capture(entity));
 

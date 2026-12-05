@@ -25,7 +25,7 @@ public sealed class DocumentPersistenceTests
     {
         using var reader = Row(Guid.NewGuid());
 
-        var document = DocumentContract.Hydrate(reader);
+        var document = DocumentContract.Load(reader);
 
         await Assert.That(document.Title).IsEqualTo("Spec");
         await Assert.That(document.Revision).IsEqualTo(7);
@@ -35,7 +35,7 @@ public sealed class DocumentPersistenceTests
     public async Task ChangesIncludeTheInheritedAutoProperty()
     {
         using var reader = Row(Guid.NewGuid());
-        var document = DocumentContract.Hydrate(reader);
+        var document = DocumentContract.Load(reader);
         var snapshot = DocumentContract.Capture(document);
 
         document.Revise();

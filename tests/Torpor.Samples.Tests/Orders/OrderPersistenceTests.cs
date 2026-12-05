@@ -50,7 +50,7 @@ public sealed class OrderPersistenceTests
     {
         using var reader = OrderRows.Single(Id, "placed", "fragile", PlacedAt);
 
-        var order = OrderContract.Hydrate(reader);
+        var order = OrderContract.Load(reader);
 
         await Assert.That(order.Id).IsEqualTo(OrderId.From(Id));
         await Assert.That(order.Number).IsEqualTo(OrderNumber.From("2026-0001"));
@@ -65,11 +65,64 @@ public sealed class OrderPersistenceTests
     }
 
     [Test]
+    public async Task ReadIdReadsOnlyTheKeyColumn()
+    {
+        using var reader = OrderRows.Single(Id, "placed", "fragile", PlacedAt);
+
+        var id = OrderContract.ReadId(reader, default(OrderedColumns));
+
+        await Assert.That(id).IsEqualTo(OrderId.From(Id));
+        await Assert.That(reader.TypedReads).IsEqualTo("GetGuid(0)");
+        await Assert.That(reader.FieldValueReads).IsEqualTo("");
+    }
+
+    [Test]
+    public async Task HydrateTakesTheIdentifierAndNeverReadsTheKeyColumn()
+    {
+        var given = OrderId.From(Guid.Parse("0a3f1c2e-0000-4000-8000-000000000001"));
+
+        using var reader = OrderRows.Single(Id, "placed", "fragile", PlacedAt);
+
+        var order = OrderContract.Hydrate(reader, default(OrderedColumns), given);
+
+        await Assert.That(order.Id).IsEqualTo(given);
+
+        await Assert
+            .That(reader.TypedReads)
+            .IsEqualTo(
+                "GetString(1),GetString(2),GetString(3),GetInt32(5),GetDecimal(6),GetString(7)"
+            );
+    }
+
+    [Test]
+    public async Task ReadsEveryColumnThroughTheColumnMap()
+    {
+        var columns = OrderRows.Columns(Id, "placed", "fragile", PlacedAt);
+        var map = new ReversedColumns(columns.Length);
+
+        Array.Reverse(columns);
+
+        using var reader = new RowReader(columns);
+
+        reader.Read();
+
+        var order = OrderContract.Hydrate(reader, map, OrderContract.ReadId(reader, map));
+
+        await Assert.That(order.Id).IsEqualTo(OrderId.From(Id));
+        await Assert.That(order.Number).IsEqualTo(OrderNumber.From("2026-0001"));
+        await Assert.That(order.Status).IsEqualTo(OrderStatus.Placed);
+        await Assert.That(order.Notes).IsEqualTo("fragile");
+        await Assert.That(order.PlacedAt).IsEqualTo(PlacedAt);
+        await Assert.That(order.Version).IsEqualTo(3);
+        await Assert.That(order.Total).IsEqualTo(Money.From(10.5m, CurrencyCode.From("BRL")));
+    }
+
+    [Test]
     public async Task HydratesNullColumnsAsNull()
     {
         using var reader = OrderRows.Single(Guid.NewGuid(), "draft", notes: null, placedAt: null);
 
-        var order = OrderContract.Hydrate(reader);
+        var order = OrderContract.Load(reader);
 
         await Assert.That(order.Notes).IsNull();
         await Assert.That(order.PlacedAt).IsNull();
@@ -80,7 +133,7 @@ public sealed class OrderPersistenceTests
     {
         using var reader = OrderRows.Single(Id, "placed", "fragile", PlacedAt);
 
-        _ = OrderContract.Hydrate(reader);
+        _ = OrderContract.Load(reader);
 
         await Assert.That(reader.ValueReads).IsEqualTo(0);
 
@@ -99,7 +152,7 @@ public sealed class OrderPersistenceTests
     {
         using var reader = OrderRows.Single(Id, "draft", notes: null, placedAt: null);
 
-        _ = OrderContract.Hydrate(reader);
+        _ = OrderContract.Load(reader);
 
         await Assert.That(reader.ValueReads).IsEqualTo(0);
 
@@ -116,7 +169,7 @@ public sealed class OrderPersistenceTests
     public async Task CapturesEveryMappedMember()
     {
         using var reader = OrderRows.Single(Id, "placed", "fragile", PlacedAt);
-        var order = OrderContract.Hydrate(reader);
+        var order = OrderContract.Load(reader);
 
         var snapshot = OrderContract.Capture(order);
 
@@ -323,7 +376,7 @@ public sealed class OrderPersistenceTests
     {
         using var reader = OrderRows.Single(Id, "draft", notes: null, placedAt: null);
 
-        return OrderContract.Hydrate(reader);
+        return OrderContract.Load(reader);
     }
 
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "<Number>k__BackingField")]

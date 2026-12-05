@@ -10,6 +10,7 @@ using Ordering.Domain.Pricing;
 using Torpor.Npgsql.Binding;
 using Torpor.Npgsql.Scenarios.Database;
 using Torpor.Npgsql.Scenarios.Parcels;
+using Torpor.Npgsql.Scenarios.Topics;
 using Torpor.Sessions;
 using Torpor.Sql.Providers;
 using Torpor.Testing.Sessions;
@@ -39,6 +40,9 @@ public abstract class NpgsqlScenarios
 
     private const string SelectParcel =
         "SELECT \"id\", \"order_id\" FROM \"parcels\" WHERE \"id\" = $1";
+
+    private const string SelectTopic =
+        "SELECT \"code\", \"title\" FROM \"topics\" WHERE \"code\" = $1";
 
     private static readonly DateTimeOffset PlacedAt = new(2026, 12, 3, 10, 30, 15, TimeSpan.Zero);
 
@@ -90,6 +94,57 @@ public abstract class NpgsqlScenarios
 
         // One SELECT for the first Get, none for the hit, one for the missing row.
         await Assert.That(scenario.Statements).IsEqualTo($"{SelectOrder}\n{SelectOrder}");
+    }
+
+    /// <summary>
+    /// ADR-0006, Decision 8: under a case-insensitive collation the row of <c>Get(upper)</c> has the
+    /// key <c>lower</c>, already tracked, so the tracked instance comes back and nothing is
+    /// hydrated over it.
+    /// </summary>
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task GetByAKeyEqualUnderTheCollationReturnsTheTrackedInstance(SessionApi api)
+    {
+        await using var scenario = NpgsqlScenario.Open(_database);
+        var code = TopicCode();
+
+        await scenario.Topics.InsertAsync(code, "About");
+
+        await using var session = scenario.Factory.OpenSession();
+
+        var tracked = await session.Get<Topic, string>(api, code);
+
+        await scenario.Topics.SetTitleAsync(code, "Changed on the server");
+
+        var found = await session.Get<Topic, string>(api, code.ToUpperInvariant());
+
+        await Assert.That(found).IsSameReferenceAs(tracked);
+        await Assert.That(found!.Title).IsEqualTo("About");
+        await Assert.That(scenario.Statements).IsEqualTo($"{SelectTopic}\n{SelectTopic}");
+        await Assert
+            .That(string.Join(" | ", scenario.Binder.Parameters.Select(Describe)))
+            .IsEqualTo($"String:{code} | String:{code.ToUpperInvariant()}");
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task GetByAKeyEqualUnderTheCollationTracksTheRowUnderItsOwnKey(SessionApi api)
+    {
+        await using var scenario = NpgsqlScenario.Open(_database);
+        var code = TopicCode();
+
+        await scenario.Topics.InsertAsync(code, "About");
+
+        await using var session = scenario.Factory.OpenSession();
+
+        var loaded = await session.Get<Topic, string>(api, code.ToUpperInvariant());
+        var hit = await session.Get<Topic, string>(api, code);
+
+        await Assert.That(loaded!.Code).IsEqualTo(code);
+        await Assert.That(hit).IsSameReferenceAs(loaded);
+        await Assert.That(scenario.Statements).IsEqualTo(SelectTopic);
     }
 
     [Test]
@@ -740,6 +795,9 @@ public abstract class NpgsqlScenarios
         await Assert.That(firstStored).IsEqualTo(errorBarriers);
         await Assert.That(thirdStored).IsEqualTo(errorBarriers);
     }
+
+    /// <summary>A lower-case topic code of its own, so scenarios run in parallel and on a reused database.</summary>
+    private static string TopicCode() => $"topic-{Guid.NewGuid():N}";
 
     private static Order NewOrder(Guid id) =>
         new(

@@ -4,7 +4,8 @@ namespace Torpor.Sql;
 
 /// <summary>
 /// The database-agnostic, immutable description of the table an entity is stored in: the table
-/// name, the columns in the order <c>Hydrate</c> reads them, and the key columns.
+/// name, the columns in shape order (the ordinals an <see cref="IColumnMap"/> maps to reader
+/// ordinals), and the key columns.
 /// </summary>
 /// <remarks>
 /// It lives in <c>Torpor.Sql</c> because it is the relational vocabulary shared by the generated

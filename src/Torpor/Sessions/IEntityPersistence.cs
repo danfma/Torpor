@@ -20,10 +20,25 @@ public interface IEntityPersistence<TEntity, TId, TSnapshot>
     /// <summary>Gets the table, columns and key of the entity.</summary>
     static abstract EntityShape Shape { get; }
 
-    /// <summary>Creates an entity from the current row, reading columns in shape order.</summary>
+    /// <summary>Reads the identifier of the current row from its key column, and nothing else.</summary>
+    /// <typeparam name="TColumns">The column map; a struct, so the code is specialized per map.</typeparam>
     /// <param name="reader">The reader positioned on a row.</param>
+    /// <param name="columns">Where each shape column is in the reader.</param>
+    /// <returns>The identifier of the row.</returns>
+    static abstract TId ReadId<TColumns>(DbDataReader reader, TColumns columns)
+        where TColumns : struct, IColumnMap;
+
+    /// <summary>
+    /// Creates an entity from the current row. The key column is neither read nor converted again:
+    /// the entity takes <paramref name="id"/>, which <see cref="ReadId"/> read from the same row.
+    /// </summary>
+    /// <typeparam name="TColumns">The column map; a struct, so the code is specialized per map.</typeparam>
+    /// <param name="reader">The reader positioned on a row.</param>
+    /// <param name="columns">Where each shape column is in the reader.</param>
+    /// <param name="id">The identifier of the row.</param>
     /// <returns>The hydrated entity.</returns>
-    static abstract TEntity Hydrate(DbDataReader reader);
+    static abstract TEntity Hydrate<TColumns>(DbDataReader reader, TColumns columns, TId id)
+        where TColumns : struct, IColumnMap;
 
     /// <summary>Captures the persisted state of an entity.</summary>
     /// <param name="entity">The entity.</param>

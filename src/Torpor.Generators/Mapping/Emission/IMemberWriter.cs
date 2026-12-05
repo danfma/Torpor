@@ -10,7 +10,8 @@ namespace Torpor.Generators.Mapping.Emission;
 internal interface IMemberWriter
 {
     /// <summary>
-    /// Writes the hydration statements, reading columns from <paramref name="firstOrdinal"/>;
+    /// Writes the hydration statements, reading the shape ordinals from
+    /// <paramref name="firstOrdinal"/> on through the local column map <c>columns</c>;
     /// <paramref name="table"/> names the table in NULL-column errors.
     /// </summary>
     void WriteHydration(CodeWriter code, int firstOrdinal, string table);

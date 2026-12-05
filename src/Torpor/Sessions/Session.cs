@@ -249,7 +249,7 @@ internal sealed class Session : ISession, ITransactionOwner, IWriteTarget
                 // Never entered: the filter marks the transaction and declines the exception.
             }
 
-            return tracker.Load(reader);
+            return tracker.Load(reader, id);
         }
         finally
         {
@@ -308,7 +308,7 @@ internal sealed class Session : ISession, ITransactionOwner, IWriteTarget
                     // Never entered: the filter marks the transaction and declines the exception.
                 }
 
-                return tracker.Load(reader);
+                return tracker.Load(reader, id);
             }
             finally
             {

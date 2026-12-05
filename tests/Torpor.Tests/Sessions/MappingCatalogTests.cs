@@ -175,7 +175,11 @@ public sealed class MappingCatalogTests
     {
         public static EntityShape Shape => throw new InvalidOperationException("shape built");
 
-        public static Widget Hydrate(DbDataReader reader) => new();
+        public static int ReadId<TColumns>(DbDataReader reader, TColumns columns)
+            where TColumns : struct, IColumnMap => 0;
+
+        public static Widget Hydrate<TColumns>(DbDataReader reader, TColumns columns, int id)
+            where TColumns : struct, IColumnMap => new();
 
         public static WidgetSnapshot Capture(Widget entity) => default;
 
@@ -196,7 +200,11 @@ public sealed class MappingCatalogTests
     {
         public static EntityShape Shape => null!;
 
-        public static Gadget Hydrate(DbDataReader reader) => new();
+        public static int ReadId<TColumns>(DbDataReader reader, TColumns columns)
+            where TColumns : struct, IColumnMap => 0;
+
+        public static Gadget Hydrate<TColumns>(DbDataReader reader, TColumns columns, int id)
+            where TColumns : struct, IColumnMap => new();
 
         public static WidgetSnapshot Capture(Gadget entity) => default;
 
@@ -217,7 +225,11 @@ public sealed class MappingCatalogTests
     {
         public static EntityShape Shape { get; } = EntityShape.Create("gadgets", ["id"], ["id"]);
 
-        public static Gadget Hydrate(DbDataReader reader) => new();
+        public static int ReadId<TColumns>(DbDataReader reader, TColumns columns)
+            where TColumns : struct, IColumnMap => 0;
+
+        public static Gadget Hydrate<TColumns>(DbDataReader reader, TColumns columns, int id)
+            where TColumns : struct, IColumnMap => new();
 
         public static WidgetSnapshot Capture(Gadget entity) => default;
 
@@ -238,7 +250,11 @@ public sealed class MappingCatalogTests
     {
         public static EntityShape Shape { get; } = EntityShape.Create("sprockets", ["id"], ["id"]);
 
-        public static Sprocket Hydrate(DbDataReader reader) => new();
+        public static int ReadId<TColumns>(DbDataReader reader, TColumns columns)
+            where TColumns : struct, IColumnMap => 0;
+
+        public static Sprocket Hydrate<TColumns>(DbDataReader reader, TColumns columns, int id)
+            where TColumns : struct, IColumnMap => new();
 
         public static WidgetSnapshot Capture(Sprocket entity) => default;
 
@@ -259,7 +275,11 @@ public sealed class MappingCatalogTests
     {
         public static EntityShape Shape { get; } = EntityShape.Create("widgets", ["id"], ["id"]);
 
-        public static Widget Hydrate(DbDataReader reader) => new();
+        public static int ReadId<TColumns>(DbDataReader reader, TColumns columns)
+            where TColumns : struct, IColumnMap => 0;
+
+        public static Widget Hydrate<TColumns>(DbDataReader reader, TColumns columns, int id)
+            where TColumns : struct, IColumnMap => new();
 
         public static WidgetSnapshot Capture(Widget entity) => default;
 
@@ -285,7 +305,11 @@ public sealed class MappingCatalogTests
 
         public static EntityShape Shape { get; } = EntityShape.Create("gizmos", ["id"], ["id"]);
 
-        public static Gizmo Hydrate(DbDataReader reader) => new();
+        public static int ReadId<TColumns>(DbDataReader reader, TColumns columns)
+            where TColumns : struct, IColumnMap => 0;
+
+        public static Gizmo Hydrate<TColumns>(DbDataReader reader, TColumns columns, int id)
+            where TColumns : struct, IColumnMap => new();
 
         public static WidgetSnapshot Capture(Gizmo entity) => default;
 

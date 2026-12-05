@@ -19,7 +19,22 @@ internal static class PersistenceContract<TPersistence, TEntity, TId, TSnapshot>
 {
     public static EntityShape Shape => TPersistence.Shape;
 
-    public static TEntity Hydrate(DbDataReader reader) => TPersistence.Hydrate(reader);
+    public static TId ReadId<TColumns>(DbDataReader reader, TColumns columns)
+        where TColumns : struct, IColumnMap => TPersistence.ReadId(reader, columns);
+
+    public static TEntity Hydrate<TColumns>(DbDataReader reader, TColumns columns, TId id)
+        where TColumns : struct, IColumnMap => TPersistence.Hydrate(reader, columns, id);
+
+    /// <summary>
+    /// Reads the key, then hydrates the row with it, in shape order: what <c>Get</c> does with a row
+    /// whose identifier is not tracked.
+    /// </summary>
+    public static TEntity Load(DbDataReader reader)
+    {
+        var columns = default(OrderedColumns);
+
+        return TPersistence.Hydrate(reader, columns, TPersistence.ReadId(reader, columns));
+    }
 
     public static TSnapshot Capture(TEntity entity) => TPersistence.Capture(entity);
 
