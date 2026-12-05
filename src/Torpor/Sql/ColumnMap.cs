@@ -8,8 +8,16 @@ namespace Torpor.Sql;
 /// Only Torpor creates one (ADR-0006, Decision 8).
 /// </summary>
 /// <remarks>
+/// <para>
 /// <c>default(ColumnMap)</c> is invalid: it holds no ordinals, and reading through it throws.
 /// Torpor never passes it, and generated code never creates one.
+/// </para>
+/// <para>
+/// Two shape columns never share a reader ordinal, and the constructor rejects that on purpose.
+/// Columns are matched by name, and one reader column has one name, so two distinct shape columns
+/// cannot resolve to it. A map that says otherwise comes from a matching bug, so it fails at once
+/// instead of hydrating one value into two members.
+/// </para>
 /// </remarks>
 public readonly struct ColumnMap : IColumnMap
 {

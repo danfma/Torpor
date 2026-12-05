@@ -4,26 +4,24 @@ using static Torpor.Generators.Mapping.GeneratedCodeNames;
 namespace Torpor.Generators.Mapping.Emission;
 
 /// <summary>
-/// The expression that reads one column of the current row into its field type (ADR-0004,
-/// Decision 2): a typed getter where <c>DbDataReader</c> has one, <c>GetFieldValue&lt;T&gt;</c>
-/// elsewhere, and the converter on top. The reader ordinal comes from the column map parameter
-/// (ADR-0006, Decision 8), so the same code reads a statement Torpor rendered and a result matched
-/// by name. The map is read once per column, into the local <see cref="OrdinalDeclaration"/>
-/// declares, so a NULL check and the read that follows it do not index it twice.
+/// Reads one column of the current row into its field type (ADR-0004, Decision 2): a typed getter
+/// where <c>DbDataReader</c> has one, <c>GetFieldValue&lt;T&gt;</c> elsewhere, and the converter on
+/// top. The reader ordinal comes from the column map parameter (ADR-0006, Decision 8), so the same
+/// code reads a statement Torpor rendered and a result matched by name. The map is indexed once per
+/// column, into a local, so a NULL check and the read that follows it do not index it twice.
 /// </summary>
 internal static class ColumnReadExpression
 {
     /// <summary>
-    /// The statement that resolves a column's reader ordinal once:
-    /// <c>var ordinal3 = columns[3];</c>. Write it before <see cref="For"/>'s expression.
+    /// Writes the statement that resolves the column's reader ordinal into its local
+    /// (<c>var ordinal3 = columns[3];</c>), and returns the expression that reads the column
+    /// through that local. One call does both, so the expression can never precede its local.
     /// </summary>
-    public static string OrdinalDeclaration(int shapeOrdinal) =>
-        $"var {OrdinalLocal(shapeOrdinal)} = {ColumnsParameter}[{shapeOrdinal}];";
-
-    /// <summary>The expression that reads the column through its ordinal local.</summary>
-    public static string For(MappedColumn column, int shapeOrdinal, string table)
+    public static string For(CodeWriter code, MappedColumn column, int shapeOrdinal, string table)
     {
         var ordinal = OrdinalLocal(shapeOrdinal);
+
+        code.Line($"var {ordinal} = {ColumnsParameter}[{shapeOrdinal}];");
 
         // Converters never receive NULL: NullHandling below decides NULL, and a converter only
         // runs for a non-NULL value.

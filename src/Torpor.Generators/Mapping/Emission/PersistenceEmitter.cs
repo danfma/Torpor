@@ -158,14 +158,15 @@ internal sealed class PersistenceEmitter
     private void WriteReadId()
     {
         var key = _identity.Columns.Single();
-        var value = ColumnReadExpression.For(key.Map, key.Ordinal, _map.Table);
 
         var signature =
             $"static {_map.Identity.FieldType} {Contract}.ReadId<TColumns>({ColumnMapParameters})";
 
         _code.Line(InheritDoc);
         _code.Open(signature);
-        _code.Line(ColumnReadExpression.OrdinalDeclaration(key.Ordinal));
+
+        var value = ColumnReadExpression.For(_code, key.Map, key.Ordinal, _map.Table);
+
         _code.Line($"return {value};");
         _code.Close();
     }

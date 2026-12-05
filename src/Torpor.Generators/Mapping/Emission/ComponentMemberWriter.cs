@@ -18,9 +18,8 @@ internal sealed class ComponentMemberWriter(MemberMap member) : IMemberWriter
 
         foreach (var (column, index) in member.Columns.Select((column, index) => (column, index)))
         {
-            var value = ColumnReadExpression.For(column, firstOrdinal + index, table);
+            var value = ColumnReadExpression.For(code, column, firstOrdinal + index, table);
 
-            code.Line(ColumnReadExpression.OrdinalDeclaration(firstOrdinal + index));
             code.Line($"{AccessorsClass}.{member.AccessorOf(column)}(ref {Local}) = {value};");
         }
 
