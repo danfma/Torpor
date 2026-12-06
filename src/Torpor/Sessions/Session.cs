@@ -1,5 +1,6 @@
 using System;
 using System.Data;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Sessions.Queries;
@@ -206,6 +207,12 @@ internal sealed class Session : ISession, ITransactionOwner, IWriteTarget
     /// Preparing the command and hydrating the row are client-side, so their failures leave it
     /// committable.
     /// </summary>
+    /// <remarks>
+    /// Never inlined: the miss path stays out of <see cref="Get{TEntity, TId}"/>, whose identity-map
+    /// hit then keeps a small frame. Inlined, this method and <see cref="LoadAsync"/> nearly
+    /// doubled the machine code of the hit path.
+    /// </remarks>
+    [MethodImpl(MethodImplOptions.NoInlining)]
     private TEntity? Load<TEntity, TId>(EntityTracker<TEntity, TId> tracker, TId id)
         where TEntity : class
         where TId : notnull, IEquatable<TId> =>
@@ -216,6 +223,7 @@ internal sealed class Session : ISession, ITransactionOwner, IWriteTarget
             );
 
     /// <summary>Loads one row by identifier, asynchronously; see <see cref="Load"/>.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
     private ValueTask<TEntity?> LoadAsync<TEntity, TId>(
         EntityTracker<TEntity, TId> tracker,
         TId id,
