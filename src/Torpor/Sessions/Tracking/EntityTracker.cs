@@ -257,9 +257,11 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
         {
             for (var index = 0; index < staged.Count; index++)
             {
-                if (_entries.TryFindIndex(staged.At(index).Id, out _))
+                var id = staged.At(index).Id;
+
+                if (_entries.TryFindIndex(id, out _))
                 {
-                    throw AlreadyTracked(staged.At(index).Id);
+                    throw AlreadyTracked(id);
                 }
             }
 

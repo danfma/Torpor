@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using Torpor.Conversion;
-using Torpor.Sessions.Queries;
 
 namespace Torpor.Sessions.Tracking;
 
@@ -25,6 +24,9 @@ internal readonly struct EntityTrackers
         _bySlot = new EntityTracker?[catalog.SlotCount];
         _inCreationOrder = [];
     }
+
+    /// <summary>Gets the compiled catalog the trackers are created from, shared by the factory's sessions.</summary>
+    public CompiledCatalog Catalog => _catalog;
 
     /// <summary>Gets the value conversions of the session factory, which native queries bind and read through.</summary>
     public ValueConversions Conversions => _catalog.Conversions;
@@ -55,11 +57,6 @@ internal readonly struct EntityTrackers
         return Existing(index) as EntityTracker<TEntity>
             ?? Track(index, _catalog.CreateTracker<TEntity>());
     }
-
-    /// <summary>Gets the column maps of an entity's query results, shared by every session of the factory.</summary>
-    /// <exception cref="InvalidOperationException">The entity is not registered.</exception>
-    public EntityColumnMapCache ColumnMapsOf<TEntity>()
-        where TEntity : class => _catalog.ColumnMapsOf<TEntity>();
 
     /// <summary>Starts walking the pending writes of a flush, in flush order.</summary>
     /// <returns>A cursor before the first pending write.</returns>

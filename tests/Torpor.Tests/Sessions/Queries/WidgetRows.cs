@@ -13,11 +13,13 @@ namespace Torpor.Tests.Sessions.Queries;
 /// does; a <see langword="null"/> name makes that row's hydration fail.
 /// </summary>
 internal struct WidgetRows(EntityTracker<Widget> tracker, params (string Id, string? Name)[] ids)
-    : IMaterializer<IList<Widget>>
+    : IEntityMaterializer<Widget, IList<Widget>>
 {
     private readonly List<Widget> _widgets = [];
 
     public readonly IList<Widget> Result => _widgets;
+
+    public readonly EntityTracker<Widget> Tracker => tracker;
 
     public readonly void Begin(DbDataReader reader) { }
 

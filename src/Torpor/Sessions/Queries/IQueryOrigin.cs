@@ -21,6 +21,13 @@ internal interface IQueryOrigin
     IFlushTarget Flushing { get; }
 
     /// <summary>
+    /// Gets whether the user began an explicit transaction: the one reading behind both how a
+    /// statement is flushed (<see cref="ExecutionFor"/>) and whether entity rows are staged
+    /// (ADR-0006, Decision 9).
+    /// </summary>
+    bool InExplicitTransaction { get; }
+
+    /// <summary>
     /// Throws when the session can no longer run a statement: disposed
     /// (<see cref="System.ObjectDisposedException"/>) or discarded
     /// (<see cref="System.InvalidOperationException"/>).

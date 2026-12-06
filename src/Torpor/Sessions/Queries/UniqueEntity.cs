@@ -1,5 +1,6 @@
 using System.Data.Common;
 using Torpor.Conversion;
+using Torpor.Sessions.Tracking;
 
 namespace Torpor.Sessions.Queries;
 
@@ -10,7 +11,7 @@ namespace Torpor.Sessions.Queries;
 /// instance throws <see cref="NonUniqueResultException"/>. It reads until then or the end.
 /// </summary>
 /// <typeparam name="TEntity">The entity type.</typeparam>
-internal struct UniqueEntity<TEntity> : IMaterializer<TEntity?>
+internal struct UniqueEntity<TEntity> : IEntityMaterializer<TEntity, TEntity?>
     where TEntity : class
 {
     private EntityRows<TEntity> _rows;
@@ -19,6 +20,8 @@ internal struct UniqueEntity<TEntity> : IMaterializer<TEntity?>
     public UniqueEntity(EntityRows<TEntity> rows) => _rows = rows;
 
     public readonly TEntity? Result => _entity;
+
+    public readonly EntityTracker<TEntity> Tracker => _rows.Tracker;
 
     public void Begin(DbDataReader reader) => _rows.Begin(reader);
 

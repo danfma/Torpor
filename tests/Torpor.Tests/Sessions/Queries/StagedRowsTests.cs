@@ -190,11 +190,8 @@ public sealed class StagedRowsTests
         using var connection = new SessionConnection(new ScriptedDataSource(driver));
         var origin = new TestOrigin(connection, log, FlushWithStatement.Instance);
         var statement = new StagedRows<Widget, IList<Widget>, WidgetRows>(
-            tracker,
-            new MaterializedRows<IList<Widget>, WidgetRows>(
-                new WidgetRows(tracker, rows),
-                CommandBehavior.Default
-            )
+            new WidgetRows(tracker, rows),
+            CommandBehavior.Default
         );
 
         return asynchronous

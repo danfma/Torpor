@@ -70,6 +70,11 @@ internal sealed class Session
 
     IFlushTarget IQueryOrigin.Flushing => this;
 
+    bool IQueryOrigin.InExplicitTransaction => InExplicitTransaction;
+
+    /// <summary>Gets whether the user began an explicit transaction, which flushing and entity staging both read.</summary>
+    private bool InExplicitTransaction => _transaction is not null;
+
     public FlushMode FlushMode
     {
         get => _flushPolicy.Mode;
@@ -253,10 +258,10 @@ internal sealed class Session
     void IQueryOrigin.ThrowIfUnusable() => ThrowIfUnusable();
 
     EntityRows<TEntity> IQueryOrigin.EntityRowsOf<TEntity>(string commandText) =>
-        new(_trackers.For<TEntity>(), _trackers.ColumnMapsOf<TEntity>(), commandText);
+        new(_trackers.For<TEntity>(), _trackers.Catalog.ColumnMapsOf<TEntity>(), commandText);
 
     QueryExecution IQueryOrigin.ExecutionFor(StatementKind kind) =>
-        _flushPolicy.ExecutionFor(kind, _transaction is not null);
+        _flushPolicy.ExecutionFor(kind, InExplicitTransaction);
 
     ValueTask IFlushTarget.FlushAsync(CancellationToken cancellationToken) =>
         FlushAsync(cancellationToken);

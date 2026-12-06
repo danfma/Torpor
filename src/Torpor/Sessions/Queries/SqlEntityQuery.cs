@@ -34,7 +34,7 @@ internal sealed class SqlEntityQuery<TEntity> : ISQLQuery<TEntity>
     private readonly IQueryOrigin _origin;
     private readonly EntityRows<TEntity> _rows;
 
-    private DbCommand? _command;
+    private OwnedCommand _command;
 
     /// <summary>Takes over the command of a consumed <see cref="SqlQuery"/>.</summary>
     /// <param name="origin">The session that prepared the command.</param>
@@ -43,7 +43,7 @@ internal sealed class SqlEntityQuery<TEntity> : ISQLQuery<TEntity>
     public SqlEntityQuery(IQueryOrigin origin, DbCommand command, EntityRows<TEntity> rows)
     {
         _origin = origin;
-        _command = command;
+        _command = new OwnedCommand(command);
         _rows = rows;
     }
 
@@ -79,18 +79,15 @@ internal sealed class SqlEntityQuery<TEntity> : ISQLQuery<TEntity>
             );
     }
 
-    /// <summary>Gets whether the session has an explicit transaction, so rows join the identity map as read.</summary>
-    private bool InUserTransaction => _origin.Transactions.Current is not null;
-
     private TResult Run<TResult, TMaterializer>(DbCommand command, TMaterializer materializer)
-        where TMaterializer : struct, IMaterializer<TResult>
+        where TMaterializer : struct, IEntityMaterializer<TEntity, TResult>
     {
         var rows = new MaterializedRows<TResult, TMaterializer>(
             materializer,
             CommandBehavior.Default
         );
 
-        return InUserTransaction
+        return _origin.InExplicitTransaction
             ? QueryRun.Run<TResult, MaterializedRows<TResult, TMaterializer>>(
                 _origin,
                 command,
@@ -100,7 +97,10 @@ internal sealed class SqlEntityQuery<TEntity> : ISQLQuery<TEntity>
             : QueryRun.Run<TResult, StagedRows<TEntity, TResult, TMaterializer>>(
                 _origin,
                 command,
-                new StagedRows<TEntity, TResult, TMaterializer>(_rows.Tracker, rows),
+                new StagedRows<TEntity, TResult, TMaterializer>(
+                    materializer,
+                    CommandBehavior.Default
+                ),
                 StatementKind.Query
             );
     }
@@ -110,14 +110,14 @@ internal sealed class SqlEntityQuery<TEntity> : ISQLQuery<TEntity>
         TMaterializer materializer,
         CancellationToken cancellationToken
     )
-        where TMaterializer : struct, IMaterializer<TResult>
+        where TMaterializer : struct, IEntityMaterializer<TEntity, TResult>
     {
         var rows = new MaterializedRows<TResult, TMaterializer>(
             materializer,
             CommandBehavior.Default
         );
 
-        return InUserTransaction
+        return _origin.InExplicitTransaction
             ? QueryRun.RunAsync<TResult, MaterializedRows<TResult, TMaterializer>>(
                 _origin,
                 command,
@@ -128,33 +128,13 @@ internal sealed class SqlEntityQuery<TEntity> : ISQLQuery<TEntity>
             : QueryRun.RunAsync<TResult, StagedRows<TEntity, TResult, TMaterializer>>(
                 _origin,
                 command,
-                new StagedRows<TEntity, TResult, TMaterializer>(_rows.Tracker, rows),
+                new StagedRows<TEntity, TResult, TMaterializer>(
+                    materializer,
+                    CommandBehavior.Default
+                ),
                 StatementKind.Query,
                 cancellationToken
             );
-    }
-
-    /// <summary>
-    /// Checks, before any I/O and without taking the command, that the query can run: not spent,
-    /// and its session usable. A failed usability check spends the query and disposes the command.
-    /// </summary>
-    private void EnsureRunnable()
-    {
-        if (_command is null)
-        {
-            throw SqlQuery.AlreadyUsed();
-        }
-
-        try
-        {
-            _origin.ThrowIfUnusable();
-        }
-        catch
-        {
-            TakeCommand()?.Dispose();
-
-            throw;
-        }
     }
 
     /// <summary>Checks the query and takes its command for a synchronous execution.</summary>
@@ -165,14 +145,7 @@ internal sealed class SqlEntityQuery<TEntity> : ISQLQuery<TEntity>
         return Take();
     }
 
-    private DbCommand Take() => TakeCommand() ?? throw SqlQuery.AlreadyUsed();
+    private void EnsureRunnable() => _command.EnsureRunnable(_origin);
 
-    private DbCommand? TakeCommand()
-    {
-        var command = _command;
-
-        _command = null;
-
-        return command;
-    }
+    private DbCommand Take() => _command.Take();
 }

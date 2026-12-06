@@ -1375,7 +1375,12 @@ identity map while rows are read.
     Why: the struct statements already compose the run sequence, and the choice is made once per
     call, not per row.
   - **When the choice is made.** At the result method's call, from the session's transaction then,
-    the same moment `FlushPolicy.ExecutionFor` reads it. Under `Commit` and `Manual` with no
+    the same moment `FlushPolicy.ExecutionFor` reads it, through one predicate
+    (`IQueryOrigin.InExplicitTransaction`) that both read, so they cannot diverge. `StagedRows`
+    takes its tracker from its materializer (`IEntityMaterializer<TEntity, TResult>.Tracker`), so
+    the set it opens is the one the rows stage into. The untyped and the typed query share the
+    command's ownership rules through `OwnedCommand` (Decision 3). (After the architecture
+    review.) Under `Commit` and `Manual` with no
     explicit transaction (autocommit) rows are staged too, as the text says ("implicit transaction
     or autocommit").
   - **One set per tracker, reused.** The tracker creates its `StagedEntities` on its first staged

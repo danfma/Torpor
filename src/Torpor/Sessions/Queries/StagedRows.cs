@@ -1,3 +1,4 @@
+using System.Data;
 using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Sessions.Tracking;
@@ -31,18 +32,18 @@ namespace Torpor.Sessions.Queries;
 /// <typeparam name="TMaterializer">The materializer of the result's cardinality.</typeparam>
 internal readonly struct StagedRows<TEntity, TResult, TMaterializer> : IQueryStatement<TResult>
     where TEntity : class
-    where TMaterializer : struct, IMaterializer<TResult>
+    where TMaterializer : struct, IEntityMaterializer<TEntity, TResult>
 {
     private readonly EntityTracker<TEntity> _tracker;
     private readonly MaterializedRows<TResult, TMaterializer> _rows;
 
-    /// <summary>Creates the statement.</summary>
-    /// <param name="tracker">The tracker whose staging set the call owns.</param>
-    /// <param name="rows">The rows to read, through a materializer over the same tracker.</param>
-    public StagedRows(EntityTracker<TEntity> tracker, MaterializedRows<TResult, TMaterializer> rows)
+    /// <summary>Creates the statement over the materializer's own tracker.</summary>
+    /// <param name="materializer">The materializer; each execution works on its own copy.</param>
+    /// <param name="behavior">The behaviour of the reader.</param>
+    public StagedRows(TMaterializer materializer, CommandBehavior behavior)
     {
-        _tracker = tracker;
-        _rows = rows;
+        _tracker = materializer.Tracker;
+        _rows = new MaterializedRows<TResult, TMaterializer>(materializer, behavior);
     }
 
     public bool CompletesOnSuccess => true;
