@@ -1203,7 +1203,9 @@ singleton per mode, chosen by the setter. It has two strategy members:
       saw: auto-flush of one insert plus a query, 3 round trips (`BEGIN`+`INSERT` | `SELECT` |
       `COMMIT`); the same with `ExecuteUpdate`, 3; an explicit `Flush()` in autocommit and then the
       query, 2; a clean session's query, 1. So option (iii) costs exactly one round trip more than
-      an unwrapped flush, and only when writes are pending.
+      an unwrapped flush, and only when writes are pending. Benchmark 0003 records the probe and the
+      end-to-end comparison of `UniqueResult<T>` and `ExecuteUpdate` with Dapper, EF Core and
+      NHibernate.
   - Sending the writes and the statement as one atomic `DbBatch` would save round trips. It is
     deferred to a benchmark.
 - **`RejectPendingThenExecute`** (streams, no explicit transaction). A stream cannot be wrapped
