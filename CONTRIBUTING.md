@@ -61,6 +61,26 @@ scripts/run-benchmarks-cloud.sh -- --filter '*EndToEnd*.Torpor' '*EndToEnd*.Dapp
   --runtimes nativeaot10.0                                               # end-to-end, Native AOT
 ```
 
+Separate sandboxes differ by more than the 2% gates: identical code moved 2 to 5 points between
+them (`docs/benchmarks/0004-tracker-query-path.md`, "`main` against the branch"). For a gate that
+compares a branch with `main`, use `--compare <ref>`: one sandbox receives both `<ref>` (base) and
+`HEAD` (head) and runs the same arguments on each, interleaved for `--rounds` rounds (default 2;
+odd rounds base first, even rounds head first). Each run is a full `run-benchmarks.sh`, with its own
+fresh PostgreSQL container, since the two refs may differ in schema. It costs about 2 × `--rounds`
+single runs of sandbox time, so the default `--ttl` is the single-run default times `--rounds` (8h,
+12h for Native AOT). The refs must pin the same SDK and runtime versions. Results land in
+`BenchmarkDotNet.Artifacts/cloud/<sandbox name>/{base,head}/round-N/`, and at the end
+`scripts/compare-benchmarks.sh` prints, per benchmark row, the P50 of each round on each side, the
+median of the rounds and head's delta against base (also saved as `summary.md` there; run it again
+on that folder at any time). Allocations are not in the summary: read them from the reports.
+
+```sh
+scripts/run-benchmarks-cloud.sh --compare main -- --filter '*NpgsqlRow*' --launchCount 3
+scripts/run-benchmarks-cloud.sh --compare main --rounds 3 -- --filter '*NpgsqlRow*' \
+  --runtimes nativeaot10.0                                               # the same gate, Native AOT
+scripts/compare-benchmarks.sh BenchmarkDotNet.Artifacts/cloud/<sandbox name>
+```
+
 Exit codes of `scripts/run-benchmarks.sh`:
 
 | Code | Meaning |
@@ -76,11 +96,11 @@ Exit codes of `scripts/run-benchmarks-cloud.sh` (the results are copied back for
 | Code | Meaning |
 | --- | --- |
 | 0 | `run-benchmarks.sh` exited with 0 in the sandbox. |
-| 1 | A local or sandbox step failed: reading the SDK version or the benchmark TargetFramework from `HEAD`, `git archive`, creating the sandbox or reading its ID, uploading the source, the setup (packages, .NET, Docker), starting the run, packaging, downloading or unpacking the results; contact with the sandbox was lost (five failed polls in a row); the `--ttl` elapsed before the run ended; or the run's exit status could not be read. |
-| 2 | A bad argument: an unknown option, an invalid `--size` or `--ttl`, nothing after `--`, or `--artifacts` (`-a`). |
-| 3 | `run-benchmarks.sh` exited with 3 in the sandbox (see above). |
+| 1 | A local or sandbox step failed: reading the SDK version or the benchmark TargetFramework from `HEAD` (or the `--compare` ref), `git archive`, creating the sandbox or reading its ID, uploading the source, the setup (packages, .NET, Docker), starting the run, packaging, downloading or unpacking the results; contact with the sandbox was lost (five failed polls in a row); the `--ttl` elapsed before the run ended; or the run's exit status could not be read. |
+| 2 | A bad argument: an unknown option, an invalid `--size`, `--ttl` or `--rounds`, `--rounds` without `--compare`, a `--compare` ref that is not a commit, refs that pin different SDK or runtime versions, nothing after `--`, or `--artifacts` (`-a`). |
+| 3 | `run-benchmarks.sh` exited with 3 in the sandbox (see above); with `--compare`, in any run of either side (an NA on either side), and the remaining runs still ran. |
 | 4 | The sandbox's removal could not be confirmed: removing it failed, or listing the sandboxes failed or still shows it. It overrides any other code; the message names the sandbox and the command that removes it, and its TTL deletes it at the latest. |
-| 5 | The run failed inside the sandbox: `run-benchmarks.sh` exited with a code other than 0 or 3 (PostgreSQL did not start, the build failed, the host crashed), or the run stopped without an exit status (killed, for example out of memory). |
+| 5 | The run failed inside the sandbox: `run-benchmarks.sh` exited with a code other than 0 or 3 (PostgreSQL did not start, the build failed, the host crashed), or the run stopped without an exit status (killed, for example out of memory). With `--compare`, the first such run stops the remaining ones. |
 | 129, 130, 143 | A hang-up, Ctrl+C or TERM stopped the script. |
 
 The EF Core baseline (`benchmarks/Baselines/Ordering.EntityFrameworkCore`) commits its compiled
