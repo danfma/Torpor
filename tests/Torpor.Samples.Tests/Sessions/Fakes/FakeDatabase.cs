@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using Torpor.Samples.Tests.Contract;
 using Torpor.Samples.Tests.Orders;
@@ -68,8 +69,14 @@ internal sealed class FakeDatabase(bool supportsBatches = false)
         ReaderFailure failure
     ) => _results.Enqueue(new RowReader(columns, failure: failure));
 
-    /// <summary>Scripts the next query to return no row.</summary>
+    /// <summary>Scripts the next query to return no row, and no column.</summary>
     public void ReturnsNoRow() => _results.Enqueue(new RowReader([], hasRow: false));
+
+    /// <summary>Scripts the next query to return no row of the named columns.</summary>
+    public void ReturnsNoRow(IReadOnlyList<string> columns) =>
+        _results.Enqueue(
+            new RowReader([.. columns.Select(name => (name, (object?)null))], hasRow: false)
+        );
 
     /// <summary>
     /// Makes a command fail when it executes, after <paramref name="successes"/> more succeed; each

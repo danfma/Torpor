@@ -31,8 +31,8 @@ namespace Torpor.Conversion;
 /// <see cref="NotSupportedException"/>, because Native AOT cannot unwrap it without reflection.
 /// </para>
 /// <para>
-/// <b>Rejected types.</b> A component, or a type that two registrations claim, cannot be read or
-/// bound: every use throws <see cref="InvalidOperationException"/>. Callers check first with
+/// <b>Rejected types.</b> A mapped entity, a component, or a type that two registrations claim,
+/// cannot be read or bound: every use throws <see cref="InvalidOperationException"/>. Callers check first with
 /// <see cref="EnsureReadable{T}"/>, so the error comes before any I/O.
 /// </para>
 /// </remarks>
@@ -71,7 +71,7 @@ public sealed class ValueConversions
     /// <returns>The value.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="reader"/> is null.</exception>
     /// <exception cref="InvalidOperationException">
-    /// <typeparamref name="T"/> is a component, or two registrations claim it.
+    /// <typeparamref name="T"/> is a mapped entity, a component, or two registrations claim it.
     /// </exception>
     /// <exception cref="NotSupportedException">
     /// <typeparamref name="T"/> is a <see cref="Nullable{T}"/> outside the core's set that no value
@@ -105,7 +105,7 @@ public sealed class ValueConversions
     /// <param name="memberName">The member, named in the error.</param>
     /// <exception cref="ArgumentException"><paramref name="memberName"/> is null, empty or whitespace.</exception>
     /// <exception cref="InvalidOperationException">
-    /// <typeparamref name="T"/> is a component, or two registrations claim it.
+    /// <typeparamref name="T"/> is a mapped entity, a component, or two registrations claim it.
     /// </exception>
     /// <exception cref="NotSupportedException">
     /// <typeparamref name="T"/> is a <see cref="Nullable{T}"/> outside the core's set that no value
@@ -124,7 +124,7 @@ public sealed class ValueConversions
     /// </summary>
     /// <typeparam name="T">The scalar type.</typeparam>
     /// <exception cref="InvalidOperationException">
-    /// <typeparamref name="T"/> is a component, or two registrations claim it.
+    /// <typeparamref name="T"/> is a mapped entity, a component, or two registrations claim it.
     /// </exception>
     /// <exception cref="NotSupportedException">
     /// <typeparamref name="T"/> is a <see cref="Nullable{T}"/> outside the core's set that no value
@@ -152,7 +152,7 @@ public sealed class ValueConversions
     /// <returns>Whether the column held a value; false on SQL NULL.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="reader"/> is null.</exception>
     /// <exception cref="InvalidOperationException">
-    /// <typeparamref name="T"/> is a component, or two registrations claim it.
+    /// <typeparamref name="T"/> is a mapped entity, a component, or two registrations claim it.
     /// </exception>
     /// <exception cref="NotSupportedException">
     /// <typeparamref name="T"/> is a <see cref="Nullable{T}"/> outside the core's set that no value

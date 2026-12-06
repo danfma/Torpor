@@ -1,7 +1,10 @@
 using System;
+using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
+using Torpor.Sessions.Queries;
 
 namespace Torpor.Sessions;
 
@@ -33,6 +36,14 @@ namespace Torpor.Sessions;
 /// <see cref="BeginTransaction"/>, throws <see cref="InvalidOperationException"/> before any I/O.
 /// The session is not discarded: identity-map hits and <see cref="Add{TEntity}"/> keep working,
 /// and a refused write stays pending. Dispose it and open a new one to reach the database again.
+/// </para>
+/// <para>
+/// <b>Wrappable, not fakeable, for native SQL.</b> A decorator (logging, tracing, tenancy) forwards
+/// <see cref="PrepareSQLQuery"/> and <see cref="CreateSQLQuery"/> to the same inner session, and
+/// repeats <c>[InterpolatedStringHandlerArgument("")]</c> on its own <c>CreateSQLQuery</c>. A fake
+/// that wraps no real session cannot build a query: its <see cref="PrepareSQLQuery"/> throws
+/// <see cref="NotSupportedException"/>. A query needs the session's connection, transaction and
+/// value conversions, so tests run a real session over fake ADO.NET classes.
 /// </para>
 /// </remarks>
 public interface ISession : IDisposable, IAsyncDisposable
@@ -213,4 +224,53 @@ public interface ISession : IDisposable, IAsyncDisposable
     ValueTask<ISessionTransaction> BeginTransactionAsync(
         CancellationToken cancellationToken = default
     );
+
+    /// <summary>
+    /// Builds a native SQL query or command from an interpolated string, NHibernate's
+    /// <c>CreateSQLQuery</c>: the literal text is SQL, and every hole is a typed parameter, so
+    /// <c>session.CreateSQLQuery($"SELECT count(*) FROM orders WHERE status = {status}")</c> binds
+    /// <c>status</c>, never splices it into the text. Nothing runs until a result method of the
+    /// query is called.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// There is no <see cref="string"/> overload: a plain or concatenated string does not compile,
+    /// nor does a hole with a format (<c>{x:N2}</c>). Do not write placeholders such as <c>$1</c>
+    /// in the text. A hole cannot contain <see langword="await"/>; await into a local first. A NULL
+    /// the driver cannot type (a <see cref="DateTime"/>) needs a cast in the text, such as
+    /// <c>{at}::timestamptz</c>. See <see cref="SqlQueryHandler"/>.
+    /// </para>
+    /// <para>
+    /// The session checks that it is usable before the first hole runs. A query that is never run
+    /// is left to the garbage collector; its command was never executed, so it holds no connection
+    /// or server resource.
+    /// </para>
+    /// </remarks>
+    /// <param name="sql">The interpolated SQL; the compiler builds the handler.</param>
+    /// <returns>The query, ready to run once.</returns>
+    /// <exception cref="ArgumentException">
+    /// The handler holds no prepared query: a default instance, or one already consumed.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// The session must be discarded; another session prepared the handler (a decorator that sent
+    /// <see cref="PrepareSQLQuery"/> elsewhere); or a hole's type is a mapped entity, a component or
+    /// claimed by two registrations.
+    /// </exception>
+    /// <exception cref="NotSupportedException">
+    /// A hole of an unconstrained generic type is a <see cref="Nullable{T}"/> outside the core's set
+    /// that no value object registers.
+    /// </exception>
+    /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
+    ISQLQuery CreateSQLQuery([InterpolatedStringHandlerArgument("")] ref SqlQueryHandler sql);
+
+    /// <summary>
+    /// Prepares the command of a native query for <see cref="SqlQueryHandler"/>, after checking
+    /// that the session is usable. The seam a decorator forwards to its inner session, with
+    /// <see cref="CreateSQLQuery"/>; user code does not call it.
+    /// </summary>
+    /// <returns>The query being built, bound to this session.</returns>
+    /// <exception cref="InvalidOperationException">The session must be discarded.</exception>
+    /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    PreparedSqlQuery PrepareSQLQuery();
 }

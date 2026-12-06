@@ -3,6 +3,7 @@ using System.Data;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
+using Torpor.Conversion;
 using Torpor.Sessions.Flushing;
 using Torpor.Sessions.Queries;
 using Torpor.Sessions.Tracking;
@@ -23,7 +24,8 @@ internal sealed class Session
         ITransactionOwner,
         IWriteTarget,
         IUserTransactionSource,
-        IFlushTarget
+        IFlushTarget,
+        IQueryOrigin
 {
     private readonly WriteExecutionFactory _writeExecutions;
     private readonly IParameterBinder _binder;
@@ -31,6 +33,7 @@ internal sealed class Session
     private readonly ImplicitTransaction _implicitTransaction;
     private readonly AutocommitOutcome _autocommit;
     private readonly EntityTrackers _trackers;
+    private readonly ValueConversions _conversions;
 
     private FlushPolicy _flushPolicy = AutoFlushPolicy.Instance;
     private SessionTransaction? _transaction;
@@ -51,6 +54,7 @@ internal sealed class Session
         _implicitTransaction = new ImplicitTransaction(_connection, discard);
         _autocommit = new AutocommitOutcome(_connection, provider.FailureClassifier, discard);
         _trackers = new EntityTrackers(catalog);
+        _conversions = catalog.Conversions;
     }
 
     SessionConnection IWriteTarget.Connection => _connection;
@@ -62,6 +66,12 @@ internal sealed class Session
     AutocommitOutcome IWriteTarget.Autocommit => _autocommit;
 
     SessionTransaction? IUserTransactionSource.Current => _transaction;
+
+    SessionConnection IQueryOrigin.Connection => _connection;
+
+    IUserTransactionSource IQueryOrigin.Transactions => this;
+
+    IFlushTarget IQueryOrigin.Flushing => this;
 
     public FlushMode FlushMode
     {
@@ -171,6 +181,22 @@ internal sealed class Session
         return _transaction;
     }
 
+    public ISQLQuery CreateSQLQuery(
+        [InterpolatedStringHandlerArgument("")] ref SqlQueryHandler sql
+    ) =>
+        sql.IsPrepared
+            ? sql.Complete(this)
+            : throw new ArgumentException(SqlQueryHandler.NotPrepared, nameof(sql));
+
+    public PreparedSqlQuery PrepareSQLQuery()
+    {
+        ThrowIfUnusable();
+
+        return new PreparedSqlQuery(
+            new SqlQuery(this, _connection.CreateCommand(), _binder, _conversions)
+        );
+    }
+
     public void Dispose()
     {
         if (_disposed)
@@ -231,6 +257,11 @@ internal sealed class Session
             Discard();
         }
     }
+
+    void IQueryOrigin.ThrowIfUnusable() => ThrowIfUnusable();
+
+    QueryExecution IQueryOrigin.ExecutionFor(StatementKind kind) =>
+        _flushPolicy.ExecutionFor(kind, _transaction is not null);
 
     ValueTask IFlushTarget.FlushAsync(CancellationToken cancellationToken) =>
         FlushAsync(cancellationToken);

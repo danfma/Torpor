@@ -1,0 +1,58 @@
+using System;
+using System.Runtime.CompilerServices;
+using System.Threading;
+using System.Threading.Tasks;
+using Torpor.Sessions;
+using Torpor.Sessions.Queries;
+
+namespace Torpor.Npgsql.Scenarios.NativeSql;
+
+/// <summary>
+/// A faulty routing decorator: it forwards every member to one session, except
+/// <see cref="CreateSQLQuery"/>, which it sends to another, so the handler a query was prepared on
+/// reaches a session that did not prepare it (ADR-0006, Decision 3).
+/// </summary>
+internal sealed class RoutingSession(ISession prepares, ISession creates) : ISession
+{
+    public FlushMode FlushMode
+    {
+        get => prepares.FlushMode;
+        set => prepares.FlushMode = value;
+    }
+
+    public TEntity? Get<TEntity, TId>(TId id)
+        where TEntity : class
+        where TId : notnull, IEquatable<TId> => prepares.Get<TEntity, TId>(id);
+
+    public ValueTask<TEntity?> GetAsync<TEntity, TId>(
+        TId id,
+        CancellationToken cancellationToken = default
+    )
+        where TEntity : class
+        where TId : notnull, IEquatable<TId> =>
+        prepares.GetAsync<TEntity, TId>(id, cancellationToken);
+
+    public void Add<TEntity>(TEntity entity)
+        where TEntity : class => prepares.Add(entity);
+
+    public void Flush() => prepares.Flush();
+
+    public ValueTask FlushAsync(CancellationToken cancellationToken = default) =>
+        prepares.FlushAsync(cancellationToken);
+
+    public ISessionTransaction BeginTransaction() => prepares.BeginTransaction();
+
+    public ValueTask<ISessionTransaction> BeginTransactionAsync(
+        CancellationToken cancellationToken = default
+    ) => prepares.BeginTransactionAsync(cancellationToken);
+
+    public ISQLQuery CreateSQLQuery(
+        [InterpolatedStringHandlerArgument("")] ref SqlQueryHandler sql
+    ) => creates.CreateSQLQuery(ref sql);
+
+    public PreparedSqlQuery PrepareSQLQuery() => prepares.PrepareSQLQuery();
+
+    public void Dispose() => prepares.Dispose();
+
+    public ValueTask DisposeAsync() => prepares.DisposeAsync();
+}

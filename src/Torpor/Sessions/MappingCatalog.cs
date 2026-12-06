@@ -123,5 +123,6 @@ public sealed class MappingCatalog
         }
 
         _models[index] = model;
+        _conversions.AddEntity<TEntity>();
     }
 }

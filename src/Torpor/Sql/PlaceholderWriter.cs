@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.Text;
 
 namespace Torpor.Sql;
@@ -12,6 +13,12 @@ internal static class PlaceholderWriter
     /// </summary>
     public const int MaxIndex = int.MaxValue - 1;
 
+    /// <summary>
+    /// The longest placeholder of any style, in characters: <c>@p</c> and the ten digits of
+    /// <see cref="MaxIndex"/>.
+    /// </summary>
+    public const int MaxLength = 12;
+
     /// <summary>Throws when <paramref name="style"/> is not a defined placeholder style.</summary>
     public static void ThrowIfUndefined(PlaceholderStyle style, string parameterName)
     {
@@ -23,6 +30,41 @@ internal static class PlaceholderWriter
                 "Unknown placeholder style."
             );
         }
+    }
+
+    /// <summary>
+    /// Writes the placeholder of the parameter at <paramref name="index"/> (zero-based) at the start
+    /// of <paramref name="destination"/>, which holds at least <see cref="MaxLength"/> characters.
+    /// </summary>
+    /// <returns>The number of characters written.</returns>
+    public static int WritePlaceholder(
+        this PlaceholderStyle style,
+        Span<char> destination,
+        int index
+    )
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(index);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(index, MaxIndex);
+
+        var (prefix, number) = style switch
+        {
+            PlaceholderStyle.Positional => ("$", index + 1),
+            PlaceholderStyle.Named => ("@p", index),
+            _ => throw new ArgumentOutOfRangeException(
+                nameof(style),
+                style,
+                "Unknown placeholder style."
+            ),
+        };
+
+        prefix.CopyTo(destination);
+        number.TryFormat(
+            destination[prefix.Length..],
+            out var digits,
+            provider: CultureInfo.InvariantCulture
+        );
+
+        return prefix.Length + digits;
     }
 
     /// <summary>Appends the placeholder of the parameter at <paramref name="index"/> (zero-based).</summary>

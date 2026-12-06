@@ -68,6 +68,14 @@ internal sealed class ValueConversionsBuilder
     }
 
     /// <summary>
+    /// Marks a mapped entity type, so using it as a parameter or a single-column result throws
+    /// before any I/O, naming <c>AddEntity</c>. Idempotent.
+    /// </summary>
+    /// <typeparam name="TEntity">The entity type.</typeparam>
+    public void AddEntity<TEntity>()
+        where TEntity : class => Claim(new EntityConversion<TEntity>());
+
+    /// <summary>
     /// Builds the registry: the core's nullable set, plus one entry per claimed slot, ambiguous
     /// when the slot has two or more claims. The registry shares nothing mutable with the builder.
     /// </summary>
