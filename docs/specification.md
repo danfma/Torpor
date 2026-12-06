@@ -518,9 +518,11 @@ corresponding feature is implemented.
    name `TEntity` (for example `ReadId<TColumns>` and a `Hydrate<TColumns>` returning the entity
    through a second interface or as `object`), implemented by a generated struct, lets ILC call
    them directly. Inputs for that discussion:
-   - Benefit, measured: 0.9 to 3.9 ns per row (Native AOT, arm64 and x64), under 1% of an Npgsql
-     row. Making the persistence a struct alone changes nothing: the slot stays because
-     `IEntityPersistence<__Canon, …>` still names the entity.
+   - Benefit: at most about 2 ns per row for the query path's `ColumnMap` shape, the canonical
+     overhead (x64 *shared* minus *exact*: 1.9 to 2.4 ns). The removal itself was measured on
+     arm64 only (x64: n/a). It does not address the query path's gate residual, which comes from
+     the probe path (benchmark 0004). Making the persistence a struct alone changes nothing: the
+     slot stays because `IEntityPersistence<__Canon, …>` still names the entity.
    - Cost: it breaks `IEntityPersistence` (public contract) and changes the generator and the
      tracker. To be designed together with item 7, which also changes what the mapping assembly
      generates.

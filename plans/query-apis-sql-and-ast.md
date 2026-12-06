@@ -502,10 +502,15 @@ Key decisions:
       (one diagnostic run, an unexplained 14 to 18 ns empty-map probe on the real reader against
       3 to 7 ns in memory, and the replica omits `Capture`/`Append`).
     - *Gate decision (supervisor, 2026-12-06):* ≤2% on P50 against `HandWrittenTracked`
-      (hand-written code with a `Dictionary` probe of the same size), plus no regression against
-      `main`. Result: JIT passes (+1.24, +0.09%); Native AOT misses (+2.46, +2.53%). Torpor's probe
-      costs no more than a plain `Dictionary` probe. The Native AOT residual is accepted as a
-      known exception, not a pass (see Phase 5, item 1).
+      (hand-written code with a `Dictionary` probe over the same 16 orders), plus no regression
+      against `main`. Verdict: the residual against `HandWrittenTracked` comes from the probe
+      path, not the canonical overhead (the path without the probe had none; Torpor's probe cost +18 to +32 ns under Native
+      AOT x64 against 12 ns for a plain probe, through a canonical `TryFind` call ILC does not
+      inline). After the probe fix (`a98d91b`, an inlined `TryFindIndex`, no contract change) it is
+      an accepted exception, not a pass: Native AOT +3.25 and +1.13%, JIT +1.32 and +4.49%. Cause:
+      the probe path. Exit condition: the slice B probe work, with a `ColumnMap` variant of the
+      baseline. The contract option stays open for the owner, worth at most about 2 ns per row
+      (removal measured on arm64 only; x64 n/a).
     - *Local gate:* get by id and the async hit pass; the sync hit is a formal miss by 0.05 ns,
       accepted by the supervisor under delegation as noise on an untouched path.
 - **`IProjection.Read` keeps the concrete `ColumnMap`,** because a projection always matches by
@@ -726,16 +731,18 @@ Status: Not started
     `TPersistence` is an indirect call through a precomputed generic-dictionary slot, never
     inlined, with the same three slot calls before Phase 3 and on `main` (ILC output, arm64 and
     x64). It costs 1.9 to 3.9 ns per row on x64 and 0.9 to 2.5 ns on arm64, 0.4 to 0.8% of an
-    Npgsql row. No fix within the current contract: a struct persistence keeps the slot, and the
+    Npgsql row (1.9 to 2.4 ns on x64 for the query path's `ColumnMap` shape). No fix within the current contract: a struct persistence keeps the slot, and the
     contract that removes it (no `TEntity` in the static interface) is an API change left to the
     owner (ADR-0006, Decision 8 outcome).
   - *Gate verdict for the query path (supervisor, under the owner's delegation, 2026-12-06).*
-    Judged against `HandWrittenTracked` (benchmark 0004). The Native AOT residual (+2.46 and
-    +2.53%, about 12 ns) is accepted as a known exception, not a pass. Its cause is on the
-    shared-code side, which the ILC analysis attributes to canonical code over `TEntity`; the only
-    known fix is the contract change, spec §8 item 9 and an open ADR-0006 option for the owner.
-    Exit condition: the owner's decision on that option, plus an isolation of the residual if the
-    option is rejected. JIT passes.
+    Judged against `HandWrittenTracked` (benchmark 0004), the residual comes from the probe path,
+    not the canonical overhead (the path without the probe had none; Torpor's probe cost +18 to +32 ns under Native
+    AOT x64 against 12 ns for a plain probe, through a canonical `TryFind` call ILC does not
+    inline). After the probe fix (`a98d91b`, an inlined `TryFindIndex`, no contract change) it is
+    an accepted exception, not a pass: Native AOT +3.25 and +1.13%, JIT +1.32 and +4.49%. Cause:
+    the probe path. Exit condition: the slice B probe work, with a `ColumnMap` variant of the
+    baseline. The contract option stays open for the owner, worth at most about 2 ns per row
+    (removal measured on arm64 only; x64 n/a).
 - [ ] `AddEntity<T>()` returning `ISQLQuery<T>`: hydration through the generated persistence
   classes with the column map of ADR-0006 Decision 8 (`ReadId`, then `TryFind`, then `Hydrate`),
   identity-map reuse without overwriting, dirty checking afterwards.

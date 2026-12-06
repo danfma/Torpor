@@ -1078,33 +1078,31 @@ static abstract TEntity Hydrate<TColumns>(DbDataReader reader, TColumns columns,
       to 0.8% of an Npgsql row.
     - **No fix within the contract. Open option for the owner:** a persistence contract whose
       static members do not name `TEntity`, implemented by a generated struct. It removes the slot
-      (measured: direct calls, level with exact code). Benefit: 0.9 to 3.9 ns per row, under 1%
-      of an Npgsql row. Cost: breaking `IEntityPersistence` and the generator, and changing the
-      tracker. An API redesign, so it is not adopted here; spec §8 item 9 carries it.
-    - `Materialize` has the same structure, so a query pays the same per row.
+      (direct calls, level with exact code, measured on arm64 only; x64: n/a). Benefit: at most
+      about 2 ns per row for the query path's `ColumnMap` shape (the canonical overhead; x64
+      *shared* minus *exact* 1.9 to 2.4 ns). Cost: breaking `IEntityPersistence` and the
+      generator, and changing the tracker. An API redesign, so it is not adopted here; spec §8
+      item 9 carries it.
     - **The query path, against plain hand-written code.** Over a `ColumnMap`, probing an
       identity map of 16 other orders, it is +2.9 to +8.8% from hand-written `DbDataReader` code
-      by P50 on the branch and +5.6 to +11.2% on `main` (same code), in all twelve cloud runs. The
-      probe variant concentrates the excess: one diagnostic run without the probe is within 2%.
-      The cause was not isolated: one diagnostic run, an unexplained 14 to 18 ns for an empty-map
-      probe on the real reader against 3 to 7 ns in memory, and the replica omits `Capture` and
-      `Append`.
+      by P50 on the branch and +5.6 to +11.2% on `main` (same code), in all twelve cloud runs.
     - **Gate decision (supervisor, under the owner's delegation, 2026-12-06).** A tracked query
       must probe, so the query path is judged against `HandWrittenTracked`, hand-written code that
-      looks the key up in a `Dictionary<OrderId, Order>` of the same size first: ≤2% on P50 in the
-      same run, and no regression against `main` beyond the noise floor.
-    - **Verdict (benchmark 0004, two runs each, branch only):** JIT passes (+1.24, +0.09%); Native
-      AOT misses (+2.46, +2.53%, about 12 ns). Torpor's probe costs no more than the plain
-      `Dictionary` probe (in-memory 6.5 against 5.9 ns; one direct call into
-      `Dictionary<OrderId, int>.TryGetValue`, no virtual or interface call). The Native AOT residual
-      is on the shared-code side of the path, larger than the in-memory replicas predict; not
-      isolated further. Phase 3's exception stays accepted with its cause named.
-    - **Gate verdict (supervisor, under the owner's delegation, 2026-12-06).** The Native AOT
-      residual against `HandWrittenTracked` (+2.46 and +2.53%, about 12 ns) is accepted as a known
-      exception, not a pass. Its cause is on the shared-code side, which the ILC analysis
-      attributes to canonical code over `TEntity`; the only known fix is the contract change, spec
-      §8 item 9 and the open option above. Exit condition: the owner's decision on that option,
-      plus an isolation of the residual if the option is rejected. JIT passes.
+      looks the key up in a `Dictionary<OrderId, Order>` holding the same 16 orders first (at
+      constant ordinals, accepted): ≤2% on P50 in the same run, and no regression against `main`
+      beyond the noise floor.
+    - **The residual comes from the probe path,** not the canonical overhead: the path without
+      the probe had none (diagnostic run, −0.65% Native AOT), and Torpor's probe cost +18 ns (empty
+      map) to +32 ns under Native AOT x64, against 12 ns for the plain probe. `Materialize` called
+      the canonical `EntityEntryTable<__Canon, …>.TryFind`, which ILC does not inline. The fix,
+      with no contract change: it probes with `TryFindIndex`, which ILC inlines, so the tracker
+      calls `Dictionary<TId, int>.TryGetValue` directly.
+    - **Gate verdict after the fix (supervisor's rule, 2026-12-06): an accepted exception, not a
+      pass.** Against `HandWrittenTracked`: Native AOT +3.25 and +1.13%, JIT +1.32 and +4.49%
+      (benchmark 0004). Torpor's probe now costs what the plain probe costs, within noise; what
+      remains tracks the `ColumnMap` row's distance from constant-ordinal code. Cause: the probe
+      path. Exit condition: the slice B probe work, with a `ColumnMap` variant of the baseline.
+      Phase 3's exception stays accepted with its cause named.
 - **The key is read once.** `Hydrate` receives the identifier and never reads or converts the key
   column again.
   - On `Get(requestedId)`, the map was already missed for `requestedId`. It calls `ReadId`, the
@@ -1296,29 +1294,46 @@ identity map while rows are read.
   transaction ran) are the staged entities added to the identity map as `Loaded`.
 - On any failure the staging set is dropped.
 - *How staging plugs into the tracker (2026-12-06, Phase 5, slice A; amended after the slice A
-  review). Decided under the owner's delegation.*
-  - **Signature.** `EntityTracker<TEntity, TId>.Materialize(DbDataReader, ColumnMap)` keeps its
-    signature. Slice B adds a staging set held by the tracker. While one is open, `Materialize`
-    probes it after the identity map and adds a miss to it instead of the map. Why: a parameter
-    would change the per-row call every query shares; a field changes only where a miss is
-    tracked.
-  - **Owner of the set.** The entity statement's `Execute` and `ExecuteAsync` open the set before
-    the first row and drop it in their own catch, then rethrow. Its `Complete` step publishes it
-    (after the implicit commit and `AcceptWrites()` when there was one). Opening a set while one
-    is already open throws: that invariant catches a leaked set at the next query instead of
-    letting two calls share one. A commit failure after the statement executed discards the
-    session (`ImplicitTransaction`'s rules), and the set goes with it.
+  reviews). Decided under the owner's delegation.*
+  - **Signature.** `EntityTracker<TEntity>.Materialize(DbDataReader, ColumnMap)` keeps its
+    signature. It is declared on `EntityTracker<TEntity>`, because `AddEntity<TEntity>()` names
+    no identifier type and reaches the tracker through the session's untyped lookup. Slice B adds
+    a staging set held by the tracker. While one is open, `Materialize` probes it after the
+    identity map and adds a miss to it instead of the map. Why: a parameter would change the
+    per-row call every query shares; a field changes only where a miss is tracked.
+  - **A separate set, not a state in `EntityEntryTable`.** Staged rows must stay invisible to
+    `Get` and `Add`, which run while a reader is open (Decision 11). A "staged" entry state inside
+    the table would either expose them to `Get` and `Add` or add a state branch to `Get`'s hit
+    path, and dropping them on failure would break the table's append-only invariant (an index
+    stays valid for the session; an entity `Add`ed after the staged rows would sit behind them).
+    So the set is its own small collection, discarded whole.
+  - **Owner of the set.** The entity statement's `Execute` and `ExecuteAsync` open the set, then
+    read the rows inside a `try` whose catch drops the set and rethrows. The open sits before that
+    `try`, never inside it. Its `Complete` step publishes the set (after the implicit commit and
+    `AcceptWrites()` when there was one). Opening a set while one is already open throws: that
+    invariant catches a leaked set at the next query instead of letting two calls share one. A
+    commit failure after the statement executed discards the session (`ImplicitTransaction`'s
+    rules), and the set goes with it.
+  - **Conflicts at publish.** `Add` is allowed while reading, so a key could be staged and then
+    added. `Add` therefore also checks the open set and throws, as it does for a tracked key
+    ("another instance … is already tracked"): the earliest point, and NHibernate's rule for
+    saving a second instance of a loaded row (`NonUniqueObjectException`). A key added before its
+    row is read is a hit on the map and is never staged. So `Complete` never meets a staged key
+    that is already tracked. Whatever happens, `Complete` clears the set in a `finally` around the
+    publish, so a publish failure can never leave a set open and wedge the tracker.
   - **Scope.** The design covers one entity type per result, which is all `AddEntity<T>()` gives.
     Several entity types per result (several `AddEntity` calls, or associations) would need a
     per-call set owned by the session and indexed by tracker; that is the extension path, not
     built now.
-  - **Re-entrancy before `OpenReaderGuard`.** A nested query started from a converter while rows
-    are read fails at the driver (Npgsql has no MARS), so the outer statement fails and goes
-    through the same drop path. Decision 11's guard later turns that into Torpor's own error.
+  - **Re-entrancy before `OpenReaderGuard`.** A nested query of the same entity type, started
+    from a converter while rows are read, throws "already open" from its own open, before any
+    driver call. Because the open sits outside the nested call's drop-on-catch block, that
+    failure never drops the outer set, and a converter that catches it cannot drop the outer set
+    either; the outer set is dropped only by the outer call. A nested query of another type fails
+    at the driver (Npgsql has no MARS), so the outer statement fails and goes through its own drop
+    path. Decision 11's guard later turns both into Torpor's own error.
   - **Cost, to measure in slice B.** A staged miss probes twice: the identity map, then the set.
-    The alternative is a "staged" entry state inside `EntityEntryTable`: one probe, and a
-    duplicate row becomes an ordinary hit, but a failure must then remove or reset the staged
-    entries. Slice B measures the staged path and picks one of the two by that measurement.
+    Slice B measures the staged path against `HandWrittenTracked` (benchmark 0004).
 
 Why staging is needed: a failed statement can leave rows that never existed. A second row may
 throw (`NonUniqueResultException`, a converter, cancellation), or an `INSERT … RETURNING` may fail

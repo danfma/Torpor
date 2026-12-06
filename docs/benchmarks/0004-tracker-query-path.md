@@ -23,32 +23,39 @@ Measured on 2026-12-06. **Development notes, not a public claim.**
     `TEntity`.
   - Cost, measured on an in-memory reader: 1.9 to 3.9 ns per row on x64 and 0.9 to 2.5 ns on
     arm64, under Native AOT. That is 0.4 to 0.8% of an Npgsql row on x64 (about 470 ns).
-- **There is no fix within the current contract.** A contract whose static members do not name
-  `TEntity`, implemented by a struct, removes the slot: ILC then calls directly, and a replica
-  measures level with exact code. That changes `IEntityPersistence`, the generator and the
-  tracker for under 1% of a row, so it is left to the owner (see "Fix").
+- **This canonical overhead is not what decides the query path's gate.** For the query path's
+  shape (`ColumnMap`) it is at most about 2 ns per row (x64 *shared* minus *exact*: 1.9 to
+  2.4 ns). The only fix is a contract whose static members do not name `TEntity`, implemented by a
+  struct; that removal was measured on arm64 only (x64: n/a). It changes `IEntityPersistence`, the
+  generator and the tracker, so it is left to the owner (see "Fix").
 - **Gate decision (supervisor, under the owner's delegation, 2026-12-06).** A tracked query must
   probe an identity map, so the query path is judged against `HandWrittenTracked`: the same
-  hand-written `DbDataReader` hydration plus a `Dictionary<OrderId, Order>` lookup of the key over
-  the same 16 other orders. Pass: ≤2% on P50 against it in the same run, and no regression against
-  `main` beyond the noise floor.
-- **Verdict: JIT passes; the Native AOT residual is a known exception.** `TorporMaterialize`
-  against `HandWrittenTracked`, branch only, two runs each: JIT +1.24 and +0.09%; Native AOT +2.46
-  and +2.53% (about 12 ns). The Native AOT residual is accepted as a known exception, not a pass
-  (supervisor, under the owner's delegation, 2026-12-06). Its cause is on the shared-code side,
-  which the ILC analysis attributes to canonical code over `TEntity`; the only known fix is the
-  contract change, spec §8 item 9 and an open ADR-0006 option for the owner. Exit condition: the
-  owner's decision on that option, plus an isolation of the residual if the option is rejected.
-  JIT passes.
-  - The probe itself costs no more than a plain `Dictionary` probe. The hand-written probe adds
-    12.0 to 25.6 ns to the hand-written row on the real reader, the same order as Torpor's. On the
-    in-memory reader (local, Native AOT) `EntityEntryTable.TryFind` misses in 6.5 ns against
-    5.9 ns for `Dictionary.TryGetValue`, and its code is one direct call into
-    `Dictionary<OrderId, int>.TryGetValue`, whose `FindValue` makes no virtual or interface call
-    (`OrderId`'s equality is inlined; `Guid.GetHashCode` is a direct call).
-  - So the Native AOT residual sits on the shared-code side of the path (the dictionary-slot
-    calls named above, over a `ColumnMap`), though at 2.5% it is larger than the 0.4 to 0.8% the
-    in-memory replicas predict. Not isolated further.
+  hand-written `DbDataReader` hydration plus a `Dictionary<OrderId, Order>` lookup of the key.
+  Since `a98d91b` both maps hold the same 16 orders; the hand-written row reads at constant
+  ordinals, where `TorporMaterialize` reads through a `ColumnMap` (accepted, see below). Pass: ≤2%
+  on P50 against it in the same run, and no regression against `main` beyond the noise floor.
+- **The residual came from the probe path, not the canonical overhead.** The path without the
+  probe had no residual (diagnostic run, −0.65% Native AOT). Before the fix, Torpor's probe cost
+  +18 ns (empty map) to +32 ns (16 orders) under Native AOT x64 in the diagnostic run, and 25.7
+  and 29.1 ns over the `ColumnMap` row in the first two decision runs, against 12.0 and 12.2 ns for
+  `HandWrittenTracked`'s plain probe under Native AOT (15.2 and 25.6 ns under JIT). The likely
+  cause was the extra call: `Materialize` called the canonical
+  `EntityEntryTable<__Canon, …>.TryFind`, which ILC does not inline.
+- **The probe fix (`a98d91b`).** `Materialize` probes with `TryFindIndex`, which ILC inlines, so
+  the tracker calls `Dictionary<OrderId, int>.TryGetValue` directly (checked in its arm64
+  disassembly); no contract change.
+- **Verdict after the fix: an accepted exception, not a pass.** `TorporMaterialize` against
+  `HandWrittenTracked`, branch only, two runs each: Native AOT +3.25 and +1.13%; JIT +1.32 and
+  +4.49%. Native AOT is not within 2% in both runs, so, by the supervisor's rule, it is accepted as
+  a known exception with the probe-path cause; exit condition: the slice B probe work.
+  - After the fix, Torpor's probe costs the same as the plain one within noise: 25.0 and 20.0 ns
+    over the `ColumnMap` row under Native AOT, against 22.5 and 25.7 ns for the hand-written probe.
+  - What remains tracks the `ColumnMap` row's distance from constant-ordinal hand-written code in
+    the same runs (+2.88 and +2.40% under Native AOT, +1.97 and −0.83% under JIT), which the
+    baseline does not pay. Slice B's probe work should add a `ColumnMap` variant of the baseline
+    to settle it. Not isolated further.
+  - Before the fix (different 16-order sets in the two maps): Native AOT +2.46 and +2.53%, JIT
+    +1.24 and +0.09%.
 - **Before the decision**, against plain hand-written `DbDataReader` code, the query path failed
   in all twelve runs (+2.9 to +8.8% on the branch, +5.6 to +11.2% on `main`, same code). The
   probe variant concentrates the excess: in one diagnostic run the path without the probe is
@@ -147,8 +154,10 @@ bl   EntityEntryTable<…>.Append
   noise floor Phase 3 measured (up to about 1.5 points between runs of identical code).
 - It exists on `main` and before Phase 3 alike, with the same number of slot calls, which matches
   Phase 3's finding that no regression is established.
-- `Materialize` has the same structure (`ReadId<ColumnMap>`, `TryFind`, `Hydrate<ColumnMap>`,
-  `Capture`, `Append`), checked in its disassembly, so a query pays the same per row.
+- `Materialize` has the same slot calls (`ReadId<ColumnMap>`, `Hydrate<ColumnMap>`, `Capture`),
+  checked in its disassembly. Until `a98d91b` it also called the canonical
+  `EntityEntryTable<__Canon, …>.TryFind`, not inlined; since then its probe is an inlined
+  `TryFindIndex` and a direct call to `Dictionary<OrderId, int>.TryGetValue`.
 
 ### Fix
 
@@ -156,8 +165,9 @@ None within the current contract. The options, none adopted:
 
 - **A contract that does not name `TEntity`, implemented by a struct.** It removes the slot
   (measured above). It changes the public `IEntityPersistence` (a break), makes the generator emit
-  a struct, and returns the entity as `object` or through a second interface. Worth under 1% of an
-  Npgsql row; an API redesign, so it waits for the owner.
+  a struct, and returns the entity as `object` or through a second interface. Benefit: at most
+  about 2 ns per row for the query path's `ColumnMap` shape (the canonical overhead); the removal
+  itself was measured on arm64 only (x64: n/a). An API redesign, so it waits for the owner.
 - **A generated, non-generic tracker per entity.** Exact code, so the calls are direct and
   inlinable, but it moves session internals into generated code. Rejected for the same gain.
 - **Generating the persistence as a struct alone.** Measured above: it changes nothing.
@@ -312,14 +322,11 @@ Sandboxes: `torpor-bench-20261206-162800-95571-5912` (JIT), `torpor-bench-202612
 
 **Still accepted, with the cause named.** The tracker's shape costs 0.4 to 0.8% of an Npgsql row
 under Native AOT because of shared canonical code over `TEntity`, on `main` and before Phase 3
-alike, with no fix inside the current contract. The query path adds a separate cost, the
-identity-map probe; judged like for like against `HandWrittenTracked` (the decision of
-2026-12-06), the query path passes under JIT. Its Native AOT residual (+2.46 and +2.53%, about
-12 ns) is accepted as a known exception, not a pass: its cause is on the shared-code side, which
-the ILC analysis attributes to canonical code over `TEntity`; the only known fix is the contract
-change, spec §8 item 9 and an open ADR-0006 option for the owner. Exit condition: the owner's
-decision on that option, plus an isolation of the residual if the option is rejected.
-
+alike, with no fix inside the current contract; the contract option is worth at most about 2 ns
+per row. The query path's residual against `HandWrittenTracked` came from the probe path, not
+from that overhead; after the probe fix it is accepted as a known exception, not a pass (Native
+AOT +3.25 and +1.13%), with the probe-path cause and the slice B probe work as its exit
+condition (see the top of this report).
 
 ## The decision test: `HandWrittenTracked`
 
@@ -355,9 +362,45 @@ direct Torpor rows (spreads 159.7 and 107.3 ns); the gate rows' spreads are 8.2 
 - **No regression against `main`:** these runs are branch only, by decision. The three earlier
   runs established that every row, `TorporMaterialize` included, is the same code on `main` and
   the branch and within the noise of identical code.
-- **Verdict:** JIT passes. The Native AOT residual (about half a point in both runs) is accepted
-  as a known exception, not a pass, with the cause and exit condition stated at the top of this
-  report.
+- **Before the probe fix.** Native AOT missed by about half a point in both runs, JIT passed. The
+  two maps held different random orders (`NewOrders.Create` twice), and Torpor's probe called the
+  canonical `TryFind`.
+
+### After the probe fix (`a98d91b`)
+
+- **Changes.** `Materialize` and the replica probe with `TryFindIndex` (inlined), and both maps
+  hold the same 16 orders. Branch only, two runs, each a JIT and a Native AOT sandbox started
+  together; both runs archived `a98d91b`.
+
+| Row (mean / P50 / launch spread, ns) | JIT 1 | JIT 2 | Native AOT 1 | Native AOT 2 |
+|---|---:|---:|---:|---:|
+| Torpor (`OrderedColumns`) | 340.4 / 339.1 / 15.5 | 336.5 / 333.5 / 13.9 | 474.8 / 473.3 / 6.5 | 480.8 / 477.7 / 21.4 |
+| Torpor (`ColumnMap`) | 330.1 / 331.4 / 15.2 | 333.3 / 333.8 / 16.4 | 485.0 / 486.4 / 11.5 | 491.8 / 481.0 / 45.4 |
+| TorporThroughTracker | 332.6 / 334.3 / 18.6 | 328.3 / 324.6 / 17.3 | 479.4 / 478.5 / 6.6 | 484.3 / 478.7 / 23.0 |
+| **TorporMaterialize** | 353.6 / 353.5 / 6.5 | 360.9 / 365.4 / 22.9 | 510.2 / 511.4 / 22.2 | 500.9 / 501.0 / 13.4 |
+| Hand-written, sealed | 321.7 / 318.9 / 18.3 | 327.3 / 327.6 / 3.7 | 461.7 / 460.9 / 7.4 | 462.2 / 460.9 / 7.3 |
+| Hand-written, `DbDataReader` | 325.6 / 325.0 / 7.0 | 335.4 / 336.6 / 8.7 | 475.3 / 472.8 / 16.4 | 469.7 / 469.7 / 3.2 |
+| **Hand-written, tracked** | 350.7 / 348.9 / 7.5 | 350.8 / 349.7 / 10.7 | 495.0 / 495.3 / 5.8 | 496.5 / 495.4 / 6.7 |
+
+| P50 | JIT 1 | JIT 2 | Native AOT 1 | Native AOT 2 |
+|---|---:|---:|---:|---:|
+| **TorporMaterialize against `HandWrittenTracked` (the gate)** | +1.32% | +4.49% | +3.25% | +1.13% |
+| Torpor's probe (`TorporMaterialize` minus `ColumnMap` row) | 22.1 ns | 31.6 ns | 25.0 ns | 20.0 ns |
+| Hand-written probe (tracked minus `DbDataReader` row) | 23.9 ns | 13.1 ns | 22.5 ns | 25.7 ns |
+| `ColumnMap` row against hand-written `DbDataReader` | +1.97% | −0.83% | +2.88% | +2.40% |
+
+Sandboxes: JIT `torpor-bench-20261206-174933-21922-30296` and
+`torpor-bench-20261206-180506-44906-581`; Native AOT `torpor-bench-20261206-174933-21923-14367`
+and `torpor-bench-20261206-180506-44907-17420`.
+
+- **Verdict:** Native AOT is not within 2% in run 1, so the query path is an accepted exception,
+  not a pass, with the probe-path cause and the slice B probe work as its exit condition (the
+  supervisor's rule). JIT also misses in run 2 (+4.49%, launch spread 22.9 ns).
+- Under Native AOT Torpor's probe now costs what the plain probe costs, within noise. The
+  remaining distance tracks the `ColumnMap` row's distance from constant-ordinal code, which the
+  baseline does not pay. The hand-written probe moved from about 12 ns to 22 to 26 ns under
+  Native AOT between the two run sets; the maps' orders changed with it (new random keys), so the
+  cross-set comparison is not exact. Not isolated further.
 
 ## Local JIT gate: get by id must not regress
 
@@ -387,5 +430,13 @@ direct Torpor rows (spreads 159.7 and 107.3 ns); the gate rows' spreads are 8.2 
   touch; it is not a pass.
   Measured: 10.66 against 10.61 ns (+0.5%). The
   branch's four rounds (10.50 to 10.79 ns) overlap `main`'s (10.57 to 10.65 ns). The path is
-  unchanged: `Session.Get` reaches `TryFind` through the same virtual slot, and the branch only adds
-  `Materialize`, which no hit calls, after `Load` in the abstract tracker. Reported, not rerun.
+  unchanged: `Session.Get` reaches `TryFind` through a virtual slot, and the measured branch only
+  added `Materialize`, which no hit calls, after `Load` in the abstract tracker. Reported, not
+  rerun.
+- **After `a98d91b`,** which moved `Materialize` to `EntityTracker<TEntity>` and so shifted the
+  slots of `EntityTracker<TEntity, TId>`'s members by one, a short guarded check of the hits
+  alone (`--filter '*IdentityMapHit*Torpor*'`, `main` at `a88a65e` against the branch at
+  `a98d91b` plus uncommitted documentation, two interleaved rounds, start loads 2.12 to 2.88, no
+  cloud run alive): sync 10.92 and 10.34 ns on the branch against 10.62 and 10.60 ns on `main`
+  (medians 10.63 against 10.61 ns); async 11.54 and 11.54 against 12.53 and 11.66 ns; 0 B on both
+  sides. The slot shift changes nothing measurable.
