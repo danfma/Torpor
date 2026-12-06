@@ -25,6 +25,10 @@ public abstract class NativeSqlScenarios
         "INSERT INTO \"orders\" (\"id\", \"number\", \"status\", \"notes\", \"placed_at\", \"version\", \"total_amount\", \"total_currency\") "
         + "VALUES ($1, $2, $3, $4, $5, $6, $7, $8)";
 
+    private const string SelectOrder =
+        "SELECT \"id\", \"number\", \"status\", \"notes\", \"placed_at\", \"version\", \"total_amount\", \"total_currency\" "
+        + "FROM \"orders\" WHERE \"id\" = $1";
+
     private const string CountOrder = "SELECT count(*) FROM orders WHERE id = $1";
 
     private const string RollbackOnly =
@@ -417,6 +421,100 @@ public abstract class NativeSqlScenarios
         await Assert.That(await scenario.Orders.FindAsync(id)).IsNotNull();
     }
 
+    /// <summary>
+    /// ADR-0006, D2 option (iii): a failure on the client after the statement succeeded on the
+    /// server (here a second row for <c>UniqueResult</c>) still rolls the implicit transaction back,
+    /// so the auto-flushed write is not committed and stays pending.
+    /// </summary>
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AClientSideFailureAfterTheAutoFlushRollsBackAndKeepsTheChangePending(
+        SessionApi api
+    )
+    {
+        await using var scenario = NpgsqlScenario.Open(_database);
+        await using var session = scenario.Factory.OpenSession();
+        var id = Guid.NewGuid();
+
+        session.Add(NewOrder(id));
+
+        await Assert
+            .That(async () =>
+                await session.CreateSQLQuery($"SELECT 1 UNION ALL SELECT 2").UniqueResult<int>(api)
+            )
+            .Throws<NonUniqueResultException>();
+
+        await Assert
+            .That(scenario.Statements)
+            .IsEqualTo($"BEGIN\n{InsertOrder}\nSELECT 1 UNION ALL SELECT 2\nROLLBACK");
+
+        await Assert.That(await scenario.Orders.FindAsync(id)).IsNull();
+
+        await session.Flush(api);
+
+        await Assert.That(await scenario.Orders.FindAsync(id)).IsNotNull();
+    }
+
+    /// <summary>Two pending inserts go in one batch inside the implicit transaction, with the statement.</summary>
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AnAutoFlushOfSeveralWritesBatchesThemInTheImplicitTransaction(SessionApi api)
+    {
+        await using var scenario = NpgsqlScenario.Open(_database);
+        await using var session = scenario.Factory.OpenSession();
+        var first = Guid.NewGuid();
+        var second = Guid.NewGuid();
+
+        session.Add(NewOrder(first));
+        session.Add(NewOrder(second));
+
+        var count = await session
+            .CreateSQLQuery($"SELECT count(*) FROM orders WHERE id = {first} OR id = {second}")
+            .UniqueResult<long>(api);
+
+        await Assert.That(count).IsEqualTo(2L);
+
+        await Assert
+            .That(scenario.Statements)
+            .IsEqualTo(
+                $"BEGIN\nBATCH {InsertOrder}; {InsertOrder}\nSELECT count(*) FROM orders WHERE id = $1 OR id = $2\nCOMMIT"
+            );
+    }
+
+    /// <summary>A dirty tracked entity's update is auto-flushed in the implicit transaction, then accepted.</summary>
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AnAutoFlushWritesADirtyEntitysUpdateBeforeTheStatement(SessionApi api)
+    {
+        await using var scenario = NpgsqlScenario.Open(_database);
+        var id = Guid.NewGuid();
+
+        await scenario.Orders.InsertAsync(id, "draft", null);
+
+        await using var session = scenario.Factory.OpenSession();
+        var order = await session.Get<Order, OrderId>(api, OrderId.From(id));
+
+        order!.Annotate("keep upright");
+
+        var notes = await session
+            .CreateSQLQuery($"SELECT notes FROM orders WHERE id = {id}")
+            .UniqueResult<string>(api);
+
+        await session.Flush(api);
+
+        await Assert.That(notes).IsEqualTo("keep upright");
+
+        await Assert
+            .That(scenario.Statements)
+            .IsEqualTo(
+                $"{SelectOrder}\nBEGIN\nUPDATE \"orders\" SET \"notes\" = $1 WHERE \"id\" = $2\n"
+                    + "SELECT notes FROM orders WHERE id = $1\nCOMMIT"
+            );
+    }
+
     [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
@@ -602,6 +700,93 @@ public abstract class NativeSqlScenarios
         await transaction.Close(api);
 
         await Assert.That(scenario.Statements).IsEqualTo("BEGIN\nSELECT 1 / 0\nROLLBACK");
+    }
+
+    /// <summary>ADR-0006, Decision 10: a failed command inside the user's transaction makes it rollback-only too.</summary>
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AFailedCommandInsideTheUsersTransactionMakesItRollbackOnly(SessionApi api)
+    {
+        await using var scenario = NpgsqlScenario.Open(_database);
+        await using var session = scenario.Factory.OpenSession();
+        var transaction = await session.Begin(api);
+
+        await Assert
+            .That(async () =>
+                await session.CreateSQLQuery($"UPDATE no_such_table SET x = 1").ExecuteUpdate(api)
+            )
+            .Throws<PostgresException>();
+
+        await Assert
+            .That(async () => await transaction.Commit(api))
+            .Throws<InvalidOperationException>()
+            .WithMessage(RollbackOnly);
+
+        await transaction.Rollback(api);
+        await transaction.Close(api);
+    }
+
+    /// <summary>
+    /// The exclusion half of ADR-0006, Decision 10: a failure that happens on the client, after the
+    /// server ran the statement (a cardinality error, a NULL or no row for a non-nullable type, a
+    /// wrong column count, a token cancelled at the call), does not touch the database transaction,
+    /// so the user's transaction stays committable.
+    /// </summary>
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ClientSideFailuresInsideTheUsersTransactionLeaveItCommittable(SessionApi api)
+    {
+        await using var scenario = NpgsqlScenario.Open(_database);
+        await using var session = scenario.Factory.OpenSession();
+        using var cancelled = new CancellationTokenSource();
+        var id = Guid.NewGuid();
+        var transaction = await session.Begin(api);
+
+        await cancelled.CancelAsync();
+
+        await Assert
+            .That(async () =>
+                await session.CreateSQLQuery($"SELECT 1 UNION ALL SELECT 2").UniqueResult<int>(api)
+            )
+            .Throws<NonUniqueResultException>();
+
+        await Assert
+            .That(async () =>
+                await session.CreateSQLQuery($"SELECT NULL::int").UniqueResult<int>(api)
+            )
+            .Throws<InvalidOperationException>();
+
+        await Assert
+            .That(async () =>
+                await session.CreateSQLQuery($"SELECT 1 WHERE false").UniqueResult<int>(api)
+            )
+            .Throws<InvalidOperationException>();
+
+        await Assert
+            .That(async () =>
+                await session
+                    .CreateSQLQuery($"SELECT x FROM (VALUES (1), (NULL)) AS t(x)")
+                    .List<int>(api)
+            )
+            .Throws<InvalidOperationException>();
+
+        await Assert
+            .That(async () => await session.CreateSQLQuery($"SELECT 1 AS a, 2 AS b").List<int>(api))
+            .Throws<InvalidOperationException>();
+
+        await Assert
+            .That(async () =>
+                await session.CreateSQLQuery($"SELECT 1").UniqueResultAsync<int>(cancelled.Token)
+            )
+            .Throws<OperationCanceledException>();
+
+        session.Add(NewOrder(id));
+        await transaction.Commit(api);
+        await transaction.Close(api);
+
+        await Assert.That(await scenario.Orders.FindAsync(id)).IsNotNull();
     }
 
     /// <summary>

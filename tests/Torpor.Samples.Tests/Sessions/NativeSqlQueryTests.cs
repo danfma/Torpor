@@ -319,4 +319,222 @@ public sealed class NativeSqlQueryTests
 
         await Assert.That(scenario.Database.StatementsDisposed).IsEqualTo(1);
     }
+
+    /// <summary>
+    /// A rollback of the implicit transaction that fails after a client-side failure leaves the
+    /// outcome unknown: the statement's own exception propagates and the session is discarded.
+    /// </summary>
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AFailedRollbackAfterTheStatementKeepsItsExceptionAndDiscardsTheSession(
+        SessionApi api
+    )
+    {
+        var scenario = new SessionScenario();
+        await using var session = scenario.Factory.OpenSession();
+
+        session.Add(SessionScenario.NewOrder(Id));
+        scenario.Database.ReturnsRow([("a", 1), ("b", 2)]);
+        scenario.Database.FailsRollback();
+
+        await Assert
+            .That(async () => await session.CreateSQLQuery($"SELECT a, b").UniqueResult<int>(api))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("2 columns (a, b)");
+
+        await Assert.That(scenario.Database.Events).IsEqualTo("open,begin,rollback-failed");
+
+        await Assert
+            .That(() => session.Flush())
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("must be discarded");
+    }
+
+    /// <summary>
+    /// Inside the user's transaction a failed auto-flush makes it rollback-only, as any failed flush
+    /// does; the statement never runs and its command is disposed.
+    /// </summary>
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AFailedAutoFlushInsideTheUsersTransactionSkipsTheStatementAndMakesItRollbackOnly(
+        SessionApi api
+    )
+    {
+        var scenario = new SessionScenario();
+        await using var session = scenario.Factory.OpenSession();
+        var transaction = await session.Begin(api);
+
+        session.Add(SessionScenario.NewOrder(Id));
+        scenario.Database.FailsCommand();
+
+        await Assert
+            .That(async () =>
+                await session.CreateSQLQuery($"UPDATE t SET a = 1").ExecuteUpdate(api)
+            )
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("Injected failure");
+
+        await Assert.That(scenario.Database.Commands).IsEmpty();
+        await Assert.That(scenario.Database.StatementsDisposed).IsEqualTo(2);
+
+        await Assert
+            .That(async () => await transaction.Commit(api))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("rollback-only");
+
+        await transaction.Close(api);
+    }
+
+    /// <summary>A query that failed before its execution is spent, and its command was disposed once.</summary>
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AQueryThatFailedBeforeItsExecutionIsSpentAndDisposedOnce(SessionApi api)
+    {
+        var scenario = new SessionScenario();
+        await using var session = scenario.Factory.OpenSession();
+        var unsupported = session.CreateSQLQuery($"SELECT 1");
+        var afterFailedFlush = session.CreateSQLQuery($"UPDATE t SET a = 1");
+
+        await Assert
+            .That(async () => await unsupported.UniqueResult<uint?>(api))
+            .Throws<NotSupportedException>();
+
+        await Assert
+            .That(async () => await unsupported.UniqueResult<int>(api))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("already used");
+
+        await Assert.That(scenario.Database.StatementsDisposed).IsEqualTo(1);
+
+        session.Add(SessionScenario.NewOrder(Id));
+        scenario.Database.FailsCommand();
+
+        await Assert
+            .That(async () => await afterFailedFlush.ExecuteUpdate(api))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("Injected failure");
+
+        await Assert
+            .That(async () => await afterFailedFlush.ExecuteUpdate(api))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("already used");
+
+        // The query's command and the failed write's command, each once.
+        await Assert.That(scenario.Database.StatementsDisposed).IsEqualTo(3);
+    }
+
+    /// <summary>A command without rows (no column at all) is not a single-column result.</summary>
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AResultWithNoColumnIsRejected(SessionApi api)
+    {
+        var scenario = new SessionScenario();
+        await using var session = scenario.Factory.OpenSession();
+
+        scenario.Database.ReturnsNoRow();
+
+        await Assert
+            .That(async () => await session.CreateSQLQuery($"UPDATE t SET a = 1").List<int>(api))
+            .Throws<InvalidOperationException>()
+            .WithMessage(
+                "List<System.Int32>() reads a result of exactly one column, but the statement returned no column. Select one column, or read an entity with AddEntity<T>()."
+            );
+    }
+
+    /// <summary>
+    /// ADR-0006, Decision 6: the asynchronous result methods throw their usage errors from the call
+    /// itself, while a token cancelled at the call returns a cancelled task.
+    /// </summary>
+    [Test]
+    public async Task AsyncUsageErrorsThrowFromTheCallAndACancelledTokenReturnsACancelledTask()
+    {
+        var scenario = new SessionScenario();
+        var session = scenario.Factory.OpenSession();
+        using var cancelled = new CancellationTokenSource();
+        var used = session.CreateSQLQuery($"UPDATE t SET a = 1");
+        var unsupported = session.CreateSQLQuery($"SELECT 1");
+        var entity = session.CreateSQLQuery($"SELECT 1");
+        var orphan = session.CreateSQLQuery($"SELECT 1");
+
+        await used.ExecuteUpdateAsync();
+        await cancelled.CancelAsync();
+
+        await Assert
+            .That(ThrownByCall(() => used.ExecuteUpdateAsync()))
+            .IsTypeOf<InvalidOperationException>();
+
+        await Assert
+            .That(ThrownByCall(() => unsupported.UniqueResultAsync<uint?>()))
+            .IsTypeOf<NotSupportedException>();
+
+        await Assert
+            .That(ThrownByCall(() => entity.ListAsync<Order>()))
+            .IsTypeOf<InvalidOperationException>();
+
+        var cancelledTask = orphan.UniqueResultAsync<int>(cancelled.Token);
+
+        await Assert.That(cancelledTask.IsCanceled).IsTrue();
+
+        await session.DisposeAsync();
+
+        await Assert
+            .That(ThrownByCall(() => orphan.UniqueResultAsync<int>()))
+            .IsTypeOf<ObjectDisposedException>();
+    }
+
+    /// <summary>The same handler passed twice by reference: the second consumption finds it cleared.</summary>
+    [Test]
+    public async Task AHandlerConsumedTwiceThroughTheSameReferenceIsRejected()
+    {
+        var scenario = new SessionScenario();
+        await using var session = scenario.Factory.OpenSession();
+        var handler = new SqlQueryHandler(17, 0, session);
+
+        handler.AppendLiteral("UPDATE t SET a = 1");
+
+        var query = session.CreateSQLQuery(ref handler);
+        var second = ConsumeAgain(session, ref handler);
+
+        await Assert.That(second?.ParamName).IsEqualTo("sql");
+
+        await Assert.That(query.ExecuteUpdate()).IsEqualTo(1);
+        await Assert.That(scenario.Database.StatementsDisposed).IsEqualTo(1);
+    }
+
+    /// <summary>Consumes the handler again; returns the rejection, or null when it was accepted.</summary>
+    private static ArgumentException? ConsumeAgain(ISession session, ref SqlQueryHandler handler)
+    {
+        try
+        {
+            _ = session.CreateSQLQuery(ref handler);
+
+            return null;
+        }
+        catch (ArgumentException exception)
+        {
+            return exception;
+        }
+    }
+
+    /// <summary>
+    /// Calls an asynchronous method without awaiting it: returns what the call itself threw, or
+    /// null when it returned a task, which is then observed.
+    /// </summary>
+    private static Exception? ThrownByCall<T>(Func<ValueTask<T>> call)
+    {
+        try
+        {
+            _ = call().AsTask();
+
+            return null;
+        }
+        catch (Exception exception)
+        {
+            return exception;
+        }
+    }
 }

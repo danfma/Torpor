@@ -623,9 +623,12 @@ public sealed class NonUniqueResultException : InvalidOperationException;  // NH
     reader still consumes a later statement and surfaces its error (Decision 10).
   - *Decided in Phase 4 (slice C).* The usage errors of `UniqueResultAsync`, `ListAsync` and
     `ExecuteUpdateAsync` (a second execution, an unusable session, an unsupported `T`, a mapped
-    entity) throw from the call, as `GetAsync`'s do; a cancelled token returns a cancelled task;
-    a failure of the flush or the driver faults the task. A query that failed before its
-    execution is spent too: a second call throws "already used".
+    entity) throw from the call, as `GetAsync`'s do; a failure of the flush or the driver faults
+    the task. A query that failed before its execution is spent too: a second call throws
+    "already used". *Amended after review:* a token already cancelled at the call returns a
+    cancelled task before the query takes its command, so the query stays usable with another
+    token; likewise `ISessionTransaction.CommitAsync` checks its token before any I/O under every
+    mode, so a cancelled commit neither ends the transaction nor discards the session.
   - `UniqueResult<T>()` has its own materializer. It reads at most two rows.
     - 2+ rows throw `NonUniqueResultException`. Torpor keeps NHibernate's name, but derives it
       from `InvalidOperationException`: NHibernate's derives from `HibernateException`, and Torpor
@@ -785,7 +788,12 @@ public abstract class ResultTransformer<TResult> where TResult : class   // inte
   compiled into user assemblies. This ADR is the source of the rule, and it applies equally to
   `IEntityPersistence`, `IColumnMap`, `OrderedColumns` and `MappingCatalog`'s `Add`,
   `AddStructConversion`, `AddClassConversion` and `AddComponent`, which the generated
-  `TorporMappings.AddTo` calls:
+  `TorporMappings.AddTo` calls. *Amended in Phase 4 (slice C):* it applies too to the calls the C#
+  compiler lowers an interpolated `CreateSQLQuery($"…")` into, which are compiled into user
+  assemblies: the `SqlQueryHandler(int, int, ISession)` constructor, `AppendLiteral(string)`, both
+  `AppendFormatted` overloads, `ISession.CreateSQLQuery(ref SqlQueryHandler)`, and
+  `PreparedSqlQuery`, which `ISession.PrepareSQLQuery` returns to the handler. A surface test pins
+  them (`PublicQueryContractTests`):
   - the generator ships in the `Torpor` package (ADR-0003), so a project's generated code matches
     the Torpor version it compiled against;
   - before 1.0, any release may break these types; the break is recorded as `refactor!:` or
@@ -1127,7 +1135,8 @@ static abstract TEntity Hydrate<TColumns>(DbDataReader reader, TColumns columns,
 - It is a settable property of `ISession`, so it can change mid-session, as in NHibernate
   (observed).
 - The setter validates `Enum.IsDefined` (`ArgumentOutOfRangeException`).
-- The getter and setter throw on a disposed or discarded session, like every member.
+- The setter throws on a disposed or discarded session, like every member. *Amended in Phase 4
+  (slice C, review):* the getter does not, since reading the mode touches nothing.
 - Setting it is allowed while a reader is open, because it does no I/O.
 
 | Mode | Before a native query or command | At `ISessionTransaction.Commit` |
@@ -1382,7 +1391,12 @@ combination. The internals are:
    `AffectedRows`) and non-virtual, so no virtual generic method is needed. The session reaches
    the policy through `IFlushTarget` and the query reaches the session through `IQueryOrigin`.
    An asynchronous call whose flush completes synchronously and begins nothing returns the
-   statement's own task, so a clean session adds no state machine.
+   statement's own task, so a clean session adds no state machine. *After review:* the sequence
+   lives in `QueryRun`, which owns the command from the start and ends every successful call with
+   the statement's `Complete(TResult)` step, after the implicit commit when there was one, on the
+   scoped and the unscoped paths alike; scalars and commands declare it empty
+   (`CompletesOnSuccess` is false), so their clean path keeps no state machine. Phase 5's entity
+   results publish their staged entities there.
 3. **Materializer per cardinality.** List, unique result and stream, each sync and async, written
    once over `RowReader<T>`. Scalar `UniqueResult<T>` has its own materializer (Decision 6).
 
