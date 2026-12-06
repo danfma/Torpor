@@ -78,6 +78,49 @@ public sealed class QueryCommandTests
     [Test]
     [Arguments(false)]
     [Arguments(true)]
+    public async Task APreCancelledTokenOnAnOpenConnectionLeavesTheTransactionCommittable(
+        bool nonQuery
+    )
+    {
+        var driver = new ScriptedDriver { Rows = 1 };
+        var log = new ReactionLog();
+        using var connection = new SessionConnection(new ScriptedDataSource(driver));
+        var transaction = Begin(connection);
+        var transactions = new UserTransaction { Current = transaction };
+        var command = new QueryCommand(connection, connection.CreateCommand(), transactions);
+        using var cancelled = new CancellationTokenSource();
+
+        await cancelled.CancelAsync();
+
+        // The connection is already open, so opening checks no token: the check before the
+        // execution must, outside the boundary (ADR-0006, Decision 10).
+        await Assert
+            .That(async () =>
+            {
+                if (nonQuery)
+                {
+                    await command.ExecuteNonQueryAsync(cancelled.Token);
+
+                    return;
+                }
+
+                await command.ReadAsync<int, CountingMaterializer>(
+                    new CountingMaterializer(log),
+                    CommandBehavior.Default,
+                    cancelled.Token
+                );
+            })
+            .Throws<OperationCanceledException>();
+
+        transaction.Commit();
+
+        await Assert.That(driver.Events).IsEqualTo("open,begin");
+        await Assert.That(driver.CommandsDisposed).IsEqualTo(1);
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
     public async Task ACommandCreatedBeforeTheTransactionBeganJoinsItWhenItExecutes(
         bool asynchronous
     )

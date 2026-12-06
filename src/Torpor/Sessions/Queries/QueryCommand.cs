@@ -23,7 +23,7 @@ namespace Torpor.Sessions.Queries;
 /// <c>throw;</c> that never runs where the compiler needs a value definitely assigned. The async
 /// flavours write the filters inside the method that awaits the driver, so the boundary adds no
 /// state machine and no awaiter per call or per row. Opening the connection, preparing the
-/// command and the materializer's work are outside it.
+/// command, the last token check before the execution and the materializer's work are outside it.
 /// </para>
 /// <para>
 /// <b>Closing the reader.</b> When reading or materializing failed, a close failure applies the
@@ -250,6 +250,10 @@ internal readonly struct QueryCommand
         {
             await connection.OpenForAsync(command, cancellationToken).ConfigureAwait(false);
 
+            // The last token check before any I/O, outside the boundary (ADR-0006, Decision 10): a
+            // connection already open completes OpenForAsync without looking at the token.
+            cancellationToken.ThrowIfCancellationRequested();
+
             DbDataReader reader;
 
             try
@@ -344,6 +348,10 @@ internal readonly struct QueryCommand
         try
         {
             await connection.OpenForAsync(command, cancellationToken).ConfigureAwait(false);
+
+            // The last token check before any I/O, outside the boundary (ADR-0006, Decision 10): a
+            // connection already open completes OpenForAsync without looking at the token.
+            cancellationToken.ThrowIfCancellationRequested();
 
             try
             {

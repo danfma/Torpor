@@ -62,26 +62,35 @@ public sealed class SessionConnectionTests
             .IsEqualTo(cancelled ? "open-cancelled,open" : "open-failed,open");
     }
 
+    /// <summary>
+    /// After the break, every operation that needs the connection throws before any I/O, whatever
+    /// the flush's execution: one statement in autocommit, then several writes, as an atomic batch
+    /// or in the implicit transaction. What needs no connection keeps working, and the session is
+    /// not discarded (ADR-0006, Decision 3).
+    /// </summary>
     [Test]
-    [Arguments(SessionApi.Sync)]
-    [Arguments(SessionApi.Async)]
-    public async Task ABrokenConnectionIsNeverReopened(SessionApi api)
+    [Arguments(SessionApi.Sync, false)]
+    [Arguments(SessionApi.Async, false)]
+    [Arguments(SessionApi.Sync, true)]
+    [Arguments(SessionApi.Async, true)]
+    public async Task ABrokenConnectionIsNeverReopened(SessionApi api, bool atomicBatches)
     {
-        var scenario = new SessionScenario();
+        var scenario = new SessionScenario(batching: atomicBatches ? WriteBatching.Atomic : null);
         await using var session = scenario.Factory.OpenSession();
+
+        scenario.Database.ReturnsRow(OrderRows.Columns(Id, "placed", null, null));
+
+        var loaded = await session.Get<Order, OrderId>(api, OrderId.From(Id));
 
         scenario.Database.FailsCommand(breaksConnection: true);
 
         await Assert
-            .That(async () => await session.Get<Order, OrderId>(api, OrderId.From(Id)))
+            .That(async () => await session.Get<Order, OrderId>(api, OrderId.From(Guid.NewGuid())))
             .Throws<InvalidOperationException>()
             .WithMessageContaining("Injected failure");
 
-        // Every operation that needs the connection now throws before any I/O.
-        scenario.Database.ReturnsRow(OrderRows.Columns(Id, "placed", null, null));
-
         await Assert
-            .That(async () => await session.Get<Order, OrderId>(api, OrderId.From(Id)))
+            .That(async () => await session.Get<Order, OrderId>(api, OrderId.From(Guid.NewGuid())))
             .Throws<InvalidOperationException>()
             .WithMessage(NotReopened);
 
@@ -90,6 +99,7 @@ public sealed class SessionConnectionTests
             .Throws<InvalidOperationException>()
             .WithMessage(NotReopened);
 
+        // One write: a statement in autocommit, refused before it is sent.
         session.Add(SessionScenario.NewOrder(Guid.NewGuid()));
 
         await Assert
@@ -97,8 +107,26 @@ public sealed class SessionConnectionTests
             .Throws<InvalidOperationException>()
             .WithMessage(NotReopened);
 
+        // What needs no connection still works, so the refusal did not discard the session.
+        await Assert
+            .That(await session.Get<Order, OrderId>(api, OrderId.From(Id)))
+            .IsSameReferenceAs(loaded);
+
+        session.Add(SessionScenario.NewOrder(Guid.NewGuid()));
+
+        // Two writes: an atomic batch, or the implicit transaction, which needs the connection too.
+        await Assert
+            .That(async () => await session.Flush(api))
+            .Throws<InvalidOperationException>()
+            .WithMessage(NotReopened);
+
+        await Assert
+            .That(await session.Get<Order, OrderId>(api, OrderId.From(Id)))
+            .IsSameReferenceAs(loaded);
+
         await Assert.That(scenario.Database.Events).IsEqualTo("open,broken");
-        await Assert.That(scenario.Database.Commands).IsEmpty();
+        await Assert.That(scenario.Database.Commands).Count().IsEqualTo(1);
+        await Assert.That(scenario.Database.Batches).IsEqualTo(0);
     }
 
     [Test]

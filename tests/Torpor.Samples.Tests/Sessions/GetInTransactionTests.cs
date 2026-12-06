@@ -174,6 +174,12 @@ public sealed class GetInTransactionTests
             .Throws<InvalidOperationException>()
             .WithMessage("Injected reader dispose failure.");
 
+        // The row was read before the close failed: its entity stays tracked (ISession.Get).
+        var tracked = await session.Get<Order, OrderId>(api, OrderId.From(Id));
+
+        await Assert.That(tracked).IsNotNull();
+        await Assert.That(scenario.Database.Commands).Count().IsEqualTo(1);
+
         var other = Guid.NewGuid();
 
         scenario.Database.ReturnsRow(OrderRows.Columns(other, "placed", null, null));
