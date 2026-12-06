@@ -471,13 +471,16 @@ public abstract class NativeSqlScenarios
 
         session.Add(NewOrder(id));
 
-        var sleep = session.CreateSQLQuery($"SELECT 1 FROM pg_sleep(30)");
+        var sleep = session
+            .CreateSQLQuery($"SELECT 1 FROM pg_sleep(30)")
+            .UniqueResultAsync<int>(cancellation.Token)
+            .AsTask();
 
-        cancellation.CancelAfter(TimeSpan.FromMilliseconds(300));
+        // Cancel once the server runs the statement, so the server cancels it (57014).
+        await scenario.Backends.WaitUntilRunningAsync("SELECT 1 FROM pg_sleep");
+        await cancellation.CancelAsync();
 
-        var error = await Assert
-            .That(async () => await sleep.UniqueResultAsync<int>(cancellation.Token))
-            .Throws<OperationCanceledException>();
+        var error = await Assert.That(async () => await sleep).Throws<OperationCanceledException>();
 
         await Assert
             .That((error!.InnerException as PostgresException)?.SqlState)
@@ -838,13 +841,16 @@ public abstract class NativeSqlScenarios
         await using var session = scenario.Factory.OpenSession();
         await using var transaction = await session.BeginTransactionAsync();
         using var cancellation = new CancellationTokenSource();
-        var sleep = session.CreateSQLQuery($"SELECT 1 FROM pg_sleep(30)");
+        var sleep = session
+            .CreateSQLQuery($"SELECT 1 FROM pg_sleep(30)")
+            .UniqueResultAsync<int>(cancellation.Token)
+            .AsTask();
 
-        cancellation.CancelAfter(TimeSpan.FromMilliseconds(300));
+        // Cancel once the server runs the statement, so the server cancels it (57014).
+        await scenario.Backends.WaitUntilRunningAsync("SELECT 1 FROM pg_sleep");
+        await cancellation.CancelAsync();
 
-        var error = await Assert
-            .That(async () => await sleep.UniqueResultAsync<int>(cancellation.Token))
-            .Throws<OperationCanceledException>();
+        var error = await Assert.That(async () => await sleep).Throws<OperationCanceledException>();
 
         await Assert
             .That((error!.InnerException as PostgresException)?.SqlState)

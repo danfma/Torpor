@@ -490,6 +490,11 @@ public sealed class NativeSqlQueryTests
     /// The usage checks come before the token: with a token already cancelled, a spent query, a
     /// disposed or discarded session and a type that cannot be read still throw from the call.
     /// </summary>
+    /// <remarks>
+    /// The result methods called are always the asynchronous ones, which take the token; the
+    /// <paramref name="api"/> variants differ only in how the session is discarded (a sync or an
+    /// async rollback).
+    /// </remarks>
     [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]

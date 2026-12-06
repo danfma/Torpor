@@ -12,7 +12,8 @@ namespace Torpor.Tests.Sessions.Queries;
 /// <summary>
 /// <see cref="QueryRun"/>'s completion step (ADR-0006, Decision 12): it runs on the same statement
 /// instance that executed, on the scoped and the unscoped paths, after the implicit commit, and not
-/// at all when the statement or the commit fails.
+/// at all when the statement or the commit fails. A failed commit is not followed by a rollback: its
+/// outcome is unknown and the session discards itself.
 /// </summary>
 public sealed class QueryRunCompletionTests
 {
@@ -71,12 +72,9 @@ public sealed class QueryRunCompletionTests
     }
 
     [Test]
-    [Arguments(false, "flush-into-implicit,execute,commit-implicit,rollback-implicit")]
-    [Arguments(
-        true,
-        "flush-into-implicit-async,execute,commit-implicit-async,rollback-implicit-async"
-    )]
-    public async Task AFailedCommitDoesNotComplete(bool asynchronous, string expected)
+    [Arguments(false, "flush-into-implicit,execute,commit-implicit")]
+    [Arguments(true, "flush-into-implicit-async,execute,commit-implicit-async")]
+    public async Task AFailedCommitNeitherRollsBackNorCompletes(bool asynchronous, string expected)
     {
         var log = new RecordingFlushTarget { Pending = true, FailsCommit = true };
 

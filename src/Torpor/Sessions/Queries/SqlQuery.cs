@@ -18,12 +18,14 @@ namespace Torpor.Sessions.Queries;
 /// <remarks>
 /// <para>
 /// <b>Who disposes the command.</b> The query owns it from its preparation and disposes it exactly
-/// once: when a hole fails to bind (<see cref="Abandon"/>), when another session's
-/// <c>CreateSQLQuery</c> rejects it, on any failure before the execution (the usability check, the
-/// result type check, the flush), or through <see cref="QueryCommand"/>, which
-/// disposes it when the execution ends. A result method takes the command before anything can fail,
-/// so a second one finds none and throws without touching it. Disposing once matters: Npgsql keeps
-/// a disposed command to hand it out again from its connection, so a second dispose could reset a
+/// once: when a hole fails to bind, or another session's <c>CreateSQLQuery</c> rejects it
+/// (<see cref="Abandon"/>); when a usage check of a result method fails (the usability check, the
+/// result type check), which also calls <see cref="Abandon"/>; or, once the command is taken, on a
+/// failure of the flush or through <see cref="QueryCommand"/>, which disposes it when the execution
+/// ends. The usage checks and the token check run without taking the command, so a call cancelled
+/// up front leaves the query usable; the command is taken only after them, so a second result
+/// method finds none and throws without touching it. Disposing once matters: Npgsql keeps a
+/// disposed command to hand it out again from its connection, so a second dispose could reset a
 /// command another query is using. A query that never runs is left to the garbage collector; its
 /// command was never executed, so it holds no connection and no server resource.
 /// </para>
@@ -159,9 +161,7 @@ internal sealed class SqlQuery : ISQLQuery
     {
         if (_command is null)
         {
-            throw new InvalidOperationException(
-                "This query was already used: a query executes once. Build a new one with CreateSQLQuery."
-            );
+            throw AlreadyUsed();
         }
 
         try
@@ -213,8 +213,11 @@ internal sealed class SqlQuery : ISQLQuery
         return Take();
     }
 
-    /// <summary>Takes the command, which the caller checked is still there.</summary>
-    private DbCommand Take() => TakeCommand()!;
+    /// <summary>
+    /// Takes the command, which the caller checked is still there; a concurrent misuse that took it
+    /// in between gets the same error as a second execution.
+    /// </summary>
+    private DbCommand Take() => TakeCommand() ?? throw AlreadyUsed();
 
     private DbCommand? TakeCommand()
     {
@@ -224,4 +227,9 @@ internal sealed class SqlQuery : ISQLQuery
 
         return command;
     }
+
+    private static InvalidOperationException AlreadyUsed() =>
+        new(
+            "This query was already used: a query executes once. Build a new one with CreateSQLQuery."
+        );
 }

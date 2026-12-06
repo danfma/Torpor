@@ -184,13 +184,32 @@ internal static class QueryRun
     )
         where TStatement : struct, IQueryStatement<TResult>
     {
+        var result = ExecuteOrRollBack<TResult, TStatement>(
+            origin,
+            execution,
+            query,
+            ref statement
+        );
+
+        // Outside the rollback: a commit that fails has an unknown outcome and discards the session
+        // itself, so nothing is rolled back or returned to pending after it.
+        execution.AfterStatement(origin.Flushing);
+
+        return result;
+    }
+
+    /// <summary>Executes the statement; when it fails, rolls the flush's transaction back first.</summary>
+    private static TResult ExecuteOrRollBack<TResult, TStatement>(
+        IQueryOrigin origin,
+        QueryExecution execution,
+        QueryCommand query,
+        ref TStatement statement
+    )
+        where TStatement : struct, IQueryStatement<TResult>
+    {
         try
         {
-            var result = statement.Execute(query);
-
-            execution.AfterStatement(origin.Flushing);
-
-            return result;
+            return statement.Execute(query);
         }
         catch
         {
@@ -252,7 +271,8 @@ internal static class QueryRun
     /// then completes it. The statement is this method's own local throughout, so the state
     /// <see cref="IQueryStatement{TResult}.Execute"/> leaves in it reaches
     /// <see cref="IQueryStatement{TResult}.Complete"/> on both paths. <c>Complete</c> runs after the
-    /// commit, outside the rollback: a commit already made is never rolled back.
+    /// commit, outside the rollback; so is the commit itself: a failed commit has an unknown outcome
+    /// and discards the session, and nothing is rolled back or returned to pending after it.
     /// </summary>
     private static async ValueTask<TResult> RunToCompletionAsync<TResult, TStatement>(
         IQueryOrigin origin,
@@ -273,7 +293,7 @@ internal static class QueryRun
             return Completed(ref statement, unscoped);
         }
 
-        var committed = false;
+        var executed = false;
 
         try
         {
@@ -281,15 +301,15 @@ internal static class QueryRun
                 .ExecuteAsync(query, cancellationToken)
                 .ConfigureAwait(false);
 
+            executed = true;
+
             await execution
                 .AfterStatementAsync(origin.Flushing, cancellationToken)
                 .ConfigureAwait(false);
 
-            committed = true;
-
             return Completed(ref statement, result);
         }
-        catch when (!committed)
+        catch when (!executed)
         {
             await execution.StatementFailedAsync(origin.Flushing).ConfigureAwait(false);
 
