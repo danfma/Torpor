@@ -1064,6 +1064,23 @@ static abstract TEntity Hydrate<TColumns>(DbDataReader reader, TColumns columns,
 
     So the claim that specialization "leaves no runtime cost to measure" holds for the direct
     shape. For the session's shape under Native AOT it stays open until the Phase 5 item.
+  - *Outcome, 2026-12-06 (Phase 5, slice A, benchmark 0004). Decided by the implementing agent
+    under the owner's delegation.*
+    - **The cause is named: shared canonical code over `TEntity`.** The tracker is compiled once
+      for every reference-type entity (`EntityTracker<__Canon, OrderId, OrderSnapshot, __Canon>`).
+      Each call into `TPersistence` loads a precomputed slot of the generic dictionary, tests it
+      for a fat pointer and calls through it, so the callee is never inlined. ILC's output on
+      arm64 and x64 shows the same three slot calls before Phase 3 (`Hydrate`, `IdOf`, `Capture`)
+      and after (`ReadId<OrderedColumns>`, `Hydrate<OrderedColumns>`, `Capture`): the generic
+      method instantiation adds no lookup. A struct persistence keeps the slot, because the
+      constrained call goes through `IEntityPersistence<__Canon, …>`.
+    - **Cost:** 1.9 to 3.9 ns per row on x64 and 0.9 to 2.5 ns on arm64 (in-memory reader), 0.4
+      to 0.8% of an Npgsql row.
+    - **No fix within the contract.** A contract whose members do not name `TEntity`, implemented
+      by a struct, removes the slot (measured), but breaks `IEntityPersistence` and the generator
+      for under 1% of a row. It is an API redesign and waits for the owner.
+    - `Materialize` has the same structure, so a query pays the same per row; benchmark 0004
+      measures it against hand-written `DbDataReader` code.
 - **The key is read once.** `Hydrate` receives the identifier and never reads or converts the key
   column again.
   - On `Get(requestedId)`, the map was already missed for `requestedId`. It calls `ReadId`, the
@@ -1127,6 +1144,27 @@ static abstract TEntity Hydrate<TColumns>(DbDataReader reader, TColumns columns,
   compares it with the reader, O(columns), with no allocation. On a mismatch (for example
   `SELECT *` after a migration) the map is resolved again and replaces the entry. So a schema
   change is resolved once, not on every execution.
+- *Decisions, 2026-12-06 (Phase 5, slice A), where the text above leaves room. Decided by the
+  implementing agent under the owner's delegation.*
+  - **Errors.** A missing or ambiguous column throws `InvalidOperationException`, as Torpor's other
+    result-shape errors do (`ScalarColumn`). An ambiguous column throws as soon as it is found and
+    wins over missing ones; all missing columns are reported together, with the returned header.
+    Why: the user fixes an ambiguity by aliasing first, and one message lists every missing
+    column.
+  - **What the resolver validates.** `EntityColumnResolver.Validated` checks one entry per shape
+    column and every reader ordinal below `FieldCount`, and throws `ArgumentException` or
+    `ArgumentOutOfRangeException` like `ColumnMap`'s constructor: a failure there is a matching
+    bug, not a user error.
+  - **Header comparison.** Exact: the same `FieldCount` and the same names, compared ordinally.
+    A header that differs only in case resolves again once; that costs one resolution and keeps
+    the check a plain comparison.
+  - **A failed resolution leaves the entry.** A header that throws (missing or ambiguous) does not
+    remove or replace the cached map, so the next execution with the old header still hits.
+  - **The bound and stale entries.** Replacing a stale entry never counts against the bound, so a
+    full cache still follows a schema change for a cached text. As in the `UPDATE` cache, the
+    bound is approximate under concurrent first use.
+  - **Where it lives.** `EntityColumnMapCache` (internal, `Torpor.Sessions.Queries`), created by
+    `CompiledEntity` from the entity's shape and name, as `CompiledEntity.ColumnMaps`.
 
 ## Decision 9: `FlushMode`
 
@@ -1233,6 +1271,14 @@ identity map while rows are read.
 - Only when the call succeeds (all rows read, then the commit and `AcceptWrites()` if an implicit
   transaction ran) are the staged entities added to the identity map as `Loaded`.
 - On any failure the staging set is dropped.
+- *How staging plugs into the tracker (2026-12-06, Phase 5, slice A). Decided by the implementing
+  agent under the owner's delegation.* `EntityTracker<TEntity, TId>.Materialize(DbDataReader,
+  ColumnMap)` keeps its signature. Slice B adds a staging set held by the tracker, opened by the
+  entity statement before its first row and published or dropped when the call ends. While one is
+  open, `Materialize` probes it after the identity map and adds a miss to it instead of the map.
+  One set per tracker is enough, because a session reads one result at a time (Decision 11).
+  Why: a parameter would change the per-row call that every query shares, and a field changes only
+  where a miss is tracked.
 
 Why staging is needed: a failed statement can leave rows that never existed. A second row may
 throw (`NonUniqueResultException`, a converter, cancellation), or an `INSERT … RETURNING` may fail

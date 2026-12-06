@@ -687,7 +687,7 @@ For Phase 5:
 ## Phase 5: native SQL, tracked entity results
 Status: Not started
 
-- [ ] Before `Materialize`'s shape is fixed: name the cause of the Native AOT cost of the tracker's
+- [x] Before `Materialize`'s shape is fixed: name the cause of the Native AOT cost of the tracker's
   `Load` path (Phase 3's accepted exception). That path sits at the 2% limit against hand-written
   `DbDataReader` code under Native AOT x64, on `main` and on the branch. Queries repeat that call
   per row, which is why it comes first.
@@ -705,6 +705,14 @@ Status: Not started
     Phase 3's `TorporColumnMap` row measured only the direct call, and it already did not pass in
     two of six runs: JIT x64 +2.99% and Native AOT x64 +2.15% against hand-written `DbDataReader`
     code (benchmark 0002).
+  - *Note (2026-12-06, slice A, benchmark 0004).* The cause is shared canonical code over
+    `TEntity`, not the generic method instantiation: every call from the tracker into
+    `TPersistence` is an indirect call through a precomputed generic-dictionary slot, never
+    inlined, with the same three slot calls before Phase 3 and on `main` (ILC output, arm64 and
+    x64). It costs 1.9 to 3.9 ns per row on x64 and 0.9 to 2.5 ns on arm64, 0.4 to 0.8% of an
+    Npgsql row. No fix within the current contract: a struct persistence keeps the slot, and the
+    contract that removes it (no `TEntity` in the static interface) is an API change left to the
+    owner (ADR-0006, Decision 8 outcome).
 - [ ] `AddEntity<T>()` returning `ISQLQuery<T>`: hydration through the generated persistence
   classes with the column map of ADR-0006 Decision 8 (`ReadId`, then `TryFind`, then `Hydrate`),
   identity-map reuse without overwriting, dirty checking afterwards.
