@@ -1107,6 +1107,15 @@ static abstract TEntity Hydrate<TColumns>(DbDataReader reader, TColumns columns,
       The same code is within 2% of `HandWrittenTracked` on `main`'s sandboxes (−1.29%, +0.98%) and
       outside it on the branch's (+3.41%, +3.04%), so the gate ratio moves 2 to 5 points between
       sandboxes (benchmark 0004).
+    - **Exit (Phase 5 slice B, 2026-12-06, benchmark 0004): resolved.** Same-sandbox A/B against
+      `main` (`24d4fda`), three rounds each: `TorporMaterialize` against
+      `HandWrittenTrackedColumnMap` (hand-written code through the same `ColumnMap`) is −0.56%
+      (JIT) and +0.54% (Native AOT) on the median of the rounds' ratios, one Native AOT round at
+      +2.26%; against `main` it moves with the rows of unchanged code. Measured like for like,
+      Torpor's probe costs 21.8 and 22.6 ns against 18.2 and 28.8 ns for the plain probe; the
+      7 to 12 ns came from subtracting rows of different shape. The staged path is reported, not
+      gated: +19.1% (JIT) and +21.8% (Native AOT) over the baseline per row, opening and dropping
+      the set on every row.
 - **The key is read once.** `Hydrate` receives the identifier and never reads or converts the key
   column again.
   - On `Get(requestedId)`, the map was already missed for `requestedId`. It calls `ReadId`, the

@@ -581,9 +581,75 @@ Sandboxes: `main` JIT `torpor-bench-20261206-191655-54963-6314`, branch JIT
 - **Passes on the median of rounds:** get by id 329.6 against 330.1 µs; sync hit 10.50 against
   10.50 ns (equal); async hit 11.59 against 11.71 ns. Allocations equal.
 
-### Cloud gate (staged path, `HandWrittenTrackedColumnMap`)
+### Cloud gate (same-sandbox A/B against `main`)
 
-Not run yet: the gate needs the same-sandbox A/B mode of `scripts/run-benchmarks-cloud.sh`
-(`--compare main`), which had not landed on `main` when this slice reached it. Until then the
-slice A exception stays as recorded; on x64 the probe's code is the plain probe's, but its cost
-next to Npgsql is not re-measured (above).
+- **Command.** `scripts/run-benchmarks-cloud.sh --compare main --rounds 3 -- --filter
+  '*NpgsqlRowBenchmarks*' --launchCount 3`, then the same with `--runtimes nativeaot10.0`: `main`
+  at `24d4fda` (#38) as base, the branch at `eef4d7d` (rebased on it) as head, both in one sandbox,
+  rounds alternating which side goes first. Medium sandboxes (4 vCPU / 8 GiB, linux/amd64): JIT
+  `torpor-bench-20261206-204425-16938-9480`, Native AOT `torpor-bench-20261206-204430-17172-3371`,
+  started together and removed (`sbx --cloud ls` empty afterwards). Decided before the runs: three
+  rounds each, judged on the median of rounds; every round reported.
+- **Rows on both sides** judge "no regression against `main`"; the rows only the branch has are
+  judged within the head side against `HandWrittenTrackedColumnMap`.
+
+| P50 (ns), head side | JIT r1 | JIT r2 | JIT r3 | JIT median | AOT r1 | AOT r2 | AOT r3 | AOT median |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| TorporMaterialize | 360.8 | 353.8 | 356.1 | 356.1 | 500.1 | 491.0 | 502.0 | 500.1 |
+| TorporMaterializeWithoutProbe | 335.4 | 333.4 | 334.3 | 334.3 | 479.1 | 477.5 | 476.0 | 477.5 |
+| TorporMaterializeStaged | 432.3 | 421.9 | 426.5 | 426.5 | 601.8 | 603.6 | 599.9 | 601.8 |
+| HandWrittenDbDataReader | 343.4 | 331.3 | 326.0 | 331.3 | 471.1 | 472.6 | 469.3 | 471.1 |
+| HandWrittenTracked | 356.5 | 349.5 | 345.5 | 349.5 | 499.9 | 502.6 | 496.1 | 499.9 |
+| **HandWrittenTrackedColumnMap** | 371.0 | 350.6 | 358.1 | 358.1 | 497.4 | 495.7 | 490.9 | 495.7 |
+
+| Against `HandWrittenTrackedColumnMap` (same round) | r1 | r2 | r3 | median of the rounds' ratios | ratio of the medians |
+|---|---:|---:|---:|---:|---:|
+| **TorporMaterialize, JIT (gate)** | −2.75% | +0.91% | −0.56% | **−0.56%** | −0.56% |
+| **TorporMaterialize, Native AOT (gate)** | +0.54% | −0.95% | +2.26% | **+0.54%** | +0.89% |
+| TorporMaterializeStaged, JIT (reported, not gated) | +16.5% | +20.3% | +19.1% | +19.1% | +19.1% |
+| TorporMaterializeStaged, Native AOT (reported, not gated) | +21.0% | +21.8% | +22.2% | +21.8% | +21.4% |
+
+| Median P50 (ns), rows on both sides | JIT base | JIT head | JIT head vs base | AOT base | AOT head | AOT head vs base |
+|---|---:|---:|---:|---:|---:|---:|
+| Torpor (`OrderedColumns`) | 330.0 | 328.0 | −0.61% | 492.6 | 473.7 | −3.84% |
+| Torpor (`ColumnMap`) | 336.0 | 335.0 | −0.29% | 496.4 | 478.4 | −3.62% |
+| TorporThroughTracker | 328.2 | 327.2 | −0.29% | 503.5 | 490.1 | −2.65% |
+| **TorporMaterialize** | 353.6 | 356.1 | **+0.71%** | 518.7 | 500.1 | **−3.58%** |
+| HandWrittenDbDataReader | 325.0 | 331.3 | +1.94% | 486.8 | 471.1 | −3.22% |
+| HandWrittenTracked | 358.5 | 349.5 | −2.50% | 506.2 | 499.9 | −1.25% |
+
+Every Torpor and hand-written row allocates 272 B on both sides, the staged row included (in the
+steady state: `[GlobalSetup]` already created the staging set, see above).
+
+- **Gate: passes on the median of rounds,** JIT −0.56% and Native AOT +0.54% (+0.89% as the ratio
+  of the medians) against `HandWrittenTrackedColumnMap`. One Native AOT round (r3) is above 2% (+2.26%).
+- **No regression against `main`.** `TorporMaterialize` moves +0.71% (JIT) and −3.58% (Native AOT),
+  in line with rows whose code is the same on both sides (−0.61 to +1.94% JIT; −4.51 to −1.25%
+  Native AOT). Under Native AOT the head side is 3 to 4.5% faster on every unchanged row, so that
+  half of the A/B carries a build-level offset of that size; it favours neither conclusion here.
+- **Torpor's probe on the Npgsql path, like for like** (`TorporMaterialize` minus
+  `TorporMaterializeWithoutProbe`, against `HandWrittenTracked` minus `HandWrittenDbDataReader`):
+  JIT 21.8 against 18.2 ns, Native AOT 22.6 against 28.8 ns. The probe is not dearer than the plain
+  one here; the 7 to 12 ns of slice A came from subtracting rows of different shape.
+- **The staged path costs 70 (JIT) to 100 ns (Native AOT) more per row than the replica's miss.**
+  The row includes, per call, what a query pays once (open and drop of the set) and what the
+  replica leaves out (`Capture`, adding the entity), plus the second and third probes and the copy
+  into the set. Not decomposed further; reported, not gated, as decided for this slice. A real
+  call pays the open and drop once, not per row.
+
+### The slice A exception
+
+**Resolved,** on the median-of-rounds rule: with the `ColumnMap` baseline the query path is within
+2% under JIT and Native AOT in the same sandbox, and no regression against `main` is found. What
+remains is the canonical-code overhead of Phase 3 (0.4 to 0.8% of a row, contract change open to
+the owner) and one Native AOT round at +2.26%.
+
+### Local JIT gate after the guard (`eef4d7d`)
+
+The guard added an enter/exit around every statement, the get-by-id path included, so the local
+gate was rerun after the cloud runs ended: `main` `24d4fda` against the branch `eef4d7d`, four
+interleaved rounds, same guards (load below 4 at every start, no cloud run). Round 1's `main` run
+ended at load 5.35; round 2's `main` sync hit is an outlier (18.16 ns).
+
+- Medians: get by id 327.7 µs (branch) against 328.7 µs (`main`); sync hit 10.48 against
+  10.55 ns; async hit 11.66 against 11.68 ns. 4.05 KB on both sides in every round. **Passes.**
