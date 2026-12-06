@@ -23,7 +23,14 @@ namespace Torpor.Sessions.Queries;
 /// The cache is bounded by <see cref="MaxEntries"/>, like the <c>UPDATE</c> cache: once full, a text
 /// not in it is resolved on every execution and not cached, while a cached text still replaces its
 /// stale entry. The bound is approximate under concurrent first use: two threads may both add
-/// before either is counted.
+/// before either is counted, so it may exceed <see cref="MaxEntries"/> by fewer than the number of
+/// threads adding at once.
+/// </para>
+/// <para>
+/// One text with two live headers (two schemas behind one connection string, or a migration
+/// rolling out) is last-writer-wins: each execution validates the entry against its own reader, so
+/// it never uses a map of the other header, but the entry flips between them and each flip resolves
+/// again.
 /// </para>
 /// </remarks>
 internal sealed class EntityColumnMapCache

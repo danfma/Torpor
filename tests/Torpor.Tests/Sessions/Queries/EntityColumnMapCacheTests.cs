@@ -1,5 +1,7 @@
 using System;
+using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Sessions.Queries;
 using Torpor.Sql;
@@ -123,6 +125,69 @@ public sealed class EntityColumnMapCacheTests
         await Assert.That(migrated[0]).IsEqualTo(1);
         await Assert.That(Ordinals(ref again)).IsSameReferenceAs(Ordinals(ref migrated));
         await Assert.That(cache.Count).IsEqualTo(EntityColumnMapCache.MaxEntries);
+    }
+
+    [Test]
+    public async Task AnAmbiguousHeaderThrowsThroughTheCacheAndCachesNothing()
+    {
+        var cache = NewCache();
+
+        await Assert
+            .That(() => cache.For(Query, OneRowReader.WithHeader("id", "number", "ID")))
+            .ThrowsExactly<InvalidOperationException>()
+            .WithMessageContaining("matches 2 result columns");
+
+        await Assert.That(cache.Count).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task ConcurrentExecutionsNeverGetAWrongMapAndStayNearTheBound()
+    {
+        var cache = NewCache();
+        var threads = Environment.ProcessorCount * 2;
+        var texts = EntityColumnMapCache.MaxEntries * 3;
+        using var start = new ManualResetEventSlim();
+
+        var workers = Enumerable
+            .Range(0, threads)
+            .Select(worker =>
+                Task.Run(() =>
+                {
+                    start.Wait();
+
+                    var wrong = 0;
+
+                    for (var execution = 0; execution < 2_000; execution++)
+                    {
+                        // Two headers alternate on one shared text, and every worker also walks
+                        // distinct texts, so lookups, adds, replacements and the bound all race.
+                        var reversed = (execution + worker) % 2 == 0;
+                        var header = reversed
+                            ? OneRowReader.WithHeader("number", "id")
+                            : OneRowReader.WithHeader("id", "number");
+                        var text = execution % 3 == 0 ? Query : $"{Query} -- {execution % texts}";
+                        var columns = cache.For(text, header);
+                        var expectedId = reversed ? 1 : 0;
+
+                        if (columns[0] != expectedId || columns[1] != 1 - expectedId)
+                        {
+                            wrong++;
+                        }
+                    }
+
+                    return wrong;
+                })
+            )
+            .ToArray();
+
+        start.Set();
+
+        var wrongMaps = await Task.WhenAll(workers);
+
+        await Assert.That(wrongMaps.Sum()).IsEqualTo(0);
+        await Assert
+            .That(cache.Count)
+            .IsLessThanOrEqualTo(EntityColumnMapCache.MaxEntries + threads);
     }
 
     private static EntityColumnMapCache NewCache() => new(Shape, "Shop.Orders.Order");

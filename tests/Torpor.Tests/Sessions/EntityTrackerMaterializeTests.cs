@@ -84,6 +84,46 @@ public sealed class EntityTrackerMaterializeTests
     }
 
     [Test]
+    public async Task ARowOfAnEntityBeingInsertedReturnsThatInstanceAsGetDoes()
+    {
+        var tracker = NewTracker();
+        var added = new Widget("a", "added");
+
+        tracker.Add(added);
+        tracker.NextWrite(0);
+
+        var materialized = tracker.Materialize(
+            new OneRowReader(["id", "name"], ["a", "from the row"]),
+            Map(0, 1)
+        );
+
+        await Assert.That(tracker.TryFind("a", out var found)).IsTrue();
+        await Assert.That(materialized).IsSameReferenceAs(found);
+        await Assert.That(materialized).IsSameReferenceAs(added);
+    }
+
+    [Test]
+    public async Task ARowOfAnEntityBeingUpdatedReturnsThatInstanceAndKeepsItsChanges()
+    {
+        var tracker = NewTracker();
+        var loaded = tracker.Materialize(
+            new OneRowReader(["id", "name"], ["a", "first"]),
+            Map(0, 1)
+        );
+
+        loaded.Name = "changed";
+        tracker.NextWrite(0);
+
+        var materialized = tracker.Materialize(
+            new OneRowReader(["id", "name"], ["a", "first"]),
+            Map(0, 1)
+        );
+
+        await Assert.That(materialized).IsSameReferenceAs(loaded);
+        await Assert.That(materialized.Name).IsEqualTo("changed");
+    }
+
+    [Test]
     public async Task ANullKeyIsATorporErrorNamingTheEntityAndThePersistence()
     {
         var tracker = NewTracker();

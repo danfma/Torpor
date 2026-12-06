@@ -52,7 +52,8 @@ internal static class EntityColumnResolver
 
     /// <summary>
     /// Creates the map of resolved ordinals, checking what the map's constructor cannot see: one
-    /// entry per shape column, and every reader ordinal below the result's column count. A map that
+    /// entry per shape column, and every reader ordinal below the result's column count. The
+    /// constructor itself rejects a negative ordinal and two shape columns sharing one. A map that
     /// fails comes from a matching bug, so it fails at once, before any row is read.
     /// </summary>
     /// <param name="shape">The entity's shape.</param>
@@ -60,9 +61,13 @@ internal static class EntityColumnResolver
     /// <param name="fieldCount">The number of columns in the result.</param>
     /// <returns>The map.</returns>
     /// <exception cref="ArgumentException">
-    /// The map does not have one entry per shape column, or two shape columns share a reader ordinal.
+    /// The map does not have one entry per shape column; or, from <see cref="ColumnMap"/>'s
+    /// constructor, two shape columns share a reader ordinal.
     /// </exception>
-    /// <exception cref="ArgumentOutOfRangeException">A reader ordinal is negative, or not below <paramref name="fieldCount"/>.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// A reader ordinal is not below <paramref name="fieldCount"/>; or, from
+    /// <see cref="ColumnMap"/>'s constructor, it is negative.
+    /// </exception>
     public static ColumnMap Validated(EntityShape shape, int[] readerOrdinals, int fieldCount)
     {
         if (readerOrdinals.Length != shape.ColumnCount)
