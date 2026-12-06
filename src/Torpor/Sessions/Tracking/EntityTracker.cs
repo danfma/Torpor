@@ -102,6 +102,32 @@ internal abstract class EntityTracker<TEntity, TId> : EntityTracker<TEntity>
     /// <returns>The tracked entity.</returns>
     /// <exception cref="InvalidOperationException">The row's key reads as null.</exception>
     public abstract TEntity Load(DbDataReader reader, TId requestedId);
+
+    /// <summary>
+    /// Turns a query row into an entity (ADR-0006, Decision 8). It reads the key once and probes the
+    /// identity map: a tracked row returns the tracked instance and hydrates nothing, so its state is
+    /// not overwritten; a miss hydrates the row and tracks it as loaded.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Not generic, unlike the hydrate contract: the closed tracker calls <c>ReadId&lt;ColumnMap&gt;</c>
+    /// and <c>Hydrate&lt;ColumnMap&gt;</c>, so a query costs one virtual call per row and no generic
+    /// virtual dispatch. It does not reuse <see cref="Load"/>, which assumes the requested key was
+    /// just missed; a query has probed nothing.
+    /// </para>
+    /// <para>
+    /// Staging (ADR-0006, Decision 9) changes where a miss is tracked, not this signature: a staged
+    /// call opens a staging set on the tracker before its first row and publishes or drops it when
+    /// the call ends. While one is open, a miss probes it before hydrating and is added to it instead
+    /// of the identity map. One set per tracker is enough, because a session reads one result at a
+    /// time (Decision 11).
+    /// </para>
+    /// </remarks>
+    /// <param name="reader">The reader positioned on the row.</param>
+    /// <param name="columns">Where each shape column is in the result, resolved for its header.</param>
+    /// <returns>The tracked entity.</returns>
+    /// <exception cref="InvalidOperationException">The row's key reads as null.</exception>
+    public abstract TEntity Materialize(DbDataReader reader, ColumnMap columns);
 }
 
 /// <summary>
@@ -141,6 +167,22 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
             !EqualityComparer<TId>.Default.Equals(id, requestedId)
             && _entries.TryFind(id, out TEntity? tracked)
         )
+        {
+            return tracked;
+        }
+
+        var entity = TPersistence.Hydrate(reader, columns, id);
+
+        _entries.AddLoaded(id, entity, TPersistence.Capture(entity));
+
+        return entity;
+    }
+
+    public override TEntity Materialize(DbDataReader reader, ColumnMap columns)
+    {
+        var id = TPersistence.ReadId(reader, columns) ?? throw NullKey();
+
+        if (_entries.TryFind(id, out TEntity? tracked))
         {
             return tracked;
         }
