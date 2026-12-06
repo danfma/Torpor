@@ -165,7 +165,83 @@ internal readonly struct QueryCommand
     /// <param name="behavior">The behaviour of the reader.</param>
     /// <param name="cancellationToken">Cancels opening, executing and reading.</param>
     /// <returns>The materializer's result.</returns>
-    public async ValueTask<TResult> ReadAsync<TResult, TMaterializer, TReaction>(
+    public ValueTask<TResult> ReadAsync<TResult, TMaterializer, TReaction>(
+        TMaterializer materializer,
+        TReaction reaction,
+        CommandBehavior behavior,
+        CancellationToken cancellationToken
+    )
+        where TMaterializer : struct, IMaterializer<TResult>
+        where TReaction : struct, IStatementFailureReaction =>
+        ExecuteAndReadAsync<TResult, TMaterializer, TReaction>(
+            _connection,
+            _command,
+            materializer,
+            reaction,
+            behavior,
+            cancellationToken
+        );
+
+    /// <summary>Executes the command as a statement that returns no rows.</summary>
+    /// <returns>The number of rows affected, as the driver reports it.</returns>
+    public int ExecuteNonQuery() => ExecuteNonQuery(new RollbackOnlyOnFailure(_transaction));
+
+    /// <summary>
+    /// Executes the command as a statement that returns no rows, reacting to a failed driver call
+    /// with <paramref name="reaction"/>.
+    /// </summary>
+    /// <typeparam name="TReaction">The reaction to a failed driver call.</typeparam>
+    /// <param name="reaction">The reaction to a failed driver call.</param>
+    /// <returns>The number of rows affected, as the driver reports it.</returns>
+    public int ExecuteNonQuery<TReaction>(TReaction reaction)
+        where TReaction : struct, IStatementFailureReaction
+    {
+        using var command = _command;
+
+        _connection.OpenFor(command);
+
+        try
+        {
+            return command.ExecuteNonQuery();
+        }
+        catch when (reaction.DriverCallFailed())
+        {
+            throw;
+        }
+    }
+
+    /// <summary>Executes the command as a statement that returns no rows, asynchronously.</summary>
+    /// <param name="cancellationToken">Cancels opening and executing.</param>
+    /// <returns>The number of rows affected, as the driver reports it.</returns>
+    public ValueTask<int> ExecuteNonQueryAsync(CancellationToken cancellationToken) =>
+        ExecuteNonQueryAsync(new RollbackOnlyOnFailure(_transaction), cancellationToken);
+
+    /// <summary>
+    /// Executes the command as a statement that returns no rows, asynchronously, reacting to a
+    /// failed driver call with <paramref name="reaction"/>.
+    /// </summary>
+    /// <typeparam name="TReaction">The reaction to a failed driver call.</typeparam>
+    /// <param name="reaction">The reaction to a failed driver call.</param>
+    /// <param name="cancellationToken">Cancels opening and executing.</param>
+    /// <returns>The number of rows affected, as the driver reports it.</returns>
+    public ValueTask<int> ExecuteNonQueryAsync<TReaction>(
+        TReaction reaction,
+        CancellationToken cancellationToken
+    )
+        where TReaction : struct, IStatementFailureReaction =>
+        ExecuteNonQueryAsync(_connection, _command, reaction, cancellationToken);
+
+    /// <summary>
+    /// The async sequence of
+    /// <see cref="ReadAsync{TResult, TMaterializer, TReaction}(TMaterializer, TReaction, CommandBehavior, CancellationToken)"/>.
+    /// It is static, disposes the command in a <c>finally</c> and returns the result after it, so
+    /// its state machine holds each value once (no copy of this struct, no second reference to the
+    /// command, no hoisted return value): a get by identifier that misses allocates less than the
+    /// inline code it replaced.
+    /// </summary>
+    private static async ValueTask<TResult> ExecuteAndReadAsync<TResult, TMaterializer, TReaction>(
+        SessionConnection connection,
+        DbCommand command,
         TMaterializer materializer,
         TReaction reaction,
         CommandBehavior behavior,
@@ -174,11 +250,9 @@ internal readonly struct QueryCommand
         where TMaterializer : struct, IMaterializer<TResult>
         where TReaction : struct, IStatementFailureReaction
     {
-        var command = _command;
-
-        await using (command.ConfigureAwait(false))
+        try
         {
-            await _connection.OpenForAsync(command, cancellationToken).ConfigureAwait(false);
+            await connection.OpenForAsync(command, cancellationToken).ConfigureAwait(false);
 
             DbDataReader reader;
 
@@ -245,74 +319,51 @@ internal readonly struct QueryCommand
                     }
                 }
             }
-
-            return materializer.Result;
         }
+        finally
+        {
+            await command.DisposeAsync().ConfigureAwait(false);
+        }
+
+        return materializer.Result;
     }
 
-    /// <summary>Executes the command as a statement that returns no rows.</summary>
-    /// <returns>The number of rows affected, as the driver reports it.</returns>
-    public int ExecuteNonQuery() => ExecuteNonQuery(new RollbackOnlyOnFailure(_transaction));
-
     /// <summary>
-    /// Executes the command as a statement that returns no rows, reacting to a failed driver call
-    /// with <paramref name="reaction"/>.
+    /// The async sequence of
+    /// <see cref="ExecuteNonQueryAsync{TReaction}(TReaction, CancellationToken)"/>, static for the
+    /// reason given on <see cref="ExecuteAndReadAsync"/>.
     /// </summary>
-    /// <typeparam name="TReaction">The reaction to a failed driver call.</typeparam>
-    /// <param name="reaction">The reaction to a failed driver call.</param>
-    /// <returns>The number of rows affected, as the driver reports it.</returns>
-    public int ExecuteNonQuery<TReaction>(TReaction reaction)
-        where TReaction : struct, IStatementFailureReaction
-    {
-        using var command = _command;
-
-        _connection.OpenFor(command);
-
-        try
-        {
-            return command.ExecuteNonQuery();
-        }
-        catch when (reaction.DriverCallFailed())
-        {
-            throw;
-        }
-    }
-
-    /// <summary>Executes the command as a statement that returns no rows, asynchronously.</summary>
-    /// <param name="cancellationToken">Cancels opening and executing.</param>
-    /// <returns>The number of rows affected, as the driver reports it.</returns>
-    public ValueTask<int> ExecuteNonQueryAsync(CancellationToken cancellationToken) =>
-        ExecuteNonQueryAsync(new RollbackOnlyOnFailure(_transaction), cancellationToken);
-
-    /// <summary>
-    /// Executes the command as a statement that returns no rows, asynchronously, reacting to a
-    /// failed driver call with <paramref name="reaction"/>.
-    /// </summary>
-    /// <typeparam name="TReaction">The reaction to a failed driver call.</typeparam>
-    /// <param name="reaction">The reaction to a failed driver call.</param>
-    /// <param name="cancellationToken">Cancels opening and executing.</param>
-    /// <returns>The number of rows affected, as the driver reports it.</returns>
-    public async ValueTask<int> ExecuteNonQueryAsync<TReaction>(
+    private static async ValueTask<int> ExecuteNonQueryAsync<TReaction>(
+        SessionConnection connection,
+        DbCommand command,
         TReaction reaction,
         CancellationToken cancellationToken
     )
         where TReaction : struct, IStatementFailureReaction
     {
-        var command = _command;
+        int affected;
 
-        await using (command.ConfigureAwait(false))
+        try
         {
-            await _connection.OpenForAsync(command, cancellationToken).ConfigureAwait(false);
+            await connection.OpenForAsync(command, cancellationToken).ConfigureAwait(false);
 
             try
             {
-                return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                affected = await command
+                    .ExecuteNonQueryAsync(cancellationToken)
+                    .ConfigureAwait(false);
             }
             catch when (reaction.DriverCallFailed())
             {
                 throw;
             }
         }
+        finally
+        {
+            await command.DisposeAsync().ConfigureAwait(false);
+        }
+
+        return affected;
     }
 
     private static bool ReadRow<TReaction>(DbDataReader reader, TReaction reaction)
