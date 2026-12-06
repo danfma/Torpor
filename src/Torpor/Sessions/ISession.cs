@@ -38,6 +38,16 @@ namespace Torpor.Sessions;
 public interface ISession : IDisposable, IAsyncDisposable
 {
     /// <summary>
+    /// Gets or sets when the session flushes on its own: before native queries and commands, and
+    /// before a commit (<see cref="Sessions.FlushMode"/>). <see cref="FlushMode.Auto"/> by default.
+    /// It can change at any time; the next statement or commit follows the new mode.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">The value is not a defined mode.</exception>
+    /// <exception cref="InvalidOperationException">The session must be discarded.</exception>
+    /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
+    FlushMode FlushMode { get; set; }
+
+    /// <summary>
     /// Gets an entity by its identifier: from the identity map when it is tracked, otherwise from
     /// the database, after which it is tracked.
     /// </summary>
@@ -181,7 +191,8 @@ public interface ISession : IDisposable, IAsyncDisposable
 
     /// <summary>
     /// Begins a transaction that every command of the session joins until it completes. Its commit
-    /// flushes the session first; its rollback discards the session.
+    /// flushes the session first, unless <see cref="FlushMode"/> is <see cref="FlushMode.Manual"/>;
+    /// its rollback discards the session.
     /// </summary>
     /// <returns>The transaction; disposing it without a commit rolls it back.</returns>
     /// <exception cref="InvalidOperationException">

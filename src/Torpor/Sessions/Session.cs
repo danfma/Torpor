@@ -3,6 +3,7 @@ using System.Data;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
+using Torpor.Sessions.Flushing;
 using Torpor.Sessions.Queries;
 using Torpor.Sessions.Tracking;
 using Torpor.Sessions.Transactions;
@@ -17,7 +18,12 @@ namespace Torpor.Sessions;
 /// hydrate, accept) and differs between its sync and async flavours only in how the command is
 /// executed. Not thread-safe; see <see cref="ISession"/>.
 /// </summary>
-internal sealed class Session : ISession, ITransactionOwner, IWriteTarget, IUserTransactionSource
+internal sealed class Session
+    : ISession,
+        ITransactionOwner,
+        IWriteTarget,
+        IUserTransactionSource,
+        IFlushTarget
 {
     private readonly WriteExecutionFactory _writeExecutions;
     private readonly IParameterBinder _binder;
@@ -26,6 +32,7 @@ internal sealed class Session : ISession, ITransactionOwner, IWriteTarget, IUser
     private readonly AutocommitOutcome _autocommit;
     private readonly EntityTrackers _trackers;
 
+    private FlushPolicy _flushPolicy = AutoFlushPolicy.Instance;
     private SessionTransaction? _transaction;
     private bool _disposed;
     private bool _discarded;
@@ -55,6 +62,27 @@ internal sealed class Session : ISession, ITransactionOwner, IWriteTarget, IUser
     AutocommitOutcome IWriteTarget.Autocommit => _autocommit;
 
     SessionTransaction? IUserTransactionSource.Current => _transaction;
+
+    public FlushMode FlushMode
+    {
+        get
+        {
+            ThrowIfUnusable();
+
+            return _flushPolicy.Mode;
+        }
+        set
+        {
+            ThrowIfUnusable();
+
+            if (!Enum.IsDefined(value))
+            {
+                throw new ArgumentOutOfRangeException(nameof(value), value, "Unknown flush mode.");
+            }
+
+            _flushPolicy = FlushPolicy.For(value);
+        }
+    }
 
     public TEntity? Get<TEntity, TId>(TId id)
         where TEntity : class
@@ -103,7 +131,7 @@ internal sealed class Session : ISession, ITransactionOwner, IWriteTarget, IUser
     public void Flush()
     {
         ThrowIfUnusable();
-        WriteAll();
+        WriteAll(intoImplicitTransaction: false);
         _implicitTransaction.Commit();
         _trackers.AcceptWrites();
     }
@@ -112,7 +140,8 @@ internal sealed class Session : ISession, ITransactionOwner, IWriteTarget, IUser
     {
         ThrowIfUnusable();
         cancellationToken.ThrowIfCancellationRequested();
-        await WriteAllAsync(cancellationToken).ConfigureAwait(false);
+        await WriteAllAsync(intoImplicitTransaction: false, cancellationToken)
+            .ConfigureAwait(false);
         await _implicitTransaction.CommitAsync(cancellationToken).ConfigureAwait(false);
         _trackers.AcceptWrites();
     }
@@ -183,10 +212,10 @@ internal sealed class Session : ISession, ITransactionOwner, IWriteTarget, IUser
         }
     }
 
-    void ITransactionOwner.FlushBeforeCommit() => Flush();
+    void ITransactionOwner.FlushBeforeCommit() => _flushPolicy.BeforeCommit(this);
 
     ValueTask ITransactionOwner.FlushBeforeCommitAsync(CancellationToken cancellationToken) =>
-        FlushAsync(cancellationToken);
+        _flushPolicy.BeforeCommitAsync(this, cancellationToken);
 
     void ITransactionOwner.TransactionEnded(SessionTransaction transaction, bool committed)
     {
@@ -201,6 +230,42 @@ internal sealed class Session : ISession, ITransactionOwner, IWriteTarget, IUser
         {
             Discard();
         }
+    }
+
+    ValueTask IFlushTarget.FlushAsync(CancellationToken cancellationToken) =>
+        FlushAsync(cancellationToken);
+
+    bool IFlushTarget.HasPendingWrites() => _trackers.PendingWrites().HasNext();
+
+    bool IFlushTarget.FlushIntoImplicitTransaction() => WriteAll(intoImplicitTransaction: true);
+
+    ValueTask<bool> IFlushTarget.FlushIntoImplicitTransactionAsync(
+        CancellationToken cancellationToken
+    ) => WriteAllAsync(intoImplicitTransaction: true, cancellationToken);
+
+    void IFlushTarget.CommitImplicitTransaction()
+    {
+        _implicitTransaction.Commit();
+        _trackers.AcceptWrites();
+    }
+
+    async ValueTask IFlushTarget.CommitImplicitTransactionAsync(CancellationToken cancellationToken)
+    {
+        await _implicitTransaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        _trackers.AcceptWrites();
+    }
+
+    void IFlushTarget.RollBackImplicitTransaction()
+    {
+        _trackers.RejectWrites();
+        _implicitTransaction.TryRollback();
+    }
+
+    ValueTask IFlushTarget.RollBackImplicitTransactionAsync()
+    {
+        _trackers.RejectWrites();
+
+        return _implicitTransaction.TryRollbackAsync();
     }
 
     /// <summary>
@@ -285,7 +350,13 @@ internal sealed class Session : ISession, ITransactionOwner, IWriteTarget, IUser
     /// the user's transaction and the provider's batching. On failure it reverts the writes, rolls
     /// the implicit transaction back if one began and rethrows the original exception.
     /// </summary>
-    private void WriteAll()
+    /// <param name="intoImplicitTransaction">
+    /// Whether to begin the implicit transaction before the first write and write in it, even a
+    /// single write, so a native statement that follows joins it (ADR-0006, Decision 9); the caller
+    /// then commits or rolls it back.
+    /// </param>
+    /// <returns>Whether there was anything to write.</returns>
+    private bool WriteAll(bool intoImplicitTransaction)
     {
         var writes = _trackers.PendingWrites();
 
@@ -295,12 +366,22 @@ internal sealed class Session : ISession, ITransactionOwner, IWriteTarget, IUser
 
             if (!first.Exists)
             {
-                return;
+                return false;
             }
 
-            var execution = _writeExecutions.For(writes.HasNext(), _transaction is not null);
+            if (intoImplicitTransaction)
+            {
+                _implicitTransaction.EnsureStarted();
+            }
+
+            var execution = _writeExecutions.For(
+                writes.HasNext(),
+                intoImplicitTransaction || _transaction is not null
+            );
 
             execution.Execute(this, ref writes, first);
+
+            return true;
         }
         catch
         {
@@ -311,7 +392,11 @@ internal sealed class Session : ISession, ITransactionOwner, IWriteTarget, IUser
         }
     }
 
-    private async ValueTask WriteAllAsync(CancellationToken cancellationToken)
+    /// <summary>Issues every pending write asynchronously; see <see cref="WriteAll"/>.</summary>
+    private async ValueTask<bool> WriteAllAsync(
+        bool intoImplicitTransaction,
+        CancellationToken cancellationToken
+    )
     {
         var writes = _trackers.PendingWrites();
 
@@ -321,14 +406,26 @@ internal sealed class Session : ISession, ITransactionOwner, IWriteTarget, IUser
 
             if (!first.Exists)
             {
-                return;
+                return false;
             }
 
-            var execution = _writeExecutions.For(writes.HasNext(), _transaction is not null);
+            if (intoImplicitTransaction)
+            {
+                await _implicitTransaction
+                    .EnsureStartedAsync(cancellationToken)
+                    .ConfigureAwait(false);
+            }
+
+            var execution = _writeExecutions.For(
+                writes.HasNext(),
+                intoImplicitTransaction || _transaction is not null
+            );
 
             await execution
                 .ExecuteAsync(this, writes, first, cancellationToken)
                 .ConfigureAwait(false);
+
+            return true;
         }
         catch
         {
