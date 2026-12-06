@@ -496,8 +496,10 @@ corresponding feature is implemented.
      `{OrderColumns.Total}`) renders the mapped, dialect-quoted name, while every other hole stays
      a parameter. It needs no parsing, it is injection-safe because only mapped names reach the
      text, and it is Native AOT-safe.
-   - It is additive. A non-generic `AppendFormatted(SqlIdentifier)` overload wins over the generic
-     parameter overload, so it can arrive after Phase 4 without breaking `CreateSQLQuery`.
+   - It is additive, assuming the final handler keeps generic parameter overloads (ADR-0006,
+     Decision 3; to confirm in its ADR). A non-generic `AppendFormatted(SqlIdentifier)` overload
+     wins over the generic one, so it can arrive after the interpolated `CreateSQLQuery` ships
+     (`plans/query-apis-sql-and-ast.md`) without breaking it.
    - Compile-time safety comes from generated public metadata per entity in the mapping assembly
      (table and column names). That is the same metadata item 7's typed accessors need.
    - Rejected for now: a custom syntax inside the string (`{Order.Total}`), resolved at run time,
