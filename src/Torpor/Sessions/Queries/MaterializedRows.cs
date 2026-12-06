@@ -29,4 +29,8 @@ internal readonly struct MaterializedRows<TResult, TMaterializer> : IQueryStatem
         QueryCommand command,
         CancellationToken cancellationToken
     ) => command.ReadAsync<TResult, TMaterializer>(_materializer, _behavior, cancellationToken);
+
+    public bool CompletesOnSuccess => false;
+
+    public void Complete(TResult result) { }
 }

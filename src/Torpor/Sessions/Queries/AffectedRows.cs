@@ -10,4 +10,8 @@ internal readonly struct AffectedRows : IQueryStatement<int>
 
     public ValueTask<int> ExecuteAsync(QueryCommand command, CancellationToken cancellationToken) =>
         command.ExecuteNonQueryAsync(cancellationToken);
+
+    public bool CompletesOnSuccess => false;
+
+    public void Complete(int result) { }
 }

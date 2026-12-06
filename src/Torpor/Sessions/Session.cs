@@ -3,7 +3,6 @@ using System.Data;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
-using Torpor.Conversion;
 using Torpor.Sessions.Flushing;
 using Torpor.Sessions.Queries;
 using Torpor.Sessions.Tracking;
@@ -33,7 +32,6 @@ internal sealed class Session
     private readonly ImplicitTransaction _implicitTransaction;
     private readonly AutocommitOutcome _autocommit;
     private readonly EntityTrackers _trackers;
-    private readonly ValueConversions _conversions;
 
     private FlushPolicy _flushPolicy = AutoFlushPolicy.Instance;
     private SessionTransaction? _transaction;
@@ -54,7 +52,6 @@ internal sealed class Session
         _implicitTransaction = new ImplicitTransaction(_connection, discard);
         _autocommit = new AutocommitOutcome(_connection, provider.FailureClassifier, discard);
         _trackers = new EntityTrackers(catalog);
-        _conversions = catalog.Conversions;
     }
 
     SessionConnection IWriteTarget.Connection => _connection;
@@ -75,12 +72,7 @@ internal sealed class Session
 
     public FlushMode FlushMode
     {
-        get
-        {
-            ThrowIfUnusable();
-
-            return _flushPolicy.Mode;
-        }
+        get => _flushPolicy.Mode;
         set
         {
             ThrowIfUnusable();
@@ -193,7 +185,7 @@ internal sealed class Session
         ThrowIfUnusable();
 
         return new PreparedSqlQuery(
-            new SqlQuery(this, _connection.CreateCommand(), _binder, _conversions)
+            new SqlQuery(this, _connection.CreateCommand(), _binder, _trackers.Conversions)
         );
     }
 

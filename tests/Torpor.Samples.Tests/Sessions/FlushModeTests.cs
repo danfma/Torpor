@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Sessions;
 using Torpor.Testing.Sessions;
@@ -54,13 +55,14 @@ public sealed class FlushModeTests
     }
 
     [Test]
-    public async Task TheModeOfADisposedSessionThrows()
+    public async Task SettingTheModeOfADisposedSessionThrowsButReadingItDoesNot()
     {
         var session = new SessionScenario().Factory.OpenSession();
 
+        session.FlushMode = FlushMode.Commit;
         await session.DisposeAsync();
 
-        await Assert.That(() => session.FlushMode).Throws<ObjectDisposedException>();
+        await Assert.That(session.FlushMode).IsEqualTo(FlushMode.Commit);
 
         await Assert
             .That(() => session.FlushMode = FlushMode.Manual)
@@ -70,14 +72,14 @@ public sealed class FlushModeTests
     [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
-    public async Task TheModeOfADiscardedSessionThrows(SessionApi api)
+    public async Task SettingTheModeOfADiscardedSessionThrowsButReadingItDoesNot(SessionApi api)
     {
         await using var session = new SessionScenario().Factory.OpenSession();
         var transaction = await session.Begin(api);
 
         await transaction.Rollback(api);
 
-        await Assert.That(() => session.FlushMode).Throws<InvalidOperationException>();
+        await Assert.That(session.FlushMode).IsEqualTo(FlushMode.Auto);
 
         await Assert
             .That(() => session.FlushMode = FlushMode.Manual)
@@ -103,6 +105,40 @@ public sealed class FlushModeTests
         await Assert.That(scenario.Database.Events).IsEqualTo("open,begin,commit");
         await Assert.That(scenario.Database.Persisted).Count().IsEqualTo(1);
         await Assert.That(scenario.Database.Persisted[0].Sql).IsEqualTo(InsertOrder);
+    }
+
+    /// <summary>
+    /// A token cancelled at the call stops the commit before any I/O under every mode, including
+    /// <see cref="FlushMode.Manual"/>, whose commit does not flush: the transaction stays active,
+    /// the session stays usable, and the transaction can still commit.
+    /// </summary>
+    [Test]
+    [Arguments(FlushMode.Auto)]
+    [Arguments(FlushMode.Commit)]
+    [Arguments(FlushMode.Manual)]
+    public async Task ACancelledCommitSendsNothingAndKeepsTheTransactionActive(FlushMode mode)
+    {
+        var scenario = new SessionScenario();
+        await using var session = scenario.Factory.OpenSession();
+        using var cancelled = new CancellationTokenSource();
+
+        session.FlushMode = mode;
+        await cancelled.CancelAsync();
+
+        await using var transaction = await session.BeginTransactionAsync();
+
+        await Assert
+            .That(async () => await transaction.CommitAsync(cancelled.Token))
+            .Throws<OperationCanceledException>();
+
+        await Assert.That(scenario.Database.Events).IsEqualTo("open,begin");
+
+        session.Add(SessionScenario.NewOrder(Id));
+        session.Flush();
+        await transaction.CommitAsync();
+
+        await Assert.That(scenario.Database.Events).IsEqualTo("open,begin,commit");
+        await Assert.That(scenario.Database.Persisted).Count().IsEqualTo(1);
     }
 
     /// <summary>

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Torpor.Conversion;
 
 namespace Torpor.Sessions.Tracking;
 
@@ -23,6 +24,9 @@ internal readonly struct EntityTrackers
         _bySlot = new EntityTracker?[catalog.SlotCount];
         _inCreationOrder = [];
     }
+
+    /// <summary>Gets the value conversions of the session factory, which native queries bind and read through.</summary>
+    public ValueConversions Conversions => _catalog.Conversions;
 
     /// <summary>Finds or creates the tracker of an entity, checking its identifier type.</summary>
     /// <exception cref="InvalidOperationException">The entity is not registered, or is identified by another type.</exception>

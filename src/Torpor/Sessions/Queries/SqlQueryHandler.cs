@@ -31,7 +31,10 @@ namespace Torpor.Sessions.Queries;
 /// contain <see langword="await"/>; await into a local first. The constructor checks that the session
 /// is usable and creates the command, before any hole runs; nothing is sent until a result method
 /// of the query runs. When binding a hole fails, the handler releases its buffer and disposes the
-/// command before the exception propagates.
+/// command before the exception propagates. When a hole's own expression throws (the user's code,
+/// evaluated before the handler sees the value), the handler never runs again: its pooled buffer
+/// is left to the garbage collector and its command is not disposed. The command was never
+/// executed, so it holds no connection; this trade-off is recorded in ADR-0006, Decision 3.
 /// </para>
 /// </remarks>
 [InterpolatedStringHandler]
@@ -80,6 +83,12 @@ public ref struct SqlQueryHandler
             Math.Max(MinimumCapacity, literalLength + (formattedCount * CharsPerHole))
         );
     }
+
+    /// <summary>
+    /// Gets a value indicating whether the handler holds a prepared query: <see langword="false"/>
+    /// for a default instance, or one <see cref="ISession.CreateSQLQuery"/> already consumed.
+    /// </summary>
+    internal readonly bool IsPrepared => _query is not null;
 
     /// <summary>Appends literal SQL text.</summary>
     /// <param name="value">The text.</param>
@@ -138,12 +147,6 @@ public ref struct SqlQueryHandler
             throw;
         }
     }
-
-    /// <summary>
-    /// Gets a value indicating whether the handler holds a prepared query: <see langword="false"/>
-    /// for a default instance, or one <see cref="ISession.CreateSQLQuery"/> already consumed.
-    /// </summary>
-    internal readonly bool IsPrepared => _query is not null;
 
     /// <summary>
     /// Completes the query for <see cref="ISession.CreateSQLQuery"/> and clears the handler, so it

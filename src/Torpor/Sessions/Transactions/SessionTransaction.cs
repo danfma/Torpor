@@ -58,6 +58,10 @@ internal sealed class SessionTransaction : ISessionTransaction
     public async ValueTask CommitAsync(CancellationToken cancellationToken = default)
     {
         ThrowIfNotCommittable();
+
+        // Before any I/O, whatever the flush mode does: a token cancelled at the call must not
+        // reach the driver's commit, whose failure ends the transaction with an unknown outcome.
+        cancellationToken.ThrowIfCancellationRequested();
         await _owner.FlushBeforeCommitAsync(cancellationToken).ConfigureAwait(false);
 
         try

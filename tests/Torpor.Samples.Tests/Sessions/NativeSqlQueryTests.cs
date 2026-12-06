@@ -147,24 +147,29 @@ public sealed class NativeSqlQueryTests
         await Assert.That(scenario.Database.Events).IsEqualTo("");
     }
 
+    /// <summary>
+    /// A token cancelled at the call returns a cancelled task before the query takes its command,
+    /// so nothing is sent or disposed and the query can still run with another token.
+    /// </summary>
     [Test]
-    public async Task ACancelledTokenSendsNothingAndDisposesTheCommand()
+    public async Task ACancelledTokenSendsNothingAndLeavesTheQueryUsable()
     {
         var scenario = new SessionScenario();
         await using var session = scenario.Factory.OpenSession();
         using var cancelled = new CancellationTokenSource();
+        var query = session.CreateSQLQuery($"UPDATE t SET a = 1");
 
         await cancelled.CancelAsync();
         session.Add(SessionScenario.NewOrder(Id));
 
-        await Assert
-            .That(async () =>
-                await session.CreateSQLQuery($"SELECT 1").UniqueResultAsync<int>(cancelled.Token)
-            )
-            .Throws<OperationCanceledException>();
+        var task = query.ExecuteUpdateAsync(cancelled.Token);
 
-        await Assert.That(scenario.Database.StatementsDisposed).IsEqualTo(1);
+        await Assert.That(task.IsCanceled).IsTrue();
+        await Assert.That(scenario.Database.StatementsDisposed).IsEqualTo(0);
         await Assert.That(scenario.Database.Events).IsEqualTo("");
+
+        await Assert.That(await query.ExecuteUpdateAsync()).IsEqualTo(1);
+        await Assert.That(scenario.Database.Persisted).Count().IsEqualTo(2);
     }
 
     /// <summary>

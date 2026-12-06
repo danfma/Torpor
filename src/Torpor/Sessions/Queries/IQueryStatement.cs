@@ -22,4 +22,20 @@ internal interface IQueryStatement<TResult>
     /// <param name="cancellationToken">Cancels opening, executing and reading.</param>
     /// <returns>The result.</returns>
     ValueTask<TResult> ExecuteAsync(QueryCommand command, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Gets whether <see cref="Complete"/> does anything. A constant per statement type, so the
+    /// run skips the step, and the asynchronous run its state machine, for a statement without
+    /// one.
+    /// </summary>
+    bool CompletesOnSuccess { get; }
+
+    /// <summary>
+    /// Runs once the whole call succeeded: the statement executed, its reader closed and, when the
+    /// flush began a transaction around it, that transaction committed and its writes were
+    /// accepted. CPU only. Phase 5's entity results publish their staged entities here (ADR-0006,
+    /// Decision 9); a scalar or a command does nothing.
+    /// </summary>
+    /// <param name="result">The statement's result.</param>
+    void Complete(TResult result);
 }

@@ -53,9 +53,12 @@ public interface ISession : IDisposable, IAsyncDisposable
     /// before a commit (<see cref="Sessions.FlushMode"/>). <see cref="FlushMode.Auto"/> by default.
     /// It can change at any time; the next statement or commit follows the new mode.
     /// </summary>
-    /// <exception cref="ArgumentOutOfRangeException">The value is not a defined mode.</exception>
-    /// <exception cref="InvalidOperationException">The session must be discarded.</exception>
-    /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
+    /// <remarks>
+    /// Reading it never throws, even on a disposed or discarded session; setting it does.
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException">The value set is not a defined mode.</exception>
+    /// <exception cref="InvalidOperationException">Set on a session that must be discarded.</exception>
+    /// <exception cref="ObjectDisposedException">Set on a disposed session.</exception>
     FlushMode FlushMode { get; set; }
 
     /// <summary>
