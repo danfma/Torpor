@@ -20,6 +20,7 @@ rounds=0
 for round_folder in "$folder"/base/round-* "$folder"/head/round-*; do
   [ -d "$round_folder" ] || continue
   round="${round_folder##*/round-}"
+  [[ "$round" =~ ^[1-9][0-9]*$ ]] || continue # round-old, round-1.bak: not a round
   [ "$round" -le "$rounds" ] || rounds="$round"
 done
 
@@ -27,7 +28,9 @@ reports=()
 
 for report in "$folder"/base/round-*/BenchmarkDotNet.Artifacts/results/*-report-github.md \
   "$folder"/head/round-*/BenchmarkDotNet.Artifacts/results/*-report-github.md; do
-  [ -f "$report" ] && reports+=("$report")
+  round="${report%/BenchmarkDotNet.Artifacts/results/*}"
+  round="${round##*/round-}"
+  [[ "$round" =~ ^[1-9][0-9]*$ ]] && [ -f "$report" ] && reports+=("$report")
 done
 
 if [ "${#reports[@]}" = 0 ]; then
@@ -35,8 +38,10 @@ if [ "${#reports[@]}" = 0 ]; then
   exit 1
 fi
 
-# BWK awk (macOS) compatible: no gensub, asort or FPAT.
-awk -v rounds="$rounds" -v prefix="$folder/" '
+# BWK awk (macOS) compatible: no gensub, asort or FPAT. LC_ALL=C: BenchmarkDotNet prints invariant
+# numbers, which a comma-decimal locale (pt_BR) would truncate at the dot, and printf would write
+# with a comma. The units still match byte for byte.
+LC_ALL=C awk -v rounds="$rounds" -v prefix="$folder/" '
   function clean(text) {
     gsub(/\*\*/, "", text)
     gsub(/^[ \t]+|[ \t]+$/, "", text)
@@ -107,8 +112,11 @@ awk -v rounds="$rounds" -v prefix="$folder/" '
 
     if (columns < 0 || $0 ~ /^\|[-: |]+$/ || clean(cells[2]) == "") next
 
+    # A generated job ID (Job-ABCDEF) is left out: the characteristics that tell the jobs apart are
+    # columns of their own. Named jobs (ShortRun, NativeAOT 10.0) stay.
     key = type "." clean(cells[2])
-    for (i = 3; i < mean; i++) key = key ", " names[i] "=" clean(cells[i])
+    for (i = 3; i < mean; i++)
+      if (names[i] != "Job" || clean(cells[i]) !~ /^Job-[A-Z0-9]+$/) key = key ", " names[i] "=" clean(cells[i])
     if (!(key in seen)) { seen[key] = 1; order[++rows] = key }
     p50[key, side, round] = nanoseconds(cells[median_column])
   }

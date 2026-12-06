@@ -55,6 +55,7 @@ size="medium"
 ttl=""
 ttl_given=0
 compare=""
+compare_given=0
 rounds=2
 rounds_given=0
 sandbox=""
@@ -135,7 +136,10 @@ while [ $# -gt 0 ]; do
           ttl="$2"
           ttl_given=1
           ;;
-        --compare) compare="$2" ;;
+        --compare)
+          compare="$2"
+          compare_given=1
+          ;;
         --rounds)
           rounds="$2"
           rounds_given=1
@@ -165,7 +169,10 @@ esac
 
 [ $# -gt 0 ] || fail "pass the BenchmarkDotNet arguments after --." 2
 
-if [ -z "$compare" ]; then
+# An empty --compare (an unset variable) must not fall back to a single run.
+if [ "$compare_given" = 1 ] && [ -z "$compare" ]; then
+  fail "--compare takes a commit, branch or tag." 2
+elif [ -z "$compare" ]; then
   [ "$rounds_given" = 0 ] || fail "--rounds needs --compare." 2
 elif [[ ! "$rounds" =~ ^[1-9][0-9]{0,1}$ ]]; then
   fail "--rounds takes a number of rounds from 1 to 99." 2
