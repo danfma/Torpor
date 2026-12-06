@@ -2,8 +2,12 @@ using System;
 using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Sessions;
+using Torpor.Sessions.Flushing;
 using Torpor.Sessions.Transactions;
+using Torpor.Sql.Dialects;
+using Torpor.Sql.Providers;
 using Torpor.Tests.Sessions.Fakes;
+using Torpor.Tests.Sql.Providers;
 
 namespace Torpor.Tests.Sessions;
 
@@ -81,5 +85,47 @@ public sealed class ImplicitTransactionTests
         }
 
         await Assert.That(connection.InTransaction).IsFalse();
+    }
+
+    /// <summary>
+    /// The session commits a native statement's implicit transaction through the strict commit: a
+    /// transaction that is gone throws and discards the session.
+    /// </summary>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task TheSessionsStatementCommitRefusesATransactionThatIsGone(bool asynchronous)
+    {
+        var driver = new ScriptedDriver();
+        var factory = SessionFactory.Create(
+            new DatabaseProvider(
+                PostgreSqlDialect.Instance,
+                new NoopBinder(),
+                new ScriptedDataSource(driver)
+            ),
+            _ => { }
+        );
+        await using var session = factory.OpenSession();
+        var target = (IFlushTarget)session;
+
+        await Assert
+            .That(async () =>
+            {
+                if (asynchronous)
+                {
+                    await target.CommitImplicitTransactionAsync(CancellationToken.None);
+                }
+                else
+                {
+                    target.CommitImplicitTransaction();
+                }
+            })
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("nothing was committed");
+
+        await Assert
+            .That(session.Flush)
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("must be discarded");
     }
 }
