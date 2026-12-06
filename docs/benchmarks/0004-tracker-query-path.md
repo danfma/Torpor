@@ -27,7 +27,22 @@ Measured on 2026-12-06. **Development notes, not a public claim.**
   `TEntity`, implemented by a struct, removes the slot: ILC then calls directly, and a replica
   measures level with exact code. That changes `IEntityPersistence`, the generator and the
   tracker for under 1% of a row, so it is left to the owner (see "Fix").
-- **The query path:** see "Results" (filled in by the cloud runs).
+- **The query path does not pass the gate, and the shared code is not why.** `TorporMaterialize`
+  (the tracker's query path over a `ColumnMap`, probing an identity map of 16 other orders) is
+  +2.9 to +8.8% from hand-written `DbDataReader` code by P50 on the branch, in all six runs (JIT
+  and Native AOT x64), and +5.6 to +11.2% on `main`, where the same harness runs the same code.
+  - A diagnostic run that decomposes it: the same path without the identity-map probe is −0.65%
+    (Native AOT) and −1.97% (JIT), within the gate. With a probe of an empty map it is +3.0% and
+    +2.4%; with the 16 orders, +5.7% and +4.3%. The probe is the cost.
+  - The probe costs 20 to 32 ns per row against the real reader in that run (14 to 18 ns for an
+    empty map), but 3 to 7 ns on the in-memory reader (locally). That difference is not explained (see "Unexplained").
+  - Hand-written code does not track entities, so it pays no probe. A tracked query must probe
+    (ADR-0006, Decision 8). Whether the gate should compare the query path with hand-written code
+    that probes an identity map too, or accept the probe's cost, is an owner decision.
+- **No regression against `main`:** every row is the same code on both sides (the branch adds
+  `Materialize`, the resolver and the cache, none on a measured path). `TorporMaterialize`'s P50 on
+  the branch differs from `main`'s by −10.0, +14.0 and −3.0 ns (JIT) and −1.3, +5.1 and −14.8 ns
+  (Native AOT), within the spread of identical code.
 
 ## The inspection
 
@@ -130,3 +145,158 @@ None within the current contract. The options, none adopted:
 - **A generated, non-generic tracker per entity.** Exact code, so the calls are direct and
   inlinable, but it moves session internals into generated code. Rejected for the same gain.
 - **Generating the persistence as a struct alone.** Measured above: it changes nothing.
+
+## The query path: `Materialize` over a `ColumnMap`
+
+### Harness
+
+- **New row, `NpgsqlRowBenchmarks.TorporMaterialize`.** A virtual, non-generic
+  `Materialize(DbDataReader, ColumnMap)` on the abstract tracker replica, whose shared generic
+  override calls `ReadId<ColumnMap>`, probes a real `EntityEntryTable` holding 16 other orders
+  (`NewOrders.Create(16)`) and misses, then calls `Hydrate<ColumnMap>`.
+  - It is a replica, like `TorporThroughTracker`: the real `Materialize` tracks the row, so a
+    second call on the same positioned row would be a hit and hydrate nothing. The replica leaves
+    out `Capture` and adding the entry.
+  - Its hot path matches the real `Materialize`'s, checked in their Native AOT disassembly
+    (arm64): the same dictionary slot for `ReadId<ColumnMap>`, the same
+    `EntityEntryTable<__Canon, OrderId, OrderSnapshot>.TryFind`, the same slot for
+    `Hydrate<ColumnMap>`; the real method then calls `Capture` and `Append`.
+- **`main` and the branch run one harness.** `main` ran from `2bb420f`, an unpublished commit on
+  top of `main` (`a88a65e`) that is the branch's harness commit (`70c0b34`) cherry-picked without
+  change. The replica uses only types `main` already has (`ColumnMap`, `EntityEntryTable`), so
+  every row is the same code on both sides.
+- **Command:** `scripts/run-benchmarks-cloud.sh -- --filter '*NpgsqlRowBenchmarks.Torpor*'
+  '*NpgsqlRowBenchmarks.HandWritten*' --launchCount 3`, plus `--runtimes nativeaot10.0`.
+- **Runs:** three, decided before the first result, each starting the four sandboxes together
+  (`main` and the branch, JIT and Native AOT) and waiting for all four. Every run is reported; none
+  was rerun. Sandboxes: medium, 4 vCPU / 8 GiB, AMD EPYC, Debian 13, linux/amd64; .NET 10, SDK
+  11.0.100, BenchmarkDotNet 0.15.8, PostgreSQL 17 in Docker. The branch side of runs 2 and 3
+  archived `223cda5`, which adds only documentation to `70c0b34`.
+- Mean and P50 come from BenchmarkDotNet's full report; the launch spread is the largest minus the
+  smallest per-launch mean of the workload iterations. Every row allocates 272 B in every run.
+
+
+#### JIT x64, `main` (mean / P50 / launch spread, ns)
+
+| Row | Run 1 | Run 2 | Run 3 |
+|---|---:|---:|---:|
+| Torpor (`OrderedColumns`) | 339.2 / 335.9 / 18.1 | 328.1 / 327.7 / 4.9 | 323.5 / 323.9 / 2.3 |
+| Torpor (`ColumnMap`) | 325.7 / 325.9 / 2.2 | 333.5 / 330.9 / 19.5 | 332.6 / 331.6 / 14.0 |
+| TorporThroughTracker | 330.2 / 330.2 / 2.5 | 330.2 / 329.6 / 5.7 | 332.9 / 335.0 / 19.3 |
+| **TorporMaterialize** | 365.4 / 365.1 / 8.2 | 347.3 / 346.8 / 9.8 | 356.5 / 348.4 / 25.3 |
+| Hand-written, sealed | 324.0 / 324.8 / 11.7 | 337.7 / 323.8 / 48.7 | 324.5 / 323.4 / 2.7 |
+| Hand-written, `DbDataReader` | 331.2 / 328.3 / 15.4 | 324.4 / 325.5 / 7.1 | 330.3 / 330.0 / 10.5 |
+
+#### JIT x64, `branch` (mean / P50 / launch spread, ns)
+
+| Row | Run 1 | Run 2 | Run 3 |
+|---|---:|---:|---:|
+| Torpor (`OrderedColumns`) | 334.2 / 332.6 / 7.6 | 339.9 / 339.1 / 13.3 | 334.4 / 331.3 / 13.7 |
+| Torpor (`ColumnMap`) | 330.0 / 329.4 / 8.4 | 325.7 / 321.9 / 16.0 | 325.8 / 325.1 / 4.7 |
+| TorporThroughTracker | 327.0 / 330.4 / 14.1 | 330.3 / 329.6 / 11.9 | 333.4 / 329.0 / 18.8 |
+| **TorporMaterialize** | 356.7 / 355.1 / 24.0 | 362.6 / 360.8 / 32.0 | 346.7 / 345.4 / 17.6 |
+| Hand-written, sealed | 321.6 / 314.0 / 25.9 | 340.5 / 339.3 / 6.0 | 323.9 / 313.7 / 33.2 |
+| Hand-written, `DbDataReader` | 326.6 / 326.5 / 1.3 | 339.3 / 338.5 / 6.0 | 326.6 / 326.1 / 13.4 |
+
+#### JIT x64: P50 against the same run's hand-written `DbDataReader` row (the gate metric)
+
+| Row | `main` 1 | `main` 2 | `main` 3 | branch 1 | branch 2 | branch 3 |
+|---|---:|---:|---:|---:|---:|---:|
+| Torpor (`OrderedColumns`) | +2.31% | +0.68% | -1.85% | +1.84% | +0.18% | +1.60% |
+| Torpor (`ColumnMap`) | -0.74% | +1.66% | +0.49% | +0.87% | -4.91% | -0.29% |
+| TorporThroughTracker | +0.60% | +1.26% | +1.51% | +1.19% | -2.62% | +0.90% |
+| **TorporMaterialize** | +11.23% | +6.54% | +5.55% | +8.75% | +6.57% | +5.91% |
+| Hand-written, sealed | -1.05% | -0.53% | -2.01% | -3.84% | +0.24% | -3.80% |
+
+#### Native AOT x64, `main` (mean / P50 / launch spread, ns)
+
+| Row | Run 1 | Run 2 | Run 3 |
+|---|---:|---:|---:|
+| Torpor (`OrderedColumns`) | 502.6 / 500.8 / 21.5 | 498.1 / 490.3 / 35.6 | 490.5 / 490.6 / 4.3 |
+| Torpor (`ColumnMap`) | 502.5 / 502.8 / 12.8 | 495.7 / 495.2 / 3.9 | 510.4 / 510.0 / 5.6 |
+| TorporThroughTracker | 495.2 / 494.1 / 4.4 | 502.4 / 502.3 / 8.0 | 509.4 / 509.4 / 12.9 |
+| **TorporMaterialize** | 524.4 / 523.9 / 12.3 | 516.0 / 512.1 / 14.9 | 527.6 / 527.5 / 6.8 |
+| Hand-written, sealed | 469.3 / 468.3 / 4.6 | 467.7 / 465.8 / 8.5 | 481.5 / 479.8 / 8.7 |
+| Hand-written, `DbDataReader` | 482.5 / 482.0 / 17.8 | 473.3 / 472.3 / 7.7 | 511.7 / 484.3 / 91.6 |
+
+#### Native AOT x64, `branch` (mean / P50 / launch spread, ns)
+
+| Row | Run 1 | Run 2 | Run 3 |
+|---|---:|---:|---:|
+| Torpor (`OrderedColumns`) | 500.9 / 497.5 / 15.0 | 504.2 / 503.1 / 9.7 | 503.1 / 502.2 / 7.7 |
+| Torpor (`ColumnMap`) | 501.6 / 499.5 / 6.5 | 505.4 / 505.4 / 4.7 | 514.9 / 514.3 / 5.4 |
+| TorporThroughTracker | 507.6 / 506.7 / 3.3 | 514.2 / 512.2 / 11.8 | 513.0 / 506.1 / 20.8 |
+| **TorporMaterialize** | 531.4 / 522.6 / 53.7 | 520.4 / 517.2 / 12.1 | 521.5 / 512.7 / 35.9 |
+| Hand-written, sealed | 490.8 / 490.3 / 7.9 | 495.6 / 496.7 / 3.3 | 497.6 / 497.3 / 18.6 |
+| Hand-written, `DbDataReader` | 494.8 / 494.1 / 5.3 | 493.1 / 492.7 / 2.7 | 498.6 / 498.2 / 6.8 |
+
+#### Native AOT x64: P50 against the same run's hand-written `DbDataReader` row (the gate metric)
+
+| Row | `main` 1 | `main` 2 | `main` 3 | branch 1 | branch 2 | branch 3 |
+|---|---:|---:|---:|---:|---:|---:|
+| Torpor (`OrderedColumns`) | +3.91% | +3.81% | +1.29% | +0.68% | +2.11% | +0.81% |
+| Torpor (`ColumnMap`) | +4.32% | +4.84% | +5.30% | +1.09% | +2.58% | +3.24% |
+| TorporThroughTracker | +2.52% | +6.35% | +5.17% | +2.56% | +3.96% | +1.60% |
+| **TorporMaterialize** | +8.70% | +8.42% | +8.91% | +5.76% | +4.97% | +2.93% |
+| Hand-written, sealed | -2.84% | -1.38% | -0.93% | -0.76% | +0.82% | -0.17% |
+
+| Run | `main` JIT | branch JIT | `main` Native AOT | branch Native AOT |
+|---|---|---|---|---|
+| 1 | `torpor-bench-20261206-154352-28604-16879` | `torpor-bench-20261206-154352-28606-17788` | `torpor-bench-20261206-154352-28608-18696` | `torpor-bench-20261206-154352-28609-2767` |
+| 2 | `torpor-bench-20261206-155906-52226-5782` | `torpor-bench-20261206-155906-52228-6690` | `torpor-bench-20261206-155906-52230-7599` | `torpor-bench-20261206-155906-52231-24437` |
+| 3 | `torpor-bench-20261206-161333-73935-22656` | `torpor-bench-20261206-161333-73938-7635` | `torpor-bench-20261206-161333-73941-25382` | `torpor-bench-20261206-161333-73942-9452` |
+
+
+### Reading
+
+- **The noise floor.** Identical code moves between sandboxes by about 3 points under Native AOT:
+  Torpor (`OrderedColumns`) is +1.29 to +3.91% on `main` and +0.68 to +2.11% on the branch, the
+  same code. `main`'s Native AOT run 3 has one outlier launch in the hand-written `DbDataReader`
+  row (spread 91.6 ns); its P50 is 484.3 ns.
+- **`TorporMaterialize` fails the gate in every run on both sides.** Branch: JIT +8.75, +6.57 and
+  +5.91%; Native AOT +5.76, +4.97 and +2.93%. `main`: JIT +11.23, +6.54 and +5.55%; Native AOT
+  +8.70, +8.42 and +8.91%. It sits 5 to 35 ns above `TorporThroughTracker` by P50 in every run.
+- **The other rows move with the noise floor.** Under JIT they are within 2% except one run each
+  (`main`'s Torpor run 1, +2.31%). Under Native AOT the direct `ColumnMap` row and the tracker shape
+  exceed 2% in every run on `main` (+4.32 to +5.30% and +2.52 to +6.35%) and in some on the branch
+  (+2.58, +3.24; +2.56, +3.96%), although they are the same code on both sides.
+
+### Diagnostic decomposition (one run, branch only, not part of the gate)
+
+From `c075bc1`, an unpublished commit on the branch (`223cda5`) that adds two rows to the same
+replica: `TorporMaterializeWithoutProbe` (no `TryFind`) and `TorporMaterializeEmptyMap` (a probe
+of an empty identity map). Same command and sandbox shape, one run each.
+
+| Row (P50 ns, gate metric) | JIT x64 | Native AOT x64 |
+|---|---:|---:|
+| Torpor (`ColumnMap`) | 334.9 (+2.44%) | 506.9 (+0.91%) |
+| TorporThroughTracker | 333.1 (+1.88%) | 502.8 (+0.09%) |
+| TorporMaterializeWithoutProbe | 320.5 (−1.97%) | 499.1 (−0.65%) |
+| TorporMaterializeEmptyMap | 334.7 (+2.38%) | 517.4 (+3.00%) |
+| TorporMaterialize (16 tracked orders) | 341.0 (+4.30%) | 531.0 (+5.70%) |
+| Hand-written, `DbDataReader` | 327.0 | 502.3 |
+
+Sandboxes: `torpor-bench-20261206-162800-95571-5912` (JIT), `torpor-bench-20261206-162800-95572-22750`
+(Native AOT).
+
+- The shared path over a `ColumnMap` without the probe is within the gate under both compilers.
+  So the per-row cost named in the first part does not decide the gate; the identity-map probe
+  does.
+- One run only, so the decomposition is a direction, not a gate result.
+
+### Unexplained
+
+- On the in-memory reader (local, Apple M1 Pro), a miss of `EntityEntryTable.TryFind` over 16
+  orders costs 6.5 ns (Native AOT) and 3.1 ns (JIT), and the `Materialize` replica sits 7.0 and
+  3.0 ns above the `Load` replica. On the real reader the probe costs 20 to 32 ns, and even an
+  empty map's probe (which returns before hashing) 14 to 18 ns. Not isolated: no hardware counters
+  were read, and the in-memory and cloud numbers come from different machines.
+
+## Phase 3's exception
+
+**Still accepted, with the cause named.** The tracker's shape costs 0.4 to 0.8% of an Npgsql row
+under Native AOT because of shared canonical code over `TEntity`, on `main` and before Phase 3
+alike, with no fix inside the current contract. The query path adds a separate cost, the
+identity-map probe, which fails the gate as worded; that is recorded above for the owner, not
+accepted here.
+

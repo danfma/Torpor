@@ -492,6 +492,14 @@ Key decisions:
   hand-written `DbDataReader` code in the same run. The exception is the session's tracker shape,
   at the 2% limit under Native AOT x64 on `main` and on the branch alike: a cost that exists on
   `main` too, not established as a regression.
+  - *Update (2026-12-06, Phase 5 slice A, benchmark 0004): still accepted, with the cause
+    named.* Shared canonical code over `TEntity` makes every tracker call into the persistence an
+    indirect dictionary-slot call (0.4 to 0.8% of an Npgsql row under Native AOT), with no fix
+    inside the current contract. Separately, the query path (`Materialize` over a `ColumnMap`)
+    fails the 2% gate in all twelve cloud runs (`main` and branch, same code), because of the
+    identity-map probe, which hand-written code does not do: without the probe it passes in a
+    diagnostic run. Owner decision pending: compare with a hand-written baseline that probes too,
+    or accept the probe's cost.
 - **`IProjection.Read` keeps the concrete `ColumnMap`,** because a projection always matches by
   name (ADR-0006, Decision 7 note).
 - **The benchmark method changed.** `main` and a branch are compared with one harness (benchmark

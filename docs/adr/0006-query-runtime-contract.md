@@ -1079,8 +1079,14 @@ static abstract TEntity Hydrate<TColumns>(DbDataReader reader, TColumns columns,
     - **No fix within the contract.** A contract whose members do not name `TEntity`, implemented
       by a struct, removes the slot (measured), but breaks `IEntityPersistence` and the generator
       for under 1% of a row. It is an API redesign and waits for the owner.
-    - `Materialize` has the same structure, so a query pays the same per row; benchmark 0004
-      measures it against hand-written `DbDataReader` code.
+    - `Materialize` has the same structure, so a query pays the same per row.
+    - **The query path does not pass the gate.** Over a `ColumnMap`, probing an identity map of 16
+      other orders, it is +2.9 to +8.8% from hand-written `DbDataReader` code by P50 on the branch
+      and +5.6 to +11.2% on `main` (same code), in all twelve cloud runs. A diagnostic run without
+      the probe is within the gate (−0.65% Native AOT, −1.97% JIT). The cost is the probe, which
+      hand-written code does not do and a tracked query must. Phase 3's exception stays accepted
+      with its cause named; the gate for the query path is left to the owner: compare it with
+      hand-written code that probes an identity map too, or accept the probe's cost.
 - **The key is read once.** `Hydrate` receives the identifier and never reads or converts the key
   column again.
   - On `Get(requestedId)`, the map was already missed for `requestedId`. It calls `ReadId`, the
