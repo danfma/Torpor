@@ -8,6 +8,7 @@ using Ordering.Domain.Pricing;
 using Ordering.Domain.Versioning;
 using Ordering.Persistence.Orders;
 using Ordering.Persistence.Pricing;
+using Torpor.Sql;
 
 namespace Torpor.Benchmarks.Hydration;
 
@@ -105,6 +106,53 @@ internal static class HandWrittenHydration
 
     private static OrderId ReadId(DbDataReader reader) =>
         OrderIdConverter.FromProvider(reader.GetGuid(0));
+
+    /// <summary>
+    /// <see cref="ReadIdProbeAndHydrate(DbDataReader, Dictionary{OrderId, Order})"/> through a
+    /// resolved <see cref="ColumnMap"/>: every ordinal is read from the map, as Torpor's query path
+    /// reads it, so the only difference left to Torpor's row is the tracker itself.
+    /// </summary>
+    public static Order ReadIdProbeAndHydrate(
+        DbDataReader reader,
+        ColumnMap columns,
+        Dictionary<OrderId, Order> identityMap
+    )
+    {
+        var id = OrderIdConverter.FromProvider(reader.GetGuid(columns[0]));
+
+        if (identityMap.TryGetValue(id, out _))
+        {
+            throw TrackedRow();
+        }
+
+        return Hydrate(reader, columns, id);
+    }
+
+    private static Order Hydrate(DbDataReader reader, ColumnMap columns, OrderId id)
+    {
+        var order = Accessors.Instantiate();
+
+        Accessors.Id(order) = id;
+        Accessors.Number(order) = OrderNumberConverter.FromProvider(reader.GetString(columns[1]));
+        Accessors.Status(order) = OrderStatusConverter.FromProvider(reader.GetString(columns[2]));
+        Accessors.Notes(order) = reader.IsDBNull(columns[3]) ? null : reader.GetString(columns[3]);
+
+        Accessors.PlacedAt(order) = reader.IsDBNull(columns[4])
+            ? null
+            : reader.GetFieldValue<DateTimeOffset>(columns[4]);
+
+        Accessors.Version(order) = reader.GetInt32(columns[5]);
+
+        var total = default(Money);
+
+        Accessors.Amount(ref total) = reader.GetDecimal(columns[6]);
+        Accessors.Currency(ref total) = CurrencyCodeConverter.FromProvider(
+            reader.GetString(columns[7])
+        );
+        Accessors.Total(order) = total;
+
+        return order;
+    }
 
     private static Order Hydrate(DbDataReader reader, OrderId id)
     {

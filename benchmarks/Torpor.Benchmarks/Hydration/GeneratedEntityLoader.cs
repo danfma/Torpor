@@ -79,6 +79,14 @@ internal sealed class GeneratedEntityLoader<TEntity, TId, TSnapshot, TPersistenc
         return entity;
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public override TEntity MaterializeWithoutProbe(DbDataReader reader, ColumnMap columns)
+    {
+        var id = TPersistence.ReadId(reader, columns);
+
+        return TPersistence.Hydrate(reader, columns, id);
+    }
+
     // Out of the measured method, so the throw adds no code to its body.
     private static InvalidOperationException TrackedRow() =>
         new("The replica measures a miss, but the row's key is tracked.");
