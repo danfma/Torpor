@@ -58,4 +58,28 @@ public sealed class EfCoreOrderStore(IDbContextFactory<OrderingContext> contexts
         await context.Orders.FirstAsync(order => order.Id == id);
         await context.SaveChangesAsync();
     }
+
+    /// <summary>
+    /// Reads one scalar through raw SQL. EF composes <c>SingleAsync</c> over the statement, so it
+    /// sends <c>SELECT "Value" FROM (SELECT version AS "Value" ...) AS e LIMIT 2</c>.
+    /// </summary>
+    public async Task<int> VersionAsync(OrderId id)
+    {
+        await using var context = contexts.CreateDbContext();
+
+        return await context
+            .Database.SqlQuery<int>(
+                $"SELECT version AS \"Value\" FROM orders WHERE id = {id.Value}"
+            )
+            .SingleAsync();
+    }
+
+    public async Task<int> StampNotesAsync(OrderId id)
+    {
+        await using var context = contexts.CreateDbContext();
+
+        return await context.Database.ExecuteSqlAsync(
+            $"UPDATE orders SET notes = {OrderNotes.Stamped} WHERE id = {id.Value}"
+        );
+    }
 }

@@ -15,7 +15,8 @@ namespace Torpor.Benchmarks.Contenders;
 /// and each unchanged flush sends none and leaves the notes alone. PostgreSQL itself is the judge:
 /// the statements are counted by <see cref="UpdateAudit"/> and the notes read back with plain SQL.
 /// The flush-many contenders are checked the same way: N inserted rows for N new orders, and N
-/// <c>UPDATE</c>s that store N new notes for N changed orders.
+/// <c>UPDATE</c>s that store N new notes for N changed orders. The native SQL contenders last: each
+/// reads the seeded version, and each native <c>UPDATE</c> affects one row and stores the notes.
 /// </summary>
 public static class StoreVerification
 {
@@ -26,6 +27,7 @@ public static class StoreVerification
         await VerifyReadsAsync(stores);
         await VerifyWritesAsync(stores, connectionString);
         await VerifyFlushesAsync(stores, connectionString);
+        await VerifyNativeSqlAsync(stores, connectionString);
     }
 
     private static async Task VerifyReadsAsync(OrderStores stores)
@@ -171,6 +173,81 @@ public static class StoreVerification
         }
 
         BenchmarkDatabase.DeleteInsertedOrders(connectionString);
+    }
+
+    // Last on purpose: it writes the notes of the written row, then restores what it read first.
+    private static async Task VerifyNativeSqlAsync(OrderStores stores, string connectionString)
+    {
+        var readId = SeedOrders.IdAt(SeedOrders.ReadRow);
+        var writtenId = SeedOrders.IdAt(SeedOrders.WrittenRow);
+
+        var natives = new List<(
+            string Library,
+            Func<OrderId, Task<int>> Version,
+            Func<OrderId, Task<int>> StampNotes
+        )>
+        {
+            ("Torpor", stores.Torpor.VersionAsync, stores.Torpor.StampNotesAsync),
+            ("EF Core", stores.EfCore.VersionAsync, stores.EfCore.StampNotesAsync),
+            ("Dapper", stores.Dapper.VersionAsync, stores.Dapper.StampNotesAsync),
+            ("Dapper.AOT", stores.DapperAot.VersionAsync, stores.DapperAot.StampNotesAsync),
+            ("NHibernate", stores.NHibernate.VersionAsync, stores.NHibernate.StampNotesAsync),
+        };
+
+        await using var dataSource = NpgsqlDataSource.Create(connectionString);
+
+        var originalNotes = await ReadNotesAsync(dataSource, writtenId);
+
+        try
+        {
+            foreach (var (library, version, stampNotes) in natives)
+            {
+                var actualVersion = await version(readId);
+
+                if (actualVersion != SeedOrders.Version)
+                {
+                    throw new InvalidOperationException(
+                        $"{library} read version {actualVersion} through native SQL (expected {SeedOrders.Version})."
+                    );
+                }
+
+                await RestoreNotesAsync(dataSource, writtenId, originalNotes);
+
+                var affected = await stampNotes(writtenId);
+                var notes = await ReadNotesAsync(dataSource, writtenId);
+
+                if (affected != 1 || notes != OrderNotes.Stamped)
+                {
+                    throw new InvalidOperationException(
+                        $"{library} affected {affected} row(s) (expected 1) and left the notes '{notes}' after a native UPDATE (expected '{OrderNotes.Stamped}')."
+                    );
+                }
+
+                Console.WriteLine(
+                    $"// Verified: {library} reads the version and runs a native UPDATE that affects 1 row and stores the notes"
+                );
+            }
+        }
+        finally
+        {
+            await RestoreNotesAsync(dataSource, writtenId, originalNotes);
+        }
+    }
+
+    private static async Task RestoreNotesAsync(
+        NpgsqlDataSource dataSource,
+        OrderId id,
+        string? notes
+    )
+    {
+        await using var command = dataSource.CreateCommand(
+            "UPDATE orders SET notes = $1 WHERE id = $2"
+        );
+
+        command.Parameters.Add(new NpgsqlParameter<string?> { TypedValue = notes });
+        command.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = id.Value });
+
+        await command.ExecuteNonQueryAsync();
     }
 
     private static async Task<long> CountInsertedAsync(NpgsqlDataSource dataSource)

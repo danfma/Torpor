@@ -108,4 +108,24 @@ public sealed class DapperOrderStore(NpgsqlDataSource dataSource)
 
         OrderRestoration.Restore(row);
     }
+
+    public async Task<int> VersionAsync(OrderId id)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync();
+
+        return await connection.QuerySingleAsync<int>(
+            OrderSql.SelectVersion,
+            new { Id = id.Value }
+        );
+    }
+
+    public async Task<int> StampNotesAsync(OrderId id)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync();
+
+        return await connection.ExecuteAsync(
+            OrderSql.UpdateNotes,
+            new { Notes = OrderNotes.Stamped, Id = id.Value }
+        );
+    }
 }
