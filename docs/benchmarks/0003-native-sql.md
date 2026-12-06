@@ -13,14 +13,17 @@ before any benchmark process starts (`StoreVerification.VerifyNativeSqlAsync`).
 
 | Class | Statement | Torpor | Dapper, Dapper.AOT | EF Core | NHibernate |
 |---|---|---|---|---|---|
-| `UniqueResultBenchmarks` | `SELECT version FROM orders WHERE id = $1` (the seeded read row) | `CreateSQLQuery($"…{id}").UniqueResultAsync<int>()` | `QuerySingleAsync<int>` | `Database.SqlQuery<int>($"… AS \"Value\" …").SingleAsync()`, which EF wraps in a `LIMIT 2` subquery | `CreateSQLQuery(…).SetGuid(…).UniqueResultAsync<int>()`, stateless session |
+| `UniqueResultBenchmarks` | `SELECT version FROM orders WHERE id = $1` (the seeded read row) | `CreateSQLQuery($"…{id.Value}").UniqueResultAsync<int>()` | `QuerySingleAsync<int>` | `Database.SqlQuery<int>($"… AS \"Value\" …").SingleAsync()`, which EF wraps in a `LIMIT 2` subquery | `CreateSQLQuery(…).SetGuid(…).UniqueResultAsync<int>()`, stateless session |
 | `ExecuteUpdateBenchmarks` | `UPDATE orders SET notes = $1 WHERE id = $2` (the written row) | `CreateSQLQuery($"…").ExecuteUpdateAsync()` | `ExecuteAsync` | `Database.ExecuteSqlAsync($"…")` | `CreateSQLQuery(…).ExecuteUpdateAsync()`, stateless session |
 
 - Torpor's session is clean, so under `FlushMode.Auto` the statement runs alone in autocommit: the
   flush policy scans the (empty) tracked entities and begins no transaction (ADR-0006,
   Decision 9). NHibernate runs in a stateless session, as its other read paths here do; a stateful
   one would add its own flush checks.
-- Every contender binds the identifier as a `uuid` parameter. EF Core is the runtime-built model
+- Every contender binds the identifier as a `uuid` parameter. Torpor interpolates `{id.Value}`, the
+  raw `Guid`, as the others pass `id.Value`; so its hole takes the value conversions' miss path
+  (one array read, then `Add<Guid>`) and calls no converter. Binding `{id}`, the `OrderId` value
+  object, would add one virtual call to its converter. EF Core is the runtime-built model
   (raw SQL does not use the compiled model).
 
 ## Runs
@@ -53,6 +56,10 @@ before any benchmark process starts (`StoreVerification.VerifyNativeSqlAsync`).
 
 ### `UniqueResult<int>`, Native AOT x64
 
+**Contaminated, do not cite.** This run shared its time window with the first JIT run on another
+sandbox, which was interrupted and discarded, and it ran before the review fixes. It is kept for the
+record only.
+
 | Contender | P50 | Mean | StdDev | Allocated | Ratio (mean) |
 |---|---:|---:|---:|---:|---:|
 | **Torpor** | 181.1 µs | 183.1 µs | 12.7 µs | 2.92 KB | 1.00 |
@@ -70,6 +77,8 @@ before any benchmark process starts (`StoreVerification.VerifyNativeSqlAsync`).
 
 ### `ExecuteUpdate`, Native AOT x64
 
+**Contaminated, do not cite** (same run as above).
+
 | Contender | P50 | Mean | StdDev | Allocated | Ratio (mean) |
 |---|---:|---:|---:|---:|---:|
 | **Torpor** | 453.9 µs | 433.3 µs | 73.5 µs | 3.03 KB | 1.00 (RatioSD 0.29) |
@@ -77,19 +86,22 @@ before any benchmark process starts (`StoreVerification.VerifyNativeSqlAsync`).
 
 ## Reading
 
-- **`UniqueResult<int>` runs level with Dapper.** Under JIT, Torpor's P50 is 1.6% above Dapper's
-  and 5% above Dapper.AOT's, within the inter-sandbox noise benchmark 0002 measured; under Native
-  AOT it is 8% below Dapper.AOT's. It allocates 0.09 KB more than Dapper under JIT (2.63 against
-  2.54 KB; the same as Dapper.AOT) and 0.13 KB more than Dapper.AOT under Native AOT. EF Core
-  allocates 4.2 times as much and NHibernate 10 times.
-- **`ExecuteUpdate` is not conclusive.** Every contender but one is multimodal in both runs
-  (StdDev 73 to 115 µs on means of 240 to 430 µs, P95 near 480 µs for all of them), so the
-  ordering is set by which mode each launch landed in, not by the library. The common cost is a
-  write that waits on the server (WAL flush in a 2-CPU container). Allocations are stable and
-  comparable: Torpor 2.89 KB against Dapper's 2.87 KB (JIT) and 3.03 against Dapper.AOT's
-  2.98 KB (Native AOT). Before any claim about time, `ExecuteUpdate` needs more launches, or a
-  server configured to make the write latency stable (`synchronous_commit = off` for the benchmark
-  database), measured on both sides.
+- **`UniqueResult<int>` under JIT is level with Dapper, and 5% slower than Dapper.AOT.** In the
+  same run on the same sandbox, Torpor's P50 is 1.6% above Dapper's (178.7 against 175.9 µs) and
+  5.1% above Dapper.AOT's (170.0 µs), with standard deviations of 6.6 and 6.8 µs. The gap to
+  Dapper.AOT is a real within-run difference, not noise from another sandbox; its cause is not
+  isolated here (candidates: the session open and dispose, and the flush policy's scan, which
+  Dapper.AOT does not have). Torpor allocates 0.09 KB more than Dapper (2.63 against 2.54 KB) and
+  the same as Dapper.AOT. EF Core allocates 4.2 times as much and NHibernate 10 times. No Native
+  AOT comparison is claimed (the table above is contaminated).
+- **`ExecuteUpdate` is not conclusive.** Under JIT, four of the five contenders (Torpor, Dapper,
+  EF Core, NHibernate) have standard deviations of 78 to 115 µs on means of 275 to 349 µs, and
+  medians well below their means, which points at a multimodal distribution; Dapper.AOT is the
+  exception (22.7 µs on 237.2 µs). The ordering then depends on which mode each launch landed in.
+  The common cost is a write that waits on the server (a WAL flush in a 2-CPU container).
+  Allocations are stable and comparable: Torpor 2.89 KB against Dapper's 2.87 KB. Before any claim
+  about time, `ExecuteUpdate` needs more launches, or a server configured to make the write latency
+  stable (`synchronous_commit = off` for the benchmark database), measured for every contender.
 - **What Torpor's numbers include.** The session open and dispose, the flush policy's scan of an
   empty session, the handler (pooled text buffer, generic binding through the value conversions)
   and the single-use query object. A clean session adds no transaction and no extra round trip.

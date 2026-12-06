@@ -512,30 +512,31 @@ To continue with zero context:
 - **csharpier.** Judge `dotnet csharpier check .` by its exit code, not by its last line.
 
 ## Phase 4: native SQL, scalars and commands
-Status: Not started
+Status: Complete (with an accepted per-session allocation: get by id 4.05 KB against `main`'s
+4.04 KB; see the Phase Summary)
 
-- [ ] `ISession.CreateSQLQuery(ref SqlQueryHandler)` and the `[EditorBrowsable(Never)]` seam
+- [x] `ISession.CreateSQLQuery(ref SqlQueryHandler)` and the `[EditorBrowsable(Never)]` seam
   `PrepareSQLQuery()` (ADR-0006 Decisions 3 and 6): generic, non-boxing holes into
   `IParameterBinder`; NULLs per Decision 4. `PreparedSqlQuery` carries its origin session:
   `CreateSQLQuery` throws `ArgumentException` for a handler with no prepared query
   (`default(SqlQueryHandler)`, or one already consumed) and `InvalidOperationException` for one
   prepared by another session.
-- [ ] The core's nullable set (Decision 4): exactly `bool?`, `byte?`, `short?`, `int?`, `long?`,
+- [x] The core's nullable set (Decision 4): exactly `bool?`, `byte?`, `short?`, `int?`, `long?`,
   `float?`, `double?`, `decimal?`, `char?`, `Guid?`, `DateTime?`, `sbyte?`, `DateTimeOffset?`,
   `DateOnly?`, `TimeOnly?`, `TimeSpan?` (16), owned by `Torpor.Conversion`, plus value objects'
   `AddStructConversion`; any other `Nullable<X>` as an unconstrained-`T` hole or a scalar read
   throws `NotSupportedException` before any I/O.
-- [ ] Query lifecycle (Decision 3): usability checked in the handler's constructor and again by
+- [x] Query lifecycle (Decision 3): usability checked in the handler's constructor and again by
   every result method before any flush, open or execution; single use (a second execution throws
   `InvalidOperationException`); the query disposes its command idempotently after execution and on
   any pre-execution failure; the session tracks no query (an unexecuted one goes to the GC);
   check whether `NpgsqlCommand` suppresses `Component`'s finalizer and record it; a failing
   `AppendFormatted` returns the pooled buffer and disposes the command before rethrowing.
-- [ ] `SessionConnection` split (Decision 3): created on first command, opened at first
+- [x] `SessionConnection` split (Decision 3): created on first command, opened at first
   execution, "opened" tracked separately; never reopen a connection that was opened and is no
   longer `Open`; a failed or cancelled first open is retried on the same object; enlist at
   execution.
-- [ ] Value conversions (Decision 5): `ValueConversions`, `ValueSlot<T>` and the entries in
+- [x] Value conversions (Decision 5): `ValueConversions`, `ValueSlot<T>` and the entries in
   `Torpor.Conversion` (no reference to `Torpor.Sessions`; `CompiledCatalog` holds the instance);
   `MappingCatalog.AddStructConversion` (registers `T` and `T?` atomically), `AddClassConversion`
   and `AddComponent` forward to its builder, and throw `ArgumentException` for a provider-type
@@ -545,12 +546,12 @@ Status: Not started
   included (a generator test asserts its copy of the list equals the core's); idempotent for the same pair; ambiguous for two converters
   or a converter plus `AddComponent` on one `T`; `AddComponent<T>` marks `T` and `T?`, which throw
   "multi-column value object".
-- [ ] `ISQLQuery.UniqueResult<T>()`/`UniqueResultAsync<T>()` (own materializer, D5 rules, 2+ rows
+- [x] `ISQLQuery.UniqueResult<T>()`/`UniqueResultAsync<T>()` (own materializer, D5 rules, 2+ rows
   throw `NonUniqueResultException : InvalidOperationException`), `List<T>()`/`ListAsync<T>()`
   returning `IList<T?>` for single-column results, both rejecting a mapped entity type before any
   I/O ("use AddEntity<T>()"), and `ExecuteUpdate`/`ExecuteUpdateAsync`, joining the session's
   transaction when one is active.
-- [ ] `FlushMode` on the session (`Auto` default, `Commit`, `Manual`; setter validates
+- [x] `FlushMode` on the session (`Auto` default, `Commit`, `Manual`; setter validates
   `Enum.IsDefined`) with `FlushPolicy.ExecutionFor(StatementKind, inTransaction)` choosing
   `ExecuteOnly`, `FlushThenExecute`, `FlushWithStatement` or `RejectPendingThenExecute`
   (Decision 9). Without an explicit transaction, `List`, `UniqueResult` and `ExecuteUpdate` wrap
@@ -560,8 +561,8 @@ Status: Not started
   [Async]` delegates to `FlushPolicy.BeforeCommit[Async]` (`Manual` does nothing), and
   `ITransactionOwner` and `SessionTransaction`'s flush call stay unchanged (Phase 5 gives
   `SessionTransaction` the `OpenReaderGuard` and updates its doc comment).
-- [ ] Rollback-only boundary of Decision 10 for native statements.
-- [ ] Generalize the driver I/O boundary that Phase 2 wrote inline in `Session.Load`/`LoadAsync`:
+- [x] Rollback-only boundary of Decision 10 for native statements.
+- [x] Generalize the driver I/O boundary that Phase 2 wrote inline in `Session.Load`/`LoadAsync`:
   - Make it the native-statement I/O boundary, named for that role, not just reads. Cover
     `ExecuteNonQuery*` (Decision 10).
   - No per-call async wrapper: the boundary is a try/catch or exception filter inside the async
@@ -597,7 +598,7 @@ Status: Not started
     `Session`.
   - A port contract test, reused by every `IParameterBinder` adapter (today the Npgsql binder),
     that `Add<T>` and `AddNull<T>` reject `Nullable<X>` (Decision 4).
-- [ ] Scenarios: parameter types (value objects, nullable values, `{(int?)null} IS NULL`, a
+- [x] Scenarios: parameter types (value objects, nullable values, `{(int?)null} IS NULL`, a
   generic helper with `T = int?`), placeholders, `UniqueResult<int>` vs `UniqueResult<int?>` on
   SQL `NULL` and on 0 rows, 2+ rows, transaction joining, auto-flush before the statement,
   `Manual` and `Commit` skipping it, `Manual` not flushing at commit, `ExecuteUpdate` with pending
@@ -620,8 +621,68 @@ Status: Not started
 - Same-run benchmark of `UniqueResult<T>` and `ExecuteUpdate` against Dapper, EF Core and NHibernate
   raw SQL: time and allocated bytes in a new section of the benchmark report.
 
+Result (2026-12-06), at the branch head after the review fixes (`5588f9b`):
+
+- csharpier exit 0; `dotnet build Torpor.slnx -c Release --no-incremental` 0 warnings, 0 errors;
+  `dotnet test --solution Torpor.slnx -c Release` 1484 tests, 0 failed (115 skipped: the Native
+  AOT suite, which runs through its script); `scripts/test-npgsql-aot.sh` exit 0, 119/119, 0 IL
+  warnings. `Torpor.Generators.Tests` pass (slice B's generated registrations).
+- **Mutations** (each confirmed applied, its build at 0 errors, then restored and rebuilt):
+  - auto-flush removed (`AutoFlushPolicy.ExecutionFor` returning `ExecuteOnly`): 10 of 54 native
+    SQL scenarios and 6 of 21 fake-database query tests failed (the auto-flush, implicit
+    transaction and failed-statement cases);
+  - flush left unwrapped (option (i), `FlushWithStatement` flushing in autocommit): 8 of 54
+    scenarios failed;
+  - review item, `SessionTransaction.CommitAsync` without its token check:
+    `ACancelledCommitSendsNothingAndKeepsTheTransactionActive(Manual)` failed, and only it.
+- **Benchmark:** `docs/benchmarks/0003-native-sql.md`, same-run JIT (`UniqueResult<int>` level with
+  Dapper, 5% slower than Dapper.AOT; `ExecuteUpdate` inconclusive, multimodal for four of five
+  contenders) and Native AOT tables, with sandbox names, and the implicit transaction's round trips.
+- **Get by id (local, Apple M1 Pro):** time passes on the median of four interleaved rounds
+  (326.4 against 330.7 µs; identity-map hits faster too). Allocations: 4.05 KB on the branch
+  against 3.89 to 4.04 KB on `main` in the gate, and still 4.05 against 4.04 KB in a guarded
+  short rerun after the review dropped `Session`'s `_conversions` field (`caba967`, load 3.38 and
+  3.60). **Decision (coordinator, 2026-12-06): accepted.** 4.05 KB is within `main`'s own earlier
+  measured values (benchmark 0002's gate recorded 4.05 KB on `main`), and the cost is per session,
+  not per query or row: `Session` holds the flush policy (8 B).
+
 ### Phase Summary
-_(write when phase completes)_
+
+Done in three slices, each its own pull request: A (#33: `QueryCommand`, `IMaterializer.Begin`,
+the statement failure reactions, the `SessionConnection` split), B (#34: `ValueConversions` and
+the core's nullable set, generated registrations) and C (this branch).
+
+Slice C delivered:
+
+- `ISession.FlushMode` (`Auto`, `Commit`, `Manual`) over `Torpor.Sessions.Flushing`: one
+  `FlushPolicy` per mode picks a `QueryExecution` (`ExecuteOnly`, `FlushThenExecute`,
+  `FlushWithStatement`, `RejectPendingThenExecute`) and runs the before-commit flush. The hooks are
+  non-generic; `ITransactionOwner` and `SessionTransaction` are unchanged apart from the token
+  check in `CommitAsync`.
+- `ISession.CreateSQLQuery(ref SqlQueryHandler)` and `PrepareSQLQuery()`; `ISQLQuery` with
+  `UniqueResult<T>`, `List<T>` and `ExecuteUpdate`, sync and async; `NonUniqueResultException`.
+- `QueryRun`, the execution sequence every query type reuses: it owns the command, runs the flush
+  hooks around `QueryCommand`, and ends a successful call with the statement's `Complete` step,
+  where Phase 5 publishes staged entities. Its clean asynchronous path adds no state machine
+  (`QueryRunShapeTests`).
+- Decisions recorded in ADR-0006 (Decisions 3, 4, 6, 7, 9 and 12): `PreparedSqlQuery` as a
+  struct; dispose exactly once (Npgsql reuses disposed commands); a mapped entity marked in the
+  value conversions; exactly one column; usage errors thrown from async calls, a cancelled token
+  leaving the query usable; the `FlushMode` getter never throwing; the compiler-facing calls in the
+  binary contract; `BEGIN` costing no round trip (Npgsql prepends it), so the implicit transaction
+  costs one `COMMIT` round trip, only with pending writes.
+
+For Phase 5:
+
+- Streams: only the policy's `RejectPendingThenExecute` exists and is unit-tested
+  (`FlushPolicyTests`). `AsyncEnumerable` must take `ExecutionFor(StatementKind.Stream)` and run
+  `BeforeStatementAsync` on the first `MoveNextAsync`, before any open; the plan's scenario "a
+  stream with pending writes outside a transaction" moves there.
+- Entity results: a statement type whose `CompletesOnSuccess` is true publishes the staging set in
+  `Complete`; `QueryRun` already calls it after the implicit commit on every path.
+- Open items carried: `ExecuteUpdate`'s timing needs a stable write latency to compare; the gap of
+  `UniqueResult` to Dapper.AOT under JIT (5%) is not isolated; mapped identifiers in native SQL and
+  typed accessors are in the spec backlog (#31, #35).
 
 ## Phase 5: native SQL, tracked entity results
 Status: Not started
