@@ -434,6 +434,42 @@ so the JIT differences above are dominated by noise.
   509.1 ns, against 511.4 and 501.0 ns at `a98d91b` in other sandboxes, within the cross-sandbox
   spread of identical rows (Torpor `OrderedColumns` moved 473.3 to 482.4 ns across the same runs).
 
+### `main` against the branch after `6db724f`
+
+- **Why.** The gate's "no regression against `main`" half had not been rerun after `a98d91b` and
+  `6db724f`. One run each, JIT and Native AOT, four sandboxes started together.
+- **Harness.** `main` ran from `be83d40`, an unpublished commit on top of `a88a65e` that copies the
+  branch's `benchmarks/Torpor.Benchmarks/Hydration` at `3c74ad1` unchanged. The branch ran from
+  `3c74ad1`. Every measured row is the same code on both sides: the rows reach only the generated
+  persistence, the replicas in the harness and `EntityEntryTable.TryFindIndex`, none of which the
+  branch changed (its changes are in the real `Materialize`, the resolver, the cache, the
+  `EntityShape` check and the generator).
+
+| P50 (ns) | `main` JIT | branch JIT | `main` Native AOT | branch Native AOT |
+|---|---:|---:|---:|---:|
+| Torpor (`OrderedColumns`) | 337.6 | 331.4 | 501.3 | 477.0 |
+| Torpor (`ColumnMap`) | 328.8 | 332.7 | 497.1 | 485.8 |
+| TorporThroughTracker | 324.5 | 340.2 | 509.4 | 485.2 |
+| **TorporMaterialize** | 345.0 | 363.8 | 525.0 | 508.7 |
+| Hand-written, sealed | 315.5 | 319.9 | 482.9 | 470.0 |
+| Hand-written, `DbDataReader` | 323.7 | 325.5 | 497.4 | 476.0 |
+| **Hand-written, tracked** | 349.5 | 351.8 | 519.9 | 493.7 (spread 135.5) |
+| **TorporMaterialize against tracked** | −1.29% | +3.41% | +0.98% | +3.04% |
+
+Sandboxes: `main` JIT `torpor-bench-20261206-191655-54963-6314`, branch JIT
+`torpor-bench-20261206-191654-54966-7223`, `main` Native AOT
+`torpor-bench-20261206-191655-54965-7223`, branch Native AOT
+`torpor-bench-20261206-191654-54968-8132`. Every row allocates 272 B on both sides.
+
+- **No regression against `main` is established.** Branch minus `main` for `TorporMaterialize` is
+  +18.8 ns (JIT) and −16.3 ns (Native AOT), while rows of identical code move by as much between
+  the two sandboxes: Torpor (`OrderedColumns`) −6.2 and −24.3 ns, `TorporThroughTracker` +15.7 and
+  −24.2 ns.
+- **The same code passes the gate on `main`'s sandboxes** (−1.29% JIT, +0.98% Native AOT) and
+  misses it on the branch's (+3.41%, +3.04%; the branch's tracked row has an outlier launch,
+  spread 135.5 ns). So the gate ratio itself moves by 2 to 5 points between sandboxes here, which
+  bounds how much the accepted exception above can be read as a measured cost.
+
 ## Local JIT gate: get by id must not regress
 
 - Run on 2026-12-06 on the owner's Apple M1 Pro: `scripts/run-benchmarks.sh --filter

@@ -1101,6 +1101,12 @@ static abstract TEntity Hydrate<TColumns>(DbDataReader reader, TColumns columns,
       condition: slice B's `ColumnMap` variant of the baseline and its probe investigation.
       Phase 3's exception stays accepted with its cause named; the canonical overhead does not
       decide this gate (the path without the probe had no residual).
+    - **No regression against `main` (rerun at `3c74ad1`, one run each, same harness on both
+      sides):** not established. `TorporMaterialize`'s P50 differs by +18.8 ns (JIT) and −16.3 ns
+      (Native AOT), within how far identical rows move between the two sandboxes (up to 24 ns).
+      The same code is within 2% of `HandWrittenTracked` on `main`'s sandboxes (−1.29%, +0.98%) and
+      outside it on the branch's (+3.41%, +3.04%), so the gate ratio moves 2 to 5 points between
+      sandboxes (benchmark 0004).
 - **The key is read once.** `Hydrate` receives the identifier and never reads or converts the key
   column again.
   - On `Get(requestedId)`, the map was already missed for `requestedId`. It calls `ReadId`, the

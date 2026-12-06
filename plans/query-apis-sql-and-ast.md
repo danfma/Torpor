@@ -511,6 +511,10 @@ Key decisions:
       shown to reduce the cost. Exit condition: slice B's `ColumnMap` variant of the baseline and
       its probe investigation. The contract option stays open for the owner, worth at most about
       2 ns per row (removal measured on arm64 only; x64 n/a).
+    - *No regression against `main`* (rerun at `3c74ad1`, one JIT and one Native AOT run per
+      side, same harness): not established; `TorporMaterialize` moved +18.8 and −16.3 ns, within
+      how far identical rows moved between the sandboxes. The same code met the gate on `main`'s
+      sandboxes (−1.29%, +0.98%) and missed it on the branch's (+3.41%, +3.04%).
     - *Local gate:* get by id and the async hit pass; the sync hit is a formal miss by 0.05 ns,
       accepted by the supervisor under delegation as noise on an untouched path.
 - **`IProjection.Read` keeps the concrete `ColumnMap`,** because a projection always matches by
