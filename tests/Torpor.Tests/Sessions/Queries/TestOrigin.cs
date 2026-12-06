@@ -22,4 +22,7 @@ internal sealed class TestOrigin(
     public void ThrowIfUnusable() { }
 
     public QueryExecution ExecutionFor(StatementKind kind) => execution;
+
+    public EntityRows<TEntity> EntityRowsOf<TEntity>(string commandText)
+        where TEntity : class => throw new NotSupportedException();
 }

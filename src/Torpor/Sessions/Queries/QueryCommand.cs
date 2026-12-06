@@ -62,6 +62,12 @@ internal readonly struct QueryCommand
         _transactions = transactions;
     }
 
+    /// <summary>
+    /// Disposes the command of a statement that fails before it executes it (ADR-0006, Decision 3:
+    /// the command is disposed exactly once, whatever happens). It does no I/O.
+    /// </summary>
+    public void Abandon() => _command.Dispose();
+
     /// <summary>Executes the command and reads its rows into <paramref name="materializer"/>.</summary>
     /// <typeparam name="TResult">The result of the execution.</typeparam>
     /// <typeparam name="TMaterializer">The materializer of the result's cardinality.</typeparam>

@@ -16,6 +16,9 @@ internal sealed class RecordingFlushTarget : IFlushTarget
     /// <summary>Gets or sets a value indicating whether committing the implicit transaction throws.</summary>
     public bool FailsCommit { get; init; }
 
+    /// <summary>Gets or sets an action run when the implicit transaction commits, before any injected failure.</summary>
+    public System.Action? OnCommit { get; init; }
+
     /// <summary>Gets the calls, in order, separated by commas.</summary>
     public string Calls => string.Join(",", _calls);
 
@@ -78,6 +81,8 @@ internal sealed class RecordingFlushTarget : IFlushTarget
 
     private void ThrowIfCommitFails()
     {
+        OnCommit?.Invoke();
+
         if (FailsCommit)
         {
             throw new System.InvalidOperationException("Injected commit failure.");

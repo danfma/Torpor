@@ -79,9 +79,12 @@ internal abstract class EntityTracker<TEntity> : EntityTracker
     /// </para>
     /// <para>
     /// Staging (ADR-0006, Decision 9) changes where a miss is tracked, not this signature: the entity
-    /// statement's execution opens a staging set on the tracker before its first row, drops it in
-    /// its own catch, and publishes it when the call succeeds. While one is open, a miss probes it
-    /// before hydrating and is added to it instead of the identity map.
+    /// statement's execution opens a staging set on the tracker (<see cref="OpenStaging"/>) before
+    /// its first row, drops it in its own catch (<see cref="DropStaged"/>), and publishes it when
+    /// the call succeeds (<see cref="PublishStaged"/>). While one is open, a miss probes it before
+    /// hydrating, so a duplicate row gives the staged instance; a new entity is added to it instead
+    /// of the identity map, after a second probe of the map that catches a key a converter added
+    /// while the row hydrated.
     /// </para>
     /// <para>
     /// A tracked entity is returned in any state (new, loaded, or being written by a flush), as
@@ -92,15 +95,39 @@ internal abstract class EntityTracker<TEntity> : EntityTracker
     /// <param name="reader">The reader positioned on the row.</param>
     /// <param name="columns">Where each shape column is in the result, resolved for its header.</param>
     /// <param name="added">
-    /// <see langword="true"/> when the row created a new entity, whether it was tracked or (once
-    /// staging exists) staged; <see langword="false"/> when it returned an entity already tracked
-    /// or staged. A stream needs it (Decision 9: a driver failure after a new entity discards the
-    /// session), at no extra call. Slice B's staging tests must cover a staged miss reporting
-    /// <see langword="true"/> and a staged duplicate reporting <see langword="false"/>.
+    /// <see langword="true"/> when the row created a new entity, whether it was tracked or
+    /// staged; <see langword="false"/> when it returned an entity already tracked or staged. A
+    /// stream needs it (Decision 9: a driver failure after a new entity discards the session), at
+    /// no extra call.
     /// </param>
-    /// <returns>The tracked entity.</returns>
-    /// <exception cref="InvalidOperationException">The row's key reads as null.</exception>
+    /// <returns>The tracked or staged entity.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// The row's key reads as null, or a converter added the row's key while it hydrated.
+    /// </exception>
     public abstract TEntity Materialize(DbDataReader reader, ColumnMap columns, out bool added);
+
+    /// <summary>
+    /// Opens the staging set of one query call (ADR-0006, Decision 9): until it is published or
+    /// dropped, <see cref="Materialize"/> stages the new entities instead of tracking them, and
+    /// <see cref="Add"/> of a staged key throws.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">
+    /// A set is already open: a query of this entity type is still reading its rows. The open set
+    /// is left as it is.
+    /// </exception>
+    public abstract void OpenStaging();
+
+    /// <summary>Drops the open staging set, if any: its entities are never tracked.</summary>
+    public abstract void DropStaged();
+
+    /// <summary>
+    /// Tracks every staged entity as loaded, all or nothing: it checks every staged key against the
+    /// identity map before it adds any. The set is closed whatever happens.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">
+    /// No set is open, or a staged key is tracked already; then nothing is published.
+    /// </exception>
+    public abstract void PublishStaged();
 }
 
 /// <summary>The per-session state of one entity type, as <c>Get</c> sees it.</summary>
@@ -157,6 +184,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
     private readonly EntityStatements _statements;
     private readonly EntityEntryTable<TEntity, TId, TSnapshot> _entries = new();
 
+    private StagedEntities<TEntity, TId, TSnapshot>? _staged;
     private int _pendingWrites;
 
     public EntityTracker(EntityStatements statements) => _statements = statements;
@@ -202,12 +230,50 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
             return _entries.EntityAt(index);
         }
 
+        if (_staged is { IsOpen: true } staged)
+        {
+            return Stage(staged, reader, columns, id, out added);
+        }
+
         var entity = TPersistence.Hydrate(reader, columns, id);
 
         _entries.AddLoaded(id, entity, TPersistence.Capture(entity));
         added = true;
 
         return entity;
+    }
+
+    public override void OpenStaging() => (_staged ??= new()).Open();
+
+    public override void DropStaged() => _staged?.Close();
+
+    public override void PublishStaged()
+    {
+        var staged = _staged is { IsOpen: true } open
+            ? open
+            : throw new InvalidOperationException("No staging set is open to publish.");
+
+        try
+        {
+            for (var index = 0; index < staged.Count; index++)
+            {
+                if (_entries.TryFindIndex(staged.At(index).Id, out _))
+                {
+                    throw AlreadyTracked(staged.At(index).Id);
+                }
+            }
+
+            for (var index = 0; index < staged.Count; index++)
+            {
+                var entry = staged.At(index);
+
+                _entries.AddLoaded(entry.Id, entry.Entity, entry.Snapshot);
+            }
+        }
+        finally
+        {
+            staged.Close();
+        }
     }
 
     public override void Add(TEntity entity)
@@ -218,6 +284,14 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
 
         if (!_entries.TryFindIndex(id, out var index))
         {
+            // A staged key is reserved while its query call is open (ADR-0006, Decision 9).
+            if (_staged is { IsOpen: true } staged && staged.Contains(id))
+            {
+                throw new InvalidOperationException(
+                    $"An instance of '{typeof(TEntity).FullName}' with identifier '{id}' is being read by a query of this session; add it after the query returns."
+                );
+            }
+
             _entries.AddNew(id, entity);
 
             return;
@@ -225,9 +299,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
 
         if (!ReferenceEquals(_entries.EntityAt(index), entity))
         {
-            throw new InvalidOperationException(
-                $"Another instance of '{typeof(TEntity).FullName}' with identifier '{id}' is already tracked by this session."
-            );
+            throw AlreadyTracked(id);
         }
     }
 
@@ -346,6 +418,44 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
         _entries.SetState(index, state);
         _pendingWrites++;
     }
+
+    /// <summary>
+    /// The staged half of <see cref="Materialize"/>: a duplicate row of the call gives the staged
+    /// instance; a new row is hydrated, then the identity map is probed again, because a converter
+    /// may have added the row's key while it hydrated, and only then staged.
+    /// </summary>
+    private TEntity Stage(
+        StagedEntities<TEntity, TId, TSnapshot> staged,
+        DbDataReader reader,
+        ColumnMap columns,
+        TId id,
+        out bool added
+    )
+    {
+        if (staged.TryFind(id, out var duplicate))
+        {
+            added = false;
+
+            return duplicate;
+        }
+
+        var entity = TPersistence.Hydrate(reader, columns, id);
+
+        if (_entries.TryFindIndex(id, out _))
+        {
+            throw AlreadyTracked(id);
+        }
+
+        staged.Add(id, entity, TPersistence.Capture(entity));
+        added = true;
+
+        return entity;
+    }
+
+    private static InvalidOperationException AlreadyTracked(TId id) =>
+        new(
+            $"Another instance of '{typeof(TEntity).FullName}' with identifier '{id}' is already tracked by this session."
+        );
 
     /// <summary>
     /// A persistence that is not generated, or a converter that breaks its contract, can return a

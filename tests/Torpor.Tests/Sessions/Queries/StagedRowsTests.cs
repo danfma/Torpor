@@ -1,0 +1,215 @@
+using System;
+using System.Collections.Generic;
+using System.Data;
+using System.Threading;
+using System.Threading.Tasks;
+using Torpor.Sessions;
+using Torpor.Sessions.Flushing;
+using Torpor.Sessions.Queries;
+using Torpor.Sessions.Tracking;
+using Torpor.Tests.Sessions.Fakes;
+using Torpor.Tests.Sessions.Flushing;
+using static Torpor.Tests.Sessions.Fakes.Widgets;
+
+namespace Torpor.Tests.Sessions.Queries;
+
+/// <summary>
+/// The entity statement that owns a call's staging set (ADR-0006, Decision 9), run through
+/// <see cref="QueryRun"/>: it publishes the set after the implicit commit, drops it when the call
+/// fails, leaves it unpublished when the commit fails, and a nested open fails without dropping the
+/// outer set.
+/// </summary>
+public sealed class StagedRowsTests
+{
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ASuccessfulCallPublishesOnlyAfterTheImplicitCommit(bool asynchronous)
+    {
+        var tracker = NewTracker();
+        var trackedAtCommit = true;
+        var log = new RecordingFlushTarget
+        {
+            Pending = true,
+            OnCommit = () => trackedAtCommit = tracker.TryFind("a", out _),
+        };
+
+        var widgets = await Run(
+            new ScriptedDriver { Rows = 1 },
+            log,
+            tracker,
+            asynchronous,
+            ("a", "first")
+        );
+
+        await Assert.That(trackedAtCommit).IsFalse();
+        await Assert.That(tracker.TryFind("a", out var tracked)).IsTrue();
+        await Assert.That(tracked).IsSameReferenceAs(widgets[0]);
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task AFailedCommitPublishesNothing(bool asynchronous)
+    {
+        var tracker = NewTracker();
+        var log = new RecordingFlushTarget { Pending = true, FailsCommit = true };
+
+        await Assert
+            .That(async () =>
+                await Run(
+                    new ScriptedDriver { Rows = 1 },
+                    log,
+                    tracker,
+                    asynchronous,
+                    ("a", "first")
+                )
+            )
+            .Throws<InvalidOperationException>()
+            .WithMessage("Injected commit failure.");
+
+        await Assert.That(tracker.TryFind("a", out _)).IsFalse();
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task AFailedRowDropsTheSetSoTheNextCallCanOpenOne(bool asynchronous)
+    {
+        var tracker = NewTracker();
+        var log = new RecordingFlushTarget();
+
+        await Assert
+            .That(async () =>
+                await Run(
+                    new ScriptedDriver { Rows = 2 },
+                    log,
+                    tracker,
+                    asynchronous,
+                    ("a", "first"),
+                    ("b", null)
+                )
+            )
+            .Throws<InvalidCastException>();
+
+        await Assert.That(tracker.TryFind("a", out _)).IsFalse();
+
+        tracker.Add(new Widget("a", "no reservation left"));
+
+        var widgets = await Run(
+            new ScriptedDriver { Rows = 1 },
+            log,
+            tracker,
+            asynchronous,
+            ("b", "second")
+        );
+
+        await Assert.That(tracker.TryFind("b", out var tracked)).IsTrue();
+        await Assert.That(tracked).IsSameReferenceAs(widgets[0]);
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ADriverFailureWhileReadingDropsTheSet(bool asynchronous)
+    {
+        var tracker = NewTracker();
+        var driver = new ScriptedDriver { Rows = 2, FailsReadAt = 1 };
+
+        await Assert
+            .That(async () =>
+                await Run(
+                    driver,
+                    new RecordingFlushTarget(),
+                    tracker,
+                    asynchronous,
+                    ("a", "first"),
+                    ("b", "second")
+                )
+            )
+            .Throws<InvalidOperationException>()
+            .WithMessage("Injected read failure.");
+
+        await Assert.That(tracker.TryFind("a", out _)).IsFalse();
+
+        tracker.OpenStaging();
+        tracker.DropStaged();
+    }
+
+    /// <summary>
+    /// A nested call of the same entity type, while the outer call's set is open: it throws from its
+    /// own open, before any driver call, disposes its command, and leaves the outer set as it was.
+    /// </summary>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ANestedCallThrowsAlreadyOpenAndKeepsTheOuterSet(bool asynchronous)
+    {
+        var tracker = NewTracker();
+        var driver = new ScriptedDriver { Rows = 1 };
+
+        tracker.OpenStaging();
+
+        var outer = tracker.Materialize(
+            new OneRowReader(["name", "id"], ["outer", "a"]),
+            Map(1, 0),
+            out _
+        );
+
+        await Assert
+            .That(async () =>
+                await Run(
+                    driver,
+                    new RecordingFlushTarget(),
+                    tracker,
+                    asynchronous,
+                    ("b", "nested")
+                )
+            )
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("already open");
+
+        await Assert.That(driver.Events).IsEqualTo("");
+        await Assert.That(driver.CommandsDisposed).IsEqualTo(1);
+
+        tracker.PublishStaged();
+
+        await Assert.That(tracker.TryFind("a", out var tracked)).IsTrue();
+        await Assert.That(tracked).IsSameReferenceAs(outer);
+        await Assert.That(tracker.TryFind("b", out _)).IsFalse();
+    }
+
+    private static async ValueTask<IList<Widget>> Run(
+        ScriptedDriver driver,
+        RecordingFlushTarget log,
+        EntityTracker<Widget> tracker,
+        bool asynchronous,
+        params (string Id, string? Name)[] rows
+    )
+    {
+        using var connection = new SessionConnection(new ScriptedDataSource(driver));
+        var origin = new TestOrigin(connection, log, FlushWithStatement.Instance);
+        var statement = new StagedRows<Widget, IList<Widget>, WidgetRows>(
+            tracker,
+            new MaterializedRows<IList<Widget>, WidgetRows>(
+                new WidgetRows(tracker, rows),
+                CommandBehavior.Default
+            )
+        );
+
+        return asynchronous
+            ? await QueryRun.RunAsync<IList<Widget>, StagedRows<Widget, IList<Widget>, WidgetRows>>(
+                origin,
+                connection.CreateCommand(),
+                statement,
+                StatementKind.Query,
+                CancellationToken.None
+            )
+            : QueryRun.Run<IList<Widget>, StagedRows<Widget, IList<Widget>, WidgetRows>>(
+                origin,
+                connection.CreateCommand(),
+                statement,
+                StatementKind.Query
+            );
+    }
+}

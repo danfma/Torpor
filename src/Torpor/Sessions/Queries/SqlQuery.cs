@@ -83,6 +83,16 @@ internal sealed class SqlQuery : ISQLQuery
     /// <summary>Disposes the command of a query that will never run.</summary>
     public void Abandon() => TakeCommand()?.Dispose();
 
+    public ISQLQuery<TEntity> AddEntity<TEntity>()
+        where TEntity : class
+    {
+        EnsureRunnable();
+
+        var rows = EntityRowsOrAbandon<TEntity>();
+
+        return new SqlEntityQuery<TEntity>(_origin, Take(), rows);
+    }
+
     public T? UniqueResult<T>() =>
         QueryRun.Run<T?, MaterializedRows<T?, UniqueScalar<T>>>(
             _origin,
@@ -197,6 +207,26 @@ internal sealed class SqlQuery : ISQLQuery
         }
     }
 
+    /// <summary>
+    /// Finds how the rows become entities of <typeparamref name="TEntity"/>, with the command's
+    /// text as the key of its column map; an unmapped type spends the query and disposes the
+    /// command.
+    /// </summary>
+    private EntityRows<TEntity> EntityRowsOrAbandon<TEntity>()
+        where TEntity : class
+    {
+        try
+        {
+            return _origin.EntityRowsOf<TEntity>(_command!.CommandText);
+        }
+        catch
+        {
+            Abandon();
+
+            throw;
+        }
+    }
+
     /// <summary>Checks the query and takes its command for a synchronous execution.</summary>
     private DbCommand Start()
     {
@@ -228,8 +258,10 @@ internal sealed class SqlQuery : ISQLQuery
         return command;
     }
 
-    private static InvalidOperationException AlreadyUsed() =>
+    /// <summary>The error of a query already executed, or consumed by <see cref="AddEntity{TEntity}"/>.</summary>
+    /// <returns>The exception.</returns>
+    internal static InvalidOperationException AlreadyUsed() =>
         new(
-            "This query was already used: a query executes once. Build a new one with CreateSQLQuery."
+            "This query was already used: a query executes once, and AddEntity hands it over to the query it returns. Build a new one with CreateSQLQuery."
         );
 }

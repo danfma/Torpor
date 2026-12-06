@@ -252,6 +252,9 @@ internal sealed class Session
 
     void IQueryOrigin.ThrowIfUnusable() => ThrowIfUnusable();
 
+    EntityRows<TEntity> IQueryOrigin.EntityRowsOf<TEntity>(string commandText) =>
+        new(_trackers.For<TEntity>(), _trackers.ColumnMapsOf<TEntity>(), commandText);
+
     QueryExecution IQueryOrigin.ExecutionFor(StatementKind kind) =>
         _flushPolicy.ExecutionFor(kind, _transaction is not null);
 

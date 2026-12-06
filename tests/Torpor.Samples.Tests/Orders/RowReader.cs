@@ -17,17 +17,27 @@ namespace Torpor.Samples.Tests.Orders;
 /// <see cref="Read"/> returns false. With <c>failure</c>, its <see cref="Read"/> or its dispose
 /// throws, as a driver that loses the connection there would. Its async read and dispose yield
 /// before they run, so they complete asynchronously, as a driver waiting for the network does.
+/// <para>
+/// With <c>nextRows</c> it returns more rows after the first, each with the first row's column
+/// names; with <c>failsAtRow</c> the read of that row (counting from 1) throws, as a statement that
+/// fails after sending some rows does; and with <c>cancelsAfterFirstRow</c> it cancels that source
+/// once the first row was read, so the next asynchronous read sees a cancelled token.
+/// </para>
 /// </summary>
 internal sealed class RowReader(
     IReadOnlyList<(string Name, object? Value)> columns,
     bool hasRow = true,
-    ReaderFailure failure = ReaderFailure.None
+    ReaderFailure failure = ReaderFailure.None,
+    IReadOnlyList<object?[]>? nextRows = null,
+    int failsAtRow = 0,
+    CancellationTokenSource? cancelsAfterFirstRow = null
 ) : DbDataReader
 {
     private readonly List<string> _typedReads = [];
     private readonly List<int> _fieldValueReads = [];
+    private readonly int _rowCount = hasRow ? 1 + (nextRows?.Count ?? 0) : 0;
 
-    private bool _read = !hasRow;
+    private int _row = -1;
 
     public override int FieldCount => columns.Count;
 
@@ -54,16 +64,24 @@ internal sealed class RowReader(
 
     public override bool Read()
     {
-        if (failure.HasFlag(ReaderFailure.Read))
+        if (failure.HasFlag(ReaderFailure.Read) || _row + 2 == failsAtRow)
         {
             throw new InvalidOperationException("Injected read failure.");
         }
 
-        var hasRow = !_read;
+        if (_row >= _rowCount)
+        {
+            return false;
+        }
 
-        _read = true;
+        _row++;
 
-        return hasRow;
+        if (_row == 0)
+        {
+            cancelsAfterFirstRow?.Cancel();
+        }
+
+        return _row < _rowCount;
     }
 
     public override async Task<bool> ReadAsync(CancellationToken cancellationToken)
@@ -77,13 +95,13 @@ internal sealed class RowReader(
 
     public override bool NextResult() => false;
 
-    public override bool IsDBNull(int ordinal) => columns[ordinal].Value is null or DBNull;
+    public override bool IsDBNull(int ordinal) => Value(ordinal) is null or DBNull;
 
     public override object GetValue(int ordinal)
     {
         ValueReads++;
 
-        return columns[ordinal].Value ?? DBNull.Value;
+        return Value(ordinal) ?? DBNull.Value;
     }
 
     public override T GetFieldValue<T>(int ordinal)
@@ -182,5 +200,9 @@ internal sealed class RowReader(
         return ValueAt<T>(ordinal);
     }
 
-    private T ValueAt<T>(int ordinal) => (T)columns[ordinal].Value!;
+    private T ValueAt<T>(int ordinal) => (T)Value(ordinal)!;
+
+    /// <summary>The value of a column in the current row; before the first read, the first row's.</summary>
+    private object? Value(int ordinal) =>
+        _row <= 0 ? columns[ordinal].Value : nextRows![_row - 1][ordinal];
 }

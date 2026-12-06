@@ -908,7 +908,7 @@ public abstract class NativeSqlScenarios
             .That(async () => await query.UniqueResult<int>(api))
             .Throws<InvalidOperationException>()
             .WithMessage(
-                "This query was already used: a query executes once. Build a new one with CreateSQLQuery."
+                "This query was already used: a query executes once, and AddEntity hands it over to the query it returns. Build a new one with CreateSQLQuery."
             );
 
         await Assert

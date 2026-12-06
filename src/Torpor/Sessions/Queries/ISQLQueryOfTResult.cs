@@ -1,0 +1,75 @@
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace Torpor.Sessions.Queries;
+
+/// <summary>
+/// A native SQL query whose rows are read as <typeparamref name="TResult"/>, returned by
+/// <see cref="ISQLQuery.AddEntity{TEntity}"/>. It runs once, like <see cref="ISQLQuery"/>, under the
+/// same flushing and failure rules.
+/// </summary>
+/// <remarks>
+/// <para>
+/// <b>Entities.</b> A row of an entity already tracked returns the tracked instance and changes
+/// nothing; a new row is hydrated and tracked as loaded. Inside an explicit transaction the new
+/// entities join the session as they are read. Outside one they are tracked only when the whole
+/// call succeeded (every row read and, when writes were flushed with it, the implicit transaction
+/// committed): a call that fails tracks none of them. While the call reads, adding another
+/// instance with the key of a row it read throws.
+/// </para>
+/// <para>
+/// The usage errors (a second execution, an unusable session) throw from the call itself, also
+/// from the asynchronous methods; a token cancelled at the call returns a cancelled task and
+/// leaves the query usable.
+/// </para>
+/// </remarks>
+/// <typeparam name="TResult">The type each row is read as.</typeparam>
+public interface ISQLQuery<TResult>
+    where TResult : class
+{
+    /// <summary>Runs the query and returns its rows, in order.</summary>
+    /// <remarks>
+    /// Two rows of one entity give the same instance twice, as in NHibernate.
+    /// </remarks>
+    /// <returns>A new list, empty when the query returned no row.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// The query already executed; the session is discarded, or its connection opened and is no
+    /// longer open; or a mapped column is missing from the result, or matches several of its
+    /// columns.
+    /// </exception>
+    /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
+    IList<TResult> List();
+
+    /// <summary>Runs the query and returns its rows, asynchronously; see <see cref="List"/>.</summary>
+    /// <param name="cancellationToken">Cancels the operation.</param>
+    /// <returns>A new list, empty when the query returned no row.</returns>
+    /// <exception cref="InvalidOperationException">See <see cref="List"/>.</exception>
+    /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
+    ValueTask<IList<TResult>> ListAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Runs the query and returns its single result, or <see langword="null"/> when it returns no
+    /// row.
+    /// </summary>
+    /// <remarks>
+    /// Several rows that all give the same instance (rows of one entity) return it, as NHibernate's
+    /// <c>UniqueResult</c> does; it reads until a different instance or the end.
+    /// </remarks>
+    /// <returns>The result, or <see langword="null"/>.</returns>
+    /// <exception cref="NonUniqueResultException">Two rows gave different results.</exception>
+    /// <exception cref="InvalidOperationException">See <see cref="List"/>.</exception>
+    /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
+    TResult? UniqueResult();
+
+    /// <summary>
+    /// Runs the query and returns its single result, asynchronously; see <see cref="UniqueResult"/>.
+    /// </summary>
+    /// <param name="cancellationToken">Cancels the operation.</param>
+    /// <returns>The result, or <see langword="null"/>.</returns>
+    /// <exception cref="NonUniqueResultException">Two rows gave different results.</exception>
+    /// <exception cref="InvalidOperationException">See <see cref="List"/>.</exception>
+    /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
+    ValueTask<TResult?> UniqueResultAsync(CancellationToken cancellationToken = default);
+}
