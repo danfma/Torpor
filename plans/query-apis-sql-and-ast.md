@@ -492,6 +492,31 @@ Key decisions:
   hand-written `DbDataReader` code in the same run. The exception is the session's tracker shape,
   at the 2% limit under Native AOT x64 on `main` and on the branch alike: a cost that exists on
   `main` too, not established as a regression.
+  - *Update (2026-12-06, Phase 5 slice A, benchmark 0004): still accepted, with the cause
+    named.* Shared canonical code over `TEntity` makes every tracker call into the persistence an
+    indirect dictionary-slot call (0.4 to 0.8% of an Npgsql row under Native AOT), with no fix
+    inside the current contract; the contract change is an open option for the owner (ADR-0006,
+    spec §8 item 9).
+    - Against plain hand-written code, the query path (`Materialize` over a `ColumnMap`) failed
+      in all twelve runs. The probe variant concentrates the excess; the cause was not isolated
+      (one diagnostic run, an unexplained 14 to 18 ns empty-map probe on the real reader against
+      3 to 7 ns in memory, and the replica omits `Capture`/`Append`).
+    - *Gate decision (supervisor, 2026-12-06):* ≤2% on P50 against `HandWrittenTracked`
+      (hand-written code with a `Dictionary` probe; since `6db724f` over the same 16 seeded
+      orders), plus no regression against `main`. Verdict: an accepted exception, not a pass (`6db724f`, branch only, two runs each): Native AOT
+      misses in both runs (+2.59 and +2.66%, about 13 ns), JIT passes in both (+1.27 and −1.60%).
+      Under Native AOT, Torpor's probe costs 31.1 and 29.4 ns against 24.2 and 17.2 ns for the plain
+      probe, and the `ColumnMap` row sits 6.1 and 1.0 ns above constant-ordinal code: most of the
+      residual sits in Torpor's probe path, why not isolated. The probe change of `a98d91b` is not
+      shown to reduce the cost. Exit condition: slice B's `ColumnMap` variant of the baseline and
+      its probe investigation. The contract option stays open for the owner, worth at most about
+      2 ns per row (removal measured on arm64 only; x64 n/a).
+    - *No regression against `main`* (rerun at `3c74ad1`, one JIT and one Native AOT run per
+      side, same harness): not established; `TorporMaterialize` moved +18.8 and −16.3 ns, within
+      how far identical rows moved between the sandboxes. The same code met the gate on `main`'s
+      sandboxes (−1.29%, +0.98%) and missed it on the branch's (+3.41%, +3.04%).
+    - *Local gate:* get by id and the async hit pass; the sync hit is a formal miss by 0.05 ns,
+      accepted by the supervisor under delegation as noise on an untouched path.
 - **`IProjection.Read` keeps the concrete `ColumnMap`,** because a projection always matches by
   name (ADR-0006, Decision 7 note).
 - **The benchmark method changed.** `main` and a branch are compared with one harness (benchmark
@@ -687,7 +712,7 @@ For Phase 5:
 ## Phase 5: native SQL, tracked entity results
 Status: Not started
 
-- [ ] Before `Materialize`'s shape is fixed: name the cause of the Native AOT cost of the tracker's
+- [x] Before `Materialize`'s shape is fixed: name the cause of the Native AOT cost of the tracker's
   `Load` path (Phase 3's accepted exception). That path sits at the 2% limit against hand-written
   `DbDataReader` code under Native AOT x64, on `main` and on the branch. Queries repeat that call
   per row, which is why it comes first.
@@ -705,6 +730,23 @@ Status: Not started
     Phase 3's `TorporColumnMap` row measured only the direct call, and it already did not pass in
     two of six runs: JIT x64 +2.99% and Native AOT x64 +2.15% against hand-written `DbDataReader`
     code (benchmark 0002).
+  - *Note (2026-12-06, slice A, benchmark 0004).* The cause is shared canonical code over
+    `TEntity`, not the generic method instantiation: every call from the tracker into
+    `TPersistence` is an indirect call through a precomputed generic-dictionary slot, never
+    inlined, with the same three slot calls before Phase 3 and on `main` (ILC output, arm64 and
+    x64). It costs 1.9 to 3.9 ns per row on x64 and 0.9 to 2.5 ns on arm64, 0.4 to 0.8% of an
+    Npgsql row (1.9 to 2.4 ns on x64 for the query path's `ColumnMap` shape). No fix within the current contract: a struct persistence keeps the slot, and the
+    contract that removes it (no `TEntity` in the static interface) is an API change left to the
+    owner (ADR-0006, Decision 8 outcome).
+  - *Gate verdict for the query path (supervisor, under the owner's delegation, 2026-12-06).*
+    Judged against `HandWrittenTracked` (benchmark 0004): an accepted exception, not a pass (`6db724f`, branch only, two runs each): Native AOT
+    misses in both runs (+2.59 and +2.66%, about 13 ns), JIT passes in both (+1.27 and −1.60%).
+    Under Native AOT, Torpor's probe costs 31.1 and 29.4 ns against 24.2 and 17.2 ns for the plain
+    probe, and the `ColumnMap` row sits 6.1 and 1.0 ns above constant-ordinal code: most of the
+    residual sits in Torpor's probe path, why not isolated. The probe change of `a98d91b` is not
+    shown to reduce the cost. Exit condition: slice B's `ColumnMap` variant of the baseline and
+    its probe investigation. The contract option stays open for the owner, worth at most about
+    2 ns per row (removal measured on arm64 only; x64 n/a).
 - [ ] `AddEntity<T>()` returning `ISQLQuery<T>`: hydration through the generated persistence
   classes with the column map of ADR-0006 Decision 8 (`ReadId`, then `TryFind`, then `Hydrate`),
   identity-map reuse without overwriting, dirty checking afterwards.
@@ -713,7 +755,9 @@ Status: Not started
     calls `ReadId<ColumnMap>` and `Hydrate<ColumnMap>`. It is not a generic virtual
     `Materialize<TColumns>`, which would bring back the dispatch that the struct map removes. It
     does not reuse `Load(reader, requestedId)`: that method assumes the caller has just missed the
-    requested key.
+    requested key. Delivered in slice A: `Materialize` (probe, hydrate, track), unit-tested with a
+    mutation check.
+  - Left for slice B: `AddEntity<T>()`, its materializer and the wiring of `Materialize` into it.
 - [ ] Entity staging (ADR-0006 Decision 9, "Entity rows are staged").
   - Outside an explicit transaction, `List`/`UniqueResult` probe the identity map, then a
     per-call staging set (which dedupes duplicate rows), then hydrate and stage.
@@ -757,6 +801,9 @@ Status: Not started
   `StringComparison.OrdinalIgnoreCase`, ambiguous and missing columns throw before the first row,
   extra columns ignored for entities; cache per `CompiledEntity`, keyed by
   `CommandText`, bound 64, full-header validation that replaces a stale entry.
+  - *Slice A:* `EntityColumnResolver` (the rules and the column-map validation) and
+    `EntityColumnMapCache` (`CompiledEntity.ColumnMaps`), unit-tested. Calling them from the
+    entity materializer's `Begin`, before the first row, is part of slice B's materializer.
 - [ ] Open-reader guards (Decision 11) in a collaborator of their own, `OpenReaderGuard`, owned by
   `SessionConnection` and given to `Session` and `SessionTransaction` (`ITransactionOwner` keeps
   its three members): `Get` miss, every `Flush` (clean included), another execution,

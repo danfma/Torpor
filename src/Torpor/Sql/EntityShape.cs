@@ -50,8 +50,8 @@ public sealed class EntityShape
     /// <param name="keyColumns">The key column names. Each must be one of <paramref name="columns"/>.</param>
     /// <returns>The shape.</returns>
     /// <exception cref="ArgumentException">
-    /// The table or a column name is blank, a name is duplicated, there is no column or no key, or a
-    /// key column is not a column.
+    /// The table or a column name is blank, a name is duplicated, two names differ only in letter
+    /// case, there is no column or no key, or a key column is not a column.
     /// </exception>
     public static EntityShape Create(
         string table,
@@ -90,6 +90,14 @@ public sealed class EntityShape
                     nameof(columns)
                 );
             }
+
+            if (IndexIgnoringCase(columnCopy, columnCopy[i], i) is var other and >= 0)
+            {
+                throw new ArgumentException(
+                    $"Table '{table}' declares columns '{columnCopy[other]}' and '{columnCopy[i]}', which differ only in letter case; query results are matched ignoring case (ADR-0006, Decision 8).",
+                    nameof(columns)
+                );
+            }
         }
 
         var keyOrdinals = new int[keyColumns.Length];
@@ -118,5 +126,19 @@ public sealed class EntityShape
         }
 
         return new EntityShape(table, columnCopy, keyOrdinals);
+    }
+
+    /// <summary>Finds a column before <paramref name="end"/> equal to <paramref name="name"/> ignoring case, or -1.</summary>
+    private static int IndexIgnoringCase(string[] columns, string name, int end)
+    {
+        for (var index = 0; index < end; index++)
+        {
+            if (string.Equals(columns[index], name, StringComparison.OrdinalIgnoreCase))
+            {
+                return index;
+            }
+        }
+
+        return -1;
     }
 }

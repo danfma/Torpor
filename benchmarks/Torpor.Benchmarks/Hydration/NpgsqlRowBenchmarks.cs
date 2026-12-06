@@ -1,10 +1,12 @@
 using System;
+using System.Collections.Generic;
 using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using BenchmarkDotNet.Attributes;
 using Npgsql;
 using Ordering.Domain.Orders;
+using Ordering.Domain.Pricing;
 using Ordering.Persistence.Orders;
 using Torpor.Benchmarks.Database;
 using Torpor.Sql;
@@ -28,9 +30,27 @@ public class NpgsqlRowBenchmarks : IDisposable
     private const string Query =
         "SELECT id, number, status, notes, placed_at, version, total_amount, total_currency FROM orders WHERE id = $1";
 
+    // The number of other orders the tracker replica's identity map holds, so the query path's
+    // probe hashes and misses as in a session that has loaded rows.
+    private const int TrackedOrders = 16;
+
+    // The other orders both identity maps hold, the replica's and the hand-written one: seeded
+    // rows 2 to 17, so every benchmark process probes the same keys in the same hash chains.
+    private static readonly Order[] OtherOrders = SeededOrders(
+        SeedOrders.ReadRow + 1,
+        TrackedOrders
+    );
+
     // Typed as the abstract base, as Session holds its trackers.
-    private readonly EntityLoader<Order, OrderId> _loader =
-        new GeneratedEntityLoader<Order, OrderId, OrderSnapshot, OrderPersistence>();
+    private readonly EntityLoader<Order, OrderId> _loader = new GeneratedEntityLoader<
+        Order,
+        OrderId,
+        OrderSnapshot,
+        OrderPersistence
+    >(OtherOrders);
+
+    // The hand-written identity map, holding the same orders as the replica's.
+    private readonly Dictionary<OrderId, Order> _identityMap = IdentityMapOf(OtherOrders);
 
     // A resolved map of the query's columns, which are in shape order.
     private readonly ColumnMap _columnMap = NewColumnMap([0, 1, 2, 3, 4, 5, 6, 7]);
@@ -72,8 +92,10 @@ public class NpgsqlRowBenchmarks : IDisposable
         VerifyHydrated("Torpor", Torpor());
         VerifyHydrated("Torpor through a ColumnMap", TorporColumnMap());
         VerifyHydrated("Torpor through the tracker", TorporThroughTracker());
+        VerifyHydrated("Torpor through the tracker's query path", TorporMaterialize());
         VerifyHydrated("Hand-written on NpgsqlDataReader", HandWrittenNpgsqlReader());
         VerifyHydrated("Hand-written on DbDataReader", HandWrittenDbDataReader());
+        VerifyHydrated("Hand-written tracked on DbDataReader", HandWrittenTracked());
     }
 
     /// <summary>
@@ -105,6 +127,17 @@ public class NpgsqlRowBenchmarks : IDisposable
     [Benchmark]
     public Order TorporThroughTracker() => _loader.Load(_row, _requestedId);
 
+    /// <summary>
+    /// The query path of Phase 5 (ADR-0006, Decision 8), reached as a query will reach it: a
+    /// virtual, non-generic <c>Materialize(DbDataReader, ColumnMap, out bool)</c> on the abstract tracker,
+    /// whose shared generic override calls <c>ReadId&lt;ColumnMap&gt;</c>, probes an identity map of
+    /// <see cref="TrackedOrders"/> other orders and misses, then calls
+    /// <c>Hydrate&lt;ColumnMap&gt;</c> (a replica of the miss, see
+    /// <see cref="GeneratedEntityLoader{TEntity, TId, TSnapshot, TPersistence}"/>).
+    /// </summary>
+    [Benchmark]
+    public Order TorporMaterialize() => _loader.Materialize(_row, _columnMap, out _);
+
     /// <summary>Hand-written, built like the generated code, on the sealed <see cref="NpgsqlDataReader"/>.</summary>
     [Benchmark]
     public Order HandWrittenNpgsqlReader() => HandWrittenHydration.ReadIdAndHydrate(_reader);
@@ -112,6 +145,19 @@ public class NpgsqlRowBenchmarks : IDisposable
     /// <summary>The same hand-written code through <see cref="DbDataReader"/>, as Torpor receives it.</summary>
     [Benchmark]
     public Order HandWrittenDbDataReader() => HandWrittenHydration.ReadIdAndHydrate(_row);
+
+    /// <summary>
+    /// The baseline of <see cref="TorporMaterialize"/>: the same hand-written code through
+    /// <see cref="DbDataReader"/>, plus a lookup of the key in a
+    /// <see cref="Dictionary{TKey, TValue}"/> of <see cref="TrackedOrders"/> other orders before
+    /// hydrating, as a tracked query must (the gate decision of 2026-12-06, benchmark 0004). It
+    /// reads at constant ordinals, where <see cref="TorporMaterialize"/> reads through a
+    /// <see cref="ColumnMap"/>; <see cref="TorporColumnMap"/> against <see cref="Torpor"/> shows
+    /// what the map costs.
+    /// </summary>
+    [Benchmark]
+    public Order HandWrittenTracked() =>
+        HandWrittenHydration.ReadIdProbeAndHydrate(_row, _identityMap);
 
     // One row per getter, each through DbDataReader as the generated code calls it: column 0 is
     // uuid, 1 text, 3 nullable text, 4 timestamptz, 5 integer and 6 numeric.
@@ -164,6 +210,36 @@ public class NpgsqlRowBenchmarks : IDisposable
     // UnsafeAccessor.
     [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
     private static extern ColumnMap NewColumnMap(int[] readerOrdinals);
+
+    private static Order[] SeededOrders(int firstRow, int count)
+    {
+        var orders = new Order[count];
+
+        for (var index = 0; index < count; index++)
+        {
+            var row = firstRow + index;
+
+            orders[index] = new Order(
+                SeedOrders.IdAt(row),
+                OrderNumber.From(SeedOrders.NumberAt(row)),
+                Money.From(SeedOrders.AmountAt(row), CurrencyCode.From(SeedOrders.Currency))
+            );
+        }
+
+        return orders;
+    }
+
+    private static Dictionary<OrderId, Order> IdentityMapOf(Order[] orders)
+    {
+        var identityMap = new Dictionary<OrderId, Order>(orders.Length);
+
+        foreach (var order in orders)
+        {
+            identityMap.Add(order.Id, order);
+        }
+
+        return identityMap;
+    }
 
     // Fails the run when the query's column order and the ordinals the code reads disagree.
     private static void VerifyHydrated(string reader, Order order)

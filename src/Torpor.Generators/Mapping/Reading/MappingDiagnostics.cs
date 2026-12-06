@@ -228,6 +228,15 @@ internal static class MappingDiagnostics
         isEnabledByDefault: true
     );
 
+    public static readonly DiagnosticDescriptor ColumnsDifferOnlyInCase = new(
+        "TORP0026",
+        "Columns differ only in letter case",
+        "Columns {0} differ only in letter case; query results are matched ignoring case, so Torpor could not tell them apart. Give them names that differ in more than case.",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
     public static readonly DiagnosticDescriptor NullableProviderType = new(
         "TORP0025",
         "Converter provider type is nullable",

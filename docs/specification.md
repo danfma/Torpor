@@ -256,7 +256,7 @@ corresponding feature is implemented.
    analysis only, never execute user code". Consequence: the mapping DSL must be statically
    extractable (no loops, no computed names, no runtime branching inside mappings).
    *Resolved by [ADR-0002](adr/0002-mapping-dsl.md):* the generator uses the semantic model,
-   never executes mappings, and reports non-extractable or conflicting constructs as build errors (TORP0001–TORP0024, listed in the ADR).
+   never executes mappings, and reports non-extractable or conflicting constructs as build errors (TORP0001–TORP0026, listed in the ADR).
 3. **Interceptors are per compilation.** An interceptor can only rewrite call sites inside the
    compilation where the generator runs. Every project that calls `session.Query<T>()` must
    reference the Torpor generator, not just the infrastructure project that holds the mappings.
@@ -468,7 +468,7 @@ corresponding feature is implemented.
    - The accessors live in the mapping assembly, where the generator knows each entity's key.
      Callers in other projects see them as ordinary public members, with no generator needed on
      their side.
-   - A safety net for the generic calls: a new compile-time diagnostic (the next free id, TORP0026
+   - A safety net for the generic calls: a new compile-time diagnostic (the next free id, TORP0027
      today) in every project that uses the API, reporting an identifier type that is not the
      entity's key. The mapping assembly would emit one assembly attribute per entity
      (`[assembly: TorporEntityKey(typeof(Order), typeof(OrderId))]`), read only by the compiler and
@@ -510,6 +510,24 @@ corresponding feature is implemented.
    - aliases and qualified columns (`o."total"`);
    - how a component maps to several columns (`{Columns<Order>(nameof(Order.Total))}`);
    - whether a hole can expand to a column list for `SELECT`.
+
+9. **A persistence contract that does not name the entity (open option for the owner,
+   2026-12-06).** The session's tracker is shared canonical code over `TEntity`, so under Native AOT
+   each call into the generated persistence (`ReadId`, `Hydrate`, `Capture`) goes through a generic
+   dictionary slot and is never inlined (benchmark 0004). A static interface whose members do not
+   name `TEntity` (for example `ReadId<TColumns>` and a `Hydrate<TColumns>` returning the entity
+   through a second interface or as `object`), implemented by a generated struct, lets ILC call
+   them directly. Inputs for that discussion:
+   - Benefit: at most about 2 ns per row for the query path's `ColumnMap` shape, the canonical
+     overhead (x64 *shared* minus *exact*: 1.9 to 2.4 ns). The removal itself was measured on
+     arm64 only (x64: n/a). It does not address the query path's gate residual, which sits mostly
+     in the identity-map probe path (benchmark 0004). Making the persistence a struct alone
+     changes nothing: the slot stays because `IEntityPersistence<__Canon, …>` still names the
+     entity.
+   - Cost: it breaks `IEntityPersistence` (public contract) and changes the generator and the
+     tracker. To be designed together with item 7, which also changes what the mapping assembly
+     generates.
+   - Recorded in ADR-0006, Decision 8 (outcome of Phase 5's first item).
 
 Items that need new AST nodes (JSON paths and predicates in item 4, the lock clause in item 6)
 break every third-party dialect, because each node adds an `ISqlDialect.Write` overload
