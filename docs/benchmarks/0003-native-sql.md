@@ -30,14 +30,18 @@ before any benchmark process starts (`StoreVerification.VerifyNativeSqlAsync`).
 
 - **Command (JIT):** `scripts/run-benchmarks-cloud.sh -- --filter '*UniqueResultBenchmarks*'
   '*ExecuteUpdateBenchmarks*' --launchCount 3`, at `e637f3b` (the benchmarked code is `003fa87`;
-  `e637f3b` only adds documentation). Sandbox `torpor-bench-20261206-130533-77569-22438`.
+  `e637f3b` only adds documentation). Sandbox `torpor-bench-20261206-130533-77569-22438`. It ran
+  before the review moved the execution sequence into `QueryRun`; a guarded local short run of
+  both commits measured the same Torpor allocations within 0.01 KB (`UniqueResult` 2.82 against
+  2.81 KB, `ExecuteUpdate` 2.99 against 2.98 KB), and the JIT tables were not rerun.
 - **Command (Native AOT):** the same filter narrowed to `.Torpor` and `.DapperAot` (the only
-  contenders that run as Native AOT), plus `--runtimes nativeaot10.0`, at `003fa87`. Sandbox
-  `torpor-bench-20261206-025129-61205-32489`.
+  contenders that run as Native AOT), plus `--runtimes nativeaot10.0`, rerun alone at `5588f9b`.
+  Sandbox `torpor-bench-20261206-142604-95616-28602`. A first run at `003fa87`
+  (`torpor-bench-20261206-025129-61205-32489`) shared its window with an interrupted JIT sandbox
+  and is withdrawn.
 - **Machine:** medium sandboxes, 4 vCPU / 8 GiB, AMD EPYC 2.65 GHz, Debian 13, linux/amd64; .NET
   10.0.15, SDK 11.0.100, BenchmarkDotNet 0.15.8; PostgreSQL 17 in Docker (`--cpus 2 --memory 2g`).
-- **Concurrency.** The Native AOT run shared its time with a first JIT run on another sandbox,
-  which was interrupted and discarded; the JIT run above ran alone, a day later. Each run is one
+- **Concurrency.** Both published runs ran alone. Each run is one
   sandbox, so the rows of a table compare within a run, not across the two tables.
 - One run each. Run-to-run noise was not measured for these classes; benchmark 0002 measured up to
   3 to 5 points of ratio between sandboxes for identical code.
@@ -56,14 +60,14 @@ before any benchmark process starts (`StoreVerification.VerifyNativeSqlAsync`).
 
 ### `UniqueResult<int>`, Native AOT x64
 
-**Contaminated, do not cite.** This run shared its time window with the first JIT run on another
-sandbox, which was interrupted and discarded, and it ran before the review fixes. It is kept for the
-record only.
+Rerun alone at `5588f9b` (after the review fixes), sandbox
+`torpor-bench-20261206-142604-95616-28602`. It replaces a first run that shared its window with an
+interrupted JIT sandbox and is withdrawn.
 
 | Contender | P50 | Mean | StdDev | Allocated | Ratio (mean) |
 |---|---:|---:|---:|---:|---:|
-| **Torpor** | 181.1 µs | 183.1 µs | 12.7 µs | 2.92 KB | 1.00 |
-| Dapper.AOT | 197.1 µs | 196.0 µs | 9.9 µs | 2.79 KB | 1.08 |
+| **Torpor** | 184.8 µs | 184.9 µs | 9.9 µs | 2.85 KB | 1.00 |
+| Dapper.AOT | 194.3 µs | 194.7 µs | 8.7 µs | 2.86 KB | 1.06 |
 
 ### `ExecuteUpdate`, JIT x64
 
@@ -77,12 +81,12 @@ record only.
 
 ### `ExecuteUpdate`, Native AOT x64
 
-**Contaminated, do not cite** (same run as above).
+Same run as above.
 
 | Contender | P50 | Mean | StdDev | Allocated | Ratio (mean) |
 |---|---:|---:|---:|---:|---:|
-| **Torpor** | 453.9 µs | 433.3 µs | 73.5 µs | 3.03 KB | 1.00 (RatioSD 0.29) |
-| Dapper.AOT | 336.6 µs | 360.3 µs | 85.0 µs | 2.98 KB | 0.86 |
+| **Torpor** | 431.3 µs | 386.5 µs | 97.7 µs | 3.09 KB | 1.00 (RatioSD 0.43) |
+| Dapper.AOT | 351.9 µs | 359.8 µs | 81.0 µs | 2.96 KB | 1.01 |
 
 ## Reading
 
@@ -92,14 +96,18 @@ record only.
   Dapper.AOT is a real within-run difference, not noise from another sandbox; its cause is not
   isolated here (candidates: the session open and dispose, and the flush policy's scan, which
   Dapper.AOT does not have). Torpor allocates 0.09 KB more than Dapper (2.63 against 2.54 KB) and
-  the same as Dapper.AOT. EF Core allocates 4.2 times as much and NHibernate 10 times. No Native
-  AOT comparison is claimed (the table above is contaminated).
+  the same as Dapper.AOT. EF Core allocates 4.2 times as much and NHibernate 10 times. Under Native
+  AOT, in one clean run, Torpor's P50 is 4.9% below Dapper.AOT's (184.8 against 194.3 µs, standard
+  deviations 9.9 and 8.7 µs), with the same allocations (2.85 against 2.86 KB). One run only: this
+  is a within-run result, not a claim that Torpor is faster.
 - **`ExecuteUpdate` is not conclusive.** Under JIT, four of the five contenders (Torpor, Dapper,
   EF Core, NHibernate) have standard deviations of 78 to 115 µs on means of 275 to 349 µs, and
   medians well below their means, which points at a multimodal distribution; Dapper.AOT is the
   exception (22.7 µs on 237.2 µs). The ordering then depends on which mode each launch landed in.
   The common cost is a write that waits on the server (a WAL flush in a 2-CPU container).
-  Allocations are stable and comparable: Torpor 2.89 KB against Dapper's 2.87 KB. Before any claim
+  Allocations are stable and comparable: Torpor 2.89 KB against Dapper's 2.87 KB. The clean Native
+  AOT run is bimodal for both contenders too (standard deviations 98 and 81 µs), so it settles
+  nothing about time either; it allocates 3.09 against 2.96 KB. Before any claim
   about time, `ExecuteUpdate` needs more launches, or a server configured to make the write latency
   stable (`synchronous_commit = off` for the benchmark database), measured for every contender.
 - **What Torpor's numbers include.** The session open and dispose, the flush policy's scan of an
