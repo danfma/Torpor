@@ -504,8 +504,8 @@ Key decisions:
     - *Gate decision (supervisor, 2026-12-06):* ≤2% on P50 against `HandWrittenTracked`
       (hand-written code with a `Dictionary` probe of the same size), plus no regression against
       `main`. Result: JIT passes (+1.24, +0.09%); Native AOT misses (+2.46, +2.53%). Torpor's probe
-      costs no more than a plain `Dictionary` probe; the residual is on the shared-code side.
-      Recorded, not accepted.
+      costs no more than a plain `Dictionary` probe. The Native AOT residual is accepted as a
+      known exception, not a pass (see Phase 5, item 1).
     - *Local gate:* get by id and the async hit pass; the sync hit is a formal miss by 0.05 ns,
       accepted by the supervisor under delegation as noise on an untouched path.
 - **`IProjection.Read` keeps the concrete `ColumnMap`,** because a projection always matches by
@@ -729,6 +729,13 @@ Status: Not started
     Npgsql row. No fix within the current contract: a struct persistence keeps the slot, and the
     contract that removes it (no `TEntity` in the static interface) is an API change left to the
     owner (ADR-0006, Decision 8 outcome).
+  - *Gate verdict for the query path (supervisor, under the owner's delegation, 2026-12-06).*
+    Judged against `HandWrittenTracked` (benchmark 0004). The Native AOT residual (+2.46 and
+    +2.53%, about 12 ns) is accepted as a known exception, not a pass. Its cause is on the
+    shared-code side, which the ILC analysis attributes to canonical code over `TEntity`; the only
+    known fix is the contract change, spec §8 item 9 and an open ADR-0006 option for the owner.
+    Exit condition: the owner's decision on that option, plus an isolation of the residual if the
+    option is rejected. JIT passes.
 - [ ] `AddEntity<T>()` returning `ISQLQuery<T>`: hydration through the generated persistence
   classes with the column map of ADR-0006 Decision 8 (`ReadId`, then `TryFind`, then `Hydrate`),
   identity-map reuse without overwriting, dirty checking afterwards.
@@ -737,7 +744,9 @@ Status: Not started
     calls `ReadId<ColumnMap>` and `Hydrate<ColumnMap>`. It is not a generic virtual
     `Materialize<TColumns>`, which would bring back the dispatch that the struct map removes. It
     does not reuse `Load(reader, requestedId)`: that method assumes the caller has just missed the
-    requested key.
+    requested key. Delivered in slice A: `Materialize` (probe, hydrate, track), unit-tested with a
+    mutation check.
+  - Left for slice B: `AddEntity<T>()`, its materializer and the wiring of `Materialize` into it.
 - [ ] Entity staging (ADR-0006 Decision 9, "Entity rows are staged").
   - Outside an explicit transaction, `List`/`UniqueResult` probe the identity map, then a
     per-call staging set (which dedupes duplicate rows), then hydrate and stage.
@@ -781,6 +790,9 @@ Status: Not started
   `StringComparison.OrdinalIgnoreCase`, ambiguous and missing columns throw before the first row,
   extra columns ignored for entities; cache per `CompiledEntity`, keyed by
   `CommandText`, bound 64, full-header validation that replaces a stale entry.
+  - *Slice A:* `EntityColumnResolver` (the rules and the column-map validation) and
+    `EntityColumnMapCache` (`CompiledEntity.ColumnMaps`), unit-tested. Calling them from the
+    entity materializer's `Begin`, before the first row, is part of slice B's materializer.
 - [ ] Open-reader guards (Decision 11) in a collaborator of their own, `OpenReaderGuard`, owned by
   `SessionConnection` and given to `Session` and `SessionTransaction` (`ITransactionOwner` keeps
   its three members): `Get` miss, every `Flush` (clean included), another execution,

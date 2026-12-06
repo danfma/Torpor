@@ -1098,8 +1098,13 @@ static abstract TEntity Hydrate<TColumns>(DbDataReader reader, TColumns columns,
       `Dictionary` probe (in-memory 6.5 against 5.9 ns; one direct call into
       `Dictionary<OrderId, int>.TryGetValue`, no virtual or interface call). The Native AOT residual
       is on the shared-code side of the path, larger than the in-memory replicas predict; not
-      isolated further. Phase 3's exception stays accepted with its cause named; the Native AOT
-      miss of the query path is recorded, not accepted.
+      isolated further. Phase 3's exception stays accepted with its cause named.
+    - **Gate verdict (supervisor, under the owner's delegation, 2026-12-06).** The Native AOT
+      residual against `HandWrittenTracked` (+2.46 and +2.53%, about 12 ns) is accepted as a known
+      exception, not a pass. Its cause is on the shared-code side, which the ILC analysis
+      attributes to canonical code over `TEntity`; the only known fix is the contract change, spec
+      §8 item 9 and the open option above. Exit condition: the owner's decision on that option,
+      plus an isolation of the residual if the option is rejected. JIT passes.
 - **The key is read once.** `Hydrate` receives the identifier and never reads or converts the key
   column again.
   - On `Get(requestedId)`, the map was already missed for `requestedId`. It calls `ReadId`, the

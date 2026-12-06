@@ -32,8 +32,14 @@ Measured on 2026-12-06. **Development notes, not a public claim.**
   hand-written `DbDataReader` hydration plus a `Dictionary<OrderId, Order>` lookup of the key over
   the same 16 other orders. Pass: ≤2% on P50 against it in the same run, and no regression against
   `main` beyond the noise floor.
-- **Verdict: JIT passes, Native AOT does not.** `TorporMaterialize` against `HandWrittenTracked`,
-  branch only, two runs each: JIT +1.24 and +0.09%; Native AOT +2.46 and +2.53% (about 12 ns).
+- **Verdict: JIT passes; the Native AOT residual is a known exception.** `TorporMaterialize`
+  against `HandWrittenTracked`, branch only, two runs each: JIT +1.24 and +0.09%; Native AOT +2.46
+  and +2.53% (about 12 ns). The Native AOT residual is accepted as a known exception, not a pass
+  (supervisor, under the owner's delegation, 2026-12-06). Its cause is on the shared-code side,
+  which the ILC analysis attributes to canonical code over `TEntity`; the only known fix is the
+  contract change, spec §8 item 9 and an open ADR-0006 option for the owner. Exit condition: the
+  owner's decision on that option, plus an isolation of the residual if the option is rejected.
+  JIT passes.
   - The probe itself costs no more than a plain `Dictionary` probe. The hand-written probe adds
     12.0 to 25.6 ns to the hand-written row on the real reader, the same order as Torpor's. On the
     in-memory reader (local, Native AOT) `EntityEntryTable.TryFind` misses in 6.5 ns against
@@ -308,8 +314,11 @@ Sandboxes: `torpor-bench-20261206-162800-95571-5912` (JIT), `torpor-bench-202612
 under Native AOT because of shared canonical code over `TEntity`, on `main` and before Phase 3
 alike, with no fix inside the current contract. The query path adds a separate cost, the
 identity-map probe; judged like for like against `HandWrittenTracked` (the decision of
-2026-12-06), the query path passes under JIT and misses by about half a point under Native AOT,
-recorded above and not accepted here.
+2026-12-06), the query path passes under JIT. Its Native AOT residual (+2.46 and +2.53%, about
+12 ns) is accepted as a known exception, not a pass: its cause is on the shared-code side, which
+the ILC analysis attributes to canonical code over `TEntity`; the only known fix is the contract
+change, spec §8 item 9 and an open ADR-0006 option for the owner. Exit condition: the owner's
+decision on that option, plus an isolation of the residual if the option is rejected.
 
 
 ## The decision test: `HandWrittenTracked`
@@ -346,8 +355,9 @@ direct Torpor rows (spreads 159.7 and 107.3 ns); the gate rows' spreads are 8.2 
 - **No regression against `main`:** these runs are branch only, by decision. The three earlier
   runs established that every row, `TorporMaterialize` included, is the same code on `main` and
   the branch and within the noise of identical code.
-- **Verdict:** the query path passes under JIT and misses under Native AOT by about half a point
-  in both runs. Recorded for the supervisor; not accepted here.
+- **Verdict:** JIT passes. The Native AOT residual (about half a point in both runs) is accepted
+  as a known exception, not a pass, with the cause and exit condition stated at the top of this
+  report.
 
 ## Local JIT gate: get by id must not regress
 
