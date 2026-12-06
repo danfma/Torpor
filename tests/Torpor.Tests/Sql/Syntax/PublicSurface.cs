@@ -27,6 +27,60 @@ internal static class PublicSurface
             .Order(StringComparer.Ordinal);
     }
 
+    /// <summary>
+    /// The public generic methods of a type with their type parameters and constraints, one line
+    /// each: <c>Read&lt;T&gt;(DbDataReader, Int32)</c>,
+    /// <c>AddComponent&lt;TComponent : struct&gt;()</c>. Generated code compiled against one Torpor
+    /// version breaks when a constraint or the arity changes, which <see cref="Of"/> does not show.
+    /// A <c>notnull</c> constraint is not shown: it is an annotation, not a runtime constraint.
+    /// </summary>
+    public static IEnumerable<string> GenericSignaturesOf(Type type) =>
+        type.GetMethods(Declared)
+            .Where(method => method.IsGenericMethodDefinition)
+            .Select(method =>
+                $"{type.Name}.{method.Name}<{string.Join(", ", method.GetGenericArguments().Select(Constrained))}>"
+                + $"({string.Join(", ", method.GetParameters().Select(parameter => TypeName(parameter.ParameterType)))})"
+            )
+            .Order(StringComparer.Ordinal);
+
+    private static string Constrained(Type parameter)
+    {
+        var attributes = parameter.GenericParameterAttributes;
+        var isStruct = attributes.HasFlag(
+            GenericParameterAttributes.NotNullableValueTypeConstraint
+        );
+
+        var constraints = new List<string>();
+
+        if (isStruct)
+        {
+            constraints.Add("struct");
+        }
+
+        if (attributes.HasFlag(GenericParameterAttributes.ReferenceTypeConstraint))
+        {
+            constraints.Add("class");
+        }
+
+        constraints.AddRange(
+            parameter
+                .GetGenericParameterConstraints()
+                .Where(constraint => !(isStruct && constraint == typeof(ValueType)))
+                .Select(TypeName)
+                .Order(StringComparer.Ordinal)
+        );
+
+        return constraints.Count == 0
+            ? parameter.Name
+            : $"{parameter.Name} : {string.Join(", ", constraints)}";
+    }
+
+    private static string TypeName(Type type) =>
+        type.IsGenericType
+            ? $"{type.Name[..type.Name.IndexOf('`', StringComparison.Ordinal)]}"
+                + $"<{string.Join(", ", type.GetGenericArguments().Select(TypeName))}>"
+            : type.Name;
+
     private static string Describe(MemberInfo member, NullabilityInfoContext nullability) =>
         member switch
         {

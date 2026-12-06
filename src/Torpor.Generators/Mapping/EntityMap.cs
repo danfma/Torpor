@@ -52,11 +52,38 @@ internal sealed record EntityMap(
             EntityType,
             EntityIdentity,
             Identity.FieldType,
-            QualifiedSnapshotType
+            QualifiedSnapshotType,
+            EquatableArray.From(ValueConversions),
+            EquatableArray.From(ComponentTypes)
         );
 
     /// <summary>The mapping with its namespace, unique per compilation.</summary>
     public string QualifiedMappingName => NamespacePrefix + MappingName;
+
+    /// <summary>
+    /// The value conversions this mapping contributes to <c>AddTo</c>: one per distinct (domain
+    /// type, provider type, converter) triple of its columns, component columns included, never a
+    /// provider type.
+    /// </summary>
+    public IEnumerable<ValueConversionEntry> ValueConversions =>
+        Columns
+            .Select(column => column.Conversion)
+            .OfType<ColumnConversion>()
+            .Where(conversion => conversion.Registration != DomainRegistration.None)
+            .Select(conversion => new ValueConversionEntry(
+                conversion.Registration,
+                conversion.Domain,
+                conversion.Provider,
+                conversion.Converter
+            ))
+            .Distinct();
+
+    /// <summary>The component types of this mapping, each once, never a provider type.</summary>
+    public IEnumerable<string> ComponentTypes =>
+        Members
+            .Where(member => member.IsComponent && !member.IsProviderType)
+            .Select(member => member.FieldType)
+            .Distinct();
 
     /// <summary>Columns in the ordinal order hydration reads them.</summary>
     public IEnumerable<MappedColumn> Columns => Members.SelectMany(member => member.Columns);
@@ -85,7 +112,9 @@ internal enum MemberKind
 
 /// <summary>
 /// A mapped field of the entity. For a component, <see cref="Columns"/> lists the value object's
-/// fields; otherwise it holds the field itself.
+/// fields; otherwise it holds the field itself. <see cref="IsProviderType"/> marks a component
+/// whose type is a provider type (<c>TimeSpan</c> mapped field by field), which <c>AddTo</c> never
+/// marks, as it never registers a converter of one (ADR-0006, Decision 5).
 /// </summary>
 internal sealed record MemberMap(
     MemberKind Kind,
@@ -94,7 +123,8 @@ internal sealed record MemberMap(
     string FieldName,
     string FieldType,
     string FieldTypeDisplay,
-    EquatableArray<MappedColumn> Columns
+    EquatableArray<MappedColumn> Columns,
+    bool IsProviderType = false
 )
 {
     /// <summary>The identifier is never compared for dirty checking.</summary>
@@ -194,15 +224,49 @@ internal sealed record MappedColumn(
 
 /// <summary>
 /// A converter, with the domain and provider types it declares; the domain type may differ from the
-/// field type in nullability only (an oblivious field is read as nullable).
+/// field type in nullability only (an oblivious field is read as nullable). <see cref="Registration"/>
+/// says how <c>AddTo</c> registers its domain type.
 /// </summary>
-internal sealed record ColumnConversion(string Converter, string Domain, string Provider);
+internal sealed record ColumnConversion(
+    string Converter,
+    string Domain,
+    string Provider,
+    DomainRegistration Registration
+);
+
+/// <summary>How <c>AddTo</c> registers a converter's domain type (ADR-0006, Decision 5).</summary>
+internal enum DomainRegistration
+{
+    /// <summary>
+    /// Not registered: a provider type, whose converter applies to its mapped column only, or a
+    /// <c>Nullable&lt;X&gt;</c>, which the catalog cannot register.
+    /// </summary>
+    None,
+
+    /// <summary>A value type: <c>MappingCatalog.AddStructConversion</c>, which covers <c>T?</c> too.</summary>
+    Struct,
+
+    /// <summary>A reference type: <c>MappingCatalog.AddClassConversion</c>.</summary>
+    Class,
+}
+
+/// <summary>
+/// One value conversion <c>AddTo</c> registers: the converter's domain type, its provider type and
+/// the converter, as generated code names them.
+/// </summary>
+internal sealed record ValueConversionEntry(
+    DomainRegistration Registration,
+    string Domain,
+    string Provider,
+    string Converter
+);
 
 /// <summary>
 /// One registration of the per-assembly registry: the mapping's name (for messages), its CLR metadata
-/// name (to find its class), the CLR identity of the entity (to find entities mapped twice) and the
+/// name (to find its class), the CLR identity of the entity (to find entities mapped twice), the
 /// type arguments of <c>MappingCatalog.Add&lt;TPersistence, TEntity, TId, TSnapshot&gt;()</c>, as
-/// generated code names them. Only type names, so edits inside a mapping do not invalidate it.
+/// generated code names them, and the value conversions and component types of the mapping. Only
+/// type names, so edits inside a mapping that change none of them do not invalidate it.
 /// </summary>
 internal sealed record RegistryEntry(
     string Mapping,
@@ -211,7 +275,9 @@ internal sealed record RegistryEntry(
     string Entity,
     string EntityIdentity,
     string Id,
-    string Snapshot
+    string Snapshot,
+    EquatableArray<ValueConversionEntry> ValueConversions,
+    EquatableArray<string> ComponentTypes
 );
 
 /// <summary>Result of reading one mapping: the map when it is valid, and its diagnostics.</summary>

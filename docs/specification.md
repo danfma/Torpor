@@ -468,7 +468,7 @@ corresponding feature is implemented.
    - The accessors live in the mapping assembly, where the generator knows each entity's key.
      Callers in other projects see them as ordinary public members, with no generator needed on
      their side.
-   - A safety net for the generic calls: a new compile-time diagnostic (the next free id, TORP0025
+   - A safety net for the generic calls: a new compile-time diagnostic (the next free id, TORP0026
      today) in every project that uses the API, reporting an identifier type that is not the
      entity's key. The mapping assembly would emit one assembly attribute per entity
      (`[assembly: TorporEntityKey(typeof(Order), typeof(OrderId))]`), read only by the compiler and

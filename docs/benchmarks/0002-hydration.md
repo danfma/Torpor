@@ -699,6 +699,71 @@ Decided by the supervisor under the owner's delegation, 2026-12-05; restated aft
   "Reading").
 - **Local JIT gate:** passes on the median of rounds, with the load caveat ("Local JIT gate").
 
+## Phase 4: reading one column through `ValueConversions`
+
+Phase 4, slice B (value conversions, ADR-0006 Decision 5). Measured on 2026-12-05 on the Mac of
+the Native AOT column above (Apple M1 Pro, .NET 10.0.15 Arm64 RyuJIT, SDK 11.0.100,
+BenchmarkDotNet 0.15.8, default job, `--launchCount 3`, `MemoryDiagnoser`). JIT only.
+**Development notes, not a public claim.**
+
+`ValueConversionReadBenchmarks` compares `ValueConversions.Read<T>` with the hand-written typed
+getter for each type, on two readers: the in-memory row of `HydrationBenchmarks`, and the real
+`NpgsqlDataReader` kept positioned on a seeded row (`SELECT id, version, number`, no round trip per
+operation). The reader is a field typed as `DbDataReader` on both sides. The registry comes from
+`OrderingMappings.AddTo`, so `OrderId` is the sample's real registration. The setup compares every
+registry row with its hand-written row (since the review; the measured code did not change).
+
+```sh
+scripts/run-benchmarks.sh --filter '*ValueConversionRead*' --launchCount 3
+```
+
+| Category | Reader | Hand-written (mean / P50, ns) | `Read<T>` (mean / P50, ns) | Difference (mean) |
+|---|---|---|---|---|
+| `int` | in-memory | 0.00 / 0.00 | 0.94 / 0.94 | +0.94 ns |
+| `int` | Npgsql | 9.19 / 9.22 | 10.77 / 10.84 | +1.59 ns (1.17x) |
+| `OrderId` | in-memory | 1.48 / 1.48 | 3.35 / 3.35 | +1.87 ns (2.26x) |
+| `OrderId` | Npgsql | 17.84 / 17.77 | 16.05 / 16.08 | -1.79 ns (0.90x) |
+| `int?` | in-memory | 0.58 / 0.57 | 1.02 / 1.02 | +0.44 ns (1.76x) |
+| `int?` | Npgsql | 13.25 / 13.24 | 14.14 / 14.10 | +0.89 ns (1.07x) |
+| `string` | in-memory | 0.60 / 0.59 | 0.94 / 0.93 | +0.34 ns (1.58x) |
+| `string` | Npgsql | 25.31 / 25.16 | 25.44 / 25.67 | +0.13 ns (1.01x) |
+
+Allocations are equal on both sides of every row: none, except the string the Npgsql reader
+allocates for `number`. Standard deviations are 0.3 ns or less, 1.0 ns for the Npgsql `string`
+rows, so that row's difference is noise.
+
+- **The cost is the ADR's: one array read per call, plus one virtual call for an entry.** `int` and
+  `string` have no entry (a miss, then the same typed getter); `OrderId` and `int?` have one (a
+  hit, then one virtual call into `StructConversion` or the core's `NullableProviderConversion`).
+  Each adds about 0.3 to 2 ns per column.
+- **`string` runs as shared generic code** (`Read<__Canon>`), so `ValueSlot<string>.Index` is found
+  through the generic dictionary. The miss measured +0.34 ns on the in-memory reader, less than
+  `int`'s +0.94 ns, and nothing measurable against Npgsql: the dictionary lookup is not visible at
+  this scale.
+- **`int?` goes through an entry, as Decision 4 registers it.** ADR-0006's cost line was amended
+  to say which calls pay that virtual call: value objects, a scalar read of a core nullable and an
+  unconstrained-`T` hole of one. Generated code never takes this path for a member (it reads
+  `IsDBNull`, then `X`), and a concrete `int?` hole takes the struct overload, which looks up `int`
+  and misses.
+- **The in-memory `int` baseline is 0 ns:** the JIT inlined that reader's one-line `GetInt32` into
+  the benchmark, so the row shows the absolute cost of the lookup, not a ratio.
+- **Against the real driver, `Read<OrderId>` measured about 1.8 ns faster than the hand-written
+  line**, which does the same work (`GetGuid`, then `OrderId.From`). The cause was not
+  investigated; code layout is a guess. Read it as "no measurable overhead against Npgsql", not as
+  a speed-up.
+- **Runs.** Three runs, all JIT. Only the third is reported.
+  - The first, in-memory reader only, was replaced by the second, which added the Npgsql reader.
+    The process list was sampled only from late in that first run, so an overlap with another
+    benchmark on the machine cannot be ruled out; its numbers are not used.
+  - The second added the Npgsql reader. It started when no other benchmark was running, and
+    sampling every 5 seconds saw none. It was superseded only because the third added the `string`
+    category after review. Its shared rows agree with the third's to within 0.3 ns.
+  - The third is the table above. It started when no other benchmark was running, and sampling
+    every 5 seconds saw none: the only match was another agent's shell waiting for this run to end.
+    Load average: 5.5 at the start, 3.2 at the end.
+- **Not measured:** Native AOT (the machine was reserved for another benchmark), binding
+  (`Bind<T>`), and a column that is NULL.
+
 ## Not measured, and why
 
 - Native AOT on Linux x64 before Phase 3, and JIT disassembly on x64. The sandbox had no Native

@@ -327,7 +327,8 @@ internal sealed class MappingReader
                 fieldName,
                 TypeDisplay.Qualified(component),
                 TypeDisplay.Readable(component),
-                EquatableArray.From(columns)
+                EquatableArray.From(columns),
+                ProviderTypes.Contains(component)
             )
         );
     }
@@ -577,11 +578,13 @@ internal sealed class MappingReader
         RequireVisible(converter, convertedBy.Call);
         RequireVisible(provider, convertedBy.Call);
         RequireLiftedForNullable(convertedBy, target);
+        RequireNonNullableProvider(convertedBy, converter, provider);
 
         var conversion = new ColumnConversion(
             TypeDisplay.Qualified(converter),
             TypeDisplay.Qualified(domain),
-            TypeDisplay.Qualified(provider)
+            TypeDisplay.Qualified(provider),
+            RegistrationOf(domain)
         );
 
         return settings with
@@ -590,6 +593,24 @@ internal sealed class MappingReader
             ProviderGetter = TypedGetters.Of(provider),
         };
     }
+
+    /// <summary>
+    /// How <c>AddTo</c> registers a converter's domain type: keyed by that type, not by the field's,
+    /// so a lifted <c>OrderId?</c> field registers <c>OrderId</c>; never a provider type, and never a
+    /// <c>Nullable&lt;X&gt;</c>, which the catalog cannot register (its constraints exclude it).
+    /// </summary>
+    /// <remarks>
+    /// A <c>Nullable&lt;X&gt;</c> domain only comes from the instance <c>ConvertedBy</c> on a nullable
+    /// field, which TORP0021 rejects before anything is generated; skipping it here keeps
+    /// <c>AddTo</c> valid even if a future path lets one through.
+    /// </remarks>
+    private static DomainRegistration RegistrationOf(ITypeSymbol domain) =>
+        ProviderTypes.Contains(domain) || IsNullableValue(domain) ? DomainRegistration.None
+        : domain.IsValueType ? DomainRegistration.Struct
+        : DomainRegistration.Class;
+
+    private static bool IsNullableValue(ITypeSymbol type) =>
+        type.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T;
 
     /// <summary>
     /// The converter, the domain type and the provider type of one <c>ConvertedBy</c>. The lifted
@@ -634,6 +655,34 @@ internal sealed class MappingReader
                 convertedBy.Call,
                 target.Description,
                 TypeDisplay.Readable(domain)
+            );
+        }
+    }
+
+    /// <summary>
+    /// Reports (TORP0025) a converter whose provider type is a <c>Nullable&lt;X&gt;</c>. The
+    /// <c>notnull</c> constraint only warns (CS8714), and not at all in a nullable-disabled mapping,
+    /// but the binder must never receive a <c>Nullable&lt;X&gt;</c> (ADR-0006, Decision 4).
+    /// </summary>
+    private void RequireNonNullableProvider(
+        DslCall convertedBy,
+        ITypeSymbol converter,
+        ITypeSymbol provider
+    )
+    {
+        if (
+            provider is INamedTypeSymbol
+            {
+                OriginalDefinition.SpecialType: SpecialType.System_Nullable_T
+            } nullable
+        )
+        {
+            Report(
+                MappingDiagnostics.NullableProviderType,
+                convertedBy.Call,
+                TypeDisplay.Readable(converter),
+                TypeDisplay.Readable(provider),
+                TypeDisplay.Readable(nullable.TypeArguments[0])
             );
         }
     }

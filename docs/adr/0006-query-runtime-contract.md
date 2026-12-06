@@ -445,7 +445,7 @@ A query in an application project cannot name the internal converters of the map
 |---|---|---|
 | Reach | lowered `AppendFormatted` calls have no syntax location, so only `CreateSQLQuery(...)` is interceptable, and the handler has already run by then | any project |
 | Converter access | needs the internal converter of another assembly | the mapping assembly registers its own converters |
-| Cost | none | one array read per hole; one virtual call per value-object hole |
+| Cost | none | one array read per hole or read; one virtual call more for a value object, a scalar read of a core nullable (`UniqueResult<int?>`) and an unconstrained-`T` hole of a core nullable (amended in Phase 4, below) |
 
 **Decision: B.** The generated `ISqlParamBinder<T>` of ADR-0004 becomes these registrations.
 
@@ -474,7 +474,9 @@ void AddComponent<TComponent>() where TComponent : struct;           // marks TC
   `ValueSlot<T>`, the entry types, the entry array and the core's nullable set (Decision 4).
   - `MappingCatalog` (`Torpor.Sessions`) forwards each registration to a builder in
     `Torpor.Conversion`.
-  - `CompiledCatalog` only holds the built `ValueConversions` instance.
+  - `CompiledCatalog` holds the built `ValueConversions` instance. Its `Compile` triggers the
+    build (`MappingCatalog` asks its builder), so the registry is frozen with the entities, and
+    registering into the catalog afterwards does not reach it (amended in Phase 4).
   - The dependency is one way, `Torpor.Sessions` → `Torpor.Conversion`; `Torpor.Conversion`
     references no session type.
 - **Slots.** One entry per `ValueSlot<T>.Index`, in an array like `EntitySlot`. There is no
@@ -484,7 +486,7 @@ void AddComponent<TComponent>() where TComponent : struct;           // marks TC
     (Decision 7).
 - **What is registered.** The generator keys each registration by the converter's `TDomain`, not
   by the field's type, and emits one `AddStructConversion` or `AddClassConversion` per distinct
-  (`TDomain`, converter) pair.
+  (`TDomain`, `TProvider`, converter) triple.
   - A lifted field (`Field<OrderId?>("_parentId").ConvertedBy<OrderIdConverter, OrderId,
     Guid>()`) emits the same `AddStructConversion<OrderId, Guid, OrderIdConverter>()` as an
     `OrderId` field.
@@ -499,8 +501,17 @@ void AddComponent<TComponent>() where TComponent : struct;           // marks TC
     its mapped column only.
   - The generator (netstandard2.0) cannot reference the core, so it keeps a copy of this list. A
     generator test asserts that the copy equals the core's.
-- **Idempotent.** Registering the same (`T`, converter) pair again is a no-op, whether from two
-  mappings or from two mapping assemblies. The same holds for `AddComponent<T>` twice.
+  - A component whose type is a provider type (`Component<TimeSpan>(…)`) is not marked either: the
+    generator emits no `AddComponent` for it, which the catalog would reject (amended in Phase 4).
+- **A `Nullable<X>` provider type is rejected (amended in Phase 4).** `where TProvider : notnull`
+  only warns, so `AddStructConversion` and `AddClassConversion` throw `ArgumentException` for a
+  `Nullable<X>` `TProvider`, and the generator reports TORP0025 for such a converter: the binder
+  never receives a `Nullable<X>` (Decision 4).
+- **Idempotent.** Registering the same (`T`, `TProvider`, converter) triple again is a no-op,
+  whether from two mappings or from two mapping assemblies. The same holds for `AddComponent<T>`
+  twice. A converter that implements `IValueConverter<T, …>` for two provider types and is
+  registered with both counts as two registrations, so `T` is ambiguous (amended in Phase 4: the
+  key is the whole triple, not the pair).
 - **Ambiguous.** Two different registrations for the same `T` mark its slots (`T` and `T?`) as
   ambiguous:
   - two different converters;
@@ -517,6 +528,19 @@ void AddComponent<TComponent>() where TComponent : struct;           // marks TC
   - A miss binds `T` as is, and a type the driver cannot write fails at execution.
 - **Reads** go through the same entry, with the typed getter of ADR-0004 Decision 2 where one
   exists.
+- **Which calls pay the virtual call (amended in Phase 4, measured in benchmark 0002).** Every call
+  pays the slot read. A miss (a provider type, an unregistered type) then reads or binds as is,
+  with no virtual call. A hit calls its entry once: a value object; a `Nullable<X>` of the core's set
+  read as a scalar (`UniqueResult<int?>`), whose entry Decision 4 registers; and an
+  unconstrained-`T` hole whose `T` is such a nullable. A concrete `int?` hole takes the `struct`
+  overload, which looks up `int` and misses; a generated projection reads `X` after `IsDBNull`, so
+  neither pays it.
+- **`InternalsVisibleTo` (Phase 4).** Besides `Torpor.Tests`, the core grants it to two assemblies:
+  - `Torpor.Generators.Tests`, to compare the generator's copy of the provider types with the
+    core's internal list;
+  - `Torpor.Benchmarks`, because only Torpor creates a `ValueConversions` and the microbenchmark
+    needs one. Revisit it once slice C gives a public path to a factory's registry (a projection
+    or a scalar query), and measure through that path instead.
 
 ## Decision 6: API shape (NHibernate's names first)
 
@@ -726,7 +750,9 @@ public abstract class ResultTransformer<TResult> where TResult : class   // inte
   `ResultTransformer<T>.Generated<TProjection>()` and the signature of
   `Transformers.AliasToBean<T>()` (which the interceptor reproduces) are called by generated code
   compiled into user assemblies. This ADR is the source of the rule, and it applies equally to
-  `IEntityPersistence`, `IColumnMap` and `OrderedColumns`:
+  `IEntityPersistence`, `IColumnMap`, `OrderedColumns` and `MappingCatalog`'s `Add`,
+  `AddStructConversion`, `AddClassConversion` and `AddComponent`, which the generated
+  `TorporMappings.AddTo` calls:
   - the generator ships in the `Torpor` package (ADR-0003), so a project's generated code matches
     the Torpor version it compiled against;
   - before 1.0, any release may break these types; the break is recorded as `refactor!:` or
@@ -1325,7 +1351,7 @@ Breaks ship as `refactor!:` or `feat!:`, as ADR-0004 did for the binder.
 | `IEntityPersistence` | `Hydrate(DbDataReader)` | `ReadId<TColumns>` and `Hydrate<TColumns>(reader, columns, id)` | break |
 | `ISessionTransaction.Commit` | always flushes first | flushes first unless `FlushMode.Manual` | break (behaviour) |
 | `ISession` | n/a | `FlushMode`, `CreateSQLQuery`, `PrepareSQLQuery` | additive for callers; breaks other implementations |
-| `MappingCatalog` | n/a | `AddStructConversion`, `AddClassConversion`, `AddComponent` | additive |
+| `MappingCatalog` | n/a | `AddStructConversion`, `AddClassConversion`, `AddComponent` | additive; with `Add`, a binary contract with generated code (Decision 7) |
 | `Torpor.Sessions.Queries` | n/a | `ISQLQuery`, `ISQLQuery<T>`, `SqlQueryHandler`, `PreparedSqlQuery`, `ResultTransformer<T>`, `Transformers`, `IProjection<T>`, `NonUniqueResultException` | additive |
 | `Torpor.Sql` / `Torpor.Conversion` | n/a | `IColumnMap`, `ColumnMap`, `OrderedColumns`, `ProjectionShape`, `ValueConversions` | additive; a binary contract with generated code (Decision 7) |
 | `Torpor.Npgsql` package | `Torpor` dependency with `exclude="Build,Analyzers"` | `include="All"`: the generator and `buildTransitive` targets reach its consumers | packaging fix (Decision 7) |

@@ -1,0 +1,27 @@
+using System.Collections.Generic;
+using System.Data.Common;
+using Torpor.Sql;
+using Torpor.Sql.Binding;
+
+namespace Torpor.Tests.Conversion.Fakes;
+
+/// <summary>
+/// Records every bind as one line, <c>Add&lt;Int32&gt;(5)</c> or <c>AddNull&lt;Guid&gt;</c>, with the
+/// provider type the core chose, so a test sees what reached the driver.
+/// </summary>
+internal sealed class RecordingBinder : IParameterBinder
+{
+    private readonly List<string> _calls = [];
+
+    public PlaceholderStyle Placeholders => PlaceholderStyle.Positional;
+
+    public IReadOnlyList<string> Calls => _calls;
+
+    public ParameterSink Sink() => new(new InertParameters(), this);
+
+    public void Add<T>(DbParameterCollection parameters, T value)
+        where T : notnull => _calls.Add($"Add<{typeof(T).Name}>({value})");
+
+    public void AddNull<T>(DbParameterCollection parameters)
+        where T : notnull => _calls.Add($"AddNull<{typeof(T).Name}>");
+}

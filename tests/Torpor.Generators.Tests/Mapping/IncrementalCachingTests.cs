@@ -256,6 +256,80 @@ public sealed class IncrementalCachingTests
             .IsEqualTo(nameof(IncrementalStepRunReason.Modified));
     }
 
+    [Test]
+    public async Task ConverterEditInMappingRegeneratesRegistry()
+    {
+        // AddTo registers each converter's domain type (ADR-0006, Decision 5), so a converter is
+        // part of the registry.
+        const string domain = """
+            namespace Shop;
+
+            public enum Grade { Low, High }
+
+            public sealed class Ticket
+            {
+                private System.Guid _id;
+                private Grade _grade;
+            }
+            """;
+
+        const string mapping = """
+            using Shop;
+            using Torpor.Conversion;
+            using Torpor.Mapping;
+
+            namespace Shop.Persistence;
+
+            public sealed class GradeConverter : IValueConverter<Grade, string>
+            {
+                public static string ToProvider(Grade value) => value.ToString();
+
+                public static Grade FromProvider(string value) => System.Enum.Parse<Grade>(value);
+            }
+
+            public sealed class GradeNumberConverter : IValueConverter<Grade, int>
+            {
+                public static int ToProvider(Grade value) => (int)value;
+
+                public static Grade FromProvider(int value) => (Grade)value;
+            }
+
+            public sealed class TicketMapping : ClassMapping<Ticket>
+            {
+                public TicketMapping()
+                {
+                    Table("tickets");
+                    Id<System.Guid>("_id");
+                    Field<Grade>("_grade").ConvertedBy<GradeConverter, string>();
+                }
+            }
+            """;
+
+        var compilation = GeneratorHarness.CompilationWithDomainSources(mapping, domain);
+        var original = compilation.SyntaxTrees.First();
+
+        var edited = compilation.ReplaceSyntaxTree(
+            original,
+            original.WithChangedText(
+                SourceText.From(
+                    mapping.Replace(
+                        "ConvertedBy<GradeConverter, string>()",
+                        "ConvertedBy<GradeNumberConverter, int>()"
+                    )
+                )
+            )
+        );
+
+        var registryReasons = RunAfterEdit(compilation, edited)
+            .TrackedSteps[MappingGenerator.RegistryStep]
+            .SelectMany(step => step.Outputs)
+            .Select(output => output.Reason);
+
+        await Assert
+            .That(string.Join(",", registryReasons))
+            .IsEqualTo(nameof(IncrementalStepRunReason.Modified));
+    }
+
     /// <summary>Run reasons of the read step for outputs that are mappings (not filtered classes).</summary>
     private static List<IncrementalStepRunReason> MappingReasonsAfterEdit(
         Compilation original,

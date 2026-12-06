@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Torpor.Conversion;
 using Torpor.Mapping;
 using Torpor.Sessions.Tracking;
 using Torpor.Sql.Providers;
@@ -8,17 +9,25 @@ namespace Torpor.Sessions;
 
 /// <summary>
 /// The frozen, internal form of a <see cref="MappingCatalog"/>: one compiled entry per entity slot,
-/// verified and with its SQL rendered. It is built from a copy of the registrations, so the builder
-/// can change afterwards without reaching it. Thread-safe, because it never changes.
+/// verified and with its SQL rendered, and the factory's <see cref="ValueConversions"/>. It is built
+/// from a copy of the registrations, so the builder can change afterwards without reaching it.
+/// Thread-safe, because it never changes.
 /// </summary>
 internal sealed class CompiledCatalog
 {
     private readonly CompiledEntity?[] _entities;
 
-    private CompiledCatalog(CompiledEntity?[] entities) => _entities = entities;
+    private CompiledCatalog(CompiledEntity?[] entities, ValueConversions conversions)
+    {
+        _entities = entities;
+        Conversions = conversions;
+    }
 
     /// <summary>Gets the number of entity slots a session must hold.</summary>
     public int SlotCount => _entities.Length;
+
+    /// <summary>Gets the value conversions of the factory: parameters, scalars and projection members.</summary>
+    public ValueConversions Conversions { get; }
 
     /// <summary>Creates the tracker of an entity, checking its identifier type.</summary>
     /// <exception cref="InvalidOperationException">The entity is not registered, or is identified by another type.</exception>
@@ -89,16 +98,18 @@ internal sealed class CompiledCatalog
                 + "registered by the callback passed to SessionFactory.Create, usually TorporMappings.AddTo."
         );
 
-    /// <summary>Verifies every model against its entity and renders its SQL with the provider's dialect.</summary>
-    /// <param name="registrations">The registered models by slot index; copied, not kept.</param>
+    /// <summary>
+    /// Verifies every model against its entity, renders its SQL with the provider's dialect and
+    /// builds the value conversions.
+    /// </summary>
+    /// <param name="catalog">The registrations; copied, not kept.</param>
     /// <param name="provider">The database provider.</param>
     /// <returns>The compiled catalog.</returns>
     /// <exception cref="AggregateException">One or more mappings do not match their entity.</exception>
-    public static CompiledCatalog Compile(
-        ReadOnlySpan<EntityModel?> registrations,
-        DatabaseProvider provider
-    )
+    public static CompiledCatalog Compile(MappingCatalog catalog, DatabaseProvider provider)
     {
+        var registrations = catalog.Models;
+
         VerifyAll(registrations);
 
         var entities = new CompiledEntity?[registrations.Length];
@@ -118,6 +129,6 @@ internal sealed class CompiledCatalog
             }
         }
 
-        return new CompiledCatalog(entities);
+        return new CompiledCatalog(entities, catalog.BuildConversions());
     }
 }

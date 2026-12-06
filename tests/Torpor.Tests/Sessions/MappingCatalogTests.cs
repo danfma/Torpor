@@ -156,7 +156,7 @@ public sealed class MappingCatalogTests
 
     private static CompiledCatalog Compile(MappingCatalog catalog) =>
         CompiledCatalog.Compile(
-            catalog.Models,
+            catalog,
             new DatabaseProvider(PostgreSqlDialect.Instance, new NoopBinder(), new NoopDataSource())
         );
 
