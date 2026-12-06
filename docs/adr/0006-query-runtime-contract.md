@@ -1396,7 +1396,13 @@ combination. The internals are:
    the statement's `Complete(TResult)` step, after the implicit commit when there was one, on the
    scoped and the unscoped paths alike; scalars and commands declare it empty
    (`CompletesOnSuccess` is false), so their clean path keeps no state machine. Phase 5's entity
-   results publish their staged entities there.
+   results publish their staged entities there. *Review round 2:* `Execute` and `Complete` act on
+   one statement instance on every path (the sync scoped path takes it by `ref`; the async one
+   keeps it as its own local), so state an execution leaves in the struct reaches `Complete`. A
+   struct statement's `ExecuteAsync` must set that state before its first `await`: an `async`
+   method of a struct works on a copy of `this`. The usage checks of the async result methods (a
+   spent query, an unusable session, a type that cannot be read) also come before the token check,
+   so they throw from the call even with a token already cancelled.
 3. **Materializer per cardinality.** List, unique result and stream, each sync and async, written
    once over `RowReader<T>`. Scalar `UniqueResult<T>` has its own materializer (Decision 6).
 

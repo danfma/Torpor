@@ -28,8 +28,9 @@ namespace Torpor.Sessions.Queries;
 /// command was never executed, so it holds no connection and no server resource.
 /// </para>
 /// <para>
-/// <b>Running.</b> A result method checks the token, takes the command, checks the session and
-/// the result type, then hands the command to <see cref="QueryRun"/>, which runs the statement
+/// <b>Running.</b> A result method checks that the query is not spent, that the session is usable
+/// and that the result type can be read, throwing from the call; then the asynchronous ones check
+/// the token; then it takes the command and hands it to <see cref="QueryRun"/>, which runs the statement
 /// between the hooks of the flush policy's <see cref="QueryExecution"/>. A token cancelled at the
 /// call returns a cancelled task and leaves the query usable.
 /// </para>
@@ -88,16 +89,20 @@ internal sealed class SqlQuery : ISQLQuery
             StatementKind.Query
         );
 
-    public ValueTask<T?> UniqueResultAsync<T>(CancellationToken cancellationToken = default) =>
-        cancellationToken.IsCancellationRequested
+    public ValueTask<T?> UniqueResultAsync<T>(CancellationToken cancellationToken = default)
+    {
+        EnsureRunnableScalar<T>();
+
+        return cancellationToken.IsCancellationRequested
             ? ValueTask.FromCanceled<T?>(cancellationToken)
             : QueryRun.RunAsync<T?, MaterializedRows<T?, UniqueScalar<T>>>(
                 _origin,
-                StartScalar<T>(),
+                Take(),
                 UniqueRows<T>(),
                 StatementKind.Query,
                 cancellationToken
             );
+    }
 
     public IList<T?> List<T>() =>
         QueryRun.Run<IList<T?>, MaterializedRows<IList<T?>, ScalarList<T>>>(
@@ -107,30 +112,38 @@ internal sealed class SqlQuery : ISQLQuery
             StatementKind.Query
         );
 
-    public ValueTask<IList<T?>> ListAsync<T>(CancellationToken cancellationToken = default) =>
-        cancellationToken.IsCancellationRequested
+    public ValueTask<IList<T?>> ListAsync<T>(CancellationToken cancellationToken = default)
+    {
+        EnsureRunnableScalar<T>();
+
+        return cancellationToken.IsCancellationRequested
             ? ValueTask.FromCanceled<IList<T?>>(cancellationToken)
             : QueryRun.RunAsync<IList<T?>, MaterializedRows<IList<T?>, ScalarList<T>>>(
                 _origin,
-                StartScalar<T>(),
+                Take(),
                 ListRows<T>(),
                 StatementKind.Query,
                 cancellationToken
             );
+    }
 
     public int ExecuteUpdate() =>
         QueryRun.Run<int, AffectedRows>(_origin, Start(), default, StatementKind.Command);
 
-    public ValueTask<int> ExecuteUpdateAsync(CancellationToken cancellationToken = default) =>
-        cancellationToken.IsCancellationRequested
+    public ValueTask<int> ExecuteUpdateAsync(CancellationToken cancellationToken = default)
+    {
+        EnsureRunnable();
+
+        return cancellationToken.IsCancellationRequested
             ? ValueTask.FromCanceled<int>(cancellationToken)
             : QueryRun.RunAsync<int, AffectedRows>(
                 _origin,
-                Start(),
+                Take(),
                 default,
                 StatementKind.Command,
                 cancellationToken
             );
+    }
 
     private MaterializedRows<T?, UniqueScalar<T>> UniqueRows<T>() =>
         new(new UniqueScalar<T>(_conversions), CommandBehavior.Default);
@@ -139,15 +152,17 @@ internal sealed class SqlQuery : ISQLQuery
         new(new ScalarList<T>(_conversions), CommandBehavior.Default);
 
     /// <summary>
-    /// Takes the command for an execution and checks that the session can run it, before any I/O.
-    /// A failure disposes the command; either way the query is spent.
+    /// Checks, before any I/O and without taking the command, that the query can run: not spent,
+    /// and its session usable. A failed usability check spends the query and disposes the command.
     /// </summary>
-    private DbCommand Start()
+    private void EnsureRunnable()
     {
-        var command = TakeCommand()
-            ?? throw new InvalidOperationException(
+        if (_command is null)
+        {
+            throw new InvalidOperationException(
                 "This query was already used: a query executes once. Build a new one with CreateSQLQuery."
             );
+        }
 
         try
         {
@@ -155,21 +170,20 @@ internal sealed class SqlQuery : ISQLQuery
         }
         catch
         {
-            command.Dispose();
+            Abandon();
 
             throw;
         }
-
-        return command;
     }
 
     /// <summary>
-    /// <see cref="Start"/>, then checks that <typeparamref name="T"/> can be a single-column result:
-    /// not a mapped entity, a component, an ambiguous type or an unsupported nullable.
+    /// <see cref="EnsureRunnable"/>, then checks that <typeparamref name="T"/> can be a
+    /// single-column result: not a mapped entity, a component, an ambiguous type or an unsupported
+    /// nullable. A rejected type spends the query and disposes the command.
     /// </summary>
-    private DbCommand StartScalar<T>()
+    private void EnsureRunnableScalar<T>()
     {
-        var command = Start();
+        EnsureRunnable();
 
         try
         {
@@ -177,13 +191,30 @@ internal sealed class SqlQuery : ISQLQuery
         }
         catch
         {
-            command.Dispose();
+            Abandon();
 
             throw;
         }
-
-        return command;
     }
+
+    /// <summary>Checks the query and takes its command for a synchronous execution.</summary>
+    private DbCommand Start()
+    {
+        EnsureRunnable();
+
+        return Take();
+    }
+
+    /// <summary>Checks the query and the result type, and takes the command.</summary>
+    private DbCommand StartScalar<T>()
+    {
+        EnsureRunnableScalar<T>();
+
+        return Take();
+    }
+
+    /// <summary>Takes the command, which the caller checked is still there.</summary>
+    private DbCommand Take() => TakeCommand()!;
 
     private DbCommand? TakeCommand()
     {

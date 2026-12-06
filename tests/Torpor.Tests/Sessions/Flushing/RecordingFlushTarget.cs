@@ -13,6 +13,9 @@ internal sealed class RecordingFlushTarget : IFlushTarget
     /// <summary>Gets or sets a value indicating whether a change is pending.</summary>
     public bool Pending { get; init; }
 
+    /// <summary>Gets or sets a value indicating whether committing the implicit transaction throws.</summary>
+    public bool FailsCommit { get; init; }
+
     /// <summary>Gets the calls, in order, separated by commas.</summary>
     public string Calls => string.Join(",", _calls);
 
@@ -46,11 +49,20 @@ internal sealed class RecordingFlushTarget : IFlushTarget
         return ValueTask.FromResult(Pending);
     }
 
-    public void CommitImplicitTransaction() => _calls.Add("commit-implicit");
+    /// <summary>Records an event of the code under test, in order with the session's calls.</summary>
+    /// <param name="call">The event.</param>
+    public void Record(string call) => _calls.Add(call);
+
+    public void CommitImplicitTransaction()
+    {
+        _calls.Add("commit-implicit");
+        ThrowIfCommitFails();
+    }
 
     public ValueTask CommitImplicitTransactionAsync(CancellationToken cancellationToken)
     {
         _calls.Add("commit-implicit-async");
+        ThrowIfCommitFails();
 
         return ValueTask.CompletedTask;
     }
@@ -62,5 +74,13 @@ internal sealed class RecordingFlushTarget : IFlushTarget
         _calls.Add("rollback-implicit-async");
 
         return ValueTask.CompletedTask;
+    }
+
+    private void ThrowIfCommitFails()
+    {
+        if (FailsCommit)
+        {
+            throw new System.InvalidOperationException("Injected commit failure.");
+        }
     }
 }

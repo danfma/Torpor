@@ -48,15 +48,10 @@ internal static class QueryRun
     {
         var (execution, scoped, query) = Begin(origin, command, kind);
         var result = scoped
-            ? ExecuteScoped<TResult, TStatement>(origin, execution, query, statement)
+            ? ExecuteScoped<TResult, TStatement>(origin, execution, query, ref statement)
             : statement.Execute(query);
 
-        if (statement.CompletesOnSuccess)
-        {
-            statement.Complete(result);
-        }
-
-        return result;
+        return Completed(ref statement, result);
     }
 
     /// <summary>Runs a statement asynchronously; see <see cref="Run"/>.</summary>
@@ -185,7 +180,7 @@ internal static class QueryRun
         IQueryOrigin origin,
         QueryExecution execution,
         QueryCommand query,
-        TStatement statement
+        ref TStatement statement
     )
         where TStatement : struct, IQueryStatement<TResult>
     {
@@ -254,7 +249,10 @@ internal static class QueryRun
 
     /// <summary>
     /// Runs the statement, inside the transaction the flush began when <paramref name="scoped"/>,
-    /// then completes it.
+    /// then completes it. The statement is this method's own local throughout, so the state
+    /// <see cref="IQueryStatement{TResult}.Execute"/> leaves in it reaches
+    /// <see cref="IQueryStatement{TResult}.Complete"/> on both paths. <c>Complete</c> runs after the
+    /// commit, outside the rollback: a commit already made is never rolled back.
     /// </summary>
     private static async ValueTask<TResult> RunToCompletionAsync<TResult, TStatement>(
         IQueryOrigin origin,
@@ -266,34 +264,17 @@ internal static class QueryRun
     )
         where TStatement : struct, IQueryStatement<TResult>
     {
-        var result = scoped
-            ? await ExecuteScopedAsync<TResult, TStatement>(
-                    origin,
-                    execution,
-                    query,
-                    statement,
-                    cancellationToken
-                )
-                .ConfigureAwait(false)
-            : await statement.ExecuteAsync(query, cancellationToken).ConfigureAwait(false);
-
-        if (statement.CompletesOnSuccess)
+        if (!scoped)
         {
-            statement.Complete(result);
+            var unscoped = await statement
+                .ExecuteAsync(query, cancellationToken)
+                .ConfigureAwait(false);
+
+            return Completed(ref statement, unscoped);
         }
 
-        return result;
-    }
+        var committed = false;
 
-    private static async ValueTask<TResult> ExecuteScopedAsync<TResult, TStatement>(
-        IQueryOrigin origin,
-        QueryExecution execution,
-        QueryCommand query,
-        TStatement statement,
-        CancellationToken cancellationToken
-    )
-        where TStatement : struct, IQueryStatement<TResult>
-    {
         try
         {
             var result = await statement
@@ -304,13 +285,27 @@ internal static class QueryRun
                 .AfterStatementAsync(origin.Flushing, cancellationToken)
                 .ConfigureAwait(false);
 
-            return result;
+            committed = true;
+
+            return Completed(ref statement, result);
         }
-        catch
+        catch when (!committed)
         {
             await execution.StatementFailedAsync(origin.Flushing).ConfigureAwait(false);
 
             throw;
         }
+    }
+
+    /// <summary>Runs the statement's completion step, when it has one, on the caller's instance.</summary>
+    private static TResult Completed<TResult, TStatement>(ref TStatement statement, TResult result)
+        where TStatement : struct, IQueryStatement<TResult>
+    {
+        if (statement.CompletesOnSuccess)
+        {
+            statement.Complete(result);
+        }
+
+        return result;
     }
 }

@@ -456,6 +456,44 @@ public abstract class NativeSqlScenarios
         await Assert.That(await scenario.Orders.FindAsync(id)).IsNotNull();
     }
 
+    /// <summary>
+    /// A statement the server cancels (57014) inside the implicit transaction of an auto-flush: the
+    /// rollback runs with no token, so it completes although the caller's token is cancelled; the
+    /// write stays pending and uncommitted, and the session stays usable for a later flush.
+    /// </summary>
+    [Test]
+    public async Task AServerCancelledStatementAfterTheAutoFlushRollsBackAndKeepsTheChangePending()
+    {
+        await using var scenario = NpgsqlScenario.Open(_database);
+        await using var session = scenario.Factory.OpenSession();
+        using var cancellation = new CancellationTokenSource();
+        var id = Guid.NewGuid();
+
+        session.Add(NewOrder(id));
+
+        var sleep = session.CreateSQLQuery($"SELECT 1 FROM pg_sleep(30)");
+
+        cancellation.CancelAfter(TimeSpan.FromMilliseconds(300));
+
+        var error = await Assert
+            .That(async () => await sleep.UniqueResultAsync<int>(cancellation.Token))
+            .Throws<OperationCanceledException>();
+
+        await Assert
+            .That((error!.InnerException as PostgresException)?.SqlState)
+            .IsEqualTo(PostgresErrorCodes.QueryCanceled);
+
+        await Assert
+            .That(scenario.Statements)
+            .IsEqualTo($"BEGIN\n{InsertOrder}\nSELECT 1 FROM pg_sleep(30)\nROLLBACK");
+
+        await Assert.That(await scenario.Orders.FindAsync(id)).IsNull();
+
+        await session.FlushAsync();
+
+        await Assert.That(await scenario.Orders.FindAsync(id)).IsNotNull();
+    }
+
     /// <summary>Two pending inserts go in one batch inside the implicit transaction, with the statement.</summary>
     [Test]
     [Arguments(SessionApi.Sync)]

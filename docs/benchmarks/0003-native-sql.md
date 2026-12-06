@@ -157,9 +157,11 @@ than an unwrapped flush, and only when writes are pending.
   hit: 10.49 against 10.75 ns (sync) and 11.74 against 11.84 ns (async).
 - **Allocations: 0.01 KB above `main`'s range.** Get by id allocates 4.05 KB on the branch in every
   round, against 3.89 to 4.04 KB on `main`. Cause: the benchmark opens a session per operation, and
-  `Session` gained two reference fields in this slice (`_flushPolicy` and `_conversions`), 16 B per
-  session on 64-bit, which crosses the rounding from 4.04 to 4.05 KB. Nothing per query or per row
-  changed on the get-by-id path. Benchmark 0002's gate recorded 4.05 KB on both sides at the time,
-  so 4.04 KB on `main` is itself within a few bytes of the boundary. Not fixed here: `_conversions`
-  could be read through the trackers' catalog to save 8 B, which would not change the rounding with
-  certainty; the owner decides whether 16 B per session needs it.
+  `Session` gained reference fields in this slice, which cross the rounding from 4.04 to 4.05 KB.
+  Nothing per query or per row changed on the get-by-id path.
+  - After the review (`caba967`) `Session` reads the value conversions through its trackers'
+    catalog, so only `_flushPolicy` remains: 8 B per session on 64-bit. A guarded local short rerun
+    (load 3.38 and 3.60) still measured 4.05 KB on the branch against 4.04 KB on `main`.
+  - **Accepted** (coordinator, 2026-12-06): 4.05 KB is within `main`'s own earlier measured values
+    (benchmark 0002's gate recorded 4.05 KB on `main`), and the cost is per session, not per query
+    or row. The plan's Phase 4 Verification Plan records the decision.

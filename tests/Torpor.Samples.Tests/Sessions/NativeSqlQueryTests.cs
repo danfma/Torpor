@@ -486,6 +486,59 @@ public sealed class NativeSqlQueryTests
             .IsTypeOf<ObjectDisposedException>();
     }
 
+    /// <summary>
+    /// The usage checks come before the token: with a token already cancelled, a spent query, a
+    /// disposed or discarded session and a type that cannot be read still throw from the call.
+    /// </summary>
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task UsageErrorsWinOverACancelledToken(SessionApi api)
+    {
+        var scenario = new SessionScenario();
+        var session = scenario.Factory.OpenSession();
+        var discarding = scenario.Factory.OpenSession();
+        using var cancelled = new CancellationTokenSource();
+        var spent = session.CreateSQLQuery($"UPDATE t SET a = 1");
+        var entity = session.CreateSQLQuery($"SELECT 1");
+        var unsupported = session.CreateSQLQuery($"SELECT 1");
+        var ofDisposed = session.CreateSQLQuery($"SELECT 1");
+        var ofDiscarded = discarding.CreateSQLQuery($"SELECT 1");
+
+        await spent.ExecuteUpdateAsync();
+        await cancelled.CancelAsync();
+
+        await Assert
+            .That(ThrownByCall(() => spent.ExecuteUpdateAsync(cancelled.Token)))
+            .IsTypeOf<InvalidOperationException>();
+
+        await Assert
+            .That(ThrownByCall(() => entity.ListAsync<Order>(cancelled.Token)))
+            .IsTypeOf<InvalidOperationException>();
+
+        await Assert
+            .That(ThrownByCall(() => unsupported.UniqueResultAsync<uint?>(cancelled.Token)))
+            .IsTypeOf<NotSupportedException>();
+
+        var transaction = await discarding.Begin(api);
+
+        await transaction.Rollback(api);
+
+        await Assert
+            .That(ThrownByCall(() => ofDiscarded.UniqueResultAsync<int>(cancelled.Token)))
+            .IsTypeOf<InvalidOperationException>();
+
+        await session.DisposeAsync();
+        await discarding.DisposeAsync();
+
+        await Assert
+            .That(ThrownByCall(() => ofDisposed.UniqueResultAsync<int>(cancelled.Token)))
+            .IsTypeOf<ObjectDisposedException>();
+
+        // Each rejected query disposed its command once; the spent one was disposed by its run.
+        await Assert.That(scenario.Database.StatementsDisposed).IsEqualTo(5);
+    }
+
     /// <summary>The same handler passed twice by reference: the second consumption finds it cleared.</summary>
     [Test]
     public async Task AHandlerConsumedTwiceThroughTheSameReferenceIsRejected()
