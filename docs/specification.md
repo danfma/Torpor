@@ -484,6 +484,33 @@ corresponding feature is implemented.
    - naming that stays familiar to NHibernate users;
    - how the accessors reach the future query entry points (`CreateSQLQuery(...).AddEntity<T>()`).
 
+8. **Mapped identifiers in native SQL (owner direction, 2026-12-05).** The owner wants to write
+   complex native SQL (`WITH` clauses and the like) while still naming entities, properties and
+   their mappings, so the SQL follows the mapping instead of repeating table and column names: "a
+   mix of SQL and HQL". NHibernate offers `{o.*}` and `{o.Property}` in native SQL with
+   `AddEntity("o", …)`, resolved by parsing the string. ADR-0006 rejected parsing native SQL, and
+   deferred safe fragment composition and quoted identifiers (Decision 3). To be designed with the
+   owner, together with item 7. Inputs for that discussion:
+   - Typed identifier holes inside the same interpolated `CreateSQLQuery($"…")`: a hole of a
+     dedicated identifier type (for example `{Table<Order>()}` or a generated
+     `{OrderColumns.Total}`) renders the mapped, dialect-quoted name, while every other hole stays
+     a parameter. It needs no parsing, it is injection-safe because only mapped names reach the
+     text, and it is Native AOT-safe.
+   - It is additive, assuming the final handler keeps generic parameter overloads (ADR-0006,
+     Decision 3; to confirm in its ADR). A non-generic `AppendFormatted(SqlIdentifier)` overload
+     wins over the generic one, so it can arrive after the interpolated `CreateSQLQuery` ships
+     (`plans/query-apis-sql-and-ast.md`) without breaking it.
+   - Compile-time safety comes from generated public metadata per entity in the mapping assembly
+     (table and column names). That is the same metadata item 7's typed accessors need.
+   - Rejected for now: a custom syntax inside the string (`{Order.Total}`), resolved at run time,
+     which needs a parser, costs per execution, and is unsafe on concatenated strings.
+
+   Open, decide in its ADR:
+   - the names and the shape of the identifier helpers;
+   - aliases and qualified columns (`o."total"`);
+   - how a component maps to several columns (`{Columns<Order>(nameof(Order.Total))}`);
+   - whether a hole can expand to a column list for `SELECT`.
+
 Items that need new AST nodes (JSON paths and predicates in item 4, the lock clause in item 6)
 break every third-party dialect, because each node adds an `ISqlDialect.Write` overload
 (ADR-0006, Decision 1). After 1.0 they ship only in a major release.
