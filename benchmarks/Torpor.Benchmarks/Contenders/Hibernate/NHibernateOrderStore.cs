@@ -59,4 +59,26 @@ public sealed class NHibernateOrderStore(ISessionFactory sessions)
         await session.GetAsync<Order>(id);
         await transaction.CommitAsync();
     }
+
+    // The column is PostgreSQL integer, which NHibernate reads as Int32 by default; no AddScalar.
+    public async Task<int> VersionAsync(OrderId id)
+    {
+        using var session = sessions.OpenStatelessSession();
+
+        return await session
+            .CreateSQLQuery("SELECT version FROM orders WHERE id = :id")
+            .SetGuid("id", id.Value)
+            .UniqueResultAsync<int>();
+    }
+
+    public async Task<int> StampNotesAsync(OrderId id)
+    {
+        using var session = sessions.OpenStatelessSession();
+
+        return await session
+            .CreateSQLQuery("UPDATE orders SET notes = :notes WHERE id = :id")
+            .SetString("notes", OrderNotes.Stamped)
+            .SetGuid("id", id.Value)
+            .ExecuteUpdateAsync();
+    }
 }

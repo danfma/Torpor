@@ -83,4 +83,23 @@ public sealed class TorporOrderStore(SessionFactory sessions)
         await session.GetAsync<Order, OrderId>(id);
         await session.FlushAsync();
     }
+
+    /// <summary>Reads one scalar through native SQL; every interpolation hole is a typed parameter.</summary>
+    public async Task<int> VersionAsync(OrderId id)
+    {
+        await using var session = sessions.OpenSession();
+
+        return await session
+            .CreateSQLQuery($"SELECT version FROM orders WHERE id = {id.Value}")
+            .UniqueResultAsync<int>();
+    }
+
+    public async Task<int> StampNotesAsync(OrderId id)
+    {
+        await using var session = sessions.OpenSession();
+
+        return await session
+            .CreateSQLQuery($"UPDATE orders SET notes = {OrderNotes.Stamped} WHERE id = {id.Value}")
+            .ExecuteUpdateAsync();
+    }
 }

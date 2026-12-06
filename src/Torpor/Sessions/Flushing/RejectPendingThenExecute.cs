@@ -1,0 +1,46 @@
+using System;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace Torpor.Sessions.Flushing;
+
+/// <summary>
+/// <see cref="FlushMode.Auto"/> outside the user's transaction, for a stream (ADR-0006,
+/// Decision 9). A stream cannot be wrapped in the implicit transaction without holding it open
+/// across the enumeration, so with pending changes it refuses to run, before any I/O; without them
+/// it streams in autocommit.
+/// </summary>
+internal sealed class RejectPendingThenExecute : QueryExecution
+{
+    private RejectPendingThenExecute() { }
+
+    /// <summary>Gets the shared, stateless instance.</summary>
+    public static RejectPendingThenExecute Instance { get; } = new();
+
+    public override bool BeforeStatement(IFlushTarget target)
+    {
+        ThrowIfPending(target);
+
+        return false;
+    }
+
+    public override ValueTask<bool> BeforeStatementAsync(
+        IFlushTarget target,
+        CancellationToken cancellationToken
+    )
+    {
+        ThrowIfPending(target);
+
+        return ValueTask.FromResult(false);
+    }
+
+    private static void ThrowIfPending(IFlushTarget target)
+    {
+        if (target.HasPendingWrites())
+        {
+            throw new InvalidOperationException(
+                "The session has pending changes and no transaction: call Flush() or open a transaction before streaming."
+            );
+        }
+    }
+}

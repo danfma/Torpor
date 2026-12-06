@@ -14,5 +14,8 @@ internal static class OrderNotes
     public const string First = "Leave at the front desk";
     public const string Second = "Ring the bell twice";
 
+    /// <summary>What the native <c>UPDATE</c> benchmark stores: the same value every run.</summary>
+    public const string Stamped = "Stamped by a native command";
+
     public static string Next(string? current) => current == First ? Second : First;
 }

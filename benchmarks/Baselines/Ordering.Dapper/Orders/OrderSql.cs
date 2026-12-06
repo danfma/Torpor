@@ -14,4 +14,7 @@ public static class OrderSql
 
     /// <summary>Writes the one column a load-modify-flush changes, as hand-written code would.</summary>
     public const string UpdateNotes = "UPDATE orders SET notes = @Notes WHERE id = @Id";
+
+    /// <summary>Reads the one scalar the native-query benchmark asks for.</summary>
+    public const string SelectVersion = "SELECT version FROM orders WHERE id = @Id";
 }

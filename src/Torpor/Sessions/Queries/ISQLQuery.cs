@@ -1,0 +1,124 @@
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace Torpor.Sessions.Queries;
+
+/// <summary>
+/// A native SQL query or command built by <see cref="ISession.CreateSQLQuery"/>, NHibernate's
+/// <c>ISQLQuery</c>. Its holes are already bound as parameters; nothing has run yet.
+/// </summary>
+/// <remarks>
+/// <para>
+/// <b>Single use.</b> A query executes once: a second result call throws
+/// <see cref="InvalidOperationException"/>, whether the first one succeeded or not. Every result
+/// method first checks that the session that built it is still usable, before any flush,
+/// connection open or execution.
+/// </para>
+/// <para>
+/// <b>Flushing.</b> The session's <see cref="ISession.FlushMode"/> decides whether the pending
+/// changes are written first. Under <see cref="FlushMode.Auto"/>, inside the user's transaction
+/// the flush and the statement join it. Without one, a call with changes to write runs the flush and
+/// the statement in one implicit transaction: it commits and accepts the writes when the call
+/// succeeds, and when it fails it rolls back and every change stays pending. A call with nothing to
+/// write runs the statement alone in autocommit.
+/// </para>
+/// <para>
+/// <b>Failures inside the user's transaction.</b> A failure of the driver while it executes the
+/// statement, reads a row or closes the reader (a cancellation included) makes that transaction
+/// rollback-only: PostgreSQL has aborted it already, so its commit throws instead of reporting a
+/// commit. A failure before the statement is sent, or while a row becomes a value (a converter, an
+/// SQL NULL in a non-nullable type, a second row for <see cref="UniqueResult{T}"/>), leaves it
+/// committable.
+/// </para>
+/// <para>
+/// <b>Single-column results.</b> <see cref="UniqueResult{T}"/> and <see cref="List{T}"/> read a
+/// result of exactly one column, as a provider type (<see cref="int"/>, <see cref="string"/>, ...),
+/// a value object a mapping converts, or a <see cref="Nullable{T}"/> of either. A mapped entity type
+/// is rejected before any I/O. The usage errors (a second execution, an unusable session, a type
+/// that cannot be read) throw from the call itself, also from the asynchronous methods.
+/// </para>
+/// <para>
+/// The identity map is not updated by a native command: an entity it changed stays as loaded, as in
+/// NHibernate.
+/// </para>
+/// </remarks>
+public interface ISQLQuery
+{
+    /// <summary>
+    /// Runs the query and returns its single value, or <see langword="null"/> when it returns no
+    /// row or an SQL NULL. It reads at most two rows.
+    /// </summary>
+    /// <remarks>
+    /// Unlike NHibernate, a non-nullable value type (<c>UniqueResult&lt;int&gt;</c>, or a value
+    /// object struct) cannot represent "no value", so no row or an SQL NULL throws instead of
+    /// returning its default. Read it as <c>int?</c> to get <see langword="null"/>. A reference
+    /// type returns <see langword="null"/>, which <c>T?</c> states.
+    /// </remarks>
+    /// <typeparam name="T">The type of the value.</typeparam>
+    /// <returns>The value, or <see langword="null"/>.</returns>
+    /// <exception cref="NonUniqueResultException">The query returned two rows or more.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The query already executed; the session is discarded, or its connection opened and is no
+    /// longer open; <typeparamref name="T"/> is a mapped entity, a component or claimed by two
+    /// registrations; the result does not have exactly one column; or a non-nullable value type
+    /// found no row or an SQL NULL.
+    /// </exception>
+    /// <exception cref="NotSupportedException">
+    /// <typeparamref name="T"/> is a <see cref="Nullable{T}"/> outside the core's set that no value
+    /// object registers, such as <c>uint?</c>.
+    /// </exception>
+    /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
+    T? UniqueResult<T>();
+
+    /// <summary>Runs the query and returns its single value, asynchronously; see <see cref="UniqueResult{T}"/>.</summary>
+    /// <typeparam name="T">The type of the value.</typeparam>
+    /// <param name="cancellationToken">Cancels the operation.</param>
+    /// <returns>The value, or <see langword="null"/>.</returns>
+    /// <exception cref="NonUniqueResultException">The query returned two rows or more.</exception>
+    /// <exception cref="InvalidOperationException">See <see cref="UniqueResult{T}"/>.</exception>
+    /// <exception cref="NotSupportedException">See <see cref="UniqueResult{T}"/>.</exception>
+    /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
+    ValueTask<T?> UniqueResultAsync<T>(CancellationToken cancellationToken = default);
+
+    /// <summary>Runs the query and returns the value of each row, in order.</summary>
+    /// <remarks>
+    /// The elements are <c>T?</c> because the runtime cannot check the nullability of a reference
+    /// type: <c>List&lt;string&gt;()</c> may hold <see langword="null"/>. For a non-nullable value
+    /// type <c>T?</c> is <typeparamref name="T"/> itself, and an SQL NULL throws, naming the row.
+    /// </remarks>
+    /// <typeparam name="T">The type of the values.</typeparam>
+    /// <returns>A new list, empty when the query returned no row.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// See <see cref="UniqueResult{T}"/>; a non-nullable value type found an SQL NULL.
+    /// </exception>
+    /// <exception cref="NotSupportedException">See <see cref="UniqueResult{T}"/>.</exception>
+    /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
+    IList<T?> List<T>();
+
+    /// <summary>Runs the query and returns the value of each row, asynchronously; see <see cref="List{T}"/>.</summary>
+    /// <typeparam name="T">The type of the values.</typeparam>
+    /// <param name="cancellationToken">Cancels the operation.</param>
+    /// <returns>A new list, empty when the query returned no row.</returns>
+    /// <exception cref="InvalidOperationException">See <see cref="List{T}"/>.</exception>
+    /// <exception cref="NotSupportedException">See <see cref="UniqueResult{T}"/>.</exception>
+    /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
+    ValueTask<IList<T?>> ListAsync<T>(CancellationToken cancellationToken = default);
+
+    /// <summary>Runs the statement as a command and returns the number of rows it affected.</summary>
+    /// <returns>The rows affected, as the driver reports them.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// The query already executed, or the session is discarded, or its connection opened and is no
+    /// longer open.
+    /// </exception>
+    /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
+    int ExecuteUpdate();
+
+    /// <summary>Runs the statement as a command, asynchronously; see <see cref="ExecuteUpdate"/>.</summary>
+    /// <param name="cancellationToken">Cancels the operation.</param>
+    /// <returns>The rows affected, as the driver reports them.</returns>
+    /// <exception cref="InvalidOperationException">See <see cref="ExecuteUpdate"/>.</exception>
+    /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
+    ValueTask<int> ExecuteUpdateAsync(CancellationToken cancellationToken = default);
+}
