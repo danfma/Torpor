@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Data.Common;
 using System.Runtime.CompilerServices;
 using Npgsql;
@@ -82,6 +83,26 @@ internal static class HandWrittenHydration
 
     public static Order ReadIdAndHydrate(DbDataReader reader) => Hydrate(reader, ReadId(reader));
 
+    /// <summary>
+    /// The same hydration as a tracked query needs it: the key is looked up in an identity map
+    /// first, and only a miss is hydrated. The map is a plain <see cref="Dictionary{TKey, TValue}"/>,
+    /// the baseline for the probe of Torpor's query path; the row must miss.
+    /// </summary>
+    public static Order ReadIdProbeAndHydrate(
+        DbDataReader reader,
+        Dictionary<OrderId, Order> identityMap
+    )
+    {
+        var id = ReadId(reader);
+
+        if (identityMap.TryGetValue(id, out _))
+        {
+            throw TrackedRow();
+        }
+
+        return Hydrate(reader, id);
+    }
+
     private static OrderId ReadId(DbDataReader reader) =>
         OrderIdConverter.FromProvider(reader.GetGuid(0));
 
@@ -108,6 +129,10 @@ internal static class HandWrittenHydration
 
         return order;
     }
+
+    // Out of the measured method, so the throw adds no code to its body.
+    private static InvalidOperationException TrackedRow() =>
+        new("The hand-written tracked row measures a miss, but the row's key is tracked.");
 
     private static class Accessors
     {

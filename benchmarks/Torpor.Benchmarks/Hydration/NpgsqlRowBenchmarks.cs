@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
@@ -40,6 +41,11 @@ public class NpgsqlRowBenchmarks : IDisposable
         OrderSnapshot,
         OrderPersistence
     >(NewOrders.Create(TrackedOrders));
+
+    // The hand-written identity map, holding the same number of other orders as the replica's.
+    private readonly Dictionary<OrderId, Order> _identityMap = IdentityMapOf(
+        NewOrders.Create(TrackedOrders)
+    );
 
     // A resolved map of the query's columns, which are in shape order.
     private readonly ColumnMap _columnMap = NewColumnMap([0, 1, 2, 3, 4, 5, 6, 7]);
@@ -84,6 +90,7 @@ public class NpgsqlRowBenchmarks : IDisposable
         VerifyHydrated("Torpor through the tracker's query path", TorporMaterialize());
         VerifyHydrated("Hand-written on NpgsqlDataReader", HandWrittenNpgsqlReader());
         VerifyHydrated("Hand-written on DbDataReader", HandWrittenDbDataReader());
+        VerifyHydrated("Hand-written tracked on DbDataReader", HandWrittenTracked());
     }
 
     /// <summary>
@@ -133,6 +140,16 @@ public class NpgsqlRowBenchmarks : IDisposable
     /// <summary>The same hand-written code through <see cref="DbDataReader"/>, as Torpor receives it.</summary>
     [Benchmark]
     public Order HandWrittenDbDataReader() => HandWrittenHydration.ReadIdAndHydrate(_row);
+
+    /// <summary>
+    /// The baseline of <see cref="TorporMaterialize"/>: the same hand-written code through
+    /// <see cref="DbDataReader"/>, plus a lookup of the key in a
+    /// <see cref="Dictionary{TKey, TValue}"/> of <see cref="TrackedOrders"/> other orders before
+    /// hydrating, as a tracked query must (the gate decision of 2026-12-06, benchmark 0004).
+    /// </summary>
+    [Benchmark]
+    public Order HandWrittenTracked() =>
+        HandWrittenHydration.ReadIdProbeAndHydrate(_row, _identityMap);
 
     // One row per getter, each through DbDataReader as the generated code calls it: column 0 is
     // uuid, 1 text, 3 nullable text, 4 timestamptz, 5 integer and 6 numeric.
@@ -185,6 +202,18 @@ public class NpgsqlRowBenchmarks : IDisposable
     // UnsafeAccessor.
     [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
     private static extern ColumnMap NewColumnMap(int[] readerOrdinals);
+
+    private static Dictionary<OrderId, Order> IdentityMapOf(Order[] orders)
+    {
+        var identityMap = new Dictionary<OrderId, Order>(orders.Length);
+
+        foreach (var order in orders)
+        {
+            identityMap.Add(order.Id, order);
+        }
+
+        return identityMap;
+    }
 
     // Fails the run when the query's column order and the ordinals the code reads disagree.
     private static void VerifyHydrated(string reader, Order order)
