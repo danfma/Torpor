@@ -553,3 +553,33 @@ Sandboxes: `main` JIT `torpor-bench-20261206-191655-54963-6314`, branch JIT
   again, capture, stage), drop the set. It allocates only the entity (272 B), like every other row.
   A real call opens and drops or publishes once per call, not per row, so this row overstates the
   per-row cost by one open and one drop.
+
+### Local JIT gate (slice B): get by id must not regress
+
+- Run on 2026-12-06 on the owner's Apple M1 Pro: `scripts/run-benchmarks.sh --filter
+  '*GetByIdBenchmarks.Torpor' '*IdentityMapHit*Torpor*'`, `main` at `f9dd6b1` (its own worktree)
+  against the branch at `3338229`, four interleaved rounds (odd rounds `main` first).
+- Before each run the script waited for a 1-minute load below 4, no `run-benchmarks-cloud.sh`, no
+  Torpor sandbox in `sbx --cloud ls` and no other benchmark process. Start loads 2.43 to 3.57; no
+  cloud run at any start or end. Round 4's `main` run ended at load 7.74 (its start was 2.43). No
+  round was discarded or redone.
+- The later review refactor (`f2b59f5`) does not touch `Get`, `Load` or the hit path.
+
+| Round | `main` get by id | branch get by id | `main` hit, sync / async | branch hit, sync / async |
+|---|---:|---:|---:|---:|
+| 1 | 329.2 µs | 332.1 µs | 10.44 / 11.71 ns | 10.66 / 11.58 ns |
+| 2 | 330.2 µs | 329.0 µs | 10.49 / 11.71 ns | 10.43 / 11.59 ns |
+| 3 | 330.0 µs | 330.2 µs | 10.51 / 11.69 ns | 10.52 / 11.77 ns |
+| 4 | 330.5 µs | 328.8 µs | 10.81 / 11.77 ns | 10.48 / 11.59 ns |
+
+(Means. Get by id allocates 4.05 KB and the hits 0 B in every round on both sides.)
+
+- **Passes on the median of rounds:** get by id 329.6 against 330.1 µs; sync hit 10.50 against
+  10.50 ns (equal); async hit 11.59 against 11.71 ns. Allocations equal.
+
+### Cloud gate (staged path, `HandWrittenTrackedColumnMap`)
+
+Not run yet: the gate needs the same-sandbox A/B mode of `scripts/run-benchmarks-cloud.sh`
+(`--compare main`), which had not landed on `main` when this slice reached it. Until then the
+slice A exception stays as recorded, with its cause now narrowed (above): the probe itself is not
+dearer than a plain `Dictionary` probe on x64.
