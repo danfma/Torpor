@@ -495,11 +495,19 @@ Key decisions:
   - *Update (2026-12-06, Phase 5 slice A, benchmark 0004): still accepted, with the cause
     named.* Shared canonical code over `TEntity` makes every tracker call into the persistence an
     indirect dictionary-slot call (0.4 to 0.8% of an Npgsql row under Native AOT), with no fix
-    inside the current contract. Separately, the query path (`Materialize` over a `ColumnMap`)
-    fails the 2% gate in all twelve cloud runs (`main` and branch, same code), because of the
-    identity-map probe, which hand-written code does not do: without the probe it passes in a
-    diagnostic run. Owner decision pending: compare with a hand-written baseline that probes too,
-    or accept the probe's cost.
+    inside the current contract; the contract change is an open option for the owner (ADR-0006,
+    spec §8 item 9).
+    - Against plain hand-written code, the query path (`Materialize` over a `ColumnMap`) failed
+      in all twelve runs. The probe variant concentrates the excess; the cause was not isolated
+      (one diagnostic run, an unexplained 14 to 18 ns empty-map probe on the real reader against
+      3 to 7 ns in memory, and the replica omits `Capture`/`Append`).
+    - *Gate decision (supervisor, 2026-12-06):* ≤2% on P50 against `HandWrittenTracked`
+      (hand-written code with a `Dictionary` probe of the same size), plus no regression against
+      `main`. Result: JIT passes (+1.24, +0.09%); Native AOT misses (+2.46, +2.53%). Torpor's probe
+      costs no more than a plain `Dictionary` probe; the residual is on the shared-code side.
+      Recorded, not accepted.
+    - *Local gate:* get by id and the async hit pass; the sync hit is a formal miss by 0.05 ns,
+      accepted by the supervisor under delegation as noise on an untouched path.
 - **`IProjection.Read` keeps the concrete `ColumnMap`,** because a projection always matches by
   name (ADR-0006, Decision 7 note).
 - **The benchmark method changed.** `main` and a branch are compared with one harness (benchmark

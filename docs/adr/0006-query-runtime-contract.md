@@ -1076,17 +1076,30 @@ static abstract TEntity Hydrate<TColumns>(DbDataReader reader, TColumns columns,
       constrained call goes through `IEntityPersistence<__Canon, …>`.
     - **Cost:** 1.9 to 3.9 ns per row on x64 and 0.9 to 2.5 ns on arm64 (in-memory reader), 0.4
       to 0.8% of an Npgsql row.
-    - **No fix within the contract.** A contract whose members do not name `TEntity`, implemented
-      by a struct, removes the slot (measured), but breaks `IEntityPersistence` and the generator
-      for under 1% of a row. It is an API redesign and waits for the owner.
+    - **No fix within the contract. Open option for the owner:** a persistence contract whose
+      static members do not name `TEntity`, implemented by a generated struct. It removes the slot
+      (measured: direct calls, level with exact code). Benefit: 0.9 to 3.9 ns per row, under 1%
+      of an Npgsql row. Cost: breaking `IEntityPersistence` and the generator, and changing the
+      tracker. An API redesign, so it is not adopted here; spec §8 item 9 carries it.
     - `Materialize` has the same structure, so a query pays the same per row.
-    - **The query path does not pass the gate.** Over a `ColumnMap`, probing an identity map of 16
-      other orders, it is +2.9 to +8.8% from hand-written `DbDataReader` code by P50 on the branch
-      and +5.6 to +11.2% on `main` (same code), in all twelve cloud runs. A diagnostic run without
-      the probe is within the gate (−0.65% Native AOT, −1.97% JIT). The cost is the probe, which
-      hand-written code does not do and a tracked query must. Phase 3's exception stays accepted
-      with its cause named; the gate for the query path is left to the owner: compare it with
-      hand-written code that probes an identity map too, or accept the probe's cost.
+    - **The query path, against plain hand-written code.** Over a `ColumnMap`, probing an
+      identity map of 16 other orders, it is +2.9 to +8.8% from hand-written `DbDataReader` code
+      by P50 on the branch and +5.6 to +11.2% on `main` (same code), in all twelve cloud runs. The
+      probe variant concentrates the excess: one diagnostic run without the probe is within 2%.
+      The cause was not isolated: one diagnostic run, an unexplained 14 to 18 ns for an empty-map
+      probe on the real reader against 3 to 7 ns in memory, and the replica omits `Capture` and
+      `Append`.
+    - **Gate decision (supervisor, under the owner's delegation, 2026-12-06).** A tracked query
+      must probe, so the query path is judged against `HandWrittenTracked`, hand-written code that
+      looks the key up in a `Dictionary<OrderId, Order>` of the same size first: ≤2% on P50 in the
+      same run, and no regression against `main` beyond the noise floor.
+    - **Verdict (benchmark 0004, two runs each, branch only):** JIT passes (+1.24, +0.09%); Native
+      AOT misses (+2.46, +2.53%, about 12 ns). Torpor's probe costs no more than the plain
+      `Dictionary` probe (in-memory 6.5 against 5.9 ns; one direct call into
+      `Dictionary<OrderId, int>.TryGetValue`, no virtual or interface call). The Native AOT residual
+      is on the shared-code side of the path, larger than the in-memory replicas predict; not
+      isolated further. Phase 3's exception stays accepted with its cause named; the Native AOT
+      miss of the query path is recorded, not accepted.
 - **The key is read once.** `Hydrate` receives the identifier and never reads or converts the key
   column again.
   - On `Get(requestedId)`, the map was already missed for `requestedId`. It calls `ReadId`, the
@@ -1277,14 +1290,30 @@ identity map while rows are read.
 - Only when the call succeeds (all rows read, then the commit and `AcceptWrites()` if an implicit
   transaction ran) are the staged entities added to the identity map as `Loaded`.
 - On any failure the staging set is dropped.
-- *How staging plugs into the tracker (2026-12-06, Phase 5, slice A). Decided by the implementing
-  agent under the owner's delegation.* `EntityTracker<TEntity, TId>.Materialize(DbDataReader,
-  ColumnMap)` keeps its signature. Slice B adds a staging set held by the tracker, opened by the
-  entity statement before its first row and published or dropped when the call ends. While one is
-  open, `Materialize` probes it after the identity map and adds a miss to it instead of the map.
-  One set per tracker is enough, because a session reads one result at a time (Decision 11).
-  Why: a parameter would change the per-row call that every query shares, and a field changes only
-  where a miss is tracked.
+- *How staging plugs into the tracker (2026-12-06, Phase 5, slice A; amended after the slice A
+  review). Decided under the owner's delegation.*
+  - **Signature.** `EntityTracker<TEntity, TId>.Materialize(DbDataReader, ColumnMap)` keeps its
+    signature. Slice B adds a staging set held by the tracker. While one is open, `Materialize`
+    probes it after the identity map and adds a miss to it instead of the map. Why: a parameter
+    would change the per-row call every query shares; a field changes only where a miss is
+    tracked.
+  - **Owner of the set.** The entity statement's `Execute` and `ExecuteAsync` open the set before
+    the first row and drop it in their own catch, then rethrow. Its `Complete` step publishes it
+    (after the implicit commit and `AcceptWrites()` when there was one). Opening a set while one
+    is already open throws: that invariant catches a leaked set at the next query instead of
+    letting two calls share one. A commit failure after the statement executed discards the
+    session (`ImplicitTransaction`'s rules), and the set goes with it.
+  - **Scope.** The design covers one entity type per result, which is all `AddEntity<T>()` gives.
+    Several entity types per result (several `AddEntity` calls, or associations) would need a
+    per-call set owned by the session and indexed by tracker; that is the extension path, not
+    built now.
+  - **Re-entrancy before `OpenReaderGuard`.** A nested query started from a converter while rows
+    are read fails at the driver (Npgsql has no MARS), so the outer statement fails and goes
+    through the same drop path. Decision 11's guard later turns that into Torpor's own error.
+  - **Cost, to measure in slice B.** A staged miss probes twice: the identity map, then the set.
+    The alternative is a "staged" entry state inside `EntityEntryTable`: one probe, and a
+    duplicate row becomes an ordinary hit, but a failure must then remove or reset the staged
+    entries. Slice B measures the staged path and picks one of the two by that measurement.
 
 Why staging is needed: a failed statement can leave rows that never existed. A second row may
 throw (`NonUniqueResultException`, a converter, cancellation), or an `INSERT … RETURNING` may fail
@@ -1457,6 +1486,15 @@ combination. The internals are:
    so they throw from the call even with a token already cancelled.
 3. **Materializer per cardinality.** List, unique result and stream, each sync and async, written
    once over `RowReader<T>`. Scalar `UniqueResult<T>` has its own materializer (Decision 6).
+
+*Names in the code (2026-12-06, aligned after the Phase 5 slice A review).* Phase 4 merged items 2
+and 3 into one struct per result: `IMaterializer<TResult>` has `Begin(DbDataReader)` (resolves or
+validates the column map once per execution, before the first row; the text's `Prepare`) and
+`Take(DbDataReader)` (takes one row and says whether to read another; the text's `Read`), and
+`MaterializedRows<TResult, TMaterializer>` runs it through a constrained type parameter. The scalar
+materializers are `ScalarList<T>` and `UniqueScalar<T>`, and get by id's is `EntityById<TEntity,
+TId>`. `RowReader<T>` and `ProjectionRowReader<T, TProjection>` above, and in Decision 7, name the
+same roles; Phases 5 and 6 build the entity and projection materializers on `IMaterializer`.
 
 **Cost.** `RowReader<T>.Read` is one virtual call per row, never per column.
 

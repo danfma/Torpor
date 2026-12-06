@@ -511,6 +511,21 @@ corresponding feature is implemented.
    - how a component maps to several columns (`{Columns<Order>(nameof(Order.Total))}`);
    - whether a hole can expand to a column list for `SELECT`.
 
+9. **A persistence contract that does not name the entity (open option for the owner,
+   2026-12-06).** The session's tracker is shared canonical code over `TEntity`, so under Native AOT
+   each call into the generated persistence (`ReadId`, `Hydrate`, `Capture`) goes through a generic
+   dictionary slot and is never inlined (benchmark 0004). A static interface whose members do not
+   name `TEntity` (for example `ReadId<TColumns>` and a `Hydrate<TColumns>` returning the entity
+   through a second interface or as `object`), implemented by a generated struct, lets ILC call
+   them directly. Inputs for that discussion:
+   - Benefit, measured: 0.9 to 3.9 ns per row (Native AOT, arm64 and x64), under 1% of an Npgsql
+     row. Making the persistence a struct alone changes nothing: the slot stays because
+     `IEntityPersistence<__Canon, …>` still names the entity.
+   - Cost: it breaks `IEntityPersistence` (public contract) and changes the generator and the
+     tracker. To be designed together with item 7, which also changes what the mapping assembly
+     generates.
+   - Recorded in ADR-0006, Decision 8 (outcome of Phase 5's first item).
+
 Items that need new AST nodes (JSON paths and predicates in item 4, the lock clause in item 6)
 break every third-party dialect, because each node adds an `ISqlDialect.Write` overload
 (ADR-0006, Decision 1). After 1.0 they ship only in a major release.
