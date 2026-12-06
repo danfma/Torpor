@@ -7,19 +7,22 @@ namespace Torpor.Sessions.Transactions;
 /// user's transaction it does nothing: an implicit transaction is rolled back by its own owner, and
 /// a statement in autocommit changed no tracked state.
 /// </summary>
+/// <remarks>
+/// It reads the user's transaction from its source when the failure happens, the transaction the
+/// failed statement was enlisted in, even if it began after the statement was prepared.
+/// </remarks>
 internal readonly struct RollbackOnlyOnFailure : IStatementFailureReaction
 {
-    private readonly SessionTransaction? _transaction;
+    private readonly IUserTransactionSource _transactions;
 
-    /// <summary>Creates the reaction for a statement executed in the user's transaction, if any.</summary>
-    /// <param name="transaction">
-    /// The user's transaction the statement joins; <see langword="null"/> when there is none.
-    /// </param>
-    public RollbackOnlyOnFailure(SessionTransaction? transaction) => _transaction = transaction;
+    /// <summary>Creates the reaction of a statement of the session behind <paramref name="transactions"/>.</summary>
+    /// <param name="transactions">The source of the session's user transaction.</param>
+    public RollbackOnlyOnFailure(IUserTransactionSource transactions) =>
+        _transactions = transactions;
 
     public bool DriverCallFailed()
     {
-        _transaction?.MarkRollbackOnly();
+        _transactions.Current?.MarkRollbackOnly();
 
         return false;
     }

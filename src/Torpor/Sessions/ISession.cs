@@ -40,6 +40,12 @@ public interface ISession : IDisposable, IAsyncDisposable
     /// disposed. A failure before the query is sent, or while the row becomes the entity (a
     /// converter, a value of the wrong type), leaves it committable.
     /// <para>
+    /// Outside a transaction, when closing the reader fails after the row was read, the call throws
+    /// but the entity built from that row stays tracked, so the next <c>Get</c> of that identifier
+    /// returns it from the identity map. The statement ran in autocommit, so the row was
+    /// committed data.
+    /// </para>
+    /// <para>
     /// The identity map compares identifiers with <see cref="System.Collections.Generic.EqualityComparer{T}.Default"/>,
     /// not with the database's collation. Under a case-insensitive collation, <c>Get("ABC")</c>
     /// returns the row stored as <c>"abc"</c>, tracked under <c>"abc"</c>: the instance already
@@ -73,8 +79,10 @@ public interface ISession : IDisposable, IAsyncDisposable
     /// <remarks>
     /// Usage errors (a disposed or discarded session, an unregistered entity, a wrong identifier
     /// type) throw synchronously from the call instead of faulting the returned task, which keeps
-    /// the hit path free of a state machine. A cancelled token yields a cancelled task, even on a hit.
-    /// A driver error inside an explicit transaction makes it rollback-only, as in
+    /// the hit path free of a state machine. Any other failure, preparing the query (the binder, a
+    /// converter) included, faults the returned task. A cancelled token yields a cancelled task,
+    /// even on a hit. A driver error inside an explicit transaction makes it rollback-only, and a
+    /// row read before a failed close stays tracked outside one, as in
     /// <see cref="Get{TEntity, TId}"/>.
     /// </remarks>
     /// <typeparam name="TEntity">The entity type.</typeparam>

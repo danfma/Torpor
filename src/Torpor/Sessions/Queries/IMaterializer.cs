@@ -17,6 +17,14 @@ internal interface IMaterializer<out TResult>
     /// <summary>Gets the result, once the command stopped reading.</summary>
     TResult Result { get; }
 
+    /// <summary>
+    /// Prepares the execution once the command executed, before the first row is read, so it runs
+    /// even for an empty result: a materializer resolves or validates its column map here
+    /// (ADR-0006, Decisions 8 and 12). Its failures are client-side, like <see cref="Take"/>'s.
+    /// </summary>
+    /// <param name="reader">The reader, not positioned on a row yet.</param>
+    void Begin(DbDataReader reader);
+
     /// <summary>Takes the row the reader is positioned on.</summary>
     /// <param name="reader">The reader, positioned on a row.</param>
     /// <returns>Whether the command reads another row.</returns>

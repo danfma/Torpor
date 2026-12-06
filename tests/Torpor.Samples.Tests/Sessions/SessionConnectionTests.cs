@@ -3,6 +3,7 @@ using System.Threading.Tasks;
 using Ordering.Domain.Orders;
 using Torpor.Samples.Tests.Orders;
 using Torpor.Sessions;
+using Torpor.Sql.Providers;
 using Torpor.Testing.Sessions;
 
 namespace Torpor.Samples.Tests.Sessions;
@@ -98,5 +99,44 @@ public sealed class SessionConnectionTests
 
         await Assert.That(scenario.Database.Events).IsEqualTo("open,broken");
         await Assert.That(scenario.Database.Commands).IsEmpty();
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync, false)]
+    [Arguments(SessionApi.Async, false)]
+    [Arguments(SessionApi.Sync, true)]
+    [Arguments(SessionApi.Async, true)]
+    public async Task AFirstOpenForABatchThatFailsIsRetriedOnTheSameConnection(
+        SessionApi api,
+        bool cancelled
+    )
+    {
+        var scenario = new SessionScenario(batching: WriteBatching.Atomic);
+        await using var session = scenario.Factory.OpenSession();
+        var created = scenario.Database.ConnectionsCreated;
+
+        session.Add(SessionScenario.NewOrder(Guid.NewGuid()));
+        session.Add(SessionScenario.NewOrder(Guid.NewGuid()));
+
+        if (cancelled)
+        {
+            scenario.Database.CancelsOpen();
+        }
+        else
+        {
+            scenario.Database.FailsOpen();
+        }
+
+        await Assert.That(async () => await session.Flush(api)).Throws<Exception>();
+
+        await session.Flush(api);
+
+        await Assert.That(scenario.Database.Batches).IsEqualTo(1);
+        await Assert.That(scenario.Database.Persisted).Count().IsEqualTo(2);
+        await Assert.That(scenario.Database.ConnectionsCreated - created).IsEqualTo(1);
+
+        await Assert
+            .That(scenario.Database.Events)
+            .IsEqualTo(cancelled ? "open-cancelled,open" : "open-failed,open");
     }
 }

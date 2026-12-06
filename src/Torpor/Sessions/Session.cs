@@ -17,7 +17,7 @@ namespace Torpor.Sessions;
 /// hydrate, accept) and differs between its sync and async flavours only in how the command is
 /// executed. Not thread-safe; see <see cref="ISession"/>.
 /// </summary>
-internal sealed class Session : ISession, ITransactionOwner, IWriteTarget
+internal sealed class Session : ISession, ITransactionOwner, IWriteTarget, IUserTransactionSource
 {
     private readonly WriteExecutionFactory _writeExecutions;
     private readonly IParameterBinder _binder;
@@ -53,6 +53,8 @@ internal sealed class Session : ISession, ITransactionOwner, IWriteTarget
     ImplicitTransaction IWriteTarget.ImplicitTransaction => _implicitTransaction;
 
     AutocommitOutcome IWriteTarget.Autocommit => _autocommit;
+
+    SessionTransaction? IUserTransactionSource.Current => _transaction;
 
     public TEntity? Get<TEntity, TId>(TId id)
         where TEntity : class
@@ -223,6 +225,11 @@ internal sealed class Session : ISession, ITransactionOwner, IWriteTarget
             );
 
     /// <summary>Loads one row by identifier, asynchronously; see <see cref="Load"/>.</summary>
+    /// <remarks>
+    /// A failure to prepare the command (the binder, a converter) faults the returned task instead
+    /// of throwing from the call: <see cref="ISession.GetAsync{TEntity, TId}"/> throws
+    /// synchronously only for usage errors.
+    /// </remarks>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private ValueTask<TEntity?> LoadAsync<TEntity, TId>(
         EntityTracker<TEntity, TId> tracker,
@@ -230,13 +237,22 @@ internal sealed class Session : ISession, ITransactionOwner, IWriteTarget
         CancellationToken cancellationToken
     )
         where TEntity : class
-        where TId : notnull, IEquatable<TId> =>
-        SelectById(tracker, id)
-            .ReadAsync<TEntity?, EntityById<TEntity, TId>>(
-                new EntityById<TEntity, TId>(tracker, id),
-                CommandBehavior.SingleRow,
-                cancellationToken
-            );
+        where TId : notnull, IEquatable<TId>
+    {
+        try
+        {
+            return SelectById(tracker, id)
+                .ReadAsync<TEntity?, EntityById<TEntity, TId>>(
+                    new EntityById<TEntity, TId>(tracker, id),
+                    CommandBehavior.SingleRow,
+                    cancellationToken
+                );
+        }
+        catch (Exception exception)
+        {
+            return ValueTask.FromException<TEntity?>(exception);
+        }
+    }
 
     /// <summary>
     /// Prepares the select of one identifier, CPU only, and hands its command to the
@@ -260,7 +276,7 @@ internal sealed class Session : ISession, ITransactionOwner, IWriteTarget
             throw;
         }
 
-        return new QueryCommand(_connection, command, _transaction);
+        return new QueryCommand(_connection, command, this);
     }
 
     /// <summary>

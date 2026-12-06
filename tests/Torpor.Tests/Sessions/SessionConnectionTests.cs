@@ -80,6 +80,22 @@ public sealed class SessionConnectionTests
         await Assert.That(driver.Events).IsEqualTo("open");
     }
 
+    [Test]
+    public async Task UseAfterDisposeThrowsInsteadOfCreatingAnotherConnection()
+    {
+        var driver = new ScriptedDriver();
+        var connection = new SessionConnection(new ScriptedDataSource(driver));
+        using var command = connection.CreateCommand();
+
+        connection.OpenFor(command);
+        connection.Dispose();
+
+        await Assert.That(connection.CreateCommand).Throws<ObjectDisposedException>();
+        await Assert.That(() => connection.OpenFor(command)).Throws<ObjectDisposedException>();
+        await Assert.That(connection.BeginTransaction).Throws<ObjectDisposedException>();
+        await Assert.That(driver.ConnectionsCreated).IsEqualTo(1);
+    }
+
     private static async ValueTask OpenFor(
         SessionConnection connection,
         DbCommand command,

@@ -1,9 +1,8 @@
 using System;
 using System.Data.Common;
-using Torpor.Sessions.Queries;
 using Torpor.Sessions.Tracking;
 
-namespace Torpor.Sessions;
+namespace Torpor.Sessions.Queries;
 
 /// <summary>
 /// The materializer of a get by identifier: it hydrates the row through the entity's tracker,
@@ -26,6 +25,12 @@ internal struct EntityById<TEntity, TId> : IMaterializer<TEntity?>
 
     /// <summary>Gets the entity, or <see langword="null"/> when no row matched.</summary>
     public readonly TEntity? Result => _entity;
+
+    /// <summary>
+    /// Does nothing: the select lists the shape's columns in its own order, so there is nothing to
+    /// resolve or validate.
+    /// </summary>
+    public readonly void Begin(DbDataReader reader) { }
 
     public bool Take(DbDataReader reader)
     {

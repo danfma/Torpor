@@ -1,3 +1,4 @@
+using System;
 using System.Data;
 using System.Data.Common;
 using System.Threading;
@@ -9,9 +10,9 @@ namespace Torpor.Sessions.Queries;
 /// <summary>
 /// Executes one statement on the session connection inside the native-statement I/O boundary
 /// (ADR-0006, Decisions 10 and 12): it opens the connection at the first execution and enlists the
-/// command (Decision 3), executes it, reads the rows into a materializer and closes the reader. It
-/// owns the command from its construction and disposes it once the execution ends, whatever
-/// happens, including a failure to open. It allocates nothing of its own.
+/// command (Decision 3), executes it, lets a materializer begin, reads the rows into it and closes
+/// the reader. It owns the command from its construction and disposes it once the execution ends,
+/// whatever happens, including a failure to open. It allocates nothing of its own.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -33,29 +34,32 @@ namespace Torpor.Sessions.Queries;
 /// <para>
 /// <b>The reaction.</b> The entry points choose it: <see cref="Read{TResult, TMaterializer}"/>,
 /// <see cref="ExecuteNonQuery()"/> and their async flavours make the user's transaction
-/// rollback-only (<see cref="RollbackOnlyOnFailure"/>). The overloads that take a reaction run the
-/// same sequence with another one.
+/// rollback-only (<see cref="RollbackOnlyOnFailure"/>), read from the session when the failure
+/// happens, so a transaction begun after the command was prepared is the one marked. The overloads
+/// that take a reaction run the same sequence with another one.
 /// </para>
 /// </remarks>
 internal readonly struct QueryCommand
 {
     private readonly SessionConnection _connection;
     private readonly DbCommand _command;
-    private readonly SessionTransaction? _transaction;
+    private readonly IUserTransactionSource _transactions;
 
     /// <summary>Takes ownership of a prepared command of <paramref name="connection"/>.</summary>
     /// <param name="connection">The session connection that created the command.</param>
     /// <param name="command">The prepared command; disposed once the execution ends.</param>
-    /// <param name="transaction">The user's transaction, if one is active.</param>
+    /// <param name="transactions">
+    /// The source of the session's user transaction, read when a driver call fails.
+    /// </param>
     public QueryCommand(
         SessionConnection connection,
         DbCommand command,
-        SessionTransaction? transaction
+        IUserTransactionSource transactions
     )
     {
         _connection = connection;
         _command = command;
-        _transaction = transaction;
+        _transactions = transactions;
     }
 
     /// <summary>Executes the command and reads its rows into <paramref name="materializer"/>.</summary>
@@ -71,7 +75,7 @@ internal readonly struct QueryCommand
         where TMaterializer : struct, IMaterializer<TResult> =>
         Read<TResult, TMaterializer, RollbackOnlyOnFailure>(
             materializer,
-            new RollbackOnlyOnFailure(_transaction),
+            new RollbackOnlyOnFailure(_transactions),
             behavior
         );
 
@@ -98,21 +102,13 @@ internal readonly struct QueryCommand
 
         _connection.OpenFor(command);
 
-        DbDataReader reader;
-
-        try
-        {
-            reader = command.ExecuteReader(behavior);
-        }
-        catch when (reaction.DriverCallFailed())
-        {
-            throw;
-        }
-
+        var reader = ExecuteReader(command, behavior, reaction);
         var completed = false;
 
         try
         {
+            materializer.Begin(reader);
+
             while (ReadRow(reader, reaction))
             {
                 if (!materializer.Take(reader))
@@ -148,7 +144,7 @@ internal readonly struct QueryCommand
         where TMaterializer : struct, IMaterializer<TResult> =>
         ReadAsync<TResult, TMaterializer, RollbackOnlyOnFailure>(
             materializer,
-            new RollbackOnlyOnFailure(_transaction),
+            new RollbackOnlyOnFailure(_transactions),
             behavior,
             cancellationToken
         );
@@ -184,7 +180,7 @@ internal readonly struct QueryCommand
 
     /// <summary>Executes the command as a statement that returns no rows.</summary>
     /// <returns>The number of rows affected, as the driver reports it.</returns>
-    public int ExecuteNonQuery() => ExecuteNonQuery(new RollbackOnlyOnFailure(_transaction));
+    public int ExecuteNonQuery() => ExecuteNonQuery(new RollbackOnlyOnFailure(_transactions));
 
     /// <summary>
     /// Executes the command as a statement that returns no rows, reacting to a failed driver call
@@ -214,7 +210,7 @@ internal readonly struct QueryCommand
     /// <param name="cancellationToken">Cancels opening and executing.</param>
     /// <returns>The number of rows affected, as the driver reports it.</returns>
     public ValueTask<int> ExecuteNonQueryAsync(CancellationToken cancellationToken) =>
-        ExecuteNonQueryAsync(new RollbackOnlyOnFailure(_transaction), cancellationToken);
+        ExecuteNonQueryAsync(new RollbackOnlyOnFailure(_transactions), cancellationToken);
 
     /// <summary>
     /// Executes the command as a statement that returns no rows, asynchronously, reacting to a
@@ -271,6 +267,8 @@ internal readonly struct QueryCommand
 
             try
             {
+                materializer.Begin(reader);
+
                 while (true)
                 {
                     bool hasRow;
@@ -311,7 +309,7 @@ internal readonly struct QueryCommand
                     {
                         await reader.DisposeAsync().ConfigureAwait(false);
                     }
-                    catch
+                    catch (Exception)
                     {
                         // Swallowed on purpose: reading or materializing failed first, and that
                         // failure is the one to report. The close is still a failed driver call.
@@ -366,6 +364,23 @@ internal readonly struct QueryCommand
         return affected;
     }
 
+    private static DbDataReader ExecuteReader<TReaction>(
+        DbCommand command,
+        CommandBehavior behavior,
+        TReaction reaction
+    )
+        where TReaction : struct, IStatementFailureReaction
+    {
+        try
+        {
+            return command.ExecuteReader(behavior);
+        }
+        catch when (reaction.DriverCallFailed())
+        {
+            throw;
+        }
+    }
+
     private static bool ReadRow<TReaction>(DbDataReader reader, TReaction reaction)
         where TReaction : struct, IStatementFailureReaction
     {
@@ -404,9 +419,9 @@ internal readonly struct QueryCommand
         {
             reader.Dispose();
         }
-        catch
+        catch (Exception)
         {
-            // Swallowed on purpose: see ReadAsync.
+            // Swallowed on purpose: see ExecuteAndReadAsync.
             _ = reaction.DriverCallFailed();
         }
     }

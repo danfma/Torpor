@@ -18,7 +18,8 @@ namespace Torpor.Sessions;
 /// transaction active at that moment, not at creation. A first open that failed or was cancelled
 /// leaves the connection created and not opened, and the next execution opens the same object
 /// again. A connection that opened and is no longer open is never reopened: the session keeps one
-/// connection from its first use to its dispose, so the operation throws instead.
+/// connection from its first use to its dispose, so the operation throws instead. After dispose,
+/// every member that needs the connection throws <see cref="ObjectDisposedException"/>.
 /// </para>
 /// <para>
 /// The caller that begins a transaction owns it: it ends it, detaches it and disposes it. As a
@@ -33,6 +34,7 @@ internal sealed class SessionConnection : IDisposable, IAsyncDisposable
     private DbConnection? _connection;
     private DbTransaction? _transaction;
     private bool _opened;
+    private bool _disposed;
 
     public SessionConnection(DbDataSource dataSource) => _dataSource = dataSource;
 
@@ -169,6 +171,7 @@ internal sealed class SessionConnection : IDisposable, IAsyncDisposable
         var transaction = _transaction;
         var connection = _connection;
 
+        _disposed = true;
         _transaction = null;
         _connection = null;
 
@@ -187,6 +190,7 @@ internal sealed class SessionConnection : IDisposable, IAsyncDisposable
         var transaction = _transaction;
         var connection = _connection;
 
+        _disposed = true;
         _transaction = null;
         _connection = null;
 
@@ -206,7 +210,16 @@ internal sealed class SessionConnection : IDisposable, IAsyncDisposable
         }
     }
 
-    private DbConnection Created() => _connection ??= _dataSource.CreateConnection();
+    /// <summary>
+    /// The connection, created on first use. After dispose it throws instead of creating a second
+    /// one, which nothing would release.
+    /// </summary>
+    private DbConnection Created()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        return _connection ??= _dataSource.CreateConnection();
+    }
 
     private DbConnection Open()
     {
