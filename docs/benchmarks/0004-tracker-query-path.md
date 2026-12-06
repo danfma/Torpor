@@ -508,3 +508,48 @@ Sandboxes: `main` JIT `torpor-bench-20261206-191655-54963-6314`, branch JIT
   cloud run alive): sync 10.92 and 10.34 ns on the branch against 10.62 and 10.60 ns on `main`
   (medians 10.63 against 10.61 ns); async 11.54 and 11.54 against 12.53 and 11.66 ns; 0 B on both
   sides. The slot shift changes nothing measurable.
+
+## Phase 5, slice B: the probe on x64 and the staged path
+
+### Why Torpor's probe looked 7 to 12 ns dearer (x64 disassembly)
+
+- **Method.** A throwaway Native AOT probe at `f9dd6b1`, as in "The inspection" above, published
+  and disassembled (GNU `objdump -M intel`) on one cloud sandbox,
+  `torpor-ilc-probe-x64-20261206-194635` (medium, AMD EPYC, 4 vCPU, TTL 1 h, removed afterwards).
+  Timings: `Stopwatch` loops of 5,000,000 calls, 11 interleaved rounds, median, two launches; an
+  in-memory reader, with a second `DbDataReader` type loaded so reader calls stay virtual.
+- **`TryFindIndex` is inlined on x64.** The real `Materialize` and its replica both load
+  `_entries`, then `_identityMap`, null-check it and call
+  `Dictionary<OrderId, int>.TryGetValue` directly: no dictionary slot, no helper. The hand-written
+  row calls `Dictionary<OrderId, __Canon>.TryGetValue` the same way, minus the `_entries` load (it
+  receives the map as a parameter).
+- **The two `FindValue` bodies are the same code** apart from entry size and field offsets:
+  `EqualityComparer<OrderId>.Default` is devirtualized, `OrderId.Equals` (a `record struct`) is
+  inlined as an SSE compare, and `OrderId.GetHashCode` reaches `Guid.GetHashCode`, a small call
+  in both.
+- **Timed in place, the probes cost the same.** Probe alone: 17.8 to 18.4 ns in every form (exact
+  or shared, `int` or reference value). Inside the same shape: Torpor's probe 17.1 and 12.8 ns
+  against the hand-written 16.8 and 16.4 ns. The same binary moved the replica by 6.3 ns between
+  two launches while the hand-written row moved 0.6 ns.
+- **Reading.** [Certain] The probe is not the cause. [Likely] The 7 to 12 ns came from the
+  subtraction: "`TorporMaterialize` minus the `ColumnMap` row" also counts the replica's virtual
+  call and shared code (`ReadId` and `Hydrate` through dictionary slots), which the `ColumnMap`
+  row, inlined as exact code, does not have. In the same runs `TorporThroughTracker` minus
+  `Torpor` (that overhead) was 11.7 and 6.0 ns.
+- **No code change.** Tried and rejected: a `TEntity` value, the dictionary held as a direct
+  field (no change); moving `Materialize`'s miss path out of line (the hit path got slower); a
+  custom comparer (it would bring back interface calls). The harness gained
+  `TorporMaterializeWithoutProbe`, so Torpor's probe is now measured like for like.
+- Outside the probe, the real `Materialize` zeroes a 192-byte frame per call (the `OrderSnapshot`
+  temporaries) and copies the snapshot on a miss; that is the snapshot's size, not the probe.
+
+### Harness changes (`8cc033c`)
+
+- `HandWrittenTrackedColumnMap`: the hand-written tracked row reading every ordinal through the
+  same `ColumnMap` as Torpor's query path. It is the gate's baseline from this slice on.
+- `TorporMaterializeWithoutProbe`: the replica's `Materialize` without the probe.
+- `TorporMaterializeStaged`: the real tracker (`EntityTracker<Order>`, 16 other orders added), per
+  call: open the staging set, `Materialize` (probe the map, probe the set, hydrate, probe the map
+  again, capture, stage), drop the set. It allocates only the entity (272 B), like every other row.
+  A real call opens and drops or publishes once per call, not per row, so this row overstates the
+  per-row cost by one open and one drop.

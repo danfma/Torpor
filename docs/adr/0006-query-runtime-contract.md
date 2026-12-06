@@ -1363,6 +1363,48 @@ identity map while rows are read.
   - **Cost, to measure in slice B.** A staged miss probes three times: the identity map, the set,
     and the map again after `Hydrate`.
     Slice B measures the staged path against `HandWrittenTracked` (benchmark 0004).
+- *Decided in Phase 5 (slice B), where the text above leaves room. Decided by the implementing
+  agent under the owner's delegation.*
+  - **Where the statement lives.** `AddEntity<T>()` returns `SqlEntityQuery<T>`, which reads rows
+    through `EntityRows<T>` (the entity row reader: `Begin` takes the map from
+    `CompiledEntity.ColumnMaps`, `Read` calls `Materialize`) inside the materializers `EntityList<T>`
+    and `UniqueEntity<T>`. Outside an explicit transaction the statement is
+    `StagedRows<TEntity, TResult, TMaterializer>`, which wraps `MaterializedRows` with the open,
+    the drop and the publish (`CompletesOnSuccess` true). Inside one it is plain `MaterializedRows`
+    (`CompletesOnSuccess` false), so the clean asynchronous path keeps no state machine there.
+    Why: the struct statements already compose the run sequence, and the choice is made once per
+    call, not per row.
+  - **When the choice is made.** At the result method's call, from the session's transaction then,
+    the same moment `FlushPolicy.ExecutionFor` reads it. Under `Commit` and `Manual` with no
+    explicit transaction (autocommit) rows are staged too, as the text says ("implicit transaction
+    or autocommit").
+  - **One set per tracker, reused.** The tracker creates its `StagedEntities` on its first staged
+    call and empties it at each publish or drop, instead of allocating one collection per call.
+    Why: a get-by-id session never allocates it (the per-session allocation stays as measured in
+    Phase 4), and later calls allocate nothing for staging (`TorporMaterializeStaged` allocates
+    only the entity, 272 B). The cost: a set that grew for a large result keeps its capacity for
+    the session's life; sessions are short-lived.
+  - **A failed open disposes the command.** The "already open" failure happens before the command
+    executes, so `StagedRows` disposes it (`QueryCommand.Abandon`), keeping Decision 3's
+    "disposed exactly once". It drops nothing.
+  - **The message of a reserved key.** `Add` of a staged key throws `InvalidOperationException`
+    ("… is being read by a query of this session; add it after the query returns"), also for the
+    staged instance itself. Why: the caller learns why the key is taken and when it frees; the type
+    matches the "already tracked" error.
+  - **Publishing with no open set throws.** It is a statement bug, not a user error.
+  - **Get-by-id does not see the set**, as the text says ("staged rows stay invisible to `Get`").
+    A `Get` miss of a staged key during the read can only come from a converter, and fails at the
+    driver under Npgsql (no MARS); if a driver allowed it, `Load` would track the key and the
+    publish validation would fail the call, all-or-nothing. A test covers that validation.
+  - **A failed commit leaves the set open** on the tracker of the discarded session, as the text
+    says; every later call of that session throws before reaching it.
+  - **"Before any driver call" holds for a clean session only.** A nested same-type query with
+    pending writes runs its auto-flush (`BeforeStatement`) before its statement's open, so under
+    `Auto` it reaches the driver first and fails there (no MARS), which also fails the outer call.
+    Decision 11's guard turns that into Torpor's error in slice C.
+  - **The consumed query's message.** "This query was already used: a query executes once, and
+    AddEntity hands it over to the query it returns", for a second `AddEntity`, a result method
+    after it, and a call after execution alike.
 
 Why staging is needed: a failed statement can leave rows that never existed. A second row may
 throw (`NonUniqueResultException`, a converter, cancellation), or an `INSERT … RETURNING` may fail
