@@ -330,6 +330,13 @@ BCL's `DefaultInterpolatedStringHandler`. The price: a hole cannot contain `awai
   - a handler whose origin is not `this` throws `InvalidOperationException`. A routing decorator
     that prepares on session A and creates on session B fails here, instead of running A's
     command under B's transaction.
+  - *Decided in Phase 4 (slice C), unspecified before.* `PreparedSqlQuery` is a public
+    `readonly struct` with an internal constructor that wraps the query under construction, so a
+    query allocates one object of its own (the query), not two. Its `default` holds nothing: the
+    handler's constructor throws `InvalidOperationException` when `PrepareSQLQuery` returns one
+    (a decorator that does not forward it). A handler rejected for another origin is consumed
+    first: `CreateSQLQuery` returns its buffer and disposes its command, then throws, so the
+    rejection leaks nothing either.
 - Each hole goes straight into `command.Parameters` through `IParameterBinder.Add<T>`. That
   allocates the same `NpgsqlParameter<T>` a write allocates.
 - The text is written to a pooled character buffer. `CreateSQLQuery` turns it into the
@@ -356,6 +363,14 @@ BCL's `DefaultInterpolatedStringHandler`. The price: a hole cannot contain `awai
   was never executed, so it holds no connection and no server resource, only its parameters. This
   is documented. Whether the provider's command suppresses `Component`'s finalizer is checked for
   Npgsql in Phase 4; either way, the finalizer releases nothing for an unexecuted command.
+  - *Checked in Phase 4 (slice C), Npgsql 11.0.0, by decompiling `NpgsqlCommand`.* Its
+    constructors call `GC.SuppressFinalize(this)`, so an unexecuted command costs the garbage
+    collector no finalization. The same check found that `NpgsqlConnection.CreateCommand` hands out
+    a disposed command it cached (`CachedCommand`): a disposed command goes back to its connection
+    and the next `CreateCommand` returns it. Disposing a command twice could therefore reset a
+    command another query already uses, so "idempotently" is implemented as "exactly once": a
+    result method takes the command out of the query before anything can fail, and only its
+    holder disposes it.
 - **A hole that throws.** When `AppendFormatted` itself fails (for example on an ambiguous
   conversion, Decision 5), it returns the pooled buffer and disposes the command before
   rethrowing. An exception thrown by the user's own hole expression skips the handler: the buffer
@@ -399,7 +414,9 @@ no scenario of this plan needs it.
   as its contract says.
   - A `Nullable<X>` hole with a concrete type takes the `where T : struct` overload. It binds `X`
     or `AddNull<X>`. That overload resolution prefers it for `int?` is *likely*; Phase 4 verifies
-    it.
+    it. *Verified in Phase 4 (slice C):* a concrete `uint?` hole, outside the core's set, binds
+    `uint` and `AddNull<uint>` instead of throwing, which only the `struct` overload can do
+    (`AConcreteNullableHoleTakesTheStructOverload`).
   - A generic caller with an unconstrained `T` (for example `Find<T>(…) => …{v}…` called with
     `T = int?`) reaches `AppendFormatted<T>(T value)`. There, `default(T) is null &&
     typeof(T).IsValueType` (constant per instantiation) identifies a `Nullable<X>`. Native AOT
@@ -591,8 +608,24 @@ public sealed class NonUniqueResultException : InvalidOperationException;  // NH
     AddEntity<Order>()". The check is one array read on a static slot of `T` with no constraint,
     which the compiled catalog marks for each mapped entity. `EntitySlot<T>` cannot serve: it
     requires `T : class`, so an unconstrained `T` cannot name it.
+    - *Decided in Phase 4 (slice C).* The slot is `ValueSlot<T>` and the mark is an entry of
+      Decision 5's registry: `MappingCatalog.Add` registers a rejected entry for the entity type,
+      so `EnsureScalar<T>`, which every scalar call already runs, rejects it at no extra cost. It
+      follows the registry's rules: the same entity twice is idempotent, an entity type that a
+      converter also claims is ambiguous, and the entity cannot be a parameter hole or a
+      projection member either (binding an entity was never meaningful; its identifier is).
     Without it, column 0 would be read as an `Order` through `GetFieldValue<Order>` and fail with
     a driver error.
+  - *Decided in Phase 4 (slice C).* "Single-column" means exactly one column: `Begin` throws
+    `InvalidOperationException` for a result of none (a command without `RETURNING`) or several,
+    naming the returned columns, before the first row, so an empty result is checked too. The
+    scalar reads use `CommandBehavior.Default`, not `SingleRow` or `SingleResult`, so closing the
+    reader still consumes a later statement and surfaces its error (Decision 10).
+  - *Decided in Phase 4 (slice C).* The usage errors of `UniqueResultAsync`, `ListAsync` and
+    `ExecuteUpdateAsync` (a second execution, an unusable session, an unsupported `T`, a mapped
+    entity) throw from the call, as `GetAsync`'s do; a cancelled token returns a cancelled task;
+    a failure of the flush or the driver faults the task. A query that failed before its
+    execution is spent too: a second call throws "already used".
   - `UniqueResult<T>()` has its own materializer. It reads at most two rows.
     - 2+ rows throw `NonUniqueResultException`. Torpor keeps NHibernate's name, but derives it
       from `InvalidOperationException`: NHibernate's derives from `HibernateException`, and Torpor
@@ -1163,6 +1196,14 @@ singleton per mode, chosen by the setter. It has two strategy members:
   - **Cost:** one `COMMIT` round trip, plus `BEGIN` unless Npgsql sends it with the first
     statement (measured in Phase 4), and only when writes are pending. A clean session pays
     nothing.
+    - *Measured in Phase 4 (slice C), Npgsql 11.0.0, PostgreSQL 17.* `BEGIN` costs no round
+      trip: `NpgsqlTransaction.Init` only prepends it (`PrependInternalMessage`), and it leaves in
+      the same write as the first statement; `Commit` is its own round trip
+      (`ExecuteInternalCommand`). A TCP proxy that counted the client's bursts, sync and async,
+      saw: auto-flush of one insert plus a query, 3 round trips (`BEGIN`+`INSERT` | `SELECT` |
+      `COMMIT`); the same with `ExecuteUpdate`, 3; an explicit `Flush()` in autocommit and then the
+      query, 2; a clean session's query, 1. So option (iii) costs exactly one round trip more than
+      an unwrapped flush, and only when writes are pending.
   - Sending the writes and the statement as one atomic `DbBatch` would save round trips. It is
     deferred to a benchmark.
 - **`RejectPendingThenExecute`** (streams, no explicit transaction). A stream cannot be wrapped
@@ -1330,6 +1371,16 @@ combination. The internals are:
 
    The implementations are the entity reader (through the tracker), `ProjectionRowReader<T,
    TProjection>` and the scalar reader.
+   *Phase 4 (slice C).* The `QueryExecution` that `FlushPolicy` picks composes around
+   `QueryCommand` through three non-generic hooks: `BeforeStatement` (flush, or refuse) returns
+   whether it began a transaction around the statement; only then does the caller run
+   `AfterStatement` (commit, accept the writes) after the reader closed, or `StatementFailed`
+   (roll back, return the writes to pending) on failure. The run sequence is written once in the
+   query, generic over a struct statement (`MaterializedRows<TResult, TMaterializer>` or
+   `AffectedRows`) and non-virtual, so no virtual generic method is needed. The session reaches
+   the policy through `IFlushTarget` and the query reaches the session through `IQueryOrigin`.
+   An asynchronous call whose flush completes synchronously and begins nothing returns the
+   statement's own task, so a clean session adds no state machine.
 3. **Materializer per cardinality.** List, unique result and stream, each sync and async, written
    once over `RowReader<T>`. Scalar `UniqueResult<T>` has its own materializer (Decision 6).
 
@@ -1368,7 +1419,7 @@ Generated code changes with the generator. User code is affected only where it i
 | # | NHibernate 5.7.1 (observed) | Torpor | Reason |
 |---|---|---|---|
 | D1 | Inside a transaction, `Auto` flushes before native SQL only when its query spaces (`AddSynchronizedQuerySpace`, `AddEntity`) intersect the pending changes. A plain `CreateSQLQuery(...).List()` or `ExecuteUpdate()` does not flush. | `Auto` flushes before every native statement. | Torpor does not parse native SQL, so it has no query spaces. NHibernate's rule would then degenerate to "never flush" and return stale results silently, which the owner wants to avoid. A clean flush costs 0 B. |
-| D2 | Outside a transaction, no mode auto-flushes, not even `Always` (`AutoFlushIfRequired`: "do not auto-flush while outside a transaction"). Its effect: a read never commits anything, at the price of not seeing pending changes. | **Option (iii), accepted by the owner.** Implicit by default: with no explicit transaction, `List`, `UniqueResult` and `ExecuteUpdate` run their auto-flush and their statement in one implicit transaction, so a failure rolls both back and the writes return to pending. `AsyncEnumerable` with pending writes throws (call `Flush()` or open a transaction); without them it streams. Explicit for control: with `BeginTransaction()`, the flush and every statement join that transaction, and nothing is implicit. | Outside a transaction a flush commits. A successful read commits the auto-flushed writes, as an explicit `Flush()` would; the risk is the failure case, where an unwrapped auto-flush leaves writes committed by a call that failed. That is NHibernate's reason never to auto-flush there. (iii) keeps fresh reads (D1), and a failed call leaves no trace: no committed write, and no entity added to the identity map (rows are staged until the call succeeds). Its cost: one `COMMIT` round trip (plus `BEGIN` unless Npgsql sends it with the first statement; measured in Phase 4), only when writes are pending; a clean session pays nothing. A stream cannot be wrapped without holding a transaction open across the enumeration, so that case fails loudly. **Rejected:** (i) flushing without wrapping reads, because a failed read would leave the writes committed and reads would differ from `ExecuteUpdate` (on success, (i) and (iii) commit the same writes); (ii) NHibernate parity, because native SQL would then miss pending changes and return stale results silently. Isolation levels and `LockMode` are spec §8's "Pessimistic locking and isolation level" item. |
+| D2 | Outside a transaction, no mode auto-flushes, not even `Always` (`AutoFlushIfRequired`: "do not auto-flush while outside a transaction"). Its effect: a read never commits anything, at the price of not seeing pending changes. | **Option (iii), accepted by the owner.** Implicit by default: with no explicit transaction, `List`, `UniqueResult` and `ExecuteUpdate` run their auto-flush and their statement in one implicit transaction, so a failure rolls both back and the writes return to pending. `AsyncEnumerable` with pending writes throws (call `Flush()` or open a transaction); without them it streams. Explicit for control: with `BeginTransaction()`, the flush and every statement join that transaction, and nothing is implicit. | Outside a transaction a flush commits. A successful read commits the auto-flushed writes, as an explicit `Flush()` would; the risk is the failure case, where an unwrapped auto-flush leaves writes committed by a call that failed. That is NHibernate's reason never to auto-flush there. (iii) keeps fresh reads (D1), and a failed call leaves no trace: no committed write, and no entity added to the identity map (rows are staged until the call succeeds). Its cost: one `COMMIT` round trip (Npgsql sends `BEGIN` with the first write: measured in Phase 4, Decision 9), only when writes are pending; a clean session pays nothing. A stream cannot be wrapped without holding a transaction open across the enumeration, so that case fails loudly. **Rejected:** (i) flushing without wrapping reads, because a failed read would leave the writes committed and reads would differ from `ExecuteUpdate` (on success, (i) and (iii) commit the same writes); (ii) NHibernate parity, because native SQL would then miss pending changes and return stale results silently. Isolation levels and `LockMode` are spec §8's "Pessimistic locking and isolation level" item. |
 | D3 | `FlushMode.Always` exists. | Not offered. | It equals Torpor's `Auto` (D1). It returns with declared query spaces. |
 | D4 | After a native statement fails inside a transaction, `Commit` succeeds, `WasCommitted` is `true`, and nothing is committed. | The transaction becomes rollback-only and `Commit` throws. The same holds for `Get` (Phase 2). | A commit must not report success for a transaction PostgreSQL rolled back. This matches ADR-0004's failed-flush rule. |
 | D5 | Scalar `UniqueResult<int>` returns `0` for an SQL NULL and for 0 rows. `UniqueResult<int?>` returns `null` for 0 rows. | `UniqueResult<T>` throws on 0 rows or NULL for a non-nullable value type. `int?`, reference types and typed `UniqueResult()` keep NHibernate's `null`. | A silent `0` hides data. `UniqueResult<int>` cannot represent "no value", so it says so. |

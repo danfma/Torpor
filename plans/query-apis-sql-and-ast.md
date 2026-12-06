@@ -658,6 +658,17 @@ Status: Not started
     per-call staging set (which dedupes duplicate rows), then hydrate and stage.
   - The staged entities are added as `Loaded` only after the call succeeds: after the commit and
     `AcceptWrites()` when the implicit transaction ran.
+  - *Note from Phase 4 slice C.* The commit and `AcceptWrites()` run in
+    `QueryExecution.AfterStatement` (`IFlushTarget.CommitImplicitTransaction`), which the query
+    calls only when `BeforeStatement` began the implicit transaction. Publishing the staged
+    entities must follow it on every path, including the clean-session path where no hook runs
+    after the statement: give the entity statement its own "after success" step in `SqlQuery`'s
+    run sequence rather than a new virtual hook.
+  - *Note from Phase 4 slice C (streams).* `FlushPolicy.ExecutionFor(StatementKind.Stream, …)`
+    already returns `RejectPendingThenExecute` under `Auto` without a transaction (unit-tested in
+    `FlushPolicyTests`; no stream runs yet). `AsyncEnumerable` takes its execution from
+    `IQueryOrigin.ExecutionFor(StatementKind.Stream)` and runs `BeforeStatementAsync` on the first
+    `MoveNextAsync`, before any open; `IFlushTarget.HasPendingWrites()` scans without marking.
   - Inside an explicit transaction, rows join the map as read.
   - A stream outside an explicit transaction that fails at a driver I/O call after adding a new
     entity discards the session.
