@@ -300,3 +300,31 @@ alike, with no fix inside the current contract. The query path adds a separate c
 identity-map probe, which fails the gate as worded; that is recorded above for the owner, not
 accepted here.
 
+
+## Local JIT gate: get by id must not regress
+
+- Run on 2026-12-06 on the owner's Apple M1 Pro: `scripts/run-benchmarks.sh --filter
+  '*GetByIdBenchmarks.Torpor' '*IdentityMapHit*Torpor*'`, `main` from `2bb420f` (`a88a65e` plus
+  the benchmark harness, which no row here uses) against the branch at `c27277a`, each from its own
+  worktree, in four interleaved rounds (odd rounds `main` first, even rounds the branch first).
+- Before each run the script waited for no other benchmark process, no `run-benchmarks-cloud.sh`
+  alive and a 1-minute load below 4. Every run started below 4 (1.78 to 3.59), and no cloud run
+  was alive at any start or end. No round was discarded or redone.
+- Rule (plan, Phase 3 Verification Plan, amended 2026-12-05): the branch's median of rounds not
+  above `main`'s, for time; allocations within `main`'s range.
+
+| Round | Start load (`main`, branch) | `main` get by id | branch get by id | `main` hit, sync / async | branch hit, sync / async |
+|---|---|---:|---:|---:|---:|
+| 1 | 1.78, 2.55 | 328.4 µs | 330.5 µs | 10.65 / 11.58 ns | 10.57 / 11.76 ns |
+| 2 | 3.59, 2.31 | 331.9 µs | 337.1 µs | 10.57 / 11.64 ns | 10.75 / 11.68 ns |
+| 3 | 2.87, 2.87 | 333.7 µs | 330.8 µs | 10.61 / 12.55 ns | 10.50 / 11.65 ns |
+| 4 | 2.77, 2.97 | 330.1 µs | 328.7 µs | 10.60 / 12.51 ns | 10.79 / 11.74 ns |
+
+(Means. Get by id allocates 4.05 KB and the hits 0 B in every round on both sides.)
+
+- **Get by id passes:** median 330.7 µs on the branch against 331.0 µs on `main`; allocations equal.
+- **Identity-map hit, async, passes:** 11.71 against 12.08 ns.
+- **Identity-map hit, sync, fails the rule by 0.05 ns:** 10.66 against 10.61 ns (+0.5%). The
+  branch's four rounds (10.50 to 10.79 ns) overlap `main`'s (10.57 to 10.65 ns). The path is
+  unchanged: `Session.Get` reaches `TryFind` through the same virtual slot, and the branch only adds
+  `Materialize`, which no hit calls, after `Load` in the abstract tracker. Reported, not rerun.
