@@ -23,49 +23,47 @@ Measured on 2026-12-06. **Development notes, not a public claim.**
     `TEntity`.
   - Cost, measured on an in-memory reader: 1.9 to 3.9 ns per row on x64 and 0.9 to 2.5 ns on
     arm64, under Native AOT. That is 0.4 to 0.8% of an Npgsql row on x64 (about 470 ns).
-- **This canonical overhead is not what decides the query path's gate.** For the query path's
-  shape (`ColumnMap`) it is at most about 2 ns per row (x64 *shared* minus *exact*: 1.9 to
-  2.4 ns). The only fix is a contract whose static members do not name `TEntity`, implemented by a
-  struct; that removal was measured on arm64 only (x64: n/a). It changes `IEntityPersistence`, the
-  generator and the tracker, so it is left to the owner (see "Fix").
 - **Gate decision (supervisor, under the owner's delegation, 2026-12-06).** A tracked query must
   probe an identity map, so the query path is judged against `HandWrittenTracked`: the same
-  hand-written `DbDataReader` hydration plus a `Dictionary<OrderId, Order>` lookup of the key.
-  Since `a98d91b` both maps hold the same 16 orders; the hand-written row reads at constant
-  ordinals, where `TorporMaterialize` reads through a `ColumnMap` (accepted, see below). Pass: ≤2%
-  on P50 against it in the same run, and no regression against `main` beyond the noise floor.
-- **The residual came from the probe path, not the canonical overhead.** The path without the
-  probe had no residual (diagnostic run, −0.65% Native AOT). Before the fix, Torpor's probe cost
-  +18 ns (empty map) to +32 ns (16 orders) under Native AOT x64 in the diagnostic run, and 25.7
-  and 29.1 ns over the `ColumnMap` row in the first two decision runs, against 12.0 and 12.2 ns for
-  `HandWrittenTracked`'s plain probe under Native AOT (15.2 and 25.6 ns under JIT). The likely
-  cause was the extra call: `Materialize` called the canonical
-  `EntityEntryTable<__Canon, …>.TryFind`, which ILC does not inline.
-- **The probe fix (`a98d91b`).** `Materialize` probes with `TryFindIndex`, which ILC inlines, so
-  the tracker calls `Dictionary<OrderId, int>.TryGetValue` directly (checked in its arm64
-  disassembly); no contract change.
-- **Verdict after the fix: an accepted exception, not a pass.** `TorporMaterialize` against
-  `HandWrittenTracked`, branch only, two runs each: Native AOT +3.25 and +1.13%; JIT +1.32 and
-  +4.49%. Native AOT is not within 2% in both runs, so, by the supervisor's rule, it is accepted as
-  a known exception with the probe-path cause; exit condition: the slice B probe work.
-  - After the fix, Torpor's probe costs the same as the plain one within noise: 25.0 and 20.0 ns
-    over the `ColumnMap` row under Native AOT, against 22.5 and 25.7 ns for the hand-written probe.
-  - What remains tracks the `ColumnMap` row's distance from constant-ordinal hand-written code in
-    the same runs (+2.88 and +2.40% under Native AOT, +1.97 and −0.83% under JIT), which the
-    baseline does not pay. Slice B's probe work should add a `ColumnMap` variant of the baseline
-    to settle it. Not isolated further.
-  - Before the fix (different 16-order sets in the two maps): Native AOT +2.46 and +2.53%, JIT
-    +1.24 and +0.09%.
+  hand-written `DbDataReader` hydration plus a `Dictionary<OrderId, Order>` lookup of the key. Pass:
+  ≤2% on P50 against it in the same run, and no regression against `main` beyond the noise floor.
+  Since `6db724f` both identity maps hold the same 16 seeded orders in every BenchmarkDotNet
+  process; before it, each process built its own random keys. The hand-written row reads at
+  constant ordinals, where `TorporMaterialize` reads through a `ColumnMap` (accepted).
+- **Verdict (`6db724f`, branch only, two runs each): an accepted exception, not a pass.** Native
+  AOT misses in both runs (+2.59 and +2.66%, about 13 ns); JIT passes in both (+1.27 and −1.60%).
+- **What the deterministic runs support (Native AOT x64).** Torpor's probe (the `TorporMaterialize`
+  row minus the `ColumnMap` row) costs 31.1 and 29.4 ns, against 24.2 and 17.2 ns for the
+  hand-written probe (the tracked row minus the `DbDataReader` row): 7 to 12 ns more. The
+  `ColumnMap` row sits 6.1 and 1.0 ns above constant-ordinal hand-written code. So most of the
+  residual sits in Torpor's probe path; why it costs more than a plain `Dictionary` probe is not
+  isolated (the x64 disassembly of the probe was not inspected).
+- **The probe change of `a98d91b` is not shown to reduce the cost.** It made `Materialize` probe
+  with `TryFindIndex`, which ILC inlines into a direct `Dictionary<OrderId, int>.TryGetValue` call
+  (checked on arm64 only). Torpor's probe, per run set, by P50:
+
+  | Run set | Native AOT, Torpor | Native AOT, hand-written | JIT, Torpor | JIT, hand-written |
+  |---|---:|---:|---:|---:|
+  | before `a98d91b` (random keys) | 25.7, 29.1 | 12.2, 12.0 | 17.0, 17.5 | 15.2, 25.6 |
+  | `a98d91b` (random keys per process) | 25.0, 20.0 | 22.5, 25.7 | 22.1, 31.6 | 23.9, 13.1 |
+  | `6db724f` (same seeded keys) | 31.1, 29.4 | 24.2, 17.2 | −16.6 (outlier), 27.9 | 19.4, 9.3 |
+
+  The JIT run 1 `ColumnMap` row of `6db724f` has an outlier launch (spread 59.1 ns), which makes
+  that difference negative.
+- **The canonical overhead is not what decides the gate.** The path without the probe had no
+  residual (diagnostic run, −0.65% Native AOT). For the `ColumnMap` shape the overhead is at most
+  about 2 ns per row (x64 *shared* minus *exact*: 1.9 to 2.4 ns). The only fix is a contract whose
+  static members do not name `TEntity`, implemented by a struct; that removal was measured on
+  arm64 only (x64: n/a). It changes `IEntityPersistence`, the generator and the tracker, so it is
+  left to the owner (see "Fix").
+- **Exit condition:** slice B's `ColumnMap` variant of the baseline and its investigation of the
+  probe path.
 - **Before the decision**, against plain hand-written `DbDataReader` code, the query path failed
-  in all twelve runs (+2.9 to +8.8% on the branch, +5.6 to +11.2% on `main`, same code). The
-  probe variant concentrates the excess: in one diagnostic run the path without the probe is
-  within 2%. The cause of the excess was not isolated: one diagnostic run, an unexplained 14 to
-  18 ns for an empty-map probe on the real reader against 3 to 7 ns in memory, and the replica
-  omits `Capture` and `Append`.
-- **No regression against `main`:** every row is the same code on both sides (the branch adds
-  `Materialize`, the resolver and the cache, none on a measured path). `TorporMaterialize`'s P50 on
-  the branch differs from `main`'s by −10.0, +14.0 and −3.0 ns (JIT) and −1.3, +5.1 and −14.8 ns
-  (Native AOT), within the spread of identical code.
+  in all twelve runs (+2.9 to +8.8% on the branch, +5.6 to +11.2% on `main`).
+- **No regression against `main`** is established only for the three runs that compared both:
+  every row was the same code on both sides there. The later runs are branch only, by decision,
+  and `a98d91b` and `6db724f` changed `Materialize` and its replica, so no same-code claim covers
+  them.
 
 ## The inspection
 
@@ -323,10 +321,10 @@ Sandboxes: `torpor-bench-20261206-162800-95571-5912` (JIT), `torpor-bench-202612
 **Still accepted, with the cause named.** The tracker's shape costs 0.4 to 0.8% of an Npgsql row
 under Native AOT because of shared canonical code over `TEntity`, on `main` and before Phase 3
 alike, with no fix inside the current contract; the contract option is worth at most about 2 ns
-per row. The query path's residual against `HandWrittenTracked` came from the probe path, not
-from that overhead; after the probe fix it is accepted as a known exception, not a pass (Native
-AOT +3.25 and +1.13%), with the probe-path cause and the slice B probe work as its exit
-condition (see the top of this report).
+per row. The query path's residual against `HandWrittenTracked` is a separate, accepted exception
+(Native AOT +2.59 and +2.66%; JIT passes): most of it sits in Torpor's probe path, not isolated
+further; exit condition: slice B's `ColumnMap` baseline variant and probe investigation (see the
+top of this report).
 
 ## The decision test: `HandWrittenTracked`
 
@@ -369,7 +367,7 @@ direct Torpor rows (spreads 159.7 and 107.3 ns); the gate rows' spreads are 8.2 
 ### After the probe fix (`a98d91b`)
 
 - **Changes.** `Materialize` and the replica probe with `TryFindIndex` (inlined), and both maps
-  hold the same 16 orders. Branch only, two runs, each a JIT and a Native AOT sandbox started
+  were built from one static array of 16 orders (but see "Read with care"). Branch only, two runs, each a JIT and a Native AOT sandbox started
   together; both runs archived `a98d91b`.
 
 | Row (mean / P50 / launch spread, ns) | JIT 1 | JIT 2 | Native AOT 1 | Native AOT 2 |
@@ -393,14 +391,48 @@ Sandboxes: JIT `torpor-bench-20261206-174933-21922-30296` and
 `torpor-bench-20261206-180506-44906-581`; Native AOT `torpor-bench-20261206-174933-21923-14367`
 and `torpor-bench-20261206-180506-44907-17420`.
 
-- **Verdict:** Native AOT is not within 2% in run 1, so the query path is an accepted exception,
-  not a pass, with the probe-path cause and the slice B probe work as its exit condition (the
-  supervisor's rule). JIT also misses in run 2 (+4.49%, launch spread 22.9 ns).
-- Under Native AOT Torpor's probe now costs what the plain probe costs, within noise. The
-  remaining distance tracks the `ColumnMap` row's distance from constant-ordinal code, which the
-  baseline does not pay. The hand-written probe moved from about 12 ns to 22 to 26 ns under
-  Native AOT between the two run sets; the maps' orders changed with it (new random keys), so the
-  cross-set comparison is not exact. Not isolated further.
+- **Read with care.** Each BenchmarkDotNet process built its own random keys here, so
+  `TorporMaterialize` and `HandWrittenTracked` probed different maps (the claim that both held the
+  same 16 orders was wrong). Native AOT +3.25 and +1.13%, JIT +1.32 and +4.49%; superseded by the
+  deterministic runs below.
+
+### Deterministic maps and `out bool added` (`6db724f`)
+
+- **Changes.** Both identity maps hold seeded orders 2 to 17 (`SeedOrders.IdAt`) in every process;
+  `Materialize` and its replica return `added`. Branch only, two runs, each a JIT and a Native AOT
+  sandbox started together; both runs archived `6db724f`.
+
+| Row (mean / P50 / launch spread, ns) | JIT 1 | JIT 2 | Native AOT 1 | Native AOT 2 |
+|---|---:|---:|---:|---:|
+| Torpor (`OrderedColumns`) | 333.4 / 333.6 / 16.2 | 342.4 / 341.7 / 7.2 | 480.2 / 479.3 / 4.8 | 517.5 / 482.4 / 109.5 |
+| Torpor (`ColumnMap`) | 360.3 / 366.1 / 59.1 | 328.3 / 328.5 / 13.5 | 483.8 / 483.3 / 6.5 | 479.5 / 479.7 / 4.8 |
+| TorporThroughTracker | 325.5 / 328.7 / 20.1 | 333.5 / 330.7 / 20.7 | 491.1 / 491.0 / 3.7 | 490.7 / 488.4 / 11.7 |
+| **TorporMaterialize** | 348.0 / 349.5 / 9.2 | 357.4 / 356.4 / 9.2 | 514.8 / 514.4 / 11.1 | 509.8 / 509.1 / 2.9 |
+| Hand-written, sealed | 324.1 / 324.3 / 7.0 | 334.7 / 329.5 / 40.3 | 461.3 / 460.3 / 5.6 | 464.5 / 463.2 / 4.0 |
+| Hand-written, `DbDataReader` | 326.9 / 325.7 / 6.3 | 356.3 / 352.9 / 18.7 | 477.6 / 477.2 / 4.4 | 479.3 / 478.7 / 4.4 |
+| **Hand-written, tracked** | 346.6 / 345.1 / 11.3 | 363.3 / 362.2 / 11.5 | 501.4 / 501.4 / 4.0 | 496.7 / 495.9 / 4.8 |
+
+| P50 | JIT 1 | JIT 2 | Native AOT 1 | Native AOT 2 |
+|---|---:|---:|---:|---:|
+| **TorporMaterialize against `HandWrittenTracked` (the gate)** | +1.27% | −1.60% | +2.59% | +2.66% |
+| Torpor's probe (`TorporMaterialize` minus `ColumnMap` row) | −16.6 ns | 27.9 ns | 31.1 ns | 29.4 ns |
+| Hand-written probe (tracked minus `DbDataReader` row) | 19.4 ns | 9.3 ns | 24.2 ns | 17.2 ns |
+| `ColumnMap` row minus hand-written `DbDataReader` row | 40.4 ns | −24.4 ns | 6.1 ns | 1.0 ns |
+
+Sandboxes: JIT `torpor-bench-20261206-184126-1560-9134` and
+`torpor-bench-20261206-185547-22694-23746`; Native AOT `torpor-bench-20261206-184126-1561-25972`
+and `torpor-bench-20261206-185547-22695-7817`. JIT run 1's `ColumnMap` row has an outlier launch
+(spread 59.1 ns), and JIT run 2's hand-written `DbDataReader` row sits 23 ns above its sealed row,
+so the JIT differences above are dominated by noise.
+
+- **Verdict: an accepted exception, not a pass.** Native AOT misses in both runs (+2.59 and +2.66%,
+  13.0 and 13.2 ns); JIT passes in both.
+- **Under Native AOT** Torpor's probe costs 7 to 12 ns more than the hand-written probe, and the
+  `ColumnMap` row is 1.0 to 6.1 ns above constant-ordinal code: most of the residual sits in the
+  probe path. Why Torpor's probe costs more than a plain `Dictionary` probe is not isolated.
+- The clean path did not regress with `added`: `TorporMaterialize`'s Native AOT P50 is 514.4 and
+  509.1 ns, against 511.4 and 501.0 ns at `a98d91b` in other sandboxes, within the cross-sandbox
+  spread of identical rows (Torpor `OrderedColumns` moved 473.3 to 482.4 ns across the same runs).
 
 ## Local JIT gate: get by id must not regress
 

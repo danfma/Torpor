@@ -1088,21 +1088,19 @@ static abstract TEntity Hydrate<TColumns>(DbDataReader reader, TColumns columns,
       by P50 on the branch and +5.6 to +11.2% on `main` (same code), in all twelve cloud runs.
     - **Gate decision (supervisor, under the owner's delegation, 2026-12-06).** A tracked query
       must probe, so the query path is judged against `HandWrittenTracked`, hand-written code that
-      looks the key up in a `Dictionary<OrderId, Order>` holding the same 16 orders first (at
-      constant ordinals, accepted): ≤2% on P50 in the same run, and no regression against `main`
-      beyond the noise floor.
-    - **The residual comes from the probe path,** not the canonical overhead: the path without
-      the probe had none (diagnostic run, −0.65% Native AOT), and Torpor's probe cost +18 ns (empty
-      map) to +32 ns under Native AOT x64, against 12 ns for the plain probe. `Materialize` called
-      the canonical `EntityEntryTable<__Canon, …>.TryFind`, which ILC does not inline. The fix,
-      with no contract change: it probes with `TryFindIndex`, which ILC inlines, so the tracker
-      calls `Dictionary<TId, int>.TryGetValue` directly.
-    - **Gate verdict after the fix (supervisor's rule, 2026-12-06): an accepted exception, not a
-      pass.** Against `HandWrittenTracked`: Native AOT +3.25 and +1.13%, JIT +1.32 and +4.49%
-      (benchmark 0004). Torpor's probe now costs what the plain probe costs, within noise; what
-      remains tracks the `ColumnMap` row's distance from constant-ordinal code. Cause: the probe
-      path. Exit condition: the slice B probe work, with a `ColumnMap` variant of the baseline.
-      Phase 3's exception stays accepted with its cause named.
+      looks the key up in a `Dictionary<OrderId, Order>` first, at constant ordinals (accepted):
+      ≤2% on P50 in the same run, and no regression against `main` beyond the noise floor. Since
+      `6db724f` both maps hold the same 16 seeded orders in every BenchmarkDotNet process.
+    - **Verdict (`6db724f`, benchmark 0004, branch only, two runs each): an accepted exception,
+      not a pass.** Native AOT misses in both runs (+2.59 and +2.66%, about 13 ns); JIT passes in
+      both (+1.27 and −1.60%). Under Native AOT, Torpor's probe costs 31.1 and 29.4 ns against
+      24.2 and 17.2 ns for the plain probe, and the `ColumnMap` row sits 6.1 and 1.0 ns above
+      constant-ordinal code, so most of the residual sits in Torpor's probe path; why it costs
+      more than a plain `Dictionary` probe is not isolated. The probe change of `a98d91b` (an
+      inlined `TryFindIndex`, checked on arm64 only) is not shown to reduce the cost. Exit
+      condition: slice B's `ColumnMap` variant of the baseline and its probe investigation.
+      Phase 3's exception stays accepted with its cause named; the canonical overhead does not
+      decide this gate (the path without the probe had no residual).
 - **The key is read once.** `Hydrate` receives the identifier and never reads or converts the key
   column again.
   - On `Get(requestedId)`, the map was already missed for `requestedId`. It calls `ReadId`, the
@@ -1177,6 +1175,12 @@ static abstract TEntity Hydrate<TColumns>(DbDataReader reader, TColumns columns,
     column and every reader ordinal below `FieldCount`, and throws `ArgumentException` or
     `ArgumentOutOfRangeException` like `ColumnMap`'s constructor: a failure there is a matching
     bug, not a user error.
+  - **Columns that differ only in case are rejected (2026-12-06, after the second blind review;
+    decided by the supervisor).** Result columns are matched ignoring case, so two mapped columns
+    of one entity that differ only in letter case (`status` and `Status`, distinct quoted columns
+    in PostgreSQL) would claim the same result column. `EntityShape.Create` rejects them
+    (`ArgumentException`), and the generator reports them as TORP0026, matching Decision 7's rule
+    for DTO members.
   - **Header comparison.** Exact: the same `FieldCount` and the same names, compared ordinally.
     A header that differs only in case resolves again once; that costs one resolution and keeps
     the check a plain comparison.
@@ -1295,16 +1299,18 @@ identity map while rows are read.
 - On any failure the staging set is dropped.
 - *How staging plugs into the tracker (2026-12-06, Phase 5, slice A; amended after the slice A
   reviews). Decided under the owner's delegation.*
-  - **Signature.** `EntityTracker<TEntity>.Materialize(DbDataReader, ColumnMap)` keeps its
-    signature. It is declared on `EntityTracker<TEntity>`, because `AddEntity<TEntity>()` names
+  - **Signature.** `EntityTracker<TEntity>.Materialize(DbDataReader, ColumnMap, out bool added)`
+    keeps its signature. `added` tells a stream that the row tracked a new entity (a driver
+    failure after one discards the session, above), with no extra call per row. It is declared on
+    `EntityTracker<TEntity>`, because `AddEntity<TEntity>()` names
     no identifier type and reaches the tracker through the session's untyped lookup. Slice B adds
     a staging set held by the tracker. While one is open, `Materialize` probes it after the
     identity map and adds a miss to it instead of the map. Why: a parameter would change the
     per-row call every query shares; a field changes only where a miss is tracked.
-  - **A separate set, not a state in `EntityEntryTable`.** Staged rows must stay invisible to
-    `Get` and `Add`, which run while a reader is open (Decision 11). A "staged" entry state inside
-    the table would either expose them to `Get` and `Add` or add a state branch to `Get`'s hit
-    path, and dropping them on failure would break the table's append-only invariant (an index
+  - **A separate set, not a state in `EntityEntryTable`.** Staged rows stay invisible to `Get`;
+    `Add` of a staged key throws while the call is open (below). Both run while a reader is open
+    (Decision 11). A "staged" entry state inside the table would either expose staged rows to
+    `Get` or add a state branch to `Get`'s hit path, and dropping them on failure would break the table's append-only invariant (an index
     stays valid for the session; an entity `Add`ed after the staged rows would sit behind them).
     So the set is its own small collection, discarded whole.
   - **Owner of the set.** The entity statement's `Execute` and `ExecuteAsync` open the set, then
@@ -1314,13 +1320,22 @@ identity map while rows are read.
     invariant catches a leaked set at the next query instead of letting two calls share one. A
     commit failure after the statement executed discards the session (`ImplicitTransaction`'s
     rules), and the set goes with it.
-  - **Conflicts at publish.** `Add` is allowed while reading, so a key could be staged and then
-    added. `Add` therefore also checks the open set and throws, as it does for a tracked key
-    ("another instance … is already tracked"): the earliest point, and NHibernate's rule for
-    saving a second instance of a loaded row (`NonUniqueObjectException`). A key added before its
-    row is read is a hit on the map and is never staged. So `Complete` never meets a staged key
-    that is already tracked. Whatever happens, `Complete` clears the set in a `finally` around the
-    publish, so a publish failure can never leave a set open and wedge the tracker.
+  - **A staged key is reserved while the call is open (supervisor, 2026-12-06).** `Add` of a
+    staged key throws, as it does for a tracked key ("another instance … is already tracked"):
+    NHibernate's rule for saving a second instance of a loaded row (`NonUniqueObjectException`).
+    The reservation ends when the call publishes or drops the set, so a failed call leaves no
+    trace once it returns. A key added before its row is read is a hit on the map and is never
+    staged.
+  - **The re-entrancy window during `Hydrate`.** A converter may call `Add` for the row's own key
+    while the row hydrates, after the probes missed. So after `Hydrate`, `Materialize` probes the
+    identity map again before staging; if the key is now tracked, it throws the same
+    "already tracked" error, which drops the set. `Complete` therefore never meets a staged key
+    that is already tracked.
+  - **`Complete` is all-or-nothing.** It validates every staged key against the map before it adds
+    any, then adds them all; and it clears the set in a `finally`, so a publish failure can never
+    leave a set open and wedge the tracker. Without staging (slice A, inside an explicit
+    transaction) a converter's `Add` during `Hydrate` already makes `AddLoaded` throw "already
+    tracked".
   - **Scope.** The design covers one entity type per result, which is all `AddEntity<T>()` gives.
     Several entity types per result (several `AddEntity` calls, or associations) would need a
     per-call set owned by the session and indexed by tracker; that is the extension path, not
@@ -1332,7 +1347,8 @@ identity map while rows are read.
     either; the outer set is dropped only by the outer call. A nested query of another type fails
     at the driver (Npgsql has no MARS), so the outer statement fails and goes through its own drop
     path. Decision 11's guard later turns both into Torpor's own error.
-  - **Cost, to measure in slice B.** A staged miss probes twice: the identity map, then the set.
+  - **Cost, to measure in slice B.** A staged miss probes three times: the identity map, the set,
+    and the map again after `Hydrate`.
     Slice B measures the staged path against `HandWrittenTracked` (benchmark 0004).
 
 Why staging is needed: a failed statement can leave rows that never existed. A second row may

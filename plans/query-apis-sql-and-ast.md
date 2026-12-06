@@ -502,15 +502,15 @@ Key decisions:
       (one diagnostic run, an unexplained 14 to 18 ns empty-map probe on the real reader against
       3 to 7 ns in memory, and the replica omits `Capture`/`Append`).
     - *Gate decision (supervisor, 2026-12-06):* ≤2% on P50 against `HandWrittenTracked`
-      (hand-written code with a `Dictionary` probe over the same 16 orders), plus no regression
-      against `main`. Verdict: the residual against `HandWrittenTracked` comes from the probe
-      path, not the canonical overhead (the path without the probe had none; Torpor's probe cost +18 to +32 ns under Native
-      AOT x64 against 12 ns for a plain probe, through a canonical `TryFind` call ILC does not
-      inline). After the probe fix (`a98d91b`, an inlined `TryFindIndex`, no contract change) it is
-      an accepted exception, not a pass: Native AOT +3.25 and +1.13%, JIT +1.32 and +4.49%. Cause:
-      the probe path. Exit condition: the slice B probe work, with a `ColumnMap` variant of the
-      baseline. The contract option stays open for the owner, worth at most about 2 ns per row
-      (removal measured on arm64 only; x64 n/a).
+      (hand-written code with a `Dictionary` probe; since `6db724f` over the same 16 seeded
+      orders), plus no regression against `main`. Verdict: an accepted exception, not a pass (`6db724f`, branch only, two runs each): Native AOT
+      misses in both runs (+2.59 and +2.66%, about 13 ns), JIT passes in both (+1.27 and −1.60%).
+      Under Native AOT, Torpor's probe costs 31.1 and 29.4 ns against 24.2 and 17.2 ns for the plain
+      probe, and the `ColumnMap` row sits 6.1 and 1.0 ns above constant-ordinal code: most of the
+      residual sits in Torpor's probe path, why not isolated. The probe change of `a98d91b` is not
+      shown to reduce the cost. Exit condition: slice B's `ColumnMap` variant of the baseline and
+      its probe investigation. The contract option stays open for the owner, worth at most about
+      2 ns per row (removal measured on arm64 only; x64 n/a).
     - *Local gate:* get by id and the async hit pass; the sync hit is a formal miss by 0.05 ns,
       accepted by the supervisor under delegation as noise on an untouched path.
 - **`IProjection.Read` keeps the concrete `ColumnMap`,** because a projection always matches by
@@ -735,14 +735,14 @@ Status: Not started
     contract that removes it (no `TEntity` in the static interface) is an API change left to the
     owner (ADR-0006, Decision 8 outcome).
   - *Gate verdict for the query path (supervisor, under the owner's delegation, 2026-12-06).*
-    Judged against `HandWrittenTracked` (benchmark 0004), the residual comes from the probe path,
-    not the canonical overhead (the path without the probe had none; Torpor's probe cost +18 to +32 ns under Native
-    AOT x64 against 12 ns for a plain probe, through a canonical `TryFind` call ILC does not
-    inline). After the probe fix (`a98d91b`, an inlined `TryFindIndex`, no contract change) it is
-    an accepted exception, not a pass: Native AOT +3.25 and +1.13%, JIT +1.32 and +4.49%. Cause:
-    the probe path. Exit condition: the slice B probe work, with a `ColumnMap` variant of the
-    baseline. The contract option stays open for the owner, worth at most about 2 ns per row
-    (removal measured on arm64 only; x64 n/a).
+    Judged against `HandWrittenTracked` (benchmark 0004): an accepted exception, not a pass (`6db724f`, branch only, two runs each): Native AOT
+    misses in both runs (+2.59 and +2.66%, about 13 ns), JIT passes in both (+1.27 and −1.60%).
+    Under Native AOT, Torpor's probe costs 31.1 and 29.4 ns against 24.2 and 17.2 ns for the plain
+    probe, and the `ColumnMap` row sits 6.1 and 1.0 ns above constant-ordinal code: most of the
+    residual sits in Torpor's probe path, why not isolated. The probe change of `a98d91b` is not
+    shown to reduce the cost. Exit condition: slice B's `ColumnMap` variant of the baseline and
+    its probe investigation. The contract option stays open for the owner, worth at most about
+    2 ns per row (removal measured on arm64 only; x64 n/a).
 - [ ] `AddEntity<T>()` returning `ISQLQuery<T>`: hydration through the generated persistence
   classes with the column map of ADR-0006 Decision 8 (`ReadId`, then `TryFind`, then `Hydrate`),
   identity-map reuse without overwriting, dirty checking afterwards.
