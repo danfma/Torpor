@@ -1,5 +1,6 @@
 using System;
 using System.Data.Common;
+using Torpor.Sql;
 
 namespace Torpor.Benchmarks.Hydration;
 
@@ -14,4 +15,10 @@ internal abstract class EntityLoader<TEntity, TId>
     where TId : notnull, IEquatable<TId>
 {
     public abstract TEntity Load(DbDataReader reader, TId requestedId);
+
+    /// <summary>
+    /// The miss path of <c>EntityTracker&lt;TEntity, TId&gt;.Materialize</c>, the query path, over a
+    /// resolved <see cref="ColumnMap"/>.
+    /// </summary>
+    public abstract TEntity Materialize(DbDataReader reader, ColumnMap columns);
 }

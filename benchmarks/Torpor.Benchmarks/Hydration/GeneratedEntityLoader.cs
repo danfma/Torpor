@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Data.Common;
 using System.Runtime.CompilerServices;
 using Torpor.Sessions;
+using Torpor.Sessions.Tracking;
 using Torpor.Sql;
 
 namespace Torpor.Benchmarks.Hydration;
@@ -15,6 +16,13 @@ namespace Torpor.Benchmarks.Hydration;
 /// it with the requested one, as the tracker does; it has no identity map, so a different key
 /// throws instead of probing one. <see cref="Load"/> is never inlined, so that shared body is what
 /// runs even when the caller's virtual call is devirtualized.
+/// <para>
+/// <see cref="Materialize"/> replicates the query path's miss: <c>ReadId</c>, a probe of the
+/// identity map that misses, then <c>Hydrate</c>. The probe goes to a real
+/// <see cref="EntityEntryTable{TEntity, TId, TSnapshot}"/> holding other entities, so it hashes
+/// and misses as in a session that has loaded rows. It leaves out what makes a repeated call a
+/// hit: <c>Capture</c> and adding the entry.
+/// </para>
 /// </summary>
 internal sealed class GeneratedEntityLoader<TEntity, TId, TSnapshot, TPersistence>
     : EntityLoader<TEntity, TId>
@@ -23,6 +31,20 @@ internal sealed class GeneratedEntityLoader<TEntity, TId, TSnapshot, TPersistenc
     where TSnapshot : struct
     where TPersistence : IEntityPersistence<TEntity, TId, TSnapshot>
 {
+    private readonly EntityEntryTable<TEntity, TId, TSnapshot> _entries;
+
+    /// <summary>Creates the replica, its identity map holding <paramref name="tracked"/>.</summary>
+    /// <param name="tracked">Entities tracked before the measured row; none has its key.</param>
+    public GeneratedEntityLoader(params TEntity[] tracked)
+    {
+        _entries = new EntityEntryTable<TEntity, TId, TSnapshot>();
+
+        foreach (var entity in tracked)
+        {
+            _entries.AddLoaded(TPersistence.IdOf(entity), entity, TPersistence.Capture(entity));
+        }
+    }
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     public override TEntity Load(DbDataReader reader, TId requestedId)
     {
@@ -38,4 +60,21 @@ internal sealed class GeneratedEntityLoader<TEntity, TId, TSnapshot, TPersistenc
 
         return TPersistence.Hydrate(reader, columns, id);
     }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public override TEntity Materialize(DbDataReader reader, ColumnMap columns)
+    {
+        var id = TPersistence.ReadId(reader, columns);
+
+        if (_entries.TryFind(id, out _))
+        {
+            throw TrackedRow();
+        }
+
+        return TPersistence.Hydrate(reader, columns, id);
+    }
+
+    // Out of the measured method, so the throw adds no code to its body.
+    private static InvalidOperationException TrackedRow() =>
+        new("The replica measures a miss, but the row's key is tracked.");
 }

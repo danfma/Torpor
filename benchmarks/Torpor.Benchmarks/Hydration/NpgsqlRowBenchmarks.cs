@@ -4,6 +4,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using BenchmarkDotNet.Attributes;
 using Npgsql;
+using Ordering.Benchmarks;
 using Ordering.Domain.Orders;
 using Ordering.Persistence.Orders;
 using Torpor.Benchmarks.Database;
@@ -28,9 +29,17 @@ public class NpgsqlRowBenchmarks : IDisposable
     private const string Query =
         "SELECT id, number, status, notes, placed_at, version, total_amount, total_currency FROM orders WHERE id = $1";
 
+    // The number of other orders the tracker replica's identity map holds, so the query path's
+    // probe hashes and misses as in a session that has loaded rows.
+    private const int TrackedOrders = 16;
+
     // Typed as the abstract base, as Session holds its trackers.
-    private readonly EntityLoader<Order, OrderId> _loader =
-        new GeneratedEntityLoader<Order, OrderId, OrderSnapshot, OrderPersistence>();
+    private readonly EntityLoader<Order, OrderId> _loader = new GeneratedEntityLoader<
+        Order,
+        OrderId,
+        OrderSnapshot,
+        OrderPersistence
+    >(NewOrders.Create(TrackedOrders));
 
     // A resolved map of the query's columns, which are in shape order.
     private readonly ColumnMap _columnMap = NewColumnMap([0, 1, 2, 3, 4, 5, 6, 7]);
@@ -72,6 +81,7 @@ public class NpgsqlRowBenchmarks : IDisposable
         VerifyHydrated("Torpor", Torpor());
         VerifyHydrated("Torpor through a ColumnMap", TorporColumnMap());
         VerifyHydrated("Torpor through the tracker", TorporThroughTracker());
+        VerifyHydrated("Torpor through the tracker's query path", TorporMaterialize());
         VerifyHydrated("Hand-written on NpgsqlDataReader", HandWrittenNpgsqlReader());
         VerifyHydrated("Hand-written on DbDataReader", HandWrittenDbDataReader());
     }
@@ -104,6 +114,17 @@ public class NpgsqlRowBenchmarks : IDisposable
     /// </summary>
     [Benchmark]
     public Order TorporThroughTracker() => _loader.Load(_row, _requestedId);
+
+    /// <summary>
+    /// The query path of Phase 5 (ADR-0006, Decision 8), reached as a query will reach it: a
+    /// virtual, non-generic <c>Materialize(DbDataReader, ColumnMap)</c> on the abstract tracker,
+    /// whose shared generic override calls <c>ReadId&lt;ColumnMap&gt;</c>, probes an identity map of
+    /// <see cref="TrackedOrders"/> other orders and misses, then calls
+    /// <c>Hydrate&lt;ColumnMap&gt;</c> (a replica of the miss, see
+    /// <see cref="GeneratedEntityLoader{TEntity, TId, TSnapshot, TPersistence}"/>).
+    /// </summary>
+    [Benchmark]
+    public Order TorporMaterialize() => _loader.Materialize(_row, _columnMap);
 
     /// <summary>Hand-written, built like the generated code, on the sealed <see cref="NpgsqlDataReader"/>.</summary>
     [Benchmark]
