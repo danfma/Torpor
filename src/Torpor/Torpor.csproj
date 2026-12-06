@@ -21,6 +21,8 @@
     <InternalsVisibleTo Include="Torpor.Tests" />
     <!-- The generator keeps a copy of ProviderTypes; its tests compare the copy with this list. -->
     <InternalsVisibleTo Include="Torpor.Generators.Tests" />
+    <!-- The value conversion microbenchmark builds a registry, which only Torpor creates. -->
+    <InternalsVisibleTo Include="Torpor.Benchmarks" />
   </ItemGroup>
 
   <Target Name="PackMappingGenerator" BeforeTargets="_GetPackageFiles">
