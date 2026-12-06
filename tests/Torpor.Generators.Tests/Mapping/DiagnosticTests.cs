@@ -114,6 +114,22 @@ public sealed class DiagnosticTests
             )
         );
 
+        // "x" and "x" are duplicates (TORP0006), and "X" differs from them only in case (TORP0026).
+        yield return (
+            "TORP0006,TORP0026",
+            Constructor(
+                """Table("t"); Id<Guid>("_id").Column("x"); Field<int>("_a").Column("x"); Field<int>("_b").Column("X");"""
+            )
+        );
+
+        // A component's column collides by case with a scalar's.
+        yield return (
+            "TORP0026",
+            Constructor(
+                """Table("t"); Id<Guid>("_id"); Field<decimal>("_other").Column("TOTAL_AMOUNT"); Component<Money>("_total", total => total.Property(money => money.Amount));"""
+            )
+        );
+
         yield return (
             "TORP0007",
             Constructor("""Table("t"); Id<Guid>("_id"); Field<int>("_v").DeclaredOn<Customer>();""")

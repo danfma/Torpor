@@ -92,8 +92,11 @@ internal abstract class EntityTracker<TEntity> : EntityTracker
     /// <param name="reader">The reader positioned on the row.</param>
     /// <param name="columns">Where each shape column is in the result, resolved for its header.</param>
     /// <param name="added">
-    /// Whether the row was a miss that hydrated and tracked a new entity; a stream needs it
-    /// (Decision 9: a driver failure after a new entity discards the session), at no extra call.
+    /// <see langword="true"/> when the row created a new entity, whether it was tracked or (once
+    /// staging exists) staged; <see langword="false"/> when it returned an entity already tracked
+    /// or staged. A stream needs it (Decision 9: a driver failure after a new entity discards the
+    /// session), at no extra call. Slice B's staging tests must cover a staged miss reporting
+    /// <see langword="true"/> and a staged duplicate reporting <see langword="false"/>.
     /// </param>
     /// <returns>The tracked entity.</returns>
     /// <exception cref="InvalidOperationException">The row's key reads as null.</exception>

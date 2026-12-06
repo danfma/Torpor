@@ -1299,14 +1299,21 @@ identity map while rows are read.
 - On any failure the staging set is dropped.
 - *How staging plugs into the tracker (2026-12-06, Phase 5, slice A; amended after the slice A
   reviews). Decided under the owner's delegation.*
-  - **Signature.** `EntityTracker<TEntity>.Materialize(DbDataReader, ColumnMap, out bool added)`
-    keeps its signature. `added` tells a stream that the row tracked a new entity (a driver
-    failure after one discards the session, above), with no extra call per row. It is declared on
-    `EntityTracker<TEntity>`, because `AddEntity<TEntity>()` names
-    no identifier type and reaches the tracker through the session's untyped lookup. Slice B adds
-    a staging set held by the tracker. While one is open, `Materialize` probes it after the
-    identity map and adds a miss to it instead of the map. Why: a parameter would change the
-    per-row call every query shares; a field changes only where a miss is tracked.
+  - **Signature.** `EntityTracker<TEntity>.Materialize(DbDataReader, ColumnMap, out bool added)`.
+    It is declared on `EntityTracker<TEntity>`, because `AddEntity<TEntity>()` names no identifier
+    type and reaches the tracker through the session's untyped lookup.
+    - *Changed on 2026-12-06 (after the second blind review):* it gained `out bool added`, true
+      when the row created a new entity, whether tracked or staged. A stream needs it for the
+      discard rule above (a driver failure after a new entity discards the session). Accepted
+      because it is a by-ref `bool` the closed tracker writes on a path it already takes: no extra
+      virtual call, no allocation, and no state left on the tracker between rows. The
+      alternatives cost more: a second virtual call per row to ask, or a per-call counter on the
+      tracker that every statement would have to reset.
+    - *Staging adds no parameter.* Slice B adds a staging set held by the tracker. While one is
+      open, `Materialize` probes it after the identity map and adds a miss to it instead of the
+      map. Staging is per call, not per row, so a field set when the call opens and cleared when
+      it ends carries it; a parameter would make every row of every query pass state that only
+      changes once per call.
   - **A separate set, not a state in `EntityEntryTable`.** Staged rows stay invisible to `Get`;
     `Add` of a staged key throws while the call is open (below). Both run while a reader is open
     (Decision 11). A "staged" entry state inside the table would either expose staged rows to

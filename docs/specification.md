@@ -256,7 +256,7 @@ corresponding feature is implemented.
    analysis only, never execute user code". Consequence: the mapping DSL must be statically
    extractable (no loops, no computed names, no runtime branching inside mappings).
    *Resolved by [ADR-0002](adr/0002-mapping-dsl.md):* the generator uses the semantic model,
-   never executes mappings, and reports non-extractable or conflicting constructs as build errors (TORP0001–TORP0024, listed in the ADR).
+   never executes mappings, and reports non-extractable or conflicting constructs as build errors (TORP0001–TORP0026, listed in the ADR).
 3. **Interceptors are per compilation.** An interceptor can only rewrite call sites inside the
    compilation where the generator runs. Every project that calls `session.Query<T>()` must
    reference the Torpor generator, not just the infrastructure project that holds the mappings.
