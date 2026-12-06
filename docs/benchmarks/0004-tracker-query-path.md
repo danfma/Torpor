@@ -511,7 +511,7 @@ Sandboxes: `main` JIT `torpor-bench-20261206-191655-54963-6314`, branch JIT
 
 ## Phase 5, slice B: the probe on x64 and the staged path
 
-### Why Torpor's probe looked 7 to 12 ns dearer (x64 disassembly)
+### Torpor's probe on x64 (disassembly and in-memory timing)
 
 - **Method.** A throwaway Native AOT probe at `f9dd6b1`, as in "The inspection" above, published
   and disassembled (GNU `objdump -M intel`) on one cloud sandbox,
@@ -531,15 +531,17 @@ Sandboxes: `main` JIT `torpor-bench-20261206-191655-54963-6314`, branch JIT
   or shared, `int` or reference value). Inside the same shape: Torpor's probe 17.1 and 12.8 ns
   against the hand-written 16.8 and 16.4 ns. The same binary moved the replica by 6.3 ns between
   two launches while the hand-written row moved 0.6 ns.
-- **Reading.** [Certain] The probe is not the cause. [Likely] The 7 to 12 ns came from the
-  subtraction: "`TorporMaterialize` minus the `ColumnMap` row" also counts the replica's virtual
-  call and shared code (`ReadId` and `Hydrate` through dictionary slots), which the `ColumnMap`
-  row, inlined as exact code, does not have. In the same runs `TorporThroughTracker` minus
-  `Torpor` (that overhead) was 11.7 and 6.0 ns.
-- **No code change.** Tried and rejected: a `TEntity` value, the dictionary held as a direct
-  field (no change); moving `Materialize`'s miss path out of line (the hit path got slower); a
-  custom comparer (it would bring back interface calls). The harness gained
-  `TorporMaterializeWithoutProbe`, so Torpor's probe is now measured like for like.
+- **What this supports.** On x64, `TryFindIndex` inlines to the same `TryGetValue` as the plain
+  probe, and on an in-memory reader the two cost the same in isolation and in place. It does not
+  explain the Npgsql path: in the diagnostic run of `c075bc1` (above), `TorporMaterialize` minus
+  `TorporMaterializeWithoutProbe`, both with the virtual call and the shared code, was 31.9 ns,
+  and an empty map's probe 18.3 ns, against 1.7 to 3.1 ns of virtual call plus shared code on the
+  in-memory reader. Why adding the probe costs 18 to 32 ns next to Npgsql's calls (spilling,
+  layout, something else) is not ruled out and not yet re-measured; the cloud gate below is where
+  `TorporMaterializeWithoutProbe` measures it like for like.
+- **No code change.** Tried on the in-memory probe and rejected: a `TEntity` value, the
+  dictionary held as a direct field (no change); moving `Materialize`'s miss path out of line
+  (the hit path got slower); a custom comparer (it would bring back interface calls).
 - Outside the probe, the real `Materialize` zeroes a 192-byte frame per call (the `OrderSnapshot`
   temporaries) and copies the snapshot on a miss; that is the snapshot's size, not the probe.
 
@@ -550,9 +552,11 @@ Sandboxes: `main` JIT `torpor-bench-20261206-191655-54963-6314`, branch JIT
 - `TorporMaterializeWithoutProbe`: the replica's `Materialize` without the probe.
 - `TorporMaterializeStaged`: the real tracker (`EntityTracker<Order>`, 16 other orders added), per
   call: open the staging set, `Materialize` (probe the map, probe the set, hydrate, probe the map
-  again, capture, stage), drop the set. It allocates only the entity (272 B), like every other row.
-  A real call opens and drops or publishes once per call, not per row, so this row overstates the
-  per-row cost by one open and one drop.
+  again, capture, stage), drop the set. A real call opens and drops or publishes once per call,
+  not per row, so this row overstates the per-row cost by one open and one drop. Its allocation is
+  not measured yet; note that `[GlobalSetup]` calls it once to verify the hydration, which creates
+  the staging set before BenchmarkDotNet measures, so the row cannot show a first call's
+  allocations.
 
 ### Local JIT gate (slice B): get by id must not regress
 
@@ -581,5 +585,5 @@ Sandboxes: `main` JIT `torpor-bench-20261206-191655-54963-6314`, branch JIT
 
 Not run yet: the gate needs the same-sandbox A/B mode of `scripts/run-benchmarks-cloud.sh`
 (`--compare main`), which had not landed on `main` when this slice reached it. Until then the
-slice A exception stays as recorded, with its cause now narrowed (above): the probe itself is not
-dearer than a plain `Dictionary` probe on x64.
+slice A exception stays as recorded; on x64 the probe's code is the plain probe's, but its cost
+next to Npgsql is not re-measured (above).

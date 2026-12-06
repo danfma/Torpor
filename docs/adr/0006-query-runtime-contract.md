@@ -1197,6 +1197,10 @@ static abstract TEntity Hydrate<TColumns>(DbDataReader reader, TColumns columns,
     bound is approximate under concurrent first use.
   - **Where it lives.** `EntityColumnMapCache` (internal, `Torpor.Sessions.Queries`), created by
     `CompiledEntity` from the entity's shape and name, as `CompiledEntity.ColumnMaps`.
+    *Moved in Phase 5 (slice B, after the architecture review):* `EntityColumnMapCache` and
+    `EntityColumnResolver` live in `Torpor.Sql`, next to `ColumnMap` and `EntityShape`, so the
+    session's trackers (`Torpor.Sessions.Tracking`) can hand them out without depending on the
+    query namespace.
 
 ## Decision 9: `FlushMode`
 
@@ -1315,11 +1319,15 @@ identity map while rows are read.
       virtual call, no allocation, and no state left on the tracker between rows. The
       alternatives cost more: a second virtual call per row to ask, or a per-call counter on the
       tracker that every statement would have to reset.
-    - *Staging adds no parameter.* Slice B adds a staging set held by the tracker. While one is
-      open, `Materialize` probes it after the identity map and adds a miss to it instead of the
-      map. Staging is per call, not per row, so a field set when the call opens and cleared when
-      it ends carries it; a parameter would make every row of every query pass state that only
-      changes once per call.
+    - *Staging adds no parameter.* Slice B adds a staging set held by the tracker. Staging is per
+      call, not per row, so a field set when the call opens and cleared when it ends carries it; a
+      parameter would make every row of every query pass state that only changes once per call.
+      - *Amended in slice B (after the blind review):* whether a row stages is not inferred from
+        the open set, which a nested call of another kind could see. The call that opened it
+        reads through `MaterializeStaged` (same signature: probe the map, then the set, hydrate,
+        probe the map again, stage), and every other call through `Materialize`, which never
+        stages. The choice is a `bool` in the call's `EntityRows<T>`, fixed for the call, so it
+        still costs no parameter per row.
   - **A separate set, not a state in `EntityEntryTable`.** Staged rows stay invisible to `Get`;
     `Add` of a staged key throws while the call is open (below). Both run while a reader is open
     (Decision 11). A "staged" entry state inside the table would either expose staged rows to
@@ -1353,13 +1361,21 @@ identity map while rows are read.
     Several entity types per result (several `AddEntity` calls, or associations) would need a
     per-call set owned by the session and indexed by tracker; that is the extension path, not
     built now.
-  - **Re-entrancy before `OpenReaderGuard`.** A nested query of the same entity type, started
-    from a converter while rows are read, throws "already open" from its own open, before any
-    driver call. Because the open sits outside the nested call's drop-on-catch block, that
-    failure never drops the outer set, and a converter that catches it cannot drop the outer set
-    either; the outer set is dropped only by the outer call. A nested query of another type fails
-    at the driver (Npgsql has no MARS), so the outer statement fails and goes through its own drop
-    path. Decision 11's guard later turns both into Torpor's own error.
+  - **Re-entrancy: the guard comes first (amended in slice B, after the blind review).** The text
+    first relied on the set's "already open" and on the driver (Npgsql has no MARS) to stop a
+    converter that calls back into the session while rows are read. That was not enough: a nested
+    query with pending writes ran its auto-flush before any open, reused the outer call's implicit
+    transaction, and on failure rolled it back and detached it; a converter that caught the error
+    let the outer call "commit" nothing and publish. So slice B brings forward the core of
+    Decision 11's `OpenReaderGuard`: from before a statement's first driver call until its reader
+    closed, a statement execution (checked before its flush hook), a `Get` miss, a flush,
+    `BeginTransaction`, and `Commit`/`Rollback` of the user's transaction throw
+    `InvalidOperationException` before any I/O. The outer call is never touched: a converter that
+    catches the refusal leaves it running with its transaction intact; one that does not fails it
+    through its own drop and rollback. "Already open" stays as a second line (a test drives it
+    without a session), and its open still sits outside the drop-on-catch block. The commit of a
+    call's implicit transaction also throws, and discards the session, when that transaction is
+    gone instead of committing nothing silently (`ImplicitTransaction.CommitBegun`).
   - **Cost, to measure in slice B.** A staged miss probes three times: the identity map, the set,
     and the map again after `Hydrate`.
     Slice B measures the staged path against `HandWrittenTracked` (benchmark 0004).
@@ -1367,9 +1383,9 @@ identity map while rows are read.
   agent under the owner's delegation.*
   - **Where the statement lives.** `AddEntity<T>()` returns `SqlEntityQuery<T>`, which reads rows
     through `EntityRows<T>` (the entity row reader: `Begin` takes the map from
-    `CompiledEntity.ColumnMaps`, `Read` calls `Materialize`) inside the materializers `EntityList<T>`
-    and `UniqueEntity<T>`. Outside an explicit transaction the statement is
-    `StagedRows<TEntity, TResult, TMaterializer>`, which wraps `MaterializedRows` with the open,
+    `CompiledEntity.ColumnMaps`, `Read` calls `MaterializeStaged` or `Materialize`) inside the
+    materializers `EntityList<T>` and `UniqueEntity<T>`. Outside an explicit transaction the
+    statement is `StagedRows<TResult, TMaterializer>`, which wraps `MaterializedRows` with the open,
     the drop and the publish (`CompletesOnSuccess` true). Inside one it is plain `MaterializedRows`
     (`CompletesOnSuccess` false), so the clean asynchronous path keeps no state machine there.
     Why: the struct statements already compose the run sequence, and the choice is made once per
@@ -1377,18 +1393,21 @@ identity map while rows are read.
   - **When the choice is made.** At the result method's call, from the session's transaction then,
     the same moment `FlushPolicy.ExecutionFor` reads it, through one predicate
     (`IQueryOrigin.InExplicitTransaction`) that both read, so they cannot diverge. `StagedRows`
-    takes its tracker from its materializer (`IEntityMaterializer<TEntity, TResult>.Tracker`), so
-    the set it opens is the one the rows stage into. The untyped and the typed query share the
+    takes the staging protocol from its materializer (`IEntityMaterializer<TResult>.Staging`, a
+    narrow `IEntityStaging` of the tracker), so the set it opens is the one the rows stage into.
+    The entity-rows factory is a port of its own (`IEntityRowsSource`), received only by the
+    untyped query. The untyped and the typed query share the
     command's ownership rules through `OwnedCommand` (Decision 3). (After the architecture
     review.) Under `Commit` and `Manual` with no
     explicit transaction (autocommit) rows are staged too, as the text says ("implicit transaction
     or autocommit").
   - **One set per tracker, reused.** The tracker creates its `StagedEntities` on its first staged
     call and empties it at each publish or drop, instead of allocating one collection per call.
-    Why: a get-by-id session never allocates it (the per-session allocation stays as measured in
-    Phase 4), and later calls allocate nothing for staging (`TorporMaterializeStaged` allocates
-    only the entity, 272 B). The cost: a set that grew for a large result keeps its capacity for
-    the session's life; sessions are short-lived.
+    Why: a get-by-id session never allocates it, and a later call reuses the set's storage,
+    allocating only when it stages more entities than any earlier call of the session. Not yet
+    measured: the benchmark's `[GlobalSetup]` calls the staged row once, which hides the first
+    call's allocations. The cost: a set that grew for a large result keeps its capacity for the
+    session's life; sessions are short-lived.
   - **A failed open disposes the command.** The "already open" failure happens before the command
     executes, so `StagedRows` disposes it (`QueryCommand.Abandon`), keeping Decision 3's
     "disposed exactly once". It drops nothing.
@@ -1398,15 +1417,10 @@ identity map while rows are read.
     matches the "already tracked" error.
   - **Publishing with no open set throws.** It is a statement bug, not a user error.
   - **Get-by-id does not see the set**, as the text says ("staged rows stay invisible to `Get`").
-    A `Get` miss of a staged key during the read can only come from a converter, and fails at the
-    driver under Npgsql (no MARS); if a driver allowed it, `Load` would track the key and the
-    publish validation would fail the call, all-or-nothing. A test covers that validation.
+    A `Get` miss during the read can only come from a converter, and the guard refuses it. The
+    publish validation stays as the backstop (a tracker-level test drives it through `Load`).
   - **A failed commit leaves the set open** on the tracker of the discarded session, as the text
     says; every later call of that session throws before reaching it.
-  - **"Before any driver call" holds for a clean session only.** A nested same-type query with
-    pending writes runs its auto-flush (`BeforeStatement`) before its statement's open, so under
-    `Auto` it reaches the driver first and fails there (no MARS), which also fails the outer call.
-    Decision 11's guard turns that into Torpor's error in slice C.
   - **The consumed query's message.** "This query was already used: a query executes once, and
     AddEntity hands it over to the query it returns", for a second `AddEntity`, a result method
     after it, and a call after execution alike.
@@ -1500,6 +1514,13 @@ NHibernate never auto-flushes outside a transaction.
   the identity map as they are read. A stream outside an explicit transaction that fails at a
   driver I/O call after adding a new entity discards the session (Decision 9, "Entity rows are
   staged").
+- *Phase 5 slice B brought the guard's core forward (see Decision 9, "Re-entrancy: the guard
+  comes first").* `OpenReaderGuard` is a mutable struct held in a field of `SessionConnection` and
+  reached by reference (`SessionConnection.Guard`), so it adds no allocation per session; `Session`
+  and `SessionTransaction` (which now receives the connection) check it through the connection.
+  Slice B has `Enter()`, `Exit()` and `ThrowIfReading()`; `QueryCommand` enters before its first
+  driver call and exits after the reader closed, and `QueryRun` checks before the flush hook. The
+  reader itself and the forced `Close`/`CloseAsync` arrive with slice C's streams.
 - **The guard is its own collaborator.** `OpenReaderGuard` (internal, `Torpor.Sessions`) records
   the open reader. `SessionConnection` owns it, and `Session` and `SessionTransaction` receive it
   at construction. `ITransactionOwner` keeps only flush and completion (its three members today).
