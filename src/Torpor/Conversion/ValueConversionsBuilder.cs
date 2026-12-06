@@ -13,6 +13,11 @@ namespace Torpor.Conversion;
 /// be registered without the other). A slot keeps its distinct claims: registering the same claim
 /// again is a no-op, and two different claims make the slot ambiguous when the registry is built,
 /// whatever their order.
+/// <para>
+/// Slots are process-global (<see cref="ValueSlot{T}"/>), so the claims array, and the registry's
+/// entry array, grow to the highest slot index claimed, not to the number of claims: a factory that
+/// registers few types in a process that touched many keeps unused, null entries.
+/// </para>
 /// </remarks>
 internal sealed class ValueConversionsBuilder
 {

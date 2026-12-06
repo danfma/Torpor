@@ -230,7 +230,10 @@ internal sealed record ColumnConversion(
 /// <summary>How <c>AddTo</c> registers a converter's domain type (ADR-0006, Decision 5).</summary>
 internal enum DomainRegistration
 {
-    /// <summary>A provider type: the converter applies to its mapped column only.</summary>
+    /// <summary>
+    /// Not registered: a provider type, whose converter applies to its mapped column only, or a
+    /// <c>Nullable&lt;X&gt;</c>, which the catalog cannot register.
+    /// </summary>
     None,
 
     /// <summary>A value type: <c>MappingCatalog.AddStructConversion</c>, which covers <c>T?</c> too.</summary>

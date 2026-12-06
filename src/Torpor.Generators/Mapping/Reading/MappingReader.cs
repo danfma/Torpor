@@ -594,12 +594,21 @@ internal sealed class MappingReader
 
     /// <summary>
     /// How <c>AddTo</c> registers a converter's domain type: keyed by that type, not by the field's,
-    /// so a lifted <c>OrderId?</c> field registers <c>OrderId</c>; never a provider type.
+    /// so a lifted <c>OrderId?</c> field registers <c>OrderId</c>; never a provider type, and never a
+    /// <c>Nullable&lt;X&gt;</c>, which the catalog cannot register (its constraints exclude it).
     /// </summary>
+    /// <remarks>
+    /// A <c>Nullable&lt;X&gt;</c> domain only comes from the instance <c>ConvertedBy</c> on a nullable
+    /// field, which TORP0021 rejects before anything is generated; skipping it here keeps
+    /// <c>AddTo</c> valid even if a future path lets one through.
+    /// </remarks>
     private static DomainRegistration RegistrationOf(ITypeSymbol domain) =>
-        ProviderTypes.Contains(domain) ? DomainRegistration.None
+        ProviderTypes.Contains(domain) || IsNullableValue(domain) ? DomainRegistration.None
         : domain.IsValueType ? DomainRegistration.Struct
         : DomainRegistration.Class;
+
+    private static bool IsNullableValue(ITypeSymbol type) =>
+        type.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T;
 
     /// <summary>
     /// The converter, the domain type and the provider type of one <c>ConvertedBy</c>. The lifted

@@ -1,5 +1,7 @@
 using System;
 using System.Data.Common;
+using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using Torpor.Sql.Binding;
 
@@ -38,7 +40,19 @@ public sealed class ValueConversions
 {
     private readonly ValueConversion?[] _entries;
 
-    internal ValueConversions(ValueConversion?[] entries) => _entries = entries;
+    /// <summary>Initializes the registry over its entries.</summary>
+    /// <param name="entries">
+    /// The entries by slot. Invariant: the entry at index <c>i</c>, when present, is a
+    /// <see cref="ValueConversion{T}"/> whose <see cref="ValueConversion.Slot"/> is <c>i</c>, so its
+    /// <c>T</c> is the type that owns slot <c>i</c>; the lookup's unchecked cast relies on it.
+    /// <see cref="ValueConversionsBuilder"/> places every entry at its own slot.
+    /// </param>
+    internal ValueConversions(ValueConversion?[] entries)
+    {
+        AssertEachEntryIsAtItsSlot(entries);
+
+        _entries = entries;
+    }
 
     /// <summary>
     /// Reads one column as <typeparamref name="T"/>: a registered value object through its
@@ -117,6 +131,48 @@ public sealed class ValueConversions
     /// object registers.
     /// </exception>
     internal void EnsureScalar<T>() => Ensure<T>(null);
+
+    /// <summary>
+    /// Reads column <paramref name="ordinal"/> as a scalar result, asking for NULL once: through the
+    /// entry for a <see cref="Nullable{T}"/> of the core's set or of a struct value object (which
+    /// asks itself), and with <see cref="DbDataReader.IsDBNull"/> before <see cref="Read{T}"/> for
+    /// any other type. The materializer then applies its own rule to a NULL: null for a reference
+    /// type or a <see cref="Nullable{T}"/>, an error naming <typeparamref name="T"/> for a
+    /// non-nullable value type.
+    /// </summary>
+    /// <remarks>
+    /// Call <see cref="EnsureScalar{T}"/> first, before any I/O: a component, an ambiguous type or a
+    /// <see cref="Nullable{T}"/> outside the set throws here too, but only once a row is read.
+    /// </remarks>
+    /// <typeparam name="T">The scalar type.</typeparam>
+    /// <param name="reader">The reader, positioned on a row.</param>
+    /// <param name="ordinal">The column.</param>
+    /// <param name="value">The value; <see langword="default"/> when the column is NULL.</param>
+    /// <returns>Whether the column held a value; false on SQL NULL.</returns>
+    internal bool TryReadScalar<T>(
+        DbDataReader reader,
+        int ordinal,
+        [MaybeNullWhen(false)] out T value
+    )
+    {
+        if (IsNullableValue<T>())
+        {
+            value = Read<T>(reader, ordinal);
+
+            return value is not null;
+        }
+
+        if (reader.IsDBNull(ordinal))
+        {
+            value = default;
+
+            return false;
+        }
+
+        value = Read<T>(reader, ordinal);
+
+        return true;
+    }
 
     /// <summary>
     /// Binds <paramref name="value"/> as one parameter, for a hole whose type is unconstrained
@@ -228,6 +284,18 @@ public sealed class ValueConversions
         return (uint)slot < (uint)entries.Length
             ? Unsafe.As<ValueConversion<T>>(entries[slot])
             : null;
+    }
+
+    [Conditional("DEBUG")]
+    private static void AssertEachEntryIsAtItsSlot(ValueConversion?[] entries)
+    {
+        for (var slot = 0; slot < entries.Length; slot++)
+        {
+            Debug.Assert(
+                entries[slot] is not { } entry || entry.Slot == slot,
+                $"An entry is not at its own slot {slot}."
+            );
+        }
     }
 
     /// <summary>Whether <typeparamref name="T"/> is a <see cref="Nullable{T}"/>; a constant per instantiation.</summary>

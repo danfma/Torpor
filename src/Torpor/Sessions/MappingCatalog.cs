@@ -12,6 +12,21 @@ namespace Torpor.Sessions;
 /// Models are stored by <see cref="EntitySlot{TEntity}"/> index. Slot indices are process-global,
 /// assigned to every entity type any catalog has seen, so a catalog's array is sized to the highest
 /// index it holds, not to its own number of entities; unused entries stay null.
+/// <para>
+/// Value conversions (ADR-0006, Decision 5) let parameters, scalar results and projection members
+/// use the value objects of the mapping assemblies, whose converters a query in another project
+/// cannot name. The generated <c>TorporMappings.AddTo</c> registers them; the catalog forwards them
+/// to the builder of <see cref="ValueConversions"/>.
+/// </para>
+/// <para>
+/// <b>Binary contract with generated code.</b> The generated <c>TorporMappings.AddTo</c>, compiled
+/// into user assemblies, calls <see cref="Add{TPersistence, TEntity, TId, TSnapshot}"/>,
+/// <see cref="AddStructConversion{TDomain, TProvider, TConverter}"/>,
+/// <see cref="AddClassConversion{TDomain, TProvider, TConverter}"/> and
+/// <see cref="AddComponent{TComponent}"/> (ADR-0006, Decision 7). Before 1.0 any release may break
+/// them, recorded as <c>feat!:</c> or <c>refactor!:</c>, and user assemblies are rebuilt; from 1.0
+/// they change only additively, and a break needs a major release.
+/// </para>
 /// </remarks>
 public sealed class MappingCatalog
 {
