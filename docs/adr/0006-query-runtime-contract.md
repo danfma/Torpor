@@ -372,6 +372,22 @@ BCL's `DefaultInterpolatedStringHandler`. The price: a hole cannot contain `awai
   - A failed or cancelled first open leaves it created and not opened. The next execution tries
     again on the same object.
   - Commands are enlisted in the current transaction at execution, not at creation.
+  - **A broken connection** (recorded in Phase 4). Once the connection that opened is no longer
+    open (the server ended the backend, the network failed), the session stays usable for what
+    needs no connection: identity-map hits, `Add`, `FlushMode`. Every operation that needs the
+    connection (a `Get` miss, a flush with pending writes, `BeginTransaction`, a query) throws
+    `InvalidOperationException` before any I/O, saying that the session must be disposed. The
+    session is neither discarded nor reconnected.
+    - This is coherent with ADR-0004's discard rules. ADR-0004 discards when tracked state may no
+      longer match the database: a rollback, a commit or rollback that failed, an autocommit
+      write whose outcome is unknown. The failure that broke the connection was settled by those
+      rules when it happened: inside the user's transaction it made it rollback-only, and ending
+      that transaction discards the session; a write in autocommit whose connection is no longer
+      open has an unknown outcome and discards it (`AutocommitOutcome`); a read changed nothing.
+      From then on nothing reaches the database, so no new divergence can arise: a write refused
+      by the check was never sent, stays pending and keeps its snapshot.
+    - Discarding would only forbid the identity-map hits, which remain correct. Reconnecting would
+      split the unit of work across two connections without the user knowing.
 
 **Fragments.** Safe fragment composition (spec §5.3, "InterpolatedSql-style") is deferred to a
 later plan. It needs parameter renumbering across fragments and a quoted-identifier fragment, and

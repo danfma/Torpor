@@ -7,14 +7,25 @@ using System.Threading.Tasks;
 namespace Torpor.Sessions;
 
 /// <summary>
-/// The connection of one session, opened from the data source on first use, and the driver
-/// transaction its commands and batches join while one is active. It has a sync and an async
-/// flavour of every member that may perform I/O.
+/// The connection of one session and the driver transaction its commands and batches join while
+/// one is active. It has a sync and an async flavour of every member that may perform I/O.
 /// </summary>
 /// <remarks>
+/// <para>
+/// Creating the connection is split from opening it (ADR-0006, Decision 3). The first command or
+/// batch creates the <see cref="DbConnection"/>, which performs no I/O; the first execution opens
+/// it (<see cref="OpenFor(DbCommand)"/>), and each execution enlists its statement in the
+/// transaction active at that moment, not at creation. A first open that failed or was cancelled
+/// leaves the connection created and not opened, and the next execution opens the same object
+/// again. A connection that opened and is no longer open is never reopened: the session keeps one
+/// connection from its first use to its dispose, so the operation throws instead. After dispose,
+/// every member that needs the connection throws <see cref="ObjectDisposedException"/>.
+/// </para>
+/// <para>
 /// The caller that begins a transaction owns it: it ends it, detaches it and disposes it. As a
 /// safeguard, a transaction still attached when the connection is disposed is disposed with it,
 /// before the connection, so an owner that failed to end it cannot leak it.
+/// </para>
 /// </remarks>
 internal sealed class SessionConnection : IDisposable, IAsyncDisposable
 {
@@ -22,6 +33,8 @@ internal sealed class SessionConnection : IDisposable, IAsyncDisposable
 
     private DbConnection? _connection;
     private DbTransaction? _transaction;
+    private bool _opened;
+    private bool _disposed;
 
     public SessionConnection(DbDataSource dataSource) => _dataSource = dataSource;
 
@@ -34,34 +47,84 @@ internal sealed class SessionConnection : IDisposable, IAsyncDisposable
     /// </summary>
     public bool IsOpen => _connection is { State: ConnectionState.Open };
 
-    /// <summary>Creates a command on the connection, opening it first if needed.</summary>
-    /// <returns>A command that joins the active transaction, if any.</returns>
-    public DbCommand CreateCommand() => Enlist(Open().CreateCommand());
+    /// <summary>Creates a command on the connection, creating the connection without opening it.</summary>
+    /// <returns>A command; <see cref="OpenFor(DbCommand)"/> prepares it for its execution.</returns>
+    public DbCommand CreateCommand() => Created().CreateCommand();
 
-    /// <summary>Creates a command on the connection, opening it asynchronously first if needed.</summary>
-    /// <param name="cancellationToken">Cancels opening the connection.</param>
-    /// <returns>A command that joins the active transaction, if any.</returns>
-    public async ValueTask<DbCommand> CreateCommandAsync(CancellationToken cancellationToken)
-    {
-        var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
-
-        return Enlist(connection.CreateCommand());
-    }
-
-    /// <summary>Creates a batch on the connection, opening it first if needed.</summary>
-    /// <returns>A batch that joins the active transaction, if any.</returns>
-    public DbBatch CreateBatch() => Enlist(Open().CreateBatch());
+    /// <summary>Creates a batch on the connection, creating the connection without opening it.</summary>
+    /// <returns>A batch; <see cref="OpenFor(DbBatch)"/> prepares it for its execution.</returns>
+    public DbBatch CreateBatch() => Created().CreateBatch();
 
     /// <summary>
-    /// Creates a batch on the connection, opening it asynchronously first if needed.
+    /// Opens the connection if no execution opened it yet, and enlists the command in the active
+    /// transaction, if any. Called right before the command executes.
     /// </summary>
-    /// <param name="cancellationToken">Cancels opening the connection.</param>
-    /// <returns>A batch that joins the active transaction, if any.</returns>
-    public async ValueTask<DbBatch> CreateBatchAsync(CancellationToken cancellationToken)
+    /// <param name="command">A command this connection created.</param>
+    /// <exception cref="InvalidOperationException">
+    /// The connection opened and is no longer open.
+    /// </exception>
+    public void OpenFor(DbCommand command)
     {
-        var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
+        Open();
+        command.Transaction = _transaction;
+    }
 
-        return Enlist(connection.CreateBatch());
+    /// <summary>
+    /// Opens the connection asynchronously if no execution opened it yet, and enlists the command
+    /// in the active transaction, if any. Completes synchronously once the connection is open.
+    /// </summary>
+    /// <param name="command">A command this connection created.</param>
+    /// <param name="cancellationToken">Cancels opening the connection.</param>
+    /// <returns>A task that completes when the command can execute.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// The connection opened and is no longer open.
+    /// </exception>
+    public ValueTask OpenForAsync(DbCommand command, CancellationToken cancellationToken)
+    {
+        if (!_opened)
+        {
+            return OpenThenEnlistAsync(command, cancellationToken);
+        }
+
+        OpenFor(command);
+
+        return ValueTask.CompletedTask;
+    }
+
+    /// <summary>
+    /// Opens the connection if no execution opened it yet, and enlists the batch in the active
+    /// transaction, if any. Called right before the batch executes.
+    /// </summary>
+    /// <param name="batch">A batch this connection created.</param>
+    /// <exception cref="InvalidOperationException">
+    /// The connection opened and is no longer open.
+    /// </exception>
+    public void OpenFor(DbBatch batch)
+    {
+        Open();
+        batch.Transaction = _transaction;
+    }
+
+    /// <summary>
+    /// Opens the connection asynchronously if no execution opened it yet, and enlists the batch in
+    /// the active transaction, if any. Completes synchronously once the connection is open.
+    /// </summary>
+    /// <param name="batch">A batch this connection created.</param>
+    /// <param name="cancellationToken">Cancels opening the connection.</param>
+    /// <returns>A task that completes when the batch can execute.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// The connection opened and is no longer open.
+    /// </exception>
+    public ValueTask OpenForAsync(DbBatch batch, CancellationToken cancellationToken)
+    {
+        if (!_opened)
+        {
+            return OpenThenEnlistAsync(batch, cancellationToken);
+        }
+
+        OpenFor(batch);
+
+        return ValueTask.CompletedTask;
     }
 
     /// <summary>Begins the transaction the commands join until <see cref="Detach"/>.</summary>
@@ -108,6 +171,7 @@ internal sealed class SessionConnection : IDisposable, IAsyncDisposable
         var transaction = _transaction;
         var connection = _connection;
 
+        _disposed = true;
         _transaction = null;
         _connection = null;
 
@@ -126,6 +190,7 @@ internal sealed class SessionConnection : IDisposable, IAsyncDisposable
         var transaction = _transaction;
         var connection = _connection;
 
+        _disposed = true;
         _transaction = null;
         _connection = null;
 
@@ -145,52 +210,71 @@ internal sealed class SessionConnection : IDisposable, IAsyncDisposable
         }
     }
 
-    private DbConnection Open() => _connection ??= _dataSource.OpenConnection();
-
-    private async ValueTask<DbConnection> OpenAsync(CancellationToken cancellationToken)
+    /// <summary>
+    /// The connection, created on first use. After dispose it throws instead of creating a second
+    /// one, which nothing would release.
+    /// </summary>
+    private DbConnection Created()
     {
-        if (_connection is { } connection)
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        return _connection ??= _dataSource.CreateConnection();
+    }
+
+    private DbConnection Open()
+    {
+        var connection = Created();
+
+        if (_opened)
         {
+            ThrowIfNoLongerOpen(connection);
+
             return connection;
         }
 
-        _connection = await _dataSource
-            .OpenConnectionAsync(cancellationToken)
-            .ConfigureAwait(false);
+        connection.Open();
+        _opened = true;
 
-        return _connection;
+        return connection;
     }
 
-    private DbCommand Enlist(DbCommand command)
+    private async ValueTask<DbConnection> OpenAsync(CancellationToken cancellationToken)
     {
-        try
-        {
-            command.Transaction = _transaction;
-        }
-        catch
-        {
-            command.Dispose();
+        var connection = Created();
 
-            throw;
+        if (_opened)
+        {
+            ThrowIfNoLongerOpen(connection);
+
+            return connection;
         }
 
-        return command;
+        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        _opened = true;
+
+        return connection;
     }
 
-    private DbBatch Enlist(DbBatch batch)
+    /// <summary>
+    /// The first open, awaited here rather than through <see cref="OpenAsync"/>, so the first
+    /// execution of a session adds one state machine, not two.
+    /// </summary>
+    private async ValueTask OpenThenEnlistAsync(
+        DbCommand command,
+        CancellationToken cancellationToken
+    )
     {
-        try
-        {
-            batch.Transaction = _transaction;
-        }
-        catch
-        {
-            batch.Dispose();
+        await Created().OpenAsync(cancellationToken).ConfigureAwait(false);
+        _opened = true;
+        command.Transaction = _transaction;
+    }
 
-            throw;
-        }
-
-        return batch;
+    /// <summary>The first open for a batch; see <see cref="OpenThenEnlistAsync(DbCommand, CancellationToken)"/>.</summary>
+    private async ValueTask OpenThenEnlistAsync(DbBatch batch, CancellationToken cancellationToken)
+    {
+        await Created().OpenAsync(cancellationToken).ConfigureAwait(false);
+        _opened = true;
+        batch.Transaction = _transaction;
     }
 
     private void ThrowIfInTransaction()
@@ -199,6 +283,16 @@ internal sealed class SessionConnection : IDisposable, IAsyncDisposable
         {
             throw new InvalidOperationException(
                 "A transaction of this session is still active; commit, roll back or dispose it first."
+            );
+        }
+    }
+
+    private static void ThrowIfNoLongerOpen(DbConnection connection)
+    {
+        if (connection.State != ConnectionState.Open)
+        {
+            throw new InvalidOperationException(
+                "The session's connection opened and is no longer open; a session never reopens it. Dispose the session and open a new one."
             );
         }
     }

@@ -32,6 +32,7 @@ internal sealed class StatementsInTransaction : WriteExecution
             using var command = target.Connection.CreateCommand();
 
             Prepare(command, writes.Tracker, write, target.Binder);
+            target.Connection.OpenFor(command);
             command.ExecuteNonQuery();
             write = writes.Next();
         } while (write.Exists);
@@ -52,13 +53,16 @@ internal sealed class StatementsInTransaction : WriteExecution
 
         do
         {
-            var command = await target
-                .Connection.CreateCommandAsync(cancellationToken)
-                .ConfigureAwait(false);
+            var command = target.Connection.CreateCommand();
 
             await using (command.ConfigureAwait(false))
             {
                 Prepare(command, writes.Tracker, write, target.Binder);
+
+                await target
+                    .Connection.OpenForAsync(command, cancellationToken)
+                    .ConfigureAwait(false);
+
                 await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             }
 

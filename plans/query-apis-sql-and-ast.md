@@ -571,13 +571,23 @@ Status: Not started
     (`TReaction : struct`) exposing the filter, as `Session.DriverCallFailed` does today:
     rollback-only inside the user's transaction (Decision 10), or discard the session for a
     stream in autocommit that added entities (Decision 9). The reaction is evaluated when the
-    failure happens, against the live state (the stream's added entities), not a snapshot. It
-    lives where `Get` and `Torpor.Sessions.Queries` both already depend (`Torpor.Sessions` or
-    `Torpor.Sessions.Transactions`), so `Get` does not depend on the query namespace.
+    failure happens, against the live state (the user's transaction, the stream's added
+    entities), not a snapshot. It lives in `Torpor.Sessions.Transactions`, so `SessionTransaction`
+    does not depend on `Torpor.Sessions.Queries`. `Session` does depend on `Queries`: it runs `Get`
+    through `QueryCommand`, and `ISession` exposes `PrepareSQLQuery`/`CreateSQLQuery`, whose types
+    live there (Decision 6).
   - `QueryCommand` (Decision 12) owns executing the command, the `OpenReaderGuard` and the choice
     of reaction. `Get`, `List` and `UniqueResult` reuse its whole "execute, read, close inside the
     boundary" sequence. A stream cannot: its `MoveNextAsync` awaits `ReadAsync` per row, so it puts
     the same filter around its own `Read*` and close rather than going through a per-row hop.
+    - Slice C: `QueryExecution` (the `FlushPolicy` strategies) composes around `QueryCommand.Read`
+      through non-generic hooks (before the execution, after the close, on failure). It must not
+      take a virtual generic `Run<TResult, TMaterializer>`: a generic virtual method is costly
+      under Native AOT (a runtime lookup per call, and an instantiation per pair).
+    - `IMaterializer.Begin(DbDataReader)` runs once between `ExecuteReader*` and the first
+      `Read*`, inside the `try` that closes the reader and outside the failure filter (a client
+      error). Slice C resolves and validates the column map there, so an empty result is
+      validated too (Decisions 8 and 12, `RowReader.Prepare`).
   - Closing the reader: when reading or hydrating already failed, a close failure applies the
     reaction, is swallowed, and the primary exception propagates. When nothing failed before, a
     close failure propagates and applies the reaction: Npgsql can surface a later statement's
@@ -684,6 +694,10 @@ Status: Not started
   the transaction's dispose); after a forced close the stream throws `ObjectDisposedException`
   itself; a failure in `MoveNextAsync` releases the reader before rethrowing; a failure in the
   reader's dispose inside the user's transaction makes it rollback-only (Decision 10).
+  - The stream reuses `QueryCommand`'s sync rules: expose its read-row and close rules (no
+    `await`) as `internal static` methods for the stream's sync paths. The async read and close
+    stay an inline copy in `MoveNextAsync` and the stream's `DisposeAsync`, an accepted and
+    documented exception: a shared async helper would add a state machine per row.
 - [ ] Clear errors: missing or ambiguous column, unmapped type, `UniqueResult` with 2+ rows, a
   second command while streaming (per ADR-0006).
 - [ ] Scenarios under JIT and AOT, including a query that returns an already-loaded entity and a

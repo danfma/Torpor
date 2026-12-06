@@ -21,7 +21,8 @@ internal sealed class NpgsqlScenario : IAsyncDisposable
         ScenarioDatabase database,
         NpgsqlDataSource dataSource,
         CommandLog log,
-        WriteBatching? batching
+        WriteBatching? batching,
+        string applicationName
     )
     {
         _dataSource = dataSource;
@@ -29,6 +30,7 @@ internal sealed class NpgsqlScenario : IAsyncDisposable
         Orders = new OrderTable(database.DataSource);
         Parcels = new ParcelTable(database.DataSource);
         Topics = new TopicTable(database.DataSource);
+        Backends = new ServerBackends(database.DataSource, applicationName);
 
         var provider = NpgsqlProvider.Create(dataSource);
 
@@ -60,6 +62,9 @@ internal sealed class NpgsqlScenario : IAsyncDisposable
     /// <summary>Gets plain access to the <c>topics</c> table.</summary>
     public TopicTable Topics { get; }
 
+    /// <summary>Gets the server processes behind the factory's connections.</summary>
+    public ServerBackends Backends { get; }
+
     public ValueTask DisposeAsync() => _dataSource.DisposeAsync();
 
     /// <summary>Opens a scenario over its own data source.</summary>
@@ -71,28 +76,57 @@ internal sealed class NpgsqlScenario : IAsyncDisposable
     /// The server's <c>lock_timeout</c> for the scenario's connections: a statement that waits
     /// longer for a lock fails with 55P03. By default, PostgreSQL's (no timeout).
     /// </param>
+    /// <param name="role">
+    /// The role the scenario's connections log in as; by default, the database's user.
+    /// </param>
     /// <returns>The scenario.</returns>
     public static NpgsqlScenario Open(
         ScenarioDatabase database,
         WriteBatching? batching = null,
-        TimeSpan? lockTimeout = null
+        TimeSpan? lockTimeout = null,
+        LoginRole? role = null
     )
     {
         var log = new CommandLog();
-        var connectionString = ConnectionString(database, lockTimeout);
+        var applicationName = $"torpor-scenario-{Guid.NewGuid():N}";
+        var connectionString = ConnectionString(database, lockTimeout, applicationName, role);
 
         // The slim builder is the AOT-safe setup NpgsqlProvider documents.
         var dataSource = new NpgsqlSlimDataSourceBuilder(connectionString)
             .UseLoggerFactory(log)
             .Build();
 
-        return new NpgsqlScenario(database, dataSource, log, batching);
+        return new NpgsqlScenario(database, dataSource, log, batching, applicationName);
     }
 
-    private static string ConnectionString(ScenarioDatabase database, TimeSpan? lockTimeout) =>
-        lockTimeout is { } timeout
-            ? WithLockTimeout(database.ConnectionString, timeout)
-            : database.ConnectionString;
+    /// <summary>
+    /// The database's connection string with the scenario's own <c>application_name</c>, which
+    /// finds its backends on the server, its role and its <c>lock_timeout</c>, if any.
+    /// </summary>
+    private static string ConnectionString(
+        ScenarioDatabase database,
+        TimeSpan? lockTimeout,
+        string applicationName,
+        LoginRole? role
+    )
+    {
+        var builder = new NpgsqlConnectionStringBuilder(database.ConnectionString)
+        {
+            ApplicationName = applicationName,
+        };
+
+        if (role is not null)
+        {
+            builder.Username = role.Name;
+            builder.Password = role.Password;
+        }
+
+        var connectionString = builder.ConnectionString;
+
+        return lockTimeout is { } timeout
+            ? WithLockTimeout(connectionString, timeout)
+            : connectionString;
+    }
 
     /// <summary>
     /// Appends <c>lock_timeout</c> to the connection's <c>Options</c>, keeping any it had. Below

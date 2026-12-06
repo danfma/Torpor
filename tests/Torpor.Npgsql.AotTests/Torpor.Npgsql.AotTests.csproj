@@ -13,5 +13,6 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Torpor.Npgsql.Scenarios\Torpor.Npgsql.Scenarios.csproj" />
+    <ProjectReference Include="..\Torpor.Testing.Binding\Torpor.Testing.Binding.csproj" />
   </ItemGroup>
 </Project>

@@ -26,6 +26,14 @@ namespace Torpor.Sessions;
 /// its snapshots may describe writes the database does not hold, so every member except dispose
 /// throws <see cref="InvalidOperationException"/>.
 /// </para>
+/// <para>
+/// The session never reopens its connection. Once the connection that opened is no longer open
+/// (the server ended it, or the network failed), every operation that needs it, a
+/// <see cref="Get{TEntity, TId}"/> that misses the identity map, a flush with pending writes or
+/// <see cref="BeginTransaction"/>, throws <see cref="InvalidOperationException"/> before any I/O.
+/// The session is not discarded: identity-map hits and <see cref="Add{TEntity}"/> keep working,
+/// and a refused write stays pending. Dispose it and open a new one to reach the database again.
+/// </para>
 /// </remarks>
 public interface ISession : IDisposable, IAsyncDisposable
 {
@@ -40,6 +48,12 @@ public interface ISession : IDisposable, IAsyncDisposable
     /// disposed. A failure before the query is sent, or while the row becomes the entity (a
     /// converter, a value of the wrong type), leaves it committable.
     /// <para>
+    /// Outside a transaction, when closing the reader fails after the row was read, the call throws
+    /// but the entity built from that row stays tracked, so the next <c>Get</c> of that identifier
+    /// returns it from the identity map. The statement ran in autocommit, so the row was
+    /// committed data.
+    /// </para>
+    /// <para>
     /// The identity map compares identifiers with <see cref="System.Collections.Generic.EqualityComparer{T}.Default"/>,
     /// not with the database's collation. Under a case-insensitive collation, <c>Get("ABC")</c>
     /// returns the row stored as <c>"abc"</c>, tracked under <c>"abc"</c>: the instance already
@@ -53,8 +67,9 @@ public interface ISession : IDisposable, IAsyncDisposable
     /// <param name="id">The identifier.</param>
     /// <returns>The entity, or <see langword="null"/> when no row has that identifier.</returns>
     /// <exception cref="InvalidOperationException">
-    /// The entity has no mapping in the factory, its mapping is identified by another type, or the
-    /// session must be discarded.
+    /// The entity has no mapping in the factory, its mapping is identified by another type, the
+    /// session must be discarded, or, on an identity-map miss, the session's connection opened and
+    /// is no longer open.
     /// </exception>
     /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
     [SuppressMessage(
@@ -73,8 +88,10 @@ public interface ISession : IDisposable, IAsyncDisposable
     /// <remarks>
     /// Usage errors (a disposed or discarded session, an unregistered entity, a wrong identifier
     /// type) throw synchronously from the call instead of faulting the returned task, which keeps
-    /// the hit path free of a state machine. A cancelled token yields a cancelled task, even on a hit.
-    /// A driver error inside an explicit transaction makes it rollback-only, as in
+    /// the hit path free of a state machine. Any other failure, preparing the query (the binder, a
+    /// converter) included, faults the returned task. A cancelled token yields a cancelled task,
+    /// even on a hit. A driver error inside an explicit transaction makes it rollback-only, and a
+    /// row read before a failed close stays tracked outside one, as in
     /// <see cref="Get{TEntity, TId}"/>.
     /// </remarks>
     /// <typeparam name="TEntity">The entity type.</typeparam>
@@ -83,8 +100,9 @@ public interface ISession : IDisposable, IAsyncDisposable
     /// <param name="cancellationToken">Cancels the operation.</param>
     /// <returns>The entity, or <see langword="null"/> when no row has that identifier.</returns>
     /// <exception cref="InvalidOperationException">
-    /// The entity has no mapping in the factory, its mapping is identified by another type, or the
-    /// session must be discarded.
+    /// The entity has no mapping in the factory, its mapping is identified by another type, the
+    /// session must be discarded, or, on an identity-map miss, the session's connection opened and
+    /// is no longer open.
     /// </exception>
     /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
     ValueTask<TEntity?> GetAsync<TEntity, TId>(
@@ -144,14 +162,20 @@ public interface ISession : IDisposable, IAsyncDisposable
     /// transaction rollback-only: its commit throws, and it can only be rolled back or disposed.
     /// </para>
     /// </remarks>
-    /// <exception cref="InvalidOperationException">The session must be discarded.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The session must be discarded, or there are writes to send and the session's connection
+    /// opened and is no longer open; the writes then stay pending.
+    /// </exception>
     /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
     void Flush();
 
     /// <summary>Writes pending changes asynchronously; see <see cref="Flush"/>.</summary>
     /// <param name="cancellationToken">Cancels the operation.</param>
     /// <returns>A task that completes when every change is written.</returns>
-    /// <exception cref="InvalidOperationException">The session must be discarded.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The session must be discarded, or there are writes to send and the session's connection
+    /// opened and is no longer open; the writes then stay pending.
+    /// </exception>
     /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
     ValueTask FlushAsync(CancellationToken cancellationToken = default);
 
@@ -161,7 +185,8 @@ public interface ISession : IDisposable, IAsyncDisposable
     /// </summary>
     /// <returns>The transaction; disposing it without a commit rolls it back.</returns>
     /// <exception cref="InvalidOperationException">
-    /// A transaction of this session is still active, or the session must be discarded.
+    /// A transaction of this session is still active, the session must be discarded, or the
+    /// session's connection opened and is no longer open.
     /// </exception>
     /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
     ISessionTransaction BeginTransaction();
@@ -170,7 +195,8 @@ public interface ISession : IDisposable, IAsyncDisposable
     /// <param name="cancellationToken">Cancels the operation.</param>
     /// <returns>The transaction; disposing it without a commit rolls it back.</returns>
     /// <exception cref="InvalidOperationException">
-    /// A transaction of this session is still active, or the session must be discarded.
+    /// A transaction of this session is still active, the session must be discarded, or the
+    /// session's connection opened and is no longer open.
     /// </exception>
     /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
     ValueTask<ISessionTransaction> BeginTransactionAsync(

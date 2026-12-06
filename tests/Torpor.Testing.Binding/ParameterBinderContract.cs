@@ -1,0 +1,71 @@
+using System;
+using System.Data.Common;
+using System.Threading.Tasks;
+using Torpor.Sql.Binding;
+
+namespace Torpor.Testing.Binding;
+
+// The `notnull` constraint is a nullability warning, not a guarantee: a caller that ignores it, or
+// a generic caller whose own T is unconstrained, still reaches the binder with a Nullable<X>.
+#pragma warning disable CS8714
+
+/// <summary>
+/// The port contract of <see cref="IParameterBinder"/> that every adapter honours (ADR-0006,
+/// Decision 4): its <c>T</c> is the provider type, never a <see cref="Nullable{T}"/>, so
+/// <c>Add&lt;T&gt;</c> and <c>AddNull&lt;T&gt;</c> reject a <c>Nullable&lt;X&gt;</c> with
+/// <see cref="ArgumentException"/> (not its <see cref="ArgumentNullException"/> subclass, even for
+/// a null value) and bind nothing. An adapter's suite inherits it with <c>[InheritsTests]</c>.
+/// </summary>
+public abstract class ParameterBinderContract
+{
+    /// <summary>Gets the adapter's binder.</summary>
+    protected abstract IParameterBinder Binder { get; }
+
+    /// <summary>Creates an empty parameter collection of the adapter's driver.</summary>
+    /// <returns>The collection.</returns>
+    protected abstract DbParameterCollection NewParameters();
+
+    [Test]
+    public async Task AddBindsTheUnderlyingType()
+    {
+        var parameters = NewParameters();
+
+        Binder.Add(parameters, 42);
+        Binder.AddNull<int>(parameters);
+
+        await Assert.That(parameters.Count).IsEqualTo(2);
+    }
+
+    [Test]
+    public async Task AddRejectsANullableValue()
+    {
+        await AssertRejected(parameters => Binder.Add<int?>(parameters, 42));
+        await AssertRejected(parameters => Binder.Add<Guid?>(parameters, Guid.Empty));
+        await AssertRejected(parameters => Binder.Add<DateTime?>(parameters, DateTime.UnixEpoch));
+        await AssertRejected(parameters => Binder.Add<decimal?>(parameters, 9.5m));
+    }
+
+    [Test]
+    public async Task AddRejectsANullNullable()
+    {
+        await AssertRejected(parameters => Binder.Add<int?>(parameters, null));
+        await AssertRejected(parameters => Binder.Add<Guid?>(parameters, null));
+    }
+
+    [Test]
+    public async Task AddNullRejectsANullable()
+    {
+        await AssertRejected(parameters => Binder.AddNull<int?>(parameters));
+        await AssertRejected(parameters => Binder.AddNull<Guid?>(parameters));
+        await AssertRejected(parameters => Binder.AddNull<DateTime?>(parameters));
+        await AssertRejected(parameters => Binder.AddNull<decimal?>(parameters));
+    }
+
+    private async Task AssertRejected(Action<DbParameterCollection> bind)
+    {
+        var parameters = NewParameters();
+
+        await Assert.That(() => bind(parameters)).ThrowsExactly<ArgumentException>();
+        await Assert.That(parameters.Count).IsEqualTo(0);
+    }
+}

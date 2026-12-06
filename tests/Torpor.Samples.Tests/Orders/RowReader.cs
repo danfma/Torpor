@@ -54,7 +54,7 @@ internal sealed class RowReader(
 
     public override bool Read()
     {
-        if (failure == ReaderFailure.Read)
+        if (failure.HasFlag(ReaderFailure.Read))
         {
             throw new InvalidOperationException("Injected read failure.");
         }
@@ -158,7 +158,7 @@ internal sealed class RowReader(
     {
         try
         {
-            if (disposing && failure == ReaderFailure.Dispose)
+            if (disposing && failure.HasFlag(ReaderFailure.Dispose))
             {
                 throw new InvalidOperationException("Injected reader dispose failure.");
             }

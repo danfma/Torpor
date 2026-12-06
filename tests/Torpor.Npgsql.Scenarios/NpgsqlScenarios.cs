@@ -40,6 +40,12 @@ public abstract class NpgsqlScenarios
     /// </summary>
     private const string ParcelsTable = "parcels";
 
+    /// <summary>
+    /// The constraint key of every scenario that creates a login role: granting it access updates
+    /// the tables' catalog rows, which concurrent grants would update at the same time.
+    /// </summary>
+    private const string LoginRoles = "login-roles";
+
     private const string SelectParcel =
         "SELECT \"id\", \"order_id\" FROM \"parcels\" WHERE \"id\" = $1";
 
@@ -633,6 +639,70 @@ public abstract class NpgsqlScenarios
         await transaction.Close(api);
 
         await Assert.That(scenario.Statements).IsEqualTo($"BEGIN\n{SelectParcel}\nROLLBACK");
+    }
+
+    /// <summary>
+    /// ADR-0006, Decision 3: a session keeps one connection from its first use to its dispose.
+    /// Npgsql learns that the server ended the backend at the next statement, which fails, and then
+    /// reports the connection as no longer open; the session refuses from then on instead of opening
+    /// a second connection the user's work would silently continue on.
+    /// </summary>
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ASessionNeverReopensAConnectionTheServerEnded(SessionApi api)
+    {
+        await using var scenario = NpgsqlScenario.Open(_database);
+        await using var session = scenario.Factory.OpenSession();
+
+        _ = await session.Get<Order, OrderId>(api, OrderId.From(Guid.NewGuid()));
+
+        await Assert.That(await scenario.Backends.CountAsync()).IsEqualTo(1L);
+
+        await scenario.Backends.TerminateAsync();
+
+        await Assert
+            .That(async () => await session.Get<Order, OrderId>(api, OrderId.From(Guid.NewGuid())))
+            .Throws<NpgsqlException>();
+
+        await Assert
+            .That(async () => await session.Get<Order, OrderId>(api, OrderId.From(Guid.NewGuid())))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("a session never reopens it");
+
+        await Assert.That(await scenario.Backends.CountAsync()).IsEqualTo(0L);
+    }
+
+    /// <summary>
+    /// ADR-0006, Decision 3: a first open the server refused leaves the session's connection created
+    /// and not opened, and the next operation opens that same connection object again, which
+    /// Npgsql accepts after a failed open.
+    /// </summary>
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    [NotInParallel(LoginRoles)]
+    public async Task AFirstOpenTheServerRefusedIsRetriedByTheNextOperation(SessionApi api)
+    {
+        await using var role = await LoginRole.CreateAsync(_database.DataSource);
+        await using var scenario = NpgsqlScenario.Open(_database, role: role);
+        await using var session = scenario.Factory.OpenSession();
+        var id = Guid.NewGuid();
+
+        await scenario.Orders.InsertAsync(id, "draft", null);
+        await role.DisallowLoginAsync();
+
+        var error = await Assert
+            .That(async () => await session.Get<Order, OrderId>(api, OrderId.From(id)))
+            .Throws<PostgresException>();
+
+        await Assert
+            .That(error!.SqlState)
+            .IsEqualTo(PostgresErrorCodes.InvalidAuthorizationSpecification);
+
+        await role.AllowLoginAsync();
+
+        await Assert.That(await session.Get<Order, OrderId>(api, OrderId.From(id))).IsNotNull();
     }
 
     [Test]

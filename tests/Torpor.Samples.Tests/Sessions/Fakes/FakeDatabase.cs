@@ -24,6 +24,7 @@ internal sealed class FakeDatabase(bool supportsBatches = false)
     private Exception? _failure;
     private bool _failureBreaksConnection;
     private bool _failsOpen;
+    private bool _cancelsOpen;
     private bool _failsCommit;
     private bool _failsRollback;
     private bool _failsTransactionDispose;
@@ -53,6 +54,9 @@ internal sealed class FakeDatabase(bool supportsBatches = false)
     /// Gets the number of commands and batches disposed, including those that threw.
     /// </summary>
     public int StatementsDisposed { get; private set; }
+
+    /// <summary>Gets the number of connection objects created, opened or not.</summary>
+    public int ConnectionsCreated { get; private set; }
 
     /// <summary>Scripts the next query to return one row.</summary>
     public void ReturnsRow(IReadOnlyList<(string Name, object? Value)> columns) =>
@@ -93,6 +97,12 @@ internal sealed class FakeDatabase(bool supportsBatches = false)
     /// <summary>Makes the next connection open throw, as a database that is down would.</summary>
     public void FailsOpen() => _failsOpen = true;
 
+    /// <summary>
+    /// Makes the next connection open throw <see cref="OperationCanceledException"/>, as a caller
+    /// that gives up before the connection opened would.
+    /// </summary>
+    public void CancelsOpen() => _cancelsOpen = true;
+
     /// <summary>Makes the next transaction commit throw.</summary>
     public void FailsCommit() => _failsCommit = true;
 
@@ -117,9 +127,20 @@ internal sealed class FakeDatabase(bool supportsBatches = false)
 
     public void RecordEvent(string name) => _events.Add(name);
 
+    public void ConnectionCreated() => ConnectionsCreated++;
+
     public void Open()
     {
         ThrowIfInjected(ref _failsOpen, "open");
+
+        if (_cancelsOpen)
+        {
+            _cancelsOpen = false;
+            _events.Add("open-cancelled");
+
+            throw new OperationCanceledException("Injected open cancellation.");
+        }
+
         _events.Add("open");
         _cancelsOnOpen?.Cancel();
         _cancelsOnOpen = null;

@@ -1,8 +1,9 @@
 using System;
 using System.Data;
-using System.Data.Common;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
+using Torpor.Sessions.Queries;
 using Torpor.Sessions.Tracking;
 using Torpor.Sessions.Transactions;
 using Torpor.Sessions.Writes;
@@ -16,7 +17,7 @@ namespace Torpor.Sessions;
 /// hydrate, accept) and differs between its sync and async flavours only in how the command is
 /// executed. Not thread-safe; see <see cref="ISession"/>.
 /// </summary>
-internal sealed class Session : ISession, ITransactionOwner, IWriteTarget
+internal sealed class Session : ISession, ITransactionOwner, IWriteTarget, IUserTransactionSource
 {
     private readonly WriteExecutionFactory _writeExecutions;
     private readonly IParameterBinder _binder;
@@ -52,6 +53,8 @@ internal sealed class Session : ISession, ITransactionOwner, IWriteTarget
     ImplicitTransaction IWriteTarget.ImplicitTransaction => _implicitTransaction;
 
     AutocommitOutcome IWriteTarget.Autocommit => _autocommit;
+
+    SessionTransaction? IUserTransactionSource.Current => _transaction;
 
     public TEntity? Get<TEntity, TId>(TId id)
         where TEntity : class
@@ -201,71 +204,34 @@ internal sealed class Session : ISession, ITransactionOwner, IWriteTarget
     }
 
     /// <summary>
-    /// Loads one row by identifier. An exception that escapes a driver I/O call (executing the
-    /// reader, reading the row, closing the reader), whatever its type, makes the user's
-    /// transaction rollback-only (ADR-0006, Decision 10): the database may have aborted it already.
-    /// Preparing the command and hydrating the row (a converter, a typed getter) are client-side,
-    /// so their failures leave it committable.
+    /// Loads one row by identifier through <see cref="QueryCommand"/>, whose boundary makes the
+    /// user's transaction rollback-only when a driver I/O call fails (ADR-0006, Decision 10).
+    /// Preparing the command and hydrating the row are client-side, so their failures leave it
+    /// committable.
     /// </summary>
     /// <remarks>
-    /// The boundary is a try/catch around each driver call, not a wrapper, so the async flavour
-    /// awaits the driver's tasks directly and adds no state machine. The reader is declared before
-    /// its try so that only the driver call sits inside it; it is assigned once. Reading and
-    /// closing use <see cref="DriverCallFailed"/> as an exception filter, which also works inside
-    /// the <c>finally</c>, where a rethrow is not allowed (CA2219).
+    /// Never inlined: the miss path stays out of <see cref="Get{TEntity, TId}"/>, whose identity-map
+    /// hit then keeps a small frame. Inlined, this method and <see cref="LoadAsync"/> nearly
+    /// doubled the machine code of the hit path.
     /// </remarks>
+    [MethodImpl(MethodImplOptions.NoInlining)]
     private TEntity? Load<TEntity, TId>(EntityTracker<TEntity, TId> tracker, TId id)
         where TEntity : class
-        where TId : notnull, IEquatable<TId>
-    {
-        using var command = _connection.CreateCommand();
-
-        tracker.PrepareSelectById(id, command, _binder);
-
-        DbDataReader reader;
-
-        try
-        {
-            reader = command.ExecuteReader(CommandBehavior.SingleRow);
-        }
-        catch
-        {
-            DriverCallFailed();
-
-            throw;
-        }
-
-        try
-        {
-            try
-            {
-                if (!reader.Read())
-                {
-                    return null;
-                }
-            }
-            catch when (DriverCallFailed())
-            {
-                // Never entered: the filter marks the transaction and declines the exception.
-            }
-
-            return tracker.Load(reader, id);
-        }
-        finally
-        {
-            try
-            {
-                reader.Dispose();
-            }
-            catch when (DriverCallFailed())
-            {
-                // Never entered: the filter marks the transaction and declines the exception.
-            }
-        }
-    }
+        where TId : notnull, IEquatable<TId> =>
+        SelectById(tracker, id)
+            .Read<TEntity?, EntityById<TEntity, TId>>(
+                new EntityById<TEntity, TId>(tracker, id),
+                CommandBehavior.SingleRow
+            );
 
     /// <summary>Loads one row by identifier, asynchronously; see <see cref="Load"/>.</summary>
-    private async ValueTask<TEntity?> LoadAsync<TEntity, TId>(
+    /// <remarks>
+    /// A failure to prepare the command (the binder, a converter) faults the returned task instead
+    /// of throwing from the call: <see cref="ISession.GetAsync{TEntity, TId}"/> throws
+    /// synchronously only for usage errors.
+    /// </remarks>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private ValueTask<TEntity?> LoadAsync<TEntity, TId>(
         EntityTracker<TEntity, TId> tracker,
         TId id,
         CancellationToken cancellationToken
@@ -273,55 +239,44 @@ internal sealed class Session : ISession, ITransactionOwner, IWriteTarget
         where TEntity : class
         where TId : notnull, IEquatable<TId>
     {
-        var command = await _connection.CreateCommandAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return SelectById(tracker, id)
+                .ReadAsync<TEntity?, EntityById<TEntity, TId>>(
+                    new EntityById<TEntity, TId>(tracker, id),
+                    CommandBehavior.SingleRow,
+                    cancellationToken
+                );
+        }
+        catch (Exception exception)
+        {
+            return ValueTask.FromException<TEntity?>(exception);
+        }
+    }
 
-        await using (command.ConfigureAwait(false))
+    /// <summary>
+    /// Prepares the select of one identifier, CPU only, and hands its command to the
+    /// <see cref="QueryCommand"/> that executes and disposes it. A failure to prepare disposes it
+    /// here.
+    /// </summary>
+    private QueryCommand SelectById<TEntity, TId>(EntityTracker<TEntity, TId> tracker, TId id)
+        where TEntity : class
+        where TId : notnull, IEquatable<TId>
+    {
+        var command = _connection.CreateCommand();
+
+        try
         {
             tracker.PrepareSelectById(id, command, _binder);
-
-            DbDataReader reader;
-
-            try
-            {
-                reader = await command
-                    .ExecuteReaderAsync(CommandBehavior.SingleRow, cancellationToken)
-                    .ConfigureAwait(false);
-            }
-            catch
-            {
-                DriverCallFailed();
-
-                throw;
-            }
-
-            try
-            {
-                try
-                {
-                    if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
-                    {
-                        return null;
-                    }
-                }
-                catch when (DriverCallFailed())
-                {
-                    // Never entered: the filter marks the transaction and declines the exception.
-                }
-
-                return tracker.Load(reader, id);
-            }
-            finally
-            {
-                try
-                {
-                    await reader.DisposeAsync().ConfigureAwait(false);
-                }
-                catch when (DriverCallFailed())
-                {
-                    // Never entered: the filter marks the transaction and declines the exception.
-                }
-            }
         }
+        catch
+        {
+            command.Dispose();
+
+            throw;
+        }
+
+        return new QueryCommand(_connection, command, this);
     }
 
     /// <summary>
@@ -392,18 +347,6 @@ internal sealed class Session : ISession, ITransactionOwner, IWriteTarget
     {
         _trackers.RejectWrites();
         _transaction?.MarkRollbackOnly();
-    }
-
-    /// <summary>
-    /// The exception filter of a driver call: makes the user's transaction rollback-only (outside
-    /// one, does nothing) and declines the exception, so it propagates unchanged.
-    /// </summary>
-    /// <returns>Always <see langword="false"/>.</returns>
-    private bool DriverCallFailed()
-    {
-        _transaction?.MarkRollbackOnly();
-
-        return false;
     }
 
     private void Discard() => _discarded = true;

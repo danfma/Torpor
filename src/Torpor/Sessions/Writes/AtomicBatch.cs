@@ -33,6 +33,7 @@ internal sealed class AtomicBatch : WriteExecution
         try
         {
             Fill(batch, target.Binder, ref writes, first);
+            target.Connection.OpenFor(batch);
             sent = true;
             batch.ExecuteNonQuery();
         }
@@ -55,15 +56,13 @@ internal sealed class AtomicBatch : WriteExecution
         CancellationToken cancellationToken
     )
     {
-        var batch = await target
-            .Connection.CreateBatchAsync(cancellationToken)
-            .ConfigureAwait(false);
-
+        var batch = target.Connection.CreateBatch();
         var sent = false;
 
         try
         {
             Fill(batch, target.Binder, ref writes, first);
+            await target.Connection.OpenForAsync(batch, cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
             sent = true;
             await batch.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);

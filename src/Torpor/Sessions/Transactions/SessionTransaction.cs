@@ -8,8 +8,8 @@ namespace Torpor.Sessions.Transactions;
 /// <summary>
 /// An explicit transaction of a session. Commit flushes the session first. Disposing it without a
 /// commit rolls it back explicitly, so the behaviour does not depend on the driver. A flush, or a
-/// driver call of a read, that fails inside it makes it rollback-only. It reaches its session only through
-/// <see cref="ITransactionOwner"/>.
+/// driver call of a statement (<see cref="RollbackOnlyOnFailure"/>), that fails inside it makes it
+/// rollback-only. It reaches its session only through <see cref="ITransactionOwner"/>.
 /// </summary>
 internal sealed class SessionTransaction : ISessionTransaction
 {
@@ -29,7 +29,8 @@ internal sealed class SessionTransaction : ISessionTransaction
     public DbTransaction Transaction { get; }
 
     /// <summary>
-    /// Forbids any commit, after a flush or a driver call of a read failed inside the transaction.
+    /// Forbids any commit, after a flush or a driver call of a statement failed inside the
+    /// transaction.
     /// </summary>
     public void MarkRollbackOnly() => _rollbackOnly = true;
 
