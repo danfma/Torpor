@@ -2,15 +2,14 @@ using System;
 using System.Collections.Concurrent;
 using System.Data.Common;
 using System.Threading;
-using Torpor.Sql;
 
-namespace Torpor.Sessions.Queries;
+namespace Torpor.Sql;
 
 /// <summary>
 /// The column maps of one entity's query results, cached by command text (ADR-0006, Decision 8).
 /// Holes are always parameters, so a call site produces the same text on every execution, and the
 /// entries grow with call sites, not with values. Thread-safe, because every session of the
-/// factory shares it through <see cref="CompiledEntity"/>.
+/// factory shares it through <see cref="Sessions.CompiledEntity"/>.
 /// </summary>
 /// <remarks>
 /// <para>

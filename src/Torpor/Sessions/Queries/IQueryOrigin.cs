@@ -34,17 +34,6 @@ internal interface IQueryOrigin
     /// </summary>
     void ThrowIfUnusable();
 
-    /// <summary>
-    /// Finds or creates the session's tracker of <typeparamref name="TEntity"/> and pairs it with the
-    /// entity's column maps, for the rows of one command.
-    /// </summary>
-    /// <typeparam name="TEntity">The entity type.</typeparam>
-    /// <param name="commandText">The command's text, the key of its column map.</param>
-    /// <returns>How the command's rows become entities.</returns>
-    /// <exception cref="System.InvalidOperationException">The entity is not mapped in the session's factory.</exception>
-    EntityRows<TEntity> EntityRowsOf<TEntity>(string commandText)
-        where TEntity : class;
-
     /// <summary>Picks how a statement of <paramref name="kind"/> is flushed, by the current mode and transaction.</summary>
     /// <param name="kind">How the statement returns its result.</param>
     /// <returns>The execution.</returns>

@@ -8,7 +8,10 @@ namespace Torpor.Sessions.Queries;
 /// How an entity query turns its rows into entities (ADR-0006, Decisions 8 and 12, the entity row
 /// reader): <see cref="Begin"/> takes the result's column map from the entity's cache, once per
 /// execution and before the first row, so an empty result is validated too; <see cref="Read"/>
-/// hands each row to the session's tracker of <typeparamref name="TEntity"/>.
+/// hands each row to the session's tracker of <typeparamref name="TEntity"/>: through
+/// <c>MaterializeStaged</c> for a call that owns a staging set (<see cref="Staged"/>), through
+/// <c>Materialize</c> otherwise, so whether a row stages is the reading call's choice (ADR-0006,
+/// Decision 9).
 /// </summary>
 /// <remarks>
 /// A mutable struct held by each entity materializer, so the column map it begins with stays in
@@ -18,8 +21,10 @@ namespace Torpor.Sessions.Queries;
 internal struct EntityRows<TEntity>
     where TEntity : class
 {
+    private readonly EntityTracker<TEntity> _tracker;
     private readonly EntityColumnMapCache _columnMaps;
     private readonly string _commandText;
+    private readonly bool _staged;
 
     private ColumnMap _columns;
 
@@ -32,14 +37,32 @@ internal struct EntityRows<TEntity>
         EntityColumnMapCache columnMaps,
         string commandText
     )
+        : this(tracker, columnMaps, commandText, staged: false) { }
+
+    private EntityRows(
+        EntityTracker<TEntity> tracker,
+        EntityColumnMapCache columnMaps,
+        string commandText,
+        bool staged
+    )
     {
-        Tracker = tracker;
+        _tracker = tracker;
         _columnMaps = columnMaps;
         _commandText = commandText;
+        _staged = staged;
     }
 
-    /// <summary>Gets the session's tracker of the entity, which also holds the call's staging set.</summary>
-    public EntityTracker<TEntity> Tracker { get; }
+    /// <summary>Gets the staging protocol of the entity's tracker, which holds the call's set.</summary>
+    public readonly IEntityStaging Staging => _tracker;
+
+    /// <summary>
+    /// The same rows, read by the call that owns the tracker's staging set when
+    /// <paramref name="staged"/>, or joined to the identity map as read otherwise.
+    /// </summary>
+    /// <param name="staged">Whether the reading call stages its new entities.</param>
+    /// <returns>The rows of that call.</returns>
+    public readonly EntityRows<TEntity> Staged(bool staged) =>
+        new(_tracker, _columnMaps, _commandText, staged);
 
     /// <summary>Takes the column map of the result's header, before the first row.</summary>
     /// <param name="reader">The reader, not positioned on a row yet.</param>
@@ -50,5 +73,7 @@ internal struct EntityRows<TEntity>
     /// <param name="reader">The reader, positioned on a row.</param>
     /// <returns>The entity.</returns>
     public readonly TEntity Read(DbDataReader reader) =>
-        Tracker.Materialize(reader, _columns, out _);
+        _staged
+            ? _tracker.MaterializeStaged(reader, _columns, out _)
+            : _tracker.Materialize(reader, _columns, out _);
 }

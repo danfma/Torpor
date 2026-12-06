@@ -24,7 +24,8 @@ internal sealed class Session
         IWriteTarget,
         IUserTransactionSource,
         IFlushTarget,
-        IQueryOrigin
+        IQueryOrigin,
+        IEntityRowsSource
 {
     private readonly WriteExecutionFactory _writeExecutions;
     private readonly IParameterBinder _binder;
@@ -138,6 +139,7 @@ internal sealed class Session
     public void Flush()
     {
         ThrowIfUnusable();
+        _connection.Guard.ThrowIfReading();
         WriteAll(intoImplicitTransaction: false);
         _implicitTransaction.Commit();
         _trackers.AcceptWrites();
@@ -146,6 +148,7 @@ internal sealed class Session
     public async ValueTask FlushAsync(CancellationToken cancellationToken = default)
     {
         ThrowIfUnusable();
+        _connection.Guard.ThrowIfReading();
         cancellationToken.ThrowIfCancellationRequested();
         await WriteAllAsync(intoImplicitTransaction: false, cancellationToken)
             .ConfigureAwait(false);
@@ -156,8 +159,9 @@ internal sealed class Session
     public ISessionTransaction BeginTransaction()
     {
         ThrowIfUnusable();
+        _connection.Guard.ThrowIfReading();
 
-        _transaction = new SessionTransaction(this, _connection.BeginTransaction());
+        _transaction = new SessionTransaction(this, _connection, _connection.BeginTransaction());
 
         return _transaction;
     }
@@ -167,13 +171,14 @@ internal sealed class Session
     )
     {
         ThrowIfUnusable();
+        _connection.Guard.ThrowIfReading();
         cancellationToken.ThrowIfCancellationRequested();
 
         var transaction = await _connection
             .BeginTransactionAsync(cancellationToken)
             .ConfigureAwait(false);
 
-        _transaction = new SessionTransaction(this, transaction);
+        _transaction = new SessionTransaction(this, _connection, transaction);
 
         return _transaction;
     }
@@ -190,7 +195,7 @@ internal sealed class Session
         ThrowIfUnusable();
 
         return new PreparedSqlQuery(
-            new SqlQuery(this, _connection.CreateCommand(), _binder, _trackers.Conversions)
+            new SqlQuery(this, this, _connection.CreateCommand(), _binder, _trackers.Conversions)
         );
     }
 
@@ -257,8 +262,8 @@ internal sealed class Session
 
     void IQueryOrigin.ThrowIfUnusable() => ThrowIfUnusable();
 
-    EntityRows<TEntity> IQueryOrigin.EntityRowsOf<TEntity>(string commandText) =>
-        new(_trackers.For<TEntity>(), _trackers.Catalog.ColumnMapsOf<TEntity>(), commandText);
+    EntityRows<TEntity> IEntityRowsSource.EntityRowsOf<TEntity>(string commandText) =>
+        new(_trackers.For<TEntity>(), _trackers.ColumnMapsOf<TEntity>(), commandText);
 
     QueryExecution IQueryOrigin.ExecutionFor(StatementKind kind) =>
         _flushPolicy.ExecutionFor(kind, InExplicitTransaction);
@@ -276,13 +281,13 @@ internal sealed class Session
 
     void IFlushTarget.CommitImplicitTransaction()
     {
-        _implicitTransaction.Commit();
+        _implicitTransaction.CommitBegun();
         _trackers.AcceptWrites();
     }
 
     async ValueTask IFlushTarget.CommitImplicitTransactionAsync(CancellationToken cancellationToken)
     {
-        await _implicitTransaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        await _implicitTransaction.CommitBegunAsync(cancellationToken).ConfigureAwait(false);
         _trackers.AcceptWrites();
     }
 

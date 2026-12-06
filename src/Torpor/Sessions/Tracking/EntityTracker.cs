@@ -55,7 +55,7 @@ internal abstract class EntityTracker
 
 /// <summary>The per-session state of one entity type, as <c>Add</c> sees it.</summary>
 /// <typeparam name="TEntity">The entity type.</typeparam>
-internal abstract class EntityTracker<TEntity> : EntityTracker
+internal abstract class EntityTracker<TEntity> : EntityTracker, IEntityStaging
     where TEntity : class
 {
     /// <summary>Tracks an entity for insert. Adding the instance already tracked does nothing.</summary>
@@ -78,13 +78,10 @@ internal abstract class EntityTracker<TEntity> : EntityTracker
     /// through the session's untyped lookup.
     /// </para>
     /// <para>
-    /// Staging (ADR-0006, Decision 9) changes where a miss is tracked, not this signature: the entity
-    /// statement's execution opens a staging set on the tracker (<see cref="OpenStaging"/>) before
-    /// its first row, drops it in its own catch (<see cref="DropStaged"/>), and publishes it when
-    /// the call succeeds (<see cref="PublishStaged"/>). While one is open, a miss probes it before
-    /// hydrating, so a duplicate row gives the staged instance; a new entity is added to it instead
-    /// of the identity map, after a second probe of the map that catches a key a converter added
-    /// while the row hydrated.
+    /// It never stages: a call inside an explicit transaction joins its rows to the identity map as
+    /// read. The call that opened a staging set reads through <see cref="MaterializeStaged"/>
+    /// instead, so the choice is the reading call's, never inferred from a set some other call
+    /// opened (ADR-0006, Decision 9).
     /// </para>
     /// <para>
     /// A tracked entity is returned in any state (new, loaded, or being written by a flush), as
@@ -100,16 +97,37 @@ internal abstract class EntityTracker<TEntity> : EntityTracker
     /// stream needs it (Decision 9: a driver failure after a new entity discards the session), at
     /// no extra call.
     /// </param>
-    /// <returns>The tracked or staged entity.</returns>
-    /// <exception cref="InvalidOperationException">
-    /// The row's key reads as null, or a converter added the row's key while it hydrated.
-    /// </exception>
+    /// <returns>The tracked entity.</returns>
+    /// <exception cref="InvalidOperationException">The row's key reads as null.</exception>
     public abstract TEntity Materialize(DbDataReader reader, ColumnMap columns, out bool added);
 
     /// <summary>
+    /// <see cref="Materialize"/> for the call that opened the staging set (ADR-0006, Decision 9):
+    /// a tracked row returns the tracked instance; otherwise the set is probed, so a duplicate row
+    /// gives the staged instance; a new row is hydrated, the identity map is probed again, because
+    /// a converter may have added the row's key while it hydrated, and only then is it staged.
+    /// </summary>
+    /// <param name="reader">The reader positioned on the row.</param>
+    /// <param name="columns">Where each shape column is in the result, resolved for its header.</param>
+    /// <param name="added">
+    /// <see langword="true"/> when the row staged a new entity; <see langword="false"/> when it
+    /// returned an entity already tracked or staged.
+    /// </param>
+    /// <returns>The tracked or staged entity.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// No staging set is open, the row's key reads as null, or a converter added the row's key
+    /// while it hydrated.
+    /// </exception>
+    public abstract TEntity MaterializeStaged(
+        DbDataReader reader,
+        ColumnMap columns,
+        out bool added
+    );
+
+    /// <summary>
     /// Opens the staging set of one query call (ADR-0006, Decision 9): until it is published or
-    /// dropped, <see cref="Materialize"/> stages the new entities instead of tracking them, and
-    /// <see cref="Add"/> of a staged key throws.
+    /// dropped, the opening call's <see cref="MaterializeStaged"/> stages the new entities instead
+    /// of tracking them, and <see cref="Add"/> of a staged key throws.
     /// </summary>
     /// <exception cref="InvalidOperationException">
     /// A set is already open: a query of this entity type is still reading its rows. The open set
@@ -230,17 +248,33 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
             return _entries.EntityAt(index);
         }
 
-        if (_staged is { IsOpen: true } staged)
-        {
-            return Stage(staged, reader, columns, id, out added);
-        }
-
         var entity = TPersistence.Hydrate(reader, columns, id);
 
         _entries.AddLoaded(id, entity, TPersistence.Capture(entity));
         added = true;
 
         return entity;
+    }
+
+    public override TEntity MaterializeStaged(
+        DbDataReader reader,
+        ColumnMap columns,
+        out bool added
+    )
+    {
+        var staged = _staged is { IsOpen: true } open
+            ? open
+            : throw new InvalidOperationException("No staging set is open for this query.");
+        var id = TPersistence.ReadId(reader, columns) ?? throw NullKey();
+
+        if (_entries.TryFindIndex(id, out var index))
+        {
+            added = false;
+
+            return _entries.EntityAt(index);
+        }
+
+        return Stage(staged, reader, columns, id, out added);
     }
 
     public override void OpenStaging() => (_staged ??= new()).Open();
@@ -422,7 +456,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
     }
 
     /// <summary>
-    /// The staged half of <see cref="Materialize"/>: a duplicate row of the call gives the staged
+    /// The miss of <see cref="MaterializeStaged"/>: a duplicate row of the call gives the staged
     /// instance; a new row is hydrated, then the identity map is probed again, because a converter
     /// may have added the row's key while it hydrated, and only then staged.
     /// </summary>

@@ -160,6 +160,15 @@ internal static class Widgets
         where TEntity : class =>
         tracker.Materialize(new OneRowReader(["name", "id"], [name, id]), Map(1, 0), out _);
 
+    /// <summary><see cref="Row"/> read by the call that owns the tracker's open staging set.</summary>
+    public static TEntity StagedRow<TEntity>(
+        EntityTracker<TEntity> tracker,
+        string? id,
+        string? name
+    )
+        where TEntity : class =>
+        tracker.MaterializeStaged(new OneRowReader(["name", "id"], [name, id]), Map(1, 0), out _);
+
     public static ColumnMap Map(params int[] readerOrdinals) => NewColumnMap(readerOrdinals);
 
     private static EntityStatements Statements(EntityShape shape) =>

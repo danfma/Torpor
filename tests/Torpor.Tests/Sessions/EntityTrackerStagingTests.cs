@@ -21,7 +21,7 @@ public sealed class EntityTrackerStagingTests
 
         tracker.OpenStaging();
 
-        var widget = Row(tracker, "a", "first");
+        var widget = StagedRow(tracker, "a", "first");
 
         await Assert.That(tracker.TryFind("a", out _)).IsFalse();
 
@@ -39,7 +39,7 @@ public sealed class EntityTrackerStagingTests
 
         tracker.OpenStaging();
 
-        var widget = Row(tracker, "a", "first");
+        var widget = StagedRow(tracker, "a", "first");
 
         tracker.PublishStaged();
         widget.Name = "changed";
@@ -53,8 +53,8 @@ public sealed class EntityTrackerStagingTests
         var tracker = NewTracker();
 
         tracker.OpenStaging();
-        Row(tracker, "a", "first");
-        Row(tracker, "b", "second");
+        StagedRow(tracker, "a", "first");
+        StagedRow(tracker, "b", "second");
         tracker.DropStaged();
 
         await Assert.That(tracker.TryFind("a", out _)).IsFalse();
@@ -62,7 +62,7 @@ public sealed class EntityTrackerStagingTests
 
         tracker.OpenStaging();
 
-        var again = Row(tracker, "a", "again");
+        var again = StagedRow(tracker, "a", "again");
 
         tracker.PublishStaged();
 
@@ -80,8 +80,8 @@ public sealed class EntityTrackerStagingTests
 
         tracker.OpenStaging();
 
-        var first = tracker.Materialize(reader, Map(1, 0), out var addedOnMiss);
-        var second = tracker.Materialize(duplicate, Map(1, 0), out var addedOnDuplicate);
+        var first = tracker.MaterializeStaged(reader, Map(1, 0), out var addedOnMiss);
+        var second = tracker.MaterializeStaged(duplicate, Map(1, 0), out var addedOnDuplicate);
 
         await Assert.That(second).IsSameReferenceAs(first);
         await Assert.That(addedOnMiss).IsTrue();
@@ -97,7 +97,7 @@ public sealed class EntityTrackerStagingTests
         tracker.Add(added);
         tracker.OpenStaging();
 
-        var materialized = tracker.Materialize(
+        var materialized = tracker.MaterializeStaged(
             new OneRowReader(["name", "id"], [null, "a"]),
             Map(1, 0),
             out var addedEntity
@@ -115,7 +115,7 @@ public sealed class EntityTrackerStagingTests
         var tracker = NewTracker();
 
         tracker.OpenStaging();
-        Row(tracker, "a", "staged");
+        StagedRow(tracker, "a", "staged");
 
         await Assert
             .That(() => tracker.Add(new Widget("a", "other")))
@@ -139,7 +139,7 @@ public sealed class EntityTrackerStagingTests
         var tracker = NewTracker();
 
         tracker.OpenStaging();
-        Row(tracker, "a", "staged");
+        StagedRow(tracker, "a", "staged");
         tracker.PublishStaged();
 
         await Assert
@@ -155,7 +155,7 @@ public sealed class EntityTrackerStagingTests
 
         tracker.OpenStaging();
 
-        var widget = Row(tracker, "a", "first");
+        var widget = StagedRow(tracker, "a", "first");
 
         await Assert
             .That(tracker.OpenStaging)
@@ -192,8 +192,8 @@ public sealed class EntityTrackerStagingTests
 
         tracker.OpenStaging();
 
-        var first = Row(tracker, "a", "first");
-        var second = Row(tracker, "b", "second");
+        var first = StagedRow(tracker, "a", "first");
+        var second = StagedRow(tracker, "b", "second");
 
         HookedWidgetPersistence.DuringHydrate = null;
         tracker.PublishStaged();
@@ -220,7 +220,7 @@ public sealed class EntityTrackerStagingTests
         tracker.OpenStaging();
 
         await Assert
-            .That(() => Row(tracker, "a", "row"))
+            .That(() => StagedRow(tracker, "a", "row"))
             .ThrowsExactly<InvalidOperationException>()
             .WithMessageContaining("already tracked");
 
@@ -241,8 +241,8 @@ public sealed class EntityTrackerStagingTests
         var tracker = NewTracker();
 
         tracker.OpenStaging();
-        Row(tracker, "a", "first");
-        Row(tracker, "b", "second");
+        StagedRow(tracker, "a", "first");
+        StagedRow(tracker, "b", "second");
 
         var loaded = tracker.Load(new OneRowReader(["id", "name"], ["b", "loaded"]), "b");
 
@@ -269,5 +269,41 @@ public sealed class EntityTrackerStagingTests
 
         await Assert.That(tracker.TryFind("a", out var tracked)).IsTrue();
         await Assert.That(tracked).IsSameReferenceAs(widget);
+    }
+
+    /// <summary>
+    /// A row read without staging (a call inside an explicit transaction) joins the identity map
+    /// even while another call's set is open: whether a row stages is the reading call's choice,
+    /// never inferred from the open set.
+    /// </summary>
+    [Test]
+    public async Task ARowReadWithoutStagingJoinsTheMapAndLeavesAnOpenSetAlone()
+    {
+        var tracker = NewTracker();
+
+        tracker.OpenStaging();
+        StagedRow(tracker, "a", "staged");
+
+        var joined = Row(tracker, "b", "joined");
+
+        await Assert.That(tracker.TryFind("b", out var tracked)).IsTrue();
+        await Assert.That(tracked).IsSameReferenceAs(joined);
+
+        tracker.PublishStaged();
+
+        await Assert.That(tracker.TryFind("a", out _)).IsTrue();
+    }
+
+    [Test]
+    public async Task AStagedReadWithoutAnOpenSetThrows()
+    {
+        var tracker = NewTracker();
+
+        await Assert
+            .That(() => StagedRow(tracker, "a", "first"))
+            .ThrowsExactly<InvalidOperationException>()
+            .WithMessageContaining("No staging set is open");
+
+        await Assert.That(tracker.TryFind("a", out _)).IsFalse();
     }
 }

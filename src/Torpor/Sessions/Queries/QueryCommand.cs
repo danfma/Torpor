@@ -106,31 +106,40 @@ internal readonly struct QueryCommand
     {
         using var command = _command;
 
-        _connection.OpenFor(command);
-
-        var reader = ExecuteReader(command, behavior, reaction);
-        var completed = false;
+        _connection.Guard.Enter();
 
         try
         {
-            materializer.Begin(reader);
+            _connection.OpenFor(command);
 
-            while (ReadRow(reader, reaction))
+            var reader = ExecuteReader(command, behavior, reaction);
+            var completed = false;
+
+            try
             {
-                if (!materializer.Take(reader))
+                materializer.Begin(reader);
+
+                while (ReadRow(reader, reaction))
                 {
-                    break;
+                    if (!materializer.Take(reader))
+                    {
+                        break;
+                    }
                 }
+
+                completed = true;
+            }
+            finally
+            {
+                Close(reader, reaction, completed);
             }
 
-            completed = true;
+            return materializer.Result;
         }
         finally
         {
-            Close(reader, reaction, completed);
+            _connection.Guard.Exit();
         }
-
-        return materializer.Result;
     }
 
     /// <summary>
@@ -200,15 +209,24 @@ internal readonly struct QueryCommand
     {
         using var command = _command;
 
-        _connection.OpenFor(command);
+        _connection.Guard.Enter();
 
         try
         {
-            return command.ExecuteNonQuery();
+            _connection.OpenFor(command);
+
+            try
+            {
+                return command.ExecuteNonQuery();
+            }
+            catch when (reaction.DriverCallFailed())
+            {
+                throw;
+            }
         }
-        catch when (reaction.DriverCallFailed())
+        finally
         {
-            throw;
+            _connection.Guard.Exit();
         }
     }
 
@@ -252,6 +270,8 @@ internal readonly struct QueryCommand
         where TMaterializer : struct, IMaterializer<TResult>
         where TReaction : struct, IStatementFailureReaction
     {
+        EnterOrDispose(connection, command);
+
         try
         {
             await connection.OpenForAsync(command, cancellationToken).ConfigureAwait(false);
@@ -330,6 +350,7 @@ internal readonly struct QueryCommand
         }
         finally
         {
+            connection.Guard.Exit();
             await command.DisposeAsync().ConfigureAwait(false);
         }
 
@@ -349,6 +370,8 @@ internal readonly struct QueryCommand
     )
         where TReaction : struct, IStatementFailureReaction
     {
+        EnterOrDispose(connection, command);
+
         int affected;
 
         try
@@ -372,10 +395,30 @@ internal readonly struct QueryCommand
         }
         finally
         {
+            connection.Guard.Exit();
             await command.DisposeAsync().ConfigureAwait(false);
         }
 
         return affected;
+    }
+
+    /// <summary>
+    /// Records that the statement starts executing; when another one is (a converter calling back
+    /// into the session), the command never executes, so it is disposed here and the running
+    /// statement's record is left as it is.
+    /// </summary>
+    private static void EnterOrDispose(SessionConnection connection, DbCommand command)
+    {
+        try
+        {
+            connection.Guard.Enter();
+        }
+        catch
+        {
+            command.Dispose();
+
+            throw;
+        }
     }
 
     private static DbDataReader ExecuteReader<TReaction>(

@@ -1,9 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using Torpor.Sql;
 
-namespace Torpor.Sessions.Queries;
+namespace Torpor.Sql;
 
 /// <summary>
 /// Matches the columns of a query result to an entity's shape (ADR-0006, Decision 8): by name,

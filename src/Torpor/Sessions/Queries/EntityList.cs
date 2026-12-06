@@ -9,7 +9,7 @@ namespace Torpor.Sessions.Queries;
 /// every row's entity, in order; two rows of one entity give the same instance twice.
 /// </summary>
 /// <typeparam name="TEntity">The entity type.</typeparam>
-internal struct EntityList<TEntity> : IEntityMaterializer<TEntity, IList<TEntity>>
+internal struct EntityList<TEntity> : IEntityMaterializer<IList<TEntity>>
     where TEntity : class
 {
     private readonly List<TEntity> _entities;
@@ -24,7 +24,7 @@ internal struct EntityList<TEntity> : IEntityMaterializer<TEntity, IList<TEntity
 
     public readonly IList<TEntity> Result => _entities;
 
-    public readonly EntityTracker<TEntity> Tracker => _rows.Tracker;
+    public readonly IEntityStaging Staging => _rows.Staging;
 
     public void Begin(DbDataReader reader) => _rows.Begin(reader);
 

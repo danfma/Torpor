@@ -11,7 +11,7 @@ namespace Torpor.Sessions.Queries;
 /// instance throws <see cref="NonUniqueResultException"/>. It reads until then or the end.
 /// </summary>
 /// <typeparam name="TEntity">The entity type.</typeparam>
-internal struct UniqueEntity<TEntity> : IEntityMaterializer<TEntity, TEntity?>
+internal struct UniqueEntity<TEntity> : IEntityMaterializer<TEntity?>
     where TEntity : class
 {
     private EntityRows<TEntity> _rows;
@@ -21,7 +21,7 @@ internal struct UniqueEntity<TEntity> : IEntityMaterializer<TEntity, TEntity?>
 
     public readonly TEntity? Result => _entity;
 
-    public readonly EntityTracker<TEntity> Tracker => _rows.Tracker;
+    public readonly IEntityStaging Staging => _rows.Staging;
 
     public void Begin(DbDataReader reader) => _rows.Begin(reader);
 

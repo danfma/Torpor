@@ -2,8 +2,8 @@ using System;
 using System.Collections.Generic;
 using Torpor.Conversion;
 using Torpor.Mapping;
-using Torpor.Sessions.Queries;
 using Torpor.Sessions.Tracking;
+using Torpor.Sql;
 using Torpor.Sql.Providers;
 
 namespace Torpor.Sessions;

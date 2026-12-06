@@ -62,9 +62,9 @@ public interface ISQLQuery
     /// <typeparam name="TEntity">The entity type, mapped in the session's factory.</typeparam>
     /// <returns>The typed query, not executed yet.</returns>
     /// <exception cref="InvalidOperationException">
-    /// The query was already executed or consumed; the session is discarded, or its connection
-    /// opened and is no longer open; or <typeparamref name="TEntity"/> is not mapped, which also
-    /// disposes the command.
+    /// The query was already executed or consumed; the session is discarded; or
+    /// <typeparamref name="TEntity"/> is not mapped, which also disposes the command. A connection
+    /// that opened and is no longer open is reported when the returned query executes, not here.
     /// </exception>
     /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
     ISQLQuery<TEntity> AddEntity<TEntity>()

@@ -150,7 +150,7 @@ public sealed class StagedRowsTests
 
         tracker.OpenStaging();
 
-        var outer = tracker.Materialize(
+        var outer = tracker.MaterializeStaged(
             new OneRowReader(["name", "id"], ["outer", "a"]),
             Map(1, 0),
             out _
@@ -179,6 +179,44 @@ public sealed class StagedRowsTests
         await Assert.That(tracker.TryFind("b", out _)).IsFalse();
     }
 
+    /// <summary>
+    /// The same nested call inside a transaction its flush began: the refused open rolls that
+    /// transaction back like any failed statement, and the outer set is kept.
+    /// </summary>
+    [Test]
+    [Arguments(false, "flush-into-implicit,rollback-implicit")]
+    [Arguments(true, "flush-into-implicit-async,rollback-implicit-async")]
+    public async Task ANestedCallInItsImplicitTransactionRollsItBack(
+        bool asynchronous,
+        string expected
+    )
+    {
+        var tracker = NewTracker();
+        var log = new RecordingFlushTarget { Pending = true };
+
+        tracker.OpenStaging();
+        StagedRow(tracker, "a", "outer");
+
+        await Assert
+            .That(async () =>
+                await Run(
+                    new ScriptedDriver { Rows = 1 },
+                    log,
+                    tracker,
+                    asynchronous,
+                    ("b", "nested")
+                )
+            )
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("already open");
+
+        await Assert.That(log.Calls).IsEqualTo(expected);
+
+        tracker.PublishStaged();
+
+        await Assert.That(tracker.TryFind("a", out _)).IsTrue();
+    }
+
     private static async ValueTask<IList<Widget>> Run(
         ScriptedDriver driver,
         RecordingFlushTarget log,
@@ -189,20 +227,20 @@ public sealed class StagedRowsTests
     {
         using var connection = new SessionConnection(new ScriptedDataSource(driver));
         var origin = new TestOrigin(connection, log, FlushWithStatement.Instance);
-        var statement = new StagedRows<Widget, IList<Widget>, WidgetRows>(
+        var statement = new StagedRows<IList<Widget>, WidgetRows>(
             new WidgetRows(tracker, rows),
             CommandBehavior.Default
         );
 
         return asynchronous
-            ? await QueryRun.RunAsync<IList<Widget>, StagedRows<Widget, IList<Widget>, WidgetRows>>(
+            ? await QueryRun.RunAsync<IList<Widget>, StagedRows<IList<Widget>, WidgetRows>>(
                 origin,
                 connection.CreateCommand(),
                 statement,
                 StatementKind.Query,
                 CancellationToken.None
             )
-            : QueryRun.Run<IList<Widget>, StagedRows<Widget, IList<Widget>, WidgetRows>>(
+            : QueryRun.Run<IList<Widget>, StagedRows<IList<Widget>, WidgetRows>>(
                 origin,
                 connection.CreateCommand(),
                 statement,

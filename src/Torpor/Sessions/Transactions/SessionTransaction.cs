@@ -14,14 +14,27 @@ namespace Torpor.Sessions.Transactions;
 internal sealed class SessionTransaction : ISessionTransaction
 {
     private readonly ITransactionOwner _owner;
+    private readonly SessionConnection _connection;
 
     private bool _completed;
     private bool _disposed;
     private bool _rollbackOnly;
 
-    public SessionTransaction(ITransactionOwner owner, DbTransaction transaction)
+    /// <summary>Wraps a driver transaction the owner began.</summary>
+    /// <param name="owner">The session, for the flush before a commit and the end of the transaction.</param>
+    /// <param name="connection">
+    /// The session's connection, whose <see cref="OpenReaderGuard"/> refuses a commit or a rollback
+    /// while a statement is executing (ADR-0006, Decision 11).
+    /// </param>
+    /// <param name="transaction">The driver transaction.</param>
+    public SessionTransaction(
+        ITransactionOwner owner,
+        SessionConnection connection,
+        DbTransaction transaction
+    )
     {
         _owner = owner;
+        _connection = connection;
         Transaction = transaction;
     }
 
@@ -37,6 +50,7 @@ internal sealed class SessionTransaction : ISessionTransaction
     public void Commit()
     {
         ThrowIfNotCommittable();
+        _connection.Guard.ThrowIfReading();
         _owner.FlushBeforeCommit();
 
         try
@@ -58,6 +72,7 @@ internal sealed class SessionTransaction : ISessionTransaction
     public async ValueTask CommitAsync(CancellationToken cancellationToken = default)
     {
         ThrowIfNotCommittable();
+        _connection.Guard.ThrowIfReading();
 
         // Before any I/O, whatever the flush mode does: a token cancelled at the call must not
         // reach the driver's commit, whose failure ends the transaction with an unknown outcome.
@@ -82,6 +97,7 @@ internal sealed class SessionTransaction : ISessionTransaction
     public void Rollback()
     {
         ThrowIfCompleted();
+        _connection.Guard.ThrowIfReading();
         RollbackCore();
     }
 
@@ -95,6 +111,7 @@ internal sealed class SessionTransaction : ISessionTransaction
         _ = cancellationToken;
 
         ThrowIfCompleted();
+        _connection.Guard.ThrowIfReading();
         await RollbackCoreAsync().ConfigureAwait(false);
     }
 

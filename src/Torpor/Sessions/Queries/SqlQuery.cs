@@ -40,6 +40,7 @@ namespace Torpor.Sessions.Queries;
 internal sealed class SqlQuery : ISQLQuery
 {
     private readonly IQueryOrigin _origin;
+    private readonly IEntityRowsSource _entities;
     private readonly ValueConversions _conversions;
     private readonly ParameterSink _parameters;
 
@@ -47,17 +48,20 @@ internal sealed class SqlQuery : ISQLQuery
 
     /// <summary>Starts a query over a new command of <paramref name="origin"/>.</summary>
     /// <param name="origin">The session that prepared the query.</param>
+    /// <param name="entities">Where <see cref="AddEntity{TEntity}"/> finds how rows become entities.</param>
     /// <param name="command">The command, created and not executed; the query owns it.</param>
     /// <param name="binder">The binder of the session's driver.</param>
     /// <param name="conversions">The value conversions of the session's factory.</param>
     public SqlQuery(
         IQueryOrigin origin,
+        IEntityRowsSource entities,
         DbCommand command,
         IParameterBinder binder,
         ValueConversions conversions
     )
     {
         _origin = origin;
+        _entities = entities;
         _conversions = conversions;
         _parameters = new ParameterSink(command.Parameters, binder);
         _command = new OwnedCommand(command);
@@ -200,7 +204,7 @@ internal sealed class SqlQuery : ISQLQuery
     {
         try
         {
-            return _origin.EntityRowsOf<TEntity>(_command.Current.CommandText);
+            return _entities.EntityRowsOf<TEntity>(_command.Current.CommandText);
         }
         catch
         {

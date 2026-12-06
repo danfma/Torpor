@@ -27,14 +27,12 @@ namespace Torpor.Sessions.Queries;
 /// makes need no care.
 /// </para>
 /// </remarks>
-/// <typeparam name="TEntity">The entity type.</typeparam>
 /// <typeparam name="TResult">The result of the materializer.</typeparam>
 /// <typeparam name="TMaterializer">The materializer of the result's cardinality.</typeparam>
-internal readonly struct StagedRows<TEntity, TResult, TMaterializer> : IQueryStatement<TResult>
-    where TEntity : class
-    where TMaterializer : struct, IEntityMaterializer<TEntity, TResult>
+internal readonly struct StagedRows<TResult, TMaterializer> : IQueryStatement<TResult>
+    where TMaterializer : struct, IEntityMaterializer<TResult>
 {
-    private readonly EntityTracker<TEntity> _tracker;
+    private readonly IEntityStaging _staging;
     private readonly MaterializedRows<TResult, TMaterializer> _rows;
 
     /// <summary>Creates the statement over the materializer's own tracker.</summary>
@@ -42,7 +40,7 @@ internal readonly struct StagedRows<TEntity, TResult, TMaterializer> : IQuerySta
     /// <param name="behavior">The behaviour of the reader.</param>
     public StagedRows(TMaterializer materializer, CommandBehavior behavior)
     {
-        _tracker = materializer.Tracker;
+        _staging = materializer.Staging;
         _rows = new MaterializedRows<TResult, TMaterializer>(materializer, behavior);
     }
 
@@ -58,7 +56,7 @@ internal readonly struct StagedRows<TEntity, TResult, TMaterializer> : IQuerySta
         }
         catch
         {
-            _tracker.DropStaged();
+            _staging.DropStaged();
 
             throw;
         }
@@ -73,17 +71,17 @@ internal readonly struct StagedRows<TEntity, TResult, TMaterializer> : IQuerySta
 
         var rows = StartOrDrop(command, cancellationToken);
 
-        return rows.IsCompletedSuccessfully ? rows : DropOnFailureAsync(rows, _tracker);
+        return rows.IsCompletedSuccessfully ? rows : DropOnFailureAsync(rows, _staging);
     }
 
-    public void Complete(TResult result) => _tracker.PublishStaged();
+    public void Complete(TResult result) => _staging.PublishStaged();
 
     /// <summary>Opens the staging set; a failed open disposes the command it will never execute.</summary>
     private void OpenOrAbandon(QueryCommand command)
     {
         try
         {
-            _tracker.OpenStaging();
+            _staging.OpenStaging();
         }
         catch
         {
@@ -105,7 +103,7 @@ internal readonly struct StagedRows<TEntity, TResult, TMaterializer> : IQuerySta
         }
         catch
         {
-            _tracker.DropStaged();
+            _staging.DropStaged();
 
             throw;
         }
@@ -114,7 +112,7 @@ internal readonly struct StagedRows<TEntity, TResult, TMaterializer> : IQuerySta
     /// <summary>Awaits rows that did not complete synchronously, dropping the set when they fail.</summary>
     private static async ValueTask<TResult> DropOnFailureAsync(
         ValueTask<TResult> rows,
-        EntityTracker<TEntity> tracker
+        IEntityStaging staging
     )
     {
         try
@@ -123,7 +121,7 @@ internal readonly struct StagedRows<TEntity, TResult, TMaterializer> : IQuerySta
         }
         catch
         {
-            tracker.DropStaged();
+            staging.DropStaged();
 
             throw;
         }
