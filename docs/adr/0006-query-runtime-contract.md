@@ -501,6 +501,12 @@ void AddComponent<TComponent>() where TComponent : struct;           // marks TC
     its mapped column only.
   - The generator (netstandard2.0) cannot reference the core, so it keeps a copy of this list. A
     generator test asserts that the copy equals the core's.
+  - A component whose type is a provider type (`Component<TimeSpan>(…)`) is not marked either: the
+    generator emits no `AddComponent` for it, which the catalog would reject (amended in Phase 4).
+- **A `Nullable<X>` provider type is rejected (amended in Phase 4).** `where TProvider : notnull`
+  only warns, so `AddStructConversion` and `AddClassConversion` throw `ArgumentException` for a
+  `Nullable<X>` `TProvider`, and the generator reports TORP0025 for such a converter: the binder
+  never receives a `Nullable<X>` (Decision 4).
 - **Idempotent.** Registering the same (`T`, `TProvider`, converter) triple again is a no-op,
   whether from two mappings or from two mapping assemblies. The same holds for `AddComponent<T>`
   twice. A converter that implements `IValueConverter<T, …>` for two provider types and is

@@ -141,35 +141,56 @@ public sealed class ValueConversions
     /// non-nullable value type.
     /// </summary>
     /// <remarks>
-    /// Call <see cref="EnsureScalar{T}"/> first, before any I/O: a component, an ambiguous type or a
-    /// <see cref="Nullable{T}"/> outside the set throws here too, but only once a row is read.
+    /// Call <see cref="EnsureScalar{T}"/> first, before any I/O. A component, an ambiguous type or a
+    /// <see cref="Nullable{T}"/> outside the set throws here too, on a NULL as on a value, but only
+    /// once a row is read.
     /// </remarks>
     /// <typeparam name="T">The scalar type.</typeparam>
     /// <param name="reader">The reader, positioned on a row.</param>
     /// <param name="ordinal">The column.</param>
     /// <param name="value">The value; <see langword="default"/> when the column is NULL.</param>
     /// <returns>Whether the column held a value; false on SQL NULL.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="reader"/> is null.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// <typeparamref name="T"/> is a component, or two registrations claim it.
+    /// </exception>
+    /// <exception cref="NotSupportedException">
+    /// <typeparamref name="T"/> is a <see cref="Nullable{T}"/> outside the core's set that no value
+    /// object registers.
+    /// </exception>
     internal bool TryReadScalar<T>(
         DbDataReader reader,
         int ordinal,
         [MaybeNullWhen(false)] out T value
     )
     {
+        ArgumentNullException.ThrowIfNull(reader);
+
+        var entry = EntryOf<T>();
+
+        if (entry is null)
+        {
+            return TryReadUnregistered(reader, ordinal, out value);
+        }
+
+        // A nullable struct's entry asks for NULL itself, and a rejected one throws.
         if (IsNullableValue<T>())
         {
-            value = Read<T>(reader, ordinal);
+            value = entry.Read(reader, ordinal);
 
             return value is not null;
         }
 
         if (reader.IsDBNull(ordinal))
         {
+            // A NULL must not hide that T is a component or ambiguous.
+            entry.EnsureUsable(null);
             value = default;
 
             return false;
         }
 
-        value = Read<T>(reader, ordinal);
+        value = entry.Read(reader, ordinal);
 
         return true;
     }
@@ -255,6 +276,29 @@ public sealed class ValueConversions
         }
 
         entry.BindNull(sink);
+    }
+
+    private static bool TryReadUnregistered<T>(
+        DbDataReader reader,
+        int ordinal,
+        [MaybeNullWhen(false)] out T value
+    )
+    {
+        if (IsNullableValue<T>())
+        {
+            throw Unsupported<T>(null);
+        }
+
+        if (reader.IsDBNull(ordinal))
+        {
+            value = default;
+
+            return false;
+        }
+
+        value = ProviderColumns.Read<T>(reader, ordinal);
+
+        return true;
     }
 
     private void Ensure<T>(string? memberName)

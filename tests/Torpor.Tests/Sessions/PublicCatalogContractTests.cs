@@ -1,6 +1,3 @@
-using System;
-using System.Linq;
-using System.Reflection;
 using System.Threading.Tasks;
 using Torpor.Sessions;
 using Torpor.Tests.Sql.Syntax;
@@ -29,22 +26,18 @@ public sealed class PublicCatalogContractTests
     }
 
     [Test]
-    public async Task EachRegistrationKeepsItsTypeParameters()
+    public async Task EachRegistrationKeepsItsArityAndConstraints()
     {
-        var methods = typeof(MappingCatalog)
-            .GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
-            .Select(method =>
-                $"{method.Name}<{string.Join(", ", method.GetGenericArguments().Select(type => type.Name))}>"
-            )
-            .Order(StringComparer.Ordinal);
-
         await Assert
-            .That(string.Join(" | ", methods))
+            .That(string.Join(" | ", PublicSurface.GenericSignaturesOf(typeof(MappingCatalog))))
             .IsEqualTo(
-                "Add<TPersistence, TEntity, TId, TSnapshot> | "
-                    + "AddClassConversion<TDomain, TProvider, TConverter> | "
-                    + "AddComponent<TComponent> | "
-                    + "AddStructConversion<TDomain, TProvider, TConverter>"
+                "MappingCatalog.Add<TPersistence : IEntityPersistence<TEntity, TId, TSnapshot>, "
+                    + "TEntity : class, TId : IEquatable<TId>, TSnapshot : struct>() | "
+                    + "MappingCatalog.AddClassConversion<TDomain : class, TProvider, "
+                    + "TConverter : IValueConverter<TDomain, TProvider>>() | "
+                    + "MappingCatalog.AddComponent<TComponent : struct>() | "
+                    + "MappingCatalog.AddStructConversion<TDomain : struct, TProvider, "
+                    + "TConverter : IValueConverter<TDomain, TProvider>>()"
             );
     }
 }

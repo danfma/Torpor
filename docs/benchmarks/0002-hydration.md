@@ -710,8 +710,8 @@ BenchmarkDotNet 0.15.8, default job, `--launchCount 3`, `MemoryDiagnoser`). JIT 
 getter for each type, on two readers: the in-memory row of `HydrationBenchmarks`, and the real
 `NpgsqlDataReader` kept positioned on a seeded row (`SELECT id, version, number`, no round trip per
 operation). The reader is a field typed as `DbDataReader` on both sides. The registry comes from
-`OrderingMappings.AddTo`, so `OrderId` is the sample's real registration. The setup checks that both
-sides read the same values.
+`OrderingMappings.AddTo`, so `OrderId` is the sample's real registration. The setup compares every
+registry row with its hand-written row (since the review; the measured code did not change).
 
 ```sh
 scripts/run-benchmarks.sh --filter '*ValueConversionRead*' --launchCount 3

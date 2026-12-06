@@ -24,26 +24,34 @@ internal sealed class ValueConversionsBuilder
     private List<ValueConversion>?[] _claims = [];
 
     /// <summary>Registers a struct value object and its nullable.</summary>
-    /// <exception cref="ArgumentException"><typeparamref name="TDomain"/> is a provider type.</exception>
+    /// <exception cref="ArgumentException">
+    /// <typeparamref name="TDomain"/> is a provider type, or <typeparamref name="TProvider"/> is a
+    /// <see cref="Nullable{T}"/>.
+    /// </exception>
     public void AddStruct<TDomain, TProvider, TConverter>()
         where TDomain : struct
         where TProvider : notnull
         where TConverter : IValueConverter<TDomain, TProvider>
     {
         RejectProviderType<TDomain>();
+        RejectNullableProvider<TProvider, TConverter>();
 
         Claim(new StructConversion<TDomain, TProvider, TConverter>());
         Claim(new NullableStructConversion<TDomain, TProvider, TConverter>());
     }
 
     /// <summary>Registers a class value object.</summary>
-    /// <exception cref="ArgumentException"><typeparamref name="TDomain"/> is a provider type.</exception>
+    /// <exception cref="ArgumentException">
+    /// <typeparamref name="TDomain"/> is a provider type, or <typeparamref name="TProvider"/> is a
+    /// <see cref="Nullable{T}"/>.
+    /// </exception>
     public void AddClass<TDomain, TProvider, TConverter>()
         where TDomain : class
         where TProvider : notnull
         where TConverter : IValueConverter<TDomain, TProvider>
     {
         RejectProviderType<TDomain>();
+        RejectNullableProvider<TProvider, TConverter>();
 
         Claim(new ClassConversion<TDomain, TProvider, TConverter>());
     }
@@ -111,6 +119,23 @@ internal sealed class ValueConversionsBuilder
         }
 
         return length;
+    }
+
+    /// <summary>
+    /// <c>notnull</c> is only a compiler warning, so a <see cref="Nullable{T}"/> provider type can
+    /// reach here; the binder must never receive one (ADR-0006, Decision 4).
+    /// </summary>
+    private static void RejectNullableProvider<TProvider, TConverter>()
+    {
+        if (default(TProvider) is null && typeof(TProvider).IsValueType)
+        {
+            throw new ArgumentException(
+                $"Converter '{TypeNames.Of<TConverter>()}' declares the provider type "
+                    + $"'{TypeNames.Of<TProvider>()}', a Nullable<T>: converters never receive or return "
+                    + "NULL, and the binder never receives a Nullable<T>. Declare the non-nullable "
+                    + "provider type; a NULL binds as the NULL of that type."
+            );
+        }
     }
 
     private static void RejectProviderType<T>()

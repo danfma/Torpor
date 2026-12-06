@@ -11,8 +11,9 @@ namespace Torpor.Generators.Tests.Mapping;
 
 /// <summary>
 /// The generated <c>AddTo</c> registers the value conversions of its assembly (ADR-0006,
-/// Decision 5): one per distinct (domain type, converter) pair, keyed by the converter's domain
-/// type, never a provider type, and one component mark per component type.
+/// Decision 5): one per distinct (domain type, provider type, converter) triple, keyed by the
+/// converter's domain type, never a provider type, and one component mark per component type that
+/// is not a provider type.
 /// </summary>
 public sealed class ValueConversionRegistryTests
 {
@@ -302,6 +303,66 @@ public sealed class ValueConversionRegistryTests
             .IsEquivalentTo(["TORP0021"]);
 
         await Assert.That(generated).DoesNotContain("ReadingConverter");
+    }
+
+    [Test]
+    public async Task AComponentOfAProviderTypeIsNeverMarked()
+    {
+        // AddComponent of a provider type would throw at SessionFactory.Create, as a converter of
+        // one would; the component still maps its columns.
+        const string domain = """
+            #pragma warning disable CS0169
+
+            namespace Shop;
+
+            public sealed class Shift
+            {
+                private System.Guid _id;
+                private System.TimeSpan _length;
+            }
+            """;
+
+        const string mapping = """
+            using Shop;
+            using Torpor.Mapping;
+
+            namespace Shop.Persistence;
+
+            public sealed class ShiftMapping : ClassMapping<Shift>
+            {
+                public ShiftMapping()
+                {
+                    Table("shifts");
+                    Id<System.Guid>("_id");
+                    Component<System.TimeSpan>("_length", length => length.Field<long>("_ticks"));
+                }
+            }
+            """;
+
+        var driver = GeneratorHarness
+            .Driver()
+            .RunGeneratorsAndUpdateCompilation(
+                GeneratorHarness.CompilationWithDomainSources(mapping, domain),
+                out var output,
+                out _
+            );
+
+        var run = driver.GetRunResult();
+
+        await Assert
+            .That(string.Join(" | ", run.Diagnostics.Select(diagnostic => diagnostic.ToString())))
+            .IsEmpty();
+
+        var registry = run
+            .GeneratedTrees.Single(tree =>
+                tree.FilePath.EndsWith("TorporMappings.g.cs", StringComparison.Ordinal)
+            )
+            .ToString();
+
+        await Assert.That(run.Diagnostics).IsEmpty();
+        await Assert.That(WarningsAndErrors(output)).IsEmpty();
+        await Assert.That(registry).Contains("catalog.Add<");
+        await Assert.That(registry).DoesNotContain("AddComponent");
     }
 
     [Test]

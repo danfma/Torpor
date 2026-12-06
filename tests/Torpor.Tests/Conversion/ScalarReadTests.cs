@@ -99,6 +99,62 @@ public sealed class ScalarReadTests
     }
 
     [Test]
+    public async Task AComponentThrowsOnANullAsOnAValue()
+    {
+        await Assert
+            .That(() => Conversions.TryReadScalar<Weight>(new ColumnReader(DBNull.Value), 0, out _))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("multi-column value object");
+
+        await Assert
+            .That(() => Conversions.TryReadScalar<Weight>(new ColumnReader(1L), 0, out _))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("multi-column value object");
+
+        await Assert
+            .That(() =>
+                Conversions.TryReadScalar<Weight?>(new ColumnReader(DBNull.Value), 0, out _)
+            )
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("multi-column value object");
+    }
+
+    [Test]
+    public async Task AnAmbiguousTypeThrowsOnANullAsOnAValue()
+    {
+        var ambiguous = Ambiguous();
+
+        await Assert
+            .That(() => ambiguous.TryReadScalar<ParcelId>(new ColumnReader(DBNull.Value), 0, out _))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("ambiguous");
+
+        await Assert
+            .That(() => ambiguous.TryReadScalar<ParcelId>(new ColumnReader(Raw), 0, out _))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("ambiguous");
+
+        await Assert
+            .That(() =>
+                ambiguous.TryReadScalar<TrackingCode>(new ColumnReader(DBNull.Value), 0, out _)
+            )
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("ambiguous");
+    }
+
+    [Test]
+    public async Task ANullReaderIsRejectedForEveryType()
+    {
+        await Assert
+            .That(() => Conversions.TryReadScalar<int>(null!, 0, out _))
+            .Throws<ArgumentNullException>();
+
+        await Assert
+            .That(() => Conversions.TryReadScalar<int?>(null!, 0, out _))
+            .Throws<ArgumentNullException>();
+    }
+
+    [Test]
     public async Task ANullableOutsideTheSetIsNotReadAtAll()
     {
         var reader = new ColumnReader(5u);
@@ -116,6 +172,19 @@ public sealed class ScalarReadTests
 
         catalog.AddStructConversion<ParcelId, Guid, ParcelIdConverter>();
         catalog.AddClassConversion<TrackingCode, string, TrackingCodeConverter>();
+        catalog.AddComponent<Weight>();
+
+        return catalog.BuildConversions();
+    }
+
+    private static ValueConversions Ambiguous()
+    {
+        var catalog = new MappingCatalog();
+
+        catalog.AddStructConversion<ParcelId, Guid, ParcelIdConverter>();
+        catalog.AddStructConversion<ParcelId, string, ParcelIdAsTextConverter>();
+        catalog.AddClassConversion<TrackingCode, string, TrackingCodeConverter>();
+        catalog.AddClassConversion<TrackingCode, string, UpperTrackingCodeConverter>();
 
         return catalog.BuildConversions();
     }

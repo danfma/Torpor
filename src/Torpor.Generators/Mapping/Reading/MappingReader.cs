@@ -327,7 +327,8 @@ internal sealed class MappingReader
                 fieldName,
                 TypeDisplay.Qualified(component),
                 TypeDisplay.Readable(component),
-                EquatableArray.From(columns)
+                EquatableArray.From(columns),
+                ProviderTypes.Contains(component)
             )
         );
     }
@@ -577,6 +578,7 @@ internal sealed class MappingReader
         RequireVisible(converter, convertedBy.Call);
         RequireVisible(provider, convertedBy.Call);
         RequireLiftedForNullable(convertedBy, target);
+        RequireNonNullableProvider(convertedBy, converter, provider);
 
         var conversion = new ColumnConversion(
             TypeDisplay.Qualified(converter),
@@ -653,6 +655,34 @@ internal sealed class MappingReader
                 convertedBy.Call,
                 target.Description,
                 TypeDisplay.Readable(domain)
+            );
+        }
+    }
+
+    /// <summary>
+    /// Reports (TORP0025) a converter whose provider type is a <c>Nullable&lt;X&gt;</c>. The
+    /// <c>notnull</c> constraint only warns (CS8714), and not at all in a nullable-disabled mapping,
+    /// but the binder must never receive a <c>Nullable&lt;X&gt;</c> (ADR-0006, Decision 4).
+    /// </summary>
+    private void RequireNonNullableProvider(
+        DslCall convertedBy,
+        ITypeSymbol converter,
+        ITypeSymbol provider
+    )
+    {
+        if (
+            provider is INamedTypeSymbol
+            {
+                OriginalDefinition.SpecialType: SpecialType.System_Nullable_T
+            } nullable
+        )
+        {
+            Report(
+                MappingDiagnostics.NullableProviderType,
+                convertedBy.Call,
+                TypeDisplay.Readable(converter),
+                TypeDisplay.Readable(provider),
+                TypeDisplay.Readable(nullable.TypeArguments[0])
             );
         }
     }

@@ -18,3 +18,11 @@ internal sealed class TrackingCodeConverter : IValueConverter<TrackingCode, stri
 
     public static TrackingCode FromProvider(string value) => TrackingCode.From(value);
 }
+
+/// <summary>A second converter of <see cref="TrackingCode"/>, for the ambiguity rule.</summary>
+internal sealed class UpperTrackingCodeConverter : IValueConverter<TrackingCode, string>
+{
+    public static string ToProvider(TrackingCode value) => value.Value.ToUpperInvariant();
+
+    public static TrackingCode FromProvider(string value) => TrackingCode.From(value);
+}

@@ -53,7 +53,7 @@ public sealed class MappingCatalog
     /// <typeparam name="TConverter">The converter.</typeparam>
     /// <exception cref="ArgumentException">
     /// <typeparamref name="TDomain"/> is a provider type, whose converter applies to its mapped
-    /// column only.
+    /// column only, or <typeparamref name="TProvider"/> is a <see cref="Nullable{T}"/>.
     /// </exception>
     public void AddStructConversion<TDomain, TProvider, TConverter>()
         where TDomain : struct
@@ -71,7 +71,7 @@ public sealed class MappingCatalog
     /// <typeparam name="TConverter">The converter.</typeparam>
     /// <exception cref="ArgumentException">
     /// <typeparamref name="TDomain"/> is a provider type, whose converter applies to its mapped
-    /// column only.
+    /// column only, or <typeparamref name="TProvider"/> is a <see cref="Nullable{T}"/>.
     /// </exception>
     public void AddClassConversion<TDomain, TProvider, TConverter>()
         where TDomain : class

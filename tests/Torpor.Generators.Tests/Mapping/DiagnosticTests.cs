@@ -36,6 +36,17 @@ public sealed class DiagnosticTests
         }
         """;
 
+    /// <summary>A converter whose provider type is a <c>Nullable&lt;T&gt;</c>.</summary>
+    private const string NullableProviderConverter = """
+        #pragma warning disable CS8714
+        public sealed class VersionConverter : Torpor.Conversion.IValueConverter<int, long?>
+        {
+            public static long? ToProvider(int value) => value;
+
+            public static int FromProvider(long? value) => (int)value!.Value;
+        }
+        """;
+
     /// <summary>Nested in the mapping, so the generated sibling class cannot see it.</summary>
     private const string PrivateConverter = """
         private sealed class HiddenConverter : Torpor.Conversion.IValueConverter<string, string>
@@ -303,6 +314,15 @@ public sealed class DiagnosticTests
         yield return (
             "TORP0024",
             Constructor("""Table("t"); Id<Guid>("_id"); Field<Point>("_point");""")
+        );
+
+        // notnull only warns (CS8714), so a Nullable<T> provider type reaches the generator.
+        yield return (
+            "TORP0025",
+            NullableProviderConverter
+                + Constructor(
+                    """Table("t"); Id<Guid>("_id"); Field<int>("_version").DeclaredOn<Entity>().ConvertedBy<VersionConverter, long?>();"""
+                )
         );
 
         yield return (

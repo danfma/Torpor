@@ -55,6 +55,26 @@ public sealed class ValueConversionRegistrationTests
     }
 
     [Test]
+    public async Task ANullableProviderTypeIsRejected()
+    {
+        var catalog = new MappingCatalog();
+
+#pragma warning disable CS8714 // notnull only warns: the run-time check is what this tests.
+        await Assert
+            .That(() =>
+                catalog.AddStructConversion<ParcelId, Guid?, NullableGuidParcelIdConverter>()
+            )
+            .Throws<ArgumentException>()
+            .WithMessageContaining(nameof(NullableGuidParcelIdConverter))
+            .And.WithMessageContaining("System.Guid?");
+#pragma warning restore CS8714
+
+        await Assert
+            .That(() => catalog.BuildConversions().EnsureScalar<ParcelId?>())
+            .Throws<NotSupportedException>();
+    }
+
+    [Test]
     public async Task ARejectedRegistrationLeavesNothingBehind()
     {
         var catalog = new MappingCatalog();
@@ -131,6 +151,53 @@ public sealed class ValueConversionRegistrationTests
             .Throws<InvalidOperationException>()
             .WithMessageContaining(nameof(ParcelIdConverter))
             .And.WithMessageContaining(nameof(ParcelIdAsTextConverter));
+    }
+
+    [Test]
+    public async Task OneConverterRegisteredForTwoProviderTypesIsAmbiguous()
+    {
+        var conversions = Conversions(catalog =>
+        {
+            catalog.AddStructConversion<ParcelId, Guid, ParcelIdTwoWayConverter>();
+            catalog.AddStructConversion<ParcelId, string, ParcelIdTwoWayConverter>();
+        });
+
+        await Assert
+            .That(() => conversions.EnsureScalar<ParcelId>())
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("2 value conversions")
+            .And.WithMessageContaining("System.Guid")
+            .And.WithMessageContaining("System.String");
+    }
+
+    [Test]
+    public async Task RegisteringTheSameClassConversionTwiceIsANoOp()
+    {
+        var conversions = Conversions(catalog =>
+        {
+            catalog.AddClassConversion<TrackingCode, string, TrackingCodeConverter>();
+            catalog.AddClassConversion<TrackingCode, string, TrackingCodeConverter>();
+        });
+
+        await Assert
+            .That(conversions.Read<TrackingCode>(new ColumnReader("PX-2"), 0))
+            .IsEqualTo(TrackingCode.From("PX-2"));
+    }
+
+    [Test]
+    public async Task TwoClassConvertersOfOneTypeAreAmbiguous()
+    {
+        var conversions = Conversions(catalog =>
+        {
+            catalog.AddClassConversion<TrackingCode, string, TrackingCodeConverter>();
+            catalog.AddClassConversion<TrackingCode, string, UpperTrackingCodeConverter>();
+        });
+
+        await Assert
+            .That(() => conversions.Read<TrackingCode>(new ColumnReader("PX-2"), 0))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining(nameof(TrackingCodeConverter))
+            .And.WithMessageContaining(nameof(UpperTrackingCodeConverter));
     }
 
     [Test]

@@ -29,3 +29,4 @@ TORP0021 | Torpor.Mapping | Error | Nullable field needs the lifted converter
 TORP0022 | Torpor.Mapping | Error | Unsupported identifier type
 TORP0023 | Torpor.Mapping | Error | Entity mapped more than once
 TORP0024 | Torpor.Mapping | Error | Field type would be boxed by dirty checking
+TORP0025 | Torpor.Mapping | Error | Converter provider type is nullable

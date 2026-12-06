@@ -15,8 +15,9 @@ namespace Torpor.Generators.Mapping.Emission;
 /// (<c>InternalsVisibleTo</c>) does not get two conflicting registries. The class stays internal: an
 /// application exposes it through a one-line public wrapper of its own (ADR-0004, Decision 4).
 /// <c>AddTo</c> also registers the assembly's value conversions (ADR-0006, Decision 5): one
-/// <c>AddStructConversion</c> or <c>AddClassConversion</c> per distinct (domain type, converter)
-/// pair and one <c>AddComponent</c> per component type, sorted so the file is stable.
+/// <c>AddStructConversion</c> or <c>AddClassConversion</c> per distinct (domain type, provider
+/// type, converter) triple and one <c>AddComponent</c> per component type that is not a provider
+/// type, sorted so the file is stable.
 /// While an entity is mapped more than once (TORP0023), <c>AddTo</c> is left out instead of emitted
 /// with a registration the catalog would reject at run time; <c>VerifyAll()</c> still covers every
 /// mapping.

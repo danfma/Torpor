@@ -62,7 +62,8 @@ internal sealed record EntityMap(
 
     /// <summary>
     /// The value conversions this mapping contributes to <c>AddTo</c>: one per distinct (domain
-    /// type, converter) pair of its columns, component columns included, never a provider type.
+    /// type, provider type, converter) triple of its columns, component columns included, never a
+    /// provider type.
     /// </summary>
     public IEnumerable<ValueConversionEntry> ValueConversions =>
         Columns
@@ -77,9 +78,12 @@ internal sealed record EntityMap(
             ))
             .Distinct();
 
-    /// <summary>The component types of this mapping, each once.</summary>
+    /// <summary>The component types of this mapping, each once, never a provider type.</summary>
     public IEnumerable<string> ComponentTypes =>
-        Members.Where(member => member.IsComponent).Select(member => member.FieldType).Distinct();
+        Members
+            .Where(member => member.IsComponent && !member.IsProviderType)
+            .Select(member => member.FieldType)
+            .Distinct();
 
     /// <summary>Columns in the ordinal order hydration reads them.</summary>
     public IEnumerable<MappedColumn> Columns => Members.SelectMany(member => member.Columns);
@@ -108,7 +112,9 @@ internal enum MemberKind
 
 /// <summary>
 /// A mapped field of the entity. For a component, <see cref="Columns"/> lists the value object's
-/// fields; otherwise it holds the field itself.
+/// fields; otherwise it holds the field itself. <see cref="IsProviderType"/> marks a component
+/// whose type is a provider type (<c>TimeSpan</c> mapped field by field), which <c>AddTo</c> never
+/// marks, as it never registers a converter of one (ADR-0006, Decision 5).
 /// </summary>
 internal sealed record MemberMap(
     MemberKind Kind,
@@ -117,7 +123,8 @@ internal sealed record MemberMap(
     string FieldName,
     string FieldType,
     string FieldTypeDisplay,
-    EquatableArray<MappedColumn> Columns
+    EquatableArray<MappedColumn> Columns,
+    bool IsProviderType = false
 )
 {
     /// <summary>The identifier is never compared for dirty checking.</summary>

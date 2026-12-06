@@ -60,9 +60,11 @@ public class ValueConversionReadBenchmarks : IDisposable
         _conversions = catalog.BuildConversions();
         _row = Reader == ReaderKind.Npgsql ? OpenNpgsqlRow() : OpenInMemoryRow();
 
+        // Every registry row against its own hand-written row, so a wrong column fails the run.
         var differs =
-            RegistryOrderId() != TypedGetterOrderId()
-            || RegistryNullableInt32() != RegistryInt32()
+            RegistryInt32() != TypedGetterInt32()
+            || RegistryOrderId() != TypedGetterOrderId()
+            || RegistryNullableInt32() != TypedGetterNullableInt32()
             || RegistryString() != TypedGetterString();
 
         if (differs)
@@ -118,9 +120,20 @@ public class ValueConversionReadBenchmarks : IDisposable
     [BenchmarkCategory("string")]
     public string RegistryString() => _conversions.Read<string>(_row, _numberColumn);
 
+    /// <summary>
+    /// Releases the reader and the Npgsql objects. BenchmarkDotNet 0.15.8 never calls
+    /// <see cref="IDisposable.Dispose"/> on a benchmark instance (its host template wires only
+    /// <c>[GlobalCleanup]</c>), hence the attribute. Each object is released only if setup got
+    /// that far.
+    /// </summary>
+    [GlobalCleanup]
     public void Dispose()
     {
-        _row.Dispose();
+        if (_row is not null)
+        {
+            _row.Dispose();
+        }
+
         _command?.Dispose();
         _connection?.Dispose();
         _dataSource?.Dispose();
@@ -153,6 +166,8 @@ public class ValueConversionReadBenchmarks : IDisposable
 
         if (!reader.Read())
         {
+            reader.Dispose();
+
             throw new InvalidOperationException("The seeded order to read is missing.");
         }
 

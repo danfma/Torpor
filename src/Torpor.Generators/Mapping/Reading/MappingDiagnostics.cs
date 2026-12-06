@@ -227,4 +227,13 @@ internal static class MappingDiagnostics
         DiagnosticSeverity.Error,
         isEnabledByDefault: true
     );
+
+    public static readonly DiagnosticDescriptor NullableProviderType = new(
+        "TORP0025",
+        "Converter provider type is nullable",
+        "Converter '{0}' declares the provider type '{1}', a Nullable<T>; converters never receive or return NULL, so declare '{2}' and let the field's nullability decide NULL",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
 }

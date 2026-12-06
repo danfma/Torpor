@@ -39,6 +39,17 @@ public sealed class PublicConversionContractTests
     }
 
     [Test]
+    public async Task ValueConversionsKeepsTheArityAndConstraintsGeneratedCodeCompiledAgainst()
+    {
+        await Assert
+            .That(string.Join(" | ", PublicSurface.GenericSignaturesOf(typeof(ValueConversions))))
+            .IsEqualTo(
+                "ValueConversions.EnsureReadable<T>(String) | "
+                    + "ValueConversions.Read<T>(DbDataReader, Int32)"
+            );
+    }
+
+    [Test]
     public async Task OnlyTorporCreatesTheRegistry()
     {
         await Assert.That(typeof(ValueConversions).GetConstructors()).IsEmpty();
