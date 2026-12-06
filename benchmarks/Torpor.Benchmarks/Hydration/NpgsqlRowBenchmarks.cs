@@ -5,8 +5,8 @@ using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using BenchmarkDotNet.Attributes;
 using Npgsql;
-using Ordering.Benchmarks;
 using Ordering.Domain.Orders;
+using Ordering.Domain.Pricing;
 using Ordering.Persistence.Orders;
 using Torpor.Benchmarks.Database;
 using Torpor.Sql;
@@ -34,8 +34,12 @@ public class NpgsqlRowBenchmarks : IDisposable
     // probe hashes and misses as in a session that has loaded rows.
     private const int TrackedOrders = 16;
 
-    // The other orders both identity maps hold: the replica's and the hand-written one.
-    private static readonly Order[] OtherOrders = NewOrders.Create(TrackedOrders);
+    // The other orders both identity maps hold, the replica's and the hand-written one: seeded
+    // rows 2 to 17, so every benchmark process probes the same keys in the same hash chains.
+    private static readonly Order[] OtherOrders = SeededOrders(
+        SeedOrders.ReadRow + 1,
+        TrackedOrders
+    );
 
     // Typed as the abstract base, as Session holds its trackers.
     private readonly EntityLoader<Order, OrderId> _loader = new GeneratedEntityLoader<
@@ -125,14 +129,14 @@ public class NpgsqlRowBenchmarks : IDisposable
 
     /// <summary>
     /// The query path of Phase 5 (ADR-0006, Decision 8), reached as a query will reach it: a
-    /// virtual, non-generic <c>Materialize(DbDataReader, ColumnMap)</c> on the abstract tracker,
+    /// virtual, non-generic <c>Materialize(DbDataReader, ColumnMap, out bool)</c> on the abstract tracker,
     /// whose shared generic override calls <c>ReadId&lt;ColumnMap&gt;</c>, probes an identity map of
     /// <see cref="TrackedOrders"/> other orders and misses, then calls
     /// <c>Hydrate&lt;ColumnMap&gt;</c> (a replica of the miss, see
     /// <see cref="GeneratedEntityLoader{TEntity, TId, TSnapshot, TPersistence}"/>).
     /// </summary>
     [Benchmark]
-    public Order TorporMaterialize() => _loader.Materialize(_row, _columnMap);
+    public Order TorporMaterialize() => _loader.Materialize(_row, _columnMap, out _);
 
     /// <summary>Hand-written, built like the generated code, on the sealed <see cref="NpgsqlDataReader"/>.</summary>
     [Benchmark]
@@ -206,6 +210,24 @@ public class NpgsqlRowBenchmarks : IDisposable
     // UnsafeAccessor.
     [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
     private static extern ColumnMap NewColumnMap(int[] readerOrdinals);
+
+    private static Order[] SeededOrders(int firstRow, int count)
+    {
+        var orders = new Order[count];
+
+        for (var index = 0; index < count; index++)
+        {
+            var row = firstRow + index;
+
+            orders[index] = new Order(
+                SeedOrders.IdAt(row),
+                OrderNumber.From(SeedOrders.NumberAt(row)),
+                Money.From(SeedOrders.AmountAt(row), CurrencyCode.From(SeedOrders.Currency))
+            );
+        }
+
+        return orders;
+    }
 
     private static Dictionary<OrderId, Order> IdentityMapOf(Order[] orders)
     {

@@ -65,6 +65,15 @@ public sealed class EntityShapeTests
     }
 
     [Test]
+    public async Task RejectsColumnsThatDifferOnlyInCase()
+    {
+        await Assert
+            .That(() => EntityShape.Create("t", ["id", "status", "Status"], ["id"]))
+            .Throws<ArgumentException>()
+            .WithMessageContaining("'status' and 'Status', which differ only in letter case");
+    }
+
+    [Test]
     public async Task RejectsUnknownKeyColumn()
     {
         await Assert

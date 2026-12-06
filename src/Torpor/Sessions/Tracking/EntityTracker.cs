@@ -91,9 +91,13 @@ internal abstract class EntityTracker<TEntity> : EntityTracker
     /// </remarks>
     /// <param name="reader">The reader positioned on the row.</param>
     /// <param name="columns">Where each shape column is in the result, resolved for its header.</param>
+    /// <param name="added">
+    /// Whether the row was a miss that hydrated and tracked a new entity; a stream needs it
+    /// (Decision 9: a driver failure after a new entity discards the session), at no extra call.
+    /// </param>
     /// <returns>The tracked entity.</returns>
     /// <exception cref="InvalidOperationException">The row's key reads as null.</exception>
-    public abstract TEntity Materialize(DbDataReader reader, ColumnMap columns);
+    public abstract TEntity Materialize(DbDataReader reader, ColumnMap columns, out bool added);
 }
 
 /// <summary>The per-session state of one entity type, as <c>Get</c> sees it.</summary>
@@ -184,18 +188,21 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
         return entity;
     }
 
-    public override TEntity Materialize(DbDataReader reader, ColumnMap columns)
+    public override TEntity Materialize(DbDataReader reader, ColumnMap columns, out bool added)
     {
         var id = TPersistence.ReadId(reader, columns) ?? throw NullKey();
 
         if (_entries.TryFindIndex(id, out var index))
         {
+            added = false;
+
             return _entries.EntityAt(index);
         }
 
         var entity = TPersistence.Hydrate(reader, columns, id);
 
         _entries.AddLoaded(id, entity, TPersistence.Capture(entity));
+        added = true;
 
         return entity;
     }

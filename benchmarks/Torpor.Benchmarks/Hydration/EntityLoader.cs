@@ -20,5 +20,5 @@ internal abstract class EntityLoader<TEntity, TId>
     /// The miss path of <c>EntityTracker&lt;TEntity, TId&gt;.Materialize</c>, the query path, over a
     /// resolved <see cref="ColumnMap"/>.
     /// </summary>
-    public abstract TEntity Materialize(DbDataReader reader, ColumnMap columns);
+    public abstract TEntity Materialize(DbDataReader reader, ColumnMap columns, out bool added);
 }

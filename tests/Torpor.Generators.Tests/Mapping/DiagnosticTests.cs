@@ -106,6 +106,14 @@ public sealed class DiagnosticTests
             )
         );
 
+        // Query results are matched ignoring case, so "x" and "X" would claim one result column.
+        yield return (
+            "TORP0026",
+            Constructor(
+                """Table("t"); Id<Guid>("_id").Column("x"); Field<int>("_n").Column("X");"""
+            )
+        );
+
         yield return (
             "TORP0007",
             Constructor("""Table("t"); Id<Guid>("_id"); Field<int>("_v").DeclaredOn<Customer>();""")

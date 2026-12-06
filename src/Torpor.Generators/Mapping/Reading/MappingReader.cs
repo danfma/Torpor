@@ -945,6 +945,24 @@ internal sealed class MappingReader
         {
             Report(MappingDiagnostics.DuplicateColumn, declaration.Identifier, group.Key);
         }
+
+        // Distinct names that only differ in case: query results are matched ignoring case
+        // (ADR-0006, Decision 8), so both would claim the same result column.
+        var caseOnly = _members
+            .SelectMany(member => member.Columns)
+            .Select(column => column.ColumnName)
+            .Distinct(StringComparer.Ordinal)
+            .GroupBy(name => name, StringComparer.OrdinalIgnoreCase)
+            .Where(group => group.Count() > 1);
+
+        foreach (var group in caseOnly)
+        {
+            Report(
+                MappingDiagnostics.ColumnsDifferOnlyInCase,
+                declaration.Identifier,
+                string.Join(", ", group.Select(name => $"'{name}'"))
+            );
+        }
     }
 
     /// <summary>

@@ -105,7 +105,7 @@ internal static class Widgets
     /// <summary>A row whose columns arrive reversed (<c>name</c>, then <c>id</c>), read through a map.</summary>
     public static TEntity Row<TEntity>(EntityTracker<TEntity> tracker, string? id, string? name)
         where TEntity : class =>
-        tracker.Materialize(new OneRowReader(["name", "id"], [name, id]), Map(1, 0));
+        tracker.Materialize(new OneRowReader(["name", "id"], [name, id]), Map(1, 0), out _);
 
     public static ColumnMap Map(params int[] readerOrdinals) => NewColumnMap(readerOrdinals);
 

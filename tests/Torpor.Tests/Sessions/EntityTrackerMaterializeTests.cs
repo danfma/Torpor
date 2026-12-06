@@ -30,6 +30,19 @@ public sealed class EntityTrackerMaterializeTests
     }
 
     [Test]
+    public async Task ReportsWhetherTheRowAddedANewEntity()
+    {
+        var tracker = NewTracker();
+        var reader = new OneRowReader(["name", "id"], ["first", "a"]);
+
+        tracker.Materialize(reader, Map(1, 0), out var addedOnMiss);
+        tracker.Materialize(reader, Map(1, 0), out var addedOnHit);
+
+        await Assert.That(addedOnMiss).IsTrue();
+        await Assert.That(addedOnHit).IsFalse();
+    }
+
+    [Test]
     public async Task AMaterializedEntityIsDirtyCheckedAfterwards()
     {
         var tracker = NewTracker();

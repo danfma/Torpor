@@ -52,6 +52,22 @@ public sealed class EntityColumnMapCacheTests
     }
 
     [Test]
+    public async Task AHeaderThatChangesOnlyInCaseResolvesAgainOnce()
+    {
+        var cache = NewCache();
+        var lower = cache.For(Query, OneRowReader.WithHeader("id", "number"));
+
+        var upper = cache.For(Query, OneRowReader.WithHeader("ID", "NUMBER"));
+        var again = cache.For(Query, OneRowReader.WithHeader("ID", "NUMBER"));
+
+        await Assert.That(Ordinals(ref upper)).IsNotSameReferenceAs(Ordinals(ref lower));
+        await Assert.That(Ordinals(ref again)).IsSameReferenceAs(Ordinals(ref upper));
+        await Assert.That(upper[0]).IsEqualTo(0);
+        await Assert.That(upper[1]).IsEqualTo(1);
+        await Assert.That(cache.Count).IsEqualTo(1);
+    }
+
+    [Test]
     public async Task AHeaderWithOneColumnMoreIsAChangedHeader()
     {
         var cache = NewCache();

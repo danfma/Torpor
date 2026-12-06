@@ -63,7 +63,7 @@ internal sealed class GeneratedEntityLoader<TEntity, TId, TSnapshot, TPersistenc
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override TEntity Materialize(DbDataReader reader, ColumnMap columns)
+    public override TEntity Materialize(DbDataReader reader, ColumnMap columns, out bool added)
     {
         var id = TPersistence.ReadId(reader, columns);
 
@@ -72,7 +72,11 @@ internal sealed class GeneratedEntityLoader<TEntity, TId, TSnapshot, TPersistenc
             throw TrackedRow();
         }
 
-        return TPersistence.Hydrate(reader, columns, id);
+        var entity = TPersistence.Hydrate(reader, columns, id);
+
+        added = true;
+
+        return entity;
     }
 
     // Out of the measured method, so the throw adds no code to its body.

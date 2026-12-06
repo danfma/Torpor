@@ -75,6 +75,29 @@ public sealed class EntityColumnResolverTests
     }
 
     [Test]
+    public async Task IgnoresRepeatedExtraColumnsAsAJoinReturnsThem()
+    {
+        var columns = EntityColumnResolver.Resolve(
+            Shape,
+            Entity,
+            ["created_at", "id", "number", "created_at", "placed_at", "CREATED_AT"]
+        );
+
+        await Assert.That(columns[0]).IsEqualTo(1);
+        await Assert.That(columns[1]).IsEqualTo(2);
+        await Assert.That(columns[2]).IsEqualTo(4);
+    }
+
+    [Test]
+    public async Task AnEmptyHeaderIsMissingEveryColumn()
+    {
+        await Assert
+            .That(() => EntityColumnResolver.Resolve(Shape, Entity, []))
+            .ThrowsExactly<InvalidOperationException>()
+            .WithMessageContaining("missing: id, number, placed_at");
+    }
+
+    [Test]
     public async Task AMissingColumnThrowsNamingTheMissingAndTheReturnedColumns()
     {
         await Assert
