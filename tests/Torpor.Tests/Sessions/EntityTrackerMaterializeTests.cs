@@ -1,19 +1,17 @@
 using System;
-using System.Data.Common;
-using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using Torpor.Sessions;
 using Torpor.Sessions.Tracking;
-using Torpor.Sql;
-using Torpor.Sql.Binding;
-using Torpor.Sql.Dialects;
 using Torpor.Tests.Sessions.Fakes;
+using static Torpor.Tests.Sessions.Fakes.Widgets;
 
 namespace Torpor.Tests.Sessions;
 
 /// <summary>
-/// The query path of the tracker (ADR-0006, Decision 8): a row read through a resolved column map
-/// reads its key, probes the identity map, and only on a miss hydrates and tracks the entity.
+/// The query path of the tracker (ADR-0006, Decision 8), reached as <c>AddEntity&lt;TEntity&gt;()</c>
+/// reaches it, through <see cref="EntityTracker{TEntity}"/>: a row read through a resolved column
+/// map reads its key, probes the identity map, and only on a miss hydrates and tracks the entity.
+/// A row with a NULL name cannot be hydrated, so it proves that a hit hydrates nothing.
 /// </summary>
 public sealed class EntityTrackerMaterializeTests
 {
@@ -21,9 +19,8 @@ public sealed class EntityTrackerMaterializeTests
     public async Task AMissHydratesTheRowThroughTheColumnMapAndTracksItAsLoaded()
     {
         var tracker = NewTracker();
-        var reader = new OneRowReader(["name", "id"], ["first", "a"]);
 
-        var widget = tracker.Materialize(reader, Map(1, 0));
+        var widget = Row(tracker, "a", "first");
 
         await Assert.That(widget.Id).IsEqualTo("a");
         await Assert.That(widget.Name).IsEqualTo("first");
@@ -36,10 +33,7 @@ public sealed class EntityTrackerMaterializeTests
     public async Task AMaterializedEntityIsDirtyCheckedAfterwards()
     {
         var tracker = NewTracker();
-        var widget = tracker.Materialize(
-            new OneRowReader(["id", "name"], ["a", "first"]),
-            Map(0, 1)
-        );
+        var widget = Row(tracker, "a", "first");
 
         widget.Name = "changed";
 
@@ -47,40 +41,45 @@ public sealed class EntityTrackerMaterializeTests
     }
 
     [Test]
-    public async Task ATrackedRowReturnsTheTrackedInstanceAndOverwritesNothing()
+    public async Task ATrackedRowReturnsTheTrackedInstanceWithoutHydrating()
     {
         var tracker = NewTracker();
-        var first = tracker.Materialize(
-            new OneRowReader(["id", "name"], ["a", "first"]),
-            Map(0, 1)
-        );
+        var first = Row(tracker, "a", "first");
 
-        first.Name = "changed in memory";
-
-        var second = tracker.Materialize(
-            new OneRowReader(["id", "name"], ["a", "second"]),
-            Map(0, 1)
-        );
+        var second = Row(tracker, "a", null);
 
         await Assert.That(second).IsSameReferenceAs(first);
-        await Assert.That(second.Name).IsEqualTo("changed in memory");
+        await Assert.That(second.Name).IsEqualTo("first");
     }
 
     [Test]
-    public async Task ARowOfAnAddedEntityReturnsTheAddedInstance()
+    public async Task AHitKeepsTheInMemoryChangesAndTheirSnapshot()
+    {
+        var tracker = NewTracker();
+        var first = Row(tracker, "a", "first");
+
+        first.Name = "changed in memory";
+
+        var second = Row(tracker, "a", "second");
+
+        await Assert.That(second).IsSameReferenceAs(first);
+        await Assert.That(second.Name).IsEqualTo("changed in memory");
+        await Assert.That(tracker.HasWrite(0)).IsTrue();
+    }
+
+    [Test]
+    public async Task ARowOfAnAddedEntityReturnsTheAddedInstanceStillToInsert()
     {
         var tracker = NewTracker();
         var added = new Widget("a", "added");
 
         tracker.Add(added);
 
-        var materialized = tracker.Materialize(
-            new OneRowReader(["id", "name"], ["a", "from the row"]),
-            Map(0, 1)
-        );
+        var materialized = Row(tracker, "a", null);
 
         await Assert.That(materialized).IsSameReferenceAs(added);
         await Assert.That(materialized.Name).IsEqualTo("added");
+        await Assert.That(tracker.NextWrite(0).Kind).IsEqualTo(WriteKind.Insert);
     }
 
     [Test]
@@ -92,10 +91,7 @@ public sealed class EntityTrackerMaterializeTests
         tracker.Add(added);
         tracker.NextWrite(0);
 
-        var materialized = tracker.Materialize(
-            new OneRowReader(["id", "name"], ["a", "from the row"]),
-            Map(0, 1)
-        );
+        var materialized = Row(tracker, "a", null);
 
         await Assert.That(tracker.TryFind("a", out var found)).IsTrue();
         await Assert.That(materialized).IsSameReferenceAs(found);
@@ -106,86 +102,91 @@ public sealed class EntityTrackerMaterializeTests
     public async Task ARowOfAnEntityBeingUpdatedReturnsThatInstanceAndKeepsItsChanges()
     {
         var tracker = NewTracker();
-        var loaded = tracker.Materialize(
-            new OneRowReader(["id", "name"], ["a", "first"]),
-            Map(0, 1)
-        );
+        var loaded = Row(tracker, "a", "first");
 
         loaded.Name = "changed";
         tracker.NextWrite(0);
 
-        var materialized = tracker.Materialize(
-            new OneRowReader(["id", "name"], ["a", "first"]),
-            Map(0, 1)
-        );
+        var materialized = Row(tracker, "a", null);
 
         await Assert.That(materialized).IsSameReferenceAs(loaded);
         await Assert.That(materialized.Name).IsEqualTo("changed");
     }
 
     [Test]
+    public async Task AFailedHydrationLeavesTheKeyUntrackedAndALaterRowMaterializes()
+    {
+        var tracker = NewTracker();
+
+        await Assert.That(() => Row(tracker, "a", null)).ThrowsExactly<InvalidCastException>();
+        await Assert.That(tracker.TryFind("a", out _)).IsFalse();
+
+        var widget = Row(tracker, "a", "valid");
+
+        await Assert.That(widget.Name).IsEqualTo("valid");
+        await Assert.That(tracker.TryFind("a", out var tracked)).IsTrue();
+        await Assert.That(tracked).IsSameReferenceAs(widget);
+    }
+
+    [Test]
+    public async Task MaterializeAndLoadShareOneIdentityMap()
+    {
+        var tracker = NewTracker();
+        var queried = Row(tracker, "a", "queried");
+        var loaded = tracker.Load(new OneRowReader(["id", "name"], ["b", "loaded"]), "b");
+
+        await Assert.That(Row(tracker, "b", null)).IsSameReferenceAs(loaded);
+        await Assert
+            .That(tracker.Load(new OneRowReader(["id", "name"], ["a", null]), "A"))
+            .IsSameReferenceAs(queried);
+    }
+
+    [Test]
+    public async Task AValueTypeKeyIsProbedAndTrackedLikeAReferenceKey()
+    {
+        var tracker = NewGadgetTracker();
+        var first = Row(tracker, "7", "first");
+
+        var second = Row(tracker, "7", null);
+
+        await Assert.That(first.Id).IsEqualTo(7);
+        await Assert.That(second).IsSameReferenceAs(first);
+        await Assert.That(tracker.TryFind(7, out var tracked)).IsTrue();
+        await Assert.That(tracked).IsSameReferenceAs(first);
+    }
+
+    [Test]
     public async Task ANullKeyIsATorporErrorNamingTheEntityAndThePersistence()
     {
         var tracker = NewTracker();
-        var reader = new OneRowReader(["id", "name"], [null, "first"]);
 
         await Assert
-            .That(() => tracker.Materialize(reader, Map(0, 1)))
+            .That(() => Row(tracker, null, "first"))
             .ThrowsExactly<InvalidOperationException>()
             .WithMessageContaining("read as null")
             .And.HasMessageContaining(nameof(Widget))
             .And.HasMessageContaining(nameof(WidgetPersistence));
     }
 
-    private static EntityTracker<Widget, string> NewTracker() =>
-        new EntityTracker<Widget, string, WidgetSnapshot, WidgetPersistence>(
-            new EntityStatements(
-                WidgetPersistence.Shape,
-                PostgreSqlDialect.Instance,
-                PlaceholderStyle.Positional
-            )
+    [Test]
+    public async Task TheCompiledEntityResolvesQueryColumnsAgainstItsModelsShape()
+    {
+        var model = new EntityModel<Widget, string, WidgetSnapshot, WidgetPersistence>();
+        var compiled = new CompiledEntity(model, null!);
+
+        var columns = compiled.ColumnMaps.For(
+            "SELECT name, id FROM widgets",
+            OneRowReader.WithHeader("name", "id")
         );
 
-    private static ColumnMap Map(params int[] readerOrdinals) => NewColumnMap(readerOrdinals);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
-    private static extern ColumnMap NewColumnMap(int[] readerOrdinals);
-
-    private sealed class Widget(string id, string name)
-    {
-        public string Id { get; } = id;
-
-        public string Name { get; set; } = name;
-    }
-
-    private readonly record struct WidgetSnapshot(string Name);
-
-    /// <summary>A hand-written persistence that reads every column through the map; a NULL key reads as null.</summary>
-    private sealed class WidgetPersistence : IEntityPersistence<Widget, string, WidgetSnapshot>
-    {
-        public static EntityShape Shape { get; } =
-            EntityShape.Create("widgets", ["id", "name"], ["id"]);
-
-        public static string ReadId<TColumns>(DbDataReader reader, TColumns columns)
-            where TColumns : struct, IColumnMap =>
-            reader.IsDBNull(columns[0]) ? null! : reader.GetString(columns[0]);
-
-        public static Widget Hydrate<TColumns>(DbDataReader reader, TColumns columns, string id)
-            where TColumns : struct, IColumnMap => new(id, reader.GetString(columns[1]));
-
-        public static WidgetSnapshot Capture(Widget entity) => new(entity.Name);
-
-        public static string IdOf(Widget entity) => entity.Id;
-
-        public static ColumnSet Changes(Widget entity, in WidgetSnapshot snapshot) =>
-            entity.Name == snapshot.Name ? default : default(ColumnSet).With(1);
-
-        public static void BindId(string id, ParameterSink sink) { }
-
-        public static void BindInsert(Widget entity, ParameterSink sink) { }
-
-        public static void BindUpdate(Widget entity, ColumnSet changes, ParameterSink sink) { }
-
-        public static void Verify() { }
+        await Assert.That(columns[0]).IsEqualTo(1);
+        await Assert.That(columns[1]).IsEqualTo(0);
+        await Assert.That(compiled.ColumnMaps).IsSameReferenceAs(compiled.ColumnMaps);
+        await Assert
+            .That(() =>
+                compiled.ColumnMaps.For("SELECT name FROM widgets", OneRowReader.WithHeader("name"))
+            )
+            .ThrowsExactly<InvalidOperationException>()
+            .WithMessageContaining(model.EntityName);
     }
 }

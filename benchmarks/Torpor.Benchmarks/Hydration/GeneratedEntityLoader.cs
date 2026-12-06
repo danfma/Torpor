@@ -18,8 +18,9 @@ namespace Torpor.Benchmarks.Hydration;
 /// runs even when the caller's virtual call is devirtualized.
 /// <para>
 /// <see cref="Materialize"/> replicates the query path's miss: <c>ReadId</c>, a probe of the
-/// identity map that misses, then <c>Hydrate</c>. The probe goes to a real
-/// <see cref="EntityEntryTable{TEntity, TId, TSnapshot}"/> holding other entities, so it hashes
+/// identity map that misses (<c>TryFindIndex</c>, as the tracker probes), then <c>Hydrate</c>.
+/// The probe goes to a real <see cref="EntityEntryTable{TEntity, TId, TSnapshot}"/> holding other
+/// entities, so it hashes
 /// and misses as in a session that has loaded rows. It leaves out what makes a repeated call a
 /// hit: <c>Capture</c> and adding the entry.
 /// </para>
@@ -66,7 +67,7 @@ internal sealed class GeneratedEntityLoader<TEntity, TId, TSnapshot, TPersistenc
     {
         var id = TPersistence.ReadId(reader, columns);
 
-        if (_entries.TryFind(id, out _))
+        if (_entries.TryFindIndex(id, out _))
         {
             throw TrackedRow();
         }

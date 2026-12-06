@@ -34,18 +34,19 @@ public class NpgsqlRowBenchmarks : IDisposable
     // probe hashes and misses as in a session that has loaded rows.
     private const int TrackedOrders = 16;
 
+    // The other orders both identity maps hold: the replica's and the hand-written one.
+    private static readonly Order[] OtherOrders = NewOrders.Create(TrackedOrders);
+
     // Typed as the abstract base, as Session holds its trackers.
     private readonly EntityLoader<Order, OrderId> _loader = new GeneratedEntityLoader<
         Order,
         OrderId,
         OrderSnapshot,
         OrderPersistence
-    >(NewOrders.Create(TrackedOrders));
+    >(OtherOrders);
 
-    // The hand-written identity map, holding the same number of other orders as the replica's.
-    private readonly Dictionary<OrderId, Order> _identityMap = IdentityMapOf(
-        NewOrders.Create(TrackedOrders)
-    );
+    // The hand-written identity map, holding the same orders as the replica's.
+    private readonly Dictionary<OrderId, Order> _identityMap = IdentityMapOf(OtherOrders);
 
     // A resolved map of the query's columns, which are in shape order.
     private readonly ColumnMap _columnMap = NewColumnMap([0, 1, 2, 3, 4, 5, 6, 7]);
@@ -145,7 +146,10 @@ public class NpgsqlRowBenchmarks : IDisposable
     /// The baseline of <see cref="TorporMaterialize"/>: the same hand-written code through
     /// <see cref="DbDataReader"/>, plus a lookup of the key in a
     /// <see cref="Dictionary{TKey, TValue}"/> of <see cref="TrackedOrders"/> other orders before
-    /// hydrating, as a tracked query must (the gate decision of 2026-12-06, benchmark 0004).
+    /// hydrating, as a tracked query must (the gate decision of 2026-12-06, benchmark 0004). It
+    /// reads at constant ordinals, where <see cref="TorporMaterialize"/> reads through a
+    /// <see cref="ColumnMap"/>; <see cref="TorporColumnMap"/> against <see cref="Torpor"/> shows
+    /// what the map costs.
     /// </summary>
     [Benchmark]
     public Order HandWrittenTracked() =>
