@@ -10,6 +10,11 @@
 - **Amended by ADR-0006, Decision 8 (2026-12-05):** `IEntityPersistence.Hydrate(DbDataReader)`
   was replaced by `ReadId<TColumns>(reader, columns)` and `Hydrate<TColumns>(reader, columns, id)`, with `TColumns : struct, IColumnMap`. The key is read once; `Hydrate` receives it and never reads the
   key column. Where the text below shows `Hydrate(DbDataReader)`, read that pair.
+- **Amended by ADR-0010, Decisions 2-4 (2026-12-07):** `IEntityPersistence` gains `BindVersion`
+  and `AdvanceVersion`; a versioned `UPDATE` and `DELETE` carry the version; a write execution
+  checks the rows a versioned write affected, and a stale write (0 rows, a known outcome) is not
+  the unknown outcome below; a multi-write flush with a versioned update or delete runs in the
+  implicit transaction, not an atomic batch.
 - **Risks addressed:** specification §7 risks 11 and 12; risk 13 only as a constraint (no lazy
   loading here)
 - **Closes ADR-0002 open items:** the provisional read path, NULL and converters, the
