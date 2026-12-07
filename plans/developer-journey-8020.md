@@ -1,0 +1,239 @@
+# Developer journey (80/20): the features a first project needs
+
+Make Torpor usable end to end in a real PostgreSQL worker, CLI or Native AOT service: deleting
+entities, navigating associations, optimistic concurrency, typed queries with paging, multi-tenancy
+and simple hosting. The breadth comes first and the depth later.
+The rest of `plans/query-apis-sql-and-ast.md` (Phase 5 slice C streams, Phase 6 DTO projections,
+Phase 7) waits until this plan is done.
+
+Out of scope: schema generation or migrations (the owner chose to keep hand-written DDL), other
+databases, the stateless session, JSON columns, second-level cache, N:N associations, eager
+fetching beyond what a phase states, and fine performance work (recorded in `docs/benchmarks/`
+instead).
+
+## Decisions (confirmed with the owner on 2026-12-07)
+
+| Topic | Decision |
+|---|---|
+| Mode | 80/20: breadth over depth. No customers, so breaking changes need no shims. Record each break in its commit and ADR. |
+| Target | The owner's next project: PostgreSQL, a worker/CLI/Native AOT app. So Native AOT and start-up stay first-class, and hosting must not assume ASP.NET. |
+| Typed queries | Generated criteria first: per-entity generated column metadata (`OrderColumns.Status`) and `session.Query<T>().Where(...).OrderBy(...).Skip/Take(...).List()`, rendered through the SQL AST. Compiled LINQ (interceptors) comes later, as the last phase, built on the same AST and criteria. |
+| Schema | Skipped. DDL stays hand-written. |
+| Multi-tenancy | Both models: a database or schema per tenant (one data source or `search_path` per tenant, resolved per scope) and a `tenant_id` column (an automatic filter on every Torpor-generated read and a fill on insert). |
+| Typed accessors and mapped identifiers (spec §8 items 7–8) | Phase 5's generated column metadata is the shared base. The criteria API is decided here; typed per-entity accessors and identifier holes in native SQL stay open for the owner. |
+
+## Conventions for every phase
+
+Same as `plans/query-apis-sql-and-ast.md`, adjusted for 80/20:
+
+- Work is delegated to agents with tight briefs. Every merge passes `backend-reviewer`,
+  `architecture-reviewer` and a blind review (REPROVADO blocks), plus CI.
+- Tests first; one mutation check on the phase's main rule.
+- Benchmarks only when a phase changes a hot path (get by id, flush, hydration). They then use
+  `scripts/run-benchmarks-cloud.sh --compare main --rounds 3 -- … --launchCount 3`. A performance
+  concern goes into `docs/benchmarks/` and does not block the phase.
+- NHibernate names and semantics first (memory: NHibernate familiarity); deviations go in the
+  phase's ADR.
+- Every phase updates the sample (`samples/Ordering`) so the feature is exercised end to end
+  under Native AOT (`scripts/test-npgsql-aot.sh`).
+
+## Phase 1: Delete and write ordering
+Status: Not started
+
+- [ ] ADR-0007 (short): delete semantics, NHibernate parity (`ISession.Delete(entity)`). It covers:
+  - a removed state in the tracker;
+  - `Get` of a removed entity returns null within the session;
+  - `Add` of a removed instance re-adds it;
+  - deleting a new, unflushed entity cancels its insert;
+  - a delete affecting 0 rows: an error or silent, decided with the Phase 4 version check in mind.
+- [ ] `ISession.Delete`/`DeleteAsync` (the async form only if it is needed for symmetry; Delete does no I/O), a `DeleteStatement` AST node and dialect
+  rendering, the generated key binding.
+- [ ] Flush ordering: inserts, then updates, then deletes, with a per-entity ordering hook for
+  Phase 2's foreign keys. Keep batching and the implicit transaction intact.
+- [ ] Tests (fake database and PostgreSQL): delete of a loaded entity, of a new entity, and twice;
+  `Get` after delete; delete inside and outside a transaction; failure rollback keeps the delete
+  pending.
+- [ ] The sample deletes an order.
+
+### Verification Plan
+- Build 0/0; all tests pass; `scripts/test-npgsql-aot.sh` exit 0, 0 IL warnings.
+- Mutation: removing the removed-state check in `Get` makes a test fail.
+- Get-by-id and load-modify-flush: `--compare main`, no regression (the tracker states changed).
+
+### Phase Summary
+_(write when phase completes)_
+
+## Phase 2: Many-to-one associations
+Status: Not started
+
+- [ ] ADR-0008: the mapping DSL for `ManyToOne<T>(...)`/`Reference`, following spec §2.3's
+  `LazyRef<T, TId>`:
+  - a generated struct in the domain assembly, its foreign key readable without loading;
+  - the loader is a BCL delegate set by the session;
+  - the sync loading trade-off is spec risk 13;
+  - it decides the null FK, the not-found behaviour, and what happens to a lazy reference used
+    after the session is disposed.
+- [ ] Generator: `LazyRef<T, TId>` emission, the FK column read/write, and the diagnostics (a
+  `readonly` lazy field, an unmapped target type).
+- [ ] Session: resolving through the identity map first, then a get-by-id; setting a reference
+  marks the FK dirty.
+- [ ] Flush ordering: parent inserts before the children that reference them.
+- [ ] Tests: lazy load hits and misses the identity map; FK read without load; reassigning a
+  reference updates the FK; a new parent and a new child flushed in the right order; disposed
+  session.
+- [ ] The sample gains `Customer` and `Order.Customer`.
+
+### Verification Plan
+- Build 0/0; all tests pass; AOT suite exit 0, 0 IL warnings (the generated struct crosses
+  assemblies, spec risk 1).
+- Mutation: flushing the children before the parents makes the FK-ordering test fail.
+
+### Phase Summary
+_(write when phase completes)_
+
+## Phase 3: One-to-many collections
+Status: Not started
+
+- [ ] ADR-0009: the mapping DSL for `OneToMany<T>(...)`/`Bag`, NHibernate parity.
+  - the persistent collection (`PersistentList<T>`, spec §2.3), swapped in through
+    `[UnsafeAccessor]`;
+  - lazy initialization on first access;
+  - `inverse` (the child's FK owns the relationship);
+  - cascade (`save-update`, `delete`, `all-delete-orphan`);
+  - orphan delete.
+  - It decides which cascade styles ship first.
+- [ ] Generator and session: the collection's load query (by FK), dirty tracking of membership,
+  cascade on flush and delete.
+- [ ] Tests:
+  - lazy load;
+  - add and remove with cascade;
+  - an orphan deleted;
+  - an inverse collection writes through the child's FK;
+  - deleting a parent cascades;
+  - a collection of a new parent.
+- [ ] The sample gains `Order.Lines`.
+
+### Verification Plan
+- Build 0/0; all tests pass; AOT suite exit 0, 0 IL warnings.
+- Mutation: disabling orphan delete makes a test fail.
+
+### Phase Summary
+_(write when phase completes)_
+
+## Phase 4: Optimistic concurrency
+Status: Not started
+
+- [ ] ADR-0010: `Version(...)` in the mapping DSL (an `int`/`long` counter first; a timestamp
+  later if needed). The version is incremented and checked in the `UPDATE`/`DELETE` `WHERE`.
+  0 rows affected throws `StaleObjectStateException` (NHibernate's name) and makes the flush
+  fail as other write failures do. This closes Phase 7's "0-row UPDATE" carry-over of the query
+  plan for versioned entities.
+- [ ] Generator, statements (AST) and the flush failure path; how a stale flush leaves the session
+  (discard or rollback-only, per ADR-0004's rules).
+- [ ] Tests: two sessions update the same row (the second fails); delete of a stale entity; the
+  version increments; unversioned entities unchanged.
+- [ ] The sample's `VersionedEntity` uses it.
+
+### Verification Plan
+- Build 0/0; all tests pass; AOT suite exit 0.
+- Mutation: removing the version predicate makes the concurrent-update test fail.
+
+### Phase Summary
+_(write when phase completes)_
+
+## Phase 5: Typed queries (generated criteria)
+Status: Not started
+
+- [ ] ADR-0011: the criteria API.
+  - Generated per-entity column metadata in the mapping assembly (`OrderColumns.Status`, typed by
+    the member's domain type, value objects included).
+  - The API: `session.Query<T>()` with `Where` (`Eq`, `Ne`, `Lt`/`Le`/`Gt`/`Ge`, `In`, `IsNull`,
+    `Like`, `And`/`Or`/`Not`), `OrderBy`/`Desc`, `Skip`/`Take`, and `List`/`UniqueResult`/`Count`
+    (sync and async).
+  - Tracked results through Phase 5 slice B's path (staging included).
+  - Rendering through new AST nodes (`!` for third-party dialects, ADR-0006 Decision 1):
+    parameterized `LIMIT`/`OFFSET` and `ORDER BY`.
+  - Names familiar to NHibernate users (`QueryOver`/Criteria vocabulary where it fits).
+  - Lambdas and LINQ are out of scope for this phase.
+- [ ] Generator: the metadata types and their diagnostics; the AST nodes and PostgreSQL rendering;
+  the query execution reuses `QueryRun`/`QueryCommand`/`FlushPolicy`.
+- [ ] Optional, only if the owner approves spec §8 item 7 by then: typed per-entity accessors on the same
+  metadata.
+- [ ] Tests: each operator; value-object parameters; paging; ordering; auto-flush before a query;
+  results tracked and deduplicated; the SQL rendered for each node.
+- [ ] The sample lists orders by status, paged.
+
+### Verification Plan
+- Build 0/0; all tests pass; AOT suite exit 0, 0 IL warnings.
+- Mutation: dropping a `Where` term makes a test fail.
+- A same-run benchmark (cloud, JIT and AOT) of a paged criteria query against Dapper, EF Core and
+  NHibernate.
+
+### Phase Summary
+_(write when phase completes)_
+
+## Phase 6: Multi-tenancy
+Status: Not started
+
+- [ ] ADR-0012: two models, both opt-in.
+  - **Database or schema per tenant:** a tenant resolver that picks the data source (or sets
+    `search_path`) when a session opens; one compiled catalog shared by every tenant.
+  - **`tenant_id` column:**
+    - mapped with `TenantId(...)`;
+    - the session's tenant fills it on insert;
+    - every Torpor-generated read filters on it: get by id, criteria queries, lazy loads,
+      collections;
+    - an update or delete across tenants is refused.
+    - Native SQL is not filtered; the user's SQL is their own. It is documented, with an
+      optional way to bind the tenant as a parameter.
+    - It decides the session API for setting the tenant, and what happens without one.
+- [ ] Session, statements and criteria changes; the generated column metadata exposes the tenant
+  column.
+- [ ] Tests: isolation for each read path; insert fills; cross-tenant update refused; database per
+  tenant uses the right data source; no tenant set behaves as decided.
+
+### Verification Plan
+- Build 0/0; all tests pass; AOT suite exit 0.
+- Mutation: removing the filter from one read path makes an isolation test fail.
+
+### Phase Summary
+_(write when phase completes)_
+
+## Phase 7: Hosting
+Status: Not started
+
+- [ ] `Torpor.Hosting` package (or an extension in an existing package, decided in a short ADR):
+  `services.AddTorpor(...)` registers the `SessionFactory` (singleton) and an `ISession` per
+  scope, plus the tenant resolver from Phase 6. It works under the generic host (worker/CLI), not only
+  ASP.NET Core, and is Native AOT-safe (no reflection-based registration).
+- [ ] Tests and a worker sample (or the existing sample on the generic host).
+
+### Verification Plan
+- Build 0/0; all tests pass; AOT publish of the hosted sample with 0 IL warnings.
+
+### Phase Summary
+_(write when phase completes)_
+
+## Phase 8: Compiled LINQ
+Status: Not started
+
+- [ ] ADR-0013: `session.Query<T>().Where(o => o.Status == x)...` rewritten at compile time by an
+  interceptor into Phase 5's criteria (no expression trees at run time).
+  - the supported subset;
+  - the diagnostics for what it can't translate;
+  - how private fields and value objects are named;
+  - the ADR-0006 interceptor rules (`InterceptorsNamespaces`, a `file`-scoped generated code).
+- [ ] Generator interceptor, diagnostics and tests; the sample uses it.
+
+### Verification Plan
+- Build 0/0; all tests pass; AOT suite exit 0, 0 IL warnings.
+- Every supported operator renders the same SQL as the equivalent criteria query.
+
+### Phase Summary
+_(write when phase completes)_
+
+## Final Recap
+_(write when all phases complete)_
+
+## Deployment Plan
+_(write when all phases complete; no NuGet release until the owner asks)_
