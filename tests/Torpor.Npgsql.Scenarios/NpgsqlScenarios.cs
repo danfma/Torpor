@@ -35,6 +35,10 @@ public abstract class NpgsqlScenarios
         "INSERT INTO \"orders\" (\"id\", \"number\", \"status\", \"notes\", \"placed_at\", \"version\", \"total_amount\", \"total_currency\", \"customer_id\") "
         + "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)";
 
+    // Deleting a loaded order loads its lines first, because the mapping cascades the delete (ADR-0009).
+    private const string SelectOrderLines =
+        "SELECT \"id\", \"description\", \"quantity\", \"order_id\" FROM \"order_lines\" WHERE \"order_id\" = $1";
+
     private const string DeleteOrder = "DELETE FROM \"orders\" WHERE \"id\" = $1";
 
     /// <summary>
@@ -1022,7 +1026,9 @@ public abstract class NpgsqlScenarios
         await session.Flush(api);
         await session.Flush(api);
 
-        await Assert.That(scenario.Statements).IsEqualTo($"{SelectOrder}\n{DeleteOrder}");
+        await Assert
+            .That(scenario.Statements)
+            .IsEqualTo($"{SelectOrder}\n{SelectOrderLines}\n{DeleteOrder}");
         await Assert.That(await scenario.Orders.FindAsync(id)).IsNull();
         await Assert.That(await session.Get<Order, OrderId>(api, OrderId.From(id))).IsNull();
     }
@@ -1087,7 +1093,7 @@ public abstract class NpgsqlScenarios
 
         await Assert
             .That(scenario.Statements)
-            .IsEqualTo($"BEGIN\n{SelectOrder}\n{DeleteOrder}\nCOMMIT");
+            .IsEqualTo($"BEGIN\n{SelectOrder}\n{SelectOrderLines}\n{DeleteOrder}\nCOMMIT");
 
         await Assert.That(await scenario.Orders.FindAsync(id)).IsNull();
     }
@@ -1113,7 +1119,7 @@ public abstract class NpgsqlScenarios
 
         await Assert
             .That(scenario.Statements)
-            .IsEqualTo($"BEGIN\n{SelectOrder}\n{DeleteOrder}\nROLLBACK");
+            .IsEqualTo($"BEGIN\n{SelectOrder}\n{SelectOrderLines}\n{DeleteOrder}\nROLLBACK");
 
         await Assert.That(await scenario.Orders.FindAsync(id)).IsNotNull();
     }
@@ -1146,7 +1152,7 @@ public abstract class NpgsqlScenarios
         await Assert
             .That(scenario.Statements)
             .IsEqualTo(
-                $"{SelectOrder}\n{SelectOrder}\nBATCH {InsertOrder}; {update}; {DeleteOrder}"
+                $"{SelectOrder}\n{SelectOrder}\n{SelectOrderLines}\nBATCH {InsertOrder}; {update}; {DeleteOrder}"
             );
 
         await Assert.That(await scenario.Orders.FindAsync(added)).IsNotNull();

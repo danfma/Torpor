@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Threading.Tasks;
 using Ordering.Domain.Customers;
 using Ordering.Domain.Orders;
@@ -9,7 +10,7 @@ namespace Ordering.App;
 
 /// <summary>
 /// The life of one order through the public session API: create, reload, change, delete, roll back, and an
-/// order that points to a customer. Each
+/// order that points to a customer, and an order with lines. Each
 /// step prints a line and checks what it observed, so a mismatch fails the run.
 /// </summary>
 /// <remarks>The steps use the async API; every call has a synchronous twin (Get, Flush, Commit...).</remarks>
@@ -33,6 +34,7 @@ public sealed class OrderWalkthrough(SessionFactory sessions)
         await DeleteOrderAsync(order.Id);
         await RollBackAnotherOrderAsync();
         await OrderForACustomerAsync();
+        await OrderWithLinesAsync();
     }
 
     // Add only tracks the order; committing the transaction flushes it as an INSERT.
@@ -266,6 +268,115 @@ public sealed class OrderWalkthrough(SessionFactory sessions)
         }
 
         Report("Deleted the order and both customers in one flush");
+    }
+
+    // The order owns its lines: they are inserted with it (after it, by the foreign key), a line
+    // removed from the collection is deleted, and deleting the order deletes the lines first.
+    private async Task OrderWithLinesAsync()
+    {
+        var order = new Order(
+            OrderId.From(Guid.NewGuid()),
+            OrderNumber.From("2026-0004"),
+            Money.From(40m, CurrencyCode.From("BRL"))
+        );
+
+        var keep = new OrderLine(Guid.NewGuid(), "Desk lamp", 1);
+        var drop = new OrderLine(Guid.NewGuid(), "Spare bulb", 3);
+
+        order.AddLine(keep);
+        order.AddLine(drop);
+
+        await using (var session = sessions.OpenSession())
+        {
+            session.Add(order);
+
+            await session.FlushAsync();
+        }
+
+        Report("Created an order with two lines in one flush: the order first, then its lines");
+
+        await LoadLinesAsync(order.Id, expected: 2);
+        await RemoveLineAsync(order.Id, drop.Id);
+        await LoadLinesAsync(order.Id, expected: 1);
+        await DeleteOrderWithLinesAsync(order.Id, keep.Id);
+    }
+
+    // The lines load lazily on the first read; InitializeAsync loads them without blocking a thread.
+    private async Task LoadLinesAsync(OrderId orderId, int expected)
+    {
+        await using var session = sessions.OpenSession();
+
+        var order = Expect.Found(
+            await session.GetAsync<Order, OrderId>(orderId),
+            "Order not found."
+        );
+
+        Expect.That(!LazyCollections.IsInitialized(order.Lines), "The lines were loaded eagerly.");
+
+        await session.InitializeAsync(order.Lines);
+
+        var lines = order.Lines.ToList();
+
+        Expect.That(lines.Count == expected, $"Expected {expected} lines but found {lines.Count}.");
+        Expect.That(
+            lines.All(line => line.OrderId == orderId),
+            "A line does not point back at its order."
+        );
+
+        Report($"Reloaded the order: its {expected} line(s) loaded on demand");
+    }
+
+    // The mapping deletes orphans, so taking a line out of the collection deletes its row.
+    private async Task RemoveLineAsync(OrderId orderId, Guid lineId)
+    {
+        await using var session = sessions.OpenSession();
+
+        var order = Expect.Found(
+            await session.GetAsync<Order, OrderId>(orderId),
+            "Order not found."
+        );
+
+        await session.InitializeAsync(order.Lines);
+
+        order.RemoveLine(order.Lines.Single(line => line.Id == lineId));
+
+        await session.FlushAsync();
+
+        await using var check = sessions.OpenSession();
+
+        Expect.That(
+            await check.GetAsync<OrderLine, Guid>(lineId) is null,
+            "The removed line is still in the database."
+        );
+
+        Report("Removed a line from the order and flushed: its row is gone");
+    }
+
+    // Nothing is loaded for the delete: the flush loads the lines it must delete, then deletes them
+    // before the order, or the foreign key would refuse.
+    private async Task DeleteOrderWithLinesAsync(OrderId orderId, Guid lineId)
+    {
+        await using (var session = sessions.OpenSession())
+        {
+            session.Delete(
+                Expect.Found(await session.GetAsync<Order, OrderId>(orderId), "Order not found.")
+            );
+
+            await session.FlushAsync();
+        }
+
+        await using var check = sessions.OpenSession();
+
+        Expect.That(
+            await check.GetAsync<Order, OrderId>(orderId) is null,
+            "The deleted order is still in the database."
+        );
+        Expect.That(
+            await check.GetAsync<OrderLine, Guid>(lineId) is null,
+            "The line of the deleted order is still in the database."
+        );
+
+        Report("Deleted the order: its remaining line was deleted with it");
     }
 
     private static void Report(string step) => Console.WriteLine($"  ok  {step}");

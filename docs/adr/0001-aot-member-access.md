@@ -31,7 +31,7 @@ Every row holds under both JIT and Native AOT, with 0 IL warnings.
 | Write to an `init`-only auto-property (`<Name>k__BackingField`) | Yes | `WritesInitOnlyPropertyBackingField` |
 | Write state that a business method would reject (rules bypassed) | Yes | `HydratedStateBypassesBusinessRules` |
 | Private constructor of a value object (`readonly record struct`), no re-validation | Yes | `RebuildsValueObjectWithoutRevalidating` |
-| Replace a private `IList<T>` field (the future `PersistentList<T>`) | Yes | `ReplacesCollectionField` |
+| Replace a private `IList<T>` field (the future `PersistentBag<T>`) | Yes | `ReplacesCollectionField` |
 | Field of a generic entity closed over a reference type and over a value type (accessors on a generic class) | Yes | `WritesFieldOfGenericEntityOverReferenceType`, `...OverValueType` |
 | Private fields of a **generic base class in another assembly**, accessor declared on the base type | Yes | `WritesBaseClassFieldsThroughDeclaringType` |
 | Same base-class field, accessor declared on the **derived** type | **No**: `MissingFieldException` | `CannotReachBaseClassFieldThroughDerivedType` |

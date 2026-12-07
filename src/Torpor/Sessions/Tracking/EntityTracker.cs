@@ -716,7 +716,17 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
     /// </summary>
     private void CancelDelete(int index)
     {
-        _entries.SetState(index, _entries.IsUnseen(index) ? EntryState.New : EntryState.Loaded);
+        if (!_entries.IsUnseen(index))
+        {
+            _entries.SetState(index, EntryState.Loaded);
+
+            return;
+        }
+
+        // An instance the session never saw was never attached: it becomes an added entity, so its
+        // collections are wrapped as Add wraps them (ADR-0009, Decision 2).
+        _entries.SetState(index, EntryState.New);
+        TPersistence.AttachLoaders(_entries.EntityAt(index), _loaders, EntityOrigin.Added);
     }
 
     private void Mark(int index, EntryState state)

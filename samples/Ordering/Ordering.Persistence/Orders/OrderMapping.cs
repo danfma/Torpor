@@ -28,5 +28,10 @@ public sealed class OrderMapping : ClassMapping<Order>
 
         // Nullable: an order exists before it is assigned to a customer (customer_id, by convention).
         ManyToOne<Customer?, CustomerId>("_customer");
+
+        // The lines belong to the order: saved with it, deleted with it, and deleted when removed from it.
+        OneToMany<OrderLine>("_lines")
+            .Inverse("_order")
+            .Cascade(Cascade.All | Cascade.DeleteOrphans);
     }
 }

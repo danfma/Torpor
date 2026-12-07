@@ -31,6 +31,8 @@ public sealed class SessionDeleteTests
         var scenario = new SessionScenario();
 
         scenario.Database.ReturnsRow(OrderRows.Columns(Id, "draft", "fragile", null));
+        // The delete cascade loads the lines of the order before the DELETE.
+        scenario.Database.ReturnsNoOrderLines();
 
         await using var session = scenario.Factory.OpenSession();
         var order = await session.Get<Order, OrderId>(api, OrderId.From(Id));
@@ -43,10 +45,11 @@ public sealed class SessionDeleteTests
 
         var commands = scenario.Database.Commands;
 
-        await Assert.That(commands).Count().IsEqualTo(2);
-        await Assert.That(commands[1].Sql).IsEqualTo(DeleteOrder);
-        await Assert.That(commands[1].ParameterText).IsEqualTo($"Guid:{Id}");
-        await Assert.That(commands[1].InTransaction).IsFalse();
+        await Assert.That(commands).Count().IsEqualTo(3);
+        await Assert.That(commands[1].Sql).IsEqualTo(SessionScenario.SelectOrderLines);
+        await Assert.That(commands[2].Sql).IsEqualTo(DeleteOrder);
+        await Assert.That(commands[2].ParameterText).IsEqualTo($"Guid:{Id}");
+        await Assert.That(commands[2].InTransaction).IsFalse();
         await Assert.That(scenario.Database.Events).IsEqualTo("open");
     }
 
@@ -82,6 +85,8 @@ public sealed class SessionDeleteTests
         var scenario = new SessionScenario();
 
         scenario.Database.ReturnsRow(OrderRows.Columns(Id, "draft", "fragile", null));
+        // The delete cascade loads the lines of the order before the DELETE.
+        scenario.Database.ReturnsNoOrderLines();
 
         await using var session = scenario.Factory.OpenSession();
         var order = await session.Get<Order, OrderId>(api, OrderId.From(Id));
@@ -124,6 +129,8 @@ public sealed class SessionDeleteTests
         var scenario = new SessionScenario();
 
         scenario.Database.ReturnsRow(OrderRows.Columns(Id, "draft", "fragile", null));
+        // The delete cascade loads the lines of the order before the DELETE.
+        scenario.Database.ReturnsNoOrderLines();
         scenario.Database.ReturnsNoRow();
 
         await using var session = scenario.Factory.OpenSession();
@@ -135,8 +142,11 @@ public sealed class SessionDeleteTests
         var gone = await session.Get<Order, OrderId>(api, OrderId.From(Id));
 
         await Assert.That(gone).IsNull();
-        await Assert.That(scenario.Database.Commands).Count().IsEqualTo(3);
-        await Assert.That(scenario.Database.Commands[2].Sql).StartsWith("SELECT");
+        await Assert.That(scenario.Database.Commands).Count().IsEqualTo(4);
+        await Assert
+            .That(scenario.Database.Commands[1].Sql)
+            .IsEqualTo(SessionScenario.SelectOrderLines);
+        await Assert.That(scenario.Database.Commands[3].Sql).StartsWith("SELECT");
     }
 
     [Test]
@@ -193,6 +203,8 @@ public sealed class SessionDeleteTests
         var scenario = new SessionScenario();
 
         scenario.Database.ReturnsRow(OrderRows.Columns(Id, "draft", "fragile", null));
+        // The delete cascade loads the lines of the order before the DELETE.
+        scenario.Database.ReturnsNoOrderLines();
 
         await using var session = scenario.Factory.OpenSession();
         var order = await session.Get<Order, OrderId>(api, OrderId.From(Id));
@@ -201,8 +213,11 @@ public sealed class SessionDeleteTests
         session.Delete(order);
         await session.Flush(api);
 
-        await Assert.That(scenario.Database.Commands).Count().IsEqualTo(2);
-        await Assert.That(scenario.Database.Commands[1].Sql).IsEqualTo(DeleteOrder);
+        await Assert.That(scenario.Database.Commands).Count().IsEqualTo(3);
+        await Assert
+            .That(scenario.Database.Commands[1].Sql)
+            .IsEqualTo(SessionScenario.SelectOrderLines);
+        await Assert.That(scenario.Database.Commands[2].Sql).IsEqualTo(DeleteOrder);
     }
 
     [Test]
@@ -299,6 +314,8 @@ public sealed class SessionDeleteTests
         var scenario = new SessionScenario();
 
         scenario.Database.ReturnsRow(OrderRows.Columns(Id, "draft", "fragile", null));
+        // The delete cascade loads the lines of the order before the DELETE.
+        scenario.Database.ReturnsNoOrderLines();
         scenario.Database.ReturnsNoRow([
             .. OrderRows.Columns(Id, "draft", "fragile", null).Select(column => column.Name),
         ]);
@@ -317,9 +334,10 @@ public sealed class SessionDeleteTests
 
         var commands = scenario.Database.Commands;
 
-        await Assert.That(commands).Count().IsEqualTo(3);
-        await Assert.That(commands[1].Sql).IsEqualTo(DeleteOrder);
-        await Assert.That(commands[2].Sql).IsEqualTo("SELECT * FROM orders");
+        await Assert.That(commands).Count().IsEqualTo(4);
+        await Assert.That(commands[1].Sql).IsEqualTo(SessionScenario.SelectOrderLines);
+        await Assert.That(commands[2].Sql).IsEqualTo(DeleteOrder);
+        await Assert.That(commands[3].Sql).IsEqualTo("SELECT * FROM orders");
     }
 
     [Test]
@@ -363,6 +381,8 @@ public sealed class SessionDeleteTests
         var scenario = new SessionScenario();
 
         scenario.Database.ReturnsRow(OrderRows.Columns(Id, "draft", "fragile", null));
+        // The delete cascade loads the lines of the order before the DELETE.
+        scenario.Database.ReturnsNoOrderLines();
 
         await using var session = scenario.Factory.OpenSession();
         var transaction = await session.Begin(api);
@@ -374,9 +394,12 @@ public sealed class SessionDeleteTests
 
         await transaction.Commit(api);
 
-        await Assert.That(scenario.Database.Commands).Count().IsEqualTo(2);
-        await Assert.That(scenario.Database.Commands[1].Sql).IsEqualTo(DeleteOrder);
-        await Assert.That(scenario.Database.Commands[1].InTransaction).IsTrue();
+        await Assert.That(scenario.Database.Commands).Count().IsEqualTo(3);
+        await Assert
+            .That(scenario.Database.Commands[1].Sql)
+            .IsEqualTo(SessionScenario.SelectOrderLines);
+        await Assert.That(scenario.Database.Commands[2].Sql).IsEqualTo(DeleteOrder);
+        await Assert.That(scenario.Database.Commands[2].InTransaction).IsTrue();
         await Assert.That(scenario.Database.Events).IsEqualTo("open,begin,commit");
     }
 
@@ -390,6 +413,8 @@ public sealed class SessionDeleteTests
 
         scenario.Database.ReturnsRow(OrderRows.Columns(Id, "draft", "fragile", null));
         scenario.Database.ReturnsRow(OrderRows.Columns(SecondId, "draft", "fragile", null));
+        // The delete cascade loads the lines of the order before the DELETE.
+        scenario.Database.ReturnsNoOrderLines();
 
         await using var session = scenario.Factory.OpenSession();
         var updated = await session.Get<Order, OrderId>(api, OrderId.From(Id));
@@ -405,11 +430,12 @@ public sealed class SessionDeleteTests
 
         var sql = scenario.Database.Commands.Skip(2).Select(command => command.Sql).ToArray();
 
-        await Assert.That(sql).Count().IsEqualTo(4);
-        await Assert.That(sql[0]).StartsWith("INSERT INTO \"labels\"");
-        await Assert.That(sql[1]).StartsWith("INSERT INTO \"orders\"");
-        await Assert.That(sql[2]).StartsWith("UPDATE \"orders\"");
-        await Assert.That(sql[3]).IsEqualTo(DeleteOrder);
+        await Assert.That(sql).Count().IsEqualTo(5);
+        await Assert.That(sql[0]).IsEqualTo(SessionScenario.SelectOrderLines);
+        await Assert.That(sql[1]).StartsWith("INSERT INTO \"labels\"");
+        await Assert.That(sql[2]).StartsWith("INSERT INTO \"orders\"");
+        await Assert.That(sql[3]).StartsWith("UPDATE \"orders\"");
+        await Assert.That(sql[4]).IsEqualTo(DeleteOrder);
         await Assert.That(scenario.Database.Events).IsEqualTo("open,begin,commit");
     }
 
@@ -422,6 +448,8 @@ public sealed class SessionDeleteTests
 
         scenario.Database.ReturnsRow(OrderRows.Columns(Id, "draft", "fragile", null));
         scenario.Database.ReturnsRow(OrderRows.Columns(SecondId, "draft", "fragile", null));
+        // The delete cascade loads the lines of the order before the DELETE.
+        scenario.Database.ReturnsNoOrderLines();
 
         await using var session = scenario.Factory.OpenSession();
         var updated = await session.Get<Order, OrderId>(api, OrderId.From(Id));
@@ -432,7 +460,7 @@ public sealed class SessionDeleteTests
         session.Add(new Label(Guid.NewGuid()));
         await session.Flush(api);
 
-        var writes = scenario.Database.Commands.Skip(2).ToArray();
+        var writes = scenario.Database.Commands.Skip(3).ToArray();
 
         await Assert.That(scenario.Database.Batches).IsEqualTo(1);
         await Assert.That(writes).Count().IsEqualTo(3);
@@ -453,6 +481,8 @@ public sealed class SessionDeleteTests
         var scenario = new SessionScenario();
 
         scenario.Database.ReturnsRow(OrderRows.Columns(Id, "draft", "fragile", null));
+        // The delete cascade loads the lines of the order before the DELETE.
+        scenario.Database.ReturnsNoOrderLines();
 
         await using var session = scenario.Factory.OpenSession();
         var order = await session.Get<Order, OrderId>(api, OrderId.From(Id));
@@ -485,6 +515,8 @@ public sealed class SessionDeleteTests
         var scenario = new SessionScenario();
 
         scenario.Database.ReturnsRow(OrderRows.Columns(Id, "draft", "fragile", null));
+        // The delete cascade loads the lines of the order before the DELETE.
+        scenario.Database.ReturnsNoOrderLines();
 
         await using var session = scenario.Factory.OpenSession();
         var order = await session.Get<Order, OrderId>(api, OrderId.From(Id));
@@ -581,6 +613,8 @@ public sealed class SessionDeleteTests
         var scenario = new SessionScenario();
 
         scenario.Database.ReturnsRow(OrderRows.Columns(Id, "draft", "fragile", null));
+        // The delete cascade loads the lines of the order before the DELETE.
+        scenario.Database.ReturnsNoOrderLines();
 
         await using var session = scenario.Factory.OpenSession();
         var order = await session.Get<Order, OrderId>(api, OrderId.From(Id));
@@ -596,15 +630,20 @@ public sealed class SessionDeleteTests
             .And.HasMessageContaining(Id.ToString())
             .And.HasMessageContaining(SecondId.ToString());
 
-        await Assert.That(scenario.Database.Commands).Count().IsEqualTo(1);
+        await Assert.That(scenario.Database.Commands).Count().IsEqualTo(2);
+
+        // Only the read of the lines for the delete cascade went out, no DELETE.
+        await Assert
+            .That(scenario.Database.Commands[1].Sql)
+            .IsEqualTo(SessionScenario.SelectOrderLines);
 
         // The delete stays pending: with the identifier restored, the next flush sends it.
         AlterId(order!, Id);
         await session.Flush(api);
 
-        await Assert.That(scenario.Database.Commands).Count().IsEqualTo(2);
-        await Assert.That(scenario.Database.Commands[1].Sql).IsEqualTo(DeleteOrder);
-        await Assert.That(scenario.Database.Commands[1].ParameterText).IsEqualTo($"Guid:{Id}");
+        await Assert.That(scenario.Database.Commands).Count().IsEqualTo(3);
+        await Assert.That(scenario.Database.Commands[2].Sql).IsEqualTo(DeleteOrder);
+        await Assert.That(scenario.Database.Commands[2].ParameterText).IsEqualTo($"Guid:{Id}");
     }
 
     [Test]

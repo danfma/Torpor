@@ -3,6 +3,7 @@ using Ordering.Domain.Customers;
 using Ordering.Domain.Orders;
 using Ordering.Domain.Pricing;
 using Ordering.Persistence.Customers;
+using Ordering.Persistence.Orders;
 using Torpor.Samples.Tests.Labels;
 using Torpor.Samples.Tests.Sessions.Fakes;
 using Torpor.Sessions;
@@ -53,6 +54,10 @@ internal sealed class SessionScenario
 
     public SessionFactory Factory { get; }
 
+    /// <summary>The select that loads the lines of an order, which deleting a loaded order runs.</summary>
+    public const string SelectOrderLines =
+        "SELECT \"id\", \"description\", \"quantity\", \"order_id\" FROM \"order_lines\" WHERE \"order_id\" = $1";
+
     public static Order NewOrder(Guid id) =>
         new(
             OrderId.From(id),
@@ -60,9 +65,15 @@ internal sealed class SessionScenario
             Money.From(99.9m, CurrencyCode.From("BRL"))
         );
 
-    /// <summary>Registers the customer mapping, which a hand-registered order needs for its reference.</summary>
-    public static void RegisterCustomers(MappingCatalog catalog) =>
+    /// <summary>
+    /// Registers the mappings a hand-registered order needs: its customer, for the reference, and its
+    /// lines, which its collection loads and cascades to.
+    /// </summary>
+    public static void RegisterCustomers(MappingCatalog catalog)
+    {
         catalog.Add<CustomerPersistence, Customer, CustomerId, CustomerSnapshot>();
+        catalog.Add<OrderLinePersistence, OrderLine, Guid, OrderLineSnapshot>();
+    }
 
     /// <summary>
     /// The Ordering sample's registry plus the label mapping. The registry of this test assembly is

@@ -95,6 +95,13 @@ internal sealed class FakeDatabase(bool supportsBatches = false)
     /// <summary>Scripts the next query to return no row, and no column.</summary>
     public void ReturnsNoRow() => _results.Enqueue(new RowReader([], hasRow: false));
 
+    /// <summary>
+    /// Scripts the next query to return no order line: the load of the lines of an order that a
+    /// delete cascades to (ADR-0009, Decision 5).
+    /// </summary>
+    public void ReturnsNoOrderLines() =>
+        ReturnsNoRow(["id", "description", "quantity", "order_id"]);
+
     /// <summary>Scripts the next query to return no row of the named columns.</summary>
     public void ReturnsNoRow(IReadOnlyList<string> columns) =>
         _results.Enqueue(

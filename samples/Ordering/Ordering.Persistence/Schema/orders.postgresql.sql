@@ -15,5 +15,12 @@ CREATE TABLE IF NOT EXISTS orders (
     customer_id uuid NULL REFERENCES customers (id)
 );
 
+CREATE TABLE IF NOT EXISTS order_lines (
+    id uuid PRIMARY KEY,
+    description text NOT NULL,
+    quantity integer NOT NULL,
+    order_id uuid NOT NULL REFERENCES orders (id)
+);
+
 -- A database created before orders pointed to customers keeps its table: add the column once.
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS customer_id uuid NULL REFERENCES customers (id);

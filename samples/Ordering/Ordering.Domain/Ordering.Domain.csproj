@@ -11,6 +11,8 @@
       DiagnosticSuppressor for mapped fields (ADR-0001). Until then, the sample suppresses it here.
     -->
     <NoWarn>$(NoWarn);CS0649;IDE0044</NoWarn>
+    <!-- A mapped collection field is declared IList<T> because Torpor swaps it for a lazy list; CA1859 would ask for List<T>. -->
+    <NoWarn>$(NoWarn);CA1859</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>

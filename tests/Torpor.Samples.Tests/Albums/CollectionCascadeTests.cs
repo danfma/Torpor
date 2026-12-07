@@ -477,4 +477,20 @@ public sealed class CollectionCascadeTests
         await Assert.That(Written(scenario).Count(sql => sql == InsertTrack)).IsEqualTo(1);
         await Assert.That(Written(scenario)[^1]).IsEqualTo(InsertTrack);
     }
+
+    [Test]
+    public async Task AnInstanceTheSessionNeverSawThatIsDeletedThenAddedIsWrappedAndItsMembersCascade()
+    {
+        var scenario = Open();
+
+        await using var session = scenario.Factory.OpenSession();
+        var album = new Album(AlbumId, "Kind");
+
+        album.AddTrack(new Track(Id(1), "So What"));
+        session.Delete(album);
+        session.Add(album);
+        session.Flush();
+
+        await Assert.That(Written(scenario).SequenceEqual([InsertAlbum, InsertTrack])).IsTrue();
+    }
 }
