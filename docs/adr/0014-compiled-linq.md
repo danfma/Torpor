@@ -1,6 +1,14 @@
 # ADR-0014: Compiled LINQ onto criteria
 
-- **Status:** Proposed.
+- **Status:** Deferred (2026-12-07, owner decision). The stable C# interceptor API replaces only the
+  call target; captured values cannot reach generated code without expression trees, closure
+  reflection or compiler-internal names (see Context and Decision 6). The descriptor criteria of
+  ADR-0011 stay the supported query surface until C# offers argument or body interception. The
+  architecture review's notes (single mapping model for same- and cross-assembly call sites, manifest
+  encoded on the generated descriptors, extension methods instead of `ICriteria` members, getter
+  name+type matching, `!`/`?.` on references, first-interceptor packaging) apply if this is resumed.
+  Alternatives presented and not chosen: explicit state (`Where(status, static (o, s) => o.Status == s)`),
+  EF Core-style closure access through `[UnsafeAccessor]`, an explicit code fix.
 - **Scope:** Phase 8 of `plans/developer-journey-8020.md`.
 - **Builds on:** ADR-0003 (generation in the compilation that owns a call site), ADR-0006
   (interceptors, generated-code placement and Native AOT constraints), ADR-0008 (foreign-key
