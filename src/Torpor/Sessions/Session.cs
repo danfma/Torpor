@@ -499,12 +499,7 @@ internal sealed class Session
                 _implicitTransaction.EnsureStarted();
             }
 
-            var several = writes.HasNext();
-
-            var execution = _writeExecutions.For(
-                several,
-                InTransactionFor(several, writes, first, intoImplicitTransaction)
-            );
+            var execution = _writeExecutions.For(ProfileOf(writes, first, intoImplicitTransaction));
 
             execution.Execute(this, ref writes, first);
 
@@ -553,12 +548,7 @@ internal sealed class Session
                     .ConfigureAwait(false);
             }
 
-            var several = writes.HasNext();
-
-            var execution = _writeExecutions.For(
-                several,
-                InTransactionFor(several, writes, first, intoImplicitTransaction)
-            );
+            var execution = _writeExecutions.For(ProfileOf(writes, first, intoImplicitTransaction));
 
             await execution
                 .ExecuteAsync(this, writes, first, cancellationToken)
@@ -580,20 +570,25 @@ internal sealed class Session
     }
 
     /// <summary>
-    /// Whether a flush is sent as if inside a transaction: the user's transaction, the implicit one the
-    /// caller asked for, or, for several writes of which one is an update or a delete of a versioned
-    /// type, the implicit one: a stale write is 0 rows and not an error, so a batch outside a
-    /// transaction would already have committed the others (ADR-0010, Decision 3).
+    /// Describes the flush for <see cref="WriteExecutionFactory"/>. The lookahead for a checked write
+    /// runs only when it can matter: several writes, no transaction yet, and a versioned tracker.
     /// </summary>
-    private bool InTransactionFor(
-        bool several,
+    private FlushProfile ProfileOf(
         in PendingWriteCursor writes,
         in PendingWrite first,
         bool intoImplicitTransaction
-    ) =>
-        intoImplicitTransaction
-        || _transaction is not null
-        || (several && _trackers.HasVersioned && HasCheckedWrite(writes, first));
+    )
+    {
+        var several = writes.HasNext();
+        var inTransaction = intoImplicitTransaction || _transaction is not null;
+        var mayHaveCheckedWrite = several && !inTransaction && _trackers.HasVersioned;
+
+        return new FlushProfile(
+            several,
+            inTransaction,
+            mayHaveCheckedWrite && HasCheckedWrite(writes, first)
+        );
+    }
 
     /// <summary>Whether the flush has an update or a delete of a versioned type, the first write included.</summary>
     private static bool HasCheckedWrite(in PendingWriteCursor writes, in PendingWrite first) =>
