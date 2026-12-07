@@ -1,7 +1,5 @@
 using System;
-using System.Collections.Generic;
 using System.Linq;
-using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
@@ -10,7 +8,6 @@ using Npgsql;
 using Torpor.Hosting;
 using Torpor.Npgsql;
 using Torpor.Sessions;
-using Torpor.Sessions.Queries;
 using Torpor.Sql.Providers;
 
 namespace Torpor.Hosting.Tests;
@@ -70,29 +67,6 @@ public sealed class TorporRegistrationTests
         await Assert
             .That(() => session.FlushMode = FlushMode.Commit)
             .Throws<ObjectDisposedException>();
-    }
-
-    [Test]
-    public async Task AsyncScopeDisposalUsesSessionDisposeAsync()
-    {
-        await using var dataSource = DataSource();
-        var services = Services(dataSource);
-        var disposal = new SessionDisposal();
-
-        services.AddScoped<ISession>(serviceProvider => new RecordingSession(
-            serviceProvider.GetRequiredService<SessionFactory>().OpenSession(),
-            disposal
-        ));
-
-        await using var provider = services.BuildServiceProvider();
-        var scope = provider.CreateAsyncScope();
-
-        _ = scope.ServiceProvider.GetRequiredService<ISession>();
-
-        await scope.DisposeAsync();
-
-        await Assert.That(disposal.Synchronous).IsFalse();
-        await Assert.That(disposal.Asynchronous).IsTrue();
     }
 
     [Test]
@@ -165,12 +139,35 @@ public sealed class TorporRegistrationTests
         );
 
         await using var provider = services.BuildServiceProvider();
-        var hostedService = provider.GetServices<IHostedService>().Single();
+        var hostedService = (IHostedLifecycleService)
+            provider.GetServices<IHostedService>().Single();
 
         await Assert
-            .That(async () => await hostedService.StartAsync(CancellationToken.None))
+            .That(async () => await hostedService.StartingAsync(CancellationToken.None))
             .Throws<InvalidOperationException>()
             .WithMessage("invalid catalog");
+    }
+
+    [Test]
+    public async Task MappingValidationRunsBeforeAnEarlierHostedServiceStarts()
+    {
+        await using var dataSource = DataSource();
+        var builder = Host.CreateApplicationBuilder();
+        var start = new HostedServiceStart();
+
+        builder.Services.AddSingleton(start);
+        builder.Services.AddHostedService<SessionOpeningHostedService>();
+        builder.Services.AddTorpor(NpgsqlProvider.Create(dataSource), _ =>
+            throw new InvalidOperationException("invalid catalog")
+        );
+
+        using var host = builder.Build();
+
+        await Assert
+            .That(async () => await host.StartAsync())
+            .Throws<InvalidOperationException>()
+            .WithMessage("invalid catalog");
+        await Assert.That(start.Called).IsFalse();
     }
 
     [Test]
@@ -305,76 +302,26 @@ public sealed class TorporRegistrationTests
         return services;
     }
 
-    private sealed class SessionDisposal
+    private sealed class HostedServiceStart
     {
-        public bool Synchronous { get; set; }
-
-        public bool Asynchronous { get; set; }
+        public bool Called { get; set; }
     }
 
-    private sealed class RecordingSession(ISession session, SessionDisposal disposal) : ISession
+    private sealed class SessionOpeningHostedService(
+        IServiceScopeFactory scopes,
+        HostedServiceStart start
+    ) : IHostedService
     {
-        public FlushMode FlushMode
+        public Task StartAsync(CancellationToken cancellationToken)
         {
-            get => session.FlushMode;
-            set => session.FlushMode = value;
+            start.Called = true;
+
+            using var scope = scopes.CreateScope();
+            _ = scope.ServiceProvider.GetRequiredService<ISession>();
+
+            return Task.CompletedTask;
         }
 
-        public TEntity? Get<TEntity, TId>(TId id)
-            where TEntity : class
-            where TId : notnull, IEquatable<TId> => session.Get<TEntity, TId>(id);
-
-        public ValueTask<TEntity?> GetAsync<TEntity, TId>(
-            TId id,
-            CancellationToken cancellationToken = default
-        )
-            where TEntity : class
-            where TId : notnull, IEquatable<TId> =>
-            session.GetAsync<TEntity, TId>(id, cancellationToken);
-
-        public void Initialize<TElement>(IEnumerable<TElement> collection)
-            where TElement : class => session.Initialize(collection);
-
-        public ValueTask InitializeAsync<TElement>(
-            IEnumerable<TElement> collection,
-            CancellationToken cancellationToken = default
-        )
-            where TElement : class => session.InitializeAsync(collection, cancellationToken);
-
-        public void Add<TEntity>(TEntity entity)
-            where TEntity : class => session.Add(entity);
-
-        public void Delete<TEntity>(TEntity entity)
-            where TEntity : class => session.Delete(entity);
-
-        public void Flush() => session.Flush();
-
-        public ValueTask FlushAsync(CancellationToken cancellationToken = default) =>
-            session.FlushAsync(cancellationToken);
-
-        public ISessionTransaction BeginTransaction() => session.BeginTransaction();
-
-        public ValueTask<ISessionTransaction> BeginTransactionAsync(
-            CancellationToken cancellationToken = default
-        ) => session.BeginTransactionAsync(cancellationToken);
-
-        public ISQLQuery CreateSQLQuery(
-            [InterpolatedStringHandlerArgument("")] ref SqlQueryHandler sql
-        ) => session.CreateSQLQuery(ref sql);
-
-        public PreparedSqlQuery PrepareSQLQuery() => session.PrepareSQLQuery();
-
-        public void Dispose()
-        {
-            disposal.Synchronous = true;
-            session.Dispose();
-        }
-
-        public async ValueTask DisposeAsync()
-        {
-            disposal.Asynchronous = true;
-
-            await session.DisposeAsync();
-        }
+        public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
     }
 }

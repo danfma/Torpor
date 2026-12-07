@@ -1,5 +1,6 @@
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
+using Torpor.Hosting;
 using Torpor.Sessions;
 
 namespace Torpor.Samples.Tests.Sessions;
@@ -12,7 +13,7 @@ public sealed class HostingScopeTests
         var scenario = new SessionScenario();
         var services = new ServiceCollection();
 
-        services.AddScoped(_ => scenario.Factory.OpenSession());
+        services.AddTorpor(scenario.Factory.Provider, SessionScenario.RegisterOrdersAndLabels);
 
         using var provider = services.BuildServiceProvider();
         var scope = provider.CreateScope();
@@ -31,7 +32,7 @@ public sealed class HostingScopeTests
         var scenario = new SessionScenario();
         var services = new ServiceCollection();
 
-        services.AddScoped(_ => scenario.Factory.OpenSession());
+        services.AddTorpor(scenario.Factory.Provider, SessionScenario.RegisterOrdersAndLabels);
 
         await using var provider = services.BuildServiceProvider();
         var scope = provider.CreateAsyncScope();

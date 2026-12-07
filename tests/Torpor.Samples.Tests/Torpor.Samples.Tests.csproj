@@ -12,6 +12,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\..\samples\Ordering\Ordering.App\Ordering.App.csproj" />
     <ProjectReference Include="..\..\samples\Ordering\Ordering.Persistence\Ordering.Persistence.csproj" />
     <ProjectReference Include="..\..\src\Torpor.Hosting\Torpor.Hosting.csproj" />
     <ProjectReference Include="..\Torpor.Testing.Sessions\Torpor.Testing.Sessions.csproj" />

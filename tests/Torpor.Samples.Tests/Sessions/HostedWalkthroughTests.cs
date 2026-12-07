@@ -1,0 +1,32 @@
+using System.Linq;
+using System.Threading.Tasks;
+using Microsoft.Extensions.DependencyInjection;
+using Ordering.App;
+
+namespace Torpor.Samples.Tests.Sessions;
+
+public sealed class HostedWalkthroughTests
+{
+    [Test]
+    public async Task RegistersEveryCrossSessionExpectationAsItsOwnScopedStep()
+    {
+        var services = new ServiceCollection();
+
+        services.AddOrderingWalkthrough();
+
+        var scopedSteps = services
+            .Where(descriptor => descriptor.Lifetime == ServiceLifetime.Scoped)
+            .Select(descriptor => descriptor.ServiceType)
+            .ToList();
+
+        await Assert.That(scopedSteps).Contains(typeof(LoadCustomer));
+        await Assert.That(scopedSteps).Contains(typeof(RePointOrder));
+        await Assert.That(scopedSteps).Contains(typeof(VerifyRePointedOrder));
+        await Assert.That(scopedSteps).Contains(typeof(LoadTwoLines));
+        await Assert.That(scopedSteps).Contains(typeof(RemoveLine));
+        await Assert.That(scopedSteps).Contains(typeof(VerifyRemovedLine));
+        await Assert.That(scopedSteps).Contains(typeof(LoadOneLine));
+        await Assert.That(scopedSteps).Contains(typeof(DeleteOrderWithLines));
+        await Assert.That(scopedSteps).Contains(typeof(VerifyDeletedOrderWithLines));
+    }
+}

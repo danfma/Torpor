@@ -30,19 +30,10 @@ try
         services => NpgsqlProvider.Create(services.GetRequiredService<NpgsqlDataSource>()),
         OrderingMappings.AddTo
     );
-    builder.Services.AddSingleton<WalkthroughState>();
-    builder.Services.AddSingleton<WalkthroughExitCode>();
-    builder.Services.AddHostedService<OrderWalkthrough>();
-    builder.Services.AddScoped<AddOrder>();
-    builder.Services.AddScoped<LoadOrderTwice>();
-    builder.Services.AddScoped<AnnotateOrder>();
-    builder.Services.AddScoped<DeleteOrder>();
-    builder.Services.AddScoped<RefuseAStaleUpdate>();
-    builder.Services.AddScoped<RollBackOrder>();
-    builder.Services.AddScoped<OrderForCustomers>();
-    builder.Services.AddScoped<OrderWithLines>();
+    builder.Services.AddOrderingWalkthrough();
 
-    using var host = builder.Build();
+    var host = builder.Build();
+    await using var hostDisposal = (IAsyncDisposable)host;
     var exitCode = host.Services.GetRequiredService<WalkthroughExitCode>();
 
     await using (var command = dataSource.CreateCommand(OrderingSchema.ReadPostgreSql()))
@@ -54,11 +45,9 @@ try
 
     return (int)exitCode.Value;
 }
-catch (ExpectationFailedException failure)
+catch (OperationCanceledException)
 {
-    Console.Error.WriteLine($"FAILED: {failure.Message}");
-
-    return (int)ExitCode.ExpectationFailed;
+    return (int)ExitCode.Success;
 }
 catch (Exception error)
 {

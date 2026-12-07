@@ -31,8 +31,18 @@ public sealed class OrderWalkthrough(
             await RunAsync<DeleteOrder>(stoppingToken);
             await RunAsync<RefuseAStaleUpdate>(stoppingToken);
             await RunAsync<RollBackOrder>(stoppingToken);
-            await RunAsync<OrderForCustomers>(stoppingToken);
-            await RunAsync<OrderWithLines>(stoppingToken);
+            await RunAsync<CreateOrderForCustomer>(stoppingToken);
+            await RunAsync<LoadCustomer>(stoppingToken);
+            await RunAsync<RePointOrder>(stoppingToken);
+            await RunAsync<VerifyRePointedOrder>(stoppingToken);
+            await RunAsync<DeleteOrderAndCustomers>(stoppingToken);
+            await RunAsync<CreateOrderWithLines>(stoppingToken);
+            await RunAsync<LoadTwoLines>(stoppingToken);
+            await RunAsync<RemoveLine>(stoppingToken);
+            await RunAsync<VerifyRemovedLine>(stoppingToken);
+            await RunAsync<LoadOneLine>(stoppingToken);
+            await RunAsync<DeleteOrderWithLines>(stoppingToken);
+            await RunAsync<VerifyDeletedOrderWithLines>(stoppingToken);
 
             Console.WriteLine("Ordering walkthrough completed.");
         }
@@ -40,6 +50,10 @@ public sealed class OrderWalkthrough(
         {
             Console.Error.WriteLine($"FAILED: {failure.Message}");
             exitCode.Value = ExitCode.ExpectationFailed;
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+            // Ctrl+C is the host's normal shutdown path, not an unexpected walkthrough failure.
         }
         catch (Exception error)
         {
@@ -70,6 +84,18 @@ public sealed class WalkthroughExitCode
 public sealed class WalkthroughState
 {
     public OrderId OrderId { get; } = OrderId.From(Guid.NewGuid());
+
+    public OrderId CustomerOrderId { get; } = OrderId.From(Guid.NewGuid());
+
+    public CustomerId AnaId { get; } = CustomerId.From(Guid.NewGuid());
+
+    public CustomerId BiaId { get; } = CustomerId.From(Guid.NewGuid());
+
+    public OrderId LinesOrderId { get; } = OrderId.From(Guid.NewGuid());
+
+    public Guid KeptLineId { get; } = Guid.NewGuid();
+
+    public Guid RemovedLineId { get; } = Guid.NewGuid();
 }
 
 public interface IOrderWalkthroughStep
@@ -262,69 +288,296 @@ public sealed class RollBackOrder(ISession session) : IOrderWalkthroughStep
     }
 }
 
-public sealed class OrderForCustomers(ISession session) : IOrderWalkthroughStep
+public sealed class CreateOrderForCustomer(ISession session, WalkthroughState state)
+    : IOrderWalkthroughStep
 {
     public async Task RunAsync(CancellationToken cancellationToken)
     {
-        var ana = new Customer(CustomerId.From(Guid.NewGuid()), "Ana");
-        var bia = new Customer(CustomerId.From(Guid.NewGuid()), "Bia");
+        var ana = new Customer(state.AnaId, "Ana");
+        var bia = new Customer(state.BiaId, "Bia");
         var order = new Order(
-            OrderId.From(Guid.NewGuid()),
+            state.CustomerOrderId,
             OrderNumber.From("2026-0003"),
             Money.From(25m, CurrencyCode.From("BRL"))
         );
 
         order.PlaceFor(ana);
+
+        // The order is added before its customers; the flush still inserts the customers first.
         session.Add(order);
         session.Add(ana);
         session.Add(bia);
 
         await session.FlushAsync(cancellationToken);
 
-        Expect.That(order.CustomerId == ana.Id, "The order did not keep its customer id.");
-
-        order.PlaceFor(bia);
-
-        await session.FlushAsync(cancellationToken);
-
-        session.Delete(order);
-        session.Delete(ana);
-        session.Delete(bia);
-
-        await session.FlushAsync(cancellationToken);
-
-        Report.Write("Created, re-pointed and deleted an order and two customers");
+        Report.Write("Created two customers and an order for the first, in one flush");
     }
 }
 
-public sealed class OrderWithLines(ISession session) : IOrderWalkthroughStep
+public sealed class LoadCustomer(ISession session, WalkthroughState state) : IOrderWalkthroughStep
+{
+    public async Task RunAsync(CancellationToken cancellationToken)
+    {
+        var order = Expect.Found(
+            await session.GetAsync<Order, OrderId>(state.CustomerOrderId, cancellationToken),
+            "Order not found."
+        );
+
+        Expect.That(order.CustomerId == state.AnaId, "The order did not keep its customer id.");
+
+        // Pre-loading without blocking makes the next lazy access an identity-map hit.
+        var loaded = await session.GetAsync<Customer, CustomerId>(
+            order.CustomerId!.Value,
+            cancellationToken
+        );
+
+        Expect.That(
+            ReferenceEquals(order.Customer, loaded),
+            "The lazy reference loaded another instance."
+        );
+        Expect.That(order.Customer?.Name == "Ana", "The customer was not hydrated.");
+
+        Report.Write(
+            "Reloaded the order: its customer id read without a query and the customer loaded lazily"
+        );
+    }
+}
+
+public sealed class RePointOrder(ISession session, WalkthroughState state) : IOrderWalkthroughStep
+{
+    public async Task RunAsync(CancellationToken cancellationToken)
+    {
+        var order = Expect.Found(
+            await session.GetAsync<Order, OrderId>(state.CustomerOrderId, cancellationToken),
+            "Order not found."
+        );
+
+        var customer = Expect.Found(
+            await session.GetAsync<Customer, CustomerId>(state.BiaId, cancellationToken),
+            "Customer not found."
+        );
+
+        order.PlaceFor(customer);
+
+        // Only the foreign key column is written; the customers are untouched.
+        await session.FlushAsync(cancellationToken);
+
+        Report.Write("Re-pointed the order to the second customer and flushed");
+    }
+}
+
+public sealed class VerifyRePointedOrder(ISession session, WalkthroughState state)
+    : IOrderWalkthroughStep
+{
+    public async Task RunAsync(CancellationToken cancellationToken)
+    {
+        var reloaded = Expect.Found(
+            await session.GetAsync<Order, OrderId>(state.CustomerOrderId, cancellationToken),
+            "Order not found."
+        );
+
+        Expect.That(reloaded.CustomerId == state.BiaId, "The re-pointed customer was not stored.");
+
+        Report.Write("Reloaded the order in a new session: the re-pointed customer was stored");
+    }
+}
+
+public sealed class DeleteOrderAndCustomers(ISession session, WalkthroughState state)
+    : IOrderWalkthroughStep
+{
+    public async Task RunAsync(CancellationToken cancellationToken)
+    {
+        session.Delete(
+            Expect.Found(
+                await session.GetAsync<Customer, CustomerId>(state.AnaId, cancellationToken),
+                "Customer not found."
+            )
+        );
+        session.Delete(
+            Expect.Found(
+                await session.GetAsync<Customer, CustomerId>(state.BiaId, cancellationToken),
+                "Customer not found."
+            )
+        );
+        session.Delete(
+            Expect.Found(
+                await session.GetAsync<Order, OrderId>(state.CustomerOrderId, cancellationToken),
+                "Order not found."
+            )
+        );
+
+        // The flush deletes the order before the customers it points to, whatever mark order was used.
+        await session.FlushAsync(cancellationToken);
+
+        Report.Write("Deleted the order and both customers in one flush");
+    }
+}
+
+public sealed class CreateOrderWithLines(ISession session, WalkthroughState state)
+    : IOrderWalkthroughStep
 {
     public async Task RunAsync(CancellationToken cancellationToken)
     {
         var order = new Order(
-            OrderId.From(Guid.NewGuid()),
-            OrderNumber.From("2026-0004"),
+            state.LinesOrderId,
+            OrderNumber.From("2026-0005"),
             Money.From(40m, CurrencyCode.From("BRL"))
         );
 
-        var keep = new OrderLine(Guid.NewGuid(), "Desk lamp", 1);
-        var drop = new OrderLine(Guid.NewGuid(), "Spare bulb", 3);
-
-        order.AddLine(keep);
-        order.AddLine(drop);
+        order.AddLine(new OrderLine(state.KeptLineId, "Desk lamp", 1));
+        order.AddLine(new OrderLine(state.RemovedLineId, "Spare bulb", 3));
         session.Add(order);
 
+        // The foreign key requires the order to be inserted before its lines.
         await session.FlushAsync(cancellationToken);
 
-        order.RemoveLine(order.Lines.Single(line => line.Id == drop.Id));
+        Report.Write(
+            "Created an order with two lines in one flush: the order first, then its lines"
+        );
+    }
+}
+
+public sealed class LoadTwoLines(ISession session, WalkthroughState state) : IOrderWalkthroughStep
+{
+    public Task RunAsync(CancellationToken cancellationToken) =>
+        LoadLines.RunAsync(session, state.LinesOrderId, expected: 2, cancellationToken);
+}
+
+public sealed class RemoveLine(ISession session, WalkthroughState state) : IOrderWalkthroughStep
+{
+    public async Task RunAsync(CancellationToken cancellationToken)
+    {
+        var order = Expect.Found(
+            await session.GetAsync<Order, OrderId>(state.LinesOrderId, cancellationToken),
+            "Order not found."
+        );
+
+        await session.InitializeAsync(order.Lines, cancellationToken);
+
+        order.RemoveLine(order.Lines.Single(line => line.Id == state.RemovedLineId));
 
         await session.FlushAsync(cancellationToken);
 
-        session.Delete(order);
+        Report.Write("Removed a line from the order and flushed");
+    }
+}
 
+public sealed class VerifyRemovedLine(ISession session, WalkthroughState state)
+    : IOrderWalkthroughStep
+{
+    public async Task RunAsync(CancellationToken cancellationToken)
+    {
+        Expect.That(
+            await session.GetAsync<OrderLine, Guid>(state.RemovedLineId, cancellationToken) is null,
+            "The removed line is still in the database."
+        );
+
+        Report.Write("Looked up the removed line in a new session: its row is gone");
+    }
+}
+
+public sealed class LoadOneLine(ISession session, WalkthroughState state) : IOrderWalkthroughStep
+{
+    public Task RunAsync(CancellationToken cancellationToken) =>
+        LoadLines.RunAsync(session, state.LinesOrderId, expected: 1, cancellationToken);
+}
+
+public sealed class DeleteOrderWithLines(ISession session, WalkthroughState state)
+    : IOrderWalkthroughStep
+{
+    public async Task RunAsync(CancellationToken cancellationToken)
+    {
+        session.Delete(
+            Expect.Found(
+                await session.GetAsync<Order, OrderId>(state.LinesOrderId, cancellationToken),
+                "Order not found."
+            )
+        );
+
+        // The flush loads the remaining lines and deletes them before the order, as the FK requires.
         await session.FlushAsync(cancellationToken);
 
-        Report.Write("Created an order with lines, removed an orphan and deleted the aggregate");
+        Report.Write("Deleted the order and flushed its remaining line first");
+    }
+}
+
+public sealed class VerifyDeletedOrderWithLines(ISession session, WalkthroughState state)
+    : IOrderWalkthroughStep
+{
+    public async Task RunAsync(CancellationToken cancellationToken)
+    {
+        Expect.That(
+            await session.GetAsync<Order, OrderId>(state.LinesOrderId, cancellationToken) is null,
+            "The deleted order is still in the database."
+        );
+        Expect.That(
+            await session.GetAsync<OrderLine, Guid>(state.KeptLineId, cancellationToken) is null,
+            "The line of the deleted order is still in the database."
+        );
+
+        Report.Write("Looked them up in a new session: the order and its remaining line are gone");
+    }
+}
+
+internal static class LoadLines
+{
+    public static async Task RunAsync(
+        ISession session,
+        OrderId orderId,
+        int expected,
+        CancellationToken cancellationToken
+    )
+    {
+        var order = Expect.Found(
+            await session.GetAsync<Order, OrderId>(orderId, cancellationToken),
+            "Order not found."
+        );
+
+        Expect.That(!LazyCollections.IsInitialized(order.Lines), "The lines were loaded eagerly.");
+
+        await session.InitializeAsync(order.Lines, cancellationToken);
+
+        var lines = order.Lines.ToList();
+
+        Expect.That(lines.Count == expected, $"Expected {expected} lines but found {lines.Count}.");
+        Expect.That(
+            lines.All(line => line.OrderId == orderId),
+            "A line does not point back at its order."
+        );
+
+        Report.Write($"Reloaded the order: its {expected} line(s) loaded on demand");
+    }
+}
+
+public static class OrderingWalkthroughServiceCollectionExtensions
+{
+    public static IServiceCollection AddOrderingWalkthrough(this IServiceCollection services)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+
+        services.AddSingleton<WalkthroughState>();
+        services.AddSingleton<WalkthroughExitCode>();
+        services.AddHostedService<OrderWalkthrough>();
+        services.AddScoped<AddOrder>();
+        services.AddScoped<LoadOrderTwice>();
+        services.AddScoped<AnnotateOrder>();
+        services.AddScoped<DeleteOrder>();
+        services.AddScoped<RefuseAStaleUpdate>();
+        services.AddScoped<RollBackOrder>();
+        services.AddScoped<CreateOrderForCustomer>();
+        services.AddScoped<LoadCustomer>();
+        services.AddScoped<RePointOrder>();
+        services.AddScoped<VerifyRePointedOrder>();
+        services.AddScoped<DeleteOrderAndCustomers>();
+        services.AddScoped<CreateOrderWithLines>();
+        services.AddScoped<LoadTwoLines>();
+        services.AddScoped<RemoveLine>();
+        services.AddScoped<VerifyRemovedLine>();
+        services.AddScoped<LoadOneLine>();
+        services.AddScoped<DeleteOrderWithLines>();
+        services.AddScoped<VerifyDeletedOrderWithLines>();
+
+        return services;
     }
 }
 

@@ -1,6 +1,6 @@
 # ADR-0012: Generic-host integration
 
-- **Status:** Proposed
+- **Status:** Accepted (2026-12-07), implemented in Phase 7 of `plans/developer-journey-8020.md`.
 - **Date:** 2026-12-07
 - **Builds on** [ADR-0004](0004-dialect-binding-and-runtime-contract.md): a session is one unit of
   work, owns its connection, and must be discarded after rollback or an outcome that may have
@@ -100,20 +100,23 @@ passes its exit code to `Program`, which uses `IHost.RunAsync`.
 
 ## Decision 5: reserve only the Phase 6 tenant seam
 
-Phase 6 is not implemented on this branch, so hosting does not invent a tenant port or selection
-semantics. Phase 6 defines that port in the Torpor core, where it must work without dependency
-injection, including the tenant value, absence and failure rules and how it selects a data source or
-schema while sharing one compiled catalog. Hosting will resolve that core port per scope when it
-opens the session. Until then there is no tenant service type and no claim of multi-tenant isolation.
+The plan names "the tenant resolver from Phase 6" in Phase 7, but Phase 6 is not implemented on this
+branch. The resolver is deliberately deferred to Phase 6: its port belongs in the Torpor core first,
+where it must work without dependency injection and define the tenant value, absence and failure
+rules and how it selects a data source or schema while sharing one compiled catalog. Hosting will
+resolve that core port per scope when it opens the session. Until then there is no tenant service
+type and no claim of multi-tenant isolation.
 
 ## Consequences
 
 - Generic-host applications get one conventional registration and one session per scope.
 - The package remains Native-AOT-safe: every registration is closed and explicit, and mappings are
   supplied as ordinary generated code.
-- Mapping verification happens at host start: an `IHostedService` resolves `SessionFactory` from
-  `StartAsync`. `TorporOptions.ValidateMappingsOnStart` can disable this and is enabled by default.
-  This startup service is why the package references `Microsoft.Extensions.Hosting.Abstractions`.
+- Mapping verification happens before hosted services start: an `IHostedLifecycleService` resolves
+  `SessionFactory` from `StartingAsync`. The lifecycle callback runs for every hosted service before
+  any `StartAsync` callback, so registration order cannot let another service open a session first.
+  `TorporOptions.ValidateMappingsOnStart` can disable this and is enabled by default. This startup
+  service is why the package references `Microsoft.Extensions.Hosting.Abstractions`.
 - The data source remains outside Torpor's ownership and must outlive the singleton factory and all
   scopes.
 - Scope boundaries do not replace transaction boundaries. A successful scope disposal is not a
