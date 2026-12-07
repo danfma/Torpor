@@ -8,11 +8,13 @@ using Torpor.Sessions.Collections;
 using Torpor.Sessions.Flushing;
 using Torpor.Sessions.Loading;
 using Torpor.Sessions.Queries;
+using Torpor.Sessions.Queries.Criteria;
 using Torpor.Sessions.Tracking;
 using Torpor.Sessions.Transactions;
 using Torpor.Sessions.Writes;
 using Torpor.Sql.Binding;
 using Torpor.Sql.Providers;
+using Torpor.Sql.Syntax;
 
 namespace Torpor.Sessions;
 
@@ -37,6 +39,8 @@ internal sealed class Session
     private readonly ImplicitTransaction _implicitTransaction;
     private readonly AutocommitOutcome _autocommit;
     private readonly EntityTrackers _trackers;
+    private readonly CompiledCatalog _catalog;
+    private readonly ISqlDialect _dialect;
 
     private FlushPolicy _flushPolicy = AutoFlushPolicy.Instance;
     private CollectionCascadePass? _cascade;
@@ -55,6 +59,8 @@ internal sealed class Session
 
         _writeExecutions = writeExecutions;
         _binder = provider.Binder;
+        _catalog = catalog;
+        _dialect = provider.Dialect;
         _connection = new SessionConnection(provider.DataSource);
         _implicitTransaction = new ImplicitTransaction(_connection, discard);
         _autocommit = new AutocommitOutcome(_connection, provider.FailureClassifier, discard);
@@ -185,8 +191,10 @@ internal sealed class Session
         ThrowIfUnusable();
         _connection.Guard.ThrowIfReading();
         cancellationToken.ThrowIfCancellationRequested();
+
         await WriteAllAsync(intoImplicitTransaction: false, cancellationToken)
             .ConfigureAwait(false);
+
         await _implicitTransaction.CommitAsync(cancellationToken).ConfigureAwait(false);
         AcceptWrites();
     }
@@ -253,6 +261,20 @@ internal sealed class Session
         sql.IsPrepared
             ? sql.Complete(this)
             : throw new ArgumentException(SqlQueryHandler.NotPrepared, nameof(sql));
+
+    public ICriteria<TEntity> Query<TEntity>()
+        where TEntity : class
+    {
+        ThrowIfUnusable();
+
+        return new SessionCriteria<TEntity>(
+            this,
+            _trackers.For<TEntity>(),
+            _dialect,
+            _binder,
+            new(_catalog.ShapeOf<TEntity>())
+        );
+    }
 
     public PreparedSqlQuery PrepareSQLQuery()
     {

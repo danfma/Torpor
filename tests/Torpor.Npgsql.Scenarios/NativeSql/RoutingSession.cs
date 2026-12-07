@@ -15,6 +15,9 @@ namespace Torpor.Npgsql.Scenarios.NativeSql;
 /// </summary>
 internal sealed class RoutingSession(ISession prepares, ISession creates) : ISession
 {
+    public Torpor.Sessions.Queries.Criteria.ICriteria<TEntity> Query<TEntity>()
+        where TEntity : class => prepares.Query<TEntity>();
+
     public FlushMode FlushMode
     {
         get => prepares.FlushMode;

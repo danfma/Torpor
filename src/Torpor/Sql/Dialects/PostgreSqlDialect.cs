@@ -56,6 +56,31 @@ public sealed class PostgreSqlDialect : ISqlDialect
         {
             WriteWhere(where, writer);
         }
+
+        var orderBy = statement.OrderBy;
+
+        if (!orderBy.IsEmpty)
+        {
+            writer.Write(" ORDER BY ");
+
+            for (var i = 0; i < orderBy.Length; i++)
+            {
+                WriteSeparator(i, writer);
+                orderBy[i].Accept(writer);
+            }
+        }
+
+        if (statement.Limit is { } limit)
+        {
+            writer.Write(" LIMIT ");
+            limit.Accept(writer);
+        }
+
+        if (statement.Offset is { } offset)
+        {
+            writer.Write(" OFFSET ");
+            offset.Accept(writer);
+        }
     }
 
     /// <inheritdoc />
@@ -156,8 +181,169 @@ public sealed class PostgreSqlDialect : ISqlDialect
                 writer.Write(" AND ");
             }
 
+            if (terms[i] is Disjunction)
+            {
+                writer.Write('(');
+                terms[i].Accept(writer);
+                writer.Write(')');
+            }
+            else
+            {
+                terms[i].Accept(writer);
+            }
+        }
+    }
+
+    /// <inheritdoc />
+    public void Write(Inequality expression, SqlTextWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(expression);
+        WriteComparison(expression.Left, expression.Right, " <> ", writer);
+    }
+
+    /// <inheritdoc />
+    public void Write(LessThan expression, SqlTextWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(expression);
+        WriteComparison(expression.Left, expression.Right, " < ", writer);
+    }
+
+    /// <inheritdoc />
+    public void Write(LessThanOrEqual expression, SqlTextWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(expression);
+        WriteComparison(expression.Left, expression.Right, " <= ", writer);
+    }
+
+    /// <inheritdoc />
+    public void Write(GreaterThan expression, SqlTextWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(expression);
+        WriteComparison(expression.Left, expression.Right, " > ", writer);
+    }
+
+    /// <inheritdoc />
+    public void Write(GreaterThanOrEqual expression, SqlTextWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(expression);
+        WriteComparison(expression.Left, expression.Right, " >= ", writer);
+    }
+
+    /// <inheritdoc />
+    public void Write(Like expression, SqlTextWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(expression);
+        WriteComparison(expression.Left, expression.Right, " LIKE ", writer);
+    }
+
+    /// <inheritdoc />
+    public void Write(IsNull expression, SqlTextWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(expression);
+        ArgumentNullException.ThrowIfNull(writer);
+        WriteOperand(expression.Operand, writer);
+        writer.Write(" IS NULL");
+    }
+
+    /// <inheritdoc />
+    public void Write(IsNotNull expression, SqlTextWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(expression);
+        ArgumentNullException.ThrowIfNull(writer);
+        WriteOperand(expression.Operand, writer);
+        writer.Write(" IS NOT NULL");
+    }
+
+    /// <inheritdoc />
+    public void Write(Negation expression, SqlTextWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(expression);
+        ArgumentNullException.ThrowIfNull(writer);
+        writer.Write("NOT (");
+        expression.Operand.Accept(writer);
+        writer.Write(')');
+    }
+
+    /// <inheritdoc />
+    public void Write(FalsePredicate expression, SqlTextWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(expression);
+        ArgumentNullException.ThrowIfNull(writer);
+        writer.Write("FALSE");
+    }
+
+    /// <inheritdoc />
+    public void Write(Disjunction expression, SqlTextWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(expression);
+        ArgumentNullException.ThrowIfNull(writer);
+        var terms = expression.Terms;
+
+        for (var i = 0; i < terms.Length; i++)
+        {
+            if (i > 0)
+            {
+                writer.Write(" OR ");
+            }
+
             terms[i].Accept(writer);
         }
+    }
+
+    /// <inheritdoc />
+    public void Write(InPredicate expression, SqlTextWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(expression);
+        ArgumentNullException.ThrowIfNull(writer);
+        WriteOperand(expression.Operand, writer);
+        writer.Write(" IN (");
+        WriteList(expression.Values, writer);
+        writer.Write(')');
+    }
+
+    /// <inheritdoc />
+    public void Write(AscendingOrder order, SqlTextWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(order);
+        ArgumentNullException.ThrowIfNull(writer);
+        order.Column.Accept(writer);
+        writer.Write(" ASC");
+    }
+
+    /// <inheritdoc />
+    public void Write(DescendingOrder order, SqlTextWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(order);
+        ArgumentNullException.ThrowIfNull(writer);
+        order.Column.Accept(writer);
+        writer.Write(" DESC");
+    }
+
+    /// <inheritdoc />
+    public void Write(CountStatement statement, SqlTextWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(statement);
+        ArgumentNullException.ThrowIfNull(writer);
+        writer.Write("SELECT COUNT(*) FROM ");
+        writer.WriteIdentifier(statement.Table);
+
+        if (statement.Where is { } where)
+        {
+            WriteWhere(where, writer);
+        }
+    }
+
+    private static void WriteComparison(
+        SqlExpression left,
+        SqlExpression right,
+        string operation,
+        SqlTextWriter writer
+    )
+    {
+        ArgumentNullException.ThrowIfNull(writer);
+        WriteOperand(left, writer);
+        writer.Write(operation);
+        WriteOperand(right, writer);
     }
 
     /// <summary>

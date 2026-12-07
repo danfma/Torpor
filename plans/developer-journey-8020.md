@@ -167,9 +167,9 @@ Status: Complete (2026-12-07)
 
 
 ## Phase 5: Typed queries (generated criteria)
-Status: Not started
+Status: Complete (2026-12-07)
 
-- [ ] ADR-0011: the criteria API.
+- [x] ADR-0011: the criteria API.
   - Generated per-entity column metadata in the mapping assembly (`OrderColumns.Status`, typed by
     the member's domain type, value objects included).
   - The API: `session.Query<T>()` with `Where` (`Eq`, `Ne`, `Lt`/`Le`/`Gt`/`Ge`, `In`, `IsNull`,
@@ -180,13 +180,13 @@ Status: Not started
     parameterized `LIMIT`/`OFFSET` and `ORDER BY`.
   - Names familiar to NHibernate users (`QueryOver`/Criteria vocabulary where it fits).
   - Lambdas and LINQ are out of scope for this phase.
-- [ ] Generator: the metadata types and their diagnostics; the AST nodes and PostgreSQL rendering;
+- [x] Generator: the metadata types and their diagnostics; the AST nodes and PostgreSQL rendering;
   the query execution reuses `QueryRun`/`QueryCommand`/`FlushPolicy`.
-- [ ] Optional, only if the owner approves spec §8 item 7 by then: typed per-entity accessors on the same
+- [ ] (Not done: needs the owner) Optional, only if the owner approves spec §8 item 7 by then: typed per-entity accessors on the same
   metadata.
-- [ ] Tests: each operator; value-object parameters; paging; ordering; auto-flush before a query;
+- [x] Tests: each operator; value-object parameters; paging; ordering; auto-flush before a query;
   results tracked and deduplicated; the SQL rendered for each node.
-- [ ] The sample lists orders by status, paged.
+- [x] The sample lists orders by status, paged.
 
 ### Verification Plan
 - Build 0/0; all tests pass; AOT suite exit 0, 0 IL warnings.
@@ -195,7 +195,14 @@ Status: Not started
   NHibernate.
 
 ### Phase Summary
-_(write when phase completes)_
+- ADR-0011 (revised after an architecture review of the draft). Generated `<Entity>Columns` descriptors in the mapping assembly hold the persistence's cached `EntityShape` and the physical ordinal (no second registration); `Column<TEntity,TValue>` with non-nullable operator values, `TextColumn` (the only one with `Like`), `Order` values from `column.Asc()/Desc()`.
+- `session.Query<T>()` returns an immutable, reusable `ICriteria<T>` (`Torpor.Sessions.Queries.Criteria`): `Where` (Eq/Ne/Lt/Le/Gt/Ge/In/IsNull/IsNotNull/Like, `Restrictions.And/Or/Not`), `OrderBy`, `Skip`/`Take`, `List`/`UniqueResult`/`Count` sync and async. `Count` returns long and ignores order and paging (deviation from NHibernate's `RowCount`); paging without `OrderBy` is documented as nondeterministic.
+- A session-free `CriteriaDefinition` renders through a command-shape strategy (select/count) cached per `CriteriaRenderContext` (the Phase 6 tenant filter's seam); execution reuses `QueryRun`/`EntityQueryRun`/`FlushPolicy`; rows materialize through `OrderedColumns`, bypassing the text-keyed column-map cache; ordered and native materializers share one implementation.
+- SQL AST: per-operator nodes, `SelectStatement` owns ORDER BY and parameterized LIMIT/OFFSET, `CountStatement`; 15 new required `ISqlDialect` overloads (a break for third-party dialects). TORP0040.
+- Sample: an `IDraftOrders` domain port implemented in persistence lists drafts paged on the hosted walkthrough.
+- Gaps (recorded in the PR): not every test was seen red before implementation (several started as compile errors); parts of the ADR's exhaustive test matrix are not covered; no benchmark run.
+- Verification: build 0/0; tests 2527 total, 0 failed; AOT script exit 0, 0 IL warnings; mutation: dropping a repeated `Where` term fails the test. Implemented with opencode (GPT-6.1 Sol) under Claude supervision; reviews: backend (rejected once on style, fixed), architecture (ADR and code), two blind rounds.
+
 
 ## Phase 6: Multi-tenancy
 Status: Not started

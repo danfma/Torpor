@@ -40,7 +40,9 @@ public sealed class GeneratedCodeTests
                     run.GeneratedTrees.Select(tree => tree.FilePath.Split('/', '\\').Last())
                 )
             )
-            .IsEqualTo("Shop.Persistence.OrderMapping.g.cs,TorporMappings.g.cs");
+            .IsEqualTo(
+                "Shop.Persistence.OrderMapping.g.cs,Shop.Persistence.OrderMapping.Columns.g.cs,TorporMappings.g.cs"
+            );
     }
 
     [Test]
@@ -82,6 +84,7 @@ public sealed class GeneratedCodeTests
         await Assert
             .That(run.Diagnostics.Select(diagnostic => diagnostic.Id))
             .IsEquivalentTo(["TORP0021"]);
+
         await Assert.That(problems.Count).IsEqualTo(1);
         await Assert.That(problems[0]).Contains("CS8631");
     }
@@ -101,6 +104,7 @@ public sealed class GeneratedCodeTests
         await Assert
             .That(run.Diagnostics.Select(diagnostic => diagnostic.Id))
             .IsEquivalentTo(["TORP0021"]);
+
         await Assert.That(problems.Count).IsEqualTo(1);
         await Assert.That(problems[0]).Contains("CS0311");
     }
@@ -252,7 +256,7 @@ public sealed class GeneratedCodeTests
 
         await Assert
             .That(string.Join(",", run.GeneratedTrees.Select(tree => FileName(tree))))
-            .IsEqualTo("OrderMapping.g.cs,TorporMappings.g.cs");
+            .IsEqualTo("OrderMapping.g.cs,OrderMapping.Columns.g.cs,TorporMappings.g.cs");
 
         await Assert
             .That(registry)
@@ -330,6 +334,7 @@ public sealed class GeneratedCodeTests
         await Assert
             .That(run.Diagnostics.Select(diagnostic => diagnostic.Id))
             .IsEquivalentTo(["TORP0020"]);
+
         await Assert.That(WarningsAndErrors(output)).IsEmpty();
         await Assert.That(source).Contains("reader.IsDBNull(ordinal1) ? default(string?) :");
     }

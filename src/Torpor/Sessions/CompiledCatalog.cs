@@ -62,6 +62,9 @@ internal sealed class CompiledCatalog
     public EntityColumnMapCache ColumnMapsOf<TEntity>()
         where TEntity : class => EntityAt<TEntity>().ColumnMaps;
 
+    public EntityShape ShapeOf<TEntity>()
+        where TEntity : class => EntityAt<TEntity>().Model.Shape;
+
     /// <summary>Creates the error for a caller that named another identifier type for a registered entity.</summary>
     /// <returns>The exception, naming both identifier types.</returns>
     public InvalidOperationException WrongIdentifier<TEntity, TId>()

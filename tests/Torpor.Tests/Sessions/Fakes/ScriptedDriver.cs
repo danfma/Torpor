@@ -33,6 +33,10 @@ internal sealed class ScriptedDriver
     /// <summary>Gets or sets the number of rows a reader returns.</summary>
     public int Rows { get; set; }
 
+    public object? Scalar { get; set; }
+
+    public Action? BeforeCommandCreation { get; set; }
+
     /// <summary>Gets or sets the zero-based read call that throws; -1 for none.</summary>
     public int FailsReadAt { get; set; } = -1;
 

@@ -1,0 +1,23 @@
+using System;
+using System.Runtime.CompilerServices;
+using Torpor.Sql;
+using Torpor.Sql.Syntax;
+
+namespace Torpor.Sessions.Queries.Criteria;
+
+/// <summary>The complete key of a criteria statement's cached SQL text.</summary>
+internal readonly struct CriteriaRenderContext(ISqlDialect dialect, PlaceholderStyle placeholders)
+    : IEquatable<CriteriaRenderContext>
+{
+    internal ISqlDialect Dialect { get; } = dialect;
+
+    internal PlaceholderStyle Placeholders { get; } = placeholders;
+
+    public bool Equals(CriteriaRenderContext other) =>
+        ReferenceEquals(Dialect, other.Dialect) && Placeholders == other.Placeholders;
+
+    public override bool Equals(object? obj) => obj is CriteriaRenderContext other && Equals(other);
+
+    public override int GetHashCode() =>
+        HashCode.Combine(RuntimeHelpers.GetHashCode(Dialect), Placeholders);
+}

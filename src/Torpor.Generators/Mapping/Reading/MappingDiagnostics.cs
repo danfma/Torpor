@@ -344,4 +344,13 @@ internal static class MappingDiagnostics
         DiagnosticSeverity.Error,
         isEnabledByDefault: true
     );
+
+    public static readonly DiagnosticDescriptor CriteriaMemberConflict = new(
+        "TORP0040",
+        "Generated column member conflicts",
+        "Generated column member '{0}' for '{1}' conflicts with '{2}'",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
 }

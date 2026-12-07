@@ -54,6 +54,10 @@ internal sealed class ScriptedConnection : DbConnection
 
     protected override DbBatch CreateDbBatch() => new ScriptedBatch(_driver) { Connection = this };
 
-    protected override DbCommand CreateDbCommand() =>
-        new ScriptedCommand(_driver) { Connection = this };
+    protected override DbCommand CreateDbCommand()
+    {
+        _driver.BeforeCommandCreation?.Invoke();
+
+        return new ScriptedCommand(_driver) { Connection = this };
+    }
 }

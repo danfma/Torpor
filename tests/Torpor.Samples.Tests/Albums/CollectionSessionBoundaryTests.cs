@@ -40,8 +40,8 @@ public sealed class CollectionSessionBoundaryTests
 
         first.Dispose();
         scenario.Database.ReturnsRow(TrackRow(Id(1), "So What", AlbumId));
-        scenario.Database.ReturnsNoRow(ReviewColumns);
-        scenario.Database.ReturnsNoRow(CreditColumns);
+        scenario.Database.ReturnsNoRow(AlbumScenario.ReviewColumns);
+        scenario.Database.ReturnsNoRow(AlbumScenario.CreditColumns);
 
         await using var second = scenario.Factory.OpenSession();
 
@@ -62,8 +62,8 @@ public sealed class CollectionSessionBoundaryTests
         var album = first.Get<Album, Guid>(AlbumId)!;
 
         scenario.Database.ReturnsRow(TrackRow(Id(1), "So What", AlbumId));
-        scenario.Database.ReturnsNoRow(ReviewColumns);
-        scenario.Database.ReturnsNoRow(CreditColumns);
+        scenario.Database.ReturnsNoRow(AlbumScenario.ReviewColumns);
+        scenario.Database.ReturnsNoRow(AlbumScenario.CreditColumns);
 
         await using var second = scenario.Factory.OpenSession();
 
@@ -194,6 +194,7 @@ public sealed class CollectionSessionBoundaryTests
                 }
             })
             .Throws<ArgumentException>();
+
         await Assert.That(LazyCollections.IsInitialized(album.Tracks)).IsFalse();
     }
 }

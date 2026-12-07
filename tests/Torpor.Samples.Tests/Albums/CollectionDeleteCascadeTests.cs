@@ -43,13 +43,15 @@ public sealed class CollectionDeleteCascadeTests
         var (removed, kept) = (Id(1), Id(2));
 
         scenario.Database.ReturnsRow(AlbumRow(AlbumId, "Kind"));
+
         scenario.Database.ReturnsRows(
             TrackRow(removed, "So What", AlbumId),
             [Values(kept, "Freddie", AlbumId)]
         );
-        scenario.Database.ReturnsNoRow(ReviewColumns);
-        scenario.Database.ReturnsNoRow(CreditColumns);
-        scenario.Database.ReturnsNoRow(CreditColumns);
+
+        scenario.Database.ReturnsNoRow(AlbumScenario.ReviewColumns);
+        scenario.Database.ReturnsNoRow(AlbumScenario.CreditColumns);
+        scenario.Database.ReturnsNoRow(AlbumScenario.CreditColumns);
 
         await using var session = scenario.Factory.OpenSession();
         var album = await session.Get<Album, Guid>(api, AlbumId);
@@ -61,6 +63,7 @@ public sealed class CollectionDeleteCascadeTests
         var writes = Writes(scenario);
 
         await Assert.That(writes.Select(write => write.Sql).Last()).IsEqualTo(DeleteAlbum);
+
         await Assert
             .That(
                 writes
@@ -70,6 +73,7 @@ public sealed class CollectionDeleteCascadeTests
                     .SequenceEqual(new[] { $"Guid:{removed}", $"Guid:{kept}" }.Order())
             )
             .IsTrue();
+
         await Assert.That(writes).Count().IsEqualTo(3);
     }
 
@@ -80,11 +84,13 @@ public sealed class CollectionDeleteCascadeTests
         var (removed, kept) = (Id(1), Id(2));
 
         scenario.Database.ReturnsRow(PlaylistRow(PlaylistId, "Evening"));
+
         scenario.Database.ReturnsRows(
             [("id", removed), ("note", "A"), ("playlist_id", PlaylistId)],
             [Values(kept, "B", PlaylistId)]
         );
-        scenario.Database.ReturnsNoRow(EntryColumns);
+
+        scenario.Database.ReturnsNoRow(AlbumScenario.EntryColumns);
 
         await using var session = scenario.Factory.OpenSession();
         var playlist = session.Get<Playlist, Guid>(PlaylistId)!;
@@ -96,6 +102,7 @@ public sealed class CollectionDeleteCascadeTests
         await Assert
             .That(Written(scenario).SequenceEqual([DeleteBookmark, DeletePlaylist]))
             .IsTrue();
+
         await Assert.That(Writes(scenario)[0].ParameterText).IsEqualTo($"Guid:{removed}");
     }
 
@@ -109,8 +116,8 @@ public sealed class CollectionDeleteCascadeTests
         var scenario = Open();
 
         scenario.Database.ReturnsRow(AlbumRow(AlbumId, "Kind"));
-        scenario.Database.ReturnsNoRow(ReviewColumns);
-        scenario.Database.ReturnsNoRow(TrackColumns);
+        scenario.Database.ReturnsNoRow(AlbumScenario.ReviewColumns);
+        scenario.Database.ReturnsNoRow(AlbumScenario.TrackColumns);
 
         await using var session = scenario.Factory.OpenSession();
         var album = await session.Get<Album, Guid>(api, AlbumId);
@@ -129,8 +136,8 @@ public sealed class CollectionDeleteCascadeTests
         var scenario = Open();
 
         scenario.Database.ReturnsRow(AlbumRow(AlbumId, "Kind"));
-        scenario.Database.ReturnsNoRow(ReviewColumns);
-        scenario.Database.ReturnsNoRow(TrackColumns);
+        scenario.Database.ReturnsNoRow(AlbumScenario.ReviewColumns);
+        scenario.Database.ReturnsNoRow(AlbumScenario.TrackColumns);
 
         await using var session = scenario.Factory.OpenSession();
         var album = session.Get<Album, Guid>(AlbumId)!;
@@ -178,8 +185,8 @@ public sealed class CollectionDeleteCascadeTests
         var scenario = Open();
 
         scenario.Database.ReturnsRow(TrackRow(Id(1), "So What", AlbumId));
-        scenario.Database.ReturnsNoRow(ReviewColumns);
-        scenario.Database.ReturnsNoRow(CreditColumns);
+        scenario.Database.ReturnsNoRow(AlbumScenario.ReviewColumns);
+        scenario.Database.ReturnsNoRow(AlbumScenario.CreditColumns);
 
         await using var session = scenario.Factory.OpenSession();
 
@@ -196,8 +203,8 @@ public sealed class CollectionDeleteCascadeTests
         var scenario = Open();
 
         scenario.Database.ReturnsRow(TrackRow(Id(1), "So What", AlbumId));
-        scenario.Database.ReturnsNoRow(ReviewColumns);
-        scenario.Database.ReturnsNoRow(CreditColumns);
+        scenario.Database.ReturnsNoRow(AlbumScenario.ReviewColumns);
+        scenario.Database.ReturnsNoRow(AlbumScenario.CreditColumns);
 
         await using var session = scenario.Factory.OpenSession();
         var album = new Album(AlbumId, "Kind");
@@ -216,8 +223,8 @@ public sealed class CollectionDeleteCascadeTests
         var scenario = Open();
 
         scenario.Database.ReturnsRow(TrackRow(Id(1), "So What", AlbumId));
-        scenario.Database.ReturnsNoRow(ReviewColumns);
-        scenario.Database.ReturnsNoRow(CreditColumns);
+        scenario.Database.ReturnsNoRow(AlbumScenario.ReviewColumns);
+        scenario.Database.ReturnsNoRow(AlbumScenario.CreditColumns);
 
         await using var session = scenario.Factory.OpenSession();
         var album = new Album(AlbumId, "Kind");
@@ -244,7 +251,7 @@ public sealed class CollectionDeleteCascadeTests
         scenario.Database.ReturnsRow(TrackRow(moved, "So What", AlbumId));
         scenario.Database.ReturnsRow(AlbumRow(AlbumId, "Kind"));
         scenario.Database.ReturnsRow(TrackRow(moved, "So What", AlbumId));
-        scenario.Database.ReturnsNoRow(ReviewColumns);
+        scenario.Database.ReturnsNoRow(AlbumScenario.ReviewColumns);
 
         await using var session = scenario.Factory.OpenSession();
         var track = (await session.Get<Track, Guid>(api, moved))!;

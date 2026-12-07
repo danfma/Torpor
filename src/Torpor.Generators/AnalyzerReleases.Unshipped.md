@@ -42,3 +42,4 @@ TORP0036 | Torpor.Mapping | Error | The OneToMany Cascade is not a constant of C
 TORP0037 | Torpor.Mapping | Error | Two collections name the same child back-reference
 TORP0038 | Torpor.Mapping | Error | The version is not a plain int or long
 TORP0039 | Torpor.Mapping | Error | More than one Version
+TORP0040 | Torpor.Mapping | Error | Generated column member conflicts

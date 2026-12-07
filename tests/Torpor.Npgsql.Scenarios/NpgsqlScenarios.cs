@@ -25,7 +25,7 @@ namespace Torpor.Npgsql.Scenarios;
 /// the Npgsql adapter. A suite inherits them with <c>[InheritsTests]</c> and supplies the database.
 /// Every scenario uses identifiers of its own, so scenarios run in parallel and on a reused database.
 /// </summary>
-public abstract class NpgsqlScenarios
+public abstract partial class NpgsqlScenarios
 {
     private const string SelectOrder =
         "SELECT \"id\", \"number\", \"status\", \"notes\", \"placed_at\", \"version\", \"total_amount\", \"total_currency\", \"customer_id\" "
@@ -144,6 +144,7 @@ public abstract class NpgsqlScenarios
         await Assert.That(found).IsSameReferenceAs(tracked);
         await Assert.That(found!.Title).IsEqualTo("About");
         await Assert.That(scenario.Statements).IsEqualTo($"{SelectTopic}\n{SelectTopic}");
+
         await Assert
             .That(string.Join(" | ", scenario.Binder.Parameters.Select(Describe)))
             .IsEqualTo($"String:{code} | String:{code.ToUpperInvariant()}");
@@ -1030,6 +1031,7 @@ public abstract class NpgsqlScenarios
         await Assert
             .That(scenario.Statements)
             .IsEqualTo($"{SelectOrder}\n{SelectOrderLines}\n{DeleteOrder}");
+
         await Assert.That(await scenario.Orders.FindAsync(id)).IsNull();
         await Assert.That(await session.Get<Order, OrderId>(api, OrderId.From(id))).IsNull();
     }
@@ -1158,9 +1160,11 @@ public abstract class NpgsqlScenarios
             );
 
         await Assert.That(await scenario.Orders.FindAsync(added)).IsNotNull();
+
         await Assert
             .That((await scenario.Orders.FindAsync(updated))!.Notes)
             .IsEqualTo("keep upright");
+
         await Assert.That(await scenario.Orders.FindAsync(deleted)).IsNull();
     }
 

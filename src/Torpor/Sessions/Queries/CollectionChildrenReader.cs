@@ -54,10 +54,10 @@ internal sealed class CollectionChildrenReader
         var command = SelectOf(select, ownerKey, owner);
         var staged = EntityQueryRun.Stages(_origin);
 
-        var children = EntityQueryRun.Run<IList<TChild>, EntityList<TChild>>(
+        var children = EntityQueryRun.Run<IList<TChild>, EntityList<TChild, EntityRows<TChild>>>(
             _origin,
             command,
-            new EntityList<TChild>(RowsOf<TChild>(select).Staged(staged)),
+            new EntityList<TChild, EntityRows<TChild>>(RowsOf<TChild>(select).Staged(staged)),
             staged
         );
 
@@ -81,10 +81,10 @@ internal sealed class CollectionChildrenReader
         var staged = EntityQueryRun.Stages(_origin);
 
         var children = await EntityQueryRun
-            .RunAsync<IList<TChild>, EntityList<TChild>>(
+            .RunAsync<IList<TChild>, EntityList<TChild, EntityRows<TChild>>>(
                 _origin,
                 command,
-                new EntityList<TChild>(RowsOf<TChild>(select).Staged(staged)),
+                new EntityList<TChild, EntityRows<TChild>>(RowsOf<TChild>(select).Staged(staged)),
                 staged,
                 cancellationToken
             )

@@ -162,6 +162,7 @@ public sealed class CollectionCascadeTests
             .Throws<InvalidOperationException>()
             .WithMessageContaining("_tracks")
             .And.WithMessageContaining("Set both sides");
+
         await Assert.That(scenario.Database.Commands).IsEmpty();
     }
 
@@ -183,6 +184,7 @@ public sealed class CollectionCascadeTests
             .Throws<InvalidOperationException>()
             .WithMessageContaining(OtherAlbumId.ToString())
             .And.WithMessageContaining(AlbumId.ToString());
+
         await Assert.That(scenario.Database.Commands).IsEmpty();
     }
 
@@ -218,7 +220,7 @@ public sealed class CollectionCascadeTests
 
         scenario.Database.ReturnsRow(AlbumRow(AlbumId, "Kind"));
         scenario.Database.ReturnsRow(TrackRow(Id(1), "So What", AlbumId));
-        scenario.Database.ReturnsNoRow(ReviewColumns);
+        scenario.Database.ReturnsNoRow(AlbumScenario.ReviewColumns);
         scenario.Database.ReturnsRow([("id", credit), ("name", "Miles"), ("track_id", Id(1))]);
 
         await using var session = scenario.Factory.OpenSession();
@@ -233,6 +235,7 @@ public sealed class CollectionCascadeTests
         await Assert
             .That(Written(scenario).SequenceEqual([DeleteCredit, DeleteTrack, DeleteAlbum]))
             .IsTrue();
+
         await Assert.That(Sent(scenario)).Contains(SelectTracksOfAlbum);
         await Assert.That(Sent(scenario)).Contains(SelectCreditsOfTrack);
         await Assert.That(Sent(scenario)).DoesNotContain(SelectGuestsOfAlbum);
@@ -244,8 +247,8 @@ public sealed class CollectionCascadeTests
         var scenario = Open();
 
         scenario.Database.ReturnsRow(AlbumRow(AlbumId, "Kind"));
-        scenario.Database.ReturnsNoRow(TrackColumns);
-        scenario.Database.ReturnsNoRow(ReviewColumns);
+        scenario.Database.ReturnsNoRow(AlbumScenario.TrackColumns);
+        scenario.Database.ReturnsNoRow(AlbumScenario.ReviewColumns);
 
         await using var session = scenario.Factory.OpenSession();
         var album = session.Get<Album, Guid>(AlbumId)!;
@@ -301,11 +304,13 @@ public sealed class CollectionCascadeTests
         var removed = Id(1);
 
         scenario.Database.ReturnsRow(AlbumRow(AlbumId, "Kind"));
+
         scenario.Database.ReturnsRows(
             TrackRow(removed, "So What", AlbumId),
             [Values(Id(2), "Freddie", AlbumId)]
         );
-        scenario.Database.ReturnsNoRow(CreditColumns);
+
+        scenario.Database.ReturnsNoRow(AlbumScenario.CreditColumns);
 
         await using var session = scenario.Factory.OpenSession();
         var album = session.Get<Album, Guid>(AlbumId)!;
@@ -328,12 +333,14 @@ public sealed class CollectionCascadeTests
         var scenario = Open();
 
         scenario.Database.ReturnsRow(AlbumRow(AlbumId, "Kind"));
+
         scenario.Database.ReturnsRows(
             TrackRow(Id(1), "So What", AlbumId),
             [Values(Id(2), "Freddie", AlbumId)]
         );
-        scenario.Database.ReturnsNoRow(CreditColumns);
-        scenario.Database.ReturnsNoRow(CreditColumns);
+
+        scenario.Database.ReturnsNoRow(AlbumScenario.CreditColumns);
+        scenario.Database.ReturnsNoRow(AlbumScenario.CreditColumns);
 
         await using var session = scenario.Factory.OpenSession();
         var album = session.Get<Album, Guid>(AlbumId)!;
@@ -354,7 +361,7 @@ public sealed class CollectionCascadeTests
         var scenario = Open();
 
         scenario.Database.ReturnsRow(PinboardRow(PinboardId, "Wall"));
-        scenario.Database.ReturnsNoRow(PinColumns);
+        scenario.Database.ReturnsNoRow(AlbumScenario.PinColumns);
 
         await using var session = scenario.Factory.OpenSession();
         var pinboard = session.Get<Pinboard, Guid>(PinboardId)!;
@@ -408,6 +415,7 @@ public sealed class CollectionCascadeTests
             .Throws<InvalidOperationException>()
             .WithMessageContaining("_tracks")
             .And.WithMessageContaining("replaced");
+
         await Assert.That(Written(scenario)).IsEmpty();
     }
 
@@ -449,6 +457,7 @@ public sealed class CollectionCascadeTests
             .Throws<InvalidOperationException>()
             .WithMessageContaining("Track")
             .And.WithMessageContaining("_tracks");
+
         await Assert.That(Written(scenario)).IsEmpty();
     }
 
@@ -470,6 +479,7 @@ public sealed class CollectionCascadeTests
             .That(() => session.Flush())
             .Throws<InvalidOperationException>()
             .WithMessageContaining("must not be shared");
+
         await Assert.That(scenario.Database.Commands).IsEmpty();
     }
 
@@ -517,6 +527,7 @@ public sealed class CollectionCascadeTests
         var track = album.Tracks.Single();
 
         album.RemoveTrack(track);
+
         scenario.Database.FailsCommand(
             successes: 0,
             failure: new FakeDbException("deadlock", "40P01")
@@ -558,8 +569,8 @@ public sealed class CollectionCascadeTests
 
         scenario.Database.ReturnsRow(AlbumRow(AlbumId, "Kind"));
         scenario.Database.ReturnsRow(TrackRow(Id(1), "Of another album", OtherAlbumId));
-        scenario.Database.ReturnsNoRow(ReviewColumns);
-        scenario.Database.ReturnsNoRow(CreditColumns);
+        scenario.Database.ReturnsNoRow(AlbumScenario.ReviewColumns);
+        scenario.Database.ReturnsNoRow(AlbumScenario.CreditColumns);
 
         await using var session = scenario.Factory.OpenSession();
         var album = session.Get<Album, Guid>(AlbumId)!;
@@ -607,6 +618,7 @@ public sealed class CollectionCascadeTests
         var scenario = Open();
 
         scenario.Database.ReturnsRow(PlaylistRow(PlaylistId, "Evening"));
+
         scenario.Database.ReturnsRow([
             ("id", Id(1)),
             ("text", "Stored"),
@@ -629,7 +641,7 @@ public sealed class CollectionCascadeTests
         var scenario = Open();
 
         scenario.Database.ReturnsRow(AlbumRow(AlbumId, "Kind"));
-        scenario.Database.ReturnsNoRow(GuestColumns);
+        scenario.Database.ReturnsNoRow(AlbumScenario.GuestColumns);
 
         await using var session = scenario.Factory.OpenSession();
         var album = session.Get<Album, Guid>(AlbumId)!;
@@ -648,8 +660,8 @@ public sealed class CollectionCascadeTests
         var scenario = Open();
 
         scenario.Database.ReturnsRow(AlbumRow(AlbumId, "Kind"));
-        scenario.Database.ReturnsNoRow(TrackColumns);
-        scenario.Database.ReturnsNoRow(ReviewColumns);
+        scenario.Database.ReturnsNoRow(AlbumScenario.TrackColumns);
+        scenario.Database.ReturnsNoRow(AlbumScenario.ReviewColumns);
 
         await using var session = scenario.Factory.OpenSession();
         var album = session.Get<Album, Guid>(AlbumId)!;
@@ -667,8 +679,8 @@ public sealed class CollectionCascadeTests
         var scenario = Open();
 
         scenario.Database.ReturnsRow(AlbumRow(AlbumId, "Kind"));
-        scenario.Database.ReturnsNoRow(ReviewColumns);
-        scenario.Database.ReturnsNoRow(CreditColumns);
+        scenario.Database.ReturnsNoRow(AlbumScenario.ReviewColumns);
+        scenario.Database.ReturnsNoRow(AlbumScenario.CreditColumns);
 
         await using var session = scenario.Factory.OpenSession();
         var album = session.Get<Album, Guid>(AlbumId)!;
@@ -682,6 +694,7 @@ public sealed class CollectionCascadeTests
             .That(() => session.Flush())
             .Throws<InvalidOperationException>()
             .WithMessageContaining("replaced");
+
         await Assert.That(Written(scenario)).IsEmpty();
     }
 
@@ -692,8 +705,8 @@ public sealed class CollectionCascadeTests
 
         scenario.Database.ReturnsRow(AlbumRow(AlbumId, "Kind"));
         scenario.Database.ReturnsRow(AlbumRow(OtherAlbumId, "Blue"));
-        scenario.Database.ReturnsNoRow(TrackColumns);
-        scenario.Database.ReturnsNoRow(ReviewColumns);
+        scenario.Database.ReturnsNoRow(AlbumScenario.TrackColumns);
+        scenario.Database.ReturnsNoRow(AlbumScenario.ReviewColumns);
 
         await using var session = scenario.Factory.OpenSession();
         var first = session.Get<Album, Guid>(AlbumId)!;
@@ -706,6 +719,7 @@ public sealed class CollectionCascadeTests
             .That(() => session.Flush())
             .Throws<InvalidOperationException>()
             .WithMessageContaining("must not be shared");
+
         await Assert.That(scenario.Database.Commands).Count().IsEqualTo(2);
     }
 
@@ -717,7 +731,7 @@ public sealed class CollectionCascadeTests
 
         scenario.Database.ReturnsRow(AlbumRow(AlbumId, "Kind"));
         scenario.Database.ReturnsRow(TrackRow(removed, "So What", AlbumId));
-        scenario.Database.ReturnsNoRow(CreditColumns);
+        scenario.Database.ReturnsNoRow(AlbumScenario.CreditColumns);
 
         await using var session = scenario.Factory.OpenSession();
         var album = session.Get<Album, Guid>(AlbumId)!;
@@ -749,6 +763,7 @@ public sealed class CollectionCascadeTests
             .Throws<InvalidOperationException>()
             .WithMessageContaining("_guests")
             .And.WithMessageContaining("Set both sides");
+
         await Assert.That(scenario.Database.Commands).IsEmpty();
     }
 

@@ -202,7 +202,12 @@ internal abstract class EntityTracker<TEntity>
     /// </param>
     /// <returns>The tracked entity.</returns>
     /// <exception cref="InvalidOperationException">The row's key reads as null.</exception>
-    public abstract TEntity Materialize(DbDataReader reader, ColumnMap columns, out bool added);
+    public abstract TEntity Materialize<TColumns>(
+        DbDataReader reader,
+        TColumns columns,
+        out bool added
+    )
+        where TColumns : struct, IColumnMap;
 
     /// <summary>
     /// <see cref="Materialize"/> for the call that opened the staging set (ADR-0006, Decision 9):
@@ -221,11 +226,12 @@ internal abstract class EntityTracker<TEntity>
     /// No staging set is open, the row's key reads as null, or a converter added the row's key
     /// while it hydrated.
     /// </exception>
-    public abstract TEntity MaterializeStaged(
+    public abstract TEntity MaterializeStaged<TColumns>(
         DbDataReader reader,
-        ColumnMap columns,
+        TColumns columns,
         out bool added
-    );
+    )
+        where TColumns : struct, IColumnMap;
 
     /// <summary>
     /// Opens the staging set of one query call (ADR-0006, Decision 9): until it is published or
@@ -397,7 +403,11 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
         return entity;
     }
 
-    public override TEntity Materialize(DbDataReader reader, ColumnMap columns, out bool added)
+    public override TEntity Materialize<TColumns>(
+        DbDataReader reader,
+        TColumns columns,
+        out bool added
+    )
     {
         var id = TPersistence.ReadId(reader, columns) ?? throw NullKey();
 
@@ -416,15 +426,16 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
         return entity;
     }
 
-    public override TEntity MaterializeStaged(
+    public override TEntity MaterializeStaged<TColumns>(
         DbDataReader reader,
-        ColumnMap columns,
+        TColumns columns,
         out bool added
     )
     {
         var staged = _staged is { IsOpen: true } open
             ? open
             : throw new InvalidOperationException("No staging set is open for this query.");
+
         var id = TPersistence.ReadId(reader, columns) ?? throw NullKey();
 
         if (_entries.TryFindIndex(id, out var index))
@@ -593,6 +604,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
             }
 
             var entity = _entries.EntityAt(index);
+
             var mode = state switch
             {
                 EntryState.Removed => CascadeMode.Removed,
@@ -864,13 +876,14 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
     /// instance; a new row is hydrated, then the identity map is probed again, because a converter
     /// may have added the row's key while it hydrated, and only then staged.
     /// </summary>
-    private TEntity Stage(
+    private TEntity Stage<TColumns>(
         StagedEntities<TEntity, TId, TSnapshot> staged,
         DbDataReader reader,
-        ColumnMap columns,
+        TColumns columns,
         TId id,
         out bool added
     )
+        where TColumns : struct, IColumnMap
     {
         if (staged.TryFind(id, out var duplicate))
         {

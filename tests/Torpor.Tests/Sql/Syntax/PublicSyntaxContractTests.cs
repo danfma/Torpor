@@ -96,16 +96,20 @@ public sealed class PublicSyntaxContractTests
         await Assert
             .That(string.Join(", ", PublicTypes.Select(type => type.Name)))
             .IsEqualTo(
-                "Assignment, ColumnReference, Conjunction, DeleteStatement, Equality, ISqlDialect, InsertStatement, "
-                    + "ParameterReference, SelectStatement, SqlExpression, SqlStatement, "
-                    + "SqlTextWriter, UpdateStatement"
+                "AscendingOrder, Assignment, ColumnReference, Conjunction, CountStatement, DeleteStatement, "
+                    + "DescendingOrder, Disjunction, Equality, FalsePredicate, GreaterThan, GreaterThanOrEqual, "
+                    + "ISqlDialect, InPredicate, Inequality, InsertStatement, IsNotNull, IsNull, LessThan, "
+                    + "LessThanOrEqual, Like, Negation, ParameterReference, SelectStatement, SqlExpression, "
+                    + "SqlOrder, SqlStatement, SqlTextWriter, UpdateStatement"
             );
     }
 
     [Test]
     public async Task KeepsTheNodeBaseConstructorsInternal()
     {
-        foreach (var type in new[] { typeof(SqlStatement), typeof(SqlExpression) })
+        foreach (
+            var type in new[] { typeof(SqlStatement), typeof(SqlExpression), typeof(SqlOrder) }
+        )
         {
             var constructors = type.GetConstructors(
                 BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic
@@ -127,6 +131,7 @@ public sealed class PublicSyntaxContractTests
                 && (
                     typeof(SqlStatement).IsAssignableFrom(type)
                     || typeof(SqlExpression).IsAssignableFrom(type)
+                    || typeof(SqlOrder).IsAssignableFrom(type)
                 )
             )
         );
@@ -151,6 +156,7 @@ public sealed class PublicSyntaxContractTests
                 && (
                     typeof(SqlStatement).IsAssignableFrom(type)
                     || typeof(SqlExpression).IsAssignableFrom(type)
+                    || typeof(SqlOrder).IsAssignableFrom(type)
                 )
             )
             .Select(type => type.Name)
@@ -171,6 +177,7 @@ public sealed class PublicSyntaxContractTests
 
         await Assert.That(string.Join(", ", written)).IsEqualTo(string.Join(", ", nodes));
         await Assert.That(written.Count()).IsEqualTo(writes.Length);
+
         await Assert
             .That(typeof(ISqlDialect).GetMethods().All(method => method.IsAbstract))
             .IsTrue();
@@ -184,6 +191,78 @@ public sealed class PublicSyntaxContractTests
             .OrderBy(type => type.Name, StringComparer.Ordinal)
             .SelectMany(PublicSurface.Of);
 
-        await Assert.That(string.Join("\n", surface)).IsEqualTo(string.Join("\n", PublicMembers));
+        var expected = PublicMembers.Concat(CriteriaMembers()).Order(StringComparer.Ordinal);
+
+        await Assert
+            .That(string.Join("\n", surface.Order(StringComparer.Ordinal)))
+            .IsEqualTo(string.Join("\n", expected));
+    }
+
+    private static System.Collections.Generic.IEnumerable<string> CriteriaMembers()
+    {
+        var binary = (string[])
+            [
+                "GreaterThan",
+                "GreaterThanOrEqual",
+                "Inequality",
+                "LessThan",
+                "LessThanOrEqual",
+                "Like",
+            ];
+
+        var unary = new[] { "IsNotNull", "IsNull", "Negation" };
+        var orders = new[] { "AscendingOrder", "DescendingOrder" };
+
+        var nodes = (string[])
+            [
+                .. binary,
+                .. unary,
+                .. orders,
+                "CountStatement",
+                "Disjunction",
+                "FalsePredicate",
+                "InPredicate",
+            ];
+
+        foreach (var node in nodes)
+        {
+            yield return $"{node}.override Void Accept(SqlTextWriter)";
+            yield return $"ISqlDialect.abstract Void Write({node}, SqlTextWriter)";
+            yield return $"PostgreSqlDialect.Void Write({node}, SqlTextWriter)";
+        }
+
+        foreach (var node in binary)
+        {
+            yield return $"{node}.SqlExpression Left {{ get; }}";
+            yield return $"{node}.SqlExpression Right {{ get; }}";
+            yield return $"{node}.static {node} Of(SqlExpression, SqlExpression)";
+        }
+
+        foreach (var node in unary)
+        {
+            yield return $"{node}.SqlExpression Operand {{ get; }}";
+            yield return $"{node}.static {node} Of(SqlExpression)";
+        }
+
+        foreach (var node in orders)
+        {
+            yield return $"{node}.ColumnReference Column {{ get; }}";
+            yield return $"{node}.static {node} Of(ColumnReference)";
+        }
+
+        yield return "CountStatement.SqlExpression? Where { get; }";
+        yield return "CountStatement.String Table { get; }";
+        yield return "CountStatement.static CountStatement From(String, SqlExpression?)";
+        yield return "Disjunction.ReadOnlySpan<SqlExpression> Terms { get; }";
+        yield return "Disjunction.static Disjunction Of(ReadOnlySpan<SqlExpression>)";
+        yield return "FalsePredicate.static FalsePredicate Create()";
+        yield return "InPredicate.SqlExpression Operand { get; }";
+        yield return "InPredicate.ReadOnlySpan<SqlExpression> Values { get; }";
+        yield return "InPredicate.static InPredicate Of(SqlExpression, ReadOnlySpan<SqlExpression>)";
+        yield return "SelectStatement.ReadOnlySpan<SqlOrder> OrderBy { get; }";
+        yield return "SelectStatement.ParameterReference? Limit { get; }";
+        yield return "SelectStatement.ParameterReference? Offset { get; }";
+        yield return "SelectStatement.static SelectStatement From(String, ReadOnlySpan<ColumnReference>, SqlExpression?, ReadOnlySpan<SqlOrder>, ParameterReference?, ParameterReference?)";
+        yield return "SqlOrder.abstract Void Accept(SqlTextWriter)";
     }
 }

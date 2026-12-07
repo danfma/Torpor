@@ -98,6 +98,49 @@ public sealed class VersionMappingTests
     }
 
     [Test]
+    public async Task VersionedMappingsExposeTypedCriteriaColumnsWithoutChangingTheVersionShape()
+    {
+        var ledger = Persistence(Mappings, "LedgerMapping");
+        var journal = Persistence(Mappings, "JournalMapping");
+        var (run, output) = Run(Mappings);
+
+        var ledgerColumns = run
+            .GeneratedTrees.Single(tree =>
+                tree.FilePath.EndsWith(
+                    "LedgerMapping.Columns.g.cs",
+                    System.StringComparison.Ordinal
+                )
+            )
+            .ToString();
+
+        var journalColumns = run
+            .GeneratedTrees.Single(tree =>
+                tree.FilePath.EndsWith(
+                    "JournalMapping.Columns.g.cs",
+                    System.StringComparison.Ordinal
+                )
+            )
+            .ToString();
+
+        await Assert.That(Problems(output)).IsEmpty();
+        await Assert.That(ledger).Contains("CriteriaShape => CachedShape;");
+        await Assert.That(ledger).Contains("new string[] { \"id\" }, \"version\");");
+        await Assert.That(ledgerColumns).Contains("Column<global::Shop.Ledger, int> Version");
+        await Assert.That(ledgerColumns).Contains(".Generated(LedgerPersistence.CriteriaShape, 2,");
+        await Assert.That(ledgerColumns).Contains("TextColumn<global::Shop.Ledger, string> Name");
+        await Assert.That(journal).Contains("new string[] { \"id\" }, \"rev\");");
+        await Assert.That(journalColumns).Contains("Column<global::Shop.Journal, long> Revision");
+
+        await Assert
+            .That(journalColumns)
+            .Contains(".Generated(JournalPersistence.CriteriaShape, 1,");
+
+        await Assert
+            .That(journalColumns)
+            .Contains("TextColumn<global::Shop.Journal, string> Title");
+    }
+
+    [Test]
     public async Task AnUnversionedShapeHasNoVersionColumn()
     {
         var plain = Persistence(Mappings, "PlainMapping");
@@ -126,6 +169,7 @@ public sealed class VersionMappingTests
             "unchecked(Accessors.Version(entity) + 1)",
             System.StringComparison.Ordinal
         );
+
         var key = update.IndexOf("Accessors.Id(entity)", System.StringComparison.Ordinal);
         var old = update.LastIndexOf("Accessors.Version(entity)", System.StringComparison.Ordinal);
 
@@ -134,6 +178,7 @@ public sealed class VersionMappingTests
             .IsGreaterThan(
                 update.IndexOf("Accessors.Name(entity)", System.StringComparison.Ordinal)
             );
+
         await Assert.That(key).IsGreaterThan(next);
         await Assert.That(old).IsGreaterThan(key);
         await Assert.That(update).DoesNotContain("case 2:");
@@ -147,6 +192,7 @@ public sealed class VersionMappingTests
         await Assert
             .That(Between(ledger, ".BindVersion(", "AdvanceVersion"))
             .Contains("Accessors.Version(entity)");
+
         await Assert
             .That(Between(ledger, ".AdvanceVersion(", "Verify"))
             .Contains("unchecked { Accessors.Version(entity)++; }");
@@ -160,6 +206,7 @@ public sealed class VersionMappingTests
         await Assert
             .That(Between(plain, ".BindVersion(", "AdvanceVersion"))
             .DoesNotContain("sink.Add");
+
         await Assert.That(Between(plain, ".AdvanceVersion(", "Verify")).DoesNotContain("++");
     }
 
@@ -186,6 +233,7 @@ public sealed class VersionMappingTests
         // Only the mapping diagnostic: the member is emitted as a plain one, with no version code
         // that would not compile for its type.
         await Assert.That(Ids(run)).IsEquivalentTo(["TORP0038"]);
+
         await Assert
             .That(
                 Problems(output)
@@ -262,7 +310,12 @@ public sealed class VersionMappingTests
     {
         var (run, _) = Run(mappings);
 
-        return run.GeneratedTrees.Single(tree => tree.FilePath.Contains(mapping)).ToString();
+        // A mapping also emits .Columns.g.cs; select only its persistence/snapshot source.
+        return run
+            .GeneratedTrees.Single(tree =>
+                tree.FilePath.EndsWith($"{mapping}.g.cs", System.StringComparison.Ordinal)
+            )
+            .ToString();
     }
 
     private static List<string> Ids(GeneratorDriverRunResult run) =>

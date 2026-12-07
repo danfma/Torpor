@@ -68,6 +68,8 @@ internal static class GeneratedCodeNames
     /// <summary>Suffix of the persistence class: <c>Order</c> gives <c>OrderPersistence</c>.</summary>
     public const string PersistenceSuffix = "Persistence";
 
+    public const string CriteriaSuffix = "Columns";
+
     /// <summary>The per-assembly class with <c>AddTo(MappingCatalog)</c> and <c>VerifyAll()</c>.</summary>
     public const string Registry = "TorporMappings";
 
@@ -85,6 +87,11 @@ internal static class GeneratedCodeNames
     public static string SnapshotTypeOf(string typeStem) => typeStem + SnapshotSuffix;
 
     public static string PersistenceTypeOf(string typeStem) => typeStem + PersistenceSuffix;
+
+    public static string CriteriaTypeOf(string typeStem) => typeStem + CriteriaSuffix;
+
+    public static ImmutableHashSet<string> ReservedCriteriaNames(string typeStem) =>
+        ImmutableHashSet.Create(StringComparer.Ordinal, CriteriaTypeOf(typeStem), ToProvider);
 
     /// <summary>
     /// Names no accessor may take: an accessor named after the class that declares it, after the

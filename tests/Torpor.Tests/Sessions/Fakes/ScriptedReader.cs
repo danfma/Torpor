@@ -17,7 +17,7 @@ internal sealed class ScriptedReader(ScriptedDriver driver) : DbDataReader
 {
     private int _reads;
 
-    public override int FieldCount => 0;
+    public override int FieldCount => driver.Scalar is null ? 0 : 1;
 
     public override bool HasRows => driver.Rows > 0;
 
@@ -52,7 +52,8 @@ internal sealed class ScriptedReader(ScriptedDriver driver) : DbDataReader
 
     public override bool IsDBNull(int ordinal) => throw new NotSupportedException();
 
-    public override object GetValue(int ordinal) => throw new NotSupportedException();
+    public override object GetValue(int ordinal) =>
+        driver.Scalar ?? throw new NotSupportedException();
 
     public override string GetName(int ordinal) => throw new NotSupportedException();
 
@@ -104,7 +105,7 @@ internal sealed class ScriptedReader(ScriptedDriver driver) : DbDataReader
 
     public override int GetInt32(int ordinal) => throw new NotSupportedException();
 
-    public override long GetInt64(int ordinal) => throw new NotSupportedException();
+    public override long GetInt64(int ordinal) => (long)GetValue(ordinal);
 
     public override string GetString(int ordinal) => throw new NotSupportedException();
 

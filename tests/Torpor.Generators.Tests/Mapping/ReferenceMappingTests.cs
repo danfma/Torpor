@@ -114,6 +114,7 @@ public sealed class ReferenceMappingTests
         await Assert
             .That(source)
             .Contains("""new string[] { "id", "customer_id", "referrer_customer" },""");
+
         await Assert.That(source).DoesNotContain("EntityReference");
     }
 
@@ -131,6 +132,7 @@ public sealed class ReferenceMappingTests
                     + "new global::Torpor.Sessions.Associations.ManyToOneEdge(typeof(global::Shop.Customer), \"customer_id\"), "
                     + "new global::Torpor.Sessions.Associations.ManyToOneEdge(typeof(global::Shop.Customer), \"referrer_customer\") });"
             );
+
         await Assert.That(source).Contains(".Associations => CachedAssociations;");
     }
 
@@ -153,6 +155,7 @@ public sealed class ReferenceMappingTests
             .Contains(
                 "FromProvider<global::Shop.Persistence.CustomerIdConverter, global::Shop.CustomerId, global::System.Guid>"
             );
+
         await Assert
             .That(source)
             .Contains(
@@ -179,6 +182,7 @@ public sealed class ReferenceMappingTests
             .Contains(
                 "Column customer_id of orders is NULL but field _customer (Shop.Customer) is not nullable"
             );
+
         await Assert
             .That(source)
             .Contains(
@@ -203,6 +207,7 @@ public sealed class ReferenceMappingTests
         await Assert
             .That(source)
             .Contains("loaders.Reference<global::Shop.Customer, global::Shop.CustomerId>(0)");
+
         await Assert
             .That(source)
             .Contains("loaders.Reference<global::Shop.Customer, global::Shop.CustomerId>(1)");
@@ -217,6 +222,7 @@ public sealed class ReferenceMappingTests
         await Assert.That(source).DoesNotContain("loaders.Reference<");
         await Assert.That(source).DoesNotContain("CachedAssociations");
         await Assert.That(source).DoesNotContain("ManyToOneEdge");
+
         await Assert
             .That(source)
             .Contains(
@@ -300,6 +306,7 @@ public sealed class ReferenceMappingTests
 
         await Assert.That(driver.GetRunResult().Diagnostics).IsEmpty();
         await Assert.That(Problems(output)).IsEmpty();
+
         await Assert
             .That(source)
             .Contains(
@@ -379,6 +386,7 @@ public sealed class ReferenceMappingTests
         // name the LazyRef of the entity's assembly, one holder per persistence, and Verify() probes
         // each field's real type at startup.
         var foreign = LazyRefHarness.Generate("Foreign", null, "namespace Foreign;").Output;
+
         var foreignReference = MetadataReference.CreateFromImage(
             GeneratorHarness.Emit(
                 foreign,
@@ -396,18 +404,21 @@ public sealed class ReferenceMappingTests
 
         var compilation = GeneratorHarness.CompilationAgainst(domain, Mappings, OrderMapping);
         var run = GeneratorHarness.Driver().RunGenerators(compilation).GetRunResult();
+
         var source = run
-            .GeneratedTrees.Single(tree => tree.FilePath.Contains("OrderMapping"))
+            .GeneratedTrees.Single(tree => tree.FilePath.Contains("OrderMapping.g.cs"))
             .ToString();
 
         await Assert.That(Ids(run)).IsEmpty();
         await Assert.That(Count(source, "public static class LazyRefState<")).IsEqualTo(1);
         await Assert.That(source).DoesNotContain("Foreign.LazyLoading");
+
         await Assert
             .That(source)
             .Contains(
                 "ref global::Shop.LazyLoading.LazyRef<global::Shop.Customer, global::Shop.CustomerId> Referrer("
             );
+
         await Assert.That(source).Contains("ProbeField(problems, \"field _referrer");
     }
 
@@ -445,6 +456,7 @@ public sealed class ReferenceMappingTests
                 .Replace("public static System.Guid FromProvider(Guid value) => new(value);", ""),
             OrderMapping.Replace("CustomerId", "System.Guid")
         );
+
         var run = GeneratorHarness.Driver().RunGenerators(compilation).GetRunResult();
 
         await Assert.That(other).IsNotNull();
@@ -525,6 +537,7 @@ public sealed class ReferenceMappingTests
         var (run, output) = Run(Mappings, oblivious);
 
         await Assert.That(Ids(run).Distinct()).IsEquivalentTo(["TORP0020"]);
+
         await Assert
             .That(Problems(output).Where(problem => !problem.Contains("TORP0020")))
             .IsEmpty();
@@ -582,6 +595,7 @@ public sealed class ReferenceMappingTests
             .ToList();
 
         await Assert.That(reasons).IsNotEmpty();
+
         await Assert
             .That(
                 reasons.All(reason =>
@@ -615,7 +629,7 @@ public sealed class ReferenceMappingTests
 
         return run
             .GeneratedTrees.Single(tree =>
-                tree.FilePath.Contains(type.Replace("Persistence", "Mapping"))
+                tree.FilePath.Contains(type.Replace("Persistence", "Mapping") + ".g.cs")
             )
             .ToString();
     }

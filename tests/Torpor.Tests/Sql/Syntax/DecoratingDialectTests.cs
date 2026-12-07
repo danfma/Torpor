@@ -41,6 +41,50 @@ public sealed class DecoratingDialectTests
     {
         private static readonly PostgreSqlDialect Inner = PostgreSqlDialect.Instance;
 
+        public void Write(Inequality expression, SqlTextWriter writer) =>
+            Inner.Write(expression, writer);
+
+        public void Write(LessThan expression, SqlTextWriter writer) =>
+            Inner.Write(expression, writer);
+
+        public void Write(LessThanOrEqual expression, SqlTextWriter writer) =>
+            Inner.Write(expression, writer);
+
+        public void Write(GreaterThan expression, SqlTextWriter writer) =>
+            Inner.Write(expression, writer);
+
+        public void Write(GreaterThanOrEqual expression, SqlTextWriter writer) =>
+            Inner.Write(expression, writer);
+
+        public void Write(Like expression, SqlTextWriter writer) => Inner.Write(expression, writer);
+
+        public void Write(IsNull expression, SqlTextWriter writer) =>
+            Inner.Write(expression, writer);
+
+        public void Write(IsNotNull expression, SqlTextWriter writer) =>
+            Inner.Write(expression, writer);
+
+        public void Write(Negation expression, SqlTextWriter writer) =>
+            Inner.Write(expression, writer);
+
+        public void Write(FalsePredicate expression, SqlTextWriter writer) =>
+            Inner.Write(expression, writer);
+
+        public void Write(Disjunction expression, SqlTextWriter writer) =>
+            Inner.Write(expression, writer);
+
+        public void Write(InPredicate expression, SqlTextWriter writer) =>
+            Inner.Write(expression, writer);
+
+        public void Write(AscendingOrder expression, SqlTextWriter writer) =>
+            Inner.Write(expression, writer);
+
+        public void Write(DescendingOrder expression, SqlTextWriter writer) =>
+            Inner.Write(expression, writer);
+
+        public void Write(CountStatement expression, SqlTextWriter writer) =>
+            Inner.Write(expression, writer);
+
         public string QuoteIdentifier(string identifier) => Inner.QuoteIdentifier(identifier);
 
         public void Write(SelectStatement statement, SqlTextWriter writer) =>

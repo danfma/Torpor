@@ -38,9 +38,11 @@ internal sealed class PersistenceEmitter
         _map = map;
 
         _members = map
-            .Members.Zip(map.FirstOrdinals, (member, ordinal) =>
-                new MemberEmission(member, MemberWriter.For(member), ordinal)
-            )
+            .Members.Select(member => new MemberEmission(
+                member,
+                MemberWriter.For(member),
+                map.PhysicalOrdinalOf(member)
+            ))
             .ToList();
 
         _collections = map
@@ -122,6 +124,7 @@ internal sealed class PersistenceEmitter
         _code.Line();
         _code.Line(InheritDoc);
         _code.Line($"static {TorporRuntime.EntityShape} {Contract}.Shape => {CachedShape};");
+        _code.Line($"internal static {TorporRuntime.EntityShape} CriteriaShape => {CachedShape};");
         _code.Line();
         WriteAssociations();
         _code.Line();
@@ -169,6 +172,7 @@ internal sealed class PersistenceEmitter
         _code.Line($"    {TorporRuntime.EntityShape}.Create(");
         _code.Line($"        {GeneratedSyntax.Literal(_map.Table)},");
         _code.Line($"        new string[] {{ {columns} }},");
+
         _code.Line(
             _map.Version is { } version
                 ? $"        new string[] {{ {key} }}, {GeneratedSyntax.Literal(version.Columns[0].ColumnName)});"
@@ -198,9 +202,11 @@ internal sealed class PersistenceEmitter
         }
 
         _code.Line();
+
         _code.Line(
             $"private static readonly {TorporRuntime.EntityAssociations} {CachedAssociations} ="
         );
+
         _code.Line($"    {TorporRuntime.EntityAssociations}.Create(");
 
         if (collections.Length == 0)
@@ -222,6 +228,7 @@ internal sealed class PersistenceEmitter
                 : $"{TorporRuntime.EntityAssociations}.None";
 
         _code.Line(InheritDoc);
+
         _code.Line(
             $"static {TorporRuntime.EntityAssociations} {Contract}.Associations => {associations};"
         );
@@ -307,6 +314,7 @@ internal sealed class PersistenceEmitter
     private void WriteChanges()
     {
         var parameters = $"{_map.EntityType} entity, in {_map.SnapshotType} snapshot";
+
         var compared = _members
             .Where(member => !member.Map.IsIdentity && !member.Map.IsVersion)
             .ToList();
@@ -506,6 +514,7 @@ internal sealed class PersistenceEmitter
     private void WriteVerification()
     {
         var writers = _members.Select(member => member.Writer).ToList();
+
         var verification = new MappingVerificationWriter(
             _code,
             _map,
