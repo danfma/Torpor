@@ -151,9 +151,38 @@ public interface ISession : IDisposable, IAsyncDisposable
         where TEntity : class;
 
     /// <summary>
-    /// Writes pending changes: inserts added entities and updates only the changed columns of
-    /// tracked ones. A clean entity issues no command, and a flush with nothing to write opens
-    /// neither a connection nor a transaction.
+    /// Marks an entity for deletion, so the next flush deletes its row. Performs no I/O, which is
+    /// why it has no asynchronous form.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Until the flush, <c>Get</c> of the entity's identifier returns <see langword="null"/> without
+    /// a query, and changes to the instance are not written. <see cref="Add{TEntity}"/> of the same
+    /// instance cancels the delete. Deleting an entity that was added and not yet flushed cancels its
+    /// insert and sends no SQL. Deleting twice does nothing the second time.
+    /// </para>
+    /// <para>
+    /// An instance the session does not track is deleted by its identifier, without loading the row;
+    /// a row that does not exist is not an error. See ADR-0007 for the rules and their deviations
+    /// from NHibernate.
+    /// </para>
+    /// </remarks>
+    /// <typeparam name="TEntity">The entity type.</typeparam>
+    /// <param name="entity">The entity.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="entity"/> is null.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The entity has no mapping in the factory, another instance with the same identifier is
+    /// tracked or being read by a query, a flush is writing the entity, or the session must be
+    /// discarded.
+    /// </exception>
+    /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
+    void Delete<TEntity>(TEntity entity)
+        where TEntity : class;
+
+    /// <summary>
+    /// Writes pending changes: inserts added entities, updates only the changed columns of tracked
+    /// ones, and deletes the removed ones, in that order. A clean entity issues no command, and a
+    /// flush with nothing to write opens neither a connection nor a transaction.
     /// </summary>
     /// <remarks>
     /// <para>

@@ -35,6 +35,9 @@ internal sealed class RoutingSession(ISession prepares, ISession creates) : ISes
     public void Add<TEntity>(TEntity entity)
         where TEntity : class => prepares.Add(entity);
 
+    public void Delete<TEntity>(TEntity entity)
+        where TEntity : class => prepares.Delete(entity);
+
     public void Flush() => prepares.Flush();
 
     public ValueTask FlushAsync(CancellationToken cancellationToken = default) =>

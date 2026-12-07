@@ -136,6 +136,15 @@ internal sealed class Session
         _trackers.For<TEntity>().Add(entity);
     }
 
+    public void Delete<TEntity>(TEntity entity)
+        where TEntity : class
+    {
+        ThrowIfUnusable();
+        ArgumentNullException.ThrowIfNull(entity);
+
+        _trackers.For<TEntity>().Delete(entity);
+    }
+
     public void Flush()
     {
         ThrowIfUnusable();

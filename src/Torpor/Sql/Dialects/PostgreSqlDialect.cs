@@ -97,6 +97,17 @@ public sealed class PostgreSqlDialect : ISqlDialect
     }
 
     /// <inheritdoc />
+    public void Write(DeleteStatement statement, SqlTextWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(statement);
+        ArgumentNullException.ThrowIfNull(writer);
+
+        writer.Write("DELETE FROM ");
+        writer.WriteIdentifier(statement.Table);
+        WriteWhere(statement.Where, writer);
+    }
+
+    /// <inheritdoc />
     public void Write(ColumnReference expression, SqlTextWriter writer)
     {
         ArgumentNullException.ThrowIfNull(expression);

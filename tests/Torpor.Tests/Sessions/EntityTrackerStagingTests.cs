@@ -29,7 +29,7 @@ public sealed class EntityTrackerStagingTests
 
         await Assert.That(tracker.TryFind("a", out var tracked)).IsTrue();
         await Assert.That(tracked).IsSameReferenceAs(widget);
-        await Assert.That(tracker.HasWrite(0)).IsFalse();
+        await Assert.That(tracker.HasWrite(WriteKind.Update, 0)).IsFalse();
     }
 
     [Test]
@@ -44,7 +44,7 @@ public sealed class EntityTrackerStagingTests
         tracker.PublishStaged();
         widget.Name = "changed";
 
-        await Assert.That(tracker.HasWrite(0)).IsTrue();
+        await Assert.That(tracker.HasWrite(WriteKind.Update, 0)).IsTrue();
     }
 
     [Test]

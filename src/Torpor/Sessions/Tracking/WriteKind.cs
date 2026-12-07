@@ -11,4 +11,7 @@ internal enum WriteKind : byte
 
     /// <summary>An <c>UPDATE</c> of the changed columns only.</summary>
     Update = 2,
+
+    /// <summary>A <c>DELETE</c> by key.</summary>
+    Delete = 3,
 }

@@ -71,6 +71,17 @@ public interface ISqlDialect
     /// <exception cref="System.ArgumentNullException"><paramref name="statement"/> or <paramref name="writer"/> is null.</exception>
     void Write(UpdateStatement statement, SqlTextWriter writer);
 
+    /// <summary>Writes a <c>DELETE</c>.</summary>
+    /// <param name="statement">The statement.</param>
+    /// <param name="writer">
+    /// The writer that collects the text. Its <see cref="SqlTextWriter.Dialect"/> must be this
+    /// dialect or a decorator of it: children are dispatched to the writer's dialect, so a writer of
+    /// another dialect would mix two dialects in one statement. To render a node with any writer,
+    /// call the node's <c>Accept</c>.
+    /// </param>
+    /// <exception cref="System.ArgumentNullException"><paramref name="statement"/> or <paramref name="writer"/> is null.</exception>
+    void Write(DeleteStatement statement, SqlTextWriter writer);
+
     /// <summary>Writes a column reference.</summary>
     /// <param name="expression">The expression.</param>
     /// <param name="writer">

@@ -52,6 +52,9 @@ public sealed class DecoratingDialectTests
         public void Write(UpdateStatement statement, SqlTextWriter writer) =>
             Inner.Write(statement, writer);
 
+        public void Write(DeleteStatement statement, SqlTextWriter writer) =>
+            Inner.Write(statement, writer);
+
         public void Write(ColumnReference expression, SqlTextWriter writer)
         {
             writer.WriteIdentifier("t");

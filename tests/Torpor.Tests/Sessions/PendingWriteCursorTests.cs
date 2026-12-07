@@ -1,0 +1,159 @@
+using System.Collections.Generic;
+using System.Data.Common;
+using System.Linq;
+using System.Threading.Tasks;
+using Torpor.Sessions.Tracking;
+using Torpor.Sql.Binding;
+
+namespace Torpor.Tests.Sessions;
+
+/// <summary>
+/// The order of a flush (ADR-0007, Decision 4): every insert, then every update, then every delete,
+/// across all the trackers; deletes walk the trackers backwards so a parent is deleted after its
+/// children.
+/// </summary>
+public sealed class PendingWriteCursorTests
+{
+    [Test]
+    public async Task WalksInsertsThenUpdatesThenDeletesAcrossTheTrackers()
+    {
+        var parents = new ScriptedTracker(
+            "parents",
+            WriteKind.Delete,
+            WriteKind.Insert,
+            WriteKind.Update
+        );
+
+        var children = new ScriptedTracker(
+            "children",
+            WriteKind.Update,
+            WriteKind.Delete,
+            WriteKind.Insert
+        );
+
+        var walked = Walk([parents, children]);
+
+        await Assert
+            .That(string.Join(", ", walked))
+            .IsEqualTo(
+                "Insert parents:1, Insert children:2, Update parents:2, Update children:0, "
+                    + "Delete children:1, Delete parents:0"
+            );
+    }
+
+    [Test]
+    public async Task TellsWhetherAWriteIsLeftWithoutMarkingIt()
+    {
+        var parents = new ScriptedTracker("parents", WriteKind.Insert);
+        var children = new ScriptedTracker("children", WriteKind.Delete);
+        var cursor = new PendingWriteCursor([parents, children]);
+
+        await Assert.That(cursor.HasNext()).IsTrue();
+
+        var first = cursor.Next();
+
+        await Assert.That(first.Kind).IsEqualTo(WriteKind.Insert);
+        await Assert.That(cursor.HasNext()).IsTrue();
+        await Assert.That(cursor.HasNext()).IsTrue();
+
+        var second = cursor.Next();
+
+        await Assert.That(second.Kind).IsEqualTo(WriteKind.Delete);
+        await Assert.That(ReferenceEquals(cursor.Tracker, children)).IsTrue();
+        await Assert.That(cursor.HasNext()).IsFalse();
+        await Assert.That(cursor.Next().Exists).IsFalse();
+    }
+
+    [Test]
+    public async Task PlacesTrackersByRankKeepingCreationOrderWithinARank()
+    {
+        var child = new ScriptedTracker("child", rank: 1, WriteKind.Insert, WriteKind.Delete);
+        var firstParent = new ScriptedTracker(
+            "firstParent",
+            rank: 0,
+            WriteKind.Insert,
+            WriteKind.Delete
+        );
+        var secondParent = new ScriptedTracker(
+            "secondParent",
+            rank: 0,
+            WriteKind.Insert,
+            WriteKind.Delete
+        );
+        var sequence = new List<EntityTracker>();
+
+        FlushSequence.Place(sequence, child);
+        FlushSequence.Place(sequence, firstParent);
+        FlushSequence.Place(sequence, secondParent);
+
+        // Parents first (in creation order) to insert; the child first to delete.
+        await Assert
+            .That(string.Join(", ", Walk(sequence)))
+            .IsEqualTo(
+                "Insert firstParent:0, Insert secondParent:0, Insert child:0, "
+                    + "Delete child:1, Delete secondParent:1, Delete firstParent:1"
+            );
+    }
+
+    [Test]
+    public async Task FindsNothingInTrackersWithNoWrite()
+    {
+        var cursor = new PendingWriteCursor([new ScriptedTracker("idle")]);
+
+        await Assert.That(cursor.HasNext()).IsFalse();
+        await Assert.That(cursor.Next().Exists).IsFalse();
+    }
+
+    private static List<string> Walk(List<EntityTracker> trackers)
+    {
+        var cursor = new PendingWriteCursor(trackers);
+        var walked = new List<string>();
+        var write = cursor.Next();
+
+        while (write.Exists)
+        {
+            walked.Add($"{write.Kind} {((ScriptedTracker)cursor.Tracker).Name}:{write.Index}");
+            write = cursor.Next();
+        }
+
+        return walked;
+    }
+
+    /// <summary>A tracker whose entry <c>i</c> needs the write <c>kinds[i]</c>.</summary>
+    private sealed class ScriptedTracker(string name, int rank, params WriteKind[] kinds)
+        : EntityTracker
+    {
+        public ScriptedTracker(string name, params WriteKind[] kinds)
+            : this(name, 0, kinds) { }
+
+        public string Name => name;
+
+        public override int FlushRank => rank;
+
+        public override PendingWrite NextWrite(WriteKind kind, int start)
+        {
+            for (var index = start; index < kinds.Length; index++)
+            {
+                if (kinds[index] == kind)
+                {
+                    return new PendingWrite(index, kind, default);
+                }
+            }
+
+            return default;
+        }
+
+        public override bool HasWrite(WriteKind kind, int start) =>
+            kinds.Skip(start).Contains(kind);
+
+        public override string PrepareWrite(
+            in PendingWrite write,
+            DbParameterCollection parameters,
+            IParameterBinder binder
+        ) => throw new System.NotSupportedException();
+
+        public override void AcceptWrites() { }
+
+        public override void RejectWrites() { }
+    }
+}

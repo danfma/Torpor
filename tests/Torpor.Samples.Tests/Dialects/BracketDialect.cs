@@ -63,6 +63,14 @@ internal sealed class BracketDialect : ISqlDialect
         statement.Where.Accept(writer);
     }
 
+    public void Write(DeleteStatement statement, SqlTextWriter writer)
+    {
+        writer.Write("delete from ");
+        writer.WriteIdentifier(statement.Table);
+        writer.Write(" where ");
+        statement.Where.Accept(writer);
+    }
+
     public void Write(ColumnReference expression, SqlTextWriter writer) =>
         writer.WriteIdentifier(expression.Name);
 

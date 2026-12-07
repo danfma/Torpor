@@ -7,7 +7,7 @@ using Torpor.Sql.Syntax;
 namespace Torpor.Sessions;
 
 /// <summary>
-/// The SQL of one entity for one session factory. <c>SELECT</c> by key and <c>INSERT</c> are rendered
+/// The SQL of one entity for one session factory. <c>SELECT</c> by key, <c>INSERT</c> and <c>DELETE</c> are rendered
 /// when the factory is built; an <c>UPDATE</c> is rendered on first use of each set of changed
 /// columns and cached. Each statement is built as syntax from the entity shape and rendered by the
 /// provider's dialect. Thread-safe, because every session of the factory shares it.
@@ -35,6 +35,7 @@ internal sealed class EntityStatements
         _renderer = new SqlRenderer(dialect, placeholders);
         SelectById = _renderer.Render(_syntax.SelectById());
         Insert = _renderer.Render(_syntax.Insert());
+        Delete = _renderer.Render(_syntax.Delete());
     }
 
     /// <summary>Gets the statement that loads one row by its key.</summary>
@@ -42,6 +43,9 @@ internal sealed class EntityStatements
 
     /// <summary>Gets the statement that inserts one row with every column.</summary>
     public string Insert { get; }
+
+    /// <summary>Gets the statement that deletes one row by its key.</summary>
+    public string Delete { get; }
 
     /// <summary>Gets the <c>UPDATE</c> that sets exactly the changed columns, cached while the cache has room.</summary>
     /// <param name="changes">The changed columns; never empty and never a key column.</param>

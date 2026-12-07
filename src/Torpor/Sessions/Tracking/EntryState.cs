@@ -14,4 +14,20 @@ internal enum EntryState : byte
 
     /// <summary>Updated by the running flush; becomes loaded when the flush succeeds.</summary>
     Updating = 3,
+
+    /// <summary>
+    /// Marked for deletion by <c>Delete</c>, and not yet deleted: still in the identity map, hidden
+    /// from <c>Get</c>, deleted by the next flush (ADR-0007). A later <c>Add</c> of the instance
+    /// makes it loaded again.
+    /// </summary>
+    Removed = 4,
+
+    /// <summary>Deleted by the running flush; leaves the identity map when the flush succeeds.</summary>
+    Deleting = 5,
+
+    /// <summary>
+    /// Deleted: no longer in the identity map and holding no entity. It only keeps the indices of
+    /// the other entries valid.
+    /// </summary>
+    Gone = 6,
 }

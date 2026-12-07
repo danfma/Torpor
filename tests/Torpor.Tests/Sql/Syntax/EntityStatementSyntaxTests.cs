@@ -48,6 +48,22 @@ public sealed class EntityStatementSyntaxTests
     }
 
     [Test]
+    public async Task DeletesByTheKey()
+    {
+        await Assert
+            .That(Renderer.Render(new EntityStatementSyntax(Orders).Delete()))
+            .IsEqualTo("DELETE FROM \"orders\" WHERE \"id\" = $1");
+    }
+
+    [Test]
+    public async Task DeletesByACompositeKeyInKeyOrder()
+    {
+        await Assert
+            .That(Renderer.Render(new EntityStatementSyntax(OrderLines).Delete()))
+            .IsEqualTo("DELETE FROM \"order_lines\" WHERE \"order_id\" = $1 AND \"line\" = $2");
+    }
+
+    [Test]
     public async Task UpdatesTheChangedColumnsInOrdinalOrderThenTheKey()
     {
         var changed = new ColumnSet().With(3).With(1);

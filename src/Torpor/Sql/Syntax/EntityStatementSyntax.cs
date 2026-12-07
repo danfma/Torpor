@@ -4,14 +4,14 @@ namespace Torpor.Sql.Syntax;
 
 /// <summary>
 /// Builds the statements of one entity from its <see cref="EntityShape"/>: select by key, insert,
-/// and update by key of the changed columns. It is the core's composition, not an extension point.
+/// update by key of the changed columns, and delete by key. It is the core's composition, not an extension point.
 /// </summary>
 /// <remarks>
 /// <para>
 /// Parameter order is part of the contract, because generated binders add parameters in that order:
 /// the select binds the key columns in key order; the insert binds every column in ordinal order;
 /// the update binds the changed columns in ascending ordinal order, then the key columns in key
-/// order.
+/// order; the delete binds the key columns in key order.
 /// </para>
 /// <para>
 /// Every placeholder it builds is assigned to or compared with a column (<c>VALUES</c> of an
@@ -105,6 +105,11 @@ internal sealed class EntityStatementSyntax
             KeyCondition(firstParameter: parameter)
         );
     }
+
+    /// <summary>Builds the statement that deletes one row by its key.</summary>
+    /// <returns>The delete by the key, which binds the key columns in key order.</returns>
+    public DeleteStatement Delete() =>
+        DeleteStatement.From(_shape.Table, KeyCondition(firstParameter: 0));
 
     /// <summary>The key columns, in key order, each equal to a parameter from <paramref name="firstParameter"/> on.</summary>
     private SqlExpression KeyCondition(int firstParameter)

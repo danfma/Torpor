@@ -26,7 +26,7 @@ public sealed class EntityTrackerMaterializeTests
         await Assert.That(widget.Name).IsEqualTo("first");
         await Assert.That(tracker.TryFind("a", out var tracked)).IsTrue();
         await Assert.That(tracked).IsSameReferenceAs(widget);
-        await Assert.That(tracker.HasWrite(0)).IsFalse();
+        await Assert.That(tracker.HasWrite(WriteKind.Update, 0)).IsFalse();
     }
 
     [Test]
@@ -50,7 +50,7 @@ public sealed class EntityTrackerMaterializeTests
 
         widget.Name = "changed";
 
-        await Assert.That(tracker.HasWrite(0)).IsTrue();
+        await Assert.That(tracker.HasWrite(WriteKind.Update, 0)).IsTrue();
     }
 
     [Test]
@@ -77,7 +77,7 @@ public sealed class EntityTrackerMaterializeTests
 
         await Assert.That(second).IsSameReferenceAs(first);
         await Assert.That(second.Name).IsEqualTo("changed in memory");
-        await Assert.That(tracker.HasWrite(0)).IsTrue();
+        await Assert.That(tracker.HasWrite(WriteKind.Update, 0)).IsTrue();
     }
 
     [Test]
@@ -92,7 +92,7 @@ public sealed class EntityTrackerMaterializeTests
 
         await Assert.That(materialized).IsSameReferenceAs(added);
         await Assert.That(materialized.Name).IsEqualTo("added");
-        await Assert.That(tracker.NextWrite(0).Kind).IsEqualTo(WriteKind.Insert);
+        await Assert.That(tracker.NextWrite(WriteKind.Insert, 0).Kind).IsEqualTo(WriteKind.Insert);
     }
 
     [Test]
@@ -102,7 +102,7 @@ public sealed class EntityTrackerMaterializeTests
         var added = new Widget("a", "added");
 
         tracker.Add(added);
-        tracker.NextWrite(0);
+        tracker.NextWrite(WriteKind.Insert, 0);
 
         var materialized = Row(tracker, "a", null);
 
@@ -112,13 +112,28 @@ public sealed class EntityTrackerMaterializeTests
     }
 
     [Test]
+    public async Task ARowOfARemovedEntityReturnsThatInstanceWhileGetDoesNot()
+    {
+        var tracker = NewTracker();
+        var loaded = Row(tracker, "a", "first");
+
+        tracker.Delete(loaded);
+
+        var materialized = Row(tracker, "a", null);
+
+        await Assert.That(materialized).IsSameReferenceAs(loaded);
+        await Assert.That(tracker.TryFind("a", out var found)).IsTrue();
+        await Assert.That(found).IsNull();
+    }
+
+    [Test]
     public async Task ARowOfAnEntityBeingUpdatedReturnsThatInstanceAndKeepsItsChanges()
     {
         var tracker = NewTracker();
         var loaded = Row(tracker, "a", "first");
 
         loaded.Name = "changed";
-        tracker.NextWrite(0);
+        tracker.NextWrite(WriteKind.Update, 0);
 
         var materialized = Row(tracker, "a", null);
 

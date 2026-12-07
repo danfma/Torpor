@@ -1,13 +1,13 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics.CodeAnalysis;
 
 namespace Torpor.Sessions.Tracking;
 
 /// <summary>
 /// The entities of one type tracked by a session: an identity map from identifier to entry index,
 /// plus the entities, their snapshots and their states in parallel contiguous arrays, so a flush
-/// walks memory in order. Entries are never removed, so an index stays valid for the session.
+/// walks memory in order. An entry is never removed from the arrays, so an index stays valid for
+/// the session; a deleted one is only forgotten (<see cref="Forget"/>).
 /// </summary>
 /// <remarks>Not thread-safe, like the session that owns it.</remarks>
 internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
@@ -33,15 +33,20 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
     /// <returns><see langword="true"/> if the identifier is tracked.</returns>
     public bool TryFindIndex(TId id, out int index) => _identityMap.TryGetValue(id, out index);
 
-    /// <summary>Finds the entity of an identifier.</summary>
+    /// <summary>
+    /// Finds the entity of an identifier as <c>Get</c> sees it: an entry marked for deletion is
+    /// found, but without its entity, because the session no longer has it.
+    /// </summary>
     /// <param name="id">The identifier.</param>
-    /// <param name="entity">The tracked entity, when found.</param>
-    /// <returns><see langword="true"/> if the identifier is tracked.</returns>
-    public bool TryFind(TId id, [MaybeNullWhen(false)] out TEntity entity)
+    /// <param name="entity">The tracked entity; <see langword="null"/> when not found or removed.</param>
+    /// <returns><see langword="true"/> if the identifier is tracked, removed ones included.</returns>
+    public bool TryFind(TId id, out TEntity? entity)
     {
         if (_identityMap.TryGetValue(id, out var index))
         {
-            entity = _entities[index];
+            entity = _states[index] is EntryState.Removed or EntryState.Deleting
+                ? null
+                : _entities[index];
 
             return true;
         }
@@ -62,6 +67,30 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
     /// <param name="snapshot">Its state as read.</param>
     public void AddLoaded(TId id, TEntity entity, in TSnapshot snapshot) =>
         Append(id, entity, snapshot, EntryState.Loaded);
+
+    /// <summary>
+    /// Tracks an entity the session never saw as marked for deletion, so the next flush deletes its
+    /// row. The snapshot is what a later <c>Add</c> of the instance goes back to.
+    /// </summary>
+    /// <param name="id">Its identifier, which must not be tracked yet.</param>
+    /// <param name="entity">The entity.</param>
+    /// <param name="snapshot">Its state as the session found it.</param>
+    public void AddRemoved(TId id, TEntity entity, in TSnapshot snapshot) =>
+        Append(id, entity, snapshot, EntryState.Removed);
+
+    /// <summary>
+    /// Stops tracking an entry: its identifier leaves the identity map, and the entry keeps its index
+    /// but holds nothing.
+    /// </summary>
+    /// <param name="index">The entry index.</param>
+    /// <param name="id">Its identifier.</param>
+    public void Forget(int index, TId id)
+    {
+        _identityMap.Remove(id);
+        _entities[index] = null!;
+        _snapshots[index] = default;
+        _states[index] = EntryState.Gone;
+    }
 
     /// <summary>Gets the entity of an entry.</summary>
     /// <param name="index">The entry index.</param>
