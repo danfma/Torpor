@@ -1,0 +1,108 @@
+using System;
+using System.Threading.Tasks;
+using Torpor.Sessions.Writes;
+using Torpor.Sql.Binding;
+using Torpor.Sql.Dialects;
+using Torpor.Sql.Providers;
+using Torpor.Tests.Sessions.Fakes;
+using Torpor.Tests.Sql.Providers;
+
+namespace Torpor.Tests.Sessions.Writes;
+
+/// <summary>
+/// The execution each flush gets (ADR-0004, ADR-0010 Decision 3), over every combination of the
+/// flush profile and the provider's batching.
+/// </summary>
+public sealed class WriteExecutionFactoryTests
+{
+    [Test]
+    [Arguments(false, false, false, WriteBatching.None, typeof(AutocommitStatement))]
+    [Arguments(false, false, true, WriteBatching.None, typeof(AutocommitStatement))]
+    [Arguments(false, true, false, WriteBatching.None, typeof(StatementsInTransaction))]
+    [Arguments(false, true, true, WriteBatching.None, typeof(StatementsInTransaction))]
+    [Arguments(true, false, false, WriteBatching.None, typeof(StatementsInTransaction))]
+    [Arguments(true, false, true, WriteBatching.None, typeof(StatementsInTransaction))]
+    [Arguments(true, true, false, WriteBatching.None, typeof(StatementsInTransaction))]
+    [Arguments(true, true, true, WriteBatching.None, typeof(StatementsInTransaction))]
+    [Arguments(false, false, false, WriteBatching.InTransaction, typeof(AutocommitStatement))]
+    [Arguments(false, false, true, WriteBatching.InTransaction, typeof(AutocommitStatement))]
+    [Arguments(false, true, false, WriteBatching.InTransaction, typeof(StatementsInTransaction))]
+    [Arguments(false, true, true, WriteBatching.InTransaction, typeof(StatementsInTransaction))]
+    [Arguments(true, false, false, WriteBatching.InTransaction, typeof(BatchInTransaction))]
+    [Arguments(true, false, true, WriteBatching.InTransaction, typeof(BatchInTransaction))]
+    [Arguments(true, true, false, WriteBatching.InTransaction, typeof(BatchInTransaction))]
+    [Arguments(true, true, true, WriteBatching.InTransaction, typeof(BatchInTransaction))]
+    [Arguments(false, false, false, WriteBatching.Atomic, typeof(AutocommitStatement))]
+    [Arguments(false, false, true, WriteBatching.Atomic, typeof(AutocommitStatement))]
+    [Arguments(false, true, false, WriteBatching.Atomic, typeof(StatementsInTransaction))]
+    [Arguments(false, true, true, WriteBatching.Atomic, typeof(StatementsInTransaction))]
+    [Arguments(true, false, false, WriteBatching.Atomic, typeof(AtomicBatch))]
+    [Arguments(true, false, true, WriteBatching.Atomic, typeof(BatchInTransaction))]
+    [Arguments(true, true, false, WriteBatching.Atomic, typeof(BatchInTransaction))]
+    [Arguments(true, true, true, WriteBatching.Atomic, typeof(BatchInTransaction))]
+    public async Task PicksTheExecutionOfTheFlush(
+        bool several,
+        bool inTransaction,
+        bool hasCheckedWrite,
+        WriteBatching batching,
+        Type expected
+    )
+    {
+        var factory = FactoryOf(batching, canBatch: true);
+
+        var execution = factory.For(new FlushProfile(several, inTransaction, hasCheckedWrite));
+
+        await Assert.That(execution.GetType()).IsEqualTo(expected);
+    }
+
+    [Test]
+    [Arguments(WriteBatching.None)]
+    [Arguments(WriteBatching.InTransaction)]
+    [Arguments(WriteBatching.Atomic)]
+    public async Task SendsOneCommandPerWriteWhenTheConnectionCannotBatch(WriteBatching batching)
+    {
+        var factory = FactoryOf(batching, canBatch: false);
+
+        var execution = factory.For(new FlushProfile(true, false, false));
+
+        await Assert.That(execution.GetType()).IsEqualTo(typeof(StatementsInTransaction));
+    }
+
+    [Test]
+    [Arguments(WriteBatching.None, false)]
+    [Arguments(WriteBatching.InTransaction, false)]
+    [Arguments(WriteBatching.Atomic, true)]
+    public async Task OnlyAnAtomicBatchNeedsToKnowWhetherAWriteIsChecked(
+        WriteBatching batching,
+        bool expected
+    )
+    {
+        var factory = FactoryOf(batching, canBatch: true);
+
+        await Assert.That(factory.NeedsCheckedWriteLookahead).IsEqualTo(expected);
+    }
+
+    [Test]
+    public async Task ABatchlessConnectionNeverNeedsTheCheckedWriteLookahead()
+    {
+        var factory = FactoryOf(WriteBatching.Atomic, canBatch: false);
+
+        await Assert.That(factory.NeedsCheckedWriteLookahead).IsFalse();
+    }
+
+    private static WriteExecutionFactory FactoryOf(WriteBatching batching, bool canBatch)
+    {
+        var driver = new ScriptedDriver { SupportsBatches = canBatch };
+
+        var provider = new DatabaseProvider(
+            PostgreSqlDialect.Instance,
+            new NoopBinder(),
+            new ScriptedDataSource(driver)
+        )
+        {
+            WriteBatching = batching,
+        };
+
+        return WriteExecutionFactory.Create(provider);
+    }
+}

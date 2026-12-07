@@ -71,6 +71,14 @@ internal sealed class WriteExecutionFactory
         _severalInTransaction = severalInTransaction;
     }
 
+    /// <summary>
+    /// Gets whether <see cref="FlushProfile.HasCheckedWrite"/> can change the execution: only when
+    /// an atomic batch is the pick for several writes outside a transaction. Otherwise the session
+    /// need not look ahead for a checked write.
+    /// </summary>
+    public bool NeedsCheckedWriteLookahead =>
+        !ReferenceEquals(_severalOutsideTransaction, _severalInTransaction);
+
     /// <summary>Picks the execution of one flush.</summary>
     /// <param name="flush">What the flush looks like.</param>
     /// <returns>The execution.</returns>

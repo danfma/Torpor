@@ -571,7 +571,8 @@ internal sealed class Session
 
     /// <summary>
     /// Describes the flush for <see cref="WriteExecutionFactory"/>. The lookahead for a checked write
-    /// runs only when it can matter: several writes, no transaction yet, and a versioned tracker.
+    /// runs only when it can matter: several writes, no transaction yet, a versioned tracker and a
+    /// provider whose factory would pick an atomic batch.
     /// </summary>
     private FlushProfile ProfileOf(
         in PendingWriteCursor writes,
@@ -581,7 +582,12 @@ internal sealed class Session
     {
         var several = writes.HasNext();
         var inTransaction = intoImplicitTransaction || _transaction is not null;
-        var mayHaveCheckedWrite = several && !inTransaction && _trackers.HasVersioned;
+
+        var mayHaveCheckedWrite =
+            several
+            && !inTransaction
+            && _writeExecutions.NeedsCheckedWriteLookahead
+            && _trackers.HasVersioned;
 
         return new FlushProfile(
             several,
