@@ -409,6 +409,11 @@ internal sealed class PersistenceEmitter
             member.Writer.WriteAccessors(_code);
         }
 
+        if (_map.References.FirstOrDefault() is { } first)
+        {
+            LazyRefState.Write(_code, first.Reference!.LazyRefDefinition);
+        }
+
         _code.Close();
     }
 

@@ -15,12 +15,16 @@ namespace Torpor.Sessions.Tracking;
 internal readonly struct EntityTrackers
 {
     private readonly CompiledCatalog _catalog;
+    private readonly ILoaderSession? _session;
     private readonly EntityTracker?[] _bySlot;
     private readonly FlushOrder _flushOrder;
 
-    public EntityTrackers(CompiledCatalog catalog)
+    /// <param name="catalog">The compiled catalog the trackers are created from.</param>
+    /// <param name="session">The session whose loaders the lazy references of its entities use.</param>
+    public EntityTrackers(CompiledCatalog catalog, ILoaderSession? session = null)
     {
         _catalog = catalog;
+        _session = session;
         _bySlot = new EntityTracker?[catalog.SlotCount];
         _flushOrder = new();
     }
@@ -39,7 +43,7 @@ internal readonly struct EntityTrackers
         return Existing(index) switch
         {
             EntityTracker<TEntity, TId> tracker => tracker,
-            null => Track(index, _catalog.CreateTracker<TEntity, TId>()),
+            null => Track(index, _catalog.CreateTracker<TEntity, TId>(_session)),
             _ => throw _catalog.WrongIdentifier<TEntity, TId>(),
         };
     }
@@ -52,7 +56,7 @@ internal readonly struct EntityTrackers
         var index = EntitySlot<TEntity>.Index;
 
         return Existing(index) as EntityTracker<TEntity>
-            ?? Track(index, _catalog.CreateTracker<TEntity>());
+            ?? Track(index, _catalog.CreateTracker<TEntity>(_session));
     }
 
     /// <summary>Gets the column maps of an entity's query results, shared by every session of the factory.</summary>

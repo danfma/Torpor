@@ -1,4 +1,6 @@
 using System;
+using Ordering.Domain.Customers;
+using Ordering.Domain.LazyLoading;
 using Ordering.Domain.Pricing;
 using Ordering.Domain.Versioning;
 
@@ -11,6 +13,9 @@ public sealed class Order : VersionedEntity
     private Money _total;
     private string? _notes;
     private DateTimeOffset? _placedAt;
+
+    // Plain, never readonly: Value caches the customer in the struct (TORP0032).
+    private LazyRef<Customer, CustomerId> _customer;
 
     public Order(OrderId id, OrderNumber number, Money total)
     {
@@ -33,6 +38,16 @@ public sealed class Order : VersionedEntity
     public string? Notes => _notes;
 
     public DateTimeOffset? PlacedAt => _placedAt;
+
+    /// <summary>Gets the customer, loaded on first access; null while no customer is set.</summary>
+    public Customer? Customer => _customer.Value;
+
+    /// <summary>Gets the customer's id without loading the customer; null while no customer is set.</summary>
+    public CustomerId? CustomerId => _customer.HasValue ? _customer.Id : null;
+
+    public void PlaceFor(Customer customer) => _customer.Set(customer, customer.Id);
+
+    public void ClearCustomer() => _customer.Clear();
 
     public void Annotate(string notes) => _notes = notes;
 

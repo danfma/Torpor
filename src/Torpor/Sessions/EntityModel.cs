@@ -8,6 +8,7 @@ namespace Torpor.Sessions;
 internal abstract class EntityModel
 {
     protected EntityModel(
+        Type entityType,
         string entityName,
         string idName,
         string persistenceName,
@@ -16,11 +17,15 @@ internal abstract class EntityModel
     {
         ArgumentNullException.ThrowIfNull(shape);
 
+        EntityType = entityType;
         EntityName = entityName;
         IdName = idName;
         PersistenceName = persistenceName;
         Shape = shape;
     }
+
+    /// <summary>The entity type; the references of other models name their targets by it.</summary>
+    public Type EntityType { get; }
 
     public string EntityName { get; }
 
@@ -43,8 +48,14 @@ internal abstract class EntityModel
 
     /// <summary>Creates the per-session tracker of this entity, typed by the closed persistence.</summary>
     /// <param name="statements">The SQL the owning factory rendered for this entity.</param>
+    /// <param name="flushRank">Where the entity type stands in a flush, from its references (ADR-0008, Decision 6).</param>
+    /// <param name="session">The session whose loaders the entity's lazy references use; none when it has no references.</param>
     /// <returns>A tracker that is an <see cref="EntityTracker{TEntity}"/> of the model's entity.</returns>
-    public abstract EntityTracker CreateTracker(EntityStatements statements);
+    public abstract EntityTracker CreateTracker(
+        EntityStatements statements,
+        int flushRank = 0,
+        ILoaderSession? session = null
+    );
 }
 
 /// <summary>
@@ -58,6 +69,7 @@ internal abstract class EntityModel<TEntity, TId> : EntityModel
 {
     protected EntityModel(string persistenceName, EntityShape shape)
         : base(
+            typeof(TEntity),
             typeof(TEntity).FullName ?? typeof(TEntity).Name,
             typeof(TId).FullName ?? typeof(TId).Name,
             persistenceName,
@@ -65,7 +77,11 @@ internal abstract class EntityModel<TEntity, TId> : EntityModel
         ) { }
 
     /// <inheritdoc />
-    public abstract override EntityTracker<TEntity, TId> CreateTracker(EntityStatements statements);
+    public abstract override EntityTracker<TEntity, TId> CreateTracker(
+        EntityStatements statements,
+        int flushRank = 0,
+        ILoaderSession? session = null
+    );
 }
 
 /// <summary>
@@ -84,6 +100,20 @@ internal sealed class EntityModel<TEntity, TId, TSnapshot, TPersistence> : Entit
     public override void Verify() => TPersistence.Verify();
 
     /// <inheritdoc />
-    public override EntityTracker<TEntity, TId> CreateTracker(EntityStatements statements) =>
-        new EntityTracker<TEntity, TId, TSnapshot, TPersistence>(statements, flushRank: 0);
+    public override EntityTracker<TEntity, TId> CreateTracker(
+        EntityStatements statements,
+        int flushRank = 0,
+        ILoaderSession? session = null
+    ) =>
+        new EntityTracker<TEntity, TId, TSnapshot, TPersistence>(
+            statements,
+            flushRank,
+            LoadersFor(session)
+        );
+
+    /// <summary>One loader set per session for an entity with references; none to allocate otherwise.</summary>
+    private ReferenceLoaders LoadersFor(ILoaderSession? session) =>
+        Shape.References.IsEmpty
+            ? ReferenceLoaders.None
+            : new ReferenceLoaders(session, typeof(TEntity), Shape.References.Length);
 }

@@ -27,12 +27,12 @@ namespace Torpor.Npgsql.Scenarios;
 public abstract class NpgsqlScenarios
 {
     private const string SelectOrder =
-        "SELECT \"id\", \"number\", \"status\", \"notes\", \"placed_at\", \"version\", \"total_amount\", \"total_currency\" "
+        "SELECT \"id\", \"number\", \"status\", \"notes\", \"placed_at\", \"version\", \"total_amount\", \"total_currency\", \"customer_id\" "
         + "FROM \"orders\" WHERE \"id\" = $1";
 
     private const string InsertOrder =
-        "INSERT INTO \"orders\" (\"id\", \"number\", \"status\", \"notes\", \"placed_at\", \"version\", \"total_amount\", \"total_currency\") "
-        + "VALUES ($1, $2, $3, $4, $5, $6, $7, $8)";
+        "INSERT INTO \"orders\" (\"id\", \"number\", \"status\", \"notes\", \"placed_at\", \"version\", \"total_amount\", \"total_currency\", \"customer_id\") "
+        + "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)";
 
     private const string DeleteOrder = "DELETE FROM \"orders\" WHERE \"id\" = $1";
 
@@ -868,7 +868,7 @@ public abstract class NpgsqlScenarios
         await Assert
             .That(string.Join(" | ", parameters.Select(Describe)))
             .IsEqualTo(
-                $"Guid:{id} | String:2026-0042 | String:draft | String:NULL | NULL:TimestampTz | Int32:0 | Decimal:99.9 | String:BRL | String:keep upright | Guid:{id}"
+                $"Guid:{id} | String:2026-0042 | String:draft | String:NULL | NULL:TimestampTz | Int32:0 | Decimal:99.9 | String:BRL | NULL:Uuid | String:keep upright | Guid:{id}"
             );
 
         // Unnamed, so Npgsql sends the positional $n placeholders as written.

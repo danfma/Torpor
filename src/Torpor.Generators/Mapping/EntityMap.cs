@@ -155,21 +155,13 @@ internal sealed record MemberMap(
 
     public string AccessorName => Name;
 
-    /// <summary>One accessor for the member, plus one per field of a component and four for a reference.</summary>
+    /// <summary>One accessor for the member, plus one per field of a component and one for the key of a reference.</summary>
     public IEnumerable<string> AccessorNames =>
         ComponentAccessorNames.Concat(ReferenceAccessorNames).Prepend(AccessorName);
 
-    /// <summary>The accessors of the private state of a reference's struct, and of its key.</summary>
+    /// <summary>The accessor of a reference's key, which the snapshot and the binding read.</summary>
     public IEnumerable<string> ReferenceAccessorNames =>
-        IsReference
-            ?
-            [
-                Name + ReferenceAccessors.Id,
-                Name + ReferenceAccessors.HasId,
-                Name + ReferenceAccessors.Loader,
-                Name + ReferenceAccessors.Key,
-            ]
-            : [];
+        IsReference ? [Name + ReferenceAccessors.Key] : [];
 
     /// <summary>The accessors of a component's fields (<c>TotalAmount</c>); empty for other members.</summary>
     public IEnumerable<string> ComponentAccessorNames =>
@@ -186,15 +178,9 @@ internal sealed record MemberMap(
     public string DescriptionOf(MappedColumn column) => $"{FieldTypeDisplay}.{column.Description}";
 }
 
-/// <summary>The suffixes of the accessors the generated code declares for a reference.</summary>
+/// <summary>The accessor the generated code declares for a reference's key.</summary>
 internal static class ReferenceAccessors
 {
-    public const string Id = "Id";
-
-    public const string HasId = "HasId";
-
-    public const string Loader = "Loader";
-
     public const string Key = "Key";
 }
 
@@ -213,6 +199,7 @@ internal sealed record ReferenceMap(
     string IdDisplay,
     bool IsNullable,
     string LazyRefType,
+    string LazyRefDefinition,
     string LoaderType,
     SourceSpan? Call
 );

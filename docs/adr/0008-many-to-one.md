@@ -126,6 +126,12 @@ public void PlaceFor(Customer customer) => _customer.Set(customer, customer.Id);
 - The infrastructure writes `_id`, `_hasId` and `_loader` through `[UnsafeAccessor]` on the struct's
   private fields (the shape ADR-0001 spiked, `OptionBLoadsOnFirstAccessOnly`) and reads the FK with
   the public `HasValue`/`Id`. The domain exposes no public mutation API for the infrastructure.
+  **Implementation finding:** `[UnsafeAccessor]` matches a field whose type is a type parameter of
+  the struct (`_id`, `_loader`) only through the accessor's own type parameters; an accessor closed
+  over `LazyRef<Customer, CustomerId>` reports the field as missing (found by the first run of
+  `Verify()`). The generated code therefore declares the three accessors once per persistence class
+  in a generic holder (`Accessors.LazyRefState<T, TId>`), as the spike did, and `Verify()` probes each
+  field by name.
 - **No `field` keyword and no `partial` property in this phase.** The `field` backing is typed as
   the property type, so it cannot be a `LazyRef`. The `partial`-property sugar (spec §2.3, ADR-0001
   option E) needs the domain generator to read property syntax; it is deferred and would change the
@@ -262,7 +268,10 @@ Fake database (ADO.NET fakes), then PostgreSQL integration and the Native AOT su
   three-level chain; deletes reverse; a child re-pointed to a new parent; a cycle and a
   self-reference fail at factory build.
 - PostgreSQL: the same scenarios with real `FOREIGN KEY` constraints, where wrong order fails.
-- Sample: `Customer` plus `Order.Customer` (the sample gains `Torpor.Domain`).
+- Sample: `Customer` plus `Order.Customer` (the sample gains `Torpor.Domain`). **Implemented as a
+  nullable reference** (`ManyToOne<Customer?, CustomerId>`): a NOT NULL one would break every
+  `new Order(...)` of the benchmark baselines and the shared fixtures; the NOT NULL paths are tested
+  on `tests/Torpor.Testing.Publishing` (Publisher, Imprint, Book).
 - Benchmark: get-by-id and load-modify-flush of an entity with no references, `--compare main`, no
   regression (hydration changed).
 - **Mutation check:** change the rank rule so children flush before parents (for example, force every

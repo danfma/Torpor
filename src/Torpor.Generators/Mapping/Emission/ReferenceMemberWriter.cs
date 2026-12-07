@@ -6,19 +6,24 @@ namespace Torpor.Generators.Mapping.Emission;
 
 /// <summary>
 /// A <c>ManyToOne</c> member (ADR-0008): a <c>LazyRef</c> field whose foreign key is one column. The
-/// key is read and written through the public <c>HasValue</c> and <c>Id</c>; the private state of the
-/// struct (<c>_id</c>, <c>_hasId</c>, <c>_loader</c>) is written through <c>[UnsafeAccessor]</c>, the
-/// layout <c>Torpor.Domain</c> generates and <c>Verify()</c> checks at startup.
+/// key is read through the public <c>HasValue</c> and <c>Id</c>; the private state of the struct
+/// (<c>_id</c>, <c>_hasId</c>, <c>_loader</c>) is written through the <see cref="LazyRefState"/>
+/// accessors, the layout <c>Torpor.Domain</c> generates and <c>Verify()</c> checks at startup.
 /// </summary>
 internal sealed class ReferenceMemberWriter(MemberMap member) : IMemberWriter
 {
+    private static readonly string[] LayoutFields =
+    [
+        LazyRefState.Id,
+        LazyRefState.HasId,
+        LazyRefState.Loader,
+    ];
+
     private ReferenceMap Reference => member.Reference!;
 
     private MappedColumn Column => member.Columns[0];
 
     private string Name => member.Name;
-
-    private string Accessor(string suffix = "") => $"{AccessorsClass}.{Name}{suffix}";
 
     public void WriteHydration(CodeWriter code, int firstOrdinal, string table)
     {
@@ -48,50 +53,48 @@ internal sealed class ReferenceMemberWriter(MemberMap member) : IMemberWriter
     /// </summary>
     public IReadOnlyList<string> ColumnValues() => [SnapshotValue()];
 
-    public string SnapshotValue() => $"{Accessor("Key")}(entity)";
+    public string SnapshotValue() => $"{Accessor(ReferenceAccessors.Key)}(entity)";
 
     public void WriteLoaderAttachment(CodeWriter code, int referenceIndex)
     {
         var loader = $"loaders.For<{Reference.TargetType}, {Reference.IdType}>({referenceIndex})";
 
-        code.Line($"{Accessor("Loader")}(ref {Accessor()}(entity)) = {loader};");
+        code.Line($"{State(LazyRefState.Loader)}(ref {Accessor()}(entity)) = {loader};");
     }
 
     public void WriteVerification(CodeWriter code)
     {
         var field = GeneratedSyntax.Literal(member.Description);
-        var layout = GeneratedSyntax.Literal($"LazyRef layout of {member.Description}");
         var fieldProbe = $"static () => {{ _ = {Accessor()}(null!); }}";
 
-        var layoutProbe =
-            $"static () => {{ var probe = default({Reference.LazyRefType}); "
-            + $"_ = {Accessor(ReferenceAccessors.Id)}(ref probe); "
-            + $"_ = {Accessor(ReferenceAccessors.HasId)}(ref probe); "
-            + $"_ = {Accessor(ReferenceAccessors.Loader)}(ref probe); }}";
-
         code.Line($"{ProbeField}(problems, {field}, {fieldProbe});");
-        code.Line($"{ProbeField}(problems, {layout}, {layoutProbe});");
+
+        // The struct's private layout: one probe per field, so a mismatch names the field.
+        foreach (var layoutField in LayoutFields)
+        {
+            var description = GeneratedSyntax.Literal(
+                $"LazyRef.{layoutField} of {member.Description}"
+            );
+
+            var probe =
+                $"static () => {{ var probe = default({Reference.LazyRefType}); "
+                + $"_ = {State(layoutField)}(ref probe); }}";
+
+            code.Line($"{ProbeField}(problems, {description}, {probe});");
+        }
     }
 
     public void WriteAccessors(CodeWriter code)
     {
-        var lazyRef = Reference.LazyRefType;
-
         code.Line();
         code.Line(GeneratedSyntax.FieldAccessorAttribute(member.FieldName));
-        code.Line($"public static extern ref {lazyRef} {Name}({member.DeclaringType} entity);");
-        WriteStructAccessor(code, "_id", $"ref {Reference.IdType}", ReferenceAccessors.Id);
-        WriteStructAccessor(code, "_hasId", "ref bool", ReferenceAccessors.HasId);
-        WriteStructAccessor(
-            code,
-            "_loader",
-            $"ref {Reference.LoaderType}?",
-            ReferenceAccessors.Loader
+        code.Line(
+            $"public static extern ref {Reference.LazyRefType} {Name}({member.DeclaringType} entity);"
         );
 
         code.Line();
         code.Open(
-            $"public static {member.FieldType} {Name}{ReferenceAccessors.Key}({member.DeclaringType} entity)"
+            $"public static {member.FieldType} {Accessor(ReferenceAccessors.Key, qualified: false)}({member.DeclaringType} entity)"
         );
         code.Line($"ref var reference = ref {Name}(entity);");
         code.Line();
@@ -99,19 +102,17 @@ internal sealed class ReferenceMemberWriter(MemberMap member) : IMemberWriter
         code.Close();
     }
 
-    private void WriteStructAccessor(CodeWriter code, string field, string returns, string suffix)
-    {
-        code.Line();
-        code.Line(GeneratedSyntax.FieldAccessorAttribute(field));
-        code.Line(
-            $"public static extern {returns} {Name}{suffix}(ref {Reference.LazyRefType} reference);"
-        );
-    }
+    private string Accessor(string suffix = "", bool qualified = true) =>
+        qualified ? $"{AccessorsClass}.{Name}{suffix}" : $"{Name}{suffix}";
+
+    /// <summary>The generic holder of the struct's accessors, closed over this reference's types.</summary>
+    private string State(string accessor) =>
+        $"{AccessorsClass}.{LazyRefState.Class}<{Reference.TargetType}, {Reference.IdType}>.{accessor}";
 
     private void WriteKeyAssignment(CodeWriter code, string reference, string key)
     {
         code.Line($"ref var {reference} = ref {Accessor()}(entity);");
-        code.Line($"{Accessor(ReferenceAccessors.Id)}(ref {reference}) = {key};");
-        code.Line($"{Accessor(ReferenceAccessors.HasId)}(ref {reference}) = true;");
+        code.Line($"{State(LazyRefState.Id)}(ref {reference}) = {key};");
+        code.Line($"{State(LazyRefState.HasId)}(ref {reference}) = true;");
     }
 }

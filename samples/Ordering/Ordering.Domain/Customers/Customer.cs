@@ -1,0 +1,31 @@
+using System;
+
+namespace Ordering.Domain.Customers;
+
+public sealed class Customer
+{
+    private readonly CustomerId _id;
+    private string _name;
+
+    public Customer(CustomerId id, string name)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+
+        _id = id;
+        _name = name;
+    }
+
+    // Used only by hydration, which writes every mapped field afterwards.
+    private Customer() => _name = "";
+
+    public CustomerId Id => _id;
+
+    public string Name => _name;
+
+    public void Rename(string name)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+
+        _name = name;
+    }
+}

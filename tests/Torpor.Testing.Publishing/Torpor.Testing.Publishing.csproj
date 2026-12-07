@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsAotCompatible>true</IsAotCompatible>
+    <!-- Fields written only by the ORM look never-assigned (CS0649) and readonly-able (IDE0044). -->
+    <NoWarn>$(NoWarn);CS0649;IDE0044</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Analyzer only: generates LazyRef<T, TId> into Torpor.Testing.Publishing.LazyLoading. -->
+    <ProjectReference
+      Include="..\..\src\Torpor.Domain\Torpor.Domain.csproj"
+      OutputItemType="Analyzer"
+      ReferenceOutputAssembly="false"
+    />
+  </ItemGroup>
+</Project>

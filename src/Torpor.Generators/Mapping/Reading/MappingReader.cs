@@ -296,9 +296,7 @@ internal sealed class MappingReader
         RequireKnownNullability(written, root.Call);
 
         var settings = ReadModifiers(modifiers, written, allowDeclaredOn: false);
-        var lazyRef = LazyRefOf(root.Call, name, target, id);
-
-        if (lazyRef is null)
+        if (LazyRefOf(root.Call, name, target, id) is not { } lazyRef)
         {
             return;
         }
@@ -330,7 +328,8 @@ internal sealed class MappingReader
             ClrIdentity.KeyOf(id),
             TypeDisplay.Readable(id),
             isNullable,
-            lazyRef,
+            lazyRef.Closed,
+            lazyRef.Definition,
             $"global::System.Func<{TypeDisplay.Qualified(id)}, {TypeDisplay.Qualified(notNull)}?>",
             SourceSpan.Of(root.Call)
         );
@@ -355,7 +354,7 @@ internal sealed class MappingReader
     /// assembly (ADR-0008, Decision 2); reports TORP0030 when there is none, several, or one whose
     /// private layout is not the one the generated code writes.
     /// </summary>
-    private string? LazyRefOf(
+    private (string Closed, string Definition)? LazyRefOf(
         InvocationExpressionSyntax call,
         string member,
         ITypeSymbol target,
@@ -383,7 +382,10 @@ internal sealed class MappingReader
 
         var notNull = target.WithNullableAnnotation(NullableAnnotation.NotAnnotated);
 
-        return TypeDisplay.Qualified(candidates[0].Construct(notNull, id));
+        var closed = TypeDisplay.Qualified(candidates[0].Construct(notNull, id));
+        var @namespace = candidates[0].ContainingNamespace.ToDisplayString();
+
+        return (closed, $"global::{@namespace}.{candidates[0].Name}");
     }
 
     private void AddComponent(DslCall root)

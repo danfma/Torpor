@@ -396,7 +396,7 @@ public sealed class SessionDeleteTests
         var deleted = await session.Get<Order, OrderId>(api, OrderId.From(SecondId));
 
         // Written in the opposite order of the flush's: delete, update, then two inserts of two
-        // types, the label's tracker created after the orders'.
+        // types; the order's type ranks above the label's, so the label is inserted first.
         session.Delete(deleted!);
         updated!.Annotate("changed");
         session.Add(new Label(Guid.NewGuid()));
@@ -406,8 +406,8 @@ public sealed class SessionDeleteTests
         var sql = scenario.Database.Commands.Skip(2).Select(command => command.Sql).ToArray();
 
         await Assert.That(sql).Count().IsEqualTo(4);
-        await Assert.That(sql[0]).StartsWith("INSERT INTO \"orders\"");
-        await Assert.That(sql[1]).StartsWith("INSERT INTO \"labels\"");
+        await Assert.That(sql[0]).StartsWith("INSERT INTO \"labels\"");
+        await Assert.That(sql[1]).StartsWith("INSERT INTO \"orders\"");
         await Assert.That(sql[2]).StartsWith("UPDATE \"orders\"");
         await Assert.That(sql[3]).IsEqualTo(DeleteOrder);
         await Assert.That(scenario.Database.Events).IsEqualTo("open,begin,commit");

@@ -402,7 +402,7 @@ public sealed class ReferenceMappingTests
     {
         var colliding = OrderMapping.Replace(
             """ManyToOne<Customer?, CustomerId>("_referrer").Column("referrer_customer");""",
-            """Field<int>("_customerId");"""
+            """Field<int>("_customerKey");"""
         );
 
         var (run, _) = Run(Mappings, colliding);

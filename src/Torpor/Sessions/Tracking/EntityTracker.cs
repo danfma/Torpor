@@ -246,13 +246,22 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
     where TPersistence : IEntityPersistence<TEntity, TId, TSnapshot>
 {
     private readonly EntityStatements _statements;
+    private readonly ReferenceLoaders _loaders;
     private readonly EntityEntryTable<TEntity, TId, TSnapshot> _entries = new();
 
     private StagedEntities<TEntity, TId, TSnapshot>? _staged;
     private int _pendingWrites;
 
-    public EntityTracker(EntityStatements statements, int flushRank)
-        : base(flushRank) => _statements = statements;
+    public EntityTracker(
+        EntityStatements statements,
+        int flushRank,
+        ReferenceLoaders? loaders = null
+    )
+        : base(flushRank)
+    {
+        _statements = statements;
+        _loaders = loaders ?? ReferenceLoaders.None;
+    }
 
     public override bool TryFind(TId id, out TEntity? entity)
     {
@@ -288,7 +297,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
             return IsRemoved(_entries.StateAt(index)) ? null : _entries.EntityAt(index);
         }
 
-        var entity = TPersistence.Hydrate(reader, columns, id);
+        var entity = Hydrated(reader, columns, id);
 
         _entries.AddLoaded(id, entity, TPersistence.Capture(entity));
 
@@ -306,7 +315,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
             return _entries.EntityAt(index);
         }
 
-        var entity = TPersistence.Hydrate(reader, columns, id);
+        var entity = Hydrated(reader, columns, id);
 
         _entries.AddLoaded(id, entity, TPersistence.Capture(entity));
         added = true;
@@ -380,6 +389,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
         {
             ThrowIfStaged(id, "add");
             _entries.AddNew(id, entity);
+            TPersistence.AttachLoaders(entity, _loaders);
 
             return;
         }
@@ -539,6 +549,20 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
     }
 
     /// <summary>
+    /// Hydrates a row and gives its lazy references the session's loaders (ADR-0008, Decision 3); an
+    /// entity without references does nothing more than <c>Hydrate</c>.
+    /// </summary>
+    private TEntity Hydrated<TColumns>(DbDataReader reader, TColumns columns, TId id)
+        where TColumns : struct, IColumnMap
+    {
+        var entity = TPersistence.Hydrate(reader, columns, id);
+
+        TPersistence.AttachLoaders(entity, _loaders);
+
+        return entity;
+    }
+
+    /// <summary>
     /// Decides whether an entry needs a write of a kind, without marking it: the one decision behind
     /// both <see cref="NextWrite"/> and the lookahead of <see cref="HasWrite"/>, so they cannot
     /// diverge.
@@ -665,7 +689,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
             return duplicate;
         }
 
-        var entity = TPersistence.Hydrate(reader, columns, id);
+        var entity = Hydrated(reader, columns, id);
 
         if (_entries.TryFindIndex(id, out _))
         {

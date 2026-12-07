@@ -25,7 +25,8 @@ internal sealed class Session
         IUserTransactionSource,
         IFlushTarget,
         IQueryOrigin,
-        IEntityRowsSource
+        IEntityRowsSource,
+        ILoaderSession
 {
     private readonly WriteExecutionFactory _writeExecutions;
     private readonly IParameterBinder _binder;
@@ -52,8 +53,10 @@ internal sealed class Session
         _connection = new SessionConnection(provider.DataSource);
         _implicitTransaction = new ImplicitTransaction(_connection, discard);
         _autocommit = new AutocommitOutcome(_connection, provider.FailureClassifier, discard);
-        _trackers = new EntityTrackers(catalog);
+        _trackers = new EntityTrackers(catalog, this);
     }
+
+    bool ILoaderSession.IsDisposed => _disposed;
 
     SessionConnection IWriteTarget.Connection => _connection;
 

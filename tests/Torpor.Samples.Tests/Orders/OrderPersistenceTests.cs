@@ -34,7 +34,9 @@ public sealed class OrderPersistenceTests
 
         await Assert
             .That(string.Join(",", shape.Columns.ToArray()))
-            .IsEqualTo("id,number,status,notes,placed_at,version,total_amount,total_currency");
+            .IsEqualTo(
+                "id,number,status,notes,placed_at,version,total_amount,total_currency,customer_id"
+            );
 
         await Assert.That(string.Join(",", shape.KeyOrdinals.ToArray())).IsEqualTo("0");
     }
@@ -280,7 +282,7 @@ public sealed class OrderPersistenceTests
             .That(binder.ToString())
             .IsEqualTo(
                 $"Guid:{Id} | String:2026-0001 | String:draft | String:NULL | DateTimeOffset:NULL"
-                    + " | Int32:0 | Decimal:10.5 | String:BRL"
+                    + " | Int32:0 | Decimal:10.5 | String:BRL | Guid:NULL"
             );
     }
 
