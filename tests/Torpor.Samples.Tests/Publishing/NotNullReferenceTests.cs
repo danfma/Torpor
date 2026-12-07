@@ -14,6 +14,9 @@ namespace Torpor.Samples.Tests.Publishing;
 public sealed class NotNullReferenceTests
 {
     private static readonly Guid PublisherId = Guid.Parse("1f9619ff-8b86-d011-b42d-00c04fc964ff");
+    private static readonly Guid OtherPublisherId = Guid.Parse(
+        "4f9619ff-8b86-d011-b42d-00c04fc964ff"
+    );
     private static readonly Guid ImprintId = Guid.Parse("2f9619ff-8b86-d011-b42d-00c04fc964ff");
     private static readonly Guid BookId = Guid.Parse("3f9619ff-8b86-d011-b42d-00c04fc964ff");
 
@@ -54,6 +57,51 @@ public sealed class NotNullReferenceTests
             .WithMessageContaining("cannot be written")
             .And.WithMessageContaining("publisher_id");
         await Assert.That(scenario.Database.Commands).IsEmpty();
+    }
+
+    [Test]
+    public async Task AnInstanceSetUnderAnotherKeyIsRefusedBeforeTheInsert()
+    {
+        var scenario = Scenario();
+
+        await using var session = scenario.Factory.OpenSession();
+        var imprint = new Imprint(ImprintId, "Pocket", new Publisher(PublisherId, "Acme"));
+
+        imprint.PointAtWithKey(new Publisher(PublisherId, "Acme"), OtherPublisherId);
+        session.Add(imprint);
+
+        await Assert
+            .That(() => session.Flush())
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("Imprint")
+            .And.WithMessageContaining("_publisher")
+            .And.WithMessageContaining(PublisherId.ToString())
+            .And.WithMessageContaining(OtherPublisherId.ToString());
+        await Assert.That(scenario.Database.Commands).IsEmpty();
+    }
+
+    [Test]
+    public async Task AnInstanceSetUnderAnotherKeyIsRefusedBeforeTheUpdate()
+    {
+        var scenario = Scenario();
+
+        scenario.Database.ReturnsRow([
+            ("id", ImprintId),
+            ("name", "Pocket"),
+            ("publisher_id", PublisherId),
+        ]);
+
+        await using var session = scenario.Factory.OpenSession();
+        var imprint = session.Get<Imprint, Guid>(ImprintId)!;
+
+        imprint.PointAtWithKey(new Publisher(PublisherId, "Acme"), OtherPublisherId);
+
+        await Assert
+            .That(() => session.Flush())
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("_publisher")
+            .And.WithMessageContaining(OtherPublisherId.ToString());
+        await Assert.That(scenario.Database.Commands).Count().IsEqualTo(1);
     }
 
     [Test]

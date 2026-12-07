@@ -58,6 +58,7 @@ internal sealed record EntityMap(
             EntityDisplayName,
             IdIdentity,
             Identity.Columns[0],
+            new TargetIdAccessor(Identity.DeclaringType, Identity.FieldName, Identity.FieldType),
             EquatableArray.From(References.Select(member => member.Reference!.TargetIdentity))
         );
 
@@ -160,9 +161,16 @@ internal sealed record MemberMap(
     public IEnumerable<string> AccessorNames =>
         ComponentAccessorNames.Concat(ReferenceAccessorNames).Prepend(AccessorName);
 
-    /// <summary>The accessor of a reference's key, which the snapshot and the binding read.</summary>
+    /// <summary>The accessors of a reference: its key, the key as it is written, and its target's identifier.</summary>
     public IEnumerable<string> ReferenceAccessorNames =>
-        IsReference ? [Name + GeneratedCodeNames.ReferenceKey] : [];
+        IsReference
+            ?
+            [
+                Name + GeneratedCodeNames.ReferenceKey,
+                Name + GeneratedCodeNames.ReferenceWrittenKey,
+                Name + GeneratedCodeNames.ReferenceTargetId,
+            ]
+            : [];
 
     /// <summary>The accessors of a component's fields (<c>TotalAmount</c>); empty for other members.</summary>
     public IEnumerable<string> ComponentAccessorNames =>
@@ -184,7 +192,7 @@ internal sealed record MemberMap(
 /// mapping's references, the target and its identifier type (identities compare CLR types, display
 /// strings are for messages), whether it is nullable, and the closed generated <c>LazyRef</c> the
 /// field holds. <see cref="Call"/> locates the diagnostics of the resolution (TORP0028, TORP0029,
-/// TORP0031). The index is the position of the reference in declaration order, and the one place
+/// TORP0031); <see cref="TargetId"/> is what that resolution learns of the target's identifier field. The index is the position of the reference in declaration order, and the one place
 /// that order lives: the edge of the persistence's associations, the loader it attaches and the
 /// count of loaders all follow it.
 /// </summary>
@@ -199,8 +207,15 @@ internal sealed record ReferenceMap(
     bool IsNullable,
     string LazyRefType,
     string LazyRefDefinition,
-    SourceSpan? Call
+    SourceSpan? Call,
+    TargetIdAccessor? TargetId = null
 );
+
+/// <summary>
+/// Where the identifier of a target entity lives, so another persistence can read it through an
+/// <c>[UnsafeAccessor]</c>: the class that declares the field, its name and its type.
+/// </summary>
+internal sealed record TargetIdAccessor(string DeclaringType, string FieldName, string FieldType);
 
 /// <summary>
 /// What a mapping that references an entity needs to know about it: the entity, its identifier type
@@ -212,6 +227,7 @@ internal sealed record ReferenceTarget(
     string Display,
     string IdIdentity,
     MappedColumn IdColumn,
+    TargetIdAccessor IdAccessor,
     EquatableArray<string> References
 );
 
@@ -343,8 +359,23 @@ internal sealed record RegistryEntry(
     EquatableArray<string> ComponentTypes
 );
 
-/// <summary>Result of reading one mapping: the map when it is valid, and its diagnostics.</summary>
+/// <summary>
+/// Result of reading one mapping: the map when it is valid, and its diagnostics. The identity of the
+/// entity is kept even when the mapping is rejected, so the mappings that reference it know it is
+/// mapped and do not report it as missing.
+/// </summary>
 internal sealed record MappingResult(
     EntityMap? Map,
-    EquatableArray<PipelineDiagnostic> Diagnostics
+    EquatableArray<PipelineDiagnostic> Diagnostics,
+    string EntityIdentity
+);
+
+/// <summary>
+/// Every mapped entity of the compilation, as the mappings that reference one see it: the valid ones
+/// (<see cref="Targets"/>) and the identities of those rejected for a diagnostic of their own
+/// (<see cref="Rejected"/>), which the build already fails on.
+/// </summary>
+internal sealed record MappedEntities(
+    EquatableArray<ReferenceTarget> Targets,
+    EquatableArray<string> Rejected
 );

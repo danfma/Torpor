@@ -47,11 +47,11 @@ internal static class LazyRefSource
                 {{LazyRefLayout.HasIdField}} ? {{LazyRefLayout.IdField}} : throw new global::System.InvalidOperationException("The reference is empty: its foreign key is NULL.");
 
             /// <summary>Gets whether the target instance is held.</summary>
-            public readonly bool IsLoaded => {{LazyRefLayout.ValueField}} is not null;
+            public readonly bool {{LazyRefLayout.IsLoadedProperty}} => {{LazyRefLayout.ValueField}} is not null;
 
             /// <summary>Gets the target: <see langword="null"/> when the reference is empty, otherwise loaded on first access and cached.</summary>
             /// <exception cref="global::System.InvalidOperationException">The target is not loaded and no session attached a loader.</exception>
-            public T? Value
+            public T? {{LazyRefLayout.ValueProperty}}
             {
                 get
                 {
@@ -70,7 +70,11 @@ internal static class LazyRefSource
 
             /// <summary>Points at an entity that is already loaded; no loader call is needed.</summary>
             /// <param name="entity">The target.</param>
-            /// <param name="id">Its identifier.</param>
+            /// <param name="id">
+            /// Its identifier: it must be <paramref name="entity"/>'s own. The struct cannot check it; the
+            /// flush that writes the foreign key does, and throws <see cref="global::System.InvalidOperationException"/>
+            /// naming both ids when they differ.
+            /// </param>
             public void Set(T entity, TId id)
             {
                 {{LazyRefLayout.ValueField}} = entity ?? throw new global::System.ArgumentNullException(nameof(entity));

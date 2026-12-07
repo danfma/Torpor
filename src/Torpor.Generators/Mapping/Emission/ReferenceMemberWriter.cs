@@ -9,7 +9,10 @@ namespace Torpor.Generators.Mapping.Emission;
 /// A <c>ManyToOne</c> member (ADR-0008): a <c>LazyRef</c> field whose foreign key is one column. The
 /// key is read through the public <c>HasValue</c> and <c>Id</c>; the private state of the struct
 /// (<c>_id</c>, <c>_hasId</c>, <c>_loader</c>) is written through the <see cref="LazyRefState"/>
-/// accessors, the layout <c>Torpor.Domain</c> generates and <c>Verify()</c> checks at startup.
+/// accessors, the layout <c>Torpor.Domain</c> generates and <c>Verify()</c> checks at startup. The key
+/// that is written to an INSERT or an UPDATE is first checked against the identifier of the target
+/// instance the reference holds, so <c>Set(entity, id)</c> with the id of another entity fails the
+/// flush instead of persisting a key the loaded target does not have.
 /// </summary>
 internal sealed class ReferenceMemberWriter(MemberMap member) : IMemberWriter, IAssociationWriter
 {
@@ -29,6 +32,12 @@ internal sealed class ReferenceMemberWriter(MemberMap member) : IMemberWriter, I
     private string Entity => member.DeclaringType;
 
     private string KeyName => Accessor(ReferenceKey, qualified: false);
+
+    private TargetIdAccessor TargetId =>
+        Reference.TargetId
+        ?? throw new System.InvalidOperationException(
+            $"The reference '{member.FieldName}' reached emission without its target's identifier: the ReferenceResolver completes it."
+        );
 
     public void WriteHydration(CodeWriter code, int firstOrdinal, string table)
     {
@@ -56,7 +65,7 @@ internal sealed class ReferenceMemberWriter(MemberMap member) : IMemberWriter, I
     /// The key as the snapshot holds it: the nullable foreign key, read from the public members, so
     /// a reference that was never set is NULL.
     /// </summary>
-    public IReadOnlyList<string> ColumnValues() => [SnapshotValue()];
+    public IReadOnlyList<string> ColumnValues() => [$"{Accessor(ReferenceWrittenKey)}(entity)"];
 
     public string SnapshotValue() => $"{Accessor(ReferenceKey)}(entity)";
 
@@ -78,6 +87,14 @@ internal sealed class ReferenceMemberWriter(MemberMap member) : IMemberWriter, I
         var fieldProbe = $"static () => {{ _ = {Accessor()}(null!); }}";
 
         code.Line($"{ProbeField}(problems, {field}, {fieldProbe});");
+
+        var targetId = GeneratedSyntax.Literal(
+            $"field {TargetId.FieldName} ({TargetId.FieldType}) of {Reference.TargetDisplay}, the target of {member.Description}"
+        );
+
+        code.Line(
+            $"{ProbeField}(problems, {targetId}, static () => {{ _ = {Accessor(ReferenceTargetId)}(null!); }});"
+        );
 
         // The struct's private layout: one probe per field, so a mismatch names the field.
         foreach (var layoutField in LayoutFields)
@@ -109,6 +126,55 @@ internal sealed class ReferenceMemberWriter(MemberMap member) : IMemberWriter, I
         code.Line(
             $"return reference.{LazyRefLayout.HasValueProperty} ? reference.{LazyRefLayout.IdProperty} : default({member.FieldType});"
         );
+        code.Close();
+
+        WriteWrittenKeyAccessor(code);
+        code.Line();
+        code.Line(GeneratedSyntax.FieldAccessorAttribute(TargetId.FieldName));
+        code.Line(
+            $"public static extern ref {TargetId.FieldType} {Name}{ReferenceTargetId}({TargetId.DeclaringType} target);"
+        );
+    }
+
+    /// <summary>
+    /// The key as the INSERT and the UPDATE write it. A target instance that is held must carry the
+    /// key, or <c>Value</c> would answer one entity and the row would point at another; a reference
+    /// that holds only a key has nothing to compare, and neither does a reference that was never set.
+    /// </summary>
+    private void WriteWrittenKeyAccessor(CodeWriter code)
+    {
+        var written = $"{Name}{ReferenceWrittenKey}";
+        var comparer = $"{GeneratedSyntax.EqualityComparer}<{Reference.IdType}>.Default";
+
+        var message =
+            $"{GeneratedSyntax.Literal($"The reference '{member.FieldName}' of ")} + typeof({Entity}) + "
+            + $"{GeneratedSyntax.Literal($" holds a {Reference.TargetDisplay} whose id is ")} + targetId + "
+            + $"{GeneratedSyntax.Literal(", but its foreign key is ")} + key + "
+            + GeneratedSyntax.Literal(
+                ". Set it with the id of that same entity, or point it at the key alone with SetId."
+            );
+
+        code.Line();
+        code.Open($"public static {member.FieldType} {written}({Entity} entity)");
+        code.Line($"ref var reference = ref {Name}(entity);");
+        code.Line();
+        code.Open($"if (!reference.{LazyRefLayout.HasValueProperty})");
+        code.Line($"return default({member.FieldType});");
+        code.Close();
+        code.Line();
+        code.Line($"var key = reference.{LazyRefLayout.IdProperty};");
+        code.Line();
+        code.Open($"if (reference.{LazyRefLayout.IsLoadedProperty})");
+        code.Line(
+            $"var targetId = {Name}{ReferenceTargetId}(reference.{LazyRefLayout.ValueProperty}!);"
+        );
+        code.Line();
+        code.Open($"if (!{comparer}.Equals(key, targetId))");
+        code.Line($"throw new {GeneratedSyntax.InvalidOperationException}({message});");
+        code.Close();
+        code.Close();
+        code.Line();
+        code.Line("return key;");
         code.Close();
     }
 

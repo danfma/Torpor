@@ -11,18 +11,16 @@ namespace Torpor.Generators.Mapping;
 /// getter the foreign key shares, and the shape of the reference graph. It reports TORP0028
 /// (the target is not mapped), TORP0029 (the identifier type is not the target's) and TORP0031 (the
 /// reference closes a cycle); a mapping with any of them is rejected, like one with a blocking
-/// diagnostic of the reader.
+/// diagnostic of the reader. A target the reader rejected is mapped, so it is not reported as
+/// missing: the build fails on its own diagnostic, and the referencing mapping is rejected quietly.
 /// </summary>
 internal static class ReferenceResolver
 {
     /// <summary>Resolves the references of a mapping; a mapping without references is returned as it is.</summary>
     /// <param name="result">What the reader made of the mapping.</param>
-    /// <param name="targets">Every mapped entity of the compilation, as other mappings may reference it.</param>
+    /// <param name="entities">Every mapped entity of the compilation, as other mappings may reference it.</param>
     /// <returns>The mapping with its references completed, or no map and the diagnostics.</returns>
-    public static MappingResult Resolve(
-        MappingResult result,
-        EquatableArray<ReferenceTarget> targets
-    )
+    public static MappingResult Resolve(MappingResult result, MappedEntities entities)
     {
         if (result.Map is not { HasReferences: true } map)
         {
@@ -32,7 +30,7 @@ internal static class ReferenceResolver
         var diagnostics = new List<PipelineDiagnostic>();
         var known = new Dictionary<string, ReferenceTarget>();
 
-        foreach (var target in targets)
+        foreach (var target in entities.Targets)
         {
             // An entity mapped twice is TORP0023's; the first mapping stands for it here.
             if (!known.ContainsKey(target.Identity))
@@ -41,23 +39,34 @@ internal static class ReferenceResolver
             }
         }
 
+        var rejected = new HashSet<string>(entities.Rejected);
+
         var members = map
             .Members.Select(member =>
-                member.IsReference ? Resolved(member, map, known, diagnostics) : member
+                member.IsReference ? Resolved(member, map, known, rejected, diagnostics) : member
             )
             .ToList();
 
         var all = EquatableArray.From(result.Diagnostics.Concat(diagnostics));
 
-        return diagnostics.Count > 0
-            ? new MappingResult(null, all)
-            : new MappingResult(map with { Members = EquatableArray.From(members) }, all);
+        return members.Contains(null)
+            ? new MappingResult(null, all, result.EntityIdentity)
+            : new MappingResult(
+                map with
+                {
+                    Members = EquatableArray.From(members.OfType<MemberMap>()),
+                },
+                all,
+                result.EntityIdentity
+            );
     }
 
-    private static MemberMap Resolved(
+    /// <summary>The member completed, or <see langword="null"/> when its reference rejects the mapping.</summary>
+    private static MemberMap? Resolved(
         MemberMap member,
         EntityMap map,
         Dictionary<string, ReferenceTarget> known,
+        HashSet<string> rejected,
         List<PipelineDiagnostic> diagnostics
     )
     {
@@ -65,6 +74,11 @@ internal static class ReferenceResolver
 
         if (!known.TryGetValue(reference.TargetIdentity, out var target))
         {
+            if (rejected.Contains(reference.TargetIdentity))
+            {
+                return null;
+            }
+
             Report(
                 diagnostics,
                 MappingDiagnostics.ReferenceTargetNotMapped,
@@ -73,7 +87,7 @@ internal static class ReferenceResolver
                 reference.TargetDisplay
             );
 
-            return member;
+            return null;
         }
 
         if (reference.IdIdentity != target.IdIdentity)
@@ -88,7 +102,7 @@ internal static class ReferenceResolver
                 target.IdColumn.FieldTypeDisplay
             );
 
-            return member;
+            return null;
         }
 
         if (Reaches(target.Identity, map.EntityIdentity, known))
@@ -102,12 +116,13 @@ internal static class ReferenceResolver
                 reference.TargetDisplay
             );
 
-            return member;
+            return null;
         }
 
         return member with
         {
             Columns = EquatableArray.From([KeyColumn(member, target)]),
+            Reference = reference with { TargetId = target.IdAccessor },
         };
     }
 

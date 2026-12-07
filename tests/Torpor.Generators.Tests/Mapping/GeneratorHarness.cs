@@ -68,13 +68,15 @@ internal static class GeneratorHarness
     /// <summary>The <c>Shop</c> domain as MSBuild hands it to the infrastructure: metadata only.</summary>
     public static MetadataReference CompileReferenceAssembly(
         string source,
-        bool withLazyRef = true
+        bool withLazyRef = true,
+        params MetadataReference[] references
     ) =>
         MetadataReference.CreateFromImage(
             EmitDomain(
                 source,
                 new EmitOptions(metadataOnly: true, includePrivateMembers: false),
-                withLazyRef
+                withLazyRef,
+                references
             )
         );
 
@@ -99,12 +101,17 @@ internal static class GeneratorHarness
         return image.ToArray();
     }
 
-    private static byte[] EmitDomain(string source, EmitOptions options, bool withLazyRef = true)
+    private static byte[] EmitDomain(
+        string source,
+        EmitOptions options,
+        bool withLazyRef = true,
+        MetadataReference[]? references = null
+    )
     {
         var domain = CSharpCompilation.Create(
             "Shop",
             [CSharpSyntaxTree.ParseText(source, ParseOptions)],
-            Framework,
+            [.. Framework, .. references ?? []],
             new CSharpCompilationOptions(
                 OutputKind.DynamicallyLinkedLibrary,
                 nullableContextOptions: NullableContextOptions.Enable

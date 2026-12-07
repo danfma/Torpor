@@ -55,7 +55,18 @@ public sealed class MappingGenerator : IIncrementalGenerator
             .Collect()
             .Select(static (targets, _) => EquatableArray.From(targets));
 
-        var results = read.Combine(targets)
+        // A mapping rejected for a diagnostic of its own is still a mapped entity: the mappings that
+        // reference it must not report it as missing on top of that diagnostic.
+        var rejected = read.Where(static result => result.Map is null)
+            .Select(static (result, _) => result.EntityIdentity)
+            .Collect()
+            .Select(static (identities, _) => EquatableArray.From(identities));
+
+        var entities = targets
+            .Combine(rejected)
+            .Select(static (input, _) => new MappedEntities(input.Left, input.Right));
+
+        var results = read.Combine(entities)
             .Select(static (input, _) => ReferenceResolver.Resolve(input.Left, input.Right))
             .WithTrackingName(ResolveStep);
 

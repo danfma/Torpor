@@ -1242,7 +1242,8 @@ internal sealed class MappingReader
         }
     }
 
-    private MappingResult Result(EntityMap? map) => new(map, EquatableArray.From(_diagnostics));
+    private MappingResult Result(EntityMap? map) =>
+        new(map, EquatableArray.From(_diagnostics), ClrIdentity.KeyOf(_entity));
 
     public static MappingResult? Read(
         GeneratorSyntaxContext context,

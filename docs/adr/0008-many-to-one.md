@@ -111,7 +111,7 @@ The struct (`where T : class`, `where TId : notnull, IEquatable<TId>`), private 
 | `TId Id` | the FK, readable **without loading**. Throws `InvalidOperationException` when `!HasValue`. `readonly`. |
 | `bool IsLoaded` | the target instance is held. `readonly`. |
 | `T? Value` | `null` when `!HasValue`; otherwise the target, loaded on first access and cached. Not `readonly`: it caches. |
-| `void Set(T entity, TId id)` | points at an entity; loaded, no loader call. |
+| `void Set(T entity, TId id)` | points at an entity; loaded, no loader call. `id` must be the entity's own identifier: the flush refuses a mismatch (Decision 5). |
 | `void SetId(TId id)` | points at a key without an instance; the next `Value` loads it. |
 | `void Clear()` | NULL. |
 
@@ -153,6 +153,14 @@ public void PlaceFor(Customer customer) => _customer.Set(customer, customer.Id);
   `src/Shared/LazyRefLayout.cs`, linked into both `Torpor.Domain` (which writes the struct) and
   `Torpor.Generators` (which looks for it and writes through its fields), so the two cannot drift.
   The search of the entity's assembly runs once per mapping, not once per `ManyToOne`.
+  **One `LazyRef` definition per entity, by construction:** the struct is found in the assembly of the
+  *entity*, so every reference of one entity names the same definition and the generic accessor
+  holder is generated once per persistence class. A field typed with the `LazyRef` of another
+  assembly cannot be seen at build time (the reference assembly drops the private fields of
+  classes); the accessors still name the entity assembly's definition, and `Verify()` probes each
+  field's real type at startup and fails naming the field (`ReferenceMappingTests`, "one holder").
+  Layout members beyond the fields the generator reads are `IsLoaded` and `Value`, which the written
+  key check uses; they are part of the contract.
 
 ## Decision 3: loading
 
@@ -195,6 +203,12 @@ public void PlaceFor(Customer customer) => _customer.Set(customer, customer.Id);
   proxies (sealed domain classes, Native AOT), and an id-only reference is `SetId` on the field.
 - A lazy load is a session call: it flushes nothing, and while a statement is reading it throws like
   every other call that needs the connection (ADR-0006, Decision 11; `OpenReaderGuard`).
+  **Verified (`LazyLoadReentrancyTests`):** reading an unloaded `LazyRef.Value` from a value
+  converter while a flush writes, or while a get hydrates, reaches `Session.Get`, whose miss path is
+  refused by the guard with its own `InvalidOperationException` ("a statement of this session is
+  still executing") before any command is created, so no driver error ("command already in
+  progress") and no silent misbehaviour is reachable; the loader needed no change. A converter that
+  catches the refusal leaves the outer call intact. An identity-map hit stays allowed, as for `Get`.
 
 ## Decision 4: null, missing rows, a disposed session, a deleted target
 
@@ -226,6 +240,20 @@ public void PlaceFor(Customer customer) => _customer.Set(customer, customer.Id);
   stored, which is the schema's choice. A flush-time check is an open question.
 - Assigning a reference of an entity that holds an altered key is as undefined as an altered
   identifier is elsewhere (ADR-0007).
+- **`Set(entity, id)` with another entity's id is refused at the flush.** `Set` takes both because
+  the struct cannot read the target's identifier (Domain knows no mapping), so a caller could pass
+  `Set(customerA, customerB.Id)`: `Value` would answer A while the row pointed at B. The generated
+  persistence knows the target's identifier field (the target's own `Id<T>`, read through an
+  `[UnsafeAccessor]` declared in the child's `Accessors` and probed by `Verify()`), so the key it
+  hands to the INSERT or the UPDATE of the foreign key column is `<Reference>WrittenKey`: when the
+  reference holds the target instance (`IsLoaded`), the key must equal that instance's identifier
+  (`EqualityComparer<TId>.Default`), or the flush throws `InvalidOperationException` naming the
+  entity, the field and both ids, before any SQL of that entity (the usual flush-failure rules). The
+  check runs only where the column is written (every INSERT; an UPDATE that changes the key), never
+  on the snapshot, `Changes` or an unchanged flush. A reference that holds only a key (`SetId`, or
+  not yet loaded) has nothing to compare. A mismatch whose key equals the stored one writes no
+  column and is not detected until the key is written; the contract of `Set` stays "the id of this
+  entity".
 
 ## Decision 6: flush ordering
 
@@ -258,7 +286,7 @@ errors, category `Torpor.Mapping` unless noted.
 
 | Id | Reported by | Rule |
 |---|---|---|
-| TORP0028 | infrastructure generator | The `ManyToOne` target is not mapped in this compilation |
+| TORP0028 | infrastructure generator | The `ManyToOne` target is not mapped in this compilation. A target whose mapping is rejected for a diagnostic of its own is mapped, so it is not reported here: its own diagnostic fails the build, and the referencing mapping is rejected quietly |
 | TORP0029 | infrastructure generator | `TId` differs from the target's `Id<T>` type |
 | TORP0030 | infrastructure generator | The domain assembly has no generated `LazyRef` (reference `Torpor.Domain`), has several, or its layout is not the one this generator writes |
 | TORP0031 | infrastructure generator | A self-reference or a cycle of `ManyToOne` edges (Decision 6) |
@@ -288,7 +316,7 @@ Fake database (ADO.NET fakes), then PostgreSQL integration and the Native AOT su
   without any query; a missing row throws `ObjectNotFoundException` and is not cached; a disposed
   session throws `LazyInitializationException` for an unloaded reference and not for a loaded one; a
   deleted target (marked, and after the flush).
-- Writing: `Set` and `SetId` update only the FK column; a changed target does not dirty the child; a
+- Writing: `Set` with the id of another entity is refused before any SQL; `Set` and `SetId` update only the FK column; a changed target does not dirty the child; a
   NOT NULL empty reference throws before SQL; `Add` of a new child attaches the loader to an id-only
   reference.
 - Ordering: a new parent and a new child flushed parent first (one flush, either `Add` order); a

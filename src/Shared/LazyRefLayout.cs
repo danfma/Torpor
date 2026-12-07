@@ -35,6 +35,12 @@ internal static class LazyRefLayout
     /// <summary>The public property that tells whether the reference is set.</summary>
     public const string HasValueProperty = "HasValue";
 
+    /// <summary>The public property that tells whether the target instance is held.</summary>
+    public const string IsLoadedProperty = "IsLoaded";
+
+    /// <summary>The public property that gets the target, loading it on first access.</summary>
+    public const string ValueProperty = "Value";
+
     /// <summary>The public property that reads the foreign key without loading.</summary>
     public const string IdProperty = "Id";
 }

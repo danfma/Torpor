@@ -26,7 +26,8 @@ internal static class LazyRefs
 
     /// <summary>
     /// Whether the struct has the fields <c>_id</c> (<c>TId</c>), <c>_hasId</c> (<c>bool</c>) and
-    /// <c>_loader</c> (<c>Func&lt;TId, T?&gt;</c>), and the public <c>HasValue</c> and <c>Id</c>.
+    /// <c>_loader</c> (<c>Func&lt;TId, T?&gt;</c>), and the public <c>HasValue</c>, <c>Id</c>,
+    /// <c>IsLoaded</c> and <c>Value</c>.
     /// </summary>
     public static bool HasExpectedLayout(INamedTypeSymbol lazyRef) =>
         lazyRef.IsValueType
@@ -36,7 +37,9 @@ internal static class LazyRefs
         && FieldOf(lazyRef, LazyRefLayout.LoaderField) is { Type: INamedTypeSymbol loader }
         && IsLoaderOf(loader)
         && PropertyOf(lazyRef, LazyRefLayout.HasValueProperty) is not null
-        && PropertyOf(lazyRef, LazyRefLayout.IdProperty) is not null;
+        && PropertyOf(lazyRef, LazyRefLayout.IdProperty) is not null
+        && PropertyOf(lazyRef, LazyRefLayout.IsLoadedProperty) is not null
+        && PropertyOf(lazyRef, LazyRefLayout.ValueProperty) is not null;
 
     private static void Collect(INamespaceSymbol @namespace, List<INamedTypeSymbol> found)
     {

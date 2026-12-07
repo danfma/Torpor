@@ -316,6 +316,17 @@ public sealed class ReferenceMappingTests
     }
 
     [Test]
+    public async Task TargetRejectedForItsOwnDiagnosticIsNotReportedAsUnmapped()
+    {
+        var withoutTable = Mappings.Replace("""Table("customers");""", "");
+
+        var (run, _) = Run(withoutTable, OrderMapping);
+
+        await Assert.That(Ids(run)).DoesNotContain("TORP0028");
+        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0004"]);
+    }
+
+    [Test]
     public async Task IdentifierTypeOtherThanTheTargetsIsTorp0029()
     {
         var wrong = OrderMapping.Replace(
@@ -358,6 +369,46 @@ public sealed class ReferenceMappingTests
         var (run, _) = Run(twice, Mappings, OrderMapping);
 
         await Assert.That(Ids(run)).Contains("TORP0030");
+    }
+
+    [Test]
+    public async Task EveryReferenceOfAnEntityUsesTheLazyRefOfItsOwnAssemblyThroughOneHolder()
+    {
+        // The reference assembly of the domain hides the private fields of its classes, so a field
+        // holding another assembly's LazyRef cannot be seen at build time: the accessors always
+        // name the LazyRef of the entity's assembly, one holder per persistence, and Verify() probes
+        // each field's real type at startup.
+        var foreign = LazyRefHarness.Generate("Foreign", null, "namespace Foreign;").Output;
+        var foreignReference = MetadataReference.CreateFromImage(
+            GeneratorHarness.Emit(
+                foreign,
+                new EmitOptions(metadataOnly: true, includePrivateMembers: false)
+            )
+        );
+
+        var domain = GeneratorHarness.CompileReferenceAssembly(
+            Domain.Replace(
+                "private LazyRef<Customer, CustomerId> _referrer;",
+                "private Foreign.LazyLoading.LazyRef<Customer, CustomerId> _referrer;"
+            ),
+            references: foreignReference
+        );
+
+        var compilation = GeneratorHarness.CompilationAgainst(domain, Mappings, OrderMapping);
+        var run = GeneratorHarness.Driver().RunGenerators(compilation).GetRunResult();
+        var source = run
+            .GeneratedTrees.Single(tree => tree.FilePath.Contains("OrderMapping"))
+            .ToString();
+
+        await Assert.That(Ids(run)).IsEmpty();
+        await Assert.That(Count(source, "public static class LazyRefState<")).IsEqualTo(1);
+        await Assert.That(source).DoesNotContain("Foreign.LazyLoading");
+        await Assert
+            .That(source)
+            .Contains(
+                "ref global::Shop.LazyLoading.LazyRef<global::Shop.Customer, global::Shop.CustomerId> Referrer("
+            );
+        await Assert.That(source).Contains("ProbeField(problems, \"field _referrer");
     }
 
     [Test]
@@ -568,6 +619,8 @@ public sealed class ReferenceMappingTests
             )
             .ToString();
     }
+
+    private static int Count(string text, string part) => text.Split(part).Length - 1;
 
     private static List<string> Ids(GeneratorDriverRunResult run) =>
         [.. run.Diagnostics.Select(diagnostic => diagnostic.Id).OrderBy(id => id)];
