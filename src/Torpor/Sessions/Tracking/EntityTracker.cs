@@ -31,8 +31,9 @@ internal abstract class EntityTracker
     /// <summary>
     /// Gets where this entity type stands in a flush (ADR-0007, Decision 4): types with a lower rank
     /// are inserted and updated before higher ones and deleted after them, so a type that others
-    /// reference ranks below them. Equal ranks keep the order the trackers were created in. Zero
-    /// until associations rank their types.
+    /// reference ranks below them. Equal ranks keep the order the trackers were created in for
+    /// inserts and updates, and use it in reverse for deletes; neither is a foreign-key guarantee.
+    /// Zero until associations rank their types.
     /// </summary>
     public int FlushRank { get; }
 
@@ -250,7 +251,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
     private StagedEntities<TEntity, TId, TSnapshot>? _staged;
     private int _pendingWrites;
 
-    public EntityTracker(EntityStatements statements, int flushRank = 0)
+    public EntityTracker(EntityStatements statements, int flushRank)
         : base(flushRank) => _statements = statements;
 
     public override bool TryFind(TId id, out TEntity? entity)
@@ -408,7 +409,8 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
         if (!_entries.TryFindIndex(id, out var index))
         {
             ThrowIfStaged(id, "delete");
-            _entries.AddRemoved(id, entity, TPersistence.Capture(entity));
+            ThrowIfAlteredInstance(entity, id);
+            TrackUnseenRemoved(id, entity);
 
             return;
         }
@@ -421,7 +423,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
         switch (_entries.StateAt(index))
         {
             case EntryState.New:
-                _entries.Forget(index);
+                ForgetOrReturnToUnseenDelete(index);
 
                 break;
             case EntryState.Loaded:
@@ -488,6 +490,8 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
 
                 return _statements.Update(write.Changes);
             case WriteKind.Delete:
+                // The tracked id, not the entity's: NextWrite already guaranteed they are equal,
+                // and Forget clears the entity, which is why the table stores the id.
                 TPersistence.BindId(_entries.IdAt(write.Index), sink);
 
                 return _statements.Delete;
@@ -581,10 +585,45 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
 
         if (!EqualityComparer<TId>.Default.Equals(tracked, current))
         {
-            throw new InvalidOperationException(
-                $"The identifier of an instance of '{typeof(TEntity).FullName}' was altered from '{tracked}' to '{current}'."
-            );
+            throw IdentifierAltered(tracked, current);
         }
+    }
+
+    /// <summary>
+    /// Refuses to delete an instance the session already tracks under another identifier: the miss
+    /// of the identifier lookup would otherwise track it twice and delete someone else's row. Only
+    /// the untracked-delete path scans; <c>Add</c> does not, because a duplicate there fails as a
+    /// visible key violation on insert (ADR-0007).
+    /// </summary>
+    private void ThrowIfAlteredInstance(TEntity entity, TId current)
+    {
+        if (_entries.TryFindInstance(entity, out var index))
+        {
+            throw IdentifierAltered(_entries.IdAt(index), current);
+        }
+    }
+
+    private void TrackUnseenRemoved(TId id, TEntity entity)
+    {
+        var index = _entries.AddRemoved(id, entity, TPersistence.Capture(entity));
+
+        _entries.MarkUnseen(index);
+    }
+
+    /// <summary>
+    /// Takes back the insert of a new entry. An entry that is new only because a delete of an
+    /// instance the session never saw was cancelled goes back to that delete: its row may exist.
+    /// </summary>
+    private void ForgetOrReturnToUnseenDelete(int index)
+    {
+        if (_entries.IsUnseen(index))
+        {
+            _entries.SetState(index, EntryState.Removed);
+
+            return;
+        }
+
+        _entries.Forget(index);
     }
 
     /// <summary>
@@ -593,19 +632,8 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
     /// </summary>
     private void CancelDelete(int index)
     {
-        var state = _entries.IsUnseen(index) ? EntryState.New : EntryState.Loaded;
-
-        _entries.MarkSeen(index);
-        _entries.SetState(index, state);
+        _entries.SetState(index, _entries.IsUnseen(index) ? EntryState.New : EntryState.Loaded);
     }
-
-    private static bool IsRemoved(EntryState state) =>
-        state is EntryState.Removed or EntryState.Deleting;
-
-    private static InvalidOperationException BeingWritten(TId id, string action) =>
-        new(
-            $"The '{typeof(TEntity).FullName}' with identifier '{id}' is being written by a flush; {action} it after the flush returns."
-        );
 
     private void Mark(int index, EntryState state)
     {
@@ -656,6 +684,19 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
             );
         }
     }
+
+    private static bool IsRemoved(EntryState state) =>
+        state is EntryState.Removed or EntryState.Deleting;
+
+    private static InvalidOperationException BeingWritten(TId id, string action) =>
+        new(
+            $"The '{typeof(TEntity).FullName}' with identifier '{id}' is being written by a flush; {action} it after the flush returns."
+        );
+
+    private static InvalidOperationException IdentifierAltered(TId tracked, TId current) =>
+        new(
+            $"The identifier of an instance of '{typeof(TEntity).FullName}' was altered from '{tracked}' to '{current}'."
+        );
 
     private static InvalidOperationException AlreadyTracked(TId id) =>
         new(

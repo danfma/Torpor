@@ -586,6 +586,55 @@ public sealed class SessionDeleteTests
         await Assert.That(scenario.Database.Commands[0].Sql).StartsWith("INSERT INTO \"orders\"");
     }
 
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task DeleteOfAnEntityWhoseIdentifierWasAlteredThrowsAndNoRowIsDeleted(
+        SessionApi api
+    )
+    {
+        var scenario = new SessionScenario();
+
+        scenario.Database.ReturnsRow(OrderRows.Columns(Id, "draft", "fragile", null));
+
+        await using var session = scenario.Factory.OpenSession();
+        var order = await session.Get<Order, OrderId>(api, OrderId.From(Id));
+
+        AlterId(order!, SecondId);
+
+        await Assert
+            .That(() => session.Delete(order!))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("was altered from")
+            .And.HasMessageContaining(Id.ToString())
+            .And.HasMessageContaining(SecondId.ToString());
+
+        // Nothing was marked: the flush sends no DELETE, neither of the old row nor of the new key.
+        await session.Flush(api);
+
+        await Assert.That(scenario.Database.Commands).Count().IsEqualTo(1);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task DeleteAddDeleteOfAnInstanceTheSessionNeverSawStillDeletesItsRow(
+        SessionApi api
+    )
+    {
+        var scenario = new SessionScenario();
+        await using var session = scenario.Factory.OpenSession();
+        var order = SessionScenario.NewOrder(Id);
+
+        session.Delete(order);
+        session.Add(order);
+        session.Delete(order);
+        await session.Flush(api);
+
+        await Assert.That(scenario.Database.Commands).Count().IsEqualTo(1);
+        await Assert.That(scenario.Database.Commands[0].Sql).IsEqualTo(DeleteOrder);
+    }
+
     private static void AlterId(Order order, Guid id) =>
         typeof(Order)
             .GetField("_id", BindingFlags.Instance | BindingFlags.NonPublic)!

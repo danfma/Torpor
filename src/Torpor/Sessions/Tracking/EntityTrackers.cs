@@ -16,13 +16,13 @@ internal readonly struct EntityTrackers
 {
     private readonly CompiledCatalog _catalog;
     private readonly EntityTracker?[] _bySlot;
-    private readonly FlushOrder _inFlushOrder;
+    private readonly FlushOrder _flushOrder;
 
     public EntityTrackers(CompiledCatalog catalog)
     {
         _catalog = catalog;
         _bySlot = new EntityTracker?[catalog.SlotCount];
-        _inFlushOrder = new();
+        _flushOrder = new();
     }
 
     /// <summary>Gets the value conversions of the session factory, which native queries bind and read through.</summary>
@@ -62,12 +62,12 @@ internal readonly struct EntityTrackers
 
     /// <summary>Starts walking the pending writes of a flush, in flush order.</summary>
     /// <returns>A cursor before the first pending write.</returns>
-    public PendingWriteCursor PendingWrites() => new(_inFlushOrder);
+    public PendingWriteCursor PendingWrites() => new(_flushOrder);
 
     /// <summary>Re-captures the snapshot of every entry the flush wrote.</summary>
     public void AcceptWrites()
     {
-        foreach (var tracker in _inFlushOrder)
+        foreach (var tracker in _flushOrder)
         {
             tracker.AcceptWrites();
         }
@@ -76,7 +76,7 @@ internal readonly struct EntityTrackers
     /// <summary>Returns every entry the failed flush wrote to the state it had before.</summary>
     public void RejectWrites()
     {
-        foreach (var tracker in _inFlushOrder)
+        foreach (var tracker in _flushOrder)
         {
             tracker.RejectWrites();
         }
@@ -90,7 +90,7 @@ internal readonly struct EntityTrackers
         where T : EntityTracker
     {
         _bySlot[index] = tracker;
-        _inFlushOrder.Place(tracker);
+        _flushOrder.Place(tracker);
 
         return tracker;
     }

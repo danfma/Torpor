@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 using Ordering.Domain.Orders;
 using Ordering.Persistence.Orders;
+using Torpor.Samples.Tests.Labels;
 using Torpor.Samples.Tests.Orders;
 using Torpor.Samples.Tests.Sessions.Fakes;
 using Torpor.Sessions;
@@ -115,6 +117,65 @@ public sealed class SessionDeleteReentrancyTests
 
         await AssertRefusedOnce(refusals);
         await Assert.That(scenario.Database.Persisted[^1].Sql).StartsWith("DELETE FROM");
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ATrackerCreatedWhileTheFlushInsertsIsWrittenExactlyOnce(SessionApi api)
+    {
+        var scenario = new SessionScenario(RegisterHookedOrdersAndLabels);
+        await using var session = scenario.Factory.OpenSession();
+
+        session.Add(SessionScenario.NewOrder(Id));
+
+        // The session has not touched labels yet: the converter creates their tracker mid-flush.
+        HookedOrderPersistence.DuringBindInsert = () => session.Add(new Label(Guid.NewGuid()));
+
+        await session.Flush(api);
+
+        HookedOrderPersistence.DuringBindInsert = null;
+
+        await session.Flush(api);
+
+        await Assert.That(CountOf(scenario, "INSERT INTO \"orders\"")).IsEqualTo(1);
+        await Assert.That(CountOf(scenario, "INSERT INTO \"labels\"")).IsEqualTo(1);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ATrackerCreatedWhileTheFlushDeletesIsWrittenExactlyOnce(SessionApi api)
+    {
+        var scenario = new SessionScenario(RegisterHookedOrdersAndLabels);
+        await using var session = scenario.Factory.OpenSession();
+
+        scenario.Database.ReturnsRow(OrderRows.Columns(Id, "draft", "fragile", null));
+
+        var order = await session.Get<Order, OrderId>(api, OrderId.From(Id));
+
+        session.Delete(order!);
+        HookedOrderPersistence.DuringBindId = () => session.Delete(new Label(Guid.NewGuid()));
+
+        await session.Flush(api);
+
+        HookedOrderPersistence.DuringBindId = null;
+
+        await session.Flush(api);
+
+        await Assert.That(CountOf(scenario, "DELETE FROM \"orders\"")).IsEqualTo(1);
+        await Assert.That(CountOf(scenario, "DELETE FROM \"labels\"")).IsEqualTo(1);
+    }
+
+    private static int CountOf(SessionScenario scenario, string statementStart) =>
+        scenario.Database.Persisted.Count(command =>
+            command.Sql.StartsWith(statementStart, StringComparison.Ordinal)
+        );
+
+    private static void RegisterHookedOrdersAndLabels(MappingCatalog catalog)
+    {
+        RegisterHookedOrders(catalog);
+        catalog.Add<LabelPersistence, Label, Guid, LabelSnapshot>();
     }
 
     private static async Task AssertRefusedOnce(List<Exception> refusals)

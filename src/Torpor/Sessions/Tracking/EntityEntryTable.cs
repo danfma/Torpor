@@ -50,17 +50,33 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
     public void AddLoaded(TId id, TEntity entity, in TSnapshot snapshot) =>
         Append(id, entity, snapshot, EntryState.Loaded);
 
-    /// <summary>
-    /// Tracks an entity the session never saw as marked for deletion, so the next flush deletes its
-    /// row. It stays <see cref="IsUnseen"/> until <see cref="MarkSeen"/>.
-    /// </summary>
+    /// <summary>Tracks an entity as marked for deletion, so the next flush deletes its row.</summary>
     /// <param name="id">Its identifier, which must not be tracked yet.</param>
     /// <param name="entity">The entity.</param>
     /// <param name="snapshot">Its state as the session found it.</param>
-    public void AddRemoved(TId id, TEntity entity, in TSnapshot snapshot)
-    {
+    /// <returns>The index of the new entry.</returns>
+    public int AddRemoved(TId id, TEntity entity, in TSnapshot snapshot) =>
         Append(id, entity, snapshot, EntryState.Removed);
-        _unseen[_count - 1] = true;
+
+    /// <summary>Finds the entry that holds an instance, whatever identifier it now answers to.</summary>
+    /// <remarks>
+    /// A scan of every entry: it is for the rare miss of an identifier lookup, never for the paths
+    /// that add, get or hydrate.
+    /// </remarks>
+    /// <param name="entity">The instance.</param>
+    /// <param name="index">The entry index, when found.</param>
+    /// <returns><see langword="true"/> if the instance is tracked.</returns>
+    public bool TryFindInstance(TEntity entity, out int index)
+    {
+        for (index = 0; index < _count; index++)
+        {
+            if (ReferenceEquals(_entities[index], entity))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -86,18 +102,20 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
     public TId IdAt(int index) => _ids[index];
 
     /// <summary>
-    /// Tells whether an entry was first tracked by a delete of an instance the session never saw,
-    /// and has not been seen since.
+    /// Records that an entry came from a delete of an instance the session never saw. The mark
+    /// outlives state changes, so a failed flush keeps it; <see cref="MarkLoaded"/> and
+    /// <see cref="Forget"/> clear it.
     /// </summary>
     /// <param name="index">The entry index.</param>
-    /// <returns>
-    /// <see langword="true"/> if the session knows nothing of the instance but its delete.
-    /// </returns>
-    public bool IsUnseen(int index) => _unseen[index];
+    public void MarkUnseen(int index) => _unseen[index] = true;
 
-    /// <summary>Records that the session knows the instance as more than a delete.</summary>
+    /// <summary>
+    /// Tells whether an entry came from a delete of an instance the session never saw and has not
+    /// been written since: its row may exist although the session never read it.
+    /// </summary>
     /// <param name="index">The entry index.</param>
-    public void MarkSeen(int index) => _unseen[index] = false;
+    /// <returns><see langword="true"/> if the session knows the instance only by its delete.</returns>
+    public bool IsUnseen(int index) => _unseen[index];
 
     /// <summary>Gets the entity of an entry.</summary>
     /// <param name="index">The entry index.</param>
@@ -119,16 +137,20 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
     /// <param name="state">The new state.</param>
     public void SetState(int index, EntryState state) => _states[index] = state;
 
-    /// <summary>Records that an entry matches the database again.</summary>
+    /// <summary>
+    /// Records that an entry matches the database again, which also makes it seen: the session no
+    /// longer knows it by a delete alone.
+    /// </summary>
     /// <param name="index">The entry index.</param>
     /// <param name="snapshot">Its state as written.</param>
     public void MarkLoaded(int index, in TSnapshot snapshot)
     {
         _snapshots[index] = snapshot;
         _states[index] = EntryState.Loaded;
+        _unseen[index] = false;
     }
 
-    private void Append(TId id, TEntity entity, in TSnapshot snapshot, EntryState state)
+    private int Append(TId id, TEntity entity, in TSnapshot snapshot, EntryState state)
     {
         if (!_identityMap.TryAdd(id, _count))
         {
@@ -147,7 +169,8 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
         _states[_count] = state;
         _ids[_count] = id;
         _unseen[_count] = false;
-        _count++;
+
+        return _count++;
     }
 
     private void Grow()

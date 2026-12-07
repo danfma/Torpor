@@ -85,5 +85,5 @@ internal sealed class EntityModel<TEntity, TId, TSnapshot, TPersistence> : Entit
 
     /// <inheritdoc />
     public override EntityTracker<TEntity, TId> CreateTracker(EntityStatements statements) =>
-        new EntityTracker<TEntity, TId, TSnapshot, TPersistence>(statements);
+        new EntityTracker<TEntity, TId, TSnapshot, TPersistence>(statements, flushRank: 0);
 }

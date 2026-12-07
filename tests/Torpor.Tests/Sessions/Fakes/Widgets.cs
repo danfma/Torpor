@@ -142,17 +142,20 @@ internal static class Widgets
 {
     public static EntityTracker<Widget, string> NewTracker() =>
         new EntityTracker<Widget, string, WidgetSnapshot, WidgetPersistence>(
-            Statements(WidgetPersistence.Shape)
+            Statements(WidgetPersistence.Shape),
+            flushRank: 0
         );
 
     public static EntityTracker<Widget, string> NewHookedTracker() =>
         new EntityTracker<Widget, string, WidgetSnapshot, HookedWidgetPersistence>(
-            Statements(HookedWidgetPersistence.Shape)
+            Statements(HookedWidgetPersistence.Shape),
+            flushRank: 0
         );
 
     public static EntityTracker<Gadget, int> NewGadgetTracker() =>
         new EntityTracker<Gadget, int, WidgetSnapshot, GadgetPersistence>(
-            Statements(GadgetPersistence.Shape)
+            Statements(GadgetPersistence.Shape),
+            flushRank: 0
         );
 
     /// <summary>A row whose columns arrive reversed (<c>name</c>, then <c>id</c>), read through a map.</summary>

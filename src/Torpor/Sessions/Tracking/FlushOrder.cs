@@ -9,8 +9,21 @@ namespace Torpor.Sessions.Tracking;
 /// others reference is written first; deletes walk them backwards, so it is deleted last.
 /// </summary>
 /// <remarks>
+/// <para>
 /// A rank orders only types, so it fits foreign keys between different types that form no cycle;
 /// ADR-0007 states what it cannot order.
+/// </para>
+/// <para>
+/// With equal ranks, inserts and updates follow tracker creation order and deletes follow it in
+/// reverse. Neither is a foreign-key guarantee: every rank is 0 today, so the order across types
+/// depends on which type the session touched first.
+/// </para>
+/// <para>
+/// A tracker may be placed while a flush walks the order (a converter that calls <c>Add</c> or
+/// <c>Delete</c> for a type the session has not touched). The walk then reads the shifted list: the
+/// new tracker's writes are written by this flush or by the next one, and no write is lost or
+/// repeated, because a write is marked before it is sent and an unsent one stays pending.
+/// </para>
 /// </remarks>
 internal sealed class FlushOrder
 {
@@ -28,11 +41,6 @@ internal sealed class FlushOrder
 
     /// <summary>Gets the number of write kinds a flush walks.</summary>
     public static int KindCount => Kinds.Length;
-
-    /// <summary>Gets the write kind of a step of the flush.</summary>
-    /// <param name="step">The step, from zero to <see cref="KindCount"/> exclusive.</param>
-    /// <returns>The write kind: inserts first, then updates, then deletes.</returns>
-    public static WriteKind KindAt(int step) => Kinds[step];
 
     /// <summary>Places a tracker after every tracker of the same or a lower rank.</summary>
     /// <param name="tracker">The new tracker.</param>
@@ -58,4 +66,9 @@ internal sealed class FlushOrder
     /// <summary>Enumerates the trackers without allocating, in placement order.</summary>
     /// <returns>The enumerator.</returns>
     public List<EntityTracker>.Enumerator GetEnumerator() => _trackers.GetEnumerator();
+
+    /// <summary>Gets the write kind of a step of the flush.</summary>
+    /// <param name="step">The step, from zero to <see cref="KindCount"/> exclusive.</param>
+    /// <returns>The write kind: inserts first, then updates, then deletes.</returns>
+    public static WriteKind KindAt(int step) => Kinds[step];
 }

@@ -77,19 +77,43 @@ public sealed class EntityEntryTableTests
     }
 
     [Test]
-    public async Task OnlyAnEntryTrackedByARemoveIsUnseenUntilItIsMarkedSeen()
+    public async Task AnEntryIsUnseenOnlyWhenTheTrackerMarksItAndUntilItIsLoaded()
     {
         var table = new EntityEntryTable<Item, int, ItemSnapshot>();
 
         table.AddLoaded(1, new Item(), new ItemSnapshot(1));
-        table.AddRemoved(2, new Item(), new ItemSnapshot(2));
+
+        var removed = table.AddRemoved(2, new Item(), new ItemSnapshot(2));
 
         await Assert.That(table.IsUnseen(0)).IsFalse();
-        await Assert.That(table.IsUnseen(1)).IsTrue();
+        await Assert.That(table.IsUnseen(removed)).IsFalse();
 
-        table.MarkSeen(1);
+        table.MarkUnseen(removed);
 
-        await Assert.That(table.IsUnseen(1)).IsFalse();
+        await Assert.That(table.IsUnseen(removed)).IsTrue();
+
+        table.MarkLoaded(removed, new ItemSnapshot(2));
+
+        await Assert.That(table.IsUnseen(removed)).IsFalse();
+    }
+
+    [Test]
+    public async Task FindsTheEntryOfAnInstanceWhateverItsIdentifierAndNotAForgottenOne()
+    {
+        var table = new EntityEntryTable<Item, int, ItemSnapshot>();
+        var first = new Item();
+        var second = new Item();
+
+        table.AddLoaded(1, first, new ItemSnapshot(1));
+        table.AddLoaded(2, second, new ItemSnapshot(2));
+
+        await Assert.That(table.TryFindInstance(second, out var index)).IsTrue();
+        await Assert.That(index).IsEqualTo(1);
+
+        table.Forget(1);
+
+        await Assert.That(table.TryFindInstance(second, out _)).IsFalse();
+        await Assert.That(table.TryFindInstance(new Item(), out _)).IsFalse();
     }
 
     [Test]

@@ -138,6 +138,35 @@ public sealed class EntityTrackerDeleteTests
     }
 
     [Test]
+    public async Task DeleteOfAnInstanceAddedAfterAnUnseenDeleteGoesBackToRemovedNotForgotten()
+    {
+        var tracker = NewTracker();
+        var widget = new Widget("a", "first");
+
+        tracker.Delete(widget);
+        tracker.Add(widget);
+        tracker.Delete(widget);
+
+        await Assert.That(tracker.HasWrite(WriteKind.Insert, 0)).IsFalse();
+        await Assert.That(tracker.NextWrite(WriteKind.Delete, 0).Exists).IsTrue();
+    }
+
+    [Test]
+    public async Task AddAfterTheSecondDeleteOfAnUnseenInstanceInsertsItAgain()
+    {
+        var tracker = NewTracker();
+        var widget = new Widget("a", "first");
+
+        tracker.Delete(widget);
+        tracker.Add(widget);
+        tracker.Delete(widget);
+        tracker.Add(widget);
+
+        await Assert.That(tracker.HasWrite(WriteKind.Delete, 0)).IsFalse();
+        await Assert.That(tracker.NextWrite(WriteKind.Insert, 0).Exists).IsTrue();
+    }
+
+    [Test]
     public async Task AnUnseenInstanceThatWasInsertedGoesBackToLoadedNotNew()
     {
         var tracker = NewTracker();
