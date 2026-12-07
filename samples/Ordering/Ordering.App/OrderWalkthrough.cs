@@ -7,7 +7,7 @@ using Torpor.Sessions;
 namespace Ordering.App;
 
 /// <summary>
-/// The life of one order through the public session API: create, reload, change, roll back. Each
+/// The life of one order through the public session API: create, reload, change, delete, roll back. Each
 /// step prints a line and checks what it observed, so a mismatch fails the run.
 /// </summary>
 /// <remarks>The steps use the async API; every call has a synchronous twin (Get, Flush, Commit...).</remarks>
@@ -28,6 +28,7 @@ public sealed class OrderWalkthrough(SessionFactory sessions)
         await LoadTwiceAsync(order.Id);
         await AnnotateAsync(order.Id);
         await VerifyAnnotationAsync(order.Id);
+        await DeleteOrderAsync(order.Id);
         await RollBackAnotherOrderAsync();
     }
 
@@ -85,6 +86,38 @@ public sealed class OrderWalkthrough(SessionFactory sessions)
         Expect.That(order.Number.Value == Number, "The update changed the order number.");
 
         Report("Reloaded it in a new session: the notes persisted");
+    }
+
+    // Delete only marks the order: Get answers null at once, and the flush sends the DELETE.
+    private async Task DeleteOrderAsync(OrderId id)
+    {
+        await using (var session = sessions.OpenSession())
+        {
+            var order = Expect.Found(
+                await session.GetAsync<Order, OrderId>(id),
+                "Order not found."
+            );
+
+            session.Delete(order);
+
+            Expect.That(
+                await session.GetAsync<Order, OrderId>(id) is null,
+                "A deleted order was still returned by Get."
+            );
+
+            await session.FlushAsync();
+        }
+
+        Report("Deleted it and flushed");
+
+        await using var check = sessions.OpenSession();
+
+        Expect.That(
+            await check.GetAsync<Order, OrderId>(id) is null,
+            "The deleted order is still in the database."
+        );
+
+        Report("Looked it up in a new session: it is gone");
     }
 
     // The order is flushed inside the transaction, so it reaches the database before the rollback

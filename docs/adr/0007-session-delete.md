@@ -37,6 +37,7 @@ the entity, performs no I/O, and the next flush sends the `DELETE`.
 | `Delete` of an instance whose identifier another instance holds | Throws `InvalidOperationException`, as `Add` does. | The identity map holds one instance per identifier. |
 | `Delete` of an entity type without a mapping | Throws `InvalidOperationException`, as `Add` does. | Same lookup. |
 | `Delete` while a query of this entity type reads its rows (the key is reserved by the staging set) | Throws `InvalidOperationException`, as `Add` does. | ADR-0006, Decision 9. |
+| `Delete` of an entity the running flush is writing (a converter that calls back into the session) | Throws `InvalidOperationException`. | The entry is between states; the flush decides its outcome. |
 | A query returns a row whose entity is removed (`FlushMode.Manual`) | Returns the tracked instance, as it does for any tracked entity. | A result list cannot hold a `null`. In the other modes a query flushes first, so the row is already gone. Deviation from `Get`, listed below. |
 
 ## Decision 3: a delete that affects 0 rows is silent, for now
