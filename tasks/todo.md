@@ -15,7 +15,7 @@
 - [x] Run the scoped-to-singleton mutation, prove the source changed, build it, observe the test
   failure, restore it, and rebuild.
 - [x] Run formatting, build, test, pack and Native AOT verification exactly as requested.
-- [ ] Commit implementation changes after `trail check` and write the Phase 7 report.
+- [x] Commit implementation changes after `trail check` and write the Phase 7 report.
 
 ## Review / results
 
