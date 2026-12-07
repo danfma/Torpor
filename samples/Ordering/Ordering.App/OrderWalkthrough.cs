@@ -28,9 +28,12 @@ public sealed class OrderWalkthrough(
             await RunAsync<AddOrder>(stoppingToken);
             await RunAsync<LoadOrderTwice>(stoppingToken);
             await RunAsync<AnnotateOrder>(stoppingToken);
+            await RunAsync<VerifyAnnotation>(stoppingToken);
             await RunAsync<DeleteOrder>(stoppingToken);
+            await RunAsync<VerifyDeletedOrder>(stoppingToken);
             await RunAsync<RefuseAStaleUpdate>(stoppingToken);
             await RunAsync<RollBackOrder>(stoppingToken);
+            await RunAsync<VerifyRolledBackOrder>(stoppingToken);
             await RunAsync<CreateOrderForCustomer>(stoppingToken);
             await RunAsync<LoadCustomer>(stoppingToken);
             await RunAsync<RePointOrder>(stoppingToken);
@@ -87,6 +90,8 @@ public sealed class WalkthroughState
 
     public OrderId CustomerOrderId { get; } = OrderId.From(Guid.NewGuid());
 
+    public OrderId RolledBackOrderId { get; } = OrderId.From(Guid.NewGuid());
+
     public CustomerId AnaId { get; } = CustomerId.From(Guid.NewGuid());
 
     public CustomerId BiaId { get; } = CustomerId.From(Guid.NewGuid());
@@ -136,6 +141,8 @@ public sealed class LoadOrderTwice(ISession session, WalkthroughState state) : I
 
         Expect.That(first.Number.Value == "2026-0001", "The order number was not hydrated.");
         Expect.That(first.Total.Amount == 99.90m, "The order total was not hydrated.");
+        Expect.That(first.Total.Currency.Value == "BRL", "The order currency was not hydrated.");
+        Expect.That(first.Status == OrderStatus.Draft, "A new order should be a draft.");
         Expect.That(ReferenceEquals(first, second), "The second Get returned another instance.");
 
         Report.Write("Loaded it in a new session; the second Get returned the same instance");
@@ -156,6 +163,26 @@ public sealed class AnnotateOrder(ISession session, WalkthroughState state) : IO
         await session.FlushAsync(cancellationToken);
 
         Report.Write("Annotated it and flushed");
+    }
+}
+
+public sealed class VerifyAnnotation(ISession session, WalkthroughState state)
+    : IOrderWalkthroughStep
+{
+    public async Task RunAsync(CancellationToken cancellationToken)
+    {
+        var order = Expect.Found(
+            await session.GetAsync<Order, OrderId>(state.OrderId, cancellationToken),
+            "Order not found."
+        );
+
+        Expect.That(
+            order.Notes == "Leave at the front desk",
+            $"Expected notes 'Leave at the front desk' but found '{order.Notes}'."
+        );
+        Expect.That(order.Number.Value == "2026-0001", "The update changed the order number.");
+
+        Report.Write("Reloaded it in a new session: the notes persisted");
     }
 }
 
@@ -180,6 +207,20 @@ public sealed class DeleteOrder(ISession session, WalkthroughState state) : IOrd
         await session.FlushAsync(cancellationToken);
 
         Report.Write("Deleted it and flushed");
+    }
+}
+
+public sealed class VerifyDeletedOrder(ISession session, WalkthroughState state)
+    : IOrderWalkthroughStep
+{
+    public async Task RunAsync(CancellationToken cancellationToken)
+    {
+        Expect.That(
+            await session.GetAsync<Order, OrderId>(state.OrderId, cancellationToken) is null,
+            "The deleted order is still in the database."
+        );
+
+        Report.Write("Looked it up in a new session: it is gone");
     }
 }
 
@@ -267,12 +308,12 @@ public sealed class RefuseAStaleUpdate(ISession seed, IServiceScopeFactory scope
     }
 }
 
-public sealed class RollBackOrder(ISession session) : IOrderWalkthroughStep
+public sealed class RollBackOrder(ISession session, WalkthroughState state) : IOrderWalkthroughStep
 {
     public async Task RunAsync(CancellationToken cancellationToken)
     {
         var order = new Order(
-            OrderId.From(Guid.NewGuid()),
+            state.RolledBackOrderId,
             OrderNumber.From("2026-0002"),
             Money.From(10m, CurrencyCode.From("BRL"))
         );
@@ -285,6 +326,21 @@ public sealed class RollBackOrder(ISession session) : IOrderWalkthroughStep
         await transaction.RollbackAsync(cancellationToken);
 
         Report.Write("Added another order, flushed it and rolled the transaction back");
+    }
+}
+
+public sealed class VerifyRolledBackOrder(ISession session, WalkthroughState state)
+    : IOrderWalkthroughStep
+{
+    public async Task RunAsync(CancellationToken cancellationToken)
+    {
+        Expect.That(
+            await session.GetAsync<Order, OrderId>(state.RolledBackOrderId, cancellationToken)
+                is null,
+            "The rolled back order is still in the database."
+        );
+
+        Report.Write("Looked it up in a new session: it is absent");
     }
 }
 
@@ -472,7 +528,7 @@ public sealed class VerifyRemovedLine(ISession session, WalkthroughState state)
             "The removed line is still in the database."
         );
 
-        Report.Write("Looked up the removed line in a new session: its row is gone");
+        Report.Write("Removed a line from the order and flushed: its row is gone");
     }
 }
 
@@ -515,7 +571,7 @@ public sealed class VerifyDeletedOrderWithLines(ISession session, WalkthroughSta
             "The line of the deleted order is still in the database."
         );
 
-        Report.Write("Looked them up in a new session: the order and its remaining line are gone");
+        Report.Write("Deleted the order: its remaining line was deleted with it");
     }
 }
 
@@ -561,9 +617,12 @@ public static class OrderingWalkthroughServiceCollectionExtensions
         services.AddScoped<AddOrder>();
         services.AddScoped<LoadOrderTwice>();
         services.AddScoped<AnnotateOrder>();
+        services.AddScoped<VerifyAnnotation>();
         services.AddScoped<DeleteOrder>();
+        services.AddScoped<VerifyDeletedOrder>();
         services.AddScoped<RefuseAStaleUpdate>();
         services.AddScoped<RollBackOrder>();
+        services.AddScoped<VerifyRolledBackOrder>();
         services.AddScoped<CreateOrderForCustomer>();
         services.AddScoped<LoadCustomer>();
         services.AddScoped<RePointOrder>();
