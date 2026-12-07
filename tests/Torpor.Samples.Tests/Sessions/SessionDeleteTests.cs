@@ -236,6 +236,93 @@ public sealed class SessionDeleteTests
     }
 
     [Test]
+    public async Task AddingAnotherInstanceOfAnIdentifierMarkedForDeletionThrowsWithItsOwnMessage()
+    {
+        var scenario = new SessionScenario();
+
+        scenario.Database.ReturnsRow(OrderRows.Columns(Id, "draft", "fragile", null));
+
+        await using var session = scenario.Factory.OpenSession();
+        var loaded = session.Get<Order, OrderId>(OrderId.From(Id));
+
+        session.Delete(loaded!);
+
+        await Assert
+            .That(() => session.Add(SessionScenario.NewOrder(Id)))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("is marked for deletion")
+            .And.HasMessageContaining("flush before adding another instance")
+            .And.HasMessageContaining(Id.ToString());
+
+        // An instance the session never saw is marked for deletion too.
+        session.Delete(SessionScenario.NewOrder(SecondId));
+
+        await Assert
+            .That(() => session.Add(SessionScenario.NewOrder(SecondId)))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("is marked for deletion");
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AQueryUnderManualFlushGivesBackTheSameInstanceOfAMarkedRow(SessionApi api)
+    {
+        var scenario = new SessionScenario();
+
+        scenario.Database.ReturnsRow(OrderRows.Columns(Id, "draft", "fragile", null));
+        scenario.Database.ReturnsRow(OrderRows.Columns(Id, "draft", "fragile", null));
+
+        await using var session = scenario.Factory.OpenSession();
+
+        session.FlushMode = FlushMode.Manual;
+
+        var order = await session.Get<Order, OrderId>(api, OrderId.From(Id));
+
+        session.Delete(order!);
+
+        var found = await session
+            .CreateSQLQuery($"SELECT * FROM orders")
+            .AddEntity<Order>()
+            .List(api);
+
+        await Assert.That(found).Count().IsEqualTo(1);
+        await Assert.That(ReferenceEquals(found[0], order)).IsTrue();
+        await Assert.That(scenario.Database.Commands).Count().IsEqualTo(2);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AQueryUnderAutoFlushSendsThePendingDeleteBeforeTheSelect(SessionApi api)
+    {
+        var scenario = new SessionScenario();
+
+        scenario.Database.ReturnsRow(OrderRows.Columns(Id, "draft", "fragile", null));
+        scenario.Database.ReturnsNoRow([
+            .. OrderRows.Columns(Id, "draft", "fragile", null).Select(column => column.Name),
+        ]);
+
+        await using var session = scenario.Factory.OpenSession();
+        var order = await session.Get<Order, OrderId>(api, OrderId.From(Id));
+
+        session.Delete(order!);
+
+        var found = await session
+            .CreateSQLQuery($"SELECT * FROM orders")
+            .AddEntity<Order>()
+            .List(api);
+
+        await Assert.That(found).IsEmpty();
+
+        var commands = scenario.Database.Commands;
+
+        await Assert.That(commands).Count().IsEqualTo(3);
+        await Assert.That(commands[1].Sql).IsEqualTo(DeleteOrder);
+        await Assert.That(commands[2].Sql).IsEqualTo("SELECT * FROM orders");
+    }
+
+    [Test]
     public async Task DeletingNullThrows()
     {
         var scenario = new SessionScenario();

@@ -386,7 +386,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
 
         if (!ReferenceEquals(_entries.EntityAt(index), entity))
         {
-            throw AlreadyTracked(id);
+            throw IsRemoved(_entries.StateAt(index)) ? MarkedForDeletion(id) : AlreadyTracked(id);
         }
 
         switch (_entries.StateAt(index))
@@ -603,9 +603,13 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
         }
     }
 
+    /// <summary>
+    /// Tracks a delete of an instance the session never loaded. The entry has no snapshot: it
+    /// reaches <see cref="EntryState.Loaded"/> only through <c>MarkLoaded</c>, which captures one.
+    /// </summary>
     private void TrackUnseenRemoved(TId id, TEntity entity)
     {
-        var index = _entries.AddRemoved(id, entity, TPersistence.Capture(entity));
+        var index = _entries.AddRemoved(id, entity, default);
 
         _entries.MarkUnseen(index);
     }
@@ -696,6 +700,11 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
     private static InvalidOperationException IdentifierAltered(TId tracked, TId current) =>
         new(
             $"The identifier of an instance of '{typeof(TEntity).FullName}' was altered from '{tracked}' to '{current}'."
+        );
+
+    private static InvalidOperationException MarkedForDeletion(TId id) =>
+        new(
+            $"An instance of '{typeof(TEntity).FullName}' with identifier '{id}' is marked for deletion; flush before adding another instance with this identifier."
         );
 
     private static InvalidOperationException AlreadyTracked(TId id) =>
