@@ -7,6 +7,8 @@ namespace Torpor.Sessions.Queries.Criteria;
 /// <summary>Owns statement construction, trailing bindings and one render-context cache entry.</summary>
 internal abstract class CriteriaCommandShape
 {
+    // Not synchronized on purpose: the entry is an immutable record published by one reference write,
+    // so a definition shared across threads at worst renders the same text twice.
     private RenderedCriteria? _cached;
 
     internal string Render<TEntity>(CriteriaRenderContext context, Criterion<TEntity>? predicate)

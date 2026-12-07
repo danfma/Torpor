@@ -14,6 +14,7 @@ using Torpor.Sessions.Transactions;
 using Torpor.Sessions.Writes;
 using Torpor.Sql.Binding;
 using Torpor.Sql.Providers;
+using Torpor.Sql.Syntax;
 
 namespace Torpor.Sessions;
 
@@ -39,7 +40,7 @@ internal sealed class Session
     private readonly AutocommitOutcome _autocommit;
     private readonly EntityTrackers _trackers;
     private readonly CompiledCatalog _catalog;
-    private readonly Torpor.Sql.Syntax.ISqlDialect _dialect;
+    private readonly ISqlDialect _dialect;
 
     private FlushPolicy _flushPolicy = AutoFlushPolicy.Instance;
     private CollectionCascadePass? _cascade;

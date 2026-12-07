@@ -34,7 +34,10 @@ public class Column<TEntity, TValue>
     /// <summary>Gets the physical shape ordinal.</summary>
     public int Ordinal { get; }
 
-    /// <summary>Creates metadata for generated mappings; not an application extension point.</summary>
+    /// <summary>
+    /// Creates metadata for generated mappings; not an application extension point. It is public only
+    /// because generated code lives in the mapping assembly; a hand-made descriptor is unsupported.
+    /// </summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
     [SuppressMessage(
         "Design",
