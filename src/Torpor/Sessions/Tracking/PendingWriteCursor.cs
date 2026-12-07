@@ -27,9 +27,6 @@ internal struct PendingWriteCursor
 
     public PendingWriteCursor(FlushOrder order) => _order = order;
 
-    /// <summary>Gets the tracker of the write <see cref="Next"/> returned last.</summary>
-    public readonly EntityTracker Tracker => _order.TrackerAt(FlushOrder.KindAt(_step), _position);
-
     /// <summary>Finds the next pending write and marks it as being written.</summary>
     /// <returns>The write, or <c>default</c> when no write is left.</returns>
     public PendingWrite Next()
@@ -40,13 +37,17 @@ internal struct PendingWriteCursor
 
             for (; _position < _order.Count; _position++)
             {
-                var write = _order.TrackerAt(kind, _position).NextWrite(kind, _nextEntry);
+                var tracker = _order.TrackerAt(kind, _position);
+                var write = tracker.NextWrite(kind, _nextEntry);
 
                 if (write.Exists)
                 {
                     _nextEntry = write.Index + 1;
 
-                    return write;
+                    return write with
+                    {
+                        Tracker = tracker,
+                    };
                 }
 
                 _nextEntry = 0;

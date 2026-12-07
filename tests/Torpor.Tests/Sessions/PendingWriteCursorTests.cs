@@ -59,9 +59,27 @@ public sealed class PendingWriteCursorTests
         var second = cursor.Next();
 
         await Assert.That(second.Kind).IsEqualTo(WriteKind.Delete);
-        await Assert.That(ReferenceEquals(cursor.Tracker, children)).IsTrue();
+        await Assert.That(ReferenceEquals(second.Tracker, children)).IsTrue();
         await Assert.That(cursor.HasNext()).IsFalse();
         await Assert.That(cursor.Next().Exists).IsFalse();
+    }
+
+    [Test]
+    public async Task AWriteKeepsItsTrackerWhenAnotherIsPlacedBeforeItWhileTheFlushRuns()
+    {
+        var later = new ScriptedTracker("later", rank: 1, WriteKind.Insert);
+        var order = Order(later);
+        var cursor = new PendingWriteCursor(order);
+
+        var write = cursor.Next();
+
+        // A converter reached by HasNext places a tracker of a lower rank in front of the first.
+        var earlier = new ScriptedTracker("earlier", rank: 0, WriteKind.Insert);
+
+        order.Place(earlier);
+        _ = cursor.HasNext();
+
+        await Assert.That(ReferenceEquals(write.Tracker, later)).IsTrue();
     }
 
     [Test]
@@ -119,7 +137,7 @@ public sealed class PendingWriteCursorTests
 
         while (write.Exists)
         {
-            walked.Add($"{write.Kind} {((ScriptedTracker)cursor.Tracker).Name}:{write.Index}");
+            walked.Add($"{write.Kind} {((ScriptedTracker)write.Tracker).Name}:{write.Index}");
             write = cursor.Next();
         }
 

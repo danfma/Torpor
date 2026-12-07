@@ -30,7 +30,7 @@ internal sealed class AutocommitStatement : WriteExecution
 
         try
         {
-            Prepare(command, writes.Tracker, first, target.Binder);
+            Prepare(command, first, target.Binder);
             target.Connection.OpenFor(command);
             sent = true;
             command.ExecuteNonQuery();
@@ -59,7 +59,7 @@ internal sealed class AutocommitStatement : WriteExecution
 
         try
         {
-            Prepare(command, writes.Tracker, first, target.Binder);
+            Prepare(command, first, target.Binder);
             await target.Connection.OpenForAsync(command, cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
             sent = true;

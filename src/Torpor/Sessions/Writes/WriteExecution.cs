@@ -52,10 +52,9 @@ internal abstract class WriteExecution
     /// <summary>Prepares a write into a new command.</summary>
     protected static void Prepare(
         DbCommand command,
-        EntityTracker tracker,
         in PendingWrite write,
         IParameterBinder binder
-    ) => command.CommandText = tracker.PrepareWrite(write, command.Parameters, binder);
+    ) => command.CommandText = write.Tracker.PrepareWrite(write, command.Parameters, binder);
 
     /// <summary>
     /// Adds one command per write to a new batch, from <paramref name="first"/> to the last write
@@ -74,7 +73,7 @@ internal abstract class WriteExecution
         {
             var command = batch.CreateBatchCommand();
 
-            command.CommandText = writes.Tracker.PrepareWrite(write, command.Parameters, binder);
+            command.CommandText = write.Tracker.PrepareWrite(write, command.Parameters, binder);
             batch.BatchCommands.Add(command);
             write = writes.Next();
         } while (write.Exists);
