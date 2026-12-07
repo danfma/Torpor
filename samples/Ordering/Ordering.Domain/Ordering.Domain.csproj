@@ -1,12 +1,24 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <!-- A ProjectReference does not import the props a PackageReference brings: RootNamespace must reach Torpor.Domain. -->
+  <Import Project="..\..\..\src\Torpor.Domain\build\Torpor.Domain.props" />
+
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <IsAotCompatible>true</IsAotCompatible>
     <!--
-      No Torpor reference: the domain is persistence-ignorant (spec §2).
+      No Torpor runtime reference: the domain is persistence-ignorant (spec §2); Torpor.Domain is an analyzer only.
       Fields written only by the ORM look never-assigned (CS0649) and readonly-able (IDE0044); Torpor.Domain will ship a
       DiagnosticSuppressor for mapped fields (ADR-0001). Until then, the sample suppresses it here.
     -->
     <NoWarn>$(NoWarn);CS0649;IDE0044</NoWarn>
   </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Analyzer only, no runtime DLL: generates LazyRef<T, TId> into Ordering.Domain.LazyLoading. In a real application it is a PackageReference. -->
+    <ProjectReference
+      Include="..\..\..\src\Torpor.Domain\Torpor.Domain.csproj"
+      OutputItemType="Analyzer"
+      ReferenceOutputAssembly="false"
+    />
+  </ItemGroup>
 </Project>

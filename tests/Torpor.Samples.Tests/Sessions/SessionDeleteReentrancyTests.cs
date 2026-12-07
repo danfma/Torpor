@@ -185,8 +185,11 @@ public sealed class SessionDeleteReentrancyTests
         await Assert.That(refusals[0].Message).Contains(Writing);
     }
 
-    private static void RegisterHookedOrders(MappingCatalog catalog) =>
+    private static void RegisterHookedOrders(MappingCatalog catalog)
+    {
+        SessionScenario.RegisterCustomers(catalog);
         catalog.Add<HookedOrderPersistence, Order, OrderId, OrderSnapshot>();
+    }
 
     private static void Refused(List<Exception> refusals, Action call)
     {

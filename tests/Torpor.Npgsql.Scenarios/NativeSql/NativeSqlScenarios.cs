@@ -22,11 +22,11 @@ namespace Torpor.Npgsql.Scenarios.NativeSql;
 public abstract class NativeSqlScenarios
 {
     private const string InsertOrder =
-        "INSERT INTO \"orders\" (\"id\", \"number\", \"status\", \"notes\", \"placed_at\", \"version\", \"total_amount\", \"total_currency\") "
-        + "VALUES ($1, $2, $3, $4, $5, $6, $7, $8)";
+        "INSERT INTO \"orders\" (\"id\", \"number\", \"status\", \"notes\", \"placed_at\", \"version\", \"total_amount\", \"total_currency\", \"customer_id\") "
+        + "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)";
 
     private const string SelectOrder =
-        "SELECT \"id\", \"number\", \"status\", \"notes\", \"placed_at\", \"version\", \"total_amount\", \"total_currency\" "
+        "SELECT \"id\", \"number\", \"status\", \"notes\", \"placed_at\", \"version\", \"total_amount\", \"total_currency\", \"customer_id\" "
         + "FROM \"orders\" WHERE \"id\" = $1";
 
     private const string CountOrder = "SELECT count(*) FROM orders WHERE id = $1";

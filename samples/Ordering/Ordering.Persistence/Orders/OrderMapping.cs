@@ -1,4 +1,5 @@
 using System;
+using Ordering.Domain.Customers;
 using Ordering.Domain.Orders;
 using Ordering.Domain.Pricing;
 using Ordering.Domain.Versioning;
@@ -24,5 +25,8 @@ public sealed class OrderMapping : ClassMapping<Order>
             total.Property(money => money.Amount);
             total.Property(money => money.Currency).ConvertedBy<CurrencyCodeConverter, string>();
         });
+
+        // Nullable: an order exists before it is assigned to a customer (customer_id, by convention).
+        ManyToOne<Customer?, CustomerId>("_customer");
     }
 }

@@ -13,7 +13,7 @@ namespace Torpor.Samples.Tests.Dialects;
 public sealed class BracketDialectSessionTests
 {
     private const string Columns =
-        "[id],[number],[status],[notes],[placed_at],[version],[total_amount],[total_currency]";
+        "[id],[number],[status],[notes],[placed_at],[version],[total_amount],[total_currency],[customer_id]";
 
     private static readonly Guid Id = Guid.Parse("6f9619ff-8b86-d011-b42d-00c04fc964ff");
 
@@ -48,7 +48,7 @@ public sealed class BracketDialectSessionTests
 
         await Assert
             .That(commands[2].Sql)
-            .IsEqualTo($"insert into [orders]({Columns}) values ($1,$2,$3,$4,$5,$6,$7,$8)");
+            .IsEqualTo($"insert into [orders]({Columns}) values ($1,$2,$3,$4,$5,$6,$7,$8,$9)");
 
         await Assert.That(commands[1].ParameterText).IsEqualTo($"String:fragile | Guid:{Id}");
     }

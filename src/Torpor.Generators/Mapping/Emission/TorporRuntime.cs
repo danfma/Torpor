@@ -18,6 +18,13 @@ internal static class TorporRuntime
 
     public const string EntityShape = "global::Torpor.Sql.EntityShape";
 
+    public const string EntityAssociations =
+        "global::Torpor.Sessions.Associations.EntityAssociations";
+
+    public const string ManyToOneEdge = "global::Torpor.Sessions.Associations.ManyToOneEdge";
+
+    public const string AssociationLoaders = "global::Torpor.Sessions.Loading.AssociationLoaders";
+
     public const string ColumnSet = "global::Torpor.Sql.ColumnSet";
 
     public const string ParameterSink = "global::Torpor.Sql.Binding.ParameterSink";

@@ -22,6 +22,12 @@ internal interface IMemberWriter
     /// </summary>
     IReadOnlyList<string> ColumnValues();
 
+    /// <summary>
+    /// The expression, over the local <c>entity</c>, of the member's current state as the snapshot
+    /// holds it: what dirty checking compares and capture stores.
+    /// </summary>
+    string SnapshotValue();
+
     void WriteVerification(CodeWriter code);
 
     void WriteAccessors(CodeWriter code);

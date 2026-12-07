@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="..\..\src\Torpor.Domain\build\Torpor.Domain.props" />
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <!--
+      The assembly name differs from the root namespace on purpose: Torpor.Domain generates LazyRef into
+      <RootNamespace>.LazyLoading and falls back to the assembly name only when the compiler cannot see the
+      property, so this project builds only if RootNamespace reaches the generator. A ProjectReference with
+      OutputItemType="Analyzer" does not import the package's build/Torpor.Domain.props, which a
+      PackageReference does, so the project imports it itself.
+    -->
+    <RootNamespace>Torpor.Testing.Publishing</RootNamespace>
+    <AssemblyName>Torpor.Testing.Publishing.Domain</AssemblyName>
+    <IsAotCompatible>true</IsAotCompatible>
+    <!-- Fields written only by the ORM look never-assigned (CS0649) and readonly-able (IDE0044). -->
+    <NoWarn>$(NoWarn);CS0649;IDE0044</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Analyzer only: generates LazyRef<T, TId> into Torpor.Testing.Publishing.LazyLoading. -->
+    <ProjectReference
+      Include="..\..\src\Torpor.Domain\Torpor.Domain.csproj"
+      OutputItemType="Analyzer"
+      ReferenceOutputAssembly="false"
+    />
+  </ItemGroup>
+</Project>

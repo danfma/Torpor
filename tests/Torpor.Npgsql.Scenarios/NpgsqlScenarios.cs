@@ -6,6 +6,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Npgsql;
+using Ordering.Domain.Customers;
 using Ordering.Domain.Orders;
 using Ordering.Domain.Pricing;
 using Torpor.Npgsql.Binding;
@@ -27,12 +28,12 @@ namespace Torpor.Npgsql.Scenarios;
 public abstract class NpgsqlScenarios
 {
     private const string SelectOrder =
-        "SELECT \"id\", \"number\", \"status\", \"notes\", \"placed_at\", \"version\", \"total_amount\", \"total_currency\" "
+        "SELECT \"id\", \"number\", \"status\", \"notes\", \"placed_at\", \"version\", \"total_amount\", \"total_currency\", \"customer_id\" "
         + "FROM \"orders\" WHERE \"id\" = $1";
 
     private const string InsertOrder =
-        "INSERT INTO \"orders\" (\"id\", \"number\", \"status\", \"notes\", \"placed_at\", \"version\", \"total_amount\", \"total_currency\") "
-        + "VALUES ($1, $2, $3, $4, $5, $6, $7, $8)";
+        "INSERT INTO \"orders\" (\"id\", \"number\", \"status\", \"notes\", \"placed_at\", \"version\", \"total_amount\", \"total_currency\", \"customer_id\") "
+        + "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)";
 
     private const string DeleteOrder = "DELETE FROM \"orders\" WHERE \"id\" = $1";
 
@@ -868,7 +869,7 @@ public abstract class NpgsqlScenarios
         await Assert
             .That(string.Join(" | ", parameters.Select(Describe)))
             .IsEqualTo(
-                $"Guid:{id} | String:2026-0042 | String:draft | String:NULL | NULL:TimestampTz | Int32:0 | Decimal:99.9 | String:BRL | String:keep upright | Guid:{id}"
+                $"Guid:{id} | String:2026-0042 | String:draft | String:NULL | NULL:TimestampTz | Int32:0 | Decimal:99.9 | String:BRL | NULL:Uuid | String:keep upright | Guid:{id}"
             );
 
         // Unnamed, so Npgsql sends the positional $n placeholders as written.
@@ -1186,6 +1187,144 @@ public abstract class NpgsqlScenarios
 
         await Assert.That(await scenario.Orders.FindAsync(victim)).IsNull();
         await Assert.That(await scenario.Orders.FindAsync(duplicate)).IsNotNull();
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ACustomerAndItsOrderAreInsertedParentFirstUnderTheForeignKey(SessionApi api)
+    {
+        await using var scenario = NpgsqlScenario.Open(_database);
+        var customerId = CustomerId.From(Guid.NewGuid());
+        var orderId = OrderId.From(Guid.NewGuid());
+        var customer = new Customer(customerId, "Ana");
+        var order = NewOrder(orderId);
+
+        order.PlaceFor(customer);
+
+        await using (var session = scenario.Factory.OpenSession())
+        {
+            // The child first: only the flush order keeps the foreign key satisfied.
+            session.Add(order);
+            session.Add(customer);
+            await session.Flush(api);
+        }
+
+        await using (var reload = scenario.Factory.OpenSession())
+        {
+            var loaded = await reload.Get<Order, OrderId>(api, orderId);
+
+            // The key reads without a query; the customer loads with one.
+            await Assert.That(loaded!.CustomerId).IsEqualTo(customerId);
+            await Assert.That(loaded.Customer!.Name).IsEqualTo("Ana");
+
+            reload.Delete(loaded);
+            reload.Delete(loaded.Customer);
+            await reload.Flush(api);
+        }
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AnOrderIsDeletedBeforeItsCustomerWhateverTheDeleteOrder(SessionApi api)
+    {
+        await using var scenario = NpgsqlScenario.Open(_database);
+        var customerId = CustomerId.From(Guid.NewGuid());
+        var orderId = OrderId.From(Guid.NewGuid());
+        var customer = new Customer(customerId, "Ana");
+        var order = NewOrder(orderId);
+
+        order.PlaceFor(customer);
+
+        await using (var session = scenario.Factory.OpenSession())
+        {
+            session.Add(customer);
+            session.Add(order);
+            await session.Flush(api);
+        }
+
+        await using var deleting = scenario.Factory.OpenSession();
+
+        // The child is loaded first, so its tracker is created first: only the ranks, not the
+        // creation order, can put its DELETE before the parent's.
+        var loadedOrder = await deleting.Get<Order, OrderId>(api, orderId);
+        var loadedCustomer = await deleting.Get<Customer, CustomerId>(api, customerId);
+
+        // The parent is marked first; deleting it first would violate the constraint.
+        deleting.Delete(loadedCustomer!);
+        deleting.Delete(loadedOrder!);
+        await deleting.Flush(api);
+
+        await Assert.That(await deleting.Get<Order, OrderId>(api, orderId)).IsNull();
+        await Assert.That(await deleting.Get<Customer, CustomerId>(api, customerId)).IsNull();
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task RePointingAnOrderUpdatesOnlyItsForeignKey(SessionApi api)
+    {
+        await using var scenario = NpgsqlScenario.Open(_database);
+        var firstId = CustomerId.From(Guid.NewGuid());
+        var secondId = CustomerId.From(Guid.NewGuid());
+        var orderId = OrderId.From(Guid.NewGuid());
+        var order = NewOrder(orderId);
+
+        order.PlaceFor(new Customer(firstId, "Ana"));
+
+        await using (var session = scenario.Factory.OpenSession())
+        {
+            session.Add(order.Customer!);
+            session.Add(new Customer(secondId, "Bia"));
+            session.Add(order);
+            await session.Flush(api);
+        }
+
+        await using var repoint = scenario.Factory.OpenSession();
+        var loaded = (await repoint.Get<Order, OrderId>(api, orderId))!;
+        var second = (await repoint.Get<Customer, CustomerId>(api, secondId))!;
+        var before = scenario.Statements;
+
+        loaded.PlaceFor(second);
+        await repoint.Flush(api);
+
+        await Assert
+            .That(scenario.Statements[before.Length..].Trim())
+            .IsEqualTo("UPDATE \"orders\" SET \"customer_id\" = $1 WHERE \"id\" = $2");
+
+        await using var reload = scenario.Factory.OpenSession();
+
+        await Assert
+            .That((await reload.Get<Order, OrderId>(api, orderId))!.CustomerId)
+            .IsEqualTo(secondId);
+
+        reload.Delete((await reload.Get<Order, OrderId>(api, orderId))!);
+        reload.Delete((await reload.Get<Customer, CustomerId>(api, firstId))!);
+        reload.Delete((await reload.Get<Customer, CustomerId>(api, secondId))!);
+        await reload.Flush(api);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AnOrderPointingToAMissingCustomerIsRejectedByTheForeignKey(SessionApi api)
+    {
+        await using var scenario = NpgsqlScenario.Open(_database);
+        var order = NewOrder(Guid.NewGuid());
+
+        // The customer is neither tracked nor in the database: Torpor does not check, the constraint does.
+        order.PlaceFor(new Customer(CustomerId.From(Guid.NewGuid()), "Ghost"));
+
+        await using var session = scenario.Factory.OpenSession();
+
+        session.Add(order);
+
+        var error = await Assert
+            .That(async () => await session.Flush(api))
+            .Throws<PostgresException>();
+
+        await Assert.That(error!.SqlState).IsEqualTo(PostgresErrorCodes.ForeignKeyViolation);
     }
 
     private static Order NewOrder(Guid id) =>

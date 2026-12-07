@@ -327,8 +327,11 @@ public sealed class NativeSqlEntityReentrancyTests
             .WithMessageContaining("must be discarded");
     }
 
-    private static void RegisterHookedOrders(MappingCatalog catalog) =>
+    private static void RegisterHookedOrders(MappingCatalog catalog)
+    {
+        SessionScenario.RegisterCustomers(catalog);
         catalog.Add<HookedOrderPersistence, Order, OrderId, OrderSnapshot>();
+    }
 
     private static void Refused(List<Exception> refusals, Action call)
     {

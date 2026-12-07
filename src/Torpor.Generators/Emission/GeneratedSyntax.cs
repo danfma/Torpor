@@ -41,6 +41,8 @@ internal static class GeneratedSyntax
 
     public const string ArgumentOutOfRangeException = "global::System.ArgumentOutOfRangeException";
 
+    public const string Func = "global::System.Func";
+
     public const string IEquatable = "global::System.IEquatable";
 
     /// <summary>A C# string literal, escaped (names may come from arbitrary constants).</summary>

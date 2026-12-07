@@ -13,12 +13,12 @@ namespace Torpor.Samples.Tests.Sessions;
 public sealed class SessionTests
 {
     private const string SelectOrder =
-        "SELECT \"id\", \"number\", \"status\", \"notes\", \"placed_at\", \"version\", \"total_amount\", \"total_currency\" "
+        "SELECT \"id\", \"number\", \"status\", \"notes\", \"placed_at\", \"version\", \"total_amount\", \"total_currency\", \"customer_id\" "
         + "FROM \"orders\" WHERE \"id\" = $1";
 
     private const string InsertOrder =
-        "INSERT INTO \"orders\" (\"id\", \"number\", \"status\", \"notes\", \"placed_at\", \"version\", \"total_amount\", \"total_currency\") "
-        + "VALUES ($1, $2, $3, $4, $5, $6, $7, $8)";
+        "INSERT INTO \"orders\" (\"id\", \"number\", \"status\", \"notes\", \"placed_at\", \"version\", \"total_amount\", \"total_currency\", \"customer_id\") "
+        + "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)";
 
     private static readonly Guid Id = Guid.Parse("6f9619ff-8b86-d011-b42d-00c04fc964ff");
 
@@ -145,7 +145,7 @@ public sealed class SessionTests
         await Assert
             .That(scenario.Database.Commands[0].ParameterText)
             .IsEqualTo(
-                $"Guid:{Id} | String:2026-0042 | String:draft | String:NULL | DateTimeOffset:NULL | Int32:0 | Decimal:99.9 | String:BRL"
+                $"Guid:{Id} | String:2026-0042 | String:draft | String:NULL | DateTimeOffset:NULL | Int32:0 | Decimal:99.9 | String:BRL | Guid:NULL"
             );
 
         await Assert
@@ -375,7 +375,7 @@ public sealed class SessionTests
                 })
             )
             .Throws<InvalidOperationException>()
-            .WithMessageContaining("'Ordering.Domain.Orders.Order' is already registered");
+            .WithMessageContaining("'Ordering.Domain.Customers.Customer' is already registered");
     }
 
     [Test]
@@ -512,9 +512,10 @@ public sealed class SessionTests
 
         await Assert.That(scenario.Database.Events).IsEqualTo("open,begin,commit");
         await Assert.That(scenario.Database.Commands).Count().IsEqualTo(2);
-        await Assert.That(scenario.Database.Commands[0].Sql).IsEqualTo(InsertOrder);
+        // The order references a customer, so its type ranks above the label's and is written after it.
+        await Assert.That(scenario.Database.Commands[0].Sql).StartsWith("INSERT INTO \"labels\"");
         await Assert.That(scenario.Database.Commands[0].InTransaction).IsTrue();
-        await Assert.That(scenario.Database.Commands[1].Sql).StartsWith("INSERT INTO \"labels\"");
+        await Assert.That(scenario.Database.Commands[1].Sql).IsEqualTo(InsertOrder);
         await Assert.That(scenario.Database.Commands[1].InTransaction).IsTrue();
         await Assert.That(scenario.Database.Persisted).Count().IsEqualTo(2);
     }

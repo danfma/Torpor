@@ -1,3 +1,8 @@
+CREATE TABLE IF NOT EXISTS customers (
+    id uuid PRIMARY KEY,
+    name text NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS orders (
     id uuid PRIMARY KEY,
     number text NOT NULL,
@@ -6,5 +11,9 @@ CREATE TABLE IF NOT EXISTS orders (
     placed_at timestamp with time zone NULL,
     version integer NOT NULL,
     total_amount numeric NOT NULL,
-    total_currency text NOT NULL
+    total_currency text NOT NULL,
+    customer_id uuid NULL REFERENCES customers (id)
 );
+
+-- A database created before orders pointed to customers keeps its table: add the column once.
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS customer_id uuid NULL REFERENCES customers (id);

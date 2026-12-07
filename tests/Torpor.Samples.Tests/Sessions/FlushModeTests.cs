@@ -13,8 +13,8 @@ namespace Torpor.Samples.Tests.Sessions;
 public sealed class FlushModeTests
 {
     private const string InsertOrder =
-        "INSERT INTO \"orders\" (\"id\", \"number\", \"status\", \"notes\", \"placed_at\", \"version\", \"total_amount\", \"total_currency\") "
-        + "VALUES ($1, $2, $3, $4, $5, $6, $7, $8)";
+        "INSERT INTO \"orders\" (\"id\", \"number\", \"status\", \"notes\", \"placed_at\", \"version\", \"total_amount\", \"total_currency\", \"customer_id\") "
+        + "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)";
 
     private static readonly Guid Id = Guid.Parse("6f9619ff-8b86-d011-b42d-00c04fc964ff");
 

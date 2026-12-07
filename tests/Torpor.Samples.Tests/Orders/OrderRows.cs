@@ -19,7 +19,8 @@ internal static class OrderRows
         Guid id,
         string status,
         string? notes,
-        DateTimeOffset? placedAt
+        DateTimeOffset? placedAt,
+        Guid? customerId = null
     ) =>
         [
             ("id", id),
@@ -30,5 +31,6 @@ internal static class OrderRows
             ("version", 3),
             ("total_amount", 10.5m),
             ("total_currency", "brl"),
+            ("customer_id", customerId),
         ];
 }

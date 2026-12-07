@@ -1,5 +1,6 @@
 using System;
 using System.Threading.Tasks;
+using Torpor.Sessions.Loading;
 using Torpor.Sessions.Tracking;
 using Torpor.Tests.Sessions.Fakes;
 using static Torpor.Tests.Sessions.Fakes.Widgets;
@@ -191,7 +192,8 @@ public sealed class EntityTrackerDeleteTests
     {
         var ranked = new EntityTracker<Widget, string, WidgetSnapshot, WidgetPersistence>(
             Statements(WidgetPersistence.Shape),
-            flushRank: 3
+            flushRank: 3,
+            AssociationLoaders.None
         );
 
         await Assert.That(ranked.FlushRank).IsEqualTo(3);

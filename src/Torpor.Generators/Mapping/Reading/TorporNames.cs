@@ -19,6 +19,8 @@ internal static class TorporNames
 
     public const string Component = "Component";
 
+    public const string ManyToOne = "ManyToOne";
+
     public const string Column = "Column";
 
     public const string ConvertedBy = "ConvertedBy";
@@ -51,9 +53,12 @@ internal static class TorporNames
         type.MetadataName == "NullableColumnConversion"
         && IsMappingNamespace(type.ContainingNamespace);
 
-    /// <summary>Whether a method is one the chain of a column can continue with.</summary>
+    public static bool IsReferenceMapping(INamedTypeSymbol type) =>
+        IsMappingType(type, "ReferenceMapping`2");
+
+    /// <summary>Whether a method is one the chain of a column or a reference can continue with.</summary>
     public static bool IsColumnModifier(INamedTypeSymbol type) =>
-        IsColumnMapping(type) || IsNullableColumnConversion(type);
+        IsColumnMapping(type) || IsNullableColumnConversion(type) || IsReferenceMapping(type);
 
     public static bool IsValueConverter(INamedTypeSymbol type) =>
         type.OriginalDefinition.MetadataName == "IValueConverter`2"

@@ -44,6 +44,18 @@ internal static class GeneratedCodeNames
     /// <summary>Private static field of the persistence class that holds its <c>EntityShape</c>.</summary>
     public const string CachedShape = "CachedShape";
 
+    /// <summary>Suffix of the accessor of a reference's key: the member name plus this.</summary>
+    public const string ReferenceKey = "Key";
+
+    /// <summary>Suffix of the accessor of a reference's key as it is written: checked against the loaded target.</summary>
+    public const string ReferenceWrittenKey = "WrittenKey";
+
+    /// <summary>Suffix of the accessor of the identifier field of a reference's target.</summary>
+    public const string ReferenceTargetId = "TargetId";
+
+    /// <summary>Private static field of the persistence class that holds its <c>EntityAssociations</c>, when it has any.</summary>
+    public const string CachedAssociations = "CachedAssociations";
+
     /// <summary>Suffix of the snapshot struct: <c>Order</c> gives <c>OrderSnapshot</c>.</summary>
     public const string SnapshotSuffix = "Snapshot";
 

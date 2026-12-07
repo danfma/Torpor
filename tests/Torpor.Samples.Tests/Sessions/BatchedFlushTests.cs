@@ -45,10 +45,10 @@ public sealed class BatchedFlushTests
             .That(commands.All(command => command is { InBatch: true, InTransaction: false }))
             .IsTrue();
 
-        // Trackers flush in creation order: both orders, then the label.
-        await Assert.That(commands[0].ParameterText).StartsWith($"Guid:{Id} ");
-        await Assert.That(commands[1].ParameterText).StartsWith($"Guid:{SecondId} ");
-        await Assert.That(commands[2].Sql).StartsWith("INSERT INTO \"labels\"");
+        // The orders reference a customer, so their type ranks above the label's: the label, then both orders.
+        await Assert.That(commands[0].Sql).StartsWith("INSERT INTO \"labels\"");
+        await Assert.That(commands[1].ParameterText).StartsWith($"Guid:{Id} ");
+        await Assert.That(commands[2].ParameterText).StartsWith($"Guid:{SecondId} ");
         await Assert.That(scenario.Database.Persisted).Count().IsEqualTo(3);
     }
 

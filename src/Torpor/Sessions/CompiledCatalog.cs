@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using Torpor.Conversion;
 using Torpor.Mapping;
+using Torpor.Sessions.Loading;
 using Torpor.Sessions.Tracking;
 using Torpor.Sql;
 using Torpor.Sql.Providers;
@@ -32,26 +33,27 @@ internal sealed class CompiledCatalog
 
     /// <summary>Creates the tracker of an entity, checking its identifier type.</summary>
     /// <exception cref="InvalidOperationException">The entity is not registered, or is identified by another type.</exception>
-    public EntityTracker<TEntity, TId> CreateTracker<TEntity, TId>()
+    public EntityTracker<TEntity, TId> CreateTracker<TEntity, TId>(ILoaderSession session)
         where TEntity : class
         where TId : notnull, IEquatable<TId>
     {
         var entity = EntityAt<TEntity>();
 
         return entity.Model is EntityModel<TEntity, TId> model
-            ? model.CreateTracker(entity.Statements)
+            ? model.CreateTracker(entity.Statements, entity.FlushRank, session)
             : throw entity.Model.WrongIdentifier(typeof(TId));
     }
 
     /// <summary>Creates the tracker of an entity whose identifier type the caller does not know.</summary>
     /// <exception cref="InvalidOperationException">The entity is not registered.</exception>
-    public EntityTracker<TEntity> CreateTracker<TEntity>()
+    public EntityTracker<TEntity> CreateTracker<TEntity>(ILoaderSession session)
         where TEntity : class
     {
         var entity = EntityAt<TEntity>();
 
         // The slot of TEntity only ever holds a model of TEntity, so this cast cannot fail.
-        return (EntityTracker<TEntity>)entity.Model.CreateTracker(entity.Statements);
+        return (EntityTracker<TEntity>)
+            entity.Model.CreateTracker(entity.Statements, entity.FlushRank, session);
     }
 
     /// <summary>Gets the column maps of an entity's query results.</summary>
@@ -118,6 +120,7 @@ internal sealed class CompiledCatalog
 
         VerifyAll(registrations);
 
+        var ranks = FlushRanks.Of(registrations);
         var entities = new CompiledEntity?[registrations.Length];
 
         for (var index = 0; index < registrations.Length; index++)
@@ -130,7 +133,8 @@ internal sealed class CompiledCatalog
                         model.Shape,
                         provider.Dialect,
                         provider.Binder.Placeholders
-                    )
+                    ),
+                    ranks[index]
                 );
             }
         }

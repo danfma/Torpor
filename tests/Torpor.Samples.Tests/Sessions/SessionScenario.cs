@@ -1,6 +1,8 @@
 using System;
+using Ordering.Domain.Customers;
 using Ordering.Domain.Orders;
 using Ordering.Domain.Pricing;
+using Ordering.Persistence.Customers;
 using Torpor.Samples.Tests.Labels;
 using Torpor.Samples.Tests.Sessions.Fakes;
 using Torpor.Sessions;
@@ -57,6 +59,10 @@ internal sealed class SessionScenario
             OrderNumber.From("2026-0042"),
             Money.From(99.9m, CurrencyCode.From("BRL"))
         );
+
+    /// <summary>Registers the customer mapping, which a hand-registered order needs for its reference.</summary>
+    public static void RegisterCustomers(MappingCatalog catalog) =>
+        catalog.Add<CustomerPersistence, Customer, CustomerId, CustomerSnapshot>();
 
     /// <summary>
     /// The Ordering sample's registry plus the label mapping. The registry of this test assembly is

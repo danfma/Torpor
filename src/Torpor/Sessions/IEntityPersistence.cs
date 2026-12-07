@@ -1,5 +1,7 @@
 using System;
 using System.Data.Common;
+using Torpor.Sessions.Associations;
+using Torpor.Sessions.Loading;
 using Torpor.Sql;
 using Torpor.Sql.Binding;
 
@@ -19,6 +21,13 @@ public interface IEntityPersistence<TEntity, TId, TSnapshot>
 {
     /// <summary>Gets the table, columns and key of the entity.</summary>
     static abstract EntityShape Shape { get; }
+
+    /// <summary>
+    /// Gets the associations of the entity: the many-to-one edges the session ranks flushes by and
+    /// sizes its loaders from (ADR-0008). <see cref="EntityAssociations.None"/> for an entity that
+    /// references nothing.
+    /// </summary>
+    static abstract EntityAssociations Associations { get; }
 
     /// <summary>Reads the identifier of the current row from its key column, and nothing else.</summary>
     /// <typeparam name="TColumns">The column map; a struct, so the code is specialized per map.</typeparam>
@@ -73,6 +82,16 @@ public interface IEntityPersistence<TEntity, TId, TSnapshot>
     /// <exception cref="System.ArgumentException"><paramref name="changes"/> is empty.</exception>
     /// <exception cref="System.ArgumentOutOfRangeException"><paramref name="changes"/> holds a key ordinal or one outside the shape.</exception>
     static abstract void BindUpdate(TEntity entity, ColumnSet changes, ParameterSink sink);
+
+    /// <summary>
+    /// Wires the lazy associations of an entity to the session's loaders, as it is hydrated and as it
+    /// is added (ADR-0008, Decision 3). Generated persistence always implements it, with an empty
+    /// body for an entity without associations, which the JIT inlines away: an implementation cannot
+    /// forget it, so no association is left unable to load without notice.
+    /// </summary>
+    /// <param name="entity">The entity.</param>
+    /// <param name="loaders">The loaders of the session for this entity type.</param>
+    static abstract void AttachLoaders(TEntity entity, AssociationLoaders loaders);
 
     /// <summary>Checks that the mapping agrees with the entity type; throws when it does not.</summary>
     static abstract void Verify();

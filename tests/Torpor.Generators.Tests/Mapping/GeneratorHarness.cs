@@ -66,9 +66,18 @@ internal static class GeneratorHarness
     }
 
     /// <summary>The <c>Shop</c> domain as MSBuild hands it to the infrastructure: metadata only.</summary>
-    public static MetadataReference CompileReferenceAssembly(string source) =>
+    public static MetadataReference CompileReferenceAssembly(
+        string source,
+        bool withLazyRef = true,
+        params MetadataReference[] references
+    ) =>
         MetadataReference.CreateFromImage(
-            EmitDomain(source, new EmitOptions(metadataOnly: true, includePrivateMembers: false))
+            EmitDomain(
+                source,
+                new EmitOptions(metadataOnly: true, includePrivateMembers: false),
+                withLazyRef,
+                references
+            )
         );
 
     /// <summary>The <c>Shop</c> domain as it runs: a full image, private members and IL included.</summary>
@@ -92,19 +101,37 @@ internal static class GeneratorHarness
         return image.ToArray();
     }
 
-    private static byte[] EmitDomain(string source, EmitOptions options)
+    private static byte[] EmitDomain(
+        string source,
+        EmitOptions options,
+        bool withLazyRef = true,
+        MetadataReference[]? references = null
+    )
     {
         var domain = CSharpCompilation.Create(
             "Shop",
             [CSharpSyntaxTree.ParseText(source, ParseOptions)],
-            Framework,
+            [.. Framework, .. references ?? []],
             new CSharpCompilationOptions(
                 OutputKind.DynamicallyLinkedLibrary,
                 nullableContextOptions: NullableContextOptions.Enable
             )
         );
 
-        return Emit(domain, options);
+        if (!withLazyRef)
+        {
+            return Emit(domain, options);
+        }
+
+        // Torpor.Domain runs in the domain's own build, so the infrastructure sees its LazyRef.
+        CSharpGeneratorDriver
+            .Create(
+                [new Torpor.Domain.LazyLoading.LazyRefGenerator().AsSourceGenerator()],
+                parseOptions: ParseOptions
+            )
+            .RunGeneratorsAndUpdateCompilation(domain, out var generated, out _);
+
+        return Emit(generated, options);
     }
 
     private static CSharpCompilation Create(

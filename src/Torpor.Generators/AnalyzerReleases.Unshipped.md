@@ -31,3 +31,7 @@ TORP0023 | Torpor.Mapping | Error | Entity mapped more than once
 TORP0024 | Torpor.Mapping | Error | Field type would be boxed by dirty checking
 TORP0025 | Torpor.Mapping | Error | Converter provider type is nullable
 TORP0026 | Torpor.Mapping | Error | Columns differ only in letter case
+TORP0028 | Torpor.Mapping | Error | The ManyToOne target is not mapped in this compilation
+TORP0029 | Torpor.Mapping | Error | The ManyToOne identifier type is not the target's
+TORP0030 | Torpor.Mapping | Error | The domain assembly has no usable generated LazyRef
+TORP0031 | Torpor.Mapping | Error | Self-reference or cycle of ManyToOne references

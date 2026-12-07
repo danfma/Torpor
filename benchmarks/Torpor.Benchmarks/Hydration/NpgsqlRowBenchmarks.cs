@@ -10,6 +10,7 @@ using Ordering.Domain.Pricing;
 using Ordering.Persistence.Orders;
 using Torpor.Benchmarks.Database;
 using Torpor.Sessions;
+using Torpor.Sessions.Loading;
 using Torpor.Sessions.Tracking;
 using Torpor.Sql;
 using Torpor.Sql.Binding;
@@ -286,7 +287,9 @@ public class NpgsqlRowBenchmarks : IDisposable
                 model.Shape,
                 PostgreSqlDialect.Instance,
                 PlaceholderStyle.Positional
-            )
+            ),
+            flushRank: 0,
+            new NoLoaderSession()
         );
 
         foreach (var order in orders)
@@ -330,5 +333,16 @@ public class NpgsqlRowBenchmarks : IDisposable
                 $"{reader} hydrated an order that differs from seeded row {row}."
             );
         }
+    }
+
+    /// <summary>The session of a tracker that never loads: the benchmark's orders hold no unloaded reference.</summary>
+    private sealed class NoLoaderSession : ILoaderSession
+    {
+        public bool IsDisposed => false;
+
+        public TEntity? Get<TEntity, TId>(TId id)
+            where TEntity : class
+            where TId : notnull, IEquatable<TId> =>
+            throw new NotSupportedException("The benchmark never loads a reference.");
     }
 }

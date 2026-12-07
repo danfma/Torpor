@@ -18,6 +18,9 @@ public sealed class MappingGenerator : IIncrementalGenerator
     /// <summary>Tracking name of the transform that reads mappings; used by caching tests.</summary>
     public const string ReadStep = "ReadMappings";
 
+    /// <summary>Tracking name of the step that completes the references of each mapping; used by caching tests.</summary>
+    public const string ResolveStep = "ResolveReferences";
+
     /// <summary>Tracking name of the per-mapping input of the registry; used by caching tests.</summary>
     public const string RegistryEntryStep = "RegistryEntries";
 
@@ -35,7 +38,7 @@ public sealed class MappingGenerator : IIncrementalGenerator
     /// <inheritdoc/>
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
-        var results = context
+        var read = context
             .SyntaxProvider.CreateSyntaxProvider(
                 static (node, _) => IsMappingCandidate(node),
                 MappingReader.Read
@@ -43,6 +46,29 @@ public sealed class MappingGenerator : IIncrementalGenerator
             .WithTrackingName(ReadStep)
             .Where(static result => result is not null)
             .Select(static (result, _) => result!);
+
+        // A reference needs the identifier column of its target and the graph of references, which
+        // no single mapping sees: every mapped entity is collected, and each mapping is completed
+        // against them (ADR-0008, Decision 1). A mapping without references passes through unchanged.
+        var targets = read.Where(static result => result.Map is not null)
+            .Select(static (result, _) => result.Map!.AsTarget)
+            .Collect()
+            .Select(static (targets, _) => EquatableArray.From(targets));
+
+        // A mapping rejected for a diagnostic of its own is still a mapped entity: the mappings that
+        // reference it must not report it as missing on top of that diagnostic.
+        var rejected = read.Where(static result => result.Map is null)
+            .Select(static (result, _) => result.EntityIdentity)
+            .Collect()
+            .Select(static (identities, _) => EquatableArray.From(identities));
+
+        var entities = targets
+            .Combine(rejected)
+            .Select(static (input, _) => new MappedEntities(input.Left, input.Right));
+
+        var results = read.Combine(entities)
+            .Select(static (input, _) => ReferenceResolver.Resolve(input.Left, input.Right))
+            .WithTrackingName(ResolveStep);
 
         context.RegisterSourceOutput(results, Produce);
 

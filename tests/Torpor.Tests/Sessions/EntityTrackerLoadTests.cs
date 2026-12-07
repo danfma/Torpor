@@ -2,6 +2,8 @@ using System;
 using System.Data.Common;
 using System.Threading.Tasks;
 using Torpor.Sessions;
+using Torpor.Sessions.Associations;
+using Torpor.Sessions.Loading;
 using Torpor.Sessions.Tracking;
 using Torpor.Sql;
 using Torpor.Sql.Binding;
@@ -21,7 +23,8 @@ public sealed class EntityTrackerLoadTests
                 PostgreSqlDialect.Instance,
                 PlaceholderStyle.Positional
             ),
-            flushRank: 0
+            flushRank: 0,
+            AssociationLoaders.None
         );
 
         await Assert
@@ -59,6 +62,10 @@ public sealed class EntityTrackerLoadTests
         public static void BindInsert(Widget entity, ParameterSink sink) { }
 
         public static void BindUpdate(Widget entity, ColumnSet changes, ParameterSink sink) { }
+
+        public static EntityAssociations Associations => EntityAssociations.None;
+
+        public static void AttachLoaders(Widget entity, AssociationLoaders loaders) { }
 
         public static void Verify() { }
     }
