@@ -756,6 +756,11 @@ public sealed class SessionDeleteTests
     )
     {
         var scenario = new SessionScenario();
+
+        // The second delete returns the instance to the never-seen delete, whose cascade loads the
+        // lines its row may have before the DELETE.
+        scenario.Database.ReturnsNoOrderLines();
+
         await using var session = scenario.Factory.OpenSession();
         var order = SessionScenario.NewOrder(Id);
 
@@ -764,8 +769,11 @@ public sealed class SessionDeleteTests
         session.Delete(order);
         await session.Flush(api);
 
-        await Assert.That(scenario.Database.Commands).Count().IsEqualTo(1);
-        await Assert.That(scenario.Database.Commands[0].Sql).IsEqualTo(DeleteOrder);
+        await Assert.That(scenario.Database.Commands).Count().IsEqualTo(2);
+        await Assert
+            .That(scenario.Database.Commands[0].Sql)
+            .IsEqualTo(SessionScenario.SelectOrderLines);
+        await Assert.That(scenario.Database.Commands[1].Sql).IsEqualTo(DeleteOrder);
     }
 
     private static void AlterId(Order order, Guid id) =>
