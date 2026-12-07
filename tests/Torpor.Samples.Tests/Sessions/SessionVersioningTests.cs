@@ -168,7 +168,7 @@ public sealed class SessionVersioningTests
     [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
-    public async Task AnUpdateThatAffectsNoRowThrowsAndTheSessionStaysUsable(SessionApi api)
+    public async Task AnUpdateThatAffectsNoRowThrowsWithoutDiscardingTheSession(SessionApi api)
     {
         var scenario = new SessionScenario();
 
@@ -189,14 +189,42 @@ public sealed class SessionVersioningTests
         await Assert.That(stale.Message).Contains("Ordering.Domain.Orders.Order");
         await Assert.That(stale.Message).Contains(OrderId.From(Id).ToString()!);
 
-        // Known outcome: nothing was written, the session is not discarded, the version stays and the
-        // update is still pending, so a flush that finds the row sends it again.
+        // The outcome is known (nothing was written), so the session is not discarded: the version
+        // stays and the update is still pending, so a flush that finds the row sends it again. That
+        // retry only shows the outcome is known; the way to recover from a stale write is a new
+        // session (ADR-0010, Decision 4).
         await Assert.That(order.Version).IsEqualTo(3);
 
         await session.Flush(api);
 
         await Assert.That(order.Version).IsEqualTo(4);
         await Assert.That(scenario.Database.Commands.Count(c => c.Sql == UpdateOrder)).IsEqualTo(2);
+    }
+
+    /// <summary>
+    /// A provider that does not report affected rows (-1) cannot be checked, and a silent pass would
+    /// disable optimistic concurrency, so a checked write throws instead (ADR-0010, Decision 3).
+    /// </summary>
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AVersionedWriteWhoseAffectedRowsAreNotReportedThrows(SessionApi api)
+    {
+        var scenario = new SessionScenario();
+
+        scenario.Database.ReturnsRow(OrderRows.Columns(Id, "draft", "fragile", null));
+
+        await using var session = scenario.Factory.OpenSession();
+        var order = await session.Get<Order, OrderId>(api, OrderId.From(Id));
+
+        order!.Annotate("changed");
+        scenario.Database.AffectsRows(-1);
+
+        var failure = await Assert
+            .That(async () => await session.Flush(api))
+            .Throws<InvalidOperationException>();
+
+        await Assert.That(failure!.Message).Contains("affected rows");
     }
 
     /// <summary>

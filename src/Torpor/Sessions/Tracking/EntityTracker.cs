@@ -82,11 +82,15 @@ internal abstract class EntityTracker
 
     /// <summary>
     /// Throws <see cref="StaleObjectStateException"/> when a write the execution sent affected no row
-    /// and <see cref="ChecksRows"/> holds for it; otherwise does nothing.
+    /// and <see cref="ChecksRows"/> holds for it, and an <see cref="InvalidOperationException"/> when
+    /// the provider reported no row count (a negative one) for such a write; otherwise does nothing.
     /// </summary>
     /// <param name="write">The write that was sent.</param>
     /// <param name="affected">The rows the statement affected.</param>
     /// <exception cref="StaleObjectStateException">The versioned write found no row.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The provider did not report affected rows for the versioned write (a contract violation).
+    /// </exception>
     public virtual void VerifyAffected(in PendingWrite write, int affected) { }
 
     /// <summary>
@@ -334,7 +338,19 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
 
     public override void VerifyAffected(in PendingWrite write, int affected)
     {
-        if (affected == 0 && ChecksRows(write.Kind))
+        if (!ChecksRows(write.Kind))
+        {
+            return;
+        }
+
+        if (affected < 0)
+        {
+            throw new InvalidOperationException(
+                $"The database provider did not report the rows affected by the write of {typeof(TEntity)}, so its version cannot be checked. A provider must report affected rows for a versioned type (DatabaseProvider)."
+            );
+        }
+
+        if (affected == 0)
         {
             throw new StaleObjectStateException(typeof(TEntity), _entries.IdAt(write.Index));
         }
