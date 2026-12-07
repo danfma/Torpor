@@ -81,11 +81,15 @@ public sealed class SessionDeleteReentrancyTests
         var refusals = new List<Exception>();
 
         scenario.Database.ReturnsRow(OrderRows.Columns(Id, "draft", "fragile", null));
+        // The delete cascade loads the lines of the order before the DELETE.
+        scenario.Database.ReturnsNoOrderLines();
 
         var order = await session.Get<Order, OrderId>(api, OrderId.From(Id));
 
         session.Delete(order!);
-        HookedOrderPersistence.DuringBindId = () => Refused(refusals, () => session.Delete(order!));
+        HookedOrderPersistence.DuringBindId = OnTheDeleteBind(() =>
+            Refused(refusals, () => session.Delete(order!))
+        );
 
         await session.Flush(api);
 
@@ -105,11 +109,15 @@ public sealed class SessionDeleteReentrancyTests
         var refusals = new List<Exception>();
 
         scenario.Database.ReturnsRow(OrderRows.Columns(Id, "draft", "fragile", null));
+        // The delete cascade loads the lines of the order before the DELETE.
+        scenario.Database.ReturnsNoOrderLines();
 
         var order = await session.Get<Order, OrderId>(api, OrderId.From(Id));
 
         session.Delete(order!);
-        HookedOrderPersistence.DuringBindId = () => Refused(refusals, () => session.Add(order!));
+        HookedOrderPersistence.DuringBindId = OnTheDeleteBind(() =>
+            Refused(refusals, () => session.Add(order!))
+        );
 
         await session.Flush(api);
 
@@ -151,11 +159,15 @@ public sealed class SessionDeleteReentrancyTests
         await using var session = scenario.Factory.OpenSession();
 
         scenario.Database.ReturnsRow(OrderRows.Columns(Id, "draft", "fragile", null));
+        // The delete cascade loads the lines of the order before the DELETE.
+        scenario.Database.ReturnsNoOrderLines();
 
         var order = await session.Get<Order, OrderId>(api, OrderId.From(Id));
 
         session.Delete(order!);
-        HookedOrderPersistence.DuringBindId = () => session.Delete(new Label(Guid.NewGuid()));
+        HookedOrderPersistence.DuringBindId = OnTheDeleteBind(() =>
+            session.Delete(new Label(Guid.NewGuid()))
+        );
 
         await session.Flush(api);
 
@@ -165,6 +177,25 @@ public sealed class SessionDeleteReentrancyTests
 
         await Assert.That(CountOf(scenario, "DELETE FROM \"orders\"")).IsEqualTo(1);
         await Assert.That(CountOf(scenario, "DELETE FROM \"labels\"")).IsEqualTo(1);
+    }
+
+    /// <summary>
+    /// The identifier is bound twice: first by the select that loads the lines the delete cascades
+    /// to (ADR-0009, Decision 5), then by the DELETE, the write the hook targets.
+    /// </summary>
+    private static Action OnTheDeleteBind(Action hook)
+    {
+        var binds = 0;
+
+        return () =>
+        {
+            binds++;
+
+            if (binds == 2)
+            {
+                hook();
+            }
+        };
     }
 
     private static int CountOf(SessionScenario scenario, string statementStart) =>

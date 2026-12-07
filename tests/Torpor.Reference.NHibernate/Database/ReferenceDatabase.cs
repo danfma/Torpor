@@ -1,9 +1,11 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using NHibernate;
 using Npgsql;
 using Testcontainers.PostgreSql;
+using Torpor.NHibernateReference.Baskets;
 using Torpor.NHibernateReference.Parcels;
 using Torpor.NHibernateReference.Shipments;
 using TUnit.Core.Interfaces;
@@ -27,6 +29,9 @@ public sealed class ReferenceDatabase : IAsyncInitializer, IAsyncDisposable
     private NpgsqlDataSource? _dataSource;
     private ISessionFactory? _sessions;
     private ISessionFactory? _shipmentSessions;
+    private string? _connectionString;
+
+    private readonly ConcurrentDictionary<string, Lazy<ISessionFactory>> _basketSessions = new();
 
     /// <summary>Gets the NHibernate session factory, once initialized.</summary>
     public ISessionFactory Sessions =>
@@ -37,6 +42,25 @@ public sealed class ReferenceDatabase : IAsyncInitializer, IAsyncDisposable
         _shipmentSessions
         ?? throw new InvalidOperationException("The database is not initialized.");
 
+    /// <summary>
+    /// Gets the session factory of one basket mapping variant, creating its tables on first use. A
+    /// variant owns its two tables, so variants run in parallel.
+    /// </summary>
+    /// <param name="variant">The mapping variant.</param>
+    /// <returns>The NHibernate session factory.</returns>
+    public ISessionFactory BasketSessions(BasketVariant variant) =>
+        _basketSessions
+            .GetOrAdd(variant.Name, _ => new Lazy<ISessionFactory>(() =>
+            {
+                var connectionString = _connectionString
+                    ?? throw new InvalidOperationException("The database is not initialized.");
+
+                BasketMapping.ExportSchema(connectionString, variant);
+
+                return BasketMapping.BuildSessionFactory(connectionString, variant);
+            }))
+            .Value;
+
     private NpgsqlDataSource DataSource =>
         _dataSource ?? throw new InvalidOperationException("The database is not initialized.");
 
@@ -46,6 +70,8 @@ public sealed class ReferenceDatabase : IAsyncInitializer, IAsyncDisposable
         await _container.StartAsync();
 
         var connectionString = _container.GetConnectionString();
+
+        _connectionString = connectionString;
 
         _dataSource = NpgsqlDataSource.Create(connectionString);
 
@@ -114,6 +140,38 @@ public sealed class ReferenceDatabase : IAsyncInitializer, IAsyncDisposable
         return (long)(await command.ExecuteScalarAsync() ?? 0L) > 0;
     }
 
+    /// <summary>Runs a statement outside NHibernate; its parameters are <c>$1</c>, <c>$2</c>... in order.</summary>
+    /// <param name="sql">The statement.</param>
+    /// <param name="values">The parameter values.</param>
+    /// <returns>A task that completes when the statement is committed.</returns>
+    public async Task ExecuteAsync(string sql, params object[] values)
+    {
+        await using var command = DataSource.CreateCommand(sql);
+
+        foreach (var value in values)
+        {
+            command.Parameters.Add(new NpgsqlParameter { Value = value });
+        }
+
+        await command.ExecuteNonQueryAsync();
+    }
+
+    /// <summary>Reads a committed guid column of a row, outside any NHibernate session.</summary>
+    /// <param name="table">The table.</param>
+    /// <param name="column">The column.</param>
+    /// <param name="id">The identifier of the row.</param>
+    /// <returns>The value, or <see langword="null"/> for a missing row or a NULL.</returns>
+    public async Task<Guid?> GuidColumnAsync(string table, string column, Guid id)
+    {
+        await using var command = DataSource.CreateCommand(
+            $"SELECT \"{column}\" FROM {table} WHERE id = $1"
+        );
+
+        command.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = id });
+
+        return await command.ExecuteScalarAsync() as Guid?;
+    }
+
     /// <summary>Inserts and commits a carrier outside NHibernate, so a session can load it.</summary>
     /// <param name="id">The identifier.</param>
     /// <param name="name">The name.</param>
@@ -167,6 +225,14 @@ public sealed class ReferenceDatabase : IAsyncInitializer, IAsyncDisposable
         {
             _sessions?.Dispose();
             _shipmentSessions?.Dispose();
+
+            foreach (var basketSessions in _basketSessions.Values)
+            {
+                if (basketSessions.IsValueCreated)
+                {
+                    basketSessions.Value.Dispose();
+                }
+            }
 
             if (_dataSource is not null)
             {

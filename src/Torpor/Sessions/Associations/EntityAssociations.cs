@@ -6,8 +6,7 @@ namespace Torpor.Sessions.Associations;
 /// The associations of one entity type, as its generated persistence declares them (ADR-0008,
 /// Decisions 3 and 6): the graph the session ranks flushes by and sizes its loaders from. It belongs to the
 /// session side, not to <see cref="Sql.EntityShape"/>, which stays the table, its columns and its key.
-/// Many-to-one edges today; the collection and cascade edges of later phases are added as members
-/// here, without changing what the existing ones mean.
+/// Many-to-one edges (ADR-0008) and inverse one-to-many collections (ADR-0009).
 /// </summary>
 /// <remarks>
 /// Part of the binary contract with generated code, which breaks before 1.0 as
@@ -16,8 +15,13 @@ namespace Torpor.Sessions.Associations;
 public sealed class EntityAssociations
 {
     private readonly ManyToOneEdge[] _manyToOne;
+    private readonly OneToManyEdge[] _oneToMany;
 
-    private EntityAssociations(ManyToOneEdge[] manyToOne) => _manyToOne = manyToOne;
+    private EntityAssociations(ManyToOneEdge[] manyToOne, OneToManyEdge[] oneToMany)
+    {
+        _manyToOne = manyToOne;
+        _oneToMany = oneToMany;
+    }
 
     /// <summary>
     /// Gets the many-to-one edges, in declaration order: the position of an edge is the index its
@@ -25,29 +29,55 @@ public sealed class EntityAssociations
     /// </summary>
     public ReadOnlySpan<ManyToOneEdge> ManyToOne => _manyToOne;
 
+    /// <summary>
+    /// Gets the one-to-many edges, in declaration order: the position of an edge is the index its
+    /// loader is asked for (<see cref="Loading.AssociationLoaders.Collection{TChild}"/>).
+    /// </summary>
+    public ReadOnlySpan<OneToManyEdge> OneToMany => _oneToMany;
+
     /// <summary>Gets whether the entity has no association at all.</summary>
-    public bool IsEmpty => _manyToOne.Length == 0;
+    public bool IsEmpty => _manyToOne.Length == 0 && _oneToMany.Length == 0;
+
+    /// <summary>Gets whether the entity owns at least one collection.</summary>
+    public bool HasCollections => _oneToMany.Length > 0;
 
     /// <summary>Gets the associations of an entity that has none.</summary>
-    public static EntityAssociations None { get; } = new([]);
+    public static EntityAssociations None { get; } = new([], []);
 
     /// <summary>Creates the associations of an entity.</summary>
     /// <param name="manyToOne">The many-to-one edges, in declaration order.</param>
+    /// <param name="oneToMany">The one-to-many edges, in declaration order.</param>
     /// <returns>The associations; <see cref="None"/> when there is no edge.</returns>
-    /// <exception cref="ArgumentException">An edge names no target.</exception>
-    public static EntityAssociations Create(ReadOnlySpan<ManyToOneEdge> manyToOne)
+    /// <exception cref="ArgumentException">An edge names no target, child or foreign key column.</exception>
+    public static EntityAssociations Create(
+        ReadOnlySpan<ManyToOneEdge> manyToOne,
+        ReadOnlySpan<OneToManyEdge> oneToMany = default
+    )
     {
         foreach (var edge in manyToOne)
         {
-            if (edge.Target is null)
+            if (edge.Target is null || string.IsNullOrWhiteSpace(edge.Column))
             {
                 throw new ArgumentException(
-                    "An association edge must name its target.",
+                    "An association edge must name its target and the column that holds the key.",
                     nameof(manyToOne)
                 );
             }
         }
 
-        return manyToOne.IsEmpty ? None : new EntityAssociations(manyToOne.ToArray());
+        foreach (var edge in oneToMany)
+        {
+            if (edge.Child is null || string.IsNullOrWhiteSpace(edge.ForeignKeyColumn))
+            {
+                throw new ArgumentException(
+                    "A collection edge must name its child and the child's foreign key column.",
+                    nameof(oneToMany)
+                );
+            }
+        }
+
+        return manyToOne.IsEmpty && oneToMany.IsEmpty
+            ? None
+            : new EntityAssociations(manyToOne.ToArray(), oneToMany.ToArray());
     }
 }

@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Sessions;
 using Torpor.Sessions.Associations;
+using Torpor.Sessions.Collections;
 using Torpor.Sessions.Loading;
 using Torpor.Sql;
 using Torpor.Sql.Binding;
@@ -205,7 +206,13 @@ public sealed class MappingCatalogTests
 
         public static EntityAssociations Associations => EntityAssociations.None;
 
-        public static void AttachLoaders(Widget entity, AssociationLoaders loaders) { }
+        public static void AttachLoaders(
+            Widget entity,
+            AssociationLoaders loaders,
+            EntityOrigin origin
+        ) { }
+
+        public static void CascadeCollections(Widget entity, CollectionCascade cascade) { }
 
         public static void Verify() { }
     }
@@ -234,7 +241,13 @@ public sealed class MappingCatalogTests
 
         public static EntityAssociations Associations => EntityAssociations.None;
 
-        public static void AttachLoaders(Gadget entity, AssociationLoaders loaders) { }
+        public static void AttachLoaders(
+            Gadget entity,
+            AssociationLoaders loaders,
+            EntityOrigin origin
+        ) { }
+
+        public static void CascadeCollections(Gadget entity, CollectionCascade cascade) { }
 
         public static void Verify() { }
     }
@@ -263,7 +276,13 @@ public sealed class MappingCatalogTests
 
         public static EntityAssociations Associations => EntityAssociations.None;
 
-        public static void AttachLoaders(Gadget entity, AssociationLoaders loaders) { }
+        public static void AttachLoaders(
+            Gadget entity,
+            AssociationLoaders loaders,
+            EntityOrigin origin
+        ) { }
+
+        public static void CascadeCollections(Gadget entity, CollectionCascade cascade) { }
 
         public static void Verify() { }
     }
@@ -292,7 +311,13 @@ public sealed class MappingCatalogTests
 
         public static EntityAssociations Associations => EntityAssociations.None;
 
-        public static void AttachLoaders(Sprocket entity, AssociationLoaders loaders) { }
+        public static void AttachLoaders(
+            Sprocket entity,
+            AssociationLoaders loaders,
+            EntityOrigin origin
+        ) { }
+
+        public static void CascadeCollections(Sprocket entity, CollectionCascade cascade) { }
 
         public static void Verify() { }
     }
@@ -321,7 +346,13 @@ public sealed class MappingCatalogTests
 
         public static EntityAssociations Associations => EntityAssociations.None;
 
-        public static void AttachLoaders(Widget entity, AssociationLoaders loaders) { }
+        public static void AttachLoaders(
+            Widget entity,
+            AssociationLoaders loaders,
+            EntityOrigin origin
+        ) { }
+
+        public static void CascadeCollections(Widget entity, CollectionCascade cascade) { }
 
         public static void Verify() { }
     }
@@ -355,7 +386,13 @@ public sealed class MappingCatalogTests
 
         public static EntityAssociations Associations => EntityAssociations.None;
 
-        public static void AttachLoaders(Gizmo entity, AssociationLoaders loaders) { }
+        public static void AttachLoaders(
+            Gizmo entity,
+            AssociationLoaders loaders,
+            EntityOrigin origin
+        ) { }
+
+        public static void CascadeCollections(Gizmo entity, CollectionCascade cascade) { }
 
         public static void Verify() => Interlocked.Increment(ref _verifyCalls);
     }

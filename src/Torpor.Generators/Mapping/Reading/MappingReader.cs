@@ -24,6 +24,7 @@ internal sealed class MappingReader
     private readonly CancellationToken _cancellation;
     private readonly List<PipelineDiagnostic> _diagnostics = [];
     private readonly List<MemberMap> _members = [];
+    private readonly List<CollectionMap> _collections = [];
     private readonly List<string> _tables = [];
 
     private ITypeSymbol? _idType;
@@ -90,6 +91,7 @@ internal sealed class MappingReader
         RequireExactlyOnce(declaration, constructor, TorporNames.Id);
         ReportDuplicateColumns(declaration);
         ReportDuplicateMembers(declaration);
+        ReportSharedInverses(declaration);
         ReportUnusableComponentAccessors(declaration);
         ReportGeneratedTypeConflicts(declaration, mapping, typeStem);
 
@@ -112,7 +114,8 @@ internal sealed class MappingReader
             ClrIdentity.KeyOf(_entity),
             _tables[0],
             EquatableArray.From(_members),
-            IdentityKeyOf(_idType)
+            IdentityKeyOf(_idType),
+            EquatableArray.From(_collections)
         );
 
     /// <summary>
@@ -194,6 +197,11 @@ internal sealed class MappingReader
 
             case TorporNames.ManyToOne:
                 AddReference(root, chain.Modifiers);
+
+                break;
+
+            case TorporNames.OneToMany:
+                AddCollection(root, chain.Modifiers);
 
                 break;
 
@@ -306,6 +314,140 @@ internal sealed class MappingReader
         var reference = ReferenceOf(root, target, id, isNullable, lazyRef);
 
         _members.Add(ReferenceMember(written, key, reference));
+    }
+
+    /// <summary>
+    /// A <c>OneToMany&lt;TChild&gt;</c> (ADR-0009): a collection with no column, whose rows are the
+    /// child's. The child's mapping completes it (TORP0033, TORP0035) once every mapping is read.
+    /// </summary>
+    private void AddCollection(DslCall root, IReadOnlyList<DslCall> modifiers)
+    {
+        if (CollectionNameOf(root) is not { } named)
+        {
+            return;
+        }
+
+        var (name, fieldName) = named;
+
+        var child = root
+            .Method.TypeArguments[0]
+            .WithNullableAnnotation(NullableAnnotation.NotAnnotated);
+
+        RequireVisible(child, root.Call);
+        ReportRepeatedSettings(modifiers);
+
+        string? inverse = null;
+        var inverseAttempted = false;
+        var cascade = 0;
+
+        foreach (var modifier in modifiers)
+        {
+            switch (modifier.Method.Name)
+            {
+                case TorporNames.Inverse:
+                    inverseAttempted = true;
+                    inverse = ConstantName(modifier, TorporNames.ChildFieldParameter);
+
+                    break;
+
+                case TorporNames.Cascade:
+                    cascade = CascadeOf(modifier, fieldName) ?? cascade;
+
+                    break;
+
+                default:
+                    Report(
+                        MappingDiagnostics.UnsupportedStatement,
+                        modifier.Call,
+                        modifier.Call.ToString()
+                    );
+
+                    break;
+            }
+        }
+
+        if (!inverseAttempted)
+        {
+            Report(MappingDiagnostics.CollectionWithoutInverse, root.Call, fieldName);
+        }
+
+        if (inverse is null || HasBlockingDiagnostics)
+        {
+            return;
+        }
+
+        _collections.Add(
+            new CollectionMap(
+                _collections.Count,
+                name,
+                fieldName,
+                TypeDisplay.Qualified(child),
+                ClrIdentity.KeyOf(child),
+                TypeDisplay.Readable(child),
+                inverse,
+                cascade,
+                SourceSpan.Of(root.Call)
+            )
+        );
+    }
+
+    /// <summary>The member name and the field of a collection; none (reported) when they cannot be named.</summary>
+    private (string Name, string FieldName)? CollectionNameOf(DslCall root)
+    {
+        if (ConstantName(root, TorporNames.FieldParameter) is not { } fieldName)
+        {
+            return null;
+        }
+
+        var name = GeneratedMemberNames.Of(fieldName);
+
+        return AcceptsMemberName(root.Call, name, fieldName) ? (name, fieldName) : null;
+    }
+
+    /// <summary>
+    /// The flags of a <c>Cascade</c> call as an integer; none (reported, TORP0036) when it is not a
+    /// compile-time constant or holds bits no style defines.
+    /// </summary>
+    private int? CascadeOf(DslCall modifier, string collection)
+    {
+        const int DefinedStyles = 0b111;
+
+        var argument = DslArgument.For(modifier.Call, modifier.Method, TorporNames.StylesParameter);
+
+        var constant = argument is null
+            ? default
+            : _model.GetConstantValue(argument, _cancellation);
+
+        if (constant is { HasValue: true, Value: int styles } && (styles & ~DefinedStyles) == 0)
+        {
+            return styles;
+        }
+
+        Report(MappingDiagnostics.CollectionCascadeNotConstant, modifier.Call, collection);
+
+        return null;
+    }
+
+    /// <summary>Reports (TORP0037) collections that name the same back-reference of the same child: they would load the same rows.</summary>
+    private void ReportSharedInverses(ClassDeclarationSyntax declaration)
+    {
+        var shared = _collections
+            .GroupBy(collection => (collection.ChildIdentity, collection.InverseField))
+            .Where(group => group.Count() > 1);
+
+        foreach (var group in shared)
+        {
+            var first = group.First();
+            var names = string.Join(", ", group.Select(collection => $"'{collection.FieldName}'"));
+
+            Report(
+                MappingDiagnostics.CollectionsShareInverse,
+                declaration.Identifier,
+                names,
+                first.InverseField,
+                first.ChildDisplay
+            );
+        }
     }
 
     /// <summary>The field a <c>ManyToOne</c> names, typed by its target; none when it cannot be named.</summary>
@@ -1157,6 +1299,7 @@ internal sealed class MappingReader
     {
         var collisions = _members
             .SelectMany(member => member.AccessorNames)
+            .Concat(_collections.SelectMany(collection => collection.AccessorNames))
             .GroupBy(name => name, StringComparer.OrdinalIgnoreCase)
             .Where(group => group.Count() > 1);
 

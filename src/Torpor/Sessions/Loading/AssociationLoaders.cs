@@ -1,5 +1,6 @@
 using System;
 using Torpor.Sessions.Associations;
+using Torpor.Sessions.Collections;
 
 namespace Torpor.Sessions.Loading;
 
@@ -7,8 +8,8 @@ namespace Torpor.Sessions.Loading;
 /// The loaders of the lazy associations of one entity type in one session (ADR-0008, Decision 3): the
 /// one handle the generated persistence receives to wire an entity. Each many-to-one reference gets
 /// one <see cref="Func{TId, TTarget}"/>, created when it is first asked for and shared by every
-/// entity of the session, so hydrating an entity allocates no delegate. Collection loaders join this
-/// handle as the collection associations arrive, without changing the persistence contract.
+/// entity of the session, so hydrating an entity allocates no delegate. Each collection edge gets one
+/// <see cref="CollectionLoader{TChild}"/> the same way (ADR-0009).
 /// </summary>
 /// <remarks>
 /// <para>
@@ -22,18 +23,33 @@ namespace Torpor.Sessions.Loading;
 /// generated code, which breaks before 1.0 as <see cref="MappingCatalog"/> documents.
 /// </para>
 /// </remarks>
-public sealed class AssociationLoaders
+public sealed class AssociationLoaders : ICollectionLoaders
 {
     private readonly ILoaderSession? _session;
     private readonly Type _owner;
     private readonly object?[] _references;
+    private readonly object?[] _collections;
+    private readonly EntityAssociations _associations;
+    private readonly CollectionSupport? _support;
 
-    private AssociationLoaders(ILoaderSession? session, Type owner, int referenceCount)
+    private AssociationLoaders(
+        ILoaderSession? session,
+        Type owner,
+        EntityAssociations associations,
+        CollectionSupport? support
+    )
     {
         _session = session;
         _owner = owner;
-        _references = new object?[referenceCount];
+        _associations = associations;
+        _support = support;
+        _references = new object?[associations.ManyToOne.Length];
+        _collections =
+            associations.OneToMany.Length == 0 ? [] : new object?[associations.OneToMany.Length];
     }
+
+    /// <summary>Gets whether the entity type has collection edges: the session's pass over its entities is needed.</summary>
+    internal bool HasCollections => _collections.Length > 0;
 
     /// <summary>Gets the loader of one many-to-one reference of the entity, creating it on first use.</summary>
     /// <typeparam name="TTarget">The target entity.</typeparam>
@@ -61,7 +77,61 @@ public sealed class AssociationLoaders
         };
     }
 
-    private Func<TId, TTarget?> Create<TTarget, TId>(ILoaderSession session, int index)
+    /// <summary>Gets the loader of one collection of the entity, creating it on first use (ADR-0009).</summary>
+    /// <typeparam name="TChild">The member entity.</typeparam>
+    /// <param name="index">The position of the collection among the entity's one-to-many edges, in declaration order.</param>
+    /// <returns>The loader, the same instance for the whole session.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// The entity has no collection at <paramref name="index"/>, or its loader was created for another child type.
+    /// </exception>
+    public CollectionLoader<TChild> Collection<TChild>(int index)
+        where TChild : class
+    {
+        if (
+            _session is not { } session
+            || _support is not { } support
+            || (uint)index >= (uint)_collections.Length
+        )
+        {
+            throw NoCollection(index);
+        }
+
+        return _collections[index] switch
+        {
+            null => CreateCollection<TChild>(session, support, index),
+            CollectionLoader<TChild> loader => loader,
+            var other => throw WrongCollectionType<TChild>(index, other),
+        };
+    }
+
+    private CollectionLoader<TChild> CreateCollection<TChild>(
+        ICollectionSource session,
+        CollectionSupport support,
+        int index
+    )
+        where TChild : class
+    {
+        var edge = _associations.OneToMany[index];
+
+        if (edge.Child != typeof(TChild))
+        {
+            throw WrongCollectionType<TChild>(index, edge.Child);
+        }
+
+        var loader = new SessionCollectionLoader<TChild>(
+            session,
+            _owner,
+            edge,
+            support.Selects[index],
+            support.OwnerKey
+        );
+
+        _collections[index] = loader;
+
+        return loader;
+    }
+
+    private Func<TId, TTarget?> Create<TTarget, TId>(IReferenceSource session, int index)
         where TTarget : class
         where TId : notnull, IEquatable<TId>
     {
@@ -96,20 +166,33 @@ public sealed class AssociationLoaders
                 + "the persistence names a different target or identifier than it did first."
         );
 
+    private InvalidOperationException NoCollection(int index) =>
+        new(
+            $"Entity '{_owner.FullName}' has no collection at index {index}: "
+                + $"it declares {_collections.Length}, or these loaders belong to no session."
+        );
+
+    private InvalidOperationException WrongCollectionType<TChild>(int index, object existing) =>
+        new(
+            $"The collection at index {index} of entity '{_owner.FullName}' is declared for '{existing}', "
+                + $"but '{typeof(TChild)}' was asked for: the persistence names a different child than the mapping."
+        );
+
     /// <summary>Gets the loaders of an entity with no associations: asking one of them is an error.</summary>
-    internal static AssociationLoaders None { get; } = new(null, typeof(object), 0);
+    internal static AssociationLoaders None { get; } =
+        new(null, typeof(object), EntityAssociations.None, null);
 
     /// <summary>Creates the loaders of an entity type for a session.</summary>
     /// <param name="session">The session the loaders load through.</param>
     /// <param name="owner">The entity type that owns the associations, for messages.</param>
     /// <param name="associations">The associations of the entity type.</param>
+    /// <param name="support">What the collection loaders need; required when the entity has collection edges.</param>
     /// <returns>The loaders; <see cref="None"/> when the entity has no association.</returns>
     internal static AssociationLoaders For(
         ILoaderSession session,
         Type owner,
-        EntityAssociations associations
+        EntityAssociations associations,
+        CollectionSupport? support = null
     ) =>
-        associations.IsEmpty
-            ? None
-            : new AssociationLoaders(session, owner, associations.ManyToOne.Length);
+        associations.IsEmpty ? None : new AssociationLoaders(session, owner, associations, support);
 }

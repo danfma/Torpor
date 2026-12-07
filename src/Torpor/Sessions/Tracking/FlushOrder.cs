@@ -39,8 +39,13 @@ internal sealed class FlushOrder
 
     private readonly List<EntityTracker> _trackers = [];
 
+    private List<EntityTracker>? _collectionOwners;
+
     /// <summary>Gets the number of trackers.</summary>
     public int Count => _trackers.Count;
+
+    /// <summary>Gets the number of trackers whose entity type owns collections (ADR-0009, Decision 5).</summary>
+    public int CollectionOwnerCount => _collectionOwners?.Count ?? 0;
 
     /// <summary>Gets the number of write kinds a flush walks.</summary>
     public static int KindCount => Kinds.Length;
@@ -57,7 +62,20 @@ internal sealed class FlushOrder
         }
 
         _trackers.Insert(position, tracker);
+
+        if (tracker.HasCollections)
+        {
+            (_collectionOwners ??= []).Add(tracker);
+        }
     }
+
+    /// <summary>
+    /// Gets a tracker whose entity type owns collections. The cascade pass walks these by position,
+    /// not with an enumerator, because the pass itself may create trackers of child types.
+    /// </summary>
+    /// <param name="position">The position, below <see cref="CollectionOwnerCount"/>.</param>
+    /// <returns>The tracker.</returns>
+    public EntityTracker CollectionOwnerAt(int position) => _collectionOwners![position];
 
     /// <summary>Gets the tracker a flush visits at a position, when it writes one kind.</summary>
     /// <param name="kind">The write kind.</param>

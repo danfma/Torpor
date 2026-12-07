@@ -6,7 +6,7 @@ namespace Torpor.Npgsql.Scenarios.Database;
 
 /// <summary>
 /// The tables of the scenario mappings, created if missing so a reused database keeps working: the
-/// Ordering schema plus the test-only <c>parcels</c> and <c>topics</c> tables. The key of
+/// Ordering schema plus the test-only <c>parcels</c>, <c>topics</c> and album tables (real foreign keys, ADR-0009). The key of
 /// <c>topics</c> uses a nondeterministic ICU collation, so it compares case-insensitively.
 /// </summary>
 internal static class ScenarioSchema
@@ -31,10 +31,47 @@ internal static class ScenarioSchema
         );
         """;
 
+    private const string AlbumsDdl = """
+        CREATE TABLE IF NOT EXISTS albums (
+            id uuid PRIMARY KEY,
+            title text NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS tracks (
+            id uuid PRIMARY KEY,
+            title text NOT NULL,
+            album_id uuid NOT NULL REFERENCES albums (id)
+        );
+
+        CREATE TABLE IF NOT EXISTS credits (
+            id uuid PRIMARY KEY,
+            name text NOT NULL,
+            track_id uuid NOT NULL REFERENCES tracks (id)
+        );
+
+        CREATE TABLE IF NOT EXISTS reviews (
+            id uuid PRIMARY KEY,
+            text text NOT NULL,
+            album_id uuid NOT NULL REFERENCES albums (id)
+        );
+
+        CREATE TABLE IF NOT EXISTS guests (
+            id uuid PRIMARY KEY,
+            name text NOT NULL,
+            album_id uuid NOT NULL REFERENCES albums (id)
+        );
+        """;
+
     public static async Task CreateAsync(NpgsqlDataSource dataSource)
     {
         await using var command = dataSource.CreateCommand(
-            OrderingSchema.ReadPostgreSql() + "\n" + ParcelsDdl + "\n" + TopicsDdl
+            OrderingSchema.ReadPostgreSql()
+                + "\n"
+                + ParcelsDdl
+                + "\n"
+                + TopicsDdl
+                + "\n"
+                + AlbumsDdl
         );
 
         await command.ExecuteNonQueryAsync();

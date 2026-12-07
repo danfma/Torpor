@@ -71,7 +71,8 @@ internal sealed class ReferenceMemberWriter(MemberMap member) : IMemberWriter, I
 
     public int Index => Reference.Index;
 
-    public string Edge() => $"new {TorporRuntime.ManyToOneEdge}(typeof({Reference.TargetType}))";
+    public string Edge() =>
+        $"new {TorporRuntime.ManyToOneEdge}(typeof({Reference.TargetType}), {GeneratedSyntax.Literal(Column.ColumnName)})";
 
     public void WriteLoaderAttachment(CodeWriter code)
     {

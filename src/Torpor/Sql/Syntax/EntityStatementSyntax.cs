@@ -40,6 +40,16 @@ internal sealed class EntityStatementSyntax
     public SelectStatement SelectById() =>
         SelectStatement.From(_shape.Table, _columns, KeyCondition(firstParameter: 0));
 
+    /// <summary>Builds the statement that loads the rows whose column equals one value, such as the children of an owner.</summary>
+    /// <param name="column">The column compared with the parameter.</param>
+    /// <returns>The select of every column, in ordinal order, by that column.</returns>
+    public SelectStatement SelectByColumn(string column) =>
+        SelectStatement.From(
+            _shape.Table,
+            _columns,
+            Equality.Of(ColumnReference.Named(column), ParameterReference.At(0))
+        );
+
     /// <summary>Builds the statement that inserts one row with every column.</summary>
     /// <returns>The insert of every column, in ordinal order.</returns>
     public InsertStatement Insert()

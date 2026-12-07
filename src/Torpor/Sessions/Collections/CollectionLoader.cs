@@ -1,0 +1,64 @@
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Threading;
+using System.Threading.Tasks;
+using Torpor.Mapping;
+
+namespace Torpor.Sessions.Collections;
+
+/// <summary>
+/// Loads the members of one collection edge for its owners (ADR-0009, Decision 3): the session's one
+/// loader for that edge, shared by every owner of the entity type. Generated persistence hands it to a
+/// <see cref="PersistentBag{T}"/>; only the session implements it.
+/// </summary>
+/// <typeparam name="TChild">The member entity.</typeparam>
+[EditorBrowsable(EditorBrowsableState.Never)]
+public abstract class CollectionLoader<TChild>
+    where TChild : class
+{
+    internal CollectionLoader(Type ownerType, string collection, Cascade cascade)
+    {
+        OwnerType = ownerType;
+        Collection = collection;
+        Cascade = cascade;
+    }
+
+    /// <summary>Gets the type of the entity that owns the collection.</summary>
+    internal Type OwnerType { get; }
+
+    /// <summary>Gets the name of the collection field, for messages.</summary>
+    internal string Collection { get; }
+
+    /// <summary>Gets what the collection cascades at the flush.</summary>
+    internal Cascade Cascade { get; }
+
+    /// <summary>Gets whether a loaded collection keeps a snapshot of its members, to find orphans.</summary>
+    internal bool KeepsSnapshot => (Cascade & Cascade.DeleteOrphans) != 0;
+
+    /// <summary>Tells whether the loader reads through a session: a collection belongs to one only.</summary>
+    /// <param name="session">The session.</param>
+    /// <returns><see langword="true"/> for the session that created the loader.</returns>
+    internal abstract bool IsLoadedBy(object session);
+
+    /// <summary>
+    /// Throws <see cref="LazyInitializationException"/> when the session is disposed, so a queued
+    /// <c>Add</c> to an unloaded collection is refused as its read would be.
+    /// </summary>
+    /// <param name="owner">The entity that owns the collection.</param>
+    internal abstract void ThrowIfDisconnected(object owner);
+
+    /// <summary>Loads the members of the owner's collection, minus those the session deleted.</summary>
+    /// <param name="owner">The entity that owns the collection.</param>
+    /// <returns>The members, tracked by the session.</returns>
+    internal abstract IList<TChild> Load(object owner);
+
+    /// <summary>Loads the members of the owner's collection, asynchronously.</summary>
+    /// <param name="owner">The entity that owns the collection.</param>
+    /// <param name="cancellationToken">Cancels the load.</param>
+    /// <returns>The members, tracked by the session.</returns>
+    internal abstract ValueTask<IList<TChild>> LoadAsync(
+        object owner,
+        CancellationToken cancellationToken
+    );
+}

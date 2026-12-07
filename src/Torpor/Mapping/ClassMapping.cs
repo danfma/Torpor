@@ -72,6 +72,17 @@ public abstract class ClassMapping<TEntity>
         where TTarget : class?
         where TId : notnull => throw MappingIsCompiled.Error();
 
+    /// <summary>
+    /// Declares a one-to-many collection (ADR-0009): a private <c>IList&lt;TChild&gt;</c> field that
+    /// Torpor replaces with a lazy <c>PersistentBag&lt;TChild&gt;</c>. The children hold the key
+    /// (<see cref="OneToManyMapping{TChild}.Inverse"/>), so the collection writes no column.
+    /// </summary>
+    /// <typeparam name="TChild">The member entity, mapped in the same compilation.</typeparam>
+    /// <param name="field">Field name, as a literal or constant; declared <c>IList&lt;TChild&gt;</c>.</param>
+    /// <returns>Modifiers for the collection.</returns>
+    protected OneToManyMapping<TChild> OneToMany<TChild>(string field)
+        where TChild : class => throw MappingIsCompiled.Error();
+
     /// <summary>Declares a private value-object field flattened into several columns.</summary>
     /// <typeparam name="TComponent">The value object, a struct.</typeparam>
     /// <param name="field">Field name, as a literal or constant.</param>

@@ -30,6 +30,7 @@ internal sealed class NpgsqlScenario : IAsyncDisposable
         Orders = new OrderTable(database.DataSource);
         Parcels = new ParcelTable(database.DataSource);
         Topics = new TopicTable(database.DataSource);
+        Albums = new AlbumTables(database.DataSource);
         Backends = new ServerBackends(database.DataSource, applicationName);
 
         var provider = NpgsqlProvider.Create(dataSource);
@@ -61,6 +62,9 @@ internal sealed class NpgsqlScenario : IAsyncDisposable
 
     /// <summary>Gets plain access to the <c>topics</c> table.</summary>
     public TopicTable Topics { get; }
+
+    /// <summary>Gets plain access to the album tables.</summary>
+    public AlbumTables Albums { get; }
 
     /// <summary>Gets the server processes behind the factory's connections.</summary>
     public ServerBackends Backends { get; }

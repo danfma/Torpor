@@ -1,5 +1,7 @@
+using System;
 using System.Collections.Concurrent;
 using System.Threading;
+using Torpor.Sessions.Associations;
 using Torpor.Sql;
 using Torpor.Sql.Dialects;
 using Torpor.Sql.Syntax;
@@ -29,13 +31,19 @@ internal sealed class EntityStatements
 
     private int _cachedUpdates;
 
-    public EntityStatements(EntityShape shape, ISqlDialect dialect, PlaceholderStyle placeholders)
+    public EntityStatements(
+        EntityShape shape,
+        ISqlDialect dialect,
+        PlaceholderStyle placeholders,
+        ReadOnlySpan<ChildSelection> collections = default
+    )
     {
         _syntax = new EntityStatementSyntax(shape);
         _renderer = new SqlRenderer(dialect, placeholders);
         SelectById = _renderer.Render(_syntax.SelectById());
         Insert = _renderer.Render(_syntax.Insert());
         Delete = _renderer.Render(_syntax.Delete());
+        CollectionSelects = RenderCollections(collections);
     }
 
     /// <summary>Gets the statement that loads one row by its key.</summary>
@@ -46,6 +54,12 @@ internal sealed class EntityStatements
 
     /// <summary>Gets the statement that deletes one row by its key.</summary>
     public string Delete { get; }
+
+    /// <summary>
+    /// Gets the select of each collection edge of the entity, in declaration order: the child's
+    /// columns by the child's foreign key column, bound by the owner's key (ADR-0009, Decision 3).
+    /// </summary>
+    public string[] CollectionSelects { get; }
 
     /// <summary>Gets the <c>UPDATE</c> that sets exactly the changed columns, cached while the cache has room.</summary>
     /// <param name="changes">The changed columns; never empty and never a key column.</param>
@@ -67,6 +81,22 @@ internal sealed class EntityStatements
             static (mask, statements) => statements.Cache(mask),
             this
         );
+    }
+
+    private string[] RenderCollections(ReadOnlySpan<ChildSelection> collections)
+    {
+        var selects = new string[collections.Length];
+
+        for (var index = 0; index < selects.Length; index++)
+        {
+            var child = new EntityStatementSyntax(collections[index].Shape);
+
+            selects[index] = _renderer.Render(
+                child.SelectByColumn(collections[index].ForeignKeyColumn)
+            );
+        }
+
+        return selects;
     }
 
     private string Cache(ColumnSet changes)

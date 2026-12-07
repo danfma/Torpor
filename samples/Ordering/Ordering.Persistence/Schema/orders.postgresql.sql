@@ -15,5 +15,15 @@ CREATE TABLE IF NOT EXISTS orders (
     customer_id uuid NULL REFERENCES customers (id)
 );
 
+CREATE TABLE IF NOT EXISTS order_lines (
+    id uuid PRIMARY KEY,
+    description text NOT NULL,
+    quantity integer NOT NULL,
+    order_id uuid NOT NULL REFERENCES orders (id)
+);
+
+-- The lazy load of Order.Lines and the delete and orphan cascades filter by it.
+CREATE INDEX IF NOT EXISTS order_lines_order_id_idx ON order_lines (order_id);
+
 -- A database created before orders pointed to customers keeps its table: add the column once.
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS customer_id uuid NULL REFERENCES customers (id);

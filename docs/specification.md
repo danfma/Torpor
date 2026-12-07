@@ -50,7 +50,7 @@ domain are the lazy types that the `Torpor.Domain` generator emits into the doma
 2. **Collections (1:N, N:N)** — declared with standard interfaces on a private field
    (`private IList<Item> _items = new List<Item>();`) and exposed as `IReadOnlyCollection<T>` or
    `IList<T>`. On hydration/attach, Torpor replaces the instance with a pre-compiled persistent
-   collection (`PersistentList<T>`) through `[UnsafeAccessor]`.
+   collection (`PersistentBag<T>`) through `[UnsafeAccessor]`.
 3. **Lazy loading (1:1, N:1 and large scalars)** — private, zero-allocation structs generated
    into the domain assembly, with no external runtime dependency. They are **public** types in
    `<RootNamespace>.LazyLoading` (marked `[EditorBrowsable(Never)]`), because the infrastructure
@@ -393,7 +393,7 @@ corresponding feature is implemented.
 3. **Mapping DSL in the infrastructure.** A static fluent syntax (`ClassMapping<T>` style) that
    Roslyn can extract without executing code (see risk 2). *First version in
    [ADR-0002](adr/0002-mapping-dsl.md)* (`Table`, `Id`, `Field`, `Property`, `Component`,
-   `Column`, `ConvertedBy`, `DeclaredOn`). Still to come: writes, lazy references and collections.
+   `Column`, `ConvertedBy`, `DeclaredOn`). Writes, lazy references and collections followed ([ADR-0007](adr/0007-session-delete.md), [ADR-0008](adr/0008-many-to-one.md), [ADR-0009](adr/0009-one-to-many.md)).
 4. **First-class JSON columns.** Owner requirement (2026-12-03): unlike NHibernate, JSON is a
    supported mapping mode, not an `IUserType` workaround.
    - **AOT-safe serialization.** The mapping names a source-generated `JsonTypeInfo<T>`

@@ -105,9 +105,9 @@ Status: Complete (2026-12-07)
 
 
 ## Phase 3: One-to-many collections
-Status: Not started
+Status: Complete (2026-12-07)
 
-- [ ] ADR-0009: the mapping DSL for `OneToMany<T>(...)`/`Bag`, NHibernate parity.
+- [x] ADR-0009: the mapping DSL for `OneToMany<T>(...)`/`Bag`, NHibernate parity.
   - the persistent collection (`PersistentList<T>`, spec §2.3), swapped in through
     `[UnsafeAccessor]`;
   - lazy initialization on first access;
@@ -115,23 +115,29 @@ Status: Not started
   - cascade (`save-update`, `delete`, `all-delete-orphan`);
   - orphan delete.
   - It decides which cascade styles ship first.
-- [ ] Generator and session: the collection's load query (by FK), dirty tracking of membership,
+- [x] Generator and session: the collection's load query (by FK), dirty tracking of membership,
   cascade on flush and delete.
-- [ ] Tests:
+- [x] Tests:
   - lazy load;
   - add and remove with cascade;
   - an orphan deleted;
   - an inverse collection writes through the child's FK;
   - deleting a parent cascades;
   - a collection of a new parent.
-- [ ] The sample gains `Order.Lines`.
+- [x] The sample gains `Order.Lines`.
 
 ### Verification Plan
 - Build 0/0; all tests pass; AOT suite exit 0, 0 IL warnings.
 - Mutation: disabling orphan delete makes a test fail.
 
 ### Phase Summary
-_(write when phase completes)_
+- ADR-0009 (Accepted; NHibernate bag behaviour observed in `tests/Torpor.Reference.NHibernate`). `OneToMany<TChild>("_field").Inverse("_childField").Cascade(Cascade.All | Cascade.DeleteOrphans)`; inverse bags only; the domain field is a plain `IList<T>` swapped for an internal `PersistentBag<T>`; no `Torpor.Domain` change.
+- Lazy load by FK through the tracked query path (no auto-flush), `ISession.Initialize/InitializeAsync`, `LazyCollections.IsInitialized`; bags are bound to their session and adopted across sessions.
+- Cascade runs at flush in a CPU-only pass (`CollectionCascadePass`), loading between rounds only for delete cascades; `Delete` stays I/O-free. Stricter than NHibernate: every member of a modified collection must point back to its owner, checked before any SQL. Orphans of a deleted parent are deleted too; untracked or moved members are skipped.
+- Limits (ADR-0009): non-inverse/unidirectional collections, sets/lists/maps, many-to-many, eager fetch, `OrderBy`; an orphan re-added after a failed flush needs `session.Add`; `HasPendingWrites` ignores membership-only changes (latent); changing a collection does not bump the owner's version (Phase 4 decides).
+- Deleting an `Order` (tracked or not) now selects its lines first. The bag per hydrated `Order` and the cascade scan are unmeasured (`docs/benchmarks/0005`).
+- Verification: build 0/0; tests 2210 total, 0 failed; AOT script exit 0, 0 IL warnings; mutations (orphan delete off, remove cascade off, back-reference check off) fail tests including PostgreSQL FK scenarios. Reviews: backend, architecture and four blind rounds; the last approved with reservations, addressed.
+
 
 ## Phase 4: Optimistic concurrency
 Status: Not started

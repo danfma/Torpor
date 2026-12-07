@@ -1,5 +1,6 @@
 using System;
 using Torpor.Conversion;
+using Torpor.Sessions.Collections;
 using Torpor.Sessions.Loading;
 using Torpor.Sql;
 
@@ -13,7 +14,7 @@ namespace Torpor.Sessions.Tracking;
 /// A struct with only read-only references, held in a read-only field of the session, so it adds
 /// no allocation per session; every copy shares the same trackers. <c>default</c> is not usable.
 /// </remarks>
-internal readonly struct EntityTrackers
+internal readonly struct EntityTrackers : ICascadeTrackers
 {
     private readonly CompiledCatalog _catalog;
     private readonly ILoaderSession _session;
@@ -32,6 +33,9 @@ internal readonly struct EntityTrackers
 
     /// <summary>Gets the value conversions of the session factory, which native queries bind and read through.</summary>
     public ValueConversions Conversions => _catalog.Conversions;
+
+    /// <summary>Gets whether any tracker of the session owns collections, so a flush needs a cascade pass.</summary>
+    public bool HasCollectionOwners => _flushOrder.CollectionOwnerCount > 0;
 
     /// <summary>Finds or creates the tracker of an entity, checking its identifier type.</summary>
     /// <exception cref="InvalidOperationException">The entity is not registered, or is identified by another type.</exception>
@@ -68,6 +72,19 @@ internal readonly struct EntityTrackers
     /// <summary>Starts walking the pending writes of a flush, in flush order.</summary>
     /// <returns>A cursor before the first pending write.</returns>
     public PendingWriteCursor PendingWrites() => new(_flushOrder);
+
+    ICascadeMembers<TChild> ICascadeTrackers.MembersOf<TChild>() => For<TChild>();
+
+    /// <summary>Runs one round of the cascade pass over the trackers that own collections.</summary>
+    /// <param name="pass">The session's pass.</param>
+    public void CascadeCollections(CollectionCascadePass pass)
+    {
+        // By position: a visited tracker may create trackers of child types, which join the list.
+        for (var position = 0; position < _flushOrder.CollectionOwnerCount; position++)
+        {
+            _flushOrder.CollectionOwnerAt(position).CascadeCollections(pass);
+        }
+    }
 
     /// <summary>Re-captures the snapshot of every entry the flush wrote.</summary>
     public void AcceptWrites()

@@ -1,0 +1,6 @@
+namespace Torpor.Sessions.Loading;
+
+/// <summary>What the collection loaders of one entity type need beyond the session: the rendered select of each edge and the owner's key.</summary>
+/// <param name="Selects">The select of each collection edge, in declaration order.</param>
+/// <param name="OwnerKey">The owner's key, as its persistence binds it.</param>
+internal sealed record CollectionSupport(string[] Selects, ICollectionOwnerKey OwnerKey);

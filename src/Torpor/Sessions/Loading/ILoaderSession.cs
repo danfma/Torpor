@@ -1,15 +1,7 @@
-using System;
-
 namespace Torpor.Sessions.Loading;
 
-/// <summary>What a lazy association needs of its session: to know it is disposed, and to get an entity by key.</summary>
-internal interface ILoaderSession
-{
-    /// <summary>Gets whether the session was disposed.</summary>
-    bool IsDisposed { get; }
-
-    /// <summary>Gets an entity by key, through the identity map first, as <see cref="ISession"/> does.</summary>
-    TEntity? Get<TEntity, TId>(TId id)
-        where TEntity : class
-        where TId : notnull, IEquatable<TId>;
-}
+/// <summary>
+/// What a session offers the loaders of its entities: the two capabilities, which each loader
+/// receives alone. It only joins them, so a tracker is created from one object.
+/// </summary>
+internal interface ILoaderSession : IReferenceSource, ICollectionSource;

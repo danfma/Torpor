@@ -25,6 +25,7 @@
     <Project Path="tests/Torpor.Testing.Binding/Torpor.Testing.Binding.csproj" />
     <Project Path="tests/Torpor.Testing.Sessions/Torpor.Testing.Sessions.csproj" />
     <Project Path="tests/Torpor.Testing.Publishing/Torpor.Testing.Publishing.csproj" />
+    <Project Path="tests/Torpor.Testing.Albums/Torpor.Testing.Albums.csproj" />
     <Project Path="tests/Torpor.Npgsql.Scenarios/Torpor.Npgsql.Scenarios.csproj" />
     <Project Path="tests/Torpor.Npgsql.IntegrationTests/Torpor.Npgsql.IntegrationTests.csproj" />
     <Project Path="tests/Torpor.Npgsql.AotTests/Torpor.Npgsql.AotTests.csproj" />

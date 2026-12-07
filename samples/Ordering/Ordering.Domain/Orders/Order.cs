@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using Ordering.Domain.Customers;
 using Ordering.Domain.LazyLoading;
 using Ordering.Domain.Pricing;
@@ -9,6 +11,15 @@ namespace Ordering.Domain.Orders;
 public sealed class Order : VersionedEntity
 {
     private readonly OrderId _id;
+
+    // Torpor swaps this list for a lazy one when the order is loaded (a readonly field is fine).
+    [SuppressMessage(
+        "Performance",
+        "CA1859:Use concrete types when possible for improved performance",
+        Justification = "A mapped collection field is declared IList<T> because Torpor swaps it for a lazy list; List<T> would not accept it."
+    )]
+    private readonly IList<OrderLine> _lines = new List<OrderLine>();
+
     private OrderStatus _status;
     private Money _total;
     private string? _notes;
@@ -44,6 +55,22 @@ public sealed class Order : VersionedEntity
 
     /// <summary>Gets the customer's id without loading the customer; null while no customer is set.</summary>
     public CustomerId? CustomerId => _customer.HasValue ? _customer.Id : null;
+
+    /// <summary>
+    /// Gets the lines, loaded on first enumeration. It returns the list itself, not a wrapper, so a
+    /// session can load it without blocking a thread (<c>InitializeAsync(order.Lines)</c>).
+    /// </summary>
+    public IEnumerable<OrderLine> Lines => _lines;
+
+    /// <summary>Adds a line, setting both sides: the collection and the line's own reference to the order.</summary>
+    public void AddLine(OrderLine line)
+    {
+        _lines.Add(line);
+        line.PlaceIn(this);
+    }
+
+    /// <summary>Removes a line; the mapping deletes its row (an orphan).</summary>
+    public void RemoveLine(OrderLine line) => _lines.Remove(line);
 
     public void PlaceFor(Customer customer) => _customer.Set(customer, customer.Id);
 

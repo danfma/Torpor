@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Data.Common;
-using System.Diagnostics.CodeAnalysis;
+using Torpor.Sessions.Collections;
 using Torpor.Sessions.Loading;
 using Torpor.Sql;
 using Torpor.Sql.Binding;
@@ -65,6 +65,20 @@ internal abstract class EntityTracker
         IParameterBinder binder
     );
 
+    /// <summary>
+    /// Gets whether the entity type owns collections, so a flush's cascade pass visits its entities
+    /// (ADR-0009, Decision 5). A type without collections is never visited and pays nothing.
+    /// </summary>
+    public virtual bool HasCollections => false;
+
+    /// <summary>
+    /// Visits every entity of the type that is new, loaded or marked for deletion, handing each
+    /// the pass's value for it, with which it visits its collection fields (ADR-0009, Decision 5).
+    /// </summary>
+    /// <param name="pass">The session's pass.</param>
+    /// <exception cref="InvalidOperationException">The identifier of a loaded or removed entity was altered.</exception>
+    public virtual void CascadeCollections(CollectionCascadePass pass) { }
+
     /// <summary>Re-captures the snapshot of every entry the flush wrote.</summary>
     public abstract void AcceptWrites();
 
@@ -74,7 +88,10 @@ internal abstract class EntityTracker
 
 /// <summary>The per-session state of one entity type, as <c>Add</c> sees it.</summary>
 /// <typeparam name="TEntity">The entity type.</typeparam>
-internal abstract class EntityTracker<TEntity> : EntityTracker, IEntityStaging
+internal abstract class EntityTracker<TEntity>
+    : EntityTracker,
+        IEntityStaging,
+        ICascadeMembers<TEntity>
     where TEntity : class
 {
     protected EntityTracker(int flushRank)
@@ -92,11 +109,33 @@ internal abstract class EntityTracker<TEntity> : EntityTracker, IEntityStaging
     /// does nothing.
     /// </summary>
     /// <param name="entity">The entity.</param>
+    /// <returns>
+    /// <see langword="true"/> when the entity was new and is forgotten, so the members of its
+    /// collections that the session tracks as new need their inserts cancelled (ADR-0009,
+    /// Decision 5); <see langword="false"/> otherwise.
+    /// </returns>
     /// <exception cref="InvalidOperationException">
     /// Another instance with the same identifier is tracked or is being read by a query, or a flush
     /// is writing the entity.
     /// </exception>
-    public abstract void Delete(TEntity entity);
+    public abstract bool Delete(TEntity entity);
+
+    /// <summary>
+    /// Cancels the inserts of the members of the collections of a new entity that <see cref="Delete"/>
+    /// forgot: the flush never visits it, so its members would be inserted pointing at a parent that
+    /// was never inserted.
+    /// </summary>
+    /// <param name="entity">The forgotten entity.</param>
+    /// <param name="pass">The session's pass.</param>
+    public abstract void CascadeForgotten(TEntity entity, CollectionCascadePass pass);
+
+    /// <summary>Tells where an instance stands with this tracker, for a collection cascade.</summary>
+    /// <param name="entity">The instance.</param>
+    /// <returns>
+    /// <see cref="EntityStanding.Untracked"/> when this instance is not tracked, even if another
+    /// instance holds its key (then <c>Add</c> reports the conflict); otherwise present or removed.
+    /// </returns>
+    public abstract EntityStanding StandingOf(TEntity entity);
 
     /// <summary>
     /// Turns a query row into an entity (ADR-0006, Decision 8). It reads the key once and probes the
@@ -250,6 +289,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
     private readonly EntityStatements _statements;
     private readonly AssociationLoaders _loaders;
     private readonly EntityEntryTable<TEntity, TId, TSnapshot> _entries = new();
+    private readonly bool _hasCollections = TPersistence.Associations.HasCollections;
 
     private StagedEntities<TEntity, TId, TSnapshot>? _staged;
     private int _pendingWrites;
@@ -260,6 +300,8 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
         _statements = statements;
         _loaders = loaders;
     }
+
+    public override bool HasCollections => _hasCollections;
 
     public override bool TryFind(TId id, out TEntity? entity)
     {
@@ -386,8 +428,11 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
         if (!_entries.TryFindIndex(id, out var index))
         {
             ThrowIfStaged(id, "add");
+
+            // Attached before the entry exists: attaching can refuse the entity (a list shared with
+            // another owner), and a refused Add must leave nothing tracked.
+            TPersistence.AttachLoaders(entity, _loaders, EntityOrigin.Added);
             _entries.AddNew(id, entity);
-            TPersistence.AttachLoaders(entity, _loaders);
 
             return;
         }
@@ -408,7 +453,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
         }
     }
 
-    public override void Delete(TEntity entity)
+    public override bool Delete(TEntity entity)
     {
         ArgumentNullException.ThrowIfNull(entity);
 
@@ -420,7 +465,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
             ThrowIfAlteredInstance(entity, id);
             TrackUnseenRemoved(id, entity);
 
-            return;
+            return false;
         }
 
         if (!ReferenceEquals(_entries.EntityAt(index), entity))
@@ -431,17 +476,78 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
         switch (_entries.StateAt(index))
         {
             case EntryState.New:
-                ForgetOrReturnToUnseenDelete(index);
-
-                break;
+                return ForgetOrReturnToUnseenDelete(index);
             case EntryState.Loaded:
                 _entries.SetState(index, EntryState.Removed);
 
-                break;
+                return false;
             case EntryState.Removed:
-                break;
+                return false;
             default:
                 throw BeingWritten(id, "delete");
+        }
+    }
+
+    public override void CascadeForgotten(TEntity entity, CollectionCascadePass pass)
+    {
+        if (_hasCollections)
+        {
+            TPersistence.CascadeCollections(
+                entity,
+                pass.Enter(entity, CascadeMode.Forgotten, _loaders)
+            );
+        }
+    }
+
+    public override EntityStanding StandingOf(TEntity entity)
+    {
+        var id = TPersistence.IdOf(entity);
+
+        if (
+            !_entries.TryFindIndex(id, out var index)
+            || !ReferenceEquals(_entries.EntityAt(index), entity)
+        )
+        {
+            return EntityStanding.Untracked;
+        }
+
+        return _entries.StateAt(index) switch
+        {
+            EntryState.New => EntityStanding.New,
+            var state when IsRemoved(state) => EntityStanding.Removed,
+            _ => EntityStanding.Loaded,
+        };
+    }
+
+    public override void CascadeCollections(CollectionCascadePass pass)
+    {
+        for (var index = 0; index < _entries.Count; index++)
+        {
+            var state = _entries.StateAt(index);
+
+            if (state is not (EntryState.New or EntryState.Loaded or EntryState.Removed))
+            {
+                continue;
+            }
+
+            // The delete cascade reads and loads the collections by the owner's key, and the row to
+            // delete is the one the entity was tracked with, so an altered identifier is refused
+            // before any collection of the owner is read or any child is deleted. A loaded entity is
+            // checked only when it is written, as before.
+            if (state == EntryState.Removed)
+            {
+                ThrowIfIdentifierAltered(index);
+            }
+
+            var entity = _entries.EntityAt(index);
+            var mode = state switch
+            {
+                EntryState.Removed => CascadeMode.Removed,
+                EntryState.New => CascadeMode.Added,
+                _ => CascadeMode.Loaded,
+            };
+
+            TPersistence.CascadeCollections(entity, pass.Enter(entity, mode, _loaders));
         }
     }
 
@@ -555,7 +661,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
     {
         var entity = TPersistence.Hydrate(reader, columns, id);
 
-        TPersistence.AttachLoaders(entity, _loaders);
+        TPersistence.AttachLoaders(entity, _loaders, EntityOrigin.Loaded);
 
         return entity;
     }
@@ -631,6 +737,14 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
     /// </summary>
     private void TrackUnseenRemoved(TId id, TEntity entity)
     {
+        // The delete cascade reads the collections of an instance this session did not hydrate: they
+        // are uninitialized, so it loads the children the database holds by the owner's key whatever
+        // the domain's list held, and a bag of another session is replaced by one of this session, so
+        // the cascade never loads through, or mutates, a session that is not this one. Attached
+        // before the entry exists, because attaching can refuse the entity (a list shared with
+        // another owner), and a refused Delete must leave nothing tracked.
+        TPersistence.AttachLoaders(entity, _loaders, EntityOrigin.Unseen);
+
         var index = _entries.AddRemoved(id, entity, default);
 
         _entries.MarkUnseen(index);
@@ -640,16 +754,22 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
     /// Takes back the insert of a new entry. An entry that is new only because a delete of an
     /// instance the session never saw was cancelled goes back to that delete: its row may exist.
     /// </summary>
-    private void ForgetOrReturnToUnseenDelete(int index)
+    /// <returns><see langword="true"/> when the entry was forgotten.</returns>
+    private bool ForgetOrReturnToUnseenDelete(int index)
     {
         if (_entries.IsUnseen(index))
         {
+            // Add wrapped the domain's list as an initialized bag: the delete cascade needs the
+            // uninitialized one again, to load the children the database holds.
+            TPersistence.AttachLoaders(_entries.EntityAt(index), _loaders, EntityOrigin.Unseen);
             _entries.SetState(index, EntryState.Removed);
 
-            return;
+            return false;
         }
 
         _entries.Forget(index);
+
+        return true;
     }
 
     /// <summary>
@@ -658,7 +778,17 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
     /// </summary>
     private void CancelDelete(int index)
     {
-        _entries.SetState(index, _entries.IsUnseen(index) ? EntryState.New : EntryState.Loaded);
+        if (!_entries.IsUnseen(index))
+        {
+            _entries.SetState(index, EntryState.Loaded);
+
+            return;
+        }
+
+        // An instance the session never saw was never attached: it becomes an added entity, so its
+        // collections are wrapped as Add wraps them (ADR-0009, Decision 2).
+        _entries.SetState(index, EntryState.New);
+        TPersistence.AttachLoaders(_entries.EntityAt(index), _loaders, EntityOrigin.Added);
     }
 
     private void Mark(int index, EntryState state)

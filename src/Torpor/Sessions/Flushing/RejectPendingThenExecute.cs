@@ -10,6 +10,12 @@ namespace Torpor.Sessions.Flushing;
 /// across the enumeration, so with pending changes it refuses to run, before any I/O; without them
 /// it streams in autocommit.
 /// </summary>
+/// <remarks>
+/// Known limit: the check is <see cref="IFlushTarget.HasPendingWrites"/>, which does not see a
+/// change that only collection membership holds (a new child in a <c>Persist</c> collection of a
+/// loaded owner, an orphan under <c>DeleteOrphans</c>), so a stream may start with such a change
+/// unflushed. Fix direction: run the cascade pass before the check (ADR-0009, Consequences).
+/// </remarks>
 internal sealed class RejectPendingThenExecute : QueryExecution
 {
     private RejectPendingThenExecute() { }

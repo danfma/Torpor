@@ -221,6 +221,8 @@ public sealed class ManyToOneTests
             OrderRows.Columns(OrderGuid, "draft", null, null, CustomerGuid)
         );
         scenario.Database.ReturnsRow(CustomerRow(CustomerGuid));
+        // The delete cascade loads the lines of the order before the DELETE.
+        scenario.Database.ReturnsNoOrderLines();
 
         await using var session = scenario.Factory.OpenSession();
 
@@ -234,10 +236,13 @@ public sealed class ManyToOneTests
         session.Delete(order);
         session.Flush();
 
-        await Assert.That(scenario.Database.Commands).Count().IsEqualTo(4);
-        await Assert.That(scenario.Database.Commands[2].Sql).StartsWith("DELETE FROM \"orders\"");
+        await Assert.That(scenario.Database.Commands).Count().IsEqualTo(5);
         await Assert
-            .That(scenario.Database.Commands[3].Sql)
+            .That(scenario.Database.Commands[2].Sql)
+            .IsEqualTo(SessionScenario.SelectOrderLines);
+        await Assert.That(scenario.Database.Commands[3].Sql).StartsWith("DELETE FROM \"orders\"");
+        await Assert
+            .That(scenario.Database.Commands[4].Sql)
             .StartsWith("DELETE FROM \"customers\"");
     }
 

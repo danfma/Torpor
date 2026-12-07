@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using Torpor.Sessions;
 using Torpor.Sessions.Associations;
+using Torpor.Sessions.Collections;
 using Torpor.Sessions.Loading;
 using Torpor.Sessions.Tracking;
 using Torpor.Sql;
@@ -55,7 +56,13 @@ internal sealed class WidgetPersistence : IEntityPersistence<Widget, string, Wid
 
     public static EntityAssociations Associations => EntityAssociations.None;
 
-    public static void AttachLoaders(Widget entity, AssociationLoaders loaders) { }
+    public static void AttachLoaders(
+        Widget entity,
+        AssociationLoaders loaders,
+        EntityOrigin origin
+    ) { }
+
+    public static void CascadeCollections(Widget entity, CollectionCascade cascade) { }
 
     public static void Verify() { }
 }
@@ -105,7 +112,13 @@ internal sealed class HookedWidgetPersistence : IEntityPersistence<Widget, strin
 
     public static EntityAssociations Associations => EntityAssociations.None;
 
-    public static void AttachLoaders(Widget entity, AssociationLoaders loaders) { }
+    public static void AttachLoaders(
+        Widget entity,
+        AssociationLoaders loaders,
+        EntityOrigin origin
+    ) { }
+
+    public static void CascadeCollections(Widget entity, CollectionCascade cascade) { }
 
     public static void Verify() { }
 }
@@ -146,7 +159,13 @@ internal sealed class GadgetPersistence : IEntityPersistence<Gadget, int, Widget
 
     public static EntityAssociations Associations => EntityAssociations.None;
 
-    public static void AttachLoaders(Gadget entity, AssociationLoaders loaders) { }
+    public static void AttachLoaders(
+        Gadget entity,
+        AssociationLoaders loaders,
+        EntityOrigin origin
+    ) { }
+
+    public static void CascadeCollections(Gadget entity, CollectionCascade cascade) { }
 
     public static void Verify() { }
 }

@@ -25,7 +25,8 @@ internal sealed record EntityMap(
     string EntityIdentity,
     string Table,
     EquatableArray<MemberMap> Members,
-    string IdIdentity
+    string IdIdentity,
+    EquatableArray<CollectionMap> Collections
 )
 {
     /// <summary>Suffix every mapping name ends with; the rest of the name is the type stem.</summary>
@@ -51,6 +52,9 @@ internal sealed record EntityMap(
     /// <summary>Whether the entity references another one, so its persistence depends on the other mappings.</summary>
     public bool HasReferences => Members.Any(member => member.IsReference);
 
+    /// <summary>Whether the entity owns collections, whose children and back-references only the other mappings know.</summary>
+    public bool HasCollections => Collections.Count > 0;
+
     /// <summary>What other mappings need to know to reference this entity (ADR-0008, Decision 1).</summary>
     public ReferenceTarget AsTarget =>
         new(
@@ -59,7 +63,15 @@ internal sealed record EntityMap(
             IdIdentity,
             Identity.Columns[0],
             new TargetIdAccessor(Identity.DeclaringType, Identity.FieldName, Identity.FieldType),
-            EquatableArray.From(References.Select(member => member.Reference!.TargetIdentity))
+            EquatableArray.From(References.Select(member => member.Reference!.TargetIdentity)),
+            EquatableArray.From(
+                References.Select(member => new BackReferenceTarget(
+                    member.FieldName,
+                    member.Reference!.TargetIdentity,
+                    member.Columns[0].ColumnName,
+                    member.Reference.LazyRefType
+                ))
+            )
         );
 
     /// <summary>What the per-assembly registry needs to register this mapping.</summary>
@@ -228,8 +240,51 @@ internal sealed record ReferenceTarget(
     string IdIdentity,
     MappedColumn IdColumn,
     TargetIdAccessor IdAccessor,
-    EquatableArray<string> References
+    EquatableArray<string> References,
+    EquatableArray<BackReferenceTarget> BackReferences
 );
+
+/// <summary>
+/// A <c>ManyToOne</c> of an entity as the collection of another entity sees it (ADR-0009): the field
+/// the collection's <c>Inverse</c> names, the entity it points to, the foreign key column and the
+/// closed <c>LazyRef</c> type of the field, which the owner's persistence reads the key through.
+/// </summary>
+internal sealed record BackReferenceTarget(
+    string FieldName,
+    string TargetIdentity,
+    string ColumnName,
+    string LazyRefType
+);
+
+/// <summary>
+/// A one-to-many collection of a mapping, as the reader found it (ADR-0009): the field, the child
+/// and the child's field named by <c>Inverse</c>, and the cascade as the integer of the flags.
+/// <see cref="Index"/> is the position among the mapping's collections in declaration order, the one
+/// place that order lives (edge, loader and cascade call all follow it). The resolver completes
+/// <see cref="InverseColumn"/> and <see cref="BackReferenceType"/> from the child's mapping.
+/// </summary>
+internal sealed record CollectionMap(
+    int Index,
+    string Name,
+    string FieldName,
+    string ChildType,
+    string ChildIdentity,
+    string ChildDisplay,
+    string InverseField,
+    int Cascade,
+    SourceSpan? Call,
+    string? InverseColumn = null,
+    string? BackReferenceType = null
+)
+{
+    /// <summary>The accessors of a collection: its field, the child's key field and the reader of that key.</summary>
+    public IEnumerable<string> AccessorNames =>
+        [
+            Name,
+            Name + GeneratedCodeNames.CollectionInverse,
+            Name + GeneratedCodeNames.CollectionBackReference,
+        ];
+}
 
 /// <summary>Whether a column is read into a named field or into an auto-property's backing field.</summary>
 internal enum ColumnSource

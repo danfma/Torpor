@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
+using System.Threading;
+using System.Threading.Tasks;
 using BenchmarkDotNet.Attributes;
 using Npgsql;
 using Ordering.Domain.Orders;
@@ -344,5 +346,22 @@ public class NpgsqlRowBenchmarks : IDisposable
             where TEntity : class
             where TId : notnull, IEquatable<TId> =>
             throw new NotSupportedException("The benchmark never loads a reference.");
+
+        public IList<TChild> ReadChildren<TChild>(
+            string select,
+            ICollectionOwnerKey ownerKey,
+            object owner
+        )
+            where TChild : class =>
+            throw new NotSupportedException("This session loads no collection.");
+
+        public ValueTask<IList<TChild>> ReadChildrenAsync<TChild>(
+            string select,
+            ICollectionOwnerKey ownerKey,
+            object owner,
+            CancellationToken cancellationToken
+        )
+            where TChild : class =>
+            throw new NotSupportedException("This session loads no collection.");
     }
 }

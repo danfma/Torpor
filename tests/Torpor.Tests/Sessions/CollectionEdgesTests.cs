@@ -1,0 +1,165 @@
+using System;
+using System.Data.Common;
+using System.Threading.Tasks;
+using Torpor.Mapping;
+using Torpor.Sessions;
+using Torpor.Sessions.Associations;
+using Torpor.Sessions.Collections;
+using Torpor.Sessions.Loading;
+using Torpor.Sql;
+using Torpor.Sql.Binding;
+using Torpor.Sql.Dialects;
+using Torpor.Sql.Providers;
+using Torpor.Tests.Sql.Providers;
+
+namespace Torpor.Tests.Sessions;
+
+/// <summary>
+/// The guard the factory keeps over a hand-built catalog (ADR-0009, Decision 6): a collection must
+/// load by the column of the child's many-to-one reference to the owner, and no two collections of
+/// one owner may share a back-reference.
+/// </summary>
+public sealed class CollectionEdgesTests
+{
+    [Test]
+    public async Task ACollectionThatLoadsByTheColumnOfTheChildsReferenceToTheOwnerIsAccepted()
+    {
+        Graph<Shelf>.Associations = Owning(Collection(typeof(Volume), "shelf_id", "_volumes"));
+        Graph<Volume>.Associations = References(typeof(Shelf), "shelf_id");
+        Graph<Volume>.Columns = ["id", "shelf_id"];
+
+        await Assert.That(() => Compile<Shelf, Volume>()).ThrowsNothing();
+    }
+
+    [Test]
+    public async Task ACollectionThatLoadsByAColumnThatIsNotTheChildsReferenceToTheOwnerFails()
+    {
+        Graph<Cabinet>.Associations = Owning(Collection(typeof(Folder), "archived_by", "_folders"));
+        Graph<Folder>.Associations = References(typeof(Cabinet), "cabinet_id");
+        Graph<Folder>.Columns = ["id", "cabinet_id", "archived_by"];
+
+        await Assert
+            .That(() => Compile<Cabinet, Folder>())
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("_folders")
+            .And.WithMessageContaining("archived_by")
+            .And.WithMessageContaining("cabinet_id");
+    }
+
+    [Test]
+    public async Task ACollectionNamesWhichOfSeveralReferencesToTheOwnerItLoadsBy()
+    {
+        Graph<Depot>.Associations = Owning(Collection(typeof(Crate), "sender_id", "_sent"));
+        Graph<Crate>.Associations = EntityAssociations.Create([
+            new ManyToOneEdge(typeof(Depot), "receiver_id"),
+            new ManyToOneEdge(typeof(Depot), "sender_id"),
+        ]);
+        Graph<Crate>.Columns = ["id", "receiver_id", "sender_id"];
+
+        await Assert.That(() => Compile<Depot, Crate>()).ThrowsNothing();
+    }
+
+    [Test]
+    public async Task TwoCollectionsOfOneOwnerOnTheSameBackReferenceFail()
+    {
+        Graph<Ledger>.Associations = Owning(
+            Collection(typeof(Entry), "ledger_id", "_all"),
+            Collection(typeof(Entry), "ledger_id", "_again")
+        );
+        Graph<Entry>.Associations = References(typeof(Ledger), "ledger_id");
+        Graph<Entry>.Columns = ["id", "ledger_id"];
+
+        await Assert
+            .That(() => Compile<Ledger, Entry>())
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("_all")
+            .And.WithMessageContaining("_again");
+    }
+
+    private static EntityAssociations Owning(params OneToManyEdge[] edges) =>
+        EntityAssociations.Create([], edges);
+
+    private static EntityAssociations References(Type target, string column) =>
+        EntityAssociations.Create([new ManyToOneEdge(target, column)]);
+
+    private static OneToManyEdge Collection(Type child, string column, string name) =>
+        new(child, column, Cascade.None, name);
+
+    private static CompiledCatalog Compile<TOwner, TChild>()
+        where TOwner : class, new()
+        where TChild : class, new()
+    {
+        var catalog = new MappingCatalog();
+
+        catalog.Add<Persistence<TOwner>, TOwner, int, Snapshot>();
+        catalog.Add<Persistence<TChild>, TChild, int, Snapshot>();
+
+        return CompiledCatalog.Compile(
+            catalog,
+            new DatabaseProvider(PostgreSqlDialect.Instance, new NoopBinder(), new NoopDataSource())
+        );
+    }
+
+    private sealed class Shelf;
+
+    private sealed class Volume;
+
+    private sealed class Cabinet;
+
+    private sealed class Folder;
+
+    private sealed class Depot;
+
+    private sealed class Crate;
+
+    private sealed class Ledger;
+
+    private sealed class Entry;
+
+    private readonly record struct Snapshot;
+
+    /// <summary>Each test names its own entity types, so these statics are never shared between tests.</summary>
+    private static class Graph<TEntity>
+    {
+        public static EntityAssociations Associations { get; set; } = EntityAssociations.None;
+
+        public static string[] Columns { get; set; } = ["id"];
+    }
+
+    private sealed class Persistence<TEntity> : IEntityPersistence<TEntity, int, Snapshot>
+        where TEntity : class, new()
+    {
+        public static EntityShape Shape =>
+            EntityShape.Create("entities", Graph<TEntity>.Columns, ["id"]);
+
+        public static int ReadId<TColumns>(DbDataReader reader, TColumns columns)
+            where TColumns : struct, IColumnMap => 0;
+
+        public static TEntity Hydrate<TColumns>(DbDataReader reader, TColumns columns, int id)
+            where TColumns : struct, IColumnMap => new();
+
+        public static Snapshot Capture(TEntity entity) => default;
+
+        public static int IdOf(TEntity entity) => 0;
+
+        public static ColumnSet Changes(TEntity entity, in Snapshot snapshot) => default;
+
+        public static void BindId(int id, ParameterSink sink) { }
+
+        public static void BindInsert(TEntity entity, ParameterSink sink) { }
+
+        public static void BindUpdate(TEntity entity, ColumnSet changes, ParameterSink sink) { }
+
+        public static EntityAssociations Associations => Graph<TEntity>.Associations;
+
+        public static void AttachLoaders(
+            TEntity entity,
+            AssociationLoaders loaders,
+            EntityOrigin origin
+        ) { }
+
+        public static void CascadeCollections(TEntity entity, CollectionCascade cascade) { }
+
+        public static void Verify() { }
+    }
+}

@@ -281,4 +281,49 @@ internal static class MappingDiagnostics
         DiagnosticSeverity.Error,
         isEnabledByDefault: true
     );
+
+    public static readonly DiagnosticDescriptor CollectionChildNotMapped = new(
+        "TORP0033",
+        "The OneToMany child is not mapped in this compilation",
+        "The child '{1}' of the collection '{0}' has no mapping in this compilation; map it here (a mapping in another assembly cannot be read yet)",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor CollectionWithoutInverse = new(
+        "TORP0034",
+        "OneToMany has no Inverse",
+        "The collection '{0}' must name the child's ManyToOne field that holds the key with .Inverse(\"...\"); only the inverse side is supported",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor CollectionInverseNotAReference = new(
+        "TORP0035",
+        "The OneToMany Inverse is not a ManyToOne of the child back to this entity",
+        "The collection '{0}' names '{1}' as its inverse, but '{2}' has no ManyToOne field '{1}' that points to '{3}'",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor CollectionCascadeNotConstant = new(
+        "TORP0036",
+        "The OneToMany Cascade is not a constant of Cascade",
+        "The cascade of the collection '{0}' must be a compile-time constant of Cascade with defined flags (None, Persist, Remove, DeleteOrphans, All)",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor CollectionsShareInverse = new(
+        "TORP0037",
+        "Two collections name the same child back-reference",
+        "The collections {0} name the same back-reference '{1}' of '{2}'; they would load the same rows",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
 }

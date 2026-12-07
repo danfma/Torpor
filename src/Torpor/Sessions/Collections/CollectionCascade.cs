@@ -1,0 +1,61 @@
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+
+namespace Torpor.Sessions.Collections;
+
+/// <summary>
+/// The cascade pass as one entity sees it (ADR-0009, Decision 5): a value the session hands to the
+/// generated persistence for that entity, which passes each of its collection fields to
+/// <see cref="Visit{TChild, TOwnerId}"/>. The rules and the state of the pass live in
+/// <see cref="CollectionCascadePass"/>; this value only says which entity is visited and how.
+/// </summary>
+/// <remarks>Public only because generated code names it; <c>default</c> is not usable.</remarks>
+[EditorBrowsable(EditorBrowsableState.Never)]
+public readonly struct CollectionCascade
+{
+    private readonly CollectionCascadePass _pass;
+
+    internal CollectionCascade(
+        CollectionCascadePass pass,
+        object owner,
+        CascadeMode mode,
+        ICollectionLoaders loaders
+    )
+    {
+        _pass = pass;
+        Owner = owner;
+        Mode = mode;
+        Loaders = loaders;
+    }
+
+    internal object Owner { get; }
+
+    internal CascadeMode Mode { get; }
+
+    internal ICollectionLoaders Loaders { get; }
+
+    /// <summary>
+    /// Applies the collection's cascade to its owner's current state: persists, orphans and
+    /// removes as the mapping says. Called by generated persistence for each collection field.
+    /// </summary>
+    /// <typeparam name="TChild">The member entity.</typeparam>
+    /// <typeparam name="TOwnerId">The identifier type of the owner.</typeparam>
+    /// <param name="index">The position of the collection among the owner's one-to-many edges.</param>
+    /// <param name="field">The collection field of the owner.</param>
+    /// <param name="ownerId">The key of the owner.</param>
+    /// <param name="backReference">Reads the key a member's back-reference holds.</param>
+    /// <exception cref="InvalidOperationException">
+    /// A member does not point back at the owner, a deleted member is still in a modified cascading
+    /// collection, the field was replaced under orphan deletion, or two owners share a list.
+    /// </exception>
+    public void Visit<TChild, TOwnerId>(
+        int index,
+        ref IList<TChild> field,
+        TOwnerId ownerId,
+        Func<TChild, BackReference<TOwnerId>> backReference
+    )
+        where TChild : class
+        where TOwnerId : notnull, IEquatable<TOwnerId> =>
+        _pass.Visit(in this, index, ref field, ownerId, backReference);
+}

@@ -20,6 +20,12 @@ internal interface IFlushTarget
 
     /// <summary>Tells whether a change is pending, without writing or marking anything.</summary>
     /// <returns><see langword="true"/> when a flush would write.</returns>
+    /// <remarks>
+    /// It reads the trackers' pending writes and runs no cascade pass, so it ignores a change that
+    /// only collection membership holds until a flush turns it into writes: a new child in a
+    /// <c>Persist</c> collection of a loaded owner, or an orphan under <c>DeleteOrphans</c>. A caller
+    /// that must not miss them has to run the cascade pass first (ADR-0009, Consequences).
+    /// </remarks>
     bool HasPendingWrites();
 
     /// <summary>

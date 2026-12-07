@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Torpor.Sessions;
 using Torpor.Sessions.Associations;
+using Torpor.Sessions.Collections;
 using Torpor.Sessions.Loading;
 using Torpor.Sql;
 using Torpor.Sql.Binding;
@@ -119,7 +120,9 @@ public sealed class FlushRanksTests
     }
 
     private static EntityAssociations Associations(params Type[] targets) =>
-        EntityAssociations.Create([.. targets.Select(target => new ManyToOneEdge(target))]);
+        EntityAssociations.Create([
+            .. targets.Select(target => new ManyToOneEdge(target, "target_id")),
+        ]);
 
     private static CompiledCatalog Compile(MappingCatalog catalog) =>
         CompiledCatalog.Compile(
@@ -182,7 +185,13 @@ public sealed class FlushRanksTests
 
         public static EntityAssociations Associations => Graph<TEntity>.Associations;
 
-        public static void AttachLoaders(TEntity entity, AssociationLoaders loaders) { }
+        public static void AttachLoaders(
+            TEntity entity,
+            AssociationLoaders loaders,
+            EntityOrigin origin
+        ) { }
+
+        public static void CascadeCollections(TEntity entity, CollectionCascade cascade) { }
 
         public static void Verify() { }
     }

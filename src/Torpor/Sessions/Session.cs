@@ -1,8 +1,10 @@
 using System;
+using System.Collections.Generic;
 using System.Data;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
+using Torpor.Sessions.Collections;
 using Torpor.Sessions.Flushing;
 using Torpor.Sessions.Loading;
 using Torpor.Sessions.Queries;
@@ -37,6 +39,8 @@ internal sealed class Session
     private readonly EntityTrackers _trackers;
 
     private FlushPolicy _flushPolicy = AutoFlushPolicy.Instance;
+    private CollectionCascadePass? _cascade;
+    private CollectionChildrenReader? _children;
     private SessionTransaction? _transaction;
     private bool _disposed;
     private bool _discarded;
@@ -57,7 +61,9 @@ internal sealed class Session
         _trackers = new EntityTrackers(catalog, this);
     }
 
-    bool ILoaderSession.IsDisposed => _disposed;
+    bool IReferenceSource.IsDisposed => _disposed;
+
+    bool ICollectionSource.IsDisposed => _disposed;
 
     SessionConnection IWriteTarget.Connection => _connection;
 
@@ -79,6 +85,13 @@ internal sealed class Session
 
     /// <summary>Gets whether the user began an explicit transaction, which flushing and entity staging both read.</summary>
     private bool InExplicitTransaction => _transaction is not null;
+
+    /// <summary>Gets the session's cascade pass, created when a flush or a delete first needs it.</summary>
+    private CollectionCascadePass CascadePass => _cascade ??= new CollectionCascadePass(_trackers);
+
+    /// <summary>Gets what reads the children of a collection, created when the first collection loads.</summary>
+    private CollectionChildrenReader Children =>
+        _children ??= new CollectionChildrenReader(this, _trackers, _binder);
 
     public FlushMode FlushMode
     {
@@ -146,7 +159,16 @@ internal sealed class Session
         ThrowIfUnusable();
         ArgumentNullException.ThrowIfNull(entity);
 
-        _trackers.For<TEntity>().Delete(entity);
+        var tracker = _trackers.For<TEntity>();
+
+        if (tracker.HasCollections)
+        {
+            CascadePass.Delete(tracker, entity);
+
+            return;
+        }
+
+        tracker.Delete(entity);
     }
 
     public void Flush()
@@ -155,7 +177,7 @@ internal sealed class Session
         _connection.Guard.ThrowIfReading();
         WriteAll(intoImplicitTransaction: false);
         _implicitTransaction.Commit();
-        _trackers.AcceptWrites();
+        AcceptWrites();
     }
 
     public async ValueTask FlushAsync(CancellationToken cancellationToken = default)
@@ -166,7 +188,36 @@ internal sealed class Session
         await WriteAllAsync(intoImplicitTransaction: false, cancellationToken)
             .ConfigureAwait(false);
         await _implicitTransaction.CommitAsync(cancellationToken).ConfigureAwait(false);
-        _trackers.AcceptWrites();
+        AcceptWrites();
+    }
+
+    public void Initialize<TElement>(IEnumerable<TElement> collection)
+        where TElement : class
+    {
+        var persistent = PersistentOf(collection);
+
+        ThrowIfDiscarded();
+        persistent.Initialize();
+    }
+
+    public ValueTask InitializeAsync<TElement>(
+        IEnumerable<TElement> collection,
+        CancellationToken cancellationToken = default
+    )
+        where TElement : class
+    {
+        var persistent = PersistentOf(collection);
+
+        // Like LoadAsync, a session that must be discarded faults the task; the usage error above
+        // throws, as the other usage errors of the async methods do.
+        if (_discarded)
+        {
+            return ValueTask.FromException(MustBeDiscarded());
+        }
+
+        return cancellationToken.IsCancellationRequested
+            ? ValueTask.FromCanceled(cancellationToken)
+            : persistent.InitializeAsync(cancellationToken);
     }
 
     public ISessionTransaction BeginTransaction()
@@ -303,13 +354,13 @@ internal sealed class Session
     void IFlushTarget.CommitImplicitTransaction()
     {
         _implicitTransaction.CommitBegun();
-        _trackers.AcceptWrites();
+        AcceptWrites();
     }
 
     async ValueTask IFlushTarget.CommitImplicitTransactionAsync(CancellationToken cancellationToken)
     {
         await _implicitTransaction.CommitBegunAsync(cancellationToken).ConfigureAwait(false);
-        _trackers.AcceptWrites();
+        AcceptWrites();
     }
 
     void IFlushTarget.RollBackImplicitTransaction()
@@ -424,6 +475,8 @@ internal sealed class Session
     /// <returns>Whether there was anything to write.</returns>
     private bool WriteAll(bool intoImplicitTransaction)
     {
+        CascadeCollections();
+
         // The flush is a statement too (ADR-0006, Decision 11): a converter that calls back into
         // the session while a write binds is refused, so it cannot end the writes' transaction.
         _connection.Guard.Enter();
@@ -436,6 +489,8 @@ internal sealed class Session
 
             if (!first.Exists)
             {
+                _cascade?.Accepted();
+
                 return false;
             }
 
@@ -472,6 +527,8 @@ internal sealed class Session
         CancellationToken cancellationToken
     )
     {
+        await CascadeCollectionsAsync(cancellationToken).ConfigureAwait(false);
+
         _connection.Guard.Enter();
 
         var writes = _trackers.PendingWrites();
@@ -482,6 +539,8 @@ internal sealed class Session
 
             if (!first.Exists)
             {
+                _cascade?.Accepted();
+
                 return false;
             }
 
@@ -517,6 +576,45 @@ internal sealed class Session
     }
 
     /// <summary>
+    /// The collection cascade pass of a flush (ADR-0009, Decision 5), before the statement guard is
+    /// entered and before any write is marked. A session with no entity type that owns collections
+    /// skips it with one check.
+    /// </summary>
+    private void CascadeCollections()
+    {
+        if (_trackers.HasCollectionOwners)
+        {
+            CascadePass.Run();
+        }
+    }
+
+    /// <summary>The cascade pass of a flush, asynchronously; see <see cref="CascadeCollections"/>.</summary>
+    private ValueTask CascadeCollectionsAsync(CancellationToken cancellationToken) =>
+        _trackers.HasCollectionOwners
+            ? CascadePass.RunAsync(cancellationToken)
+            : ValueTask.CompletedTask;
+
+    /// <summary>Settles the trackers' entries and the collections the cascade pass touched after a successful flush.</summary>
+    private void AcceptWrites()
+    {
+        _trackers.AcceptWrites();
+        _cascade?.Accepted();
+    }
+
+    IList<TChild> ICollectionSource.ReadChildren<TChild>(
+        string select,
+        ICollectionOwnerKey ownerKey,
+        object owner
+    ) => Children.ReadChildren<TChild>(select, ownerKey, owner);
+
+    ValueTask<IList<TChild>> ICollectionSource.ReadChildrenAsync<TChild>(
+        string select,
+        ICollectionOwnerKey ownerKey,
+        object owner,
+        CancellationToken cancellationToken
+    ) => Children.ReadChildrenAsync<TChild>(select, ownerKey, owner, cancellationToken);
+
+    /// <summary>
     /// Returns every entry the flush wrote to pending and, inside the user's transaction, makes it
     /// rollback-only: some of its writes may have reached the database.
     /// </summary>
@@ -531,12 +629,40 @@ internal sealed class Session
     private void ThrowIfUnusable()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+        ThrowIfDiscarded();
+    }
 
+    private void ThrowIfDiscarded()
+    {
         if (_discarded)
         {
-            throw new InvalidOperationException(
-                "The session must be discarded: after a rollback, or a commit or rollback that failed, its tracked entities may no longer match the database. Dispose it and open a new session."
-            );
+            throw MustBeDiscarded();
         }
+    }
+
+    private static InvalidOperationException MustBeDiscarded() =>
+        new(
+            "The session must be discarded: after a rollback, or a commit or rollback that failed, its tracked entities may no longer match the database. Dispose it and open a new session."
+        );
+
+    /// <summary>Finds the collection Torpor manages behind what the caller passed, which must be this session's.</summary>
+    private IPersistentCollection PersistentOf<TElement>(IEnumerable<TElement> collection)
+        where TElement : class
+    {
+        ArgumentNullException.ThrowIfNull(collection);
+
+        var persistent =
+            collection as IPersistentCollection
+            ?? throw new ArgumentException(
+                "Only a collection that Torpor manages can be initialized: pass the field or the property that returns it, not a wrapper such as AsReadOnly().",
+                nameof(collection)
+            );
+
+        return persistent.IsLoadedBy(this)
+            ? persistent
+            : throw new ArgumentException(
+                "The collection belongs to another session: initialize it with the session that loaded it, or Add or Delete its owner in this one first.",
+                nameof(collection)
+            );
     }
 }
