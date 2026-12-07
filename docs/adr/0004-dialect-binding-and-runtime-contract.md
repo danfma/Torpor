@@ -14,7 +14,8 @@
   and `AdvanceVersion`; a versioned `UPDATE` and `DELETE` carry the version; a write execution
   checks the rows a versioned write affected, and a stale write (0 rows, a known outcome) is not
   the unknown outcome below; a multi-write flush with a versioned update or delete runs in the
-  implicit transaction, not an atomic batch.
+  implicit transaction, not an atomic batch. A provider must report the affected rows of such a
+  write; a missing count (-1) is a contract violation and throws `InvalidOperationException`.
 - **Risks addressed:** specification §7 risks 11 and 12; risk 13 only as a constraint (no lazy
   loading here)
 - **Closes ADR-0002 open items:** the provisional read path, NULL and converters, the
