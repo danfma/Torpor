@@ -19,6 +19,7 @@
     <!-- The same sync/async switch the fake-database session tests use. -->
     <ProjectReference Include="..\Torpor.Testing.Sessions\Torpor.Testing.Sessions.csproj" />
     <ProjectReference Include="..\..\samples\Ordering\Ordering.Persistence\Ordering.Persistence.csproj" />
+    <ProjectReference Include="..\Torpor.Testing.Albums\Torpor.Testing.Albums.csproj" />
     <!-- In a real application the generator comes with the Torpor package. -->
     <ProjectReference
       Include="..\..\src\Torpor.Generators\Torpor.Generators.csproj"
