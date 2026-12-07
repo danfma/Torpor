@@ -2,6 +2,7 @@
   <Folder Name="/src/">
     <Project Path="src/Torpor/Torpor.csproj" />
     <Project Path="src/Torpor.Generators/Torpor.Generators.csproj" />
+    <Project Path="src/Torpor.Domain/Torpor.Domain.csproj" />
     <Project Path="src/Torpor.Npgsql/Torpor.Npgsql.csproj" />
   </Folder>
   <Folder Name="/samples/">
