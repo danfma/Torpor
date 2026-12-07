@@ -1,5 +1,6 @@
 using System;
 using System.Threading.Tasks;
+using Ordering.Domain.Customers;
 using Ordering.Domain.Orders;
 using Ordering.Domain.Pricing;
 using Torpor.Sessions;
@@ -7,7 +8,8 @@ using Torpor.Sessions;
 namespace Ordering.App;
 
 /// <summary>
-/// The life of one order through the public session API: create, reload, change, delete, roll back. Each
+/// The life of one order through the public session API: create, reload, change, delete, roll back, and an
+/// order that points to a customer. Each
 /// step prints a line and checks what it observed, so a mismatch fails the run.
 /// </summary>
 /// <remarks>The steps use the async API; every call has a synchronous twin (Get, Flush, Commit...).</remarks>
@@ -30,6 +32,7 @@ public sealed class OrderWalkthrough(SessionFactory sessions)
         await VerifyAnnotationAsync(order.Id);
         await DeleteOrderAsync(order.Id);
         await RollBackAnotherOrderAsync();
+        await OrderForACustomerAsync();
     }
 
     // Add only tracks the order; committing the transaction flushes it as an INSERT.
@@ -149,6 +152,120 @@ public sealed class OrderWalkthrough(SessionFactory sessions)
         Expect.That(found is null, "The rolled back order is still in the database.");
 
         Report("Looked it up in a new session: it is absent");
+    }
+
+    // An order points to its customer through a lazy reference: the foreign key is readable at once, the
+    // customer loads on first access, and a flush writes a new customer before the order that needs it.
+    private async Task OrderForACustomerAsync()
+    {
+        var ana = new Customer(CustomerId.From(Guid.NewGuid()), "Ana");
+        var bia = new Customer(CustomerId.From(Guid.NewGuid()), "Bia");
+
+        var order = new Order(
+            OrderId.From(Guid.NewGuid()),
+            OrderNumber.From("2026-0003"),
+            Money.From(25m, CurrencyCode.From("BRL"))
+        );
+
+        order.PlaceFor(ana);
+
+        await using (var session = sessions.OpenSession())
+        {
+            // The order is added before its customers; the flush still inserts the customers first.
+            session.Add(order);
+            session.Add(ana);
+            session.Add(bia);
+
+            await session.FlushAsync();
+        }
+
+        Report("Created two customers and an order for the first, in one flush");
+
+        await LoadCustomerAsync(order.Id, ana.Id);
+        await RePointAsync(order.Id, bia.Id);
+        await DeleteOrderAndCustomersAsync(order.Id, ana.Id, bia.Id);
+    }
+
+    private async Task LoadCustomerAsync(OrderId orderId, CustomerId customerId)
+    {
+        await using var session = sessions.OpenSession();
+
+        var order = Expect.Found(
+            await session.GetAsync<Order, OrderId>(orderId),
+            "Order not found."
+        );
+
+        Expect.That(order.CustomerId == customerId, "The order did not keep its customer id.");
+
+        // Loads the customer without blocking a thread: the next order.Customer is an identity-map hit.
+        var loaded = await session.GetAsync<Customer, CustomerId>(order.CustomerId!.Value);
+
+        Expect.That(
+            ReferenceEquals(order.Customer, loaded),
+            "The lazy reference loaded another instance."
+        );
+        Expect.That(order.Customer?.Name == "Ana", "The customer was not hydrated.");
+
+        Report(
+            "Reloaded the order: its customer id read without a query and the customer loaded lazily"
+        );
+    }
+
+    // Only the foreign key column is written; the customers are untouched.
+    private async Task RePointAsync(OrderId orderId, CustomerId customerId)
+    {
+        await using (var session = sessions.OpenSession())
+        {
+            var order = Expect.Found(
+                await session.GetAsync<Order, OrderId>(orderId),
+                "Order not found."
+            );
+
+            var customer = Expect.Found(
+                await session.GetAsync<Customer, CustomerId>(customerId),
+                "Customer not found."
+            );
+
+            order.PlaceFor(customer);
+
+            await session.FlushAsync();
+        }
+
+        await using var check = sessions.OpenSession();
+
+        var reloaded = Expect.Found(
+            await check.GetAsync<Order, OrderId>(orderId),
+            "Order not found."
+        );
+
+        Expect.That(reloaded.CustomerId == customerId, "The re-pointed customer was not stored.");
+
+        Report("Re-pointed the order to the second customer and flushed");
+    }
+
+    // The flush deletes the order before the customers it points to, whatever order they were marked in.
+    private async Task DeleteOrderAndCustomersAsync(OrderId orderId, params CustomerId[] customers)
+    {
+        await using (var session = sessions.OpenSession())
+        {
+            foreach (var customerId in customers)
+            {
+                session.Delete(
+                    Expect.Found(
+                        await session.GetAsync<Customer, CustomerId>(customerId),
+                        "Customer not found."
+                    )
+                );
+            }
+
+            session.Delete(
+                Expect.Found(await session.GetAsync<Order, OrderId>(orderId), "Order not found.")
+            );
+
+            await session.FlushAsync();
+        }
+
+        Report("Deleted the order and both customers in one flush");
     }
 
     private static void Report(string step) => Console.WriteLine($"  ok  {step}");
