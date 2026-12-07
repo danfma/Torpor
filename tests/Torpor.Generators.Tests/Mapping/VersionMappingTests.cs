@@ -98,6 +98,47 @@ public sealed class VersionMappingTests
     }
 
     [Test]
+    public async Task VersionedMappingsExposeTypedCriteriaColumnsWithoutChangingTheVersionShape()
+    {
+        var ledger = Persistence(Mappings, "LedgerMapping");
+        var journal = Persistence(Mappings, "JournalMapping");
+        var (run, output) = Run(Mappings);
+
+        var ledgerColumns = run
+            .GeneratedTrees.Single(tree =>
+                tree.FilePath.EndsWith(
+                    "LedgerMapping.Columns.g.cs",
+                    System.StringComparison.Ordinal
+                )
+            )
+            .ToString();
+
+        var journalColumns = run
+            .GeneratedTrees.Single(tree =>
+                tree.FilePath.EndsWith(
+                    "JournalMapping.Columns.g.cs",
+                    System.StringComparison.Ordinal
+                )
+            )
+            .ToString();
+
+        await Assert.That(Problems(output)).IsEmpty();
+        await Assert.That(ledger).Contains("CriteriaShape => CachedShape;");
+        await Assert.That(ledger).Contains("new string[] { \"id\" }, \"version\");");
+        await Assert.That(ledgerColumns).Contains("Column<global::Shop.Ledger, int> Version");
+        await Assert.That(ledgerColumns).Contains("new(LedgerPersistence.CriteriaShape, 2, false,");
+        await Assert.That(ledgerColumns).Contains("TextColumn<global::Shop.Ledger, string> Name");
+        await Assert.That(journal).Contains("new string[] { \"id\" }, \"rev\");");
+        await Assert.That(journalColumns).Contains("Column<global::Shop.Journal, long> Revision");
+        await Assert
+            .That(journalColumns)
+            .Contains("new(JournalPersistence.CriteriaShape, 1, false,");
+        await Assert
+            .That(journalColumns)
+            .Contains("TextColumn<global::Shop.Journal, string> Title");
+    }
+
+    [Test]
     public async Task AnUnversionedShapeHasNoVersionColumn()
     {
         var plain = Persistence(Mappings, "PlainMapping");
@@ -262,7 +303,12 @@ public sealed class VersionMappingTests
     {
         var (run, _) = Run(mappings);
 
-        return run.GeneratedTrees.Single(tree => tree.FilePath.Contains(mapping)).ToString();
+        // A mapping also emits .Columns.g.cs; select only its persistence/snapshot source.
+        return run
+            .GeneratedTrees.Single(tree =>
+                tree.FilePath.EndsWith($"{mapping}.g.cs", System.StringComparison.Ordinal)
+            )
+            .ToString();
     }
 
     private static List<string> Ids(GeneratorDriverRunResult run) =>

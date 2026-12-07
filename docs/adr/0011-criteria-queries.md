@@ -3,7 +3,8 @@
 - **Status:** Accepted for implementation after architecture review (2026-12-07).
 - **Scope:** Phase 5 of `plans/developer-journey-8020.md`.
 - **Builds on:** ADR-0002/0003 (mapping generation), ADR-0004 (typed binding), ADR-0006
-  (syntax, QueryRun, tracked/staged results), ADR-0007/0008/0009 (deletion and associations).
+  (syntax, QueryRun, tracked/staged results), ADR-0007/0008/0009 (deletion and associations),
+  ADR-0010 (optimistic concurrency).
 - **Amends:** ADR-0004's internal-only generated surface with public column metadata;
   ADR-0006 Decision 1 with required dialect overloads and statement-owned ordering/paging;
   ADR-0007 Decision 2 and assumptions: its claim that queries flush in modes other than Manual
@@ -24,6 +25,15 @@ Emit `<Stem>Columns` beside `<Stem>Persistence` in the mapping namespace/assembl
 component leaves flatten (TotalAmount/TotalCurrency), and references expose CustomerId using the
 target identifier converter. Collections and whole components have no descriptor. Column overrides
 affect SQL names, not member names. No domain accessor, module initializer or runtime discovery.
+
+Version members also get a non-nullable `Column<TEntity, int|long>` descriptor at their physical
+ordinal, using the mapped member name (`Version` or, for example, `Revision`), not the overridden SQL
+column name. Versions are queryable/orderable scalar columns, like NHibernate's mapped version
+property; a descriptor grants no entity mutation API. The descriptor shares the exact cached shape
+with its version ordinal intact. Criteria SELECT includes the version for hydration; predicates and
+Count bind the requested counter without advancing it. ADR-0010 still exclusively owns dirty-check
+exclusion, checked UPDATE/DELETE, and advancement after accepted writes. No separate criteria shape
+or version registration is introduced.
 
 The container is public static only when the entity and all exposed domain types (including containing
 types) are public; otherwise internal static. Internal converter types do not reduce visibility.

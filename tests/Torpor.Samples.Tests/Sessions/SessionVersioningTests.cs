@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Ordering.Domain.Customers;
 using Ordering.Domain.Orders;
+using Ordering.Persistence.Orders;
 using Torpor.Samples.Tests.Orders;
 using Torpor.Samples.Tests.Sessions.Fakes;
 using Torpor.Sessions;
@@ -27,6 +28,73 @@ public sealed class SessionVersioningTests
 
     private static readonly Guid Id = Guid.Parse("6f9619ff-8b86-d011-b42d-00c04fc964ff");
     private static readonly Guid SecondId = Guid.Parse("7f9619ff-8b86-d011-b42d-00c04fc964ff");
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task VersionedCriteriaPageAndCountCoexistWithCheckedUpdatesAndDeletes(
+        SessionApi api
+    )
+    {
+        var scenario = new SessionScenario();
+
+        scenario.Database.ReturnsRow(OrderRows.Columns(Id, "draft", "fragile", null));
+
+        await using var session = scenario.Factory.OpenSession();
+
+        var query = session
+            .Query<Order>()
+            .Where(OrderColumns.Version.Eq(3))
+            .OrderBy(OrderColumns.Version.Desc())
+            .OrderBy(OrderColumns.Id)
+            .Skip(1)
+            .Take(2);
+
+        var rows = api == SessionApi.Sync ? query.List() : await query.ListAsync();
+        var order = rows.Single();
+        var select = scenario.Database.Commands.Single();
+
+        await Assert.That(order.Version).IsEqualTo(3);
+        await Assert
+            .That(await session.Get<Order, OrderId>(api, order.Id))
+            .IsSameReferenceAs(order);
+        await Assert
+            .That(select.Sql)
+            .IsEqualTo(
+                "SELECT \"id\", \"number\", \"status\", \"notes\", \"placed_at\", \"version\", \"total_amount\", \"total_currency\", \"customer_id\" FROM \"orders\" WHERE \"version\" = $1 ORDER BY \"version\" DESC, \"id\" ASC LIMIT $2 OFFSET $3"
+            );
+
+        await Assert.That(select.ParameterText).IsEqualTo("Int32:3 | Int32:2 | Int32:1");
+
+        order.Annotate("changed through criteria");
+        scenario.Database.ReturnsRow([("count", 5L)]);
+
+        var count = api == SessionApi.Sync ? query.Count() : await query.CountAsync();
+        var update = scenario.Database.Commands[1];
+        var countCommand = scenario.Database.Commands[2];
+
+        await Assert.That(count).IsEqualTo(5L);
+        await Assert.That(order.Version).IsEqualTo(4);
+        await Assert.That(update.Sql).IsEqualTo(UpdateOrder);
+        await Assert
+            .That(update.ParameterText)
+            .IsEqualTo($"String:changed through criteria | Int32:4 | Guid:{Id} | Int32:3");
+
+        await Assert
+            .That(countCommand.Sql)
+            .IsEqualTo("SELECT COUNT(*) FROM \"orders\" WHERE \"version\" = $1");
+
+        await Assert.That(countCommand.ParameterText).IsEqualTo("Int32:3");
+
+        scenario.Database.ReturnsNoOrderLines();
+        session.Delete(order);
+        await session.Flush(api);
+
+        var delete = scenario.Database.Commands[^1];
+
+        await Assert.That(delete.Sql).IsEqualTo(DeleteOrder);
+        await Assert.That(delete.ParameterText).IsEqualTo($"Guid:{Id} | Int32:4");
+    }
 
     [Test]
     [Arguments(SessionApi.Sync)]
