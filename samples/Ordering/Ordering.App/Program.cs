@@ -37,6 +37,7 @@ try
     builder.Services.AddScoped<LoadOrderTwice>();
     builder.Services.AddScoped<AnnotateOrder>();
     builder.Services.AddScoped<DeleteOrder>();
+    builder.Services.AddScoped<RefuseAStaleUpdate>();
     builder.Services.AddScoped<RollBackOrder>();
     builder.Services.AddScoped<OrderForCustomers>();
     builder.Services.AddScoped<OrderWithLines>();

@@ -11,6 +11,10 @@ using Torpor.Sessions;
 
 namespace Ordering.App;
 
+/// <summary>
+/// The life of orders through the hosted session API: create, reload, change, delete, refuse a stale
+/// update, roll back, point to customers, and manage lines. Each step checks and reports what it saw.
+/// </summary>
 public sealed class OrderWalkthrough(
     IServiceScopeFactory scopes,
     IHostApplicationLifetime lifetime,
@@ -25,6 +29,7 @@ public sealed class OrderWalkthrough(
             await RunAsync<LoadOrderTwice>(stoppingToken);
             await RunAsync<AnnotateOrder>(stoppingToken);
             await RunAsync<DeleteOrder>(stoppingToken);
+            await RunAsync<RefuseAStaleUpdate>(stoppingToken);
             await RunAsync<RollBackOrder>(stoppingToken);
             await RunAsync<OrderForCustomers>(stoppingToken);
             await RunAsync<OrderWithLines>(stoppingToken);
@@ -149,6 +154,90 @@ public sealed class DeleteOrder(ISession session, WalkthroughState state) : IOrd
         await session.FlushAsync(cancellationToken);
 
         Report.Write("Deleted it and flushed");
+    }
+}
+
+public sealed class RefuseAStaleUpdate(ISession seed, IServiceScopeFactory scopes)
+    : IOrderWalkthroughStep
+{
+    public async Task RunAsync(CancellationToken cancellationToken)
+    {
+        var contested = new Order(
+            OrderId.From(Guid.NewGuid()),
+            OrderNumber.From("2026-0004"),
+            Money.From(30m, CurrencyCode.From("BRL"))
+        );
+
+        seed.Add(contested);
+
+        await seed.FlushAsync(cancellationToken);
+
+        // Unlike the other steps, this scenario needs independent scoped units of work to hold the
+        // same version concurrently; resolving twice from this step's scope would return one session.
+        await using (var firstScope = scopes.CreateAsyncScope())
+        await using (var secondScope = scopes.CreateAsyncScope())
+        {
+            var first = firstScope.ServiceProvider.GetRequiredService<ISession>();
+            var second = secondScope.ServiceProvider.GetRequiredService<ISession>();
+
+            var winner = Expect.Found(
+                await first.GetAsync<Order, OrderId>(contested.Id, cancellationToken),
+                "Order not found."
+            );
+
+            var loser = Expect.Found(
+                await second.GetAsync<Order, OrderId>(contested.Id, cancellationToken),
+                "Order not found."
+            );
+
+            winner.Annotate("Updated first");
+
+            await first.FlushAsync(cancellationToken);
+
+            Expect.That(
+                winner.Version == 1,
+                $"The first update should have made version 1, not {winner.Version}."
+            );
+
+            Report.Write(
+                "Two sessions loaded an order; the first updated it and its version became 1"
+            );
+
+            loser.Annotate("Updated second");
+
+            try
+            {
+                await second.FlushAsync(cancellationToken);
+
+                throw new ExpectationFailedException("The stale update was not refused.");
+            }
+            catch (StaleObjectStateException stale)
+            {
+                Expect.That(
+                    stale.EntityType == typeof(Order),
+                    "The refusal names another entity type."
+                );
+                Expect.That(
+                    stale.Identifier.Equals(contested.Id),
+                    "The refusal names another order."
+                );
+            }
+        }
+
+        await using var checkScope = scopes.CreateAsyncScope();
+        var check = checkScope.ServiceProvider.GetRequiredService<ISession>();
+
+        var stored = Expect.Found(
+            await check.GetAsync<Order, OrderId>(contested.Id, cancellationToken),
+            "Order not found."
+        );
+
+        Expect.That(stored.Notes == "Updated first", "The refused update overwrote the first one.");
+        Expect.That(stored.Version == 1, "The refused update changed the stored version.");
+
+        Report.Write(
+            "The second session's update was refused (StaleObjectStateException); the first one's stands"
+        );
     }
 }
 
