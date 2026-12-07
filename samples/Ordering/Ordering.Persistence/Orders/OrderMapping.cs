@@ -18,7 +18,7 @@ public sealed class OrderMapping : ClassMapping<Order>
         Field<OrderStatus>("_status").ConvertedBy<OrderStatusConverter, string>();
         Field<string?>("_notes");
         Field<DateTimeOffset?>("_placedAt");
-        Field<int>("_version").DeclaredOn<VersionedEntity>();
+        Version<int>("_version").DeclaredOn<VersionedEntity>();
 
         Component<Money>("_total", total =>
         {

@@ -32,10 +32,15 @@ internal sealed class AtomicBatch : WriteExecution
 
         try
         {
-            Fill(batch, target.Binder, ref writes, first);
+            var checks = Fill(batch, target.Binder, ref writes, first);
+
             target.Connection.OpenFor(batch);
             sent = true;
             batch.ExecuteNonQuery();
+
+            // Here a stale write means the batch committed the others: the outcome is not known to be
+            // all-or-nothing, so it settles as an unknown outcome and discards the session.
+            checks.Verify(batch);
         }
         catch (Exception failure)
         {
@@ -61,11 +66,13 @@ internal sealed class AtomicBatch : WriteExecution
 
         try
         {
-            Fill(batch, target.Binder, ref writes, first);
+            var checks = Fill(batch, target.Binder, ref writes, first);
+
             await target.Connection.OpenForAsync(batch, cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
             sent = true;
             await batch.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            checks.Verify(batch);
         }
         catch (Exception failure)
         {

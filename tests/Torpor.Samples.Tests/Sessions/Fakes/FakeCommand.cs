@@ -47,7 +47,7 @@ internal sealed class FakeCommand(FakeDatabase database) : DbCommand
     {
         Record();
 
-        return 1;
+        return database.NextAffectedRows();
     }
 
     public override object ExecuteScalar() => throw new NotSupportedException();

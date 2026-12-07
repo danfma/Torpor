@@ -551,7 +551,7 @@ public abstract class NativeSqlScenarios
         await Assert
             .That(scenario.Statements)
             .IsEqualTo(
-                $"{SelectOrder}\nBEGIN\nUPDATE \"orders\" SET \"notes\" = $1 WHERE \"id\" = $2\n"
+                $"{SelectOrder}\nBEGIN\nUPDATE \"orders\" SET \"notes\" = $1, \"version\" = $2 WHERE \"id\" = $3 AND \"version\" = $4\n"
                     + "SELECT notes FROM orders WHERE id = $1\nCOMMIT"
             );
     }

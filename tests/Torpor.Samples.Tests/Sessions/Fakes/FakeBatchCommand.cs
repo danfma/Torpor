@@ -14,7 +14,11 @@ internal sealed class FakeBatchCommand : DbBatchCommand
 
     public override CommandType CommandType { get; set; }
 
-    public override int RecordsAffected => 1;
+    /// <summary>Gets or sets the rows the command affected once its batch ran.</summary>
+    public override int RecordsAffected => Affected;
+
+    /// <summary>Gets or sets the rows the command affected, one until its batch runs.</summary>
+    public int Affected { get; set; } = 1;
 
     protected override DbParameterCollection DbParameterCollection => _parameters;
 

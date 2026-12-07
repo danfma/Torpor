@@ -40,3 +40,5 @@ TORP0034 | Torpor.Mapping | Error | OneToMany has no Inverse
 TORP0035 | Torpor.Mapping | Error | The OneToMany Inverse is not a ManyToOne of the child back to this entity
 TORP0036 | Torpor.Mapping | Error | The OneToMany Cascade is not a constant of Cascade
 TORP0037 | Torpor.Mapping | Error | Two collections name the same child back-reference
+TORP0038 | Torpor.Mapping | Error | The version is not a plain int or long
+TORP0039 | Torpor.Mapping | Error | More than one Version

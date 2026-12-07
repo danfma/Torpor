@@ -249,15 +249,15 @@ public sealed class OrderPersistenceTests
     }
 
     [Test]
-    public async Task ChangesIncludeInheritedVersion()
+    public async Task ChangesNeverIncludeTheInheritedVersion()
     {
         var order = Loaded();
         var snapshot = OrderContract.Capture(order);
 
-        // The persistence layer maintains the version; the domain exposes it read-only.
+        // The persistence layer maintains the version (ADR-0010): it is not dirty-checked.
         VersionField(order)++;
 
-        await Assert.That(OrderContract.ChangedOrdinals(order, snapshot)).IsEqualTo("5");
+        await Assert.That(OrderContract.ChangedOrdinals(order, snapshot)).IsEqualTo("");
     }
 
     [Test]
@@ -306,14 +306,14 @@ public sealed class OrderPersistenceTests
         await Assert
             .That(update.Sql)
             .IsEqualTo(
-                "UPDATE \"orders\" SET \"status\" = $1, \"notes\" = $2, \"placed_at\" = $3 WHERE \"id\" = $4"
+                "UPDATE \"orders\" SET \"status\" = $1, \"notes\" = $2, \"placed_at\" = $3, \"version\" = $4 WHERE \"id\" = $5 AND \"version\" = $6"
             );
 
         await Assert
             .That(update.ParameterText)
             .IsEqualTo(
                 "String:placed | String:fragile | DateTimeOffset:12/03/2026 10:00:00 +00:00"
-                    + $" | Guid:{Id}"
+                    + $" | Int32:4 | Guid:{Id} | Int32:3"
             );
     }
 
@@ -325,7 +325,9 @@ public sealed class OrderPersistenceTests
 
         OrderContract.BindUpdate(order, default(ColumnSet).With(7).With(6), binder.Sink());
 
-        await Assert.That(binder.ToString()).IsEqualTo($"Decimal:10.5 | String:BRL | Guid:{Id}");
+        await Assert
+            .That(binder.ToString())
+            .IsEqualTo($"Decimal:10.5 | String:BRL | Int32:4 | Guid:{Id} | Int32:3");
     }
 
     [Test]
@@ -338,6 +340,31 @@ public sealed class OrderPersistenceTests
                 OrderContract.BindUpdate(Loaded(), default(ColumnSet).With(0), binder.Sink())
             )
             .Throws<ArgumentOutOfRangeException>();
+    }
+
+    [Test]
+    public async Task RejectsTheVersionAsAnUpdatedColumn()
+    {
+        var binder = new RecordingBinder();
+
+        await Assert
+            .That(() =>
+                OrderContract.BindUpdate(Loaded(), default(ColumnSet).With(5), binder.Sink())
+            )
+            .Throws<ArgumentOutOfRangeException>();
+    }
+
+    [Test]
+    public async Task BindsTheVersionForADeleteAndAdvancesItWhenTheWriteIsAccepted()
+    {
+        var order = Loaded();
+        var binder = new RecordingBinder();
+
+        OrderContract.BindVersion(order, binder.Sink());
+        OrderContract.AdvanceVersion(order);
+
+        await Assert.That(binder.ToString()).IsEqualTo("Int32:3");
+        await Assert.That(order.Version).IsEqualTo(4);
     }
 
     [Test]

@@ -58,7 +58,16 @@ internal struct PendingWriteCursor
 
     /// <summary>Tells whether a write is left after the last one found, without marking it.</summary>
     /// <returns><see langword="true"/> if <see cref="Next"/> would find another write.</returns>
-    public readonly bool HasNext()
+    public readonly bool HasNext() => HasWrite(checkedOnly: false);
+
+    /// <summary>
+    /// Tells whether a write is left after the last one found whose affected rows must be checked
+    /// (ADR-0010): an update or a delete of a versioned type. Nothing is marked.
+    /// </summary>
+    /// <returns><see langword="true"/> if <see cref="Next"/> would find such a write.</returns>
+    public readonly bool HasCheckedWrite() => HasWrite(checkedOnly: true);
+
+    private readonly bool HasWrite(bool checkedOnly)
     {
         var start = _nextEntry;
         var position = _position;
@@ -69,7 +78,9 @@ internal struct PendingWriteCursor
 
             for (; position < _order.Count; position++)
             {
-                if (_order.TrackerAt(kind, position).HasWrite(kind, start))
+                var tracker = _order.TrackerAt(kind, position);
+
+                if ((!checkedOnly || tracker.ChecksRows(kind)) && tracker.HasWrite(kind, start))
                 {
                     return true;
                 }

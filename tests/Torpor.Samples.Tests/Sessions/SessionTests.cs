@@ -195,11 +195,13 @@ public sealed class SessionTests
 
         await Assert
             .That(scenario.Database.Commands[1].Sql)
-            .IsEqualTo("UPDATE \"orders\" SET \"notes\" = $1 WHERE \"id\" = $2");
+            .IsEqualTo(
+                "UPDATE \"orders\" SET \"notes\" = $1, \"version\" = $2 WHERE \"id\" = $3 AND \"version\" = $4"
+            );
 
         await Assert
             .That(scenario.Database.Commands[1].ParameterText)
-            .IsEqualTo($"String:keep upright | Guid:{Id}");
+            .IsEqualTo($"String:keep upright | Int32:4 | Guid:{Id} | Int32:3");
     }
 
     [Test]
@@ -491,7 +493,9 @@ public sealed class SessionTests
 
         await Assert
             .That(scenario.Database.Commands[2].Sql)
-            .IsEqualTo("UPDATE \"orders\" SET \"notes\" = $1 WHERE \"id\" = $2");
+            .IsEqualTo(
+                "UPDATE \"orders\" SET \"notes\" = $1, \"version\" = $2 WHERE \"id\" = $3 AND \"version\" = $4"
+            );
 
         await Assert.That(scenario.Database.Commands[2].InTransaction).IsFalse();
         await Assert.That(scenario.Database.Persisted).Count().IsEqualTo(3);

@@ -22,6 +22,22 @@ public sealed class EntityStatementSyntaxTests
         ["order_id", "line"]
     );
 
+    /// <summary>A versioned table whose version column is not last.</summary>
+    private static readonly EntityShape Ledgers = EntityShape.Create(
+        "ledgers",
+        ["id", "version", "name", "note"],
+        ["id"],
+        "version"
+    );
+
+    /// <summary>A versioned table with a composite key.</summary>
+    private static readonly EntityShape Lines = EntityShape.Create(
+        "lines",
+        ["line", "revision", "order_id"],
+        ["order_id", "line"],
+        "revision"
+    );
+
     private static readonly SqlRenderer Renderer = new(
         PostgreSqlDialect.Instance,
         PlaceholderStyle.Positional
@@ -193,5 +209,72 @@ public sealed class EntityStatementSyntaxTests
             .That(() => new EntityStatementSyntax(Orders).Update(changed))
             .Throws<ArgumentException>()
             .WithMessageContaining("key");
+    }
+
+    [Test]
+    public async Task UpdatesAVersionedRowByTheKeyAndTheOldVersionSettingTheNextOne()
+    {
+        // Parameters: the changed columns, the new version, the key, the old version.
+        await Assert
+            .That(
+                Renderer.Render(
+                    new EntityStatementSyntax(Ledgers).Update(default(ColumnSet).With(2).With(3))
+                )
+            )
+            .IsEqualTo(
+                "UPDATE \"ledgers\" SET \"name\" = $1, \"note\" = $2, \"version\" = $3 WHERE \"id\" = $4 AND \"version\" = $5"
+            );
+    }
+
+    [Test]
+    public async Task DeletesAVersionedRowByTheKeyAndTheVersion()
+    {
+        await Assert
+            .That(Renderer.Render(new EntityStatementSyntax(Ledgers).Delete()))
+            .IsEqualTo("DELETE FROM \"ledgers\" WHERE \"id\" = $1 AND \"version\" = $2");
+    }
+
+    [Test]
+    public async Task ChecksTheVersionAfterACompositeKey()
+    {
+        var syntax = new EntityStatementSyntax(Lines);
+
+        await Assert
+            .That(Renderer.Render(syntax.Delete()))
+            .IsEqualTo(
+                "DELETE FROM \"lines\" WHERE \"order_id\" = $1 AND \"line\" = $2 AND \"revision\" = $3"
+            );
+    }
+
+    [Test]
+    public async Task InsertsAVersionedRowWithEveryColumnIncludingTheVersion()
+    {
+        await Assert
+            .That(Renderer.Render(new EntityStatementSyntax(Ledgers).Insert()))
+            .IsEqualTo(
+                "INSERT INTO \"ledgers\" (\"id\", \"version\", \"name\", \"note\") VALUES ($1, $2, $3, $4)"
+            );
+    }
+
+    [Test]
+    public async Task RejectsTheVersionOrdinalAmongTheChangedColumns()
+    {
+        var syntax = new EntityStatementSyntax(Ledgers);
+
+        await Assert
+            .That(() => syntax.Update(default(ColumnSet).With(1).With(2)))
+            .Throws<ArgumentException>();
+    }
+
+    [Test]
+    public async Task LeavesAnUnversionedShapeAlone()
+    {
+        await Assert
+            .That(
+                Renderer.Render(
+                    new EntityStatementSyntax(Orders).Update(default(ColumnSet).With(2))
+                )
+            )
+            .IsEqualTo("UPDATE \"orders\" SET \"total\" = $1 WHERE \"id\" = $2");
     }
 }

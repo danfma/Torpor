@@ -66,6 +66,30 @@ internal abstract class EntityTracker
     );
 
     /// <summary>
+    /// Gets whether the entity type has a version (ADR-0010), so its updates and deletes check the rows
+    /// they affect. A flush that may write such a type goes through the implicit transaction, so a
+    /// stale write can be rolled back.
+    /// </summary>
+    public virtual bool IsVersioned => false;
+
+    /// <summary>
+    /// Tells whether the execution must look at the rows a write affected: the entity type is
+    /// versioned and the write is an update or a delete (ADR-0010, Decision 3).
+    /// </summary>
+    /// <param name="kind">The kind of the write.</param>
+    /// <returns><see langword="true"/> if <see cref="VerifyAffected"/> can throw for this kind.</returns>
+    public virtual bool ChecksRows(WriteKind kind) => false;
+
+    /// <summary>
+    /// Throws <see cref="StaleObjectStateException"/> when a write the execution sent affected no row
+    /// and <see cref="ChecksRows"/> holds for it; otherwise does nothing.
+    /// </summary>
+    /// <param name="write">The write that was sent.</param>
+    /// <param name="affected">The rows the statement affected.</param>
+    /// <exception cref="StaleObjectStateException">The versioned write found no row.</exception>
+    public virtual void VerifyAffected(in PendingWrite write, int affected) { }
+
+    /// <summary>
     /// Gets whether the entity type owns collections, so a flush's cascade pass visits its entities
     /// (ADR-0009, Decision 5). A type without collections is never visited and pays nothing.
     /// </summary>
@@ -290,6 +314,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
     private readonly AssociationLoaders _loaders;
     private readonly EntityEntryTable<TEntity, TId, TSnapshot> _entries = new();
     private readonly bool _hasCollections = TPersistence.Associations.HasCollections;
+    private readonly bool _isVersioned = TPersistence.Shape.IsVersioned;
 
     private StagedEntities<TEntity, TId, TSnapshot>? _staged;
     private int _pendingWrites;
@@ -302,6 +327,18 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
     }
 
     public override bool HasCollections => _hasCollections;
+
+    public override bool IsVersioned => _isVersioned;
+
+    public override bool ChecksRows(WriteKind kind) => _isVersioned && kind != WriteKind.Insert;
+
+    public override void VerifyAffected(in PendingWrite write, int affected)
+    {
+        if (affected == 0 && ChecksRows(write.Kind))
+        {
+            throw new StaleObjectStateException(typeof(TEntity), _entries.IdAt(write.Index));
+        }
+    }
 
     public override bool TryFind(TId id, out TEntity? entity)
     {
@@ -607,6 +644,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
                 // The tracked id, not the entity's: NextWrite already guaranteed they are equal,
                 // and Forget clears the entity, which is why the table stores the id.
                 TPersistence.BindId(_entries.IdAt(write.Index), sink);
+                TPersistence.BindVersion(entity, sink);
 
                 return _statements.Delete;
             default:
@@ -624,7 +662,15 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
         {
             switch (_entries.StateAt(index))
             {
-                case EntryState.Inserting or EntryState.Updating:
+                case EntryState.Inserting:
+                    _entries.MarkLoaded(index, TPersistence.Capture(_entries.EntityAt(index)));
+                    _pendingWrites--;
+
+                    break;
+                case EntryState.Updating:
+                    // The row now holds the next version: the entity moves to it before the
+                    // snapshot, so the next update checks the value the database has (ADR-0010).
+                    TPersistence.AdvanceVersion(_entries.EntityAt(index));
                     _entries.MarkLoaded(index, TPersistence.Capture(_entries.EntityAt(index)));
                     _pendingWrites--;
 

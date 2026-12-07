@@ -64,6 +64,10 @@ public sealed class EntityTrackerLoadTests
 
         public static void BindUpdate(Widget entity, ColumnSet changes, ParameterSink sink) { }
 
+        public static void BindVersion(Widget entity, ParameterSink sink) { }
+
+        public static void AdvanceVersion(Widget entity) { }
+
         public static EntityAssociations Associations => EntityAssociations.None;
 
         public static void AttachLoaders(

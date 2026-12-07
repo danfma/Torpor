@@ -499,9 +499,11 @@ internal sealed class Session
                 _implicitTransaction.EnsureStarted();
             }
 
+            var several = writes.HasNext();
+
             var execution = _writeExecutions.For(
-                writes.HasNext(),
-                intoImplicitTransaction || _transaction is not null
+                several,
+                InTransactionFor(several, writes, first, intoImplicitTransaction)
             );
 
             execution.Execute(this, ref writes, first);
@@ -551,9 +553,11 @@ internal sealed class Session
                     .ConfigureAwait(false);
             }
 
+            var several = writes.HasNext();
+
             var execution = _writeExecutions.For(
-                writes.HasNext(),
-                intoImplicitTransaction || _transaction is not null
+                several,
+                InTransactionFor(several, writes, first, intoImplicitTransaction)
             );
 
             await execution
@@ -574,6 +578,26 @@ internal sealed class Session
             _connection.Guard.Exit();
         }
     }
+
+    /// <summary>
+    /// Whether a flush is sent as if inside a transaction: the user's transaction, the implicit one the
+    /// caller asked for, or, for several writes of which one is an update or a delete of a versioned
+    /// type, the implicit one: a stale write is 0 rows and not an error, so a batch outside a
+    /// transaction would already have committed the others (ADR-0010, Decision 3).
+    /// </summary>
+    private bool InTransactionFor(
+        bool several,
+        in PendingWriteCursor writes,
+        in PendingWrite first,
+        bool intoImplicitTransaction
+    ) =>
+        intoImplicitTransaction
+        || _transaction is not null
+        || (several && _trackers.HasVersioned && HasCheckedWrite(writes, first));
+
+    /// <summary>Whether the flush has an update or a delete of a versioned type, the first write included.</summary>
+    private static bool HasCheckedWrite(in PendingWriteCursor writes, in PendingWrite first) =>
+        first.Tracker.ChecksRows(first.Kind) || writes.HasCheckedWrite();
 
     /// <summary>
     /// The collection cascade pass of a flush (ADR-0009, Decision 5), before the statement guard is

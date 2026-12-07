@@ -18,7 +18,8 @@ namespace Torpor.Samples.Tests.Sessions;
 /// </summary>
 public sealed class SessionDeleteTests
 {
-    private const string DeleteOrder = "DELETE FROM \"orders\" WHERE \"id\" = $1";
+    private const string DeleteOrder =
+        "DELETE FROM \"orders\" WHERE \"id\" = $1 AND \"version\" = $2";
 
     private static readonly Guid Id = Guid.Parse("6f9619ff-8b86-d011-b42d-00c04fc964ff");
     private static readonly Guid SecondId = Guid.Parse("7f9619ff-8b86-d011-b42d-00c04fc964ff");
@@ -48,7 +49,7 @@ public sealed class SessionDeleteTests
         await Assert.That(commands).Count().IsEqualTo(3);
         await Assert.That(commands[1].Sql).IsEqualTo(SessionScenario.SelectOrderLines);
         await Assert.That(commands[2].Sql).IsEqualTo(DeleteOrder);
-        await Assert.That(commands[2].ParameterText).IsEqualTo($"Guid:{Id}");
+        await Assert.That(commands[2].ParameterText).IsEqualTo($"Guid:{Id} | Int32:3");
         await Assert.That(commands[2].InTransaction).IsFalse();
         await Assert.That(scenario.Database.Events).IsEqualTo("open");
     }
@@ -192,7 +193,9 @@ public sealed class SessionDeleteTests
 
         await Assert
             .That(scenario.Database.Commands[1].Sql)
-            .IsEqualTo("UPDATE \"orders\" SET \"notes\" = $1 WHERE \"id\" = $2");
+            .IsEqualTo(
+                "UPDATE \"orders\" SET \"notes\" = $1, \"version\" = $2 WHERE \"id\" = $3 AND \"version\" = $4"
+            );
     }
 
     [Test]
@@ -240,7 +243,9 @@ public sealed class SessionDeleteTests
             .That(scenario.Database.Commands[0].Sql)
             .IsEqualTo(SessionScenario.SelectOrderLines);
         await Assert.That(scenario.Database.Commands[1].Sql).IsEqualTo(DeleteOrder);
-        await Assert.That(scenario.Database.Commands[1].ParameterText).IsEqualTo($"Guid:{Id}");
+        await Assert
+            .That(scenario.Database.Commands[1].ParameterText)
+            .IsEqualTo($"Guid:{Id} | Int32:0");
     }
 
     [Test]
@@ -449,7 +454,9 @@ public sealed class SessionDeleteTests
     [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
-    public async Task AnAtomicBatchHoldsTheInsertTheUpdateAndTheDeleteInOrder(SessionApi api)
+    public async Task ABatchWithAVersionedUpdateAndDeleteHoldsThemInOrderInTheImplicitTransaction(
+        SessionApi api
+    )
     {
         var scenario = new SessionScenario(batching: WriteBatching.Atomic);
 
@@ -472,12 +479,13 @@ public sealed class SessionDeleteTests
         await Assert.That(scenario.Database.Batches).IsEqualTo(1);
         await Assert.That(writes).Count().IsEqualTo(3);
         await Assert
-            .That(writes.All(command => command is { InBatch: true, InTransaction: false }))
+            .That(writes.All(command => command is { InBatch: true, InTransaction: true }))
             .IsTrue();
         await Assert.That(writes[0].Sql).StartsWith("INSERT INTO \"labels\"");
         await Assert.That(writes[1].Sql).StartsWith("UPDATE \"orders\"");
         await Assert.That(writes[2].Sql).IsEqualTo(DeleteOrder);
-        await Assert.That(scenario.Database.Events).IsEqualTo("open");
+        // The orders are versioned, so the batch goes through the implicit transaction (ADR-0010).
+        await Assert.That(scenario.Database.Events).IsEqualTo("open,begin,commit");
     }
 
     [Test]
@@ -650,7 +658,9 @@ public sealed class SessionDeleteTests
             .That(scenario.Database.Commands[1].Sql)
             .IsEqualTo(SessionScenario.SelectOrderLines);
         await Assert.That(scenario.Database.Commands[2].Sql).IsEqualTo(DeleteOrder);
-        await Assert.That(scenario.Database.Commands[2].ParameterText).IsEqualTo($"Guid:{Id}");
+        await Assert
+            .That(scenario.Database.Commands[2].ParameterText)
+            .IsEqualTo($"Guid:{Id} | Int32:3");
     }
 
     [Test]

@@ -10,7 +10,7 @@ namespace Ordering.App;
 
 /// <summary>
 /// The life of one order through the public session API: create, reload, change, delete, roll back, and an
-/// order that points to a customer, and an order with lines. Each
+/// order that points to a customer, an order with lines, and an update another session already made stale. Each
 /// step prints a line and checks what it observed, so a mismatch fails the run.
 /// </summary>
 /// <remarks>The steps use the async API; every call has a synchronous twin (Get, Flush, Commit...).</remarks>
@@ -32,6 +32,7 @@ public sealed class OrderWalkthrough(SessionFactory sessions)
         await AnnotateAsync(order.Id);
         await VerifyAnnotationAsync(order.Id);
         await DeleteOrderAsync(order.Id);
+        await RefuseAStaleUpdateAsync();
         await RollBackAnotherOrderAsync();
         await OrderForACustomerAsync();
         await OrderWithLinesAsync();
@@ -123,6 +124,74 @@ public sealed class OrderWalkthrough(SessionFactory sessions)
         );
 
         Report("Looked it up in a new session: it is gone");
+    }
+
+    // Orders are versioned: two sessions load the same order, the first one's update wins, and the second
+    // one's is refused instead of overwriting it (optimistic concurrency, ADR-0010).
+    private async Task RefuseAStaleUpdateAsync()
+    {
+        var contested = new Order(
+            OrderId.From(Guid.NewGuid()),
+            OrderNumber.From("2026-0004"),
+            Money.From(30m, CurrencyCode.From("BRL"))
+        );
+
+        await using (var seed = sessions.OpenSession())
+        {
+            seed.Add(contested);
+
+            await seed.FlushAsync();
+        }
+
+        await using var first = sessions.OpenSession();
+        await using var second = sessions.OpenSession();
+
+        var winner = Expect.Found(
+            await first.GetAsync<Order, OrderId>(contested.Id),
+            "Order not found."
+        );
+
+        var loser = Expect.Found(
+            await second.GetAsync<Order, OrderId>(contested.Id),
+            "Order not found."
+        );
+
+        winner.Annotate("Updated first");
+        await first.FlushAsync();
+
+        Expect.That(
+            winner.Version == 1,
+            $"The first update should have made version 1, not {winner.Version}."
+        );
+
+        Report("Two sessions loaded an order; the first updated it and its version became 1");
+
+        loser.Annotate("Updated second");
+
+        try
+        {
+            await second.FlushAsync();
+
+            throw new ExpectationFailedException("The stale update was not refused.");
+        }
+        catch (StaleObjectStateException stale)
+        {
+            Expect.That(stale.Identifier.Equals(contested.Id), "The refusal names another order.");
+        }
+
+        await using var check = sessions.OpenSession();
+
+        var stored = Expect.Found(
+            await check.GetAsync<Order, OrderId>(contested.Id),
+            "Order not found."
+        );
+
+        Expect.That(stored.Notes == "Updated first", "The refused update overwrote the first one.");
+        Expect.That(stored.Version == 1, "The refused update changed the stored version.");
+
+        Report(
+            "The second session's update was refused (StaleObjectStateException); the first one's stands"
+        );
     }
 
     // The order is flushed inside the transaction, so it reaches the database before the rollback

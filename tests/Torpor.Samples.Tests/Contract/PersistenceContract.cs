@@ -51,6 +51,11 @@ internal static class PersistenceContract<TPersistence, TEntity, TId, TSnapshot>
     public static void BindUpdate(TEntity entity, ColumnSet changes, ParameterSink sink) =>
         TPersistence.BindUpdate(entity, changes, sink);
 
+    public static void BindVersion(TEntity entity, ParameterSink sink) =>
+        TPersistence.BindVersion(entity, sink);
+
+    public static void AdvanceVersion(TEntity entity) => TPersistence.AdvanceVersion(entity);
+
     public static void Verify() => TPersistence.Verify();
 
     /// <summary>The changed ordinals of <paramref name="entity"/>, ascending, comma-separated.</summary>

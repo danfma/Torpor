@@ -20,6 +20,7 @@ internal sealed class FakeDatabase(bool supportsBatches = false)
     private readonly List<ExecutedCommand> _persisted = [];
     private readonly List<ExecutedCommand> _uncommitted = [];
     private readonly List<string> _events = [];
+    private readonly Queue<int> _affectedRows = new();
 
     private int _commandsBeforeFailure = -1;
     private Exception? _failure;
@@ -132,6 +133,22 @@ internal sealed class FakeDatabase(bool supportsBatches = false)
     }
 
     /// <summary>Makes the next connection open throw, as a database that is down would.</summary>
+    /// <summary>
+    /// Scripts the rows the next write commands affect, one number per command in execution order; a
+    /// command with none scripted affects one row.
+    /// </summary>
+    /// <param name="rows">The affected-row counts.</param>
+    public void AffectsRows(params int[] rows)
+    {
+        foreach (var count in rows)
+        {
+            _affectedRows.Enqueue(count);
+        }
+    }
+
+    /// <summary>The rows the command that just executed affected.</summary>
+    public int NextAffectedRows() => _affectedRows.TryDequeue(out var rows) ? rows : 1;
+
     public void FailsOpen() => _failsOpen = true;
 
     /// <summary>

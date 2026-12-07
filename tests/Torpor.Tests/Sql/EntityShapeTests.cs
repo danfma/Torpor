@@ -90,4 +90,38 @@ public sealed class EntityShapeTests
     }
 
     private static int[] Ints(params int[] values) => values;
+
+    [Test]
+    public async Task ExposesTheVersionColumnOfAVersionedShape()
+    {
+        var shape = EntityShape.Create("ledgers", ["id", "version", "name"], ["id"], "version");
+
+        await Assert.That(shape.VersionOrdinal).IsEqualTo(1);
+        await Assert.That(shape.IsVersioned).IsTrue();
+    }
+
+    [Test]
+    public async Task HasNoVersionWhenNoneIsGiven()
+    {
+        var shape = EntityShape.Create("widgets", ["id", "name"], ["id"]);
+
+        await Assert.That(shape.VersionOrdinal).IsEqualTo(-1);
+        await Assert.That(shape.IsVersioned).IsFalse();
+    }
+
+    [Test]
+    public async Task RejectsAVersionColumnThatIsNotAColumn()
+    {
+        await Assert
+            .That(() => EntityShape.Create("ledgers", ["id", "name"], ["id"], "version"))
+            .Throws<ArgumentException>();
+    }
+
+    [Test]
+    public async Task RejectsTheKeyAsTheVersionColumn()
+    {
+        await Assert
+            .That(() => EntityShape.Create("ledgers", ["id", "name"], ["id"], "id"))
+            .Throws<ArgumentException>();
+    }
 }
