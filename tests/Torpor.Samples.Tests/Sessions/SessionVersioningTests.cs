@@ -199,6 +199,30 @@ public sealed class SessionVersioningTests
         await Assert.That(scenario.Database.Commands.Count(c => c.Sql == UpdateOrder)).IsEqualTo(2);
     }
 
+    /// <summary>
+    /// ADR-0010, Decision 4: a stale flush leaves its writes pending, so under
+    /// <see cref="FlushMode.Auto"/> every native statement flushes first and throws again. The
+    /// recovery is a new session.
+    /// </summary>
+    [Test]
+    public async Task ANativeStatementAfterAStaleFlushFlushesAgainAndThrowsAgain()
+    {
+        var scenario = new SessionScenario();
+
+        scenario.Database.ReturnsRow(OrderRows.Columns(Id, "draft", "fragile", null));
+
+        await using var session = scenario.Factory.OpenSession();
+        var order = session.Get<Order, OrderId>(OrderId.From(Id));
+
+        order!.Annotate("changed");
+        scenario.Database.AffectsRows(0, 0);
+
+        await Assert.That(() => session.Flush()).Throws<StaleObjectStateException>();
+        await Assert
+            .That(() => session.CreateSQLQuery($"SELECT 1").ExecuteUpdate())
+            .Throws<StaleObjectStateException>();
+    }
+
     [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
@@ -372,7 +396,6 @@ public sealed class SessionVersioningTests
         session.Add(order);
         await session.Flush(api);
 
-        scenario.Database.AffectsRows();
         order.AddLine(new OrderLine(Guid.NewGuid(), "pen", 2));
         await session.Flush(api);
 

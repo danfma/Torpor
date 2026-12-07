@@ -132,7 +132,6 @@ internal sealed class FakeDatabase(bool supportsBatches = false)
         _failureBreaksConnection = breaksConnection;
     }
 
-    /// <summary>Makes the next connection open throw, as a database that is down would.</summary>
     /// <summary>
     /// Scripts the rows the next write commands affect, one number per command in execution order; a
     /// command with none scripted affects one row.
@@ -149,6 +148,7 @@ internal sealed class FakeDatabase(bool supportsBatches = false)
     /// <summary>The rows the command that just executed affected.</summary>
     public int NextAffectedRows() => _affectedRows.TryDequeue(out var rows) ? rows : 1;
 
+    /// <summary>Makes the next connection open throw, as a database that is down would.</summary>
     public void FailsOpen() => _failsOpen = true;
 
     /// <summary>
