@@ -23,6 +23,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- The layout contract of LazyRef, one source for both analyzers (see the file). -->
+    <Compile Include="..\Shared\LazyRefLayout.cs" Link="Shared\LazyRefLayout.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <InternalsVisibleTo Include="Torpor.Generators.Tests" />
   </ItemGroup>
 </Project>

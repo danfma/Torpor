@@ -160,6 +160,40 @@ public sealed class LazyRefTests
         await Assert.That(await LazyRefHarness.AnalyzerIds(output)).IsEmpty();
     }
 
+    [Test]
+    [Arguments("public LazyRef<Customer, int> Customer { get; set; }")]
+    [Arguments("public LazyRef<Customer, int> Customer { get; private set; }")]
+    [Arguments("public LazyRef<Customer, int> Customer { get; }")]
+    public async Task AutoPropertyIsReportedAsTorp0032(string property)
+    {
+        var (output, _) = LazyRefHarness.Generate("Shop", null, Customer, Order(property));
+
+        await Assert.That(await LazyRefHarness.AnalyzerIds(output)).IsEquivalentTo(["TORP0032"]);
+    }
+
+    [Test]
+    public async Task APropertyThatIsNotAnAutoPropertyOrNotALazyRefIsNotReported()
+    {
+        var (output, _) = LazyRefHarness.Generate(
+            "Shop",
+            null,
+            Customer,
+            Order(
+                """
+                private LazyRef<Customer, int> _held;
+
+                    public Customer Held => _held.Value!;
+
+                    public int HeldId => _held.Id;
+
+                    public string Label { get; set; } = "";
+                """
+            )
+        );
+
+        await Assert.That(await LazyRefHarness.AnalyzerIds(output)).IsEmpty();
+    }
+
     private static string Order(string modifiers) => $$"""
         using Shop.LazyLoading;
 
@@ -167,9 +201,15 @@ public sealed class LazyRefTests
 
         public sealed class Order
         {
-            {{modifiers}} LazyRef<Customer, int> _customer;
+            {{Member(modifiers)}}
         }
         """;
+
+    /// <summary>A field when only modifiers are given, otherwise the member declarations as written.</summary>
+    private static string Member(string declaration) =>
+        declaration.Contains("LazyRef<")
+            ? declaration
+            : $"{declaration} LazyRef<Customer, int> _customer;";
 
     /// <summary>The closed generated struct over (string, int), from an assembly of its own.</summary>
     private static Type Reference()

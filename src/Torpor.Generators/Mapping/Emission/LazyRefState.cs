@@ -1,4 +1,5 @@
 using Torpor.Generators.Emission;
+using Torpor.Layout;
 
 namespace Torpor.Generators.Mapping.Emission;
 
@@ -30,13 +31,13 @@ internal static class LazyRefState
             "    where T : class",
             $"    where TId : notnull, {GeneratedSyntax.IEquatable}<TId>",
         ]);
-        code.Line(GeneratedSyntax.FieldAccessorAttribute("_id"));
+        code.Line(GeneratedSyntax.FieldAccessorAttribute(LazyRefLayout.IdField));
         code.Line($"public static extern ref TId {Id}({reference});");
         code.Line();
-        code.Line(GeneratedSyntax.FieldAccessorAttribute("_hasId"));
+        code.Line(GeneratedSyntax.FieldAccessorAttribute(LazyRefLayout.HasIdField));
         code.Line($"public static extern ref bool {HasId}({reference});");
         code.Line();
-        code.Line(GeneratedSyntax.FieldAccessorAttribute("_loader"));
+        code.Line(GeneratedSyntax.FieldAccessorAttribute(LazyRefLayout.LoaderField));
         code.Line(
             $"public static extern ref {GeneratedSyntax.Func}<TId, T?>? {Loader}({reference});"
         );

@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using Microsoft.CodeAnalysis;
+using Torpor.Layout;
 
 namespace Torpor.Generators.Mapping.Reading;
 
@@ -13,10 +14,6 @@ namespace Torpor.Generators.Mapping.Reading;
 /// </summary>
 internal static class LazyRefs
 {
-    private const string TypeName = "LazyRef";
-
-    private const string NamespaceName = "LazyLoading";
-
     /// <summary>The generated structs of the assembly; one is expected.</summary>
     public static IReadOnlyList<INamedTypeSymbol> In(IAssemblySymbol assembly)
     {
@@ -33,18 +30,19 @@ internal static class LazyRefs
     /// </summary>
     public static bool HasExpectedLayout(INamedTypeSymbol lazyRef) =>
         lazyRef.IsValueType
-        && FieldOf(lazyRef, "_id") is { Type: ITypeParameterSymbol { Ordinal: 1 } }
-        && FieldOf(lazyRef, "_hasId") is { Type.SpecialType: SpecialType.System_Boolean }
-        && FieldOf(lazyRef, "_loader") is { Type: INamedTypeSymbol loader }
+        && FieldOf(lazyRef, LazyRefLayout.IdField) is { Type: ITypeParameterSymbol { Ordinal: 1 } }
+        && FieldOf(lazyRef, LazyRefLayout.HasIdField)
+            is { Type.SpecialType: SpecialType.System_Boolean }
+        && FieldOf(lazyRef, LazyRefLayout.LoaderField) is { Type: INamedTypeSymbol loader }
         && IsLoaderOf(loader)
-        && PropertyOf(lazyRef, "HasValue") is not null
-        && PropertyOf(lazyRef, "Id") is not null;
+        && PropertyOf(lazyRef, LazyRefLayout.HasValueProperty) is not null
+        && PropertyOf(lazyRef, LazyRefLayout.IdProperty) is not null;
 
     private static void Collect(INamespaceSymbol @namespace, List<INamedTypeSymbol> found)
     {
-        if (@namespace.Name == NamespaceName)
+        if (@namespace.Name == LazyRefLayout.NamespaceName)
         {
-            found.AddRange(@namespace.GetTypeMembers(TypeName, 2));
+            found.AddRange(@namespace.GetTypeMembers(LazyRefLayout.TypeName, LazyRefLayout.Arity));
         }
 
         foreach (var child in @namespace.GetNamespaceMembers())

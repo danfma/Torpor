@@ -1,26 +1,27 @@
 using System.Collections.Immutable;
+using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
+using Torpor.Layout;
 
 namespace Torpor.Domain.LazyLoading;
 
 /// <summary>
-/// Reports TORP0032: a <c>readonly</c> <c>LazyRef&lt;,&gt;</c> field. Its <c>Value</c> would run on a
-/// defensive copy and reload on every access, a silent N+1 (ADR-0001). It lives here because only the
-/// domain-side analyzer sees the private fields of the domain (ADR-0003).
+/// Reports TORP0032: a <c>LazyRef&lt;,&gt;</c> that is <c>readonly</c> or an auto-property. The first
+/// runs <c>Value</c> on a defensive copy; the second returns a copy, whose cache is lost with it: either
+/// way the target reloads on every access, a silent N+1 (ADR-0001). It lives here because only the
+/// domain-side analyzer sees the private members of the domain (ADR-0003).
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class LazyRefFieldAnalyzer : DiagnosticAnalyzer
 {
     /// <summary>The id of the rule.</summary>
-    public const string ReadonlyFieldId = "TORP0032";
+    public const string CopiedLazyRefId = "TORP0032";
 
-    private const string LazyRefMetadataName = "LazyRef`2";
-
-    private static readonly DiagnosticDescriptor ReadonlyField = new(
-        ReadonlyFieldId,
-        "LazyRef field is readonly",
-        "Field '{0}' is a readonly LazyRef: its Value would run on a copy and reload the target on every access; declare it without readonly",
+    private static readonly DiagnosticDescriptor CopiedLazyRef = new(
+        CopiedLazyRefId,
+        "LazyRef is readonly or an auto-property",
+        "{0} '{1}' holds a LazyRef that would be used through a copy, so its Value reloads the target on every access; declare a plain field that is not readonly, and expose the target through your own property",
         "Torpor.Domain",
         DiagnosticSeverity.Error,
         isEnabledByDefault: true
@@ -28,7 +29,7 @@ public sealed class LazyRefFieldAnalyzer : DiagnosticAnalyzer
 
     /// <inheritdoc/>
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } =
-    [ReadonlyField];
+    [CopiedLazyRef];
 
     /// <inheritdoc/>
     public override void Initialize(AnalysisContext context)
@@ -36,6 +37,7 @@ public sealed class LazyRefFieldAnalyzer : DiagnosticAnalyzer
         context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
         context.EnableConcurrentExecution();
         context.RegisterSymbolAction(AnalyzeField, SymbolKind.Field);
+        context.RegisterSymbolAction(AnalyzeProperty, SymbolKind.Property);
     }
 
     private static void AnalyzeField(SymbolAnalysisContext context)
@@ -44,19 +46,39 @@ public sealed class LazyRefFieldAnalyzer : DiagnosticAnalyzer
 
         if (field.IsReadOnly && IsLazyRef(field.Type))
         {
-            context.ReportDiagnostic(
-                Diagnostic.Create(ReadonlyField, field.Locations[0], field.Name)
-            );
+            Report(context, field, "Readonly field");
         }
     }
+
+    private static void AnalyzeProperty(SymbolAnalysisContext context)
+    {
+        var property = (IPropertySymbol)context.Symbol;
+
+        if (IsLazyRef(property.Type) && IsAutoProperty(property))
+        {
+            Report(context, property, "Auto-property");
+        }
+    }
+
+    private static void Report(SymbolAnalysisContext context, ISymbol member, string kind) =>
+        context.ReportDiagnostic(
+            Diagnostic.Create(CopiedLazyRef, member.Locations[0], kind, member.Name)
+        );
+
+    /// <summary>An auto-property is the one whose compiler-generated backing field names it.</summary>
+    private static bool IsAutoProperty(IPropertySymbol property) =>
+        property
+            .ContainingType.GetMembers()
+            .OfType<IFieldSymbol>()
+            .Any(field => SymbolEqualityComparer.Default.Equals(field.AssociatedSymbol, property));
 
     private static bool IsLazyRef(ITypeSymbol type) =>
         type
             is INamedTypeSymbol
             {
                 IsValueType: true,
-                Arity: 2,
-                MetadataName: LazyRefMetadataName,
-                ContainingNamespace.Name: LazyRefSource.NamespaceSuffix
+                Arity: LazyRefLayout.Arity,
+                MetadataName: LazyRefLayout.MetadataName,
+                ContainingNamespace.Name: LazyRefLayout.NamespaceName
             };
 }

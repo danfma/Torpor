@@ -5,4 +5,4 @@
 
 Rule ID | Category | Severity | Notes
 --------|----------|----------|-------
-TORP0032 | Torpor.Domain | Error | LazyRef field is readonly
+TORP0032 | Torpor.Domain | Error | LazyRef is readonly or an auto-property
