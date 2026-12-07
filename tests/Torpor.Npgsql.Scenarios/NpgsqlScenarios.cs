@@ -1066,7 +1066,8 @@ public abstract class NpgsqlScenarios
         session.Delete(NewOrder(id));
         await session.Flush(api);
 
-        await Assert.That(scenario.Statements).IsEqualTo(DeleteOrder);
+        // The cascade first loads the lines the database holds for the instance, then the DELETE.
+        await Assert.That(scenario.Statements).EndsWith(DeleteOrder);
         await Assert.That(await scenario.Orders.FindAsync(id)).IsNull();
     }
 

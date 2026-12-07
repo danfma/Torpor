@@ -163,6 +163,31 @@ public sealed class OneToManyReference(ReferenceDatabase database)
     }
 
     [Test]
+    public async Task DeletingAParentWithOrphanDeleteAlsoDeletesTheItemsRemovedFromItsCollectionBefore()
+    {
+        var variant = BasketVariant.InverseOrphan;
+        var basketId = Guid.NewGuid();
+        var kept = Guid.NewGuid();
+        var removed = Guid.NewGuid();
+
+        await SeedBasketWithItemsAsync(variant, basketId, kept, removed);
+
+        using (var session = database.BasketSessions(variant).OpenSession())
+        {
+            using var transaction = session.BeginTransaction();
+            var basket = session.Get<Basket>(basketId);
+
+            basket.Remove(basket.Items.Single(item => item.Id == removed));
+            session.Delete(basket);
+            transaction.Commit();
+        }
+
+        await Assert.That(await database.RowExistsAsync(variant.ItemTable, removed)).IsFalse();
+        await Assert.That(await database.RowExistsAsync(variant.ItemTable, kept)).IsFalse();
+        await Assert.That(await database.RowExistsAsync(variant.BasketTable, basketId)).IsFalse();
+    }
+
+    [Test]
     public async Task ReplacingTheCollectionOfALoadedParentWithOrphanDeleteFailsTheFlush()
     {
         var variant = BasketVariant.InverseOrphan;

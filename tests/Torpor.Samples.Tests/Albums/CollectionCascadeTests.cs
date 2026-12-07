@@ -694,4 +694,67 @@ public sealed class CollectionCascadeTests
             .And.WithMessageContaining("Set both sides");
         await Assert.That(scenario.Database.Commands).IsEmpty();
     }
+
+    [Test]
+    public async Task AnAddThatFailsLeavesTheEntityUntracked()
+    {
+        var scenario = Open();
+
+        await using var session = scenario.Factory.OpenSession();
+        var first = new Album(AlbumId, "Kind");
+        var second = new Album(OtherAlbumId, "Blue");
+
+        first.AddTrack(new Track(Id(1), "So What"));
+        session.Add(first);
+        first.ShareTracksWith(second);
+
+        await Assert
+            .That(() => session.Add(second))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("must not be shared");
+
+        session.Flush();
+
+        await Assert.That(Written(scenario).SequenceEqual([InsertAlbum, InsertTrack])).IsTrue();
+    }
+
+    [Test]
+    public async Task ADeleteThatFailsLeavesTheEntityUntracked()
+    {
+        var scenario = Open();
+
+        await using var session = scenario.Factory.OpenSession();
+        var first = new Album(AlbumId, "Kind");
+        var second = new Album(OtherAlbumId, "Blue");
+
+        first.AddTrack(new Track(Id(1), "So What"));
+        session.Add(first);
+        first.ShareTracksWith(second);
+
+        await Assert
+            .That(() => session.Delete(second))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("must not be shared");
+
+        session.Flush();
+
+        await Assert.That(Written(scenario).SequenceEqual([InsertAlbum, InsertTrack])).IsTrue();
+    }
+
+    [Test]
+    public async Task ReplacingTheFieldOfANewParentThatDeletesOrphansWrapsTheNewList()
+    {
+        var scenario = Open();
+
+        await using var session = scenario.Factory.OpenSession();
+        var album = new Album(AlbumId, "Kind");
+        var track = new Track(Id(1), "So What");
+
+        session.Add(album);
+        track.PlaceOn(album);
+        album.ReplaceTracks([track]);
+        session.Flush();
+
+        await Assert.That(Written(scenario).SequenceEqual([InsertAlbum, InsertTrack])).IsTrue();
+    }
 }

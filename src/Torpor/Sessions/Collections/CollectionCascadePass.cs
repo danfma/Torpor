@@ -125,7 +125,14 @@ internal sealed class CollectionCascadePass
 
                 break;
             default:
-                CascadeMembership(loader, ref field, visit.Owner, ownerId, backReference);
+                CascadeMembership(
+                    loader,
+                    ref field,
+                    visit.Owner,
+                    visit.Mode == CascadeMode.Added,
+                    ownerId,
+                    backReference
+                );
 
                 break;
         }
@@ -160,13 +167,14 @@ internal sealed class CollectionCascadePass
         CollectionLoader<TChild> loader,
         ref IList<TChild> field,
         object owner,
+        bool ownerIsNew,
         TOwnerId ownerId,
         Func<TChild, BackReference<TOwnerId>> backReference
     )
         where TChild : class
         where TOwnerId : notnull, IEquatable<TOwnerId>
     {
-        var bag = OwnBag(loader, ref field, owner);
+        var bag = OwnBag(loader, ref field, owner, ownerIsNew);
 
         if (!bag.Modified)
         {
@@ -250,8 +258,10 @@ internal sealed class CollectionCascadePass
 
     /// <summary>
     /// The delete cascade of a removed owner: its members are deleted, the collection loaded
-    /// between rounds if it is not. A member that was only queued on an unloaded collection and the
-    /// session never tracked was never inserted, so there is no row to delete.
+    /// between rounds if it is not, and so are the orphans the collection held when it was loaded
+    /// or last flushed, whether or not it cascades Remove. A member the session does not track was
+    /// not loaded and not inserted, whether the collection was read or not (a member queued on an
+    /// unloaded collection, or added to a loaded one), so there is no row to delete.
     /// </summary>
     private void RemoveMembers<TChild>(
         CollectionLoader<TChild> loader,
@@ -260,20 +270,36 @@ internal sealed class CollectionCascadePass
     )
         where TChild : class
     {
-        if ((loader.Cascade & Cascade.Remove) == 0)
+        var removesMembers = (loader.Cascade & Cascade.Remove) != 0;
+
+        if (!removesMembers && !loader.KeepsSnapshot)
         {
             return;
         }
 
-        var bag = OwnBag(loader, ref field, owner);
+        var bag = OwnBag(loader, ref field, owner, ownerIsNew: false);
 
-        if (!bag.IsInitialized)
+        if (removesMembers && !bag.IsInitialized)
         {
             _toLoad.Add(bag);
 
             return;
         }
 
+        if (removesMembers)
+        {
+            DeleteTrackedMembers(bag);
+        }
+
+        if (loader.KeepsSnapshot)
+        {
+            DeleteOrphans(bag);
+        }
+    }
+
+    private void DeleteTrackedMembers<TChild>(PersistentBag<TChild> bag)
+        where TChild : class
+    {
         if (bag.Members is not { } members)
         {
             return;
@@ -285,19 +311,17 @@ internal sealed class CollectionCascadePass
         {
             var member = members[position];
 
-            if (tracker.StandingOf(member) == EntityStanding.Untracked && bag.WasQueued(member))
+            if (tracker.StandingOf(member) != EntityStanding.Untracked)
             {
-                continue;
+                DeleteMember(tracker, member);
             }
-
-            DeleteMember(tracker, member);
         }
     }
 
     /// <summary>
     /// The delete cascade of an owner that was new and is forgotten: no row exists, so only the
-    /// members the session tracks are deleted (new ones are forgotten, their inserts cancelled) and
-    /// nothing loads or throws.
+    /// members the session tracks as new are deleted (forgotten, their inserts cancelled) and
+    /// nothing loads or throws. A loaded member the domain moved into the owner keeps its row.
     /// </summary>
     private void CancelMembers<TChild>(
         CollectionLoader<TChild> loader,
@@ -324,7 +348,7 @@ internal sealed class CollectionCascadePass
         {
             var member = members[position];
 
-            if (tracker.StandingOf(member) != EntityStanding.Untracked)
+            if (tracker.StandingOf(member) == EntityStanding.New)
             {
                 DeleteMember(tracker, member);
             }
@@ -346,13 +370,15 @@ internal sealed class CollectionCascadePass
     private static PersistentBag<TChild> OwnBag<TChild>(
         CollectionLoader<TChild> loader,
         ref IList<TChild> field,
-        object owner
+        object owner,
+        bool ownerIsNew
     )
         where TChild : class
     {
         // A replaced list. Under orphan deletion the old members' fate is unknown, which NHibernate
-        // refuses too; otherwise the new list is the collection and the old rows stay.
-        if (field is not PersistentBag<TChild> && loader.KeepsSnapshot)
+        // refuses too; otherwise the new list is the collection and the old rows stay. A new owner
+        // has no old rows, so there is nothing to orphan.
+        if (field is not PersistentBag<TChild> && loader.KeepsSnapshot && !ownerIsNew)
         {
             throw Replaced(loader, owner);
         }

@@ -14,13 +14,14 @@ public static class CollectionAttachment
     /// <summary>
     /// Puts a <see cref="PersistentBag{T}"/> in a collection field: an uninitialized one for a loaded
     /// entity, whose domain-built list is discarded; one that wraps the domain's list for an added
-    /// entity, so its members are kept and nothing loads.
+    /// entity, so its members are kept and nothing loads; an uninitialized one for an instance the
+    /// session never saw and deletes, so the delete cascade loads the children the database holds.
     /// </summary>
     /// <typeparam name="T">The member entity.</typeparam>
     /// <param name="field">The collection field of the entity.</param>
     /// <param name="owner">The entity that owns the field.</param>
     /// <param name="loader">The session's loader of the collection edge.</param>
-    /// <param name="origin">Whether the entity was loaded or added.</param>
+    /// <param name="origin">Whether the entity was loaded, added, or is an instance the session never saw that is being deleted.</param>
     /// <remarks>
     /// A bag of another session, in an entity this session meets through <c>Add</c> or the delete of an
     /// instance it never saw, is replaced by one of this session over the same members.
@@ -34,13 +35,22 @@ public static class CollectionAttachment
     )
         where T : class
     {
-        if (origin == EntityOrigin.Loaded)
+        switch (origin)
         {
-            field = new PersistentBag<T>(owner, loader, items: null, modified: false);
+            case EntityOrigin.Loaded:
+                field = new PersistentBag<T>(owner, loader, items: null, modified: false);
 
-            return;
+                break;
+            case EntityOrigin.Unseen:
+                PersistentBag<T>.AdoptUnseen(ref field, owner, loader);
+
+                break;
+            case EntityOrigin.Added:
+                PersistentBag<T>.AdoptAdded(ref field, owner, loader);
+
+                break;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(origin), origin, null);
         }
-
-        PersistentBag<T>.Adopt(ref field, owner, loader);
     }
 }

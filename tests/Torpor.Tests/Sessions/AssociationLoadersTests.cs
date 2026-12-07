@@ -12,8 +12,8 @@ namespace Torpor.Tests.Sessions;
 public sealed class AssociationLoadersTests
 {
     private static readonly EntityAssociations TwoReferences = EntityAssociations.Create([
-        new ManyToOneEdge(typeof(Customer)),
-        new ManyToOneEdge(typeof(Customer)),
+        new ManyToOneEdge(typeof(Customer), "customer_id"),
+        new ManyToOneEdge(typeof(Customer), "billing_customer_id"),
     ]);
 
     [Test]

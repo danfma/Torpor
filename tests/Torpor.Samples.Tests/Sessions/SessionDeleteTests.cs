@@ -226,14 +226,21 @@ public sealed class SessionDeleteTests
     public async Task DeletingAnUntrackedInstanceDeletesItByIdentifier(SessionApi api)
     {
         var scenario = new SessionScenario();
+
+        // The instance's lines are not trusted to be the database's: the cascade loads them.
+        scenario.Database.ReturnsNoOrderLines();
+
         await using var session = scenario.Factory.OpenSession();
 
         session.Delete(SessionScenario.NewOrder(Id));
         await session.Flush(api);
 
-        await Assert.That(scenario.Database.Commands).Count().IsEqualTo(1);
-        await Assert.That(scenario.Database.Commands[0].Sql).IsEqualTo(DeleteOrder);
-        await Assert.That(scenario.Database.Commands[0].ParameterText).IsEqualTo($"Guid:{Id}");
+        await Assert.That(scenario.Database.Commands).Count().IsEqualTo(2);
+        await Assert
+            .That(scenario.Database.Commands[0].Sql)
+            .IsEqualTo(SessionScenario.SelectOrderLines);
+        await Assert.That(scenario.Database.Commands[1].Sql).IsEqualTo(DeleteOrder);
+        await Assert.That(scenario.Database.Commands[1].ParameterText).IsEqualTo($"Guid:{Id}");
     }
 
     [Test]

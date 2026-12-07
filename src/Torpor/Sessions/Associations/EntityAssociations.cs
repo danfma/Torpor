@@ -56,10 +56,10 @@ public sealed class EntityAssociations
     {
         foreach (var edge in manyToOne)
         {
-            if (edge.Target is null)
+            if (edge.Target is null || string.IsNullOrWhiteSpace(edge.Column))
             {
                 throw new ArgumentException(
-                    "An association edge must name its target.",
+                    "An association edge must name its target and the column that holds the key.",
                     nameof(manyToOne)
                 );
             }

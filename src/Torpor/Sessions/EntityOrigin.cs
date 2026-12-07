@@ -11,4 +11,7 @@ public enum EntityOrigin
 
     /// <summary><c>Add</c>ed by the user: its collections wrap what the domain already holds and never load.</summary>
     Added,
+
+    /// <summary>An instance the session never saw, being deleted: its collections are uninitialized, so the delete cascade loads the children the database holds, and the members the domain's list holds are queued.</summary>
+    Unseen,
 }

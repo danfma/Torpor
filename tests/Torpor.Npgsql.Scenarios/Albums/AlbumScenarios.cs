@@ -119,4 +119,59 @@ public abstract class AlbumScenarios
         await Assert.That(await scenario.Albums.CountCreditsOfAsync(track)).IsEqualTo(0);
         await Assert.That(scenario.Statements).Contains("DELETE FROM \"albums\"");
     }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task DeletingAnAlbumAlsoDeletesTheTracksRemovedFromItsCollectionBefore(
+        SessionApi api
+    )
+    {
+        await using var scenario = NpgsqlScenario.Open(_database);
+        var album = Guid.NewGuid();
+        var (removed, kept) = (Guid.NewGuid(), Guid.NewGuid());
+
+        await scenario.Albums.InsertAlbumAsync(album, "Kind of Blue");
+        await scenario.Albums.InsertTrackAsync(removed, "Blue in Green", album);
+        await scenario.Albums.InsertTrackAsync(kept, "So What", album);
+
+        await using var session = scenario.Factory.OpenSession();
+        var loaded = (await session.Get<Album, Guid>(api, album))!;
+
+        await session.InitializeAsync(loaded.Tracks);
+        loaded.RemoveTrack(loaded.Tracks.Single(track => track.Id == removed));
+        session.Delete(loaded);
+
+        // The removed track still references the album in the database: the foreign key refuses
+        // the album's DELETE unless the orphan is deleted with it.
+        await session.Flush(api);
+
+        await Assert.That(await scenario.Albums.AlbumOfTrackAsync(removed)).IsNull();
+        await Assert.That(await scenario.Albums.AlbumOfTrackAsync(kept)).IsNull();
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task DeletingAnInstanceTheSessionNeverSawDeletesTheTracksTheDatabaseHolds(
+        SessionApi api
+    )
+    {
+        await using var scenario = NpgsqlScenario.Open(_database);
+        var album = Guid.NewGuid();
+        var track = Guid.NewGuid();
+
+        await scenario.Albums.InsertAlbumAsync(album, "Kind of Blue");
+        await scenario.Albums.InsertTrackAsync(track, "So What", album);
+        await scenario.Albums.InsertCreditAsync(Guid.NewGuid(), "Miles Davis", track);
+
+        await using var session = scenario.Factory.OpenSession();
+
+        // The instance holds no tracks, but its row has some: the cascade loads them by the key.
+        session.Delete(new Album(album, "Kind of Blue"));
+        await session.Flush(api);
+
+        await Assert.That(await scenario.Albums.AlbumOfTrackAsync(track)).IsNull();
+        await Assert.That(await scenario.Albums.CountCreditsOfAsync(track)).IsEqualTo(0);
+    }
 }

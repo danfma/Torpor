@@ -7,4 +7,5 @@ namespace Torpor.Sessions.Associations;
 /// ranks entity types by these edges, so a parent is written before the children that reference it.
 /// </summary>
 /// <param name="Target">The CLR type of the target entity.</param>
-public readonly record struct ManyToOneEdge(Type Target);
+/// <param name="Column">The entity's column that holds the target's key, which a collection of the target loads by.</param>
+public readonly record struct ManyToOneEdge(Type Target, string Column);

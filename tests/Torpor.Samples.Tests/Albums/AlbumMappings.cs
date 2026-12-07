@@ -70,6 +70,9 @@ public sealed class PlaylistMapping : ClassMapping<Playlist>
         Id<Guid>("_id");
         Field<string>("_name");
         OneToMany<Entry>("_entries").Inverse("_playlist").Cascade(Cascade.Remove);
+        OneToMany<Bookmark>("_bookmarks")
+            .Inverse("_playlist")
+            .Cascade(Cascade.Persist | Cascade.DeleteOrphans);
     }
 }
 
@@ -80,6 +83,17 @@ public sealed class EntryMapping : ClassMapping<Entry>
         Table("entries");
         Id<Guid>("_id");
         Field<string>("_text");
+        ManyToOne<Playlist, Guid>("_playlist");
+    }
+}
+
+public sealed class BookmarkMapping : ClassMapping<Bookmark>
+{
+    public BookmarkMapping()
+    {
+        Table("bookmarks");
+        Id<Guid>("_id");
+        Field<string>("_note");
         ManyToOne<Playlist, Guid>("_playlist");
     }
 }

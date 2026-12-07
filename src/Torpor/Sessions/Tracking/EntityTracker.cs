@@ -428,8 +428,11 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
         if (!_entries.TryFindIndex(id, out var index))
         {
             ThrowIfStaged(id, "add");
-            _entries.AddNew(id, entity);
+
+            // Attached before the entry exists: attaching can refuse the entity (a list shared with
+            // another owner), and a refused Add must leave nothing tracked.
             TPersistence.AttachLoaders(entity, _loaders, EntityOrigin.Added);
+            _entries.AddNew(id, entity);
 
             return;
         }
@@ -508,7 +511,12 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
             return EntityStanding.Untracked;
         }
 
-        return IsRemoved(_entries.StateAt(index)) ? EntityStanding.Removed : EntityStanding.Present;
+        return _entries.StateAt(index) switch
+        {
+            EntryState.New => EntityStanding.New,
+            var state when IsRemoved(state) => EntityStanding.Removed,
+            _ => EntityStanding.Loaded,
+        };
     }
 
     public override void CascadeCollections(CollectionCascadePass pass)
@@ -532,7 +540,12 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
             }
 
             var entity = _entries.EntityAt(index);
-            var mode = state == EntryState.Removed ? CascadeMode.Removed : CascadeMode.Live;
+            var mode = state switch
+            {
+                EntryState.Removed => CascadeMode.Removed,
+                EntryState.New => CascadeMode.Added,
+                _ => CascadeMode.Loaded,
+            };
 
             TPersistence.CascadeCollections(entity, pass.Enter(entity, mode, _loaders));
         }
@@ -724,14 +737,17 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
     /// </summary>
     private void TrackUnseenRemoved(TId id, TEntity entity)
     {
+        // The delete cascade reads the collections of an instance this session did not hydrate: they
+        // are uninitialized, so it loads the children the database holds by the owner's key whatever
+        // the domain's list held, and a bag of another session is replaced by one of this session, so
+        // the cascade never loads through, or mutates, a session that is not this one. Attached
+        // before the entry exists, because attaching can refuse the entity (a list shared with
+        // another owner), and a refused Delete must leave nothing tracked.
+        TPersistence.AttachLoaders(entity, _loaders, EntityOrigin.Unseen);
+
         var index = _entries.AddRemoved(id, entity, default);
 
         _entries.MarkUnseen(index);
-
-        // The delete cascade reads the collections of an instance this session did not hydrate: the
-        // domain's lists are wrapped, and a bag of another session is replaced by one of this
-        // session, so the cascade never loads through, or mutates, a session that is not this one.
-        TPersistence.AttachLoaders(entity, _loaders, EntityOrigin.Added);
     }
 
     /// <summary>

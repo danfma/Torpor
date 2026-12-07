@@ -53,6 +53,7 @@ internal sealed class CollectionChildrenReader
 
         var command = SelectOf(select, ownerKey, owner);
         var staged = EntityQueryRun.Stages(_origin);
+
         var children = EntityQueryRun.Run<IList<TChild>, EntityList<TChild>>(
             _origin,
             command,
@@ -78,6 +79,7 @@ internal sealed class CollectionChildrenReader
 
         var command = SelectOf(select, ownerKey, owner);
         var staged = EntityQueryRun.Stages(_origin);
+
         var children = await EntityQueryRun
             .RunAsync<IList<TChild>, EntityList<TChild>>(
                 _origin,

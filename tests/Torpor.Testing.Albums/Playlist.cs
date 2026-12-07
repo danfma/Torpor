@@ -3,12 +3,16 @@ using System.Collections.Generic;
 
 namespace Torpor.Testing.Albums;
 
-/// <summary>The owner of one collection that cascades Remove and nothing else (ADR-0009): it persists nothing.</summary>
+/// <summary>
+/// The owner of two collections (ADR-0009): entries cascade Remove and nothing else, so they
+/// persist nothing; bookmarks cascade Persist and delete orphans but not Remove.
+/// </summary>
 public sealed class Playlist
 {
     private readonly Guid _id;
     private string _name;
     private IList<Entry> _entries = new List<Entry>();
+    private IList<Bookmark> _bookmarks = new List<Bookmark>();
 
     public Playlist(Guid id, string name)
     {
@@ -24,10 +28,21 @@ public sealed class Playlist
 
     public IEnumerable<Entry> Entries => _entries;
 
+    public IEnumerable<Bookmark> Bookmarks => _bookmarks;
+
     /// <summary>Sets both sides, as the domain must.</summary>
     public void AddEntry(Entry entry)
     {
         _entries.Add(entry);
         entry.PlaceOn(this);
     }
+
+    /// <summary>Sets both sides, as the domain must.</summary>
+    public void AddBookmark(Bookmark bookmark)
+    {
+        _bookmarks.Add(bookmark);
+        bookmark.PlaceOn(this);
+    }
+
+    public void RemoveBookmark(Bookmark bookmark) => _bookmarks.Remove(bookmark);
 }

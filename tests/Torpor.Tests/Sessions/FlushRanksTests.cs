@@ -120,7 +120,9 @@ public sealed class FlushRanksTests
     }
 
     private static EntityAssociations Associations(params Type[] targets) =>
-        EntityAssociations.Create([.. targets.Select(target => new ManyToOneEdge(target))]);
+        EntityAssociations.Create([
+            .. targets.Select(target => new ManyToOneEdge(target, "target_id")),
+        ]);
 
     private static CompiledCatalog Compile(MappingCatalog catalog) =>
         CompiledCatalog.Compile(

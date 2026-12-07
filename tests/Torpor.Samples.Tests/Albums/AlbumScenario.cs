@@ -29,6 +29,9 @@ internal static class AlbumScenario
     public const string SelectEntriesOfPlaylist =
         "SELECT \"id\", \"text\", \"playlist_id\" FROM \"entries\" WHERE \"playlist_id\" = $1";
 
+    public const string SelectBookmarksOfPlaylist =
+        "SELECT \"id\", \"note\", \"playlist_id\" FROM \"bookmarks\" WHERE \"playlist_id\" = $1";
+
     public const string InsertAlbum = "INSERT INTO \"albums\" (\"id\", \"title\") VALUES ($1, $2)";
 
     public const string InsertTrack =
@@ -42,6 +45,10 @@ internal static class AlbumScenario
 
     public const string InsertCredit =
         "INSERT INTO \"credits\" (\"id\", \"name\", \"track_id\") VALUES ($1, $2, $3)";
+
+    public const string DeletePlaylist = "DELETE FROM \"playlists\" WHERE \"id\" = $1";
+
+    public const string DeleteBookmark = "DELETE FROM \"bookmarks\" WHERE \"id\" = $1";
 
     public const string DeleteAlbum = "DELETE FROM \"albums\" WHERE \"id\" = $1";
 
@@ -64,6 +71,8 @@ internal static class AlbumScenario
     public static IReadOnlyList<string> GuestColumns => ["id", "name", "album_id"];
 
     public static IReadOnlyList<string> CreditColumns => ["id", "name", "track_id"];
+
+    public static IReadOnlyList<string> BookmarkColumns => ["id", "note", "playlist_id"];
 
     public static IReadOnlyList<string> EntryColumns => ["id", "text", "playlist_id"];
 
@@ -95,5 +104,6 @@ internal static class AlbumScenario
         catalog.Add<GuestPersistence, Guest, Guid, GuestSnapshot>();
         catalog.Add<PlaylistPersistence, Playlist, Guid, PlaylistSnapshot>();
         catalog.Add<EntryPersistence, Entry, Guid, EntrySnapshot>();
+        catalog.Add<BookmarkPersistence, Bookmark, Guid, BookmarkSnapshot>();
     }
 }

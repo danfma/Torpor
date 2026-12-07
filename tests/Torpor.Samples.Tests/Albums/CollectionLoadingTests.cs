@@ -379,4 +379,28 @@ public sealed class CollectionLoadingTests
             .That(async () => await session.InitializeAsync<Track>(null!))
             .Throws<ArgumentNullException>();
     }
+
+    [Test]
+    public async Task InitializingAsyncOnADiscardedSessionFaultsTheTaskInsteadOfThrowing()
+    {
+        var scenario = Open();
+
+        scenario.Database.ReturnsRow(AlbumRow(AlbumId, "Kind"));
+
+        await using var session = scenario.Factory.OpenSession();
+        var album = session.Get<Album, Guid>(AlbumId)!;
+
+        await using (var transaction = session.BeginTransaction())
+        {
+            await transaction.Rollback(SessionApi.Sync);
+        }
+
+        var pending = session.InitializeAsync(album.Tracks);
+
+        await Assert.That(pending.IsFaulted).IsTrue();
+        await Assert
+            .That(async () => await pending)
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("must be discarded");
+    }
 }

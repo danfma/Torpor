@@ -29,6 +29,7 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
     private List<T>? _queued;
     private T[]? _snapshot;
     private bool _modified;
+    private bool _holdsDomainMembers;
 
     internal PersistentBag(object owner, CollectionLoader<T> loader, IList<T>? items, bool modified)
     {
@@ -76,49 +77,6 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
         {
             Loaded()[index] = value;
             _modified = true;
-        }
-    }
-
-    /// <summary>
-    /// Makes the field the owner's own bag of this session: a field that already is stays; the bag
-    /// of another owner is refused (NHibernate: "shared references to a collection"); the bag of
-    /// another session, which the entity met through <c>Add</c> or <c>Delete</c>, is replaced by
-    /// one of this session over the same members; any other list is wrapped, a
-    /// <see langword="null"/> one replaced by an empty bag.
-    /// </summary>
-    /// <param name="field">The collection field.</param>
-    /// <param name="owner">The entity that owns the field.</param>
-    /// <param name="loader">The session's loader of the collection edge.</param>
-    /// <returns>The bag the field holds afterwards.</returns>
-    internal static PersistentBag<T> Adopt(
-        ref IList<T> field,
-        object owner,
-        CollectionLoader<T> loader
-    )
-    {
-        switch (field)
-        {
-            case PersistentBag<T> other when !ReferenceEquals(other._owner, owner):
-                throw SharedCollection(other, owner, loader);
-            case PersistentBag<T> own when ReferenceEquals(own._loader, loader):
-                return own;
-            case PersistentBag<T> foreign:
-                var rebound = foreign.Rebound(loader);
-
-                field = rebound;
-
-                return rebound;
-            default:
-                var wrapped = new PersistentBag<T>(
-                    owner,
-                    loader,
-                    field ?? new List<T>(),
-                    modified: true
-                );
-
-                field = wrapped;
-
-                return wrapped;
         }
     }
 
@@ -204,11 +162,6 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
 
     bool IPersistentCollection.IsLoadedBy(object session) => _loader.IsLoadedBy(session);
 
-    /// <summary>Tells whether a member was added while the bag was uninitialized and never persisted by a cascade.</summary>
-    /// <param name="member">The member.</param>
-    /// <returns><see langword="true"/> when the member is among the queued additions.</returns>
-    internal bool WasQueued(T member) => _queued is { } queued && ContainsInstance(queued, member);
-
     void IPersistentCollection.Accepted()
     {
         _modified = false;
@@ -273,8 +226,142 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
         new(_owner, loader, _items is null ? null : new List<T>(_items), _modified)
         {
             _snapshot = _snapshot,
+            _holdsDomainMembers = _holdsDomainMembers,
             _queued = _queued is null ? null : new List<T>(_queued),
         };
+
+    /// <summary>
+    /// Makes the field the owner's own bag of this session: a field that already is stays; the bag
+    /// of another owner is refused (NHibernate: "shared references to a collection"); the bag of
+    /// another session, which the entity met through <c>Add</c> or <c>Delete</c>, is replaced by
+    /// one of this session over the same members; any other list is wrapped, a
+    /// <see langword="null"/> one replaced by an empty bag.
+    /// </summary>
+    /// <param name="field">The collection field.</param>
+    /// <param name="owner">The entity that owns the field.</param>
+    /// <param name="loader">The session's loader of the collection edge.</param>
+    /// <returns>The bag the field holds afterwards.</returns>
+    internal static PersistentBag<T> Adopt(
+        ref IList<T> field,
+        object owner,
+        CollectionLoader<T> loader
+    )
+    {
+        if (Reuse(ref field, owner, loader) is { } reused)
+        {
+            return reused;
+        }
+
+        var wrapped = new PersistentBag<T>(owner, loader, field ?? new List<T>(), modified: true);
+
+        field = wrapped;
+
+        return wrapped;
+    }
+
+    /// <summary>
+    /// <see cref="Adopt"/> for an entity the user <c>Add</c>s. A bag that the delete of the same
+    /// instance made uninitialized, holding the domain's own members, becomes the initialized
+    /// wrapper of those members again, as <see cref="Adopt"/> would have made it: an entity that is
+    /// new has no rows to load.
+    /// </summary>
+    /// <param name="field">The collection field.</param>
+    /// <param name="owner">The entity that owns the field.</param>
+    /// <param name="loader">The session's loader of the collection edge.</param>
+    /// <returns>The bag the field holds afterwards.</returns>
+    internal static PersistentBag<T> AdoptAdded(
+        ref IList<T> field,
+        object owner,
+        CollectionLoader<T> loader
+    )
+    {
+        var bag = Adopt(ref field, owner, loader);
+
+        if (bag is { _items: null, _holdsDomainMembers: true })
+        {
+            bag._items = new List<T>(bag._queued ?? []);
+            bag._queued = null;
+            bag._modified = true;
+        }
+
+        return bag;
+    }
+
+    /// <summary>
+    /// Makes the field the bag of an instance this session never loaded and is deleting, for the
+    /// delete cascade. It is <b>uninitialized</b>, so the cascade loads the children the database
+    /// holds by the owner's key, whatever the domain's list held; the members the list held are
+    /// queued, and the session tracks none of them as loaded, so none is deleted. The bag of
+    /// another session is taken over the same way, an uninitialized one with its state.
+    /// </summary>
+    /// <param name="field">The collection field.</param>
+    /// <param name="owner">The entity that owns the field.</param>
+    /// <param name="loader">The session's loader of the collection edge.</param>
+    /// <returns>The bag the field holds afterwards.</returns>
+    internal static PersistentBag<T> AdoptUnseen(
+        ref IList<T> field,
+        object owner,
+        CollectionLoader<T> loader
+    )
+    {
+        if (field is PersistentBag<T> { IsInitialized: true } foreign)
+        {
+            ThrowIfSharedWith(foreign, owner, loader);
+
+            field = new List<T>(foreign._items!);
+        }
+
+        if (Reuse(ref field, owner, loader) is { } reused)
+        {
+            return reused;
+        }
+
+        var unseen = new PersistentBag<T>(owner, loader, items: null, modified: true)
+        {
+            _queued = field is { Count: > 0 } ? new List<T>(field) : null,
+            _holdsDomainMembers = true,
+        };
+
+        field = unseen;
+
+        return unseen;
+    }
+
+    /// <summary>The field's bag when it can be kept: the owner's own, or that of another session over the same members; none when the field holds a plain list.</summary>
+    private static PersistentBag<T>? Reuse(
+        ref IList<T> field,
+        object owner,
+        CollectionLoader<T> loader
+    )
+    {
+        switch (field)
+        {
+            case PersistentBag<T> other when !ReferenceEquals(other._owner, owner):
+                throw SharedCollection(other, owner, loader);
+            case PersistentBag<T> own when ReferenceEquals(own._loader, loader):
+                return own;
+            case PersistentBag<T> foreign:
+                var rebound = foreign.Rebound(loader);
+
+                field = rebound;
+
+                return rebound;
+            default:
+                return null;
+        }
+    }
+
+    private static void ThrowIfSharedWith(
+        PersistentBag<T> bag,
+        object owner,
+        CollectionLoader<T> loader
+    )
+    {
+        if (!ReferenceEquals(bag._owner, owner))
+        {
+            throw SharedCollection(bag, owner, loader);
+        }
+    }
 
     private static bool ContainsInstance(IList<T> items, T candidate)
     {

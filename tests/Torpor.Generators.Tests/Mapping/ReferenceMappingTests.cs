@@ -128,8 +128,8 @@ public sealed class ReferenceMappingTests
                 "private static readonly global::Torpor.Sessions.Associations.EntityAssociations CachedAssociations =\n"
                     + "        global::Torpor.Sessions.Associations.EntityAssociations.Create(\n"
                     + "            new global::Torpor.Sessions.Associations.ManyToOneEdge[] { "
-                    + "new global::Torpor.Sessions.Associations.ManyToOneEdge(typeof(global::Shop.Customer)), "
-                    + "new global::Torpor.Sessions.Associations.ManyToOneEdge(typeof(global::Shop.Customer)) });"
+                    + "new global::Torpor.Sessions.Associations.ManyToOneEdge(typeof(global::Shop.Customer), \"customer_id\"), "
+                    + "new global::Torpor.Sessions.Associations.ManyToOneEdge(typeof(global::Shop.Customer), \"referrer_customer\") });"
             );
         await Assert.That(source).Contains(".Associations => CachedAssociations;");
     }

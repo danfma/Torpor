@@ -87,7 +87,7 @@ internal sealed class Session
     private bool InExplicitTransaction => _transaction is not null;
 
     /// <summary>Gets the session's cascade pass, created when a flush or a delete first needs it.</summary>
-    private CollectionCascadePass Cascade => _cascade ??= new CollectionCascadePass(_trackers);
+    private CollectionCascadePass CascadePass => _cascade ??= new CollectionCascadePass(_trackers);
 
     /// <summary>Gets what reads the children of a collection, created when the first collection loads.</summary>
     private CollectionChildrenReader Children =>
@@ -163,7 +163,7 @@ internal sealed class Session
 
         if (tracker.HasCollections)
         {
-            Cascade.Delete(tracker, entity);
+            CascadePass.Delete(tracker, entity);
 
             return;
         }
@@ -208,7 +208,12 @@ internal sealed class Session
     {
         var persistent = PersistentOf(collection);
 
-        ThrowIfDiscarded();
+        // Like LoadAsync, a session that must be discarded faults the task; the usage error above
+        // throws, as the other usage errors of the async methods do.
+        if (_discarded)
+        {
+            return ValueTask.FromException(MustBeDiscarded());
+        }
 
         return cancellationToken.IsCancellationRequested
             ? ValueTask.FromCanceled(cancellationToken)
@@ -579,14 +584,14 @@ internal sealed class Session
     {
         if (_trackers.HasCollectionOwners)
         {
-            Cascade.Run();
+            CascadePass.Run();
         }
     }
 
     /// <summary>The cascade pass of a flush, asynchronously; see <see cref="CascadeCollections"/>.</summary>
     private ValueTask CascadeCollectionsAsync(CancellationToken cancellationToken) =>
         _trackers.HasCollectionOwners
-            ? Cascade.RunAsync(cancellationToken)
+            ? CascadePass.RunAsync(cancellationToken)
             : ValueTask.CompletedTask;
 
     /// <summary>Settles the trackers' entries and the collections the cascade pass touched after a successful flush.</summary>
@@ -631,11 +636,14 @@ internal sealed class Session
     {
         if (_discarded)
         {
-            throw new InvalidOperationException(
-                "The session must be discarded: after a rollback, or a commit or rollback that failed, its tracked entities may no longer match the database. Dispose it and open a new session."
-            );
+            throw MustBeDiscarded();
         }
     }
+
+    private static InvalidOperationException MustBeDiscarded() =>
+        new(
+            "The session must be discarded: after a rollback, or a commit or rollback that failed, its tracked entities may no longer match the database. Dispose it and open a new session."
+        );
 
     /// <summary>Finds the collection Torpor manages behind what the caller passed, which must be this session's.</summary>
     private IPersistentCollection PersistentOf<TElement>(IEnumerable<TElement> collection)

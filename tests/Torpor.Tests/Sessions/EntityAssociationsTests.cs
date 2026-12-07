@@ -23,11 +23,15 @@ public sealed class EntityAssociationsTests
     [Test]
     public async Task CreateKeepsTheEdgesInDeclarationOrderAndCopiesThem()
     {
-        var edges = new[] { new ManyToOneEdge(typeof(string)), new ManyToOneEdge(typeof(int)) };
+        var edges = new[]
+        {
+            new ManyToOneEdge(typeof(string), "a"),
+            new ManyToOneEdge(typeof(int), "b"),
+        };
 
         var associations = EntityAssociations.Create(edges);
 
-        edges[0] = new ManyToOneEdge(typeof(Guid));
+        edges[0] = new ManyToOneEdge(typeof(Guid), "c");
 
         await Assert.That(associations.IsEmpty).IsFalse();
         await Assert.That(associations.ManyToOne[0].Target).IsEqualTo(typeof(string));
