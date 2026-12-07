@@ -43,10 +43,12 @@ public sealed class CollectionDeleteCascadeTests
         var (removed, kept) = (Id(1), Id(2));
 
         scenario.Database.ReturnsRow(AlbumRow(AlbumId, "Kind"));
+
         scenario.Database.ReturnsRows(
             TrackRow(removed, "So What", AlbumId),
             [Values(kept, "Freddie", AlbumId)]
         );
+
         scenario.Database.ReturnsNoRow(AlbumScenario.ReviewColumns);
         scenario.Database.ReturnsNoRow(AlbumScenario.CreditColumns);
         scenario.Database.ReturnsNoRow(AlbumScenario.CreditColumns);
@@ -61,6 +63,7 @@ public sealed class CollectionDeleteCascadeTests
         var writes = Writes(scenario);
 
         await Assert.That(writes.Select(write => write.Sql).Last()).IsEqualTo(DeleteAlbum);
+
         await Assert
             .That(
                 writes
@@ -70,6 +73,7 @@ public sealed class CollectionDeleteCascadeTests
                     .SequenceEqual(new[] { $"Guid:{removed}", $"Guid:{kept}" }.Order())
             )
             .IsTrue();
+
         await Assert.That(writes).Count().IsEqualTo(3);
     }
 
@@ -80,10 +84,12 @@ public sealed class CollectionDeleteCascadeTests
         var (removed, kept) = (Id(1), Id(2));
 
         scenario.Database.ReturnsRow(PlaylistRow(PlaylistId, "Evening"));
+
         scenario.Database.ReturnsRows(
             [("id", removed), ("note", "A"), ("playlist_id", PlaylistId)],
             [Values(kept, "B", PlaylistId)]
         );
+
         scenario.Database.ReturnsNoRow(AlbumScenario.EntryColumns);
 
         await using var session = scenario.Factory.OpenSession();
@@ -96,6 +102,7 @@ public sealed class CollectionDeleteCascadeTests
         await Assert
             .That(Written(scenario).SequenceEqual([DeleteBookmark, DeletePlaylist]))
             .IsTrue();
+
         await Assert.That(Writes(scenario)[0].ParameterText).IsEqualTo($"Guid:{removed}");
     }
 

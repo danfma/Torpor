@@ -154,6 +154,7 @@ public sealed class MappingGenerator : IIncrementalGenerator
         if (result.Map is { } map)
         {
             production.AddSource(PersistenceEmitter.HintName(map), PersistenceEmitter.Emit(map));
+
             production.AddSource(
                 map.MappingMetadataName + ".Columns.g.cs",
                 ColumnsEmitter.Emit(map)

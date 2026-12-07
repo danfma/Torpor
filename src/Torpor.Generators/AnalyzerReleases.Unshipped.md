@@ -17,7 +17,6 @@ TORP0009 | Torpor.Mapping | Error | Invalid component
 TORP0010 | Torpor.Mapping | Error | Unsupported mapping class
 TORP0011 | Torpor.Mapping | Error | Invalid mapping name
 TORP0012 | Torpor.Mapping | Error | Generated type conflicts with an existing type
-TORP0040 | Torpor.Mapping | Error | Generated column member conflicts
 TORP0013 | Torpor.Mapping | Error | Repeated mapping setting
 TORP0014 | Torpor.Mapping | Error | Invalid member name
 TORP0015 | Torpor.Mapping | Error | Component field mismatch
@@ -43,3 +42,4 @@ TORP0036 | Torpor.Mapping | Error | The OneToMany Cascade is not a constant of C
 TORP0037 | Torpor.Mapping | Error | Two collections name the same child back-reference
 TORP0038 | Torpor.Mapping | Error | The version is not a plain int or long
 TORP0039 | Torpor.Mapping | Error | More than one Version
+TORP0040 | Torpor.Mapping | Error | Generated column member conflicts

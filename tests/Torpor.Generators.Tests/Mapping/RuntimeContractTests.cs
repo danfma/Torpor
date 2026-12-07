@@ -121,9 +121,11 @@ public sealed class RuntimeContractTests
         await Assert.That(run.Diagnostics).IsEmpty();
         await Assert.That(WarningsAndErrors(output)).IsEmpty();
         await Assert.That(persistence.IsSealed).IsTrue();
+
         await Assert
             .That(contract.ToDisplayString())
             .StartsWith("Torpor.Sessions.IEntityPersistence<");
+
         await Assert.That(explicitMembers).IsEqualTo(contract.GetMembers().Length);
         await Assert.That(publicMembers).IsEmpty();
 
@@ -138,9 +140,11 @@ public sealed class RuntimeContractTests
         var source = PersistenceSource(ShopSources.ValidBody);
 
         await Assert.That(source).Contains($"internal sealed class OrderPersistence : {Contract}");
+
         await Assert
             .That(source)
             .Contains($"static global::System.Guid {Contract}.IdOf(global::Shop.Order entity)");
+
         await Assert.That(source).DoesNotContain("IsDirty");
     }
 
@@ -153,24 +157,24 @@ public sealed class RuntimeContractTests
         await Assert.That(run.Diagnostics).IsEmpty();
         await Assert.That(WarningsAndErrors(output)).IsEmpty();
 
-        string[] typed =
-        [
-            "reader.GetGuid(ordinal0)",
-            "reader.GetBoolean(ordinal1)",
-            "reader.GetByte(ordinal2)",
-            "reader.GetInt16(ordinal3)",
-            "reader.GetInt32(ordinal4)",
-            "reader.GetInt64(ordinal5)",
-            "reader.GetFloat(ordinal6)",
-            "reader.GetDouble(ordinal7)",
-            "reader.GetDecimal(ordinal8)",
-            "reader.GetChar(ordinal9)",
-            "reader.GetString(ordinal10)",
-            "reader.GetDateTime(ordinal11)",
-            "reader.GetFieldValue<global::System.DateTimeOffset>(ordinal12)",
-            "reader.GetFieldValue<global::Shop.Grade>(ordinal13)",
-            "reader.IsDBNull(ordinal14) ? default(int?) : reader.GetInt32(ordinal14)",
-        ];
+        var typed = (string[])
+            [
+                "reader.GetGuid(ordinal0)",
+                "reader.GetBoolean(ordinal1)",
+                "reader.GetByte(ordinal2)",
+                "reader.GetInt16(ordinal3)",
+                "reader.GetInt32(ordinal4)",
+                "reader.GetInt64(ordinal5)",
+                "reader.GetFloat(ordinal6)",
+                "reader.GetDouble(ordinal7)",
+                "reader.GetDecimal(ordinal8)",
+                "reader.GetChar(ordinal9)",
+                "reader.GetString(ordinal10)",
+                "reader.GetDateTime(ordinal11)",
+                "reader.GetFieldValue<global::System.DateTimeOffset>(ordinal12)",
+                "reader.GetFieldValue<global::Shop.Grade>(ordinal13)",
+                "reader.IsDBNull(ordinal14) ? default(int?) : reader.GetInt32(ordinal14)",
+            ];
 
         var missing = typed.Where(read => !source.Contains(read)).ToList();
 
@@ -355,9 +359,11 @@ public sealed class RuntimeContractTests
         var source = Generated(run, "SampleMapping.g.cs");
 
         await Assert.That(WarningsAndErrors(output)).IsEmpty();
+
         await Assert
             .That(source)
             .Contains("sink.Add<global::Shop.Grade>(Accessors.Grade(entity));");
+
         await Assert.That(source).Contains("if (Accessors.Optional(entity) is { } value14)");
         await Assert.That(source).Contains("sink.Add<int>(value14);");
         await Assert.That(source).Contains("sink.AddNull<int>();");
@@ -413,13 +419,16 @@ public sealed class RuntimeContractTests
     public async Task BindsUpdateColumnsInMaskOrderThenTheKey()
     {
         var source = PersistenceSource(ShopSources.ValidBody);
+
         var update = source.Substring(
             source.IndexOf(".BindUpdate(", System.StringComparison.Ordinal)
         );
+
         var loop = update.IndexOf(
             "foreach (var ordinal in changes)",
             System.StringComparison.Ordinal
         );
+
         var key = update.IndexOf(
             "sink.Add<global::System.Guid>(Accessors.Id(entity));",
             System.StringComparison.Ordinal
@@ -496,6 +505,7 @@ public sealed class RuntimeContractTests
             ShopSources.Mapping(ShopSources.ValidBody),
             second
         );
+
         var registry = Generated(run, "TorporMappings.g.cs");
 
         var reported = run
@@ -529,6 +539,7 @@ public sealed class RuntimeContractTests
         var (run, _) = GeneratorHarness.Run(ShopSources.Mapping(ShopSources.ValidBody));
 
         await Assert.That(run.Diagnostics).IsEmpty();
+
         await Assert
             .That(Generated(run, "TorporMappings.g.cs"))
             .Contains("public static void AddTo(");
@@ -580,6 +591,7 @@ public sealed class RuntimeContractTests
         var source = Generated(run, "OrderMapping.g.cs");
 
         await Assert.That(run.Diagnostics).IsEmpty();
+
         await Assert
             .That(source)
             .Contains("sink.Add<global::Shop.Remark>(Accessors.Remark(entity));");

@@ -6,6 +6,7 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Sessions.Queries;
+using Torpor.Sessions.Queries.Criteria;
 
 namespace Torpor.Sessions;
 
@@ -49,10 +50,6 @@ namespace Torpor.Sessions;
 /// </remarks>
 public interface ISession : IDisposable, IAsyncDisposable
 {
-    /// <summary>Creates a reusable immutable typed criteria query for a mapped entity.</summary>
-    Queries.Criteria.ICriteria<TEntity> Query<TEntity>()
-        where TEntity : class;
-
     /// <summary>
     /// Gets or sets when the session flushes on its own: before native queries and commands, and
     /// before a commit (<see cref="Sessions.FlushMode"/>). <see cref="FlushMode.Auto"/> by default.
@@ -305,6 +302,10 @@ public interface ISession : IDisposable, IAsyncDisposable
     ValueTask<ISessionTransaction> BeginTransactionAsync(
         CancellationToken cancellationToken = default
     );
+
+    /// <summary>Creates a reusable immutable typed criteria query for a mapped entity.</summary>
+    ICriteria<TEntity> Query<TEntity>()
+        where TEntity : class;
 
     /// <summary>
     /// Builds a native SQL query or command from an interpolated string, NHibernate's

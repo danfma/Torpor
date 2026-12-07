@@ -21,44 +21,43 @@ internal static class ColumnsEmitter
             map.EntityIsPublic && map.Columns.All(column => column.ValueIsPublic)
                 ? "public"
                 : "internal";
+
         code.Line("/// <summary>Generated typed physical columns.</summary>");
         code.Line(GeneratedSyntax.Attribute);
-        code.Open($"{visibility} static class {map.TypeStem}Columns");
-        var ordinal = 0;
+        code.Open($"{visibility} static class {map.CriteriaType}");
 
-        foreach (var member in map.Members)
+        foreach (var physical in map.PhysicalColumns)
         {
-            foreach (var column in member.Columns)
-            {
-                var name = member.IsComponent
-                    ? member.AccessorOf(column)
-                    : member.Name + (member.IsReference ? "Id" : "");
-                var valueType = column.Conversion?.Domain ?? column.ReadType;
-                var type = column.ProviderType is "string" or "global::System.String"
-                    ? "TextColumn"
-                    : "Column";
-                var nullable = column.NullHandling == NullHandling.ReadAsNull ? "true" : "false";
-                var value = column.Conversion is { } conversion
-                    ? $"ToProvider<{conversion.Converter}, {conversion.Domain}, {conversion.Provider}>(value)"
-                    : "value";
-                code.Line($"/// <summary>The {column.ColumnName} column.</summary>");
-                code.Line(
-                    $"public static readonly global::Torpor.Sessions.Queries.Criteria.{type}<{map.EntityType}, {valueType}> {name} ="
-                );
-                code.Line(
-                    $"    new({map.PersistenceType}.CriteriaShape, {ordinal++}, {nullable}, static (value, sink) => sink.Add<{column.ProviderType}>({value}));"
-                );
-            }
+            var column = physical.Column;
+            var name = physical.Member.CriteriaNameOf(column);
+            var type = column.ProviderIsText ? "TextColumn" : "Column";
+
+            var descriptor =
+                $"global::Torpor.Sessions.Queries.Criteria.{type}<{map.EntityType}, {column.CriteriaValueType}>";
+
+            var value = column.Conversion is { } conversion
+                ? $"{GeneratedCodeNames.ToProvider}<{conversion.Converter}, {conversion.Domain}, {conversion.Provider}>(value)"
+                : "value";
+
+            code.Line($"/// <summary>The {column.ColumnName} column.</summary>");
+            code.Line($"public static readonly {descriptor} {name} =");
+
+            code.Line(
+                $"    {descriptor}.Generated({map.PersistenceType}.CriteriaShape, {physical.Ordinal}, static (value, sink) => sink.Add<{column.ProviderType}>({value}));"
+            );
         }
 
         code.Line(
-            "private static TProvider ToProvider<TConverter, TDomain, TProvider>(TDomain value)"
+            $"private static TProvider {GeneratedCodeNames.ToProvider}<TConverter, TDomain, TProvider>(TDomain value)"
         );
+
         code.Line("    where TDomain : notnull");
         code.Line("    where TProvider : notnull");
+
         code.Line(
             "    where TConverter : global::Torpor.Conversion.IValueConverter<TDomain, TProvider> => TConverter.ToProvider(value);"
         );
+
         code.Close();
         return code.ToString();
     }

@@ -8,7 +8,7 @@ using Torpor.Sessions.Queries.Criteria;
 namespace Ordering.Persistence.Orders;
 
 /// <summary>Composes typed draft selections in the persistence adapter, not the application.</summary>
-public sealed class DraftOrderRepository(ISession session)
+public sealed class DraftOrders(ISession session) : IDraftOrders
 {
     /// <summary>Lists a deterministic page from the requested orders.</summary>
     public ValueTask<IList<Order>> ListAsync(

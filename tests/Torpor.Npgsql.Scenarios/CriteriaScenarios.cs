@@ -20,6 +20,7 @@ public abstract partial class NpgsqlScenarios
     )
     {
         await using var scenario = NpgsqlScenario.Open(_database);
+
         var orders = Enumerable
             .Range(1, 3)
             .Select(i => new Order(
@@ -28,51 +29,59 @@ public abstract partial class NpgsqlScenarios
                 Money.From(i * 10m, CurrencyCode.From("BRL"))
             ))
             .ToArray();
+
         orders[1].Annotate("fragile");
         orders[2].Annotate("FRAGILE");
         orders[2].Place(DateTimeOffset.UtcNow);
+
         await using (var seed = scenario.Factory.OpenSession())
         {
             foreach (var order in orders)
             {
                 seed.Add(order);
             }
+
             await seed.Flush(api);
         }
 
         try
         {
             await using var session = scenario.Factory.OpenSession();
+
             var root = session
                 .Query<Order>()
                 .Where(OrderColumns.Id.In(orders.Select(o => o.Id).ToArray()));
-            Criterion<Order>[] predicates =
-            [
-                OrderColumns.TotalAmount.Eq(20m),
-                OrderColumns.TotalAmount.Ne(20m),
-                OrderColumns.TotalAmount.Lt(20m),
-                OrderColumns.TotalAmount.Le(20m),
-                OrderColumns.TotalAmount.Gt(20m),
-                OrderColumns.TotalAmount.Ge(20m),
-                OrderColumns.Notes.IsNull(),
-                OrderColumns.Notes.IsNotNull(),
-                OrderColumns.Notes.Like("%frag%"),
-                OrderColumns.Number.Like("CRITERIA-%"),
-                OrderColumns.Id.In(),
-                OrderColumns.CustomerId.IsNull(),
-                OrderColumns.TotalCurrency.Eq(CurrencyCode.From("BRL")),
-                Restrictions.And(
-                    Restrictions.Or(
-                        OrderColumns.TotalAmount.Eq(10m),
-                        OrderColumns.TotalAmount.Eq(30m)
+
+            var predicates = (Criterion<Order>[])
+                [
+                    OrderColumns.TotalAmount.Eq(20m),
+                    OrderColumns.TotalAmount.Ne(20m),
+                    OrderColumns.TotalAmount.Lt(20m),
+                    OrderColumns.TotalAmount.Le(20m),
+                    OrderColumns.TotalAmount.Gt(20m),
+                    OrderColumns.TotalAmount.Ge(20m),
+                    OrderColumns.Notes.IsNull(),
+                    OrderColumns.Notes.IsNotNull(),
+                    OrderColumns.Notes.Like("%frag%"),
+                    OrderColumns.Number.Like("CRITERIA-%"),
+                    OrderColumns.Id.In(),
+                    OrderColumns.CustomerId.IsNull(),
+                    OrderColumns.TotalCurrency.Eq(CurrencyCode.From("BRL")),
+                    Restrictions.And(
+                        Restrictions.Or(
+                            OrderColumns.TotalAmount.Eq(10m),
+                            OrderColumns.TotalAmount.Eq(30m)
+                        ),
+                        Restrictions.Not(OrderColumns.Status.Eq(OrderStatus.Placed))
                     ),
-                    Restrictions.Not(OrderColumns.Status.Eq(OrderStatus.Placed))
-                ),
-            ];
-            long[] expected = [1, 2, 1, 2, 1, 2, 1, 2, 1, 3, 0, 3, 3, 1];
+                ];
+
+            var expected = (long[])[1, 2, 1, 2, 1, 2, 1, 2, 1, 3, 0, 3, 3, 1];
+
             for (var i = 0; i < predicates.Length; i++)
             {
                 var query = root.Where(predicates[i]);
+
                 await Assert
                     .That(api == SessionApi.Sync ? query.Count() : await query.CountAsync())
                     .IsEqualTo(expected[i]);
@@ -82,6 +91,7 @@ public abstract partial class NpgsqlScenarios
             var rows = api == SessionApi.Sync ? page.List() : await page.ListAsync();
             await Assert.That(rows.Count).IsEqualTo(1);
             await Assert.That(rows[0].Id).IsEqualTo(orders[0].Id); // PostgreSQL ASC defaults to NULLS LAST.
+
             await Assert
                 .That(scenario.Statements.Contains("FROM \"customers\"", StringComparison.Ordinal))
                 .IsFalse();
@@ -109,6 +119,7 @@ public abstract partial class NpgsqlScenarios
         first.PlaceIn(order);
         order.AddLine(first);
         var root = session.Query<OrderLine>().Where(OrderLineColumns.OrderId.Eq(order.Id));
+
         await Assert
             .That(
                 api == SessionApi.Sync
@@ -116,15 +127,19 @@ public abstract partial class NpgsqlScenarios
                     : (await root.Take(0).ListAsync()).Count
             )
             .IsEqualTo(0);
+
         await Assert
             .That(api == SessionApi.Sync ? root.Count() : await root.CountAsync())
             .IsEqualTo(1L);
+
         var second = new OrderLine(Guid.NewGuid(), "second", 1);
         second.PlaceIn(order);
         order.AddLine(second);
+
         await Assert
             .That(api == SessionApi.Sync ? root.Count() : await root.CountAsync())
             .IsEqualTo(2L);
+
         session.Delete(order);
         await session.Flush(api);
     }
@@ -142,6 +157,7 @@ public abstract partial class NpgsqlScenarios
         var b = NewOrder(Guid.NewGuid());
         b.Place(DateTimeOffset.UtcNow);
         var c = new Order(OrderId.From(Guid.NewGuid()), OrderNumber.From("2026-OTHER"), a.Total);
+
         await using (var seed = scenario.Factory.OpenSession())
         {
             seed.Add(a);
@@ -153,6 +169,7 @@ public abstract partial class NpgsqlScenarios
         try
         {
             await using var session = scenario.Factory.OpenSession();
+
             var query = session
                 .Query<Order>()
                 .Where(
@@ -162,7 +179,9 @@ public abstract partial class NpgsqlScenarios
                     )
                 )
                 .Where(OrderColumns.Number.Eq(a.Number));
+
             var rows = api == SessionApi.Sync ? query.List() : await query.ListAsync();
+
             await Assert
                 .That(string.Join(",", rows.Select(order => order.Id.Value)))
                 .IsEqualTo(a.Id.Value.ToString());
@@ -181,47 +200,59 @@ public abstract partial class NpgsqlScenarios
     public async Task CriteriaPagesCountAndReusePreserveIdentityAndLazyBags(SessionApi api)
     {
         await using var scenario = NpgsqlScenario.Open(_database);
+
         var orders = new[]
         {
             NewOrder(Guid.NewGuid()),
             NewOrder(Guid.NewGuid()),
             NewOrder(Guid.NewGuid()),
         };
+
         await using (var seed = scenario.Factory.OpenSession())
         {
             foreach (var order in orders)
             {
                 seed.Add(order);
             }
+
             await seed.Flush(api);
         }
 
         try
         {
             await using var session = scenario.Factory.OpenSession();
+
             var root = session
                 .Query<Order>()
                 .Where(OrderColumns.Id.In(orders.Select(o => o.Id).ToArray()));
+
             var page = root.OrderBy(OrderColumns.Number).OrderBy(OrderColumns.Id.Desc()).Take(2);
             var first = api == SessionApi.Sync ? page.List() : await page.ListAsync();
+
             var second =
                 api == SessionApi.Sync ? page.Skip(2).List() : await page.Skip(2).ListAsync();
+
             var total =
                 api == SessionApi.Sync ? page.Take(0).Count() : await page.Take(0).CountAsync();
+
             await Assert.That(total).IsEqualTo(3L);
             await Assert.That(first.Count).IsEqualTo(2);
             await Assert.That(second.Count).IsEqualTo(1);
             await Assert.That(first.Any(o => o.Id == second[0].Id)).IsFalse();
+
             await Assert
                 .That(await session.Get<Order, OrderId>(api, first[0].Id))
                 .IsSameReferenceAs(first[0]);
+
             await Assert
                 .That(
                     scenario.Statements.Contains("FROM \"order_lines\"", StringComparison.Ordinal)
                 )
                 .IsFalse();
+
             await session.InitializeAsync(first[0].Lines);
             await Assert.That(first[0].Lines.Any()).IsFalse();
+
             await Assert
                 .That(
                     api == SessionApi.Sync
@@ -254,10 +285,13 @@ public abstract partial class NpgsqlScenarios
         session.FlushMode = FlushMode.Manual;
         session.Delete(order);
         await Assert.That(await session.Get<Order, OrderId>(api, order.Id)).IsNull();
+
         await Assert
             .That(api == SessionApi.Sync ? query.UniqueResult() : await query.UniqueResultAsync())
             .IsSameReferenceAs(order);
+
         session.FlushMode = FlushMode.Auto;
+
         await Assert
             .That(api == SessionApi.Sync ? query.Count() : await query.CountAsync())
             .IsEqualTo(0L);

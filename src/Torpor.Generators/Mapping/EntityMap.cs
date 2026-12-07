@@ -27,7 +27,7 @@ internal sealed record EntityMap(
     EquatableArray<MemberMap> Members,
     string IdIdentity,
     EquatableArray<CollectionMap> Collections,
-    bool EntityIsPublic = false
+    bool EntityIsPublic
 )
 {
     /// <summary>Suffix every mapping name ends with; the rest of the name is the type stem.</summary>
@@ -36,6 +36,8 @@ internal sealed record EntityMap(
     public string SnapshotType => GeneratedCodeNames.SnapshotTypeOf(TypeStem);
 
     public string PersistenceType => GeneratedCodeNames.PersistenceTypeOf(TypeStem);
+
+    public string CriteriaType => GeneratedCodeNames.CriteriaTypeOf(TypeStem);
 
     /// <summary>The persistence type with its namespace, as other generated code names it.</summary>
     public string QualifiedPersistenceType => $"global::{NamespacePrefix}{PersistenceType}";
@@ -123,9 +125,17 @@ internal sealed record EntityMap(
     /// <summary>Columns in the ordinal order hydration reads them.</summary>
     public IEnumerable<MappedColumn> Columns => Members.SelectMany(member => member.Columns);
 
-    /// <summary>The ordinal of each member's first column: members own consecutive ordinals.</summary>
-    public IEnumerable<int> FirstOrdinals =>
-        Members.Select((_, index) => Members.Take(index).Sum(previous => previous.Columns.Count));
+    /// <summary>The authoritative physical shape ordinal of a member's first column.</summary>
+    public int PhysicalOrdinalOf(MemberMap member) =>
+        Members.TakeWhile(previous => previous != member).Sum(previous => previous.Columns.Count);
+
+    public IEnumerable<PhysicalColumn> PhysicalColumns =>
+        Members.SelectMany(member =>
+            member.Columns.Select(
+                (column, index) =>
+                    new PhysicalColumn(member, column, PhysicalOrdinalOf(member) + index)
+            )
+        );
 
     private string NamespacePrefix => Namespace is null ? "" : Namespace + ".";
 
@@ -201,6 +211,10 @@ internal sealed record MemberMap(
 
     /// <summary>Accessor of a component field: <c>Total</c> + <c>Amount</c> gives <c>TotalAmount</c>.</summary>
     public string AccessorOf(MappedColumn column) => AccessorName + column.Name;
+
+    /// <summary>The descriptor name, based on the mapped field rather than its SQL column.</summary>
+    public string CriteriaNameOf(MappedColumn column) =>
+        IsComponent ? AccessorOf(column) : Name + (IsReference ? "Id" : "");
 
     /// <summary>How a component field is named in <c>Verify()</c> messages.</summary>
     public string DescriptionOf(MappedColumn column) => $"{FieldTypeDisplay}.{column.Description}";
@@ -351,11 +365,14 @@ internal sealed record MappedColumn(
     string ColumnName,
     ColumnConversion? Conversion,
     TypedGetter Getter,
-    bool ValueIsPublic = true
+    bool ValueIsPublic,
+    bool ProviderIsText
 )
 {
     /// <summary>The type exchanged with the provider: read from the reader and bound as a parameter.</summary>
     public string ProviderType => Conversion?.Provider ?? ReadType;
+
+    public string CriteriaValueType => Conversion?.Domain ?? ReadType;
 
     /// <summary>How the field is named in <c>Verify()</c> messages.</summary>
     public string Description =>
@@ -363,6 +380,9 @@ internal sealed record MappedColumn(
             ? $"auto-property {Name} ({FieldTypeDisplay})"
             : $"field {FieldName} ({FieldTypeDisplay})";
 }
+
+/// <summary>A mapped column at its shared physical shape ordinal.</summary>
+internal sealed record PhysicalColumn(MemberMap Member, MappedColumn Column, int Ordinal);
 
 /// <summary>
 /// A converter, with the domain and provider types it declares; the domain type may differ from the

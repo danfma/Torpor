@@ -55,9 +55,9 @@ internal sealed class SqlEntityQuery<TEntity> : ISQLQuery<TEntity>
         var command = Start();
         var staged = Stages;
 
-        return Run<IList<TEntity>, EntityList<TEntity>>(
+        return Run<IList<TEntity>, EntityList<TEntity, EntityRows<TEntity>>>(
             command,
-            new EntityList<TEntity>(_rows.Staged(staged)),
+            new EntityList<TEntity, EntityRows<TEntity>>(_rows.Staged(staged)),
             staged
         );
     }
@@ -74,9 +74,9 @@ internal sealed class SqlEntityQuery<TEntity> : ISQLQuery<TEntity>
         var command = Take();
         var staged = Stages;
 
-        return RunAsync<IList<TEntity>, EntityList<TEntity>>(
+        return RunAsync<IList<TEntity>, EntityList<TEntity, EntityRows<TEntity>>>(
             command,
-            new EntityList<TEntity>(_rows.Staged(staged)),
+            new EntityList<TEntity, EntityRows<TEntity>>(_rows.Staged(staged)),
             staged,
             cancellationToken
         );
@@ -87,9 +87,9 @@ internal sealed class SqlEntityQuery<TEntity> : ISQLQuery<TEntity>
         var command = Start();
         var staged = Stages;
 
-        return Run<TEntity?, UniqueEntity<TEntity>>(
+        return Run<TEntity?, UniqueEntity<TEntity, EntityRows<TEntity>>>(
             command,
-            new UniqueEntity<TEntity>(_rows.Staged(staged)),
+            new UniqueEntity<TEntity, EntityRows<TEntity>>(_rows.Staged(staged)),
             staged
         );
     }
@@ -106,9 +106,9 @@ internal sealed class SqlEntityQuery<TEntity> : ISQLQuery<TEntity>
         var command = Take();
         var staged = Stages;
 
-        return RunAsync<TEntity?, UniqueEntity<TEntity>>(
+        return RunAsync<TEntity?, UniqueEntity<TEntity, EntityRows<TEntity>>>(
             command,
-            new UniqueEntity<TEntity>(_rows.Staged(staged)),
+            new UniqueEntity<TEntity, EntityRows<TEntity>>(_rows.Staged(staged)),
             staged,
             cancellationToken
         );

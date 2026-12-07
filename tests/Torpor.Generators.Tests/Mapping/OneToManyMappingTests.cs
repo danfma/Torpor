@@ -142,11 +142,13 @@ public sealed class OneToManyMappingTests
             .Contains(
                 "AttachLoaders(global::Shop.Shelf entity, global::Torpor.Sessions.Loading.AssociationLoaders loaders, global::Torpor.Sessions.EntityOrigin origin)"
             );
+
         await Assert
             .That(source)
             .Contains(
                 "global::Torpor.Sessions.Collections.CollectionAttachment.Attach(ref Accessors.Books(entity), entity, loaders.Collection<global::Shop.Book>(0), origin);"
             );
+
         await Assert
             .That(source)
             .Contains(
@@ -164,6 +166,7 @@ public sealed class OneToManyMappingTests
             .Contains(
                 "cascade.Visit(0, ref Accessors.Books(entity), Accessors.Id(entity), static child => Accessors.BooksBackReference(child));"
             );
+
         await Assert.That(source).Contains("CascadeCollections(global::Shop.Shelf entity,");
     }
 
@@ -177,11 +180,13 @@ public sealed class OneToManyMappingTests
             .Contains(
                 "public static extern ref global::System.Collections.Generic.IList<global::Shop.Book> Books(global::Shop.Shelf entity);"
             );
+
         await Assert
             .That(source)
             .Contains(
                 """[global::System.Runtime.CompilerServices.UnsafeAccessor(global::System.Runtime.CompilerServices.UnsafeAccessorKind.Field, Name = "_books")]"""
             );
+
         await Assert
             .That(source)
             .Contains(
@@ -195,6 +200,7 @@ public sealed class OneToManyMappingTests
         var source = Persistence(ShelfMapping, OtherMappings, "ShelfPersistence");
 
         await Assert.That(source).Contains("\"field _books (IList<Shop.Book>)\"");
+
         await Assert
             .That(source)
             .Contains("field _shelf of Shop.Book, the back-reference of the collection _books");
@@ -216,6 +222,7 @@ public sealed class OneToManyMappingTests
         var source = Persistence(ShelfMapping, OtherMappings, "ShelfPersistence");
 
         await Assert.That(source).Contains(".Associations => CachedAssociations;");
+
         await Assert
             .That(source)
             .Contains("new global::Torpor.Sessions.Associations.ManyToOneEdge[] {  },");
@@ -321,6 +328,7 @@ public sealed class OneToManyMappingTests
         // to the runtime enum must be added there, or its use would be reported as TORP0036.
         var defined = Enum.GetValues<RuntimeCascade>()
             .Aggregate(0, (bits, style) => bits | (int)style);
+
         var undefined = (defined << 1) | 1;
 
         await Assert.That(Ids(RunWithCascade(defined))).DoesNotContain("TORP0036");
@@ -399,6 +407,7 @@ public sealed class OneToManyMappingTests
             .ToList();
 
         await Assert.That(reasons).IsNotEmpty();
+
         await Assert
             .That(
                 reasons.All(reason =>

@@ -55,9 +55,11 @@ public sealed class SessionVersioningTests
         var select = scenario.Database.Commands.Single();
 
         await Assert.That(order.Version).IsEqualTo(3);
+
         await Assert
             .That(await session.Get<Order, OrderId>(api, order.Id))
             .IsSameReferenceAs(order);
+
         await Assert
             .That(select.Sql)
             .IsEqualTo(
@@ -76,6 +78,7 @@ public sealed class SessionVersioningTests
         await Assert.That(count).IsEqualTo(5L);
         await Assert.That(order.Version).IsEqualTo(4);
         await Assert.That(update.Sql).IsEqualTo(UpdateOrder);
+
         await Assert
             .That(update.ParameterText)
             .IsEqualTo($"String:changed through criteria | Int32:4 | Guid:{Id} | Int32:3");
@@ -114,6 +117,7 @@ public sealed class SessionVersioningTests
         var update = scenario.Database.Commands[1];
 
         await Assert.That(update.Sql).IsEqualTo(UpdateOrder);
+
         await Assert
             .That(update.ParameterText)
             .IsEqualTo($"String:handle with care | Int32:4 | Guid:{Id} | Int32:3");
@@ -145,6 +149,7 @@ public sealed class SessionVersioningTests
         await session.Flush(api);
 
         await Assert.That(order.Version).IsEqualTo(5);
+
         await Assert
             .That(scenario.Database.Commands[2].ParameterText)
             .IsEqualTo($"String:second | Int32:5 | Guid:{Id} | Int32:4");
@@ -314,6 +319,7 @@ public sealed class SessionVersioningTests
         scenario.Database.AffectsRows(0, 0);
 
         await Assert.That(() => session.Flush()).Throws<StaleObjectStateException>();
+
         await Assert
             .That(() => session.CreateSQLQuery($"SELECT 1").ExecuteUpdate())
             .Throws<StaleObjectStateException>();
@@ -395,6 +401,7 @@ public sealed class SessionVersioningTests
 
         await Assert.That(stale!.Identifier).IsEqualTo(OrderId.From(SecondId));
         await Assert.That(scenario.Database.Events).IsEqualTo("open,begin,rollback");
+
         await Assert
             .That(
                 scenario.Database.Persisted.Where(c =>
@@ -402,6 +409,7 @@ public sealed class SessionVersioningTests
                 )
             )
             .IsEmpty();
+
         await Assert.That(first.Version).IsEqualTo(3);
         await Assert.That(second.Version).IsEqualTo(3);
     }
@@ -433,6 +441,7 @@ public sealed class SessionVersioningTests
         await Assert.That(stale!.Identifier).IsEqualTo(OrderId.From(SecondId));
         await Assert.That(scenario.Database.Batches).IsEqualTo(1);
         await Assert.That(scenario.Database.Events).IsEqualTo("open,begin,rollback");
+
         await Assert
             .That(
                 scenario.Database.Persisted.Where(c =>

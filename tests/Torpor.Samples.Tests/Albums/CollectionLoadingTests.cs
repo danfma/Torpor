@@ -22,6 +22,7 @@ public sealed class CollectionLoadingTests
         var first = Id(1);
 
         scenario.Database.ReturnsRow(AlbumRow(AlbumId, "Kind"));
+
         scenario.Database.ReturnsRows(
             TrackRow(first, "So What", AlbumId),
             [Values(Id(2), "Freddie", AlbumId)]
@@ -87,6 +88,7 @@ public sealed class CollectionLoadingTests
 
         scenario.Database.ReturnsRow(AlbumRow(AlbumId, "Kind"));
         scenario.Database.ReturnsRow(TrackRow(removed, "So What", AlbumId));
+
         scenario.Database.ReturnsRows(
             TrackRow(removed, "So What", AlbumId),
             [Values(Id(2), "Freddie", AlbumId)]
@@ -117,6 +119,7 @@ public sealed class CollectionLoadingTests
         _ = album.Tracks.Count();
 
         await Assert.That(scenario.Database.Commands).Count().IsEqualTo(2);
+
         await Assert
             .That(scenario.Database.Commands.Select(command => command.Sql))
             .DoesNotContain("UPDATE \"albums\" SET \"title\" = $1 WHERE \"id\" = $2");
@@ -141,6 +144,7 @@ public sealed class CollectionLoadingTests
 
         await Assert.That(album.Tracks.Count()).IsEqualTo(1);
         await Assert.That(LazyCollections.IsInitialized(album.Tracks)).IsTrue();
+
         await Assert
             .That(
                 scenario
@@ -167,6 +171,7 @@ public sealed class CollectionLoadingTests
         session.Flush();
 
         await Assert.That(LazyCollections.IsInitialized(album.Tracks)).IsFalse();
+
         await Assert
             .That(
                 scenario
@@ -217,6 +222,7 @@ public sealed class CollectionLoadingTests
             .Contains("Track")
             .And.Contains("_tracks")
             .And.Contains("Album");
+
         await Assert.That(failure.Collection).IsEqualTo("_tracks");
         await Assert.That(failure.Identifier).IsEqualTo(AlbumId);
         await Assert.That(scenario.Database.Commands).Count().IsEqualTo(1);
@@ -296,6 +302,7 @@ public sealed class CollectionLoadingTests
         await Assert
             .That(() => session.Initialize<Track>(new List<Track>()))
             .Throws<ArgumentException>();
+
         await Assert
             .That(async () => await session.InitializeAsync<Track>(new List<Track>()))
             .Throws<ArgumentException>();
@@ -375,6 +382,7 @@ public sealed class CollectionLoadingTests
         await using var session = scenario.Factory.OpenSession();
 
         await Assert.That(() => session.Initialize<Track>(null!)).Throws<ArgumentNullException>();
+
         await Assert
             .That(async () => await session.InitializeAsync<Track>(null!))
             .Throws<ArgumentNullException>();
@@ -398,6 +406,7 @@ public sealed class CollectionLoadingTests
         var pending = session.InitializeAsync(album.Tracks);
 
         await Assert.That(pending.IsFaulted).IsTrue();
+
         await Assert
             .That(async () => await pending)
             .Throws<InvalidOperationException>()

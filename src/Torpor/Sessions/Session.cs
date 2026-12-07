@@ -8,6 +8,7 @@ using Torpor.Sessions.Collections;
 using Torpor.Sessions.Flushing;
 using Torpor.Sessions.Loading;
 using Torpor.Sessions.Queries;
+using Torpor.Sessions.Queries.Criteria;
 using Torpor.Sessions.Tracking;
 using Torpor.Sessions.Transactions;
 using Torpor.Sessions.Writes;
@@ -189,8 +190,10 @@ internal sealed class Session
         ThrowIfUnusable();
         _connection.Guard.ThrowIfReading();
         cancellationToken.ThrowIfCancellationRequested();
+
         await WriteAllAsync(intoImplicitTransaction: false, cancellationToken)
             .ConfigureAwait(false);
+
         await _implicitTransaction.CommitAsync(cancellationToken).ConfigureAwait(false);
         AcceptWrites();
     }
@@ -258,11 +261,12 @@ internal sealed class Session
             ? sql.Complete(this)
             : throw new ArgumentException(SqlQueryHandler.NotPrepared, nameof(sql));
 
-    public Queries.Criteria.ICriteria<TEntity> Query<TEntity>()
+    public ICriteria<TEntity> Query<TEntity>()
         where TEntity : class
     {
         ThrowIfUnusable();
-        return new Queries.Criteria.SessionCriteria<TEntity>(
+
+        return new SessionCriteria<TEntity>(
             this,
             _trackers.For<TEntity>(),
             _dialect,

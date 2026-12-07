@@ -13,32 +13,34 @@ public sealed class CriteriaSyntaxTests
     {
         var column = ColumnReference.Named("no\"tes");
         var parameter = ParameterReference.At(0);
-        SqlExpression[] nodes =
-        [
-            Inequality.Of(column, parameter),
-            LessThan.Of(column, parameter),
-            LessThanOrEqual.Of(column, parameter),
-            GreaterThan.Of(column, parameter),
-            GreaterThanOrEqual.Of(column, parameter),
-            Like.Of(column, parameter),
-            IsNull.Of(column),
-            IsNotNull.Of(column),
-            FalsePredicate.Create(),
-            InPredicate.Of(column, [parameter, ParameterReference.At(1)]),
-        ];
-        string[] expected =
-        [
-            "\"no\"\"tes\" <> $1",
-            "\"no\"\"tes\" < $1",
-            "\"no\"\"tes\" <= $1",
-            "\"no\"\"tes\" > $1",
-            "\"no\"\"tes\" >= $1",
-            "\"no\"\"tes\" LIKE $1",
-            "\"no\"\"tes\" IS NULL",
-            "\"no\"\"tes\" IS NOT NULL",
-            "FALSE",
-            "\"no\"\"tes\" IN ($1, $2)",
-        ];
+
+        var nodes = (SqlExpression[])
+            [
+                Inequality.Of(column, parameter),
+                LessThan.Of(column, parameter),
+                LessThanOrEqual.Of(column, parameter),
+                GreaterThan.Of(column, parameter),
+                GreaterThanOrEqual.Of(column, parameter),
+                Like.Of(column, parameter),
+                IsNull.Of(column),
+                IsNotNull.Of(column),
+                FalsePredicate.Create(),
+                InPredicate.Of(column, [parameter, ParameterReference.At(1)]),
+            ];
+
+        var expected = (string[])
+            [
+                "\"no\"\"tes\" <> $1",
+                "\"no\"\"tes\" < $1",
+                "\"no\"\"tes\" <= $1",
+                "\"no\"\"tes\" > $1",
+                "\"no\"\"tes\" >= $1",
+                "\"no\"\"tes\" LIKE $1",
+                "\"no\"\"tes\" IS NULL",
+                "\"no\"\"tes\" IS NOT NULL",
+                "FALSE",
+                "\"no\"\"tes\" IN ($1, $2)",
+            ];
 
         for (var i = 0; i < nodes.Length; i++)
         {
@@ -62,6 +64,7 @@ public sealed class CriteriaSyntaxTests
     public async Task StatementOwnsOrderAndPagingInBothPlaceholderStyles()
     {
         var column = ColumnReference.Named("id");
+
         var statement = SelectStatement.From(
             "or\"ders",
             [column],
@@ -76,11 +79,13 @@ public sealed class CriteriaSyntaxTests
             .IsEqualTo(
                 "SELECT \"id\" FROM \"or\"\"ders\" ORDER BY \"id\" ASC, \"number\" DESC LIMIT $1 OFFSET $2"
             );
+
         await Assert
             .That(Render(statement, PlaceholderStyle.Named))
             .IsEqualTo(
                 "SELECT \"id\" FROM \"or\"\"ders\" ORDER BY \"id\" ASC, \"number\" DESC LIMIT @p0 OFFSET @p1"
             );
+
         await Assert
             .That(
                 Render(

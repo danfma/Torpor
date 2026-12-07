@@ -40,16 +40,20 @@ types) are public; otherwise internal static. Internal converter types do not re
 Generated persistence, snapshots and TorporMappings remain internal.
 
 Each immutable `Column<TEntity,TValue>` holds the persistence's **cached static readonly EntityShape
-reference**, its physical ordinal, nullability and a cached static typed binding delegate. It holds no
+reference**, its physical ordinal and a cached static typed binding delegate. It holds no
 session, command or entity. An internal persistence property exposes that same cached reference to
 generated descriptors. There is **no AddCriteria registration, CriteriaMapping or validating factory
-for hand-written metadata**. Query<T>() resolves the compiled entity; composition/execution validates
+for hand-written metadata**. Constructors are private protected (Column) or private (sealed TextColumn);
+external construction and subclassing are not extension points. Generated code calls public
+`[EditorBrowsable(EditorBrowsableState.Never)] Generated(shape, ordinal, bind)` factories, matching the
+generated-only contract pattern of ADR-0006. There is no positional nullability flag or unused public
+Nullable property. Query<T>() resolves the compiled entity; composition/execution validates
 ReferenceEquals(descriptor.Shape, compiled.Shape). Equal names do not make another mapping compatible.
 Manual persistence registrations need no second registration; Query<T>() rejects unmapped entities.
 
 Value operators accept **non-nullable TValue**, including on nullable scalar/FK descriptors. Strip
-Nullable<T>/reference annotations from the operator's domain type. Nullability is a capability of the
-descriptor: IsNull/IsNotNull always exist, even on non-nullable columns. Eq(null) must not compile in a
+Nullable<T>/reference annotations from the operator's domain type. IsNull/IsNotNull always exist,
+even on non-nullable columns; nullability remains mapping metadata, not descriptor state. Eq(null) must not compile in a
 warnings-as-errors consumer. Defensive runtime guards still reject oblivious callers and null IN
 elements. Converters never receive null; ParameterSink never receives Nullable<T>.
 
@@ -86,7 +90,8 @@ No positional Desc() on criteria. Restrictions.And/Or take params ReadOnlySpan<C
 No lambda, operator overload or string member-path API.
 
 Skip/Take reject negatives and replace their own slot. Skip(0) omits offset; Take(0) executes normally,
-including auto-flush. Ordering is optional, with unspecified page order unless callers supply a unique
+including auto-flush. Paging without ordering is permitted but **nondeterministic**; it does not promise
+stable or disjoint pages. Ordering is optional, with unspecified page order unless callers supply a unique
 tie-breaker. PostgreSQL collation and default null placement apply. UniqueResult returns null for no
 rows, permits multiple rows of the same instance, and throws NonUniqueResultException for distinct
 instances; it never silently adds LIMIT 1. Count returns long and ignores order/Skip/Take, including
@@ -113,6 +118,12 @@ Render through the core SqlRenderer, factory dialect and driver placeholder styl
 and count rendering per immutable definition/render context, including parameter layout. List and
 UniqueResult share select text. Traverse predicates left-to-right depth-first, then LIMIT and OFFSET.
 Count binds no page values. Identical page structures yield identical text with different values.
+`SelectShape` and `CountShape` own statement construction, their trailing parameter order and their
+cache entry. `CriteriaRenderContext` (dialect identity and placeholder style) is the one cache key;
+no threaded count boolean chooses command semantics. `MemberMap.CriteriaNameOf` and the model's
+physical ordinals are shared by conflict detection, descriptors and persistence emission. The reader
+computes emitted-value visibility from `Conversion?.Domain ?? ReadType` and text-provider capability
+from Roslyn `SpecialType.System_String`, never display-string comparisons in the emitter.
 No global unbounded query-tree cache or per-row reflection/boxing/expression compilation.
 
 Phase 6 injects a **mandatory predicate at render time**, not a removable user Where. Rendering and
@@ -130,6 +141,12 @@ Select every mapped physical column in shape order. Materialize with **OrderedCo
 EntityRows variant generic over IColumnMap**, not the text-keyed global EntityColumnMapCache (64 entries).
 Use EntityQueryRun, EntityList/UniqueEntity and QueryRun with StatementKind.Query. Count uses QueryRun
 and a scalar long materializer without EntityRows/staging. Reuse QueryCommand and FlushPolicy.
+Both native and ordered row-source structs implement `IEntityRows<TEntity>` and feed the same generic
+`EntityList<TEntity, TRows>` and `UniqueEntity<TEntity, TRows>`; no duplicated cardinality algorithms.
+NonUniqueResultException retains the entity name. CountRows lives with shared query materializers and
+uses invariant `Convert.ToInt64(reader.GetValue(0))`, accommodating SQL Server's Int32 COUNT as well
+as PostgreSQL's Int64. Command preparation enters the guard before command creation; every owned
+command is disposed if binding/rendering fails and the guard always exits.
 
 | Mode | Before every terminal (including Count and Take(0)) | Explicit commit |
 |---|---|---|
@@ -174,6 +191,12 @@ Extra parentheses are acceptable, semantic regrouping is not. Count has no order
 Update PublicSyntaxContractTests and every test dialect for the required overloads. Dialect and ISession
 breaks require feat(...)! commits; no compatibility shims before release.
 
+**Breaking dialect contract:** existing `ISqlDialect` implementations must add these 15 required
+`Write(node, SqlTextWriter)` overloads, with no defaults: `Inequality`, `LessThan`, `LessThanOrEqual`,
+`GreaterThan`, `GreaterThanOrEqual`, `InPredicate`, `IsNull`, `IsNotNull`, `Like`, `Disjunction`,
+`Negation`, `FalsePredicate`, `AscendingOrder`, `DescendingOrder`, and `CountStatement`.
+The extended SelectStatement remains statement-owned paging; it adds no sixteenth overload.
+
 ## Decision 6: diagnostics and safety
 
 Phase 4 owns TORP0038/0039. Phase 5 starts at **TORP0040**: Torpor.Mapping/Error for normalized,
@@ -217,8 +240,9 @@ Drop the second Where term: C appears and tests fail. Assert mutation changed so
 succeeded before testing, then restore only the mutation and rebuild/retest. Never count compiler errors
 or stale binaries as a killed mutation.
 
-Add a self-checking paged Draft-order scenario to the persistence repository, called by the Ordering
-walkthrough. Application calls that adapter API instead of composing criteria. Repository example:
+Add a self-checking paged Draft-order scenario through the domain port `IDraftOrders`, implemented by
+the persistence adapter `DraftOrders` and called by the Ordering walkthrough. Application code consumes
+the port, not criteria; the walkthrough's composition chooses the adapter. Adapter example:
 
 ```csharp
 var drafts = session.Query<Order>().Where(OrderColumns.Status.Eq(OrderStatus.Draft));
@@ -257,6 +281,9 @@ Reference vocabulary: NHibernate manual chapters 16–17; no new executable pari
 No lambdas/LINQ, joins/aliases/subqueries, eager fetch, DTO projections, general aggregates, DISTINCT,
 keyset paging, streams, public detached criteria, query-space/per-query flush policy, bag order/filter,
 explicit NULL placement/collation, ILIKE/match modes, column comparisons or whole-component criteria.
+Phase 8 resolves lambda-to-column through MappingReader's mapped-field model; descriptors are named
+by the mapped field, not its overridden physical SQL column name. It must reuse that authority rather
+than introducing an independent naming/resolution path.
 Public column names are a source contract; renaming mapping members/stems breaks consumers. Immutable
 criteria do not make sessions thread-safe. Count/page are separate statements and default PostgreSQL
 isolation does not promise a shared snapshot. Composition/rendering allocate; no performance superiority

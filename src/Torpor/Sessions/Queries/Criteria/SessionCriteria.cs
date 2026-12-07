@@ -41,12 +41,11 @@ internal sealed class SessionCriteria<TEntity>(
     {
         EnsureRunnable();
         var staged = EntityQueryRun.Stages(origin);
-        return EntityQueryRun.Run<IList<TEntity>, OrderedEntityList<TEntity>>(
-            origin,
-            Prepare(false),
-            new(new(tracker, default, staged)),
-            staged
-        );
+
+        return EntityQueryRun.Run<
+            IList<TEntity>,
+            EntityList<TEntity, EntityRows<TEntity, OrderedColumns>>
+        >(origin, Prepare(definition.Select), new(new(tracker, default, staged)), staged);
     }
 
     public ValueTask<IList<TEntity>> ListAsync(CancellationToken cancellationToken = default)
@@ -59,9 +58,13 @@ internal sealed class SessionCriteria<TEntity>(
         }
 
         var staged = EntityQueryRun.Stages(origin);
-        return EntityQueryRun.RunAsync<IList<TEntity>, OrderedEntityList<TEntity>>(
+
+        return EntityQueryRun.RunAsync<
+            IList<TEntity>,
+            EntityList<TEntity, EntityRows<TEntity, OrderedColumns>>
+        >(
             origin,
-            Prepare(false),
+            Prepare(definition.Select),
             new(new(tracker, default, staged)),
             staged,
             cancellationToken
@@ -72,12 +75,11 @@ internal sealed class SessionCriteria<TEntity>(
     {
         EnsureRunnable();
         var staged = EntityQueryRun.Stages(origin);
-        return EntityQueryRun.Run<TEntity?, OrderedUniqueEntity<TEntity>>(
-            origin,
-            Prepare(false),
-            new(new(tracker, default, staged)),
-            staged
-        );
+
+        return EntityQueryRun.Run<
+            TEntity?,
+            UniqueEntity<TEntity, EntityRows<TEntity, OrderedColumns>>
+        >(origin, Prepare(definition.Select), new(new(tracker, default, staged)), staged);
     }
 
     public ValueTask<TEntity?> UniqueResultAsync(CancellationToken cancellationToken = default)
@@ -90,9 +92,13 @@ internal sealed class SessionCriteria<TEntity>(
         }
 
         var staged = EntityQueryRun.Stages(origin);
-        return EntityQueryRun.RunAsync<TEntity?, OrderedUniqueEntity<TEntity>>(
+
+        return EntityQueryRun.RunAsync<
+            TEntity?,
+            UniqueEntity<TEntity, EntityRows<TEntity, OrderedColumns>>
+        >(
             origin,
-            Prepare(false),
+            Prepare(definition.Select),
             new(new(tracker, default, staged)),
             staged,
             cancellationToken
@@ -102,9 +108,10 @@ internal sealed class SessionCriteria<TEntity>(
     public long Count()
     {
         EnsureRunnable();
+
         return QueryRun.Run<long, MaterializedRows<long, CountRows>>(
             origin,
-            Prepare(true),
+            Prepare(definition.Count),
             new(new(), CommandBehavior.Default),
             StatementKind.Query
         );
@@ -121,7 +128,7 @@ internal sealed class SessionCriteria<TEntity>(
 
         return QueryRun.RunAsync<long, MaterializedRows<long, CountRows>>(
             origin,
-            Prepare(true),
+            Prepare(definition.Count),
             new(new(), CommandBehavior.Default),
             StatementKind.Query,
             cancellationToken
@@ -137,39 +144,31 @@ internal sealed class SessionCriteria<TEntity>(
         origin.Connection.Guard.ThrowIfReading();
     }
 
-    private DbCommand Prepare(bool count)
+    private DbCommand Prepare(CriteriaCommandShape shape)
     {
-        var command = origin.Connection.CreateCommand();
         origin.Connection.Guard.Enter();
 
         try
         {
-            command.CommandText = definition.Render(dialect, binder.Placeholders, count);
-            definition.Bind(new ParameterSink(command.Parameters, binder), count);
-            return command;
-        }
-        catch
-        {
-            command.Dispose();
-            throw;
+            var command = origin.Connection.CreateCommand();
+
+            try
+            {
+                command.CommandText = definition.Render(new(dialect, binder.Placeholders), shape);
+                definition.Bind(new ParameterSink(command.Parameters, binder), shape);
+
+                return command;
+            }
+            catch
+            {
+                command.Dispose();
+
+                throw;
+            }
         }
         finally
         {
             origin.Connection.Guard.Exit();
         }
-    }
-}
-
-internal struct CountRows : IMaterializer<long>
-{
-    private long _value;
-    public readonly long Result => _value;
-
-    public readonly void Begin(DbDataReader reader) { }
-
-    public bool Take(DbDataReader reader)
-    {
-        _value = reader.GetInt64(0);
-        return false;
     }
 }

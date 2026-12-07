@@ -126,13 +126,15 @@ public sealed class VersionMappingTests
         await Assert.That(ledger).Contains("CriteriaShape => CachedShape;");
         await Assert.That(ledger).Contains("new string[] { \"id\" }, \"version\");");
         await Assert.That(ledgerColumns).Contains("Column<global::Shop.Ledger, int> Version");
-        await Assert.That(ledgerColumns).Contains("new(LedgerPersistence.CriteriaShape, 2, false,");
+        await Assert.That(ledgerColumns).Contains(".Generated(LedgerPersistence.CriteriaShape, 2,");
         await Assert.That(ledgerColumns).Contains("TextColumn<global::Shop.Ledger, string> Name");
         await Assert.That(journal).Contains("new string[] { \"id\" }, \"rev\");");
         await Assert.That(journalColumns).Contains("Column<global::Shop.Journal, long> Revision");
+
         await Assert
             .That(journalColumns)
-            .Contains("new(JournalPersistence.CriteriaShape, 1, false,");
+            .Contains(".Generated(JournalPersistence.CriteriaShape, 1,");
+
         await Assert
             .That(journalColumns)
             .Contains("TextColumn<global::Shop.Journal, string> Title");
@@ -167,6 +169,7 @@ public sealed class VersionMappingTests
             "unchecked(Accessors.Version(entity) + 1)",
             System.StringComparison.Ordinal
         );
+
         var key = update.IndexOf("Accessors.Id(entity)", System.StringComparison.Ordinal);
         var old = update.LastIndexOf("Accessors.Version(entity)", System.StringComparison.Ordinal);
 
@@ -175,6 +178,7 @@ public sealed class VersionMappingTests
             .IsGreaterThan(
                 update.IndexOf("Accessors.Name(entity)", System.StringComparison.Ordinal)
             );
+
         await Assert.That(key).IsGreaterThan(next);
         await Assert.That(old).IsGreaterThan(key);
         await Assert.That(update).DoesNotContain("case 2:");
@@ -188,6 +192,7 @@ public sealed class VersionMappingTests
         await Assert
             .That(Between(ledger, ".BindVersion(", "AdvanceVersion"))
             .Contains("Accessors.Version(entity)");
+
         await Assert
             .That(Between(ledger, ".AdvanceVersion(", "Verify"))
             .Contains("unchecked { Accessors.Version(entity)++; }");
@@ -201,6 +206,7 @@ public sealed class VersionMappingTests
         await Assert
             .That(Between(plain, ".BindVersion(", "AdvanceVersion"))
             .DoesNotContain("sink.Add");
+
         await Assert.That(Between(plain, ".AdvanceVersion(", "Verify")).DoesNotContain("++");
     }
 
@@ -227,6 +233,7 @@ public sealed class VersionMappingTests
         // Only the mapping diagnostic: the member is emitted as a plain one, with no version code
         // that would not compile for its type.
         await Assert.That(Ids(run)).IsEquivalentTo(["TORP0038"]);
+
         await Assert
             .That(
                 Problems(output)

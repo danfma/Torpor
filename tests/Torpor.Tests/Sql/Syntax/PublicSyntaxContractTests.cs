@@ -177,6 +177,7 @@ public sealed class PublicSyntaxContractTests
 
         await Assert.That(string.Join(", ", written)).IsEqualTo(string.Join(", ", nodes));
         await Assert.That(written.Count()).IsEqualTo(writes.Length);
+
         await Assert
             .That(typeof(ISqlDialect).GetMethods().All(method => method.IsAbstract))
             .IsTrue();
@@ -199,27 +200,29 @@ public sealed class PublicSyntaxContractTests
 
     private static System.Collections.Generic.IEnumerable<string> CriteriaMembers()
     {
-        string[] binary =
-        [
-            "GreaterThan",
-            "GreaterThanOrEqual",
-            "Inequality",
-            "LessThan",
-            "LessThanOrEqual",
-            "Like",
-        ];
-        string[] unary = ["IsNotNull", "IsNull", "Negation"];
-        string[] orders = ["AscendingOrder", "DescendingOrder"];
-        string[] nodes =
-        [
-            .. binary,
-            .. unary,
-            .. orders,
-            "CountStatement",
-            "Disjunction",
-            "FalsePredicate",
-            "InPredicate",
-        ];
+        var binary = (string[])
+            [
+                "GreaterThan",
+                "GreaterThanOrEqual",
+                "Inequality",
+                "LessThan",
+                "LessThanOrEqual",
+                "Like",
+            ];
+
+        var unary = new[] { "IsNotNull", "IsNull", "Negation" };
+        var orders = new[] { "AscendingOrder", "DescendingOrder" };
+
+        var nodes = (string[])
+            [
+                .. binary,
+                .. unary,
+                .. orders,
+                "CountStatement",
+                "Disjunction",
+                "FalsePredicate",
+                "InPredicate",
+            ];
 
         foreach (var node in nodes)
         {

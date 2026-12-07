@@ -11,13 +11,18 @@ namespace Torpor.Sessions.Queries;
 /// instance throws <see cref="NonUniqueResultException"/>. It reads until then or the end.
 /// </summary>
 /// <typeparam name="TEntity">The entity type.</typeparam>
-internal struct UniqueEntity<TEntity> : IEntityMaterializer<TEntity?>
+/// <typeparam name="TRows">The execution's native or ordered row source.</typeparam>
+internal struct UniqueEntity<TEntity, TRows> : IEntityMaterializer<TEntity?>
     where TEntity : class
+    where TRows : struct, IEntityRows<TEntity>
 {
-    private EntityRows<TEntity> _rows;
+    // Begin mutates the constrained row source; readonly would prepare a discarded copy.
+#pragma warning disable IDE0044
+    private TRows _rows;
+#pragma warning restore IDE0044
     private TEntity? _entity;
 
-    public UniqueEntity(EntityRows<TEntity> rows) => _rows = rows;
+    public UniqueEntity(TRows rows) => _rows = rows;
 
     public readonly TEntity? Result => _entity;
 

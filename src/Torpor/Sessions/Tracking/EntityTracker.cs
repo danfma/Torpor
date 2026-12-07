@@ -435,6 +435,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
         var staged = _staged is { IsOpen: true } open
             ? open
             : throw new InvalidOperationException("No staging set is open for this query.");
+
         var id = TPersistence.ReadId(reader, columns) ?? throw NullKey();
 
         if (_entries.TryFindIndex(id, out var index))
@@ -603,6 +604,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
             }
 
             var entity = _entries.EntityAt(index);
+
             var mode = state switch
             {
                 EntryState.Removed => CascadeMode.Removed,

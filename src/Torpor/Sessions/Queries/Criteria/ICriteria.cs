@@ -20,9 +20,11 @@ public interface ICriteria<TEntity>
     ICriteria<TEntity> OrderBy(Order<TEntity> order);
 
     /// <summary>Replaces the number of rows skipped; rejects negatives.</summary>
+    /// <remarks>Paging without ordering is permitted but nondeterministic. Use a unique tie-breaker for stable pages.</remarks>
     ICriteria<TEntity> Skip(int count);
 
     /// <summary>Replaces the maximum row count; rejects negatives.</summary>
+    /// <remarks>Paging without ordering is permitted but nondeterministic. Use a unique tie-breaker for stable pages.</remarks>
     ICriteria<TEntity> Take(int count);
 
     /// <summary>Returns tracked entities in database row order.</summary>

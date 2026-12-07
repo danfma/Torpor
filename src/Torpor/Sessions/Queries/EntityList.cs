@@ -9,14 +9,19 @@ namespace Torpor.Sessions.Queries;
 /// every row's entity, in order; two rows of one entity give the same instance twice.
 /// </summary>
 /// <typeparam name="TEntity">The entity type.</typeparam>
-internal struct EntityList<TEntity> : IEntityMaterializer<IList<TEntity>>
+/// <typeparam name="TRows">The execution's native or ordered row source.</typeparam>
+internal struct EntityList<TEntity, TRows> : IEntityMaterializer<IList<TEntity>>
     where TEntity : class
+    where TRows : struct, IEntityRows<TEntity>
 {
     private readonly List<TEntity> _entities;
 
-    private EntityRows<TEntity> _rows;
+    // Begin mutates the constrained row source; readonly would prepare a discarded copy.
+#pragma warning disable IDE0044
+    private TRows _rows;
+#pragma warning restore IDE0044
 
-    public EntityList(EntityRows<TEntity> rows)
+    public EntityList(TRows rows)
     {
         _rows = rows;
         _entities = [];
@@ -28,7 +33,7 @@ internal struct EntityList<TEntity> : IEntityMaterializer<IList<TEntity>>
 
     public void Begin(DbDataReader reader) => _rows.Begin(reader);
 
-    public readonly bool Take(DbDataReader reader)
+    public bool Take(DbDataReader reader)
     {
         _entities.Add(_rows.Read(reader));
 

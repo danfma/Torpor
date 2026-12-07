@@ -12,8 +12,15 @@ public sealed class OrderedEntityRowsTests
     public async Task OrderedListKeepsDuplicateRowsAndUniqueResultRejectsOnlyDistinctInstances()
     {
         var tracker = Widgets.NewTracker();
-        var list = new OrderedEntityList<Widget>(new(tracker, default, false));
-        var unique = new OrderedUniqueEntity<Widget>(new(tracker, default, false));
+
+        var list = new EntityList<Widget, EntityRows<Widget, OrderedColumns>>(
+            new(tracker, default, false)
+        );
+
+        var unique = new UniqueEntity<Widget, EntityRows<Widget, OrderedColumns>>(
+            new(tracker, default, false)
+        );
+
         await Assert.That(unique.Result).IsNull();
         var a = new OneRowReader(["ignored", "ignored"], ["A", "draft"]);
         list.Take(a);
@@ -23,9 +30,14 @@ public sealed class OrderedEntityRowsTests
         unique.Take(a);
         unique.Take(a);
         await Assert.That(unique.Result).IsSameReferenceAs(list.Result[0]);
+
         await Assert
             .That(() => unique.Take(new OneRowReader(["ignored", "ignored"], ["B", "draft"])))
-            .Throws<NonUniqueResultException>();
+            .Throws<NonUniqueResultException>()
+            .WithMessage(
+                "UniqueResult() expected at most one Torpor.Tests.Sessions.Fakes.Widget, but the query returned rows of different entities."
+            );
+
         await Assert.That(tracker.TryFind("B", out _)).IsTrue(); // Explicit materialization does not undo tracked rows.
     }
 

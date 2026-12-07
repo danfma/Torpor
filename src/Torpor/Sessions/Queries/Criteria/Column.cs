@@ -1,4 +1,6 @@
 using System;
+using System.ComponentModel;
+using System.Diagnostics.CodeAnalysis;
 using Torpor.Sql;
 using Torpor.Sql.Binding;
 using Torpor.Sql.Syntax;
@@ -15,7 +17,7 @@ public class Column<TEntity, TValue>
     private readonly Action<TValue, ParameterSink> _bind;
 
     /// <summary>Initializes generated metadata against the persistence's cached shape.</summary>
-    public Column(EntityShape shape, int ordinal, bool nullable, Action<TValue, ParameterSink> bind)
+    private protected Column(EntityShape shape, int ordinal, Action<TValue, ParameterSink> bind)
     {
         ArgumentNullException.ThrowIfNull(shape);
         ArgumentNullException.ThrowIfNull(bind);
@@ -23,7 +25,6 @@ public class Column<TEntity, TValue>
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(ordinal, shape.ColumnCount);
         Shape = shape;
         Ordinal = ordinal;
-        Nullable = nullable;
         _bind = bind;
     }
 
@@ -33,8 +34,18 @@ public class Column<TEntity, TValue>
     /// <summary>Gets the physical shape ordinal.</summary>
     public int Ordinal { get; }
 
-    /// <summary>Gets whether SQL NULL is permitted by the mapping.</summary>
-    public bool Nullable { get; }
+    /// <summary>Creates metadata for generated mappings; not an application extension point.</summary>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    [SuppressMessage(
+        "Design",
+        "CA1000",
+        Justification = "Generated code must name the closed descriptor without reflection."
+    )]
+    public static Column<TEntity, TValue> Generated(
+        EntityShape shape,
+        int ordinal,
+        Action<TValue, ParameterSink> bind
+    ) => new(shape, ordinal, bind);
 
     /// <summary>Compares equality.</summary>
     public Criterion<TEntity> Eq(TValue value) => Compare(value, Equality.Of);
@@ -78,6 +89,7 @@ public class Column<TEntity, TValue>
     )
     {
         ArgumentNullException.ThrowIfNull(value);
+
         return new ValueCriterion<TEntity, TValue>(
             Shape,
             Ordinal,

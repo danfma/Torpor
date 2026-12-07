@@ -5,14 +5,6 @@ namespace Torpor.Generators.Mapping.Reading;
 
 internal static class MappingDiagnostics
 {
-    public static readonly DiagnosticDescriptor CriteriaMemberConflict = new(
-        "TORP0040",
-        "Generated column member conflicts",
-        "Generated column member '{0}' for '{1}' conflicts with '{2}'",
-        "Torpor.Mapping",
-        DiagnosticSeverity.Error,
-        isEnabledByDefault: true
-    );
     private const string Category = "Torpor.Mapping";
 
     public static readonly DiagnosticDescriptor UnsupportedStatement = new(
@@ -348,6 +340,15 @@ internal static class MappingDiagnostics
         "TORP0039",
         "More than one Version",
         "An entity has at most one Version; '{0}' is the second",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor CriteriaMemberConflict = new(
+        "TORP0040",
+        "Generated column member conflicts",
+        "Generated column member '{0}' for '{1}' conflicts with '{2}'",
         Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true

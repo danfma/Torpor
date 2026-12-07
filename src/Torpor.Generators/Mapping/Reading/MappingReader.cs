@@ -94,6 +94,7 @@ internal sealed class MappingReader
         ReportSharedInverses(declaration);
         ReportUnusableComponentAccessors(declaration);
         ReportGeneratedTypeConflicts(declaration, mapping, typeStem);
+
         if (!HasBlockingDiagnostics)
         {
             ReportCriteriaNameConflicts(declaration, typeStem);
@@ -346,6 +347,7 @@ internal sealed class MappingReader
         }
 
         var target = written.FieldType;
+
         var id = root
             .Method.TypeArguments[1]
             .WithNullableAnnotation(NullableAnnotation.NotAnnotated);
@@ -389,7 +391,7 @@ internal sealed class MappingReader
         RequireVisible(child, root.Call);
         ReportRepeatedSettings(modifiers);
 
-        string? inverse = null;
+        var inverse = (string?)null;
         var inverseAttempted = false;
         var cascade = 0;
 
@@ -538,7 +540,9 @@ internal sealed class MappingReader
             isNullable ? NullHandling.ReadAsNull : NullHandling.Reject,
             columnName,
             null,
-            TypedGetter.None
+            TypedGetter.None,
+            PublicType(id),
+            id.SpecialType == SpecialType.System_String
         );
 
     /// <summary>
@@ -970,6 +974,8 @@ internal sealed class MappingReader
         {
             Conversion = conversion,
             ProviderGetter = TypedGetters.Of(provider),
+            ValueIsPublic = PublicType(domain),
+            ProviderIsText = provider.SpecialType == SpecialType.System_String,
         };
     }
 
@@ -1396,7 +1402,7 @@ internal sealed class MappingReader
         {
             GeneratedCodeNames.SnapshotTypeOf(typeStem),
             GeneratedCodeNames.PersistenceTypeOf(typeStem),
-            typeStem + "Columns",
+            GeneratedCodeNames.CriteriaTypeOf(typeStem),
         };
 
         var conflicts = generatedTypes.Where(type =>
@@ -1487,7 +1493,9 @@ internal sealed class MappingReader
             columnName,
             settings.Conversion,
             settings.ProviderGetter ?? valueType.ReadGetter,
-            PublicType(target.FieldType)
+            settings.ValueIsPublic ?? PublicType(ReadValueType(target.FieldType)),
+            settings.ProviderIsText
+                ?? ReadValueType(target.FieldType).SpecialType == SpecialType.System_String
         );
     }
 
@@ -1501,24 +1509,28 @@ internal sealed class MappingReader
             _ => false,
         };
 
+    private static ITypeSymbol ReadValueType(ITypeSymbol type) =>
+        type
+            is INamedTypeSymbol
+            {
+                OriginalDefinition.SpecialType: SpecialType.System_Nullable_T
+            } nullable
+            ? nullable.TypeArguments[0]
+            : type;
+
     private void ReportCriteriaNameConflicts(ClassDeclarationSyntax declaration, string typeStem)
     {
         var names = new Dictionary<string, string>(StringComparer.Ordinal);
+        var reserved = GeneratedCodeNames.ReservedCriteriaNames(typeStem);
 
         foreach (var member in _members)
         {
             foreach (var column in member.Columns)
             {
-                var name = member.IsComponent
-                    ? member.AccessorOf(column)
-                    : member.Name + (member.IsReference ? "Id" : "");
+                var name = member.CriteriaNameOf(column);
                 var source = member.FieldName + (member.IsComponent ? "." + column.FieldName : "");
 
-                if (
-                    name == typeStem + "Columns"
-                    || name == "ToProvider"
-                    || names.TryGetValue(name, out var previous)
-                )
+                if (reserved.Contains(name) || names.ContainsKey(name))
                 {
                     Report(
                         MappingDiagnostics.CriteriaMemberConflict,
@@ -1604,9 +1616,11 @@ internal sealed class MappingReader
         string? Column,
         ColumnConversion? Conversion,
         TypedGetter? ProviderGetter,
-        string? DeclaringType
+        string? DeclaringType,
+        bool? ValueIsPublic,
+        bool? ProviderIsText
     )
     {
-        public static ColumnSettings Defaults { get; } = new(null, null, null, null);
+        public static ColumnSettings Defaults { get; } = new(null, null, null, null, null, null);
     }
 }

@@ -18,7 +18,7 @@ namespace Torpor.Sessions.Queries;
 /// that materializer's copy for the execution.
 /// </remarks>
 /// <typeparam name="TEntity">The entity type.</typeparam>
-internal struct EntityRows<TEntity>
+internal struct EntityRows<TEntity> : IEntityRows<TEntity>
     where TEntity : class
 {
     private readonly EntityTracker<TEntity> _tracker;

@@ -194,6 +194,7 @@ public sealed class CollectionSessionBoundaryTests
                 }
             })
             .Throws<ArgumentException>();
+
         await Assert.That(LazyCollections.IsInitialized(album.Tracks)).IsFalse();
     }
 }

@@ -9,11 +9,13 @@ internal readonly struct EntityRows<TEntity, TColumns>(
     EntityTracker<TEntity> tracker,
     TColumns columns,
     bool staged
-)
+) : IEntityRows<TEntity>
     where TEntity : class
     where TColumns : struct, IColumnMap
 {
     public IEntityStaging Staging => tracker;
+
+    public void Begin(DbDataReader reader) { }
 
     public TEntity Read(DbDataReader reader) =>
         staged
