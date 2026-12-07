@@ -19,9 +19,6 @@ public sealed class EntityAssociations
 
     private EntityAssociations(ManyToOneEdge[] manyToOne) => _manyToOne = manyToOne;
 
-    /// <summary>Gets the associations of an entity that has none.</summary>
-    public static EntityAssociations None { get; } = new([]);
-
     /// <summary>
     /// Gets the many-to-one edges, in declaration order: the position of an edge is the index its
     /// loader is asked for (<see cref="Loading.AssociationLoaders.Reference{TTarget, TId}"/>).
@@ -30,6 +27,9 @@ public sealed class EntityAssociations
 
     /// <summary>Gets whether the entity has no association at all.</summary>
     public bool IsEmpty => _manyToOne.Length == 0;
+
+    /// <summary>Gets the associations of an entity that has none.</summary>
+    public static EntityAssociations None { get; } = new([]);
 
     /// <summary>Creates the associations of an entity.</summary>
     /// <param name="manyToOne">The many-to-one edges, in declaration order.</param>

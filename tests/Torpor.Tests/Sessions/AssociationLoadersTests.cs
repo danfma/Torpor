@@ -51,6 +51,20 @@ public sealed class AssociationLoadersTests
     }
 
     [Test]
+    public async Task AskingAReferenceForAnotherTypeThanItsLoaderIsAnErrorNotAReplacement()
+    {
+        var loaders = AssociationLoaders.For(new Session(), typeof(Order), TwoReferences);
+        var first = loaders.Reference<Customer, int>(0);
+
+        await Assert
+            .That(() => loaders.Reference<Customer, long>(0))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining(nameof(Order))
+            .And.WithMessageContaining("index 0");
+        await Assert.That(loaders.Reference<Customer, int>(0)).IsSameReferenceAs(first);
+    }
+
+    [Test]
     public async Task ALoaderGetsTheTargetThroughTheSession()
     {
         var customer = new Customer();

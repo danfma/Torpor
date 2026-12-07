@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Linq;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Torpor.Layout;
 
@@ -65,12 +66,20 @@ public sealed class LazyRefFieldAnalyzer : DiagnosticAnalyzer
             Diagnostic.Create(CopiedLazyRef, member.Locations[0], kind, member.Name)
         );
 
-    /// <summary>An auto-property is the one whose compiler-generated backing field names it.</summary>
+    /// <summary>
+    /// An auto-property is the one whose accessors have no body: the compiler supplies them and the
+    /// backing field. Read from the declaration, without scanning the members of the type.
+    /// </summary>
     private static bool IsAutoProperty(IPropertySymbol property) =>
-        property
-            .ContainingType.GetMembers()
-            .OfType<IFieldSymbol>()
-            .Any(field => SymbolEqualityComparer.Default.Equals(field.AssociatedSymbol, property));
+        property.DeclaringSyntaxReferences.Any(reference =>
+            reference.GetSyntax()
+                is PropertyDeclarationSyntax
+                {
+                    ExpressionBody: null,
+                    AccessorList.Accessors: { Count: > 0 } accessors,
+                }
+            && accessors.All(accessor => accessor is { Body: null, ExpressionBody: null })
+        );
 
     private static bool IsLazyRef(ITypeSymbol type) =>
         type

@@ -35,29 +35,15 @@ public sealed class AssociationLoaders
         _references = new object?[referenceCount];
     }
 
-    /// <summary>Gets the loaders of an entity with no associations: asking one of them is an error.</summary>
-    internal static AssociationLoaders None { get; } = new(null, typeof(object), 0);
-
-    /// <summary>Creates the loaders of an entity type for a session.</summary>
-    /// <param name="session">The session the loaders load through.</param>
-    /// <param name="owner">The entity type that owns the associations, for messages.</param>
-    /// <param name="associations">The associations of the entity type.</param>
-    /// <returns>The loaders; <see cref="None"/> when the entity has no association.</returns>
-    internal static AssociationLoaders For(
-        ILoaderSession session,
-        Type owner,
-        EntityAssociations associations
-    ) =>
-        associations.IsEmpty
-            ? None
-            : new AssociationLoaders(session, owner, associations.ManyToOne.Length);
-
     /// <summary>Gets the loader of one many-to-one reference of the entity, creating it on first use.</summary>
     /// <typeparam name="TTarget">The target entity.</typeparam>
     /// <typeparam name="TId">The identifier of the target.</typeparam>
     /// <param name="index">The position of the reference among the entity's many-to-one edges, in declaration order.</param>
     /// <returns>The loader, the same instance for the whole session.</returns>
-    /// <exception cref="InvalidOperationException">The entity has no reference at <paramref name="index"/>.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The entity has no reference at <paramref name="index"/>, or its loader was created for another
+    /// target or identifier type.
+    /// </exception>
     public Func<TId, TTarget?> Reference<TTarget, TId>(int index)
         where TTarget : class
         where TId : notnull, IEquatable<TId>
@@ -67,7 +53,12 @@ public sealed class AssociationLoaders
             throw NoReference(index);
         }
 
-        return _references[index] as Func<TId, TTarget?> ?? Create<TTarget, TId>(session, index);
+        return _references[index] switch
+        {
+            null => Create<TTarget, TId>(session, index),
+            Func<TId, TTarget?> loader => loader,
+            var other => throw WrongType<TTarget, TId>(index, other),
+        };
     }
 
     private Func<TId, TTarget?> Create<TTarget, TId>(ILoaderSession session, int index)
@@ -97,4 +88,28 @@ public sealed class AssociationLoaders
             $"Entity '{_owner.FullName}' has no many-to-one reference at index {index}: "
                 + $"it declares {_references.Length}, or these loaders belong to no session."
         );
+
+    private InvalidOperationException WrongType<TTarget, TId>(int index, object existing) =>
+        new(
+            $"The many-to-one reference at index {index} of entity '{_owner.FullName}' already has a loader of type "
+                + $"'{existing.GetType()}', but '{typeof(Func<TId, TTarget?>)}' was asked for: "
+                + "the persistence names a different target or identifier than it did first."
+        );
+
+    /// <summary>Gets the loaders of an entity with no associations: asking one of them is an error.</summary>
+    internal static AssociationLoaders None { get; } = new(null, typeof(object), 0);
+
+    /// <summary>Creates the loaders of an entity type for a session.</summary>
+    /// <param name="session">The session the loaders load through.</param>
+    /// <param name="owner">The entity type that owns the associations, for messages.</param>
+    /// <param name="associations">The associations of the entity type.</param>
+    /// <returns>The loaders; <see cref="None"/> when the entity has no association.</returns>
+    internal static AssociationLoaders For(
+        ILoaderSession session,
+        Type owner,
+        EntityAssociations associations
+    ) =>
+        associations.IsEmpty
+            ? None
+            : new AssociationLoaders(session, owner, associations.ManyToOne.Length);
 }

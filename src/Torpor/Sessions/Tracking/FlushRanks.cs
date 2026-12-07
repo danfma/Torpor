@@ -19,70 +19,78 @@ internal static class FlushRanks
     /// <param name="models">The registered models by slot index.</param>
     /// <returns>The rank of each slot.</returns>
     /// <exception cref="InvalidOperationException">A reference names an unregistered entity, or the references form a cycle.</exception>
-    public static int[] Of(ReadOnlySpan<EntityModel?> models)
-    {
-        var slots = new Dictionary<Type, int>();
-        var ranks = new int[models.Length];
-        var done = new bool[models.Length];
+    public static int[] Of(ReadOnlySpan<EntityModel?> models) => new Walk(models).RankAll();
 
-        for (var index = 0; index < models.Length; index++)
+    /// <summary>One depth-first walk over the references: the models, the slot of each type and what is ranked so far.</summary>
+    private sealed class Walk
+    {
+        private readonly EntityModel?[] _models;
+        private readonly Dictionary<Type, int> _slots = [];
+        private readonly int[] _ranks;
+        private readonly bool[] _done;
+        private readonly List<Type> _path = [];
+
+        public Walk(ReadOnlySpan<EntityModel?> models)
         {
-            if (models[index] is { } model)
+            _models = models.ToArray();
+            _ranks = new int[models.Length];
+            _done = new bool[models.Length];
+
+            for (var index = 0; index < _models.Length; index++)
             {
-                slots[model.EntityType] = index;
+                if (_models[index] is { } model)
+                {
+                    _slots[model.EntityType] = index;
+                }
             }
         }
 
-        for (var index = 0; index < models.Length; index++)
+        public int[] RankAll()
         {
-            if (models[index] is not null)
+            for (var index = 0; index < _models.Length; index++)
             {
-                RankOf(index, models, slots, ranks, done, []);
+                if (_models[index] is not null)
+                {
+                    RankOf(index);
+                }
             }
+
+            return _ranks;
         }
 
-        return ranks;
-    }
-
-    private static int RankOf(
-        int index,
-        ReadOnlySpan<EntityModel?> models,
-        Dictionary<Type, int> slots,
-        int[] ranks,
-        bool[] done,
-        List<Type> path
-    )
-    {
-        var model = models[index]!;
-
-        if (done[index])
+        private int RankOf(int index)
         {
-            return ranks[index];
+            var model = _models[index]!;
+
+            if (_done[index])
+            {
+                return _ranks[index];
+            }
+
+            if (_path.Contains(model.EntityType))
+            {
+                throw Cycle(_path, model.EntityType);
+            }
+
+            _path.Add(model.EntityType);
+
+            var rank = 0;
+
+            foreach (var edge in model.Associations.ManyToOne)
+            {
+                var target = _slots.TryGetValue(edge.Target, out var slot)
+                    ? slot
+                    : throw NotRegistered(model, edge.Target);
+
+                rank = Math.Max(rank, 1 + RankOf(target));
+            }
+
+            _path.RemoveAt(_path.Count - 1);
+            _ranks[index] = rank;
+            _done[index] = true;
+
+            return rank;
         }
-
-        if (path.Contains(model.EntityType))
-        {
-            throw Cycle(path, model.EntityType);
-        }
-
-        path.Add(model.EntityType);
-
-        var rank = 0;
-
-        foreach (var edge in model.Associations.ManyToOne)
-        {
-            var target = slots.TryGetValue(edge.Target, out var slot)
-                ? slot
-                : throw NotRegistered(model, edge.Target);
-
-            rank = Math.Max(rank, 1 + RankOf(target, models, slots, ranks, done, path));
-        }
-
-        path.RemoveAt(path.Count - 1);
-        ranks[index] = rank;
-        done[index] = true;
-
-        return rank;
     }
 
     private static InvalidOperationException NotRegistered(EntityModel owner, Type target) =>
