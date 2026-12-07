@@ -211,6 +211,8 @@ public sealed class OneToManyReference(ReferenceDatabase database)
         var first = Guid.NewGuid();
         var second = Guid.NewGuid();
         var log = new StatementLog();
+        var deleteSelects = -1;
+        var deletesBeforeFlush = -1;
 
         await SeedBasketWithItemsAsync(variant, basketId, first, second);
 
@@ -223,6 +225,11 @@ public sealed class OneToManyReference(ReferenceDatabase database)
 
             log.Clear();
             session.Delete(basket);
+
+            // The cascade runs inside Delete itself: the collection is loaded and the children are
+            // marked before any flush (observed).
+            deleteSelects = log.IndexOf("select", variant.ItemTable);
+            deletesBeforeFlush = log.IndexOf("delete", "");
             transaction.Commit();
         }
 
@@ -235,6 +242,8 @@ public sealed class OneToManyReference(ReferenceDatabase database)
         var deletesItem = log.IndexOf("delete", variant.ItemTable);
         var deletesBasket = log.IndexOf("delete", variant.BasketTable);
 
+        await Assert.That(deleteSelects).IsGreaterThanOrEqualTo(0);
+        await Assert.That(deletesBeforeFlush).IsEqualTo(-1);
         await Assert.That(loadsItems).IsGreaterThanOrEqualTo(0);
         await Assert.That(deletesItem).IsGreaterThan(loadsItems);
         await Assert.That(deletesBasket).IsGreaterThan(deletesItem);
