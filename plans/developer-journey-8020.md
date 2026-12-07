@@ -253,7 +253,7 @@ Status: Complete (2026-12-07)
 
 
 ## Phase 8: Compiled LINQ
-Status: Not started
+Status: Deferred (2026-12-07, owner decision)
 
 - [ ] ADR-0014: `session.Query<T>().Where(o => o.Status == x)...` rewritten at compile time by an
   interceptor into Phase 5's criteria (no expression trees at run time).
@@ -268,7 +268,9 @@ Status: Not started
 - Every supported operator renders the same SQL as the equivalent criteria query.
 
 ### Phase Summary
-_(write when phase completes)_
+- ADR-0014 written and reviewed, then deferred by the owner: the stable C# interceptor API replaces only the call target, so a `Where(o => o.Status == status)` lambda reaches generated code as a delegate and its captured values cannot be read without expression trees, closure reflection or compiler-internal names (all ruled out for Native AOT and stability).
+- Alternatives not chosen: explicit state (`Where(status, static (o, s) => o.Status == s)`), EF Core-style `[UnsafeAccessor]` into compiler closures, an explicit code fix. The criteria API of Phase 5 stays the supported surface; revisit when C# offers argument/body interception.
+
 
 ## Final Recap
 _(write when all phases complete)_
