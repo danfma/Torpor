@@ -759,6 +759,9 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
     {
         if (_entries.IsUnseen(index))
         {
+            // Add wrapped the domain's list as an initialized bag: the delete cascade needs the
+            // uninitialized one again, to load the children the database holds.
+            TPersistence.AttachLoaders(_entries.EntityAt(index), _loaders, EntityOrigin.Unseen);
             _entries.SetState(index, EntryState.Removed);
 
             return false;

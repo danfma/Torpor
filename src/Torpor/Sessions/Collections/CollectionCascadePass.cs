@@ -117,7 +117,7 @@ internal sealed class CollectionCascadePass
         switch (visit.Mode)
         {
             case CascadeMode.Removed:
-                RemoveMembers(loader, ref field, visit.Owner);
+                RemoveMembers(loader, ref field, visit.Owner, ownerId, backReference);
 
                 break;
             case CascadeMode.Forgotten:
@@ -234,7 +234,10 @@ internal sealed class CollectionCascadePass
         }
     }
 
-    private void DeleteOrphans<TChild>(PersistentBag<TChild> bag)
+    private void DeleteOrphans<TChild>(
+        PersistentBag<TChild> bag,
+        Func<TChild, bool>? isDeletable = null
+    )
         where TChild : class
     {
         var snapshot = bag.Snapshot();
@@ -249,7 +252,7 @@ internal sealed class CollectionCascadePass
 
         foreach (var member in snapshot)
         {
-            if (!current.Contains(member))
+            if (!current.Contains(member) && (isDeletable?.Invoke(member) ?? true))
             {
                 DeleteMember(tracker, member);
             }
@@ -263,12 +266,15 @@ internal sealed class CollectionCascadePass
     /// not loaded and not inserted, whether the collection was read or not (a member queued on an
     /// unloaded collection, or added to a loaded one), so there is no row to delete.
     /// </summary>
-    private void RemoveMembers<TChild>(
+    private void RemoveMembers<TChild, TOwnerId>(
         CollectionLoader<TChild> loader,
         ref IList<TChild> field,
-        object owner
+        object owner,
+        TOwnerId ownerId,
+        Func<TChild, BackReference<TOwnerId>> backReference
     )
         where TChild : class
+        where TOwnerId : notnull, IEquatable<TOwnerId>
     {
         var removesMembers = (loader.Cascade & Cascade.Remove) != 0;
 
@@ -288,17 +294,31 @@ internal sealed class CollectionCascadePass
 
         if (removesMembers)
         {
-            DeleteTrackedMembers(bag);
+            DeleteTrackedMembers(bag, ownerId, backReference);
         }
 
         if (loader.KeepsSnapshot)
         {
-            DeleteOrphans(bag);
+            DeleteOrphans(bag, member => StillBelongsTo(member, ownerId, backReference));
         }
     }
 
-    private void DeleteTrackedMembers<TChild>(PersistentBag<TChild> bag)
+    /// <summary>Whether a member's back-reference still names the owner: one the domain re-pointed to another parent is that parent's row to keep.</summary>
+    private static bool StillBelongsTo<TChild, TOwnerId>(
+        TChild member,
+        TOwnerId ownerId,
+        Func<TChild, BackReference<TOwnerId>> backReference
+    )
         where TChild : class
+        where TOwnerId : notnull, IEquatable<TOwnerId> => backReference(member).Names(ownerId);
+
+    private void DeleteTrackedMembers<TChild, TOwnerId>(
+        PersistentBag<TChild> bag,
+        TOwnerId ownerId,
+        Func<TChild, BackReference<TOwnerId>> backReference
+    )
+        where TChild : class
+        where TOwnerId : notnull, IEquatable<TOwnerId>
     {
         if (bag.Members is not { } members)
         {
@@ -311,7 +331,10 @@ internal sealed class CollectionCascadePass
         {
             var member = members[position];
 
-            if (tracker.StandingOf(member) != EntityStanding.Untracked)
+            if (
+                tracker.StandingOf(member) != EntityStanding.Untracked
+                && StillBelongsTo(member, ownerId, backReference)
+            )
             {
                 DeleteMember(tracker, member);
             }

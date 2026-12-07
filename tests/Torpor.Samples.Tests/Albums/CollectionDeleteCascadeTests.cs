@@ -209,4 +209,56 @@ public sealed class CollectionDeleteCascadeTests
         await Assert.That(Written(scenario).SequenceEqual([DeleteTrack, DeleteAlbum])).IsTrue();
         await Assert.That(Writes(scenario)[0].ParameterText).IsEqualTo($"Guid:{Id(1)}");
     }
+
+    [Test]
+    public async Task DeletingAnUnseenInstanceAgainAfterAddingItBackStillDeletesTheChildrenTheDatabaseHolds()
+    {
+        var scenario = Open();
+
+        scenario.Database.ReturnsRow(TrackRow(Id(1), "So What", AlbumId));
+        scenario.Database.ReturnsNoRow(ReviewColumns);
+        scenario.Database.ReturnsNoRow(CreditColumns);
+
+        await using var session = scenario.Factory.OpenSession();
+        var album = new Album(AlbumId, "Kind");
+
+        session.Delete(album);
+        session.Add(album);
+        session.Delete(album);
+        session.Flush();
+
+        await Assert.That(Written(scenario).SequenceEqual([DeleteTrack, DeleteAlbum])).IsTrue();
+        await Assert.That(Writes(scenario)[0].ParameterText).IsEqualTo($"Guid:{Id(1)}");
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task DeletingAParentLeavesAMemberTheDomainAlreadyMovedToAnotherParent(
+        SessionApi api
+    )
+    {
+        var scenario = Open();
+        var moved = Id(1);
+
+        scenario.Database.ReturnsRow(TrackRow(moved, "So What", AlbumId));
+        scenario.Database.ReturnsRow(AlbumRow(AlbumId, "Kind"));
+        scenario.Database.ReturnsRow(TrackRow(moved, "So What", AlbumId));
+        scenario.Database.ReturnsNoRow(ReviewColumns);
+
+        await using var session = scenario.Factory.OpenSession();
+        var track = (await session.Get<Track, Guid>(api, moved))!;
+        var removed = (await session.Get<Album, Guid>(api, AlbumId))!;
+        var target = new Album(OtherAlbumId, "Blue");
+
+        // The domain moved the track to another album in memory; the load by the removed album's
+        // key still returns its row, and the tracked instance now names the other album.
+        target.AddTrack(track);
+        session.Add(target);
+        session.Delete(removed);
+        await session.Flush(api);
+
+        await Assert.That(Written(scenario)).DoesNotContain(DeleteTrack);
+        await Assert.That(Written(scenario)).Contains(DeleteAlbum);
+    }
 }

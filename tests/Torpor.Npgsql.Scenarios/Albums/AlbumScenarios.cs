@@ -174,4 +174,31 @@ public abstract class AlbumScenarios
         await Assert.That(await scenario.Albums.AlbumOfTrackAsync(track)).IsNull();
         await Assert.That(await scenario.Albums.CountCreditsOfAsync(track)).IsEqualTo(0);
     }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task DeletingAnInstanceTheSessionNeverSawAgainAfterAddingItBackStillDeletesTheTracks(
+        SessionApi api
+    )
+    {
+        await using var scenario = NpgsqlScenario.Open(_database);
+        var album = Guid.NewGuid();
+        var track = Guid.NewGuid();
+
+        await scenario.Albums.InsertAlbumAsync(album, "Kind of Blue");
+        await scenario.Albums.InsertTrackAsync(track, "So What", album);
+
+        await using var session = scenario.Factory.OpenSession();
+        var never = new Album(album, "Kind of Blue");
+
+        session.Delete(never);
+        session.Add(never);
+        session.Delete(never);
+
+        // The foreign key refuses an album DELETE sent without the tracks the database holds.
+        await session.Flush(api);
+
+        await Assert.That(await scenario.Albums.AlbumOfTrackAsync(track)).IsNull();
+    }
 }

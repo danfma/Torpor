@@ -479,6 +479,37 @@ public sealed class CollectionCascadeTests
     }
 
     [Test]
+    public async Task AnOrphanTheFailedFlushDeletedAndTheUserPutsBackIsStillADeletedMemberOnTheRetry()
+    {
+        var scenario = Open();
+
+        scenario.Database.ReturnsRow(AlbumRow(AlbumId, "Kind"));
+        scenario.Database.ReturnsRow(TrackRow(Id(1), "So What", AlbumId));
+
+        await using var session = scenario.Factory.OpenSession();
+        var album = session.Get<Album, Guid>(AlbumId)!;
+        var track = album.Tracks.Single();
+
+        album.RemoveTrack(track);
+        scenario.Database.FailsCommand(
+            successes: 0,
+            failure: new FakeDbException("deadlock", "40P01")
+        );
+
+        await Assert.That(() => session.Flush()).Throws<FakeDbException>();
+
+        // Documented limit (ADR-0009, Decision 5): the pass cannot tell the orphan it deleted from a
+        // child the user deleted, so the member that reappears must be re-added with session.Add.
+        album.AddTrack(track);
+
+        await Assert
+            .That(() => session.Flush())
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("Track")
+            .And.WithMessageContaining("_tracks");
+    }
+
+    [Test]
     public async Task AnInstanceTheSessionNeverSawThatIsDeletedThenAddedIsWrappedAndItsMembersCascade()
     {
         var scenario = Open();
