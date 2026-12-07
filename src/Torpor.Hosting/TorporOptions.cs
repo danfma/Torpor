@@ -6,6 +6,12 @@ namespace Torpor.Hosting;
 public sealed class TorporOptions
 {
     /// <summary>
+    /// Gets or sets whether mappings are compiled and verified when the host starts. The default is
+    /// <see langword="true"/>.
+    /// </summary>
+    public bool ValidateMappingsOnStart { get; set; } = true;
+
+    /// <summary>
     /// Gets or sets whether resolving a session from the root provider is rejected. The default is
     /// <see langword="true"/>.
     /// </summary>

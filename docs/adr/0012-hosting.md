@@ -38,7 +38,7 @@ The public entry point is an extension on `IServiceCollection`:
 
 ```csharp
 services.AddTorpor(
-    NpgsqlProvider.Create(dataSource),
+    services => NpgsqlProvider.Create(services.GetRequiredService<NpgsqlDataSource>()),
     OrderingMappings.AddTo,
     options => options.ValidateScopes = true
 );
@@ -46,7 +46,8 @@ services.AddTorpor(
 
 It accepts:
 
-1. the `DatabaseProvider`, which carries the dialect, binder and `DbDataSource` connection factory;
+1. either the `DatabaseProvider`, or an AOT-safe `Func<IServiceProvider, DatabaseProvider>` that
+   obtains it from configuration or another registered data source;
 2. an `Action<MappingCatalog>` that explicitly registers generated mappings and conversions;
 3. an optional `Action<TorporOptions>`.
 
@@ -54,11 +55,13 @@ The registration callback is the generated compiled-catalog seam already used by
 `SessionFactory.Create`; hosting does not scan assemblies, activate mapping types, call reflection,
 or add module initializers. `SessionFactory.Create` compiles and freezes the catalog when the
 singleton is first resolved. The application continues to own and dispose the provider's data
-source.
+source. Calling `AddTorpor` more than once on one service collection throws
+`InvalidOperationException`; registration order must not silently replace the provider or catalog.
 
 Arguments and options are validated before registrations are added. `TorporOptions` is copied into
 an immutable internal configuration so later caller mutation cannot change the container. Invalid
-options throw `ArgumentException` from `AddTorpor`, rather than failing on the first database use.
+options throw `ArgumentOutOfRangeException` from `AddTorpor`, rather than failing on the first
+database use.
 
 ## Decision 3: singleton factory, scoped session
 
@@ -79,45 +82,43 @@ flush, commit-on-success, rollback suppression, or reuse of a discarded session.
 one intended unit of work in one scope and explicitly commit or flush it.
 
 `TorporOptions.ValidateScopes`, enabled by default, installs a small scope sentinel used by the
-scoped session factory. It detects resolving `ISession` from the root provider and throws before a
-session is opened. This makes the lifetime rule independent of whether the chosen container enables
-its own scope validation. Applications may turn it off only for containers that provide an
-equivalent guarantee. `TorporOptions.DefaultFlushMode`, `Auto` by default, initializes each scoped
-session; an undefined enum value is rejected before any registration is added.
+scoped session factory. With Microsoft.Extensions.DependencyInjection, it detects resolving
+`ISession` from the root provider and throws before a session is opened. Another container may
+inject a different `IServiceProvider`, so this guard makes no guarantee there; applications use the
+container's own scope validation. `TorporOptions.DefaultFlushMode`, `Auto` by default, initializes
+each scoped session; an undefined enum value is rejected with `ArgumentOutOfRangeException` before
+any registration is added.
 
 ## Decision 4: generic host first
 
 The package is designed for `IHost` and `IHostedService` composition. A worker creates a scope per
 message or job; a command-line application creates a scope for its run. ASP.NET Core can consume the
 same `IServiceCollection` extension, but no API names an HTTP request, middleware, endpoint, or web
-host. The Ordering sample runs through `Host.CreateApplicationBuilder`, creates an asynchronous
-scope, resolves its walkthrough and exercises the existing Native AOT script.
+host. The Ordering sample runs through `Host.CreateApplicationBuilder`; one `BackgroundService`
+creates an asynchronous scope per walkthrough step, resolves the step, stops the application and
+passes its exit code to `Program`, which uses `IHost.RunAsync`.
 
 ## Decision 5: reserve only the Phase 6 tenant seam
 
-Phase 6 is not implemented on this branch, so hosting does not invent tenant selection semantics or
-resolve a meaningless tenant for today's `SessionFactory.OpenSession()`. `TorporOptions` reserves an
-optional `ITorporTenantResolver` service type. `AddTorpor` neither requires nor invokes it today.
-
-Phase 6 will define the resolver's tenant value, absence and failure rules and how it selects a data
-source or schema while sharing one compiled catalog. That phase may then consume the optional service
-when opening the scoped session. Until then, registering a resolver has no behavioural effect and
-there is no claim of multi-tenant isolation. The seam is a named DI capability only, not a partial
-multi-tenancy implementation.
+Phase 6 is not implemented on this branch, so hosting does not invent a tenant port or selection
+semantics. Phase 6 defines that port in the Torpor core, where it must work without dependency
+injection, including the tenant value, absence and failure rules and how it selects a data source or
+schema while sharing one compiled catalog. Hosting will resolve that core port per scope when it
+opens the session. Until then there is no tenant service type and no claim of multi-tenant isolation.
 
 ## Consequences
 
 - Generic-host applications get one conventional registration and one session per scope.
 - The package remains Native-AOT-safe: every registration is closed and explicit, and mappings are
   supplied as ordinary generated code.
-- The factory is created lazily by DI. Mapping verification therefore happens on first resolution,
-  normally at host start when the application validates or resolves its graph.
+- Mapping verification happens at host start: an `IHostedService` resolves `SessionFactory` from
+  `StartAsync`. `TorporOptions.ValidateMappingsOnStart` can disable this and is enabled by default.
+  This startup service is why the package references `Microsoft.Extensions.Hosting.Abstractions`.
 - The data source remains outside Torpor's ownership and must outlive the singleton factory and all
   scopes.
 - Scope boundaries do not replace transaction boundaries. A successful scope disposal is not a
   commit signal.
-- A tenant resolver registration is intentionally dormant until Phase 6 defines and implements its
-  semantics.
+- The tenant port intentionally waits for Phase 6 to define and implement its core semantics.
 
 ## Rejected alternatives
 

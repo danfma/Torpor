@@ -26,20 +26,32 @@ try
     var builder = Host.CreateApplicationBuilder(args);
 
     builder.Services.AddSingleton(dataSource);
-    builder.Services.AddTorpor(NpgsqlProvider.Create(dataSource), OrderingMappings.AddTo);
-    builder.Services.AddScoped<OrderWalkthrough>();
+    builder.Services.AddTorpor(
+        services => NpgsqlProvider.Create(services.GetRequiredService<NpgsqlDataSource>()),
+        OrderingMappings.AddTo
+    );
+    builder.Services.AddSingleton<WalkthroughState>();
+    builder.Services.AddSingleton<WalkthroughExitCode>();
+    builder.Services.AddHostedService<OrderWalkthrough>();
+    builder.Services.AddScoped<AddOrder>();
+    builder.Services.AddScoped<LoadOrderTwice>();
+    builder.Services.AddScoped<AnnotateOrder>();
+    builder.Services.AddScoped<DeleteOrder>();
+    builder.Services.AddScoped<RollBackOrder>();
+    builder.Services.AddScoped<OrderForCustomers>();
+    builder.Services.AddScoped<OrderWithLines>();
 
     using var host = builder.Build();
+    var exitCode = host.Services.GetRequiredService<WalkthroughExitCode>();
 
     await using (var command = dataSource.CreateCommand(OrderingSchema.ReadPostgreSql()))
     {
         await command.ExecuteNonQueryAsync();
     }
 
-    await using var scope = host.Services.CreateAsyncScope();
-    var walkthrough = scope.ServiceProvider.GetRequiredService<OrderWalkthrough>();
+    await host.RunAsync();
 
-    await walkthrough.RunAsync();
+    return (int)exitCode.Value;
 }
 catch (ExpectationFailedException failure)
 {
@@ -53,10 +65,6 @@ catch (Exception error)
 
     return (int)ExitCode.Unexpected;
 }
-
-Console.WriteLine("Ordering walkthrough completed.");
-
-return (int)ExitCode.Success;
 
 // Returns the variable's value, or null when it is unset, empty or whitespace.
 static string? Read(string name) =>
