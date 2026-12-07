@@ -3,6 +3,7 @@ using System.Linq;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Torpor.Sessions;
+using Torpor.Sessions.MultiTenancy;
 using Torpor.Sql.Providers;
 
 namespace Torpor.Hosting;
@@ -63,8 +64,22 @@ public static class TorporServiceCollectionExtensions
         services.AddSingleton<TorporRegistration>();
         services.AddSingleton<RootServiceProvider>();
         services.AddSingleton(serviceProvider =>
-            SessionFactory.Create(provider(serviceProvider), register)
-        );
+        {
+            var factory = SessionFactory.Create(provider(serviceProvider), register);
+
+            if (
+                factory.RequiresTenant
+                && serviceProvider.GetService<IServiceProviderIsService>() is { } registrations
+                && !registrations.IsService(typeof(ITenantResolver))
+            )
+            {
+                throw new InvalidOperationException(
+                    "Tenant-enabled AddTorpor requires a scoped ITenantResolver registration."
+                );
+            }
+
+            return factory;
+        });
 
         if (validateMappingsOnStart)
         {
@@ -73,8 +88,10 @@ public static class TorporServiceCollectionExtensions
 
         services.AddScoped<ISession>(serviceProvider =>
         {
+            var factory = serviceProvider.GetRequiredService<SessionFactory>();
+
             if (
-                validateScopes
+                (validateScopes || factory.RequiresTenant)
                 && ReferenceEquals(
                     serviceProvider,
                     serviceProvider.GetRequiredService<RootServiceProvider>().ServiceProvider
@@ -86,7 +103,9 @@ public static class TorporServiceCollectionExtensions
                 );
             }
 
-            var session = serviceProvider.GetRequiredService<SessionFactory>().OpenSession();
+            var session = factory.RequiresTenant
+                ? factory.OpenSession(ResolveTenant(serviceProvider))
+                : factory.OpenSession();
 
             session.FlushMode = defaultFlushMode;
 
@@ -94,6 +113,24 @@ public static class TorporServiceCollectionExtensions
         });
 
         return services;
+    }
+
+    private static TenantIdentifier ResolveTenant(IServiceProvider serviceProvider)
+    {
+        var resolver = serviceProvider.GetService<ITenantResolver>()
+            ?? throw new InvalidOperationException(
+                "Tenant-enabled AddTorpor requires a scoped ITenantResolver registration."
+            );
+        var tenant = resolver.ResolveTenant();
+
+        if (tenant.Value == Guid.Empty)
+        {
+            throw new InvalidOperationException(
+                "ITenantResolver must resolve a valid tenant for this scope."
+            );
+        }
+
+        return tenant;
     }
 
     private sealed class RootServiceProvider(IServiceProvider serviceProvider)

@@ -27,3 +27,11 @@ CREATE INDEX IF NOT EXISTS order_lines_order_id_idx ON order_lines (order_id);
 
 -- A database created before orders pointed to customers keeps its table: add the column once.
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS customer_id uuid NULL REFERENCES customers (id);
+
+-- Tenant-owned notes deliberately allow equal identifiers in separate tenant scopes.
+CREATE TABLE IF NOT EXISTS order_notes (
+    id uuid NOT NULL,
+    tenant_id uuid NOT NULL,
+    text text NOT NULL,
+    PRIMARY KEY (tenant_id, id)
+);

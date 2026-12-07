@@ -36,13 +36,13 @@ public sealed class SessionFactory
     /// <summary>Gets the provider the factory's sessions talk to.</summary>
     public DatabaseProvider Provider { get; }
 
+    /// <summary>Gets whether opening requires an explicit tenant.</summary>
+    public bool RequiresTenant => _opening.RequiresTenant;
+
     /// <summary>Opens a session. The session opens its connection on first use.</summary>
     /// <returns>The session; dispose it to release its connection.</returns>
     public ISession OpenSession() =>
         new Session(Provider, _catalog, _writeExecutions, _opening.OpenWithoutTenant());
-
-    /// <summary>Gets whether opening requires an explicit tenant.</summary>
-    public bool RequiresTenant => _opening.RequiresTenant;
 
     /// <summary>Opens a session bound to one tenant.</summary>
     /// <param name="tenant">The immutable tenant scope.</param>

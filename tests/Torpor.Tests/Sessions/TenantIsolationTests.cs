@@ -305,6 +305,29 @@ public sealed class TenantIsolationTests
     }
 
     [Test]
+    public async Task RefusedStagedAddDoesNotFillTenant()
+    {
+        var driver = new ScriptedDriver();
+        using var session = Open(driver);
+        var tracker = CompiledCatalog
+            .Compile(Catalog(), Provider(driver, new()))
+            .CreateTracker<TenantWidget, int>((ILoaderSession)session);
+
+        tracker.OpenStaging();
+
+        using var row = Row(Tenant);
+
+        row.Read();
+        tracker.MaterializeStaged(row, default(OrderedColumns), out _);
+
+        var candidate = new TenantWidget(1, default, "not admitted");
+
+        await Assert.That(() => tracker.Add(candidate)).ThrowsExactly<InvalidOperationException>();
+        await Assert.That(candidate.Tenant).IsEqualTo(Guid.Empty);
+        await Assert.That(tracker.TryFind(1, out _)).IsFalse();
+    }
+
+    [Test]
     public async Task NullTenantRowIsRejectedBeforeReadingItsKey()
     {
         var driver = new ScriptedDriver();

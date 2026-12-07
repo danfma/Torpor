@@ -165,19 +165,35 @@ internal sealed class CompiledCatalog
     {
         foreach (var owner in models)
         {
-            if (owner is null || owner.Shape.IsTenantScoped)
+            if (owner is null)
             {
                 continue;
             }
 
             foreach (var edge in owner.Associations.ManyToOne)
             {
-                VerifyGlobalTarget(owner, edge.Target, models);
+                if (
+                    owner.Shape.IsTenantScoped
+                    && edge.Column == owner.Shape.Columns[owner.Shape.TenantOrdinal]
+                )
+                {
+                    throw new InvalidOperationException(
+                        $"Association of '{owner.EntityName}' cannot use column '{edge.Column}' as both tenant ownership and foreign key."
+                    );
+                }
+
+                if (!owner.Shape.IsTenantScoped)
+                {
+                    VerifyGlobalTarget(owner, edge.Target, models);
+                }
             }
 
             foreach (var edge in owner.Associations.OneToMany)
             {
-                VerifyGlobalTarget(owner, edge.Child, models);
+                if (!owner.Shape.IsTenantScoped)
+                {
+                    VerifyGlobalTarget(owner, edge.Child, models);
+                }
             }
         }
     }

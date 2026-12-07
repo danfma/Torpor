@@ -514,8 +514,8 @@ internal class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwnership>
 
         if (!_entries.TryFindIndex(id, out var index))
         {
-            _ownership.Ensure(entity, true, "add");
             ThrowIfStaged(id, "add");
+            _ownership.Ensure(entity, true, "add");
 
             // Attached before the entry exists: attaching can refuse the entity (a list shared with
             // another owner), and a refused Add must leave nothing tracked.

@@ -168,8 +168,10 @@ public interface ISession : IDisposable, IAsyncDisposable
     /// </para>
     /// <para>
     /// An instance the session does not track is deleted by its identifier, without loading the row;
-    /// a row that does not exist is not an error. See ADR-0007 for the rules and their deviations
-    /// from NHibernate.
+    /// an unchecked, unversioned delete tolerates a missing row. Tenant-scoped or versioned deletes
+    /// require one affected row: a missing or foreign-tenant row throws
+    /// <see cref="StaleObjectStateException"/> at flush. An instance with unset or foreign ownership is
+    /// refused before SQL. See ADR-0007 and ADR-0013 for the deviations from NHibernate.
     /// </para>
     /// <para>
     /// The flush writes every insert, then every update, then every delete, within one entity type

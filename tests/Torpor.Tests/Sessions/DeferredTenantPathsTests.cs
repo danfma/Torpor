@@ -8,12 +8,38 @@ using Torpor.Sessions.Collections;
 using Torpor.Sessions.Loading;
 using Torpor.Sql;
 using Torpor.Sql.Binding;
+using Torpor.Sql.Dialects;
+using Torpor.Sql.Providers;
 using Torpor.Tests.Sessions.Fakes;
 
 namespace Torpor.Tests.Sessions;
 
 public sealed class DeferredTenantPathsTests
 {
+    [Test]
+    public async Task TenantAssociationCannotReuseOwnershipColumnAtFactoryBuild()
+    {
+        var provider = new DatabaseProvider(
+            PostgreSqlDialect.Instance,
+            new Torpor.Tests.Sql.Providers.NoopBinder(),
+            new ScriptedDataSource(new())
+        );
+
+        await Assert
+            .That(() => SessionFactory.Create(provider, catalog =>
+                {
+                    catalog.Add<
+                        DeferredPersistence<TenantColumnAssociation>,
+                        TenantWidget,
+                        int,
+                        TenantWidgetSnapshot
+                    >();
+                    catalog.Add<WidgetPersistence, Widget, string, WidgetSnapshot>();
+                }))
+            .ThrowsExactly<InvalidOperationException>()
+            .WithMessageContaining("cannot use column 'tenant_id'");
+    }
+
     [Test]
     public async Task UnscopedTrackerCannotBypassTenantOwnership()
     {
@@ -71,6 +97,12 @@ public sealed class DeferredTenantPathsTests
     {
         public static EntityAssociations Edges =>
             EntityAssociations.Create([new(typeof(Widget), "name")]);
+    }
+
+    private readonly struct TenantColumnAssociation : IAssociation
+    {
+        public static EntityAssociations Edges =>
+            EntityAssociations.Create([new(typeof(Widget), "tenant_id")]);
     }
 
     private readonly struct CollectionAssociation : IAssociation

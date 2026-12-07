@@ -8,6 +8,7 @@ using Ordering.Domain.Customers;
 using Ordering.Domain.Orders;
 using Ordering.Domain.Pricing;
 using Torpor.Sessions;
+using Torpor.Sessions.MultiTenancy;
 
 namespace Ordering.App;
 
@@ -21,6 +22,8 @@ public sealed class OrderWalkthrough(
     WalkthroughExitCode exitCode
 ) : BackgroundService
 {
+    private readonly TenantIdentifier _walkthroughTenant = TenantIdentifier.From(Guid.NewGuid());
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         try
@@ -49,6 +52,7 @@ public sealed class OrderWalkthrough(
             await RunAsync<SeedDraftOrders>(stoppingToken);
             await RunAsync<PagedDraftOrders>(stoppingToken);
             await RunAsync<VerifyDeletedDraftOrders>(stoppingToken);
+            await VerifyTenantNotesAsync(stoppingToken);
 
             Console.WriteLine("Ordering walkthrough completed.");
         }
@@ -76,9 +80,54 @@ public sealed class OrderWalkthrough(
         where TStep : IOrderWalkthroughStep
     {
         await using var scope = scopes.CreateAsyncScope();
+        scope.ServiceProvider.GetRequiredService<ScopedTenant>().Authorize(_walkthroughTenant);
         var step = scope.ServiceProvider.GetRequiredService<TStep>();
 
         await step.RunAsync(cancellationToken);
+    }
+
+    private async Task VerifyTenantNotesAsync(CancellationToken cancellationToken)
+    {
+        var otherTenant = TenantIdentifier.From(Guid.NewGuid());
+        var id = Guid.NewGuid();
+
+        // Identical identifiers are deliberately persisted for two tenants, in fresh hosted scopes.
+        foreach (
+            var (tenant, text) in new[] { (_walkthroughTenant, "A note"), (otherTenant, "B note") }
+        )
+        {
+            await using var scope = scopes.CreateAsyncScope();
+            scope.ServiceProvider.GetRequiredService<ScopedTenant>().Authorize(tenant);
+            var session = scope.ServiceProvider.GetRequiredService<ISession>();
+            var note = new OrderNote(id, text);
+            session.Add(note);
+            Expect.That(
+                note.Tenant == tenant.Value,
+                "Add fills the authorized tenant on an order note."
+            );
+            await session.FlushAsync(cancellationToken);
+        }
+
+        foreach (
+            var (tenant, text) in new[] { (_walkthroughTenant, "A note"), (otherTenant, "B note") }
+        )
+        {
+            await using var scope = scopes.CreateAsyncScope();
+            scope.ServiceProvider.GetRequiredService<ScopedTenant>().Authorize(tenant);
+            var session = scope.ServiceProvider.GetRequiredService<ISession>();
+            var note = await session.GetAsync<OrderNote, Guid>(id, cancellationToken);
+            Expect.That(
+                note is not null && note.Text == text && note.Tenant == tenant.Value,
+                "A fresh hosted scope loads only its tenant's overlapping order note."
+            );
+            var query = session.Query<OrderNote>().Where(OrderNoteColumns.Id.Eq(id));
+            Expect.That(
+                await query.CountAsync(cancellationToken) == 1,
+                "Tenant-qualified note count excludes the other tenant."
+            );
+            session.Delete(note!);
+            await session.FlushAsync(cancellationToken);
+        }
     }
 }
 
@@ -247,6 +296,8 @@ public sealed class RefuseAStaleUpdate(ISession seed, IServiceScopeFactory scope
         await using (var firstScope = scopes.CreateAsyncScope())
         await using (var secondScope = scopes.CreateAsyncScope())
         {
+            AuthorizeScope(firstScope.ServiceProvider);
+            AuthorizeScope(secondScope.ServiceProvider);
             var first = firstScope.ServiceProvider.GetRequiredService<ISession>();
             var second = secondScope.ServiceProvider.GetRequiredService<ISession>();
 
@@ -295,6 +346,7 @@ public sealed class RefuseAStaleUpdate(ISession seed, IServiceScopeFactory scope
         }
 
         await using var checkScope = scopes.CreateAsyncScope();
+        AuthorizeScope(checkScope.ServiceProvider);
         var check = checkScope.ServiceProvider.GetRequiredService<ISession>();
 
         var stored = Expect.Found(
@@ -308,6 +360,14 @@ public sealed class RefuseAStaleUpdate(ISession seed, IServiceScopeFactory scope
         Report.Write(
             "The second session's update was refused (StaleObjectStateException); the first one's stands"
         );
+    }
+
+    private void AuthorizeScope(IServiceProvider services)
+    {
+        if (seed.TenantIdentifier is { } tenant)
+        {
+            services.GetRequiredService<ScopedTenant>().Authorize(tenant);
+        }
     }
 }
 

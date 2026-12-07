@@ -72,6 +72,8 @@ internal static class ScenarioSchema
                 + TopicsDdl
                 + "\n"
                 + AlbumsDdl
+                + "\n"
+                + Tenancy.TenantScenarios.Ddl
         );
 
         await command.ExecuteNonQueryAsync();

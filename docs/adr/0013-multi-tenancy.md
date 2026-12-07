@@ -39,6 +39,52 @@ sample and PostgreSQL JIT/Native AOT tenancy scenarios remain for C2. The full A
 NHibernate deviations remain those documented below; no new executable NHibernate parity claim
 is made by the column-isolation implementation.
 
+## Implementation checkpoint — slice C2a (2026-12-07)
+
+Column-model hosting now implements the core `ITenantResolver.ResolveTenant()` port (not a
+`Current` property). `AddTorpor` resolves it from the session's scope once, validates the returned
+identifier, and opens a fixed-tenant session. A missing registration or tenant fails closed;
+root resolution is refused even with `ValidateScopes=false`. Startup checks resolver registration
+presence without resolving the scoped port. Resolver lifetime/authorization is application-owned:
+register it scoped with an explicit factory and authorize the job before resolving `ISession`.
+Non-tenant hosting does not consult the resolver. The singleton factory never retains one.
+
+Catalog compilation rejects associations that reuse their owner's tenant column as a foreign key.
+A staged-identifier refusal precedes Add's tenant fill, so a refused staged Add leaves the candidate
+unchanged. Checked missing/foreign-row Delete semantics are documented on `ISession.Delete`.
+
+The row guard intentionally retains `DbDataReader.GetGuid`: `EntityShape` permits only canonical
+Guid tenant providers, including domain values converted locally to Guid. Npgsql's uuid reader
+supports this typed read in JIT and Native AOT. This is a provider contract, not arbitrary-provider
+proof; adding other canonical tenant types requires a typed provider-aware read contract. No
+reflection, runtime generic construction or boxed conversion pipeline is introduced for ownership.
+
+Shared PostgreSQL scenarios use `(tenant_id, id)` primary keys, overlapping identifiers and
+tenant-qualified composite foreign keys. They exercise Get, criteria List/UniqueResult/Count,
+OR/paging, insert fill, checked unversioned and versioned writes, lazy references, collections and
+unseen-owner delete cascades under JIT and Native AOT. Compiled Get and criteria-filter mutations
+replace the ownership equality with a bound-parameter tautology, retaining binding slots and row
+guards: Get fails row admission; Count returns 2 instead of 1. They are restored before final gates.
+These are regression/mutation reds for paths already implemented in C1, not new pre-fix defects.
+
+Ordering adds tenant-owned `OrderNote` with a composite database key and resolver-authorized fresh
+hosted scopes. Its original orders/customers/lines and every original expectation remain global
+and unchanged. The note mapping lives in the hosted app's opt-in registry so reusable persistence
+and benchmark catalogs are not silently tenant-enabled. Its DDL remains in Ordering.Persistence.
+Removing TenantId compiles natively but fails the note-fill expectation after the original
+walkthrough expectations pass. Authorization here is a demonstration input, not an HTTP/security
+implementation. Native SQL remains a trusted, unfiltered escape hatch.
+
+The client-assigned-id existence leak is **not fixed by filters**: globally unique database keys
+can disclose another tenant's identifier through a unique violation. Use generated identifiers or
+tenant-qualified primary/unique keys and composite FKs as in these scenarios. No NHibernate parity
+execution is claimed; Torpor's mandatory column isolation, explicit global sessions and checked
+unversioned tenant writes remain the documented deviations below.
+
+The full ADR remains **Proposed**. C2a does not implement database/schema routing, route-specific
+execution policies, Npgsql schema pools/search_path validation/reset, physical-route isolation or
+pool lifecycle proofs. Those are precisely C2b, governed by Decisions 1–3, 8–9 and 11.
+
 ## Context
 
 A worker or Native AOT CLI needs one tenant per unit of work, without depending on HTTP or DI.

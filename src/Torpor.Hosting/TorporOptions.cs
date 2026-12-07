@@ -14,6 +14,7 @@ public sealed class TorporOptions
     /// <summary>
     /// Gets or sets whether resolving a session from the root provider is rejected. The default is
     /// <see langword="true"/>.
+    /// Tenant-enabled factories always reject root resolution, even when this option is false.
     /// </summary>
     public bool ValidateScopes { get; set; } = true;
 
