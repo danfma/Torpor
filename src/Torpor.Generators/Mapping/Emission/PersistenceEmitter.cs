@@ -30,6 +30,7 @@ internal sealed class PersistenceEmitter
     private readonly IReadOnlyList<MemberEmission> _members;
     private readonly List<ICollectionWriter> _collections;
     private readonly MemberEmission _identity;
+    private readonly BoundColumn? _versionColumn;
     private readonly CodeWriter _code = new();
 
     private PersistenceEmitter(EntityMap map)
@@ -48,6 +49,7 @@ internal sealed class PersistenceEmitter
             .ToList();
 
         _identity = _members.Single(member => member.Map.IsIdentity);
+        _versionColumn = VersionColumnOf(map);
     }
 
     private string SeeEntity => $"<see cref=\"{_map.EntityType}\"/>";
@@ -139,6 +141,10 @@ internal sealed class PersistenceEmitter
         _code.Line();
         WriteBindUpdate();
         _code.Line();
+        WriteBindVersion();
+        _code.Line();
+        WriteAdvanceVersion();
+        _code.Line();
         WriteAttachLoaders();
         WriteCascadeCollections();
         _code.Line();
@@ -163,7 +169,11 @@ internal sealed class PersistenceEmitter
         _code.Line($"    {TorporRuntime.EntityShape}.Create(");
         _code.Line($"        {GeneratedSyntax.Literal(_map.Table)},");
         _code.Line($"        new string[] {{ {columns} }},");
-        _code.Line($"        new string[] {{ {key} }});");
+        _code.Line(
+            _map.Version is { } version
+                ? $"        new string[] {{ {key} }}, {GeneratedSyntax.Literal(version.Columns[0].ColumnName)});"
+                : $"        new string[] {{ {key} }});"
+        );
     }
 
     /// <summary>The association writers of the members, in the order of the association's index.</summary>
@@ -291,12 +301,15 @@ internal sealed class PersistenceEmitter
 
     /// <summary>
     /// Granularity is the member: a changed component sets all its columns. The identifier is the
-    /// key, never an updatable column, so it is not compared.
+    /// key, never an updatable column, so it is not compared; neither is the version, which the
+    /// session maintains (ADR-0010).
     /// </summary>
     private void WriteChanges()
     {
         var parameters = $"{_map.EntityType} entity, in {_map.SnapshotType} snapshot";
-        var compared = _members.Where(member => !member.Map.IsIdentity).ToList();
+        var compared = _members
+            .Where(member => !member.Map.IsIdentity && !member.Map.IsVersion)
+            .ToList();
 
         _code.Line(InheritDoc);
         _code.Open($"static {TorporRuntime.ColumnSet} {Contract}.Changes({parameters})");
@@ -344,7 +357,8 @@ internal sealed class PersistenceEmitter
 
     /// <summary>
     /// Binds in the order <c>EntityStatementSyntax.Update</c> numbers placeholders: the changed columns in
-    /// ascending ordinal order (the <c>ColumnSet</c> enumerator's order), then the key.
+    /// ascending ordinal order (the <c>ColumnSet</c> enumerator's order), then, for a versioned entity,
+    /// the next version, then the key, then the current version (ADR-0010).
     /// </summary>
     private void WriteBindUpdate()
     {
@@ -366,7 +380,7 @@ internal sealed class PersistenceEmitter
         _code.Open("foreach (var ordinal in changes)");
         _code.Open("switch (ordinal)");
 
-        foreach (var column in Columns.Where(column => column.Ordinal != key.Ordinal))
+        foreach (var column in Columns.Where(column => IsUpdatable(column, key)))
         {
             _code.Open($"case {column.Ordinal}:");
             ColumnBinding.Write(_code, column.Map, column.Value, column.Ordinal, _map.Table);
@@ -379,9 +393,69 @@ internal sealed class PersistenceEmitter
         _code.Close();
         _code.Close();
         _code.Line();
+
+        if (_versionColumn is { } version)
+        {
+            ColumnBinding.Write(
+                _code,
+                version.Map,
+                $"unchecked({version.Value} + 1)",
+                version.Ordinal,
+                _map.Table
+            );
+        }
+
         ColumnBinding.Write(_code, key.Map, key.Value, key.Ordinal, _map.Table);
+
+        if (_versionColumn is { } current)
+        {
+            ColumnBinding.Write(_code, current.Map, current.Value, current.Ordinal, _map.Table);
+        }
+
         _code.Close();
     }
+
+    /// <summary>
+    /// Binds the current version for the <c>DELETE</c> predicate (ADR-0010); empty for an unversioned
+    /// entity, which the JIT inlines away.
+    /// </summary>
+    private void WriteBindVersion()
+    {
+        _code.Line(InheritDoc);
+        _code.Open($"static void {Contract}.BindVersion({_map.EntityType} entity, {Sink})");
+
+        if (_versionColumn is { } version)
+        {
+            ColumnBinding.Write(_code, version.Map, version.Value, version.Ordinal, _map.Table);
+        }
+
+        _code.Close();
+    }
+
+    /// <summary>
+    /// Moves the version to the value the accepted write stored (ADR-0010); empty for an unversioned
+    /// entity.
+    /// </summary>
+    private void WriteAdvanceVersion()
+    {
+        _code.Line(InheritDoc);
+        _code.Open($"static void {Contract}.AdvanceVersion({_map.EntityType} entity)");
+
+        if (_versionColumn is { } version)
+        {
+            _code.Line($"unchecked {{ {version.Value}++; }}");
+        }
+
+        _code.Close();
+    }
+
+    private BoundColumn? VersionColumnOf(EntityMap map) =>
+        Columns.FirstOrDefault(column =>
+            map.Version is { } version && column.Map == version.Columns[0]
+        );
+
+    private bool IsUpdatable(BoundColumn column, BoundColumn key) =>
+        column.Ordinal != key.Ordinal && _versionColumn?.Ordinal != column.Ordinal;
 
     /// <summary>
     /// Gives every lazy association the session's loader, in the order of its index. An entity

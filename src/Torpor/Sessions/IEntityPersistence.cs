@@ -76,13 +76,34 @@ public interface IEntityPersistence<TEntity, TId, TSnapshot>
     /// <param name="sink">Where to add the parameters.</param>
     static abstract void BindInsert(TEntity entity, ParameterSink sink);
 
-    /// <summary>Binds the changed columns in ascending ordinal order, then the key.</summary>
+    /// <summary>
+    /// Binds the changed columns in ascending ordinal order, then the key. For a versioned shape
+    /// (ADR-0010) it binds the next version after the changed columns and the current version after the
+    /// key, in the order <c>EntityStatementSyntax.Update</c> numbers them.
+    /// </summary>
     /// <param name="entity">The entity.</param>
     /// <param name="changes">The columns to bind; must not be empty and never holds a key column.</param>
     /// <param name="sink">Where to add the parameters.</param>
     /// <exception cref="System.ArgumentException"><paramref name="changes"/> is empty.</exception>
     /// <exception cref="System.ArgumentOutOfRangeException"><paramref name="changes"/> holds a key ordinal or one outside the shape.</exception>
     static abstract void BindUpdate(TEntity entity, ColumnSet changes, ParameterSink sink);
+
+    /// <summary>
+    /// Binds the current version of an entity of a versioned shape, for the <c>DELETE</c> predicate
+    /// (ADR-0010). An update binds the versions itself, inside <see cref="BindUpdate"/>. Empty for
+    /// an unversioned entity.
+    /// </summary>
+    /// <param name="entity">The entity.</param>
+    /// <param name="sink">Where to add the parameter.</param>
+    static abstract void BindVersion(TEntity entity, ParameterSink sink);
+
+    /// <summary>
+    /// Moves the version of an entity to the value its accepted <c>UPDATE</c> stored, the old value
+    /// plus one (ADR-0010). The session calls it once the whole flush succeeded, before it captures the
+    /// snapshot. Empty for an unversioned entity.
+    /// </summary>
+    /// <param name="entity">The entity.</param>
+    static abstract void AdvanceVersion(TEntity entity);
 
     /// <summary>
     /// Wires the lazy associations of an entity to the session's loaders, as it is hydrated and as it

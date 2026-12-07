@@ -44,12 +44,16 @@ public sealed class BracketDialectSessionTests
 
         await Assert
             .That(commands[1].Sql)
-            .IsEqualTo("update [orders] set [notes]=$1 where [id]=$2");
+            .IsEqualTo(
+                "update [orders] set [notes]=$1,[version]=$2 where ([id]=$3 and [version]=$4)"
+            );
 
         await Assert
             .That(commands[2].Sql)
             .IsEqualTo($"insert into [orders]({Columns}) values ($1,$2,$3,$4,$5,$6,$7,$8,$9)");
 
-        await Assert.That(commands[1].ParameterText).IsEqualTo($"String:fragile | Guid:{Id}");
+        await Assert
+            .That(commands[1].ParameterText)
+            .IsEqualTo($"String:fragile | Int32:4 | Guid:{Id} | Int32:3");
     }
 }

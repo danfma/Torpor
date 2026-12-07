@@ -20,11 +20,12 @@ public sealed class EntityShape
     private readonly string[] _columns;
     private readonly int[] _keyOrdinals;
 
-    private EntityShape(string table, string[] columns, int[] keyOrdinals)
+    private EntityShape(string table, string[] columns, int[] keyOrdinals, int versionOrdinal)
     {
         Table = table;
         _columns = columns;
         _keyOrdinals = keyOrdinals;
+        VersionOrdinal = versionOrdinal;
     }
 
     /// <summary>Gets the table name, unquoted.</summary>
@@ -38,6 +39,15 @@ public sealed class EntityShape
 
     /// <summary>Gets the ordinals, into <see cref="Columns"/>, of the key columns, in key order.</summary>
     public ReadOnlySpan<int> KeyOrdinals => _keyOrdinals;
+
+    /// <summary>
+    /// Gets the ordinal of the version column (ADR-0010), or -1 when the table has none. An update and a
+    /// delete of a versioned table check it, and an update sets the next value.
+    /// </summary>
+    internal int VersionOrdinal { get; }
+
+    /// <summary>Gets a value indicating whether the table has a version column.</summary>
+    public bool IsVersioned => VersionOrdinal >= 0;
 
     /// <summary>Gets the name of the column at <paramref name="ordinal"/>.</summary>
     /// <param name="ordinal">The zero-based hydrate ordinal.</param>
@@ -57,6 +67,22 @@ public sealed class EntityShape
         string table,
         ReadOnlySpan<string> columns,
         ReadOnlySpan<string> keyColumns
+    ) => Create(table, columns, keyColumns, versionColumn: null);
+
+    /// <summary>Creates a validated shape of a table with an optional version column (ADR-0010).</summary>
+    /// <param name="table">The table name, unquoted.</param>
+    /// <param name="columns">The column names in hydrate ordinal order.</param>
+    /// <param name="keyColumns">The key column names. Each must be one of <paramref name="columns"/>.</param>
+    /// <param name="versionColumn">The version column, one of <paramref name="columns"/> and not a key column; <see langword="null"/> for none.</param>
+    /// <returns>The shape.</returns>
+    /// <exception cref="ArgumentException">
+    /// As <see cref="Create(string, ReadOnlySpan{string}, ReadOnlySpan{string})"/>, or the version column is blank, not a column or a key column.
+    /// </exception>
+    public static EntityShape Create(
+        string table,
+        ReadOnlySpan<string> columns,
+        ReadOnlySpan<string> keyColumns,
+        string? versionColumn
     )
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(table);
@@ -125,7 +151,45 @@ public sealed class EntityShape
             keyOrdinals[i] = ordinal;
         }
 
-        return new EntityShape(table, columnCopy, keyOrdinals);
+        return new EntityShape(
+            table,
+            columnCopy,
+            keyOrdinals,
+            VersionOrdinalOf(table, columnCopy, keyOrdinals, versionColumn)
+        );
+    }
+
+    private static int VersionOrdinalOf(
+        string table,
+        string[] columns,
+        int[] keyOrdinals,
+        string? versionColumn
+    )
+    {
+        if (versionColumn is null)
+        {
+            return -1;
+        }
+
+        var ordinal = Array.IndexOf(columns, versionColumn);
+
+        if (ordinal < 0)
+        {
+            throw new ArgumentException(
+                $"Version column '{versionColumn}' is not a column of table '{table}'.",
+                nameof(versionColumn)
+            );
+        }
+
+        if (Array.IndexOf(keyOrdinals, ordinal) >= 0)
+        {
+            throw new ArgumentException(
+                $"Version column '{versionColumn}' of table '{table}' is a key column.",
+                nameof(versionColumn)
+            );
+        }
+
+        return ordinal;
     }
 
     /// <summary>Finds a column before <paramref name="end"/> equal to <paramref name="name"/> ignoring case, or -1.</summary>

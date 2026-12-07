@@ -13,6 +13,13 @@ namespace Torpor.Sql.Providers;
 /// part is validated, on construction and on <c>with</c> expressions alike. The parts the
 /// constructor does not take are optional, with defaults that suit any ADO.NET driver.
 /// </summary>
+/// <remarks>
+/// A driver must report the rows a statement affected (<c>ExecuteNonQuery</c>, and
+/// <c>DbBatchCommand.RecordsAffected</c> in a batch) for the update and delete of a versioned
+/// entity type, whose version is checked against that count (ADR-0010, Decision 3). A driver that
+/// reports -1 breaks the contract and the write throws <see cref="InvalidOperationException"/>
+/// rather than skip the check. Unversioned entities never look at the count.
+/// </remarks>
 public sealed record DatabaseProvider
 {
     private readonly ISqlDialect _dialect;

@@ -326,4 +326,22 @@ internal static class MappingDiagnostics
         DiagnosticSeverity.Error,
         isEnabledByDefault: true
     );
+
+    public static readonly DiagnosticDescriptor InvalidVersion = new(
+        "TORP0038",
+        "The version is not a plain int or long",
+        "The version '{0}' is a '{1}'; a version is a non-nullable int or long with no converter, because the session increments it",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor MultipleVersions = new(
+        "TORP0039",
+        "More than one Version",
+        "An entity has at most one Version; '{0}' is the second",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
 }

@@ -499,10 +499,7 @@ internal sealed class Session
                 _implicitTransaction.EnsureStarted();
             }
 
-            var execution = _writeExecutions.For(
-                writes.HasNext(),
-                intoImplicitTransaction || _transaction is not null
-            );
+            var execution = _writeExecutions.For(ProfileOf(writes, first, intoImplicitTransaction));
 
             execution.Execute(this, ref writes, first);
 
@@ -551,10 +548,7 @@ internal sealed class Session
                     .ConfigureAwait(false);
             }
 
-            var execution = _writeExecutions.For(
-                writes.HasNext(),
-                intoImplicitTransaction || _transaction is not null
-            );
+            var execution = _writeExecutions.For(ProfileOf(writes, first, intoImplicitTransaction));
 
             await execution
                 .ExecuteAsync(this, writes, first, cancellationToken)
@@ -574,6 +568,37 @@ internal sealed class Session
             _connection.Guard.Exit();
         }
     }
+
+    /// <summary>
+    /// Describes the flush for <see cref="WriteExecutionFactory"/>. The lookahead for a checked write
+    /// runs only when it can matter: several writes, no transaction yet, a versioned tracker and a
+    /// provider whose factory would pick an atomic batch.
+    /// </summary>
+    private FlushProfile ProfileOf(
+        in PendingWriteCursor writes,
+        in PendingWrite first,
+        bool intoImplicitTransaction
+    )
+    {
+        var several = writes.HasNext();
+        var inTransaction = intoImplicitTransaction || _transaction is not null;
+
+        var mayHaveCheckedWrite =
+            several
+            && !inTransaction
+            && _writeExecutions.NeedsCheckedWriteLookahead
+            && _trackers.HasVersioned;
+
+        return new FlushProfile(
+            several,
+            inTransaction,
+            mayHaveCheckedWrite && HasCheckedWrite(writes, first)
+        );
+    }
+
+    /// <summary>Whether the flush has an update or a delete of a versioned type, the first write included.</summary>
+    private static bool HasCheckedWrite(in PendingWriteCursor writes, in PendingWrite first) =>
+        first.Tracker.ChecksRows(first.Kind) || writes.HasCheckedWrite();
 
     /// <summary>
     /// The collection cascade pass of a flush (ADR-0009, Decision 5), before the statement guard is

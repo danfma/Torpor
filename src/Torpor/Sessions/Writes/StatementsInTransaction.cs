@@ -33,7 +33,7 @@ internal sealed class StatementsInTransaction : WriteExecution
 
             Prepare(command, write, target.Binder);
             target.Connection.OpenFor(command);
-            command.ExecuteNonQuery();
+            write.Tracker.VerifyAffected(write, command.ExecuteNonQuery());
             write = writes.Next();
         } while (write.Exists);
     }
@@ -63,7 +63,11 @@ internal sealed class StatementsInTransaction : WriteExecution
                     .Connection.OpenForAsync(command, cancellationToken)
                     .ConfigureAwait(false);
 
-                await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                var affected = await command
+                    .ExecuteNonQueryAsync(cancellationToken)
+                    .ConfigureAwait(false);
+
+                write.Tracker.VerifyAffected(write, affected);
             }
 
             write = writes.Next();

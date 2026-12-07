@@ -1,0 +1,278 @@
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using Microsoft.CodeAnalysis;
+
+namespace Torpor.Generators.Tests.Mapping;
+
+/// <summary>
+/// <c>Version</c> (ADR-0010): the version column in the shape, its exclusion from dirty checking, its
+/// binding and increment, and the diagnostics TORP0038 and TORP0039.
+/// </summary>
+public sealed class VersionMappingTests
+{
+    private const string Domain = """
+        using System;
+
+        namespace Shop;
+
+        public sealed class Ledger
+        {
+            private Guid _id;
+            private int _version;
+            private string _name = "";
+        }
+
+        public sealed class Journal
+        {
+            private Guid _id;
+            private string _title = "";
+
+            public long Revision { get; private set; }
+        }
+
+        public sealed class Plain
+        {
+            private Guid _id;
+            private string _name = "";
+        }
+        """;
+
+    private const string Mappings = """
+        using System;
+        using Shop;
+        using Torpor.Mapping;
+
+        namespace Shop.Persistence;
+
+        public sealed class LedgerMapping : ClassMapping<Ledger>
+        {
+            public LedgerMapping()
+            {
+                Table("ledgers");
+                Id<Guid>("_id");
+                Field<string>("_name");
+                Version<int>("_version");
+            }
+        }
+
+        public sealed class JournalMapping : ClassMapping<Journal>
+        {
+            public JournalMapping()
+            {
+                Table("journals");
+                Id<Guid>("_id");
+                Version(journal => journal.Revision).Column("rev");
+                Field<string>("_title");
+            }
+        }
+
+        public sealed class PlainMapping : ClassMapping<Plain>
+        {
+            public PlainMapping()
+            {
+                Table("plains");
+                Id<Guid>("_id");
+                Field<string>("_name");
+            }
+        }
+        """;
+
+    [Test]
+    public async Task GeneratesCodeThatCompilesWithoutDiagnostics()
+    {
+        var (run, output) = Run(Mappings);
+
+        await Assert.That(run.Diagnostics).IsEmpty();
+        await Assert.That(Problems(output)).IsEmpty();
+    }
+
+    [Test]
+    public async Task TheShapeNamesTheVersionColumn()
+    {
+        var ledger = Persistence(Mappings, "LedgerMapping");
+        var journal = Persistence(Mappings, "JournalMapping");
+
+        await Assert.That(ledger).Contains("new string[] { \"id\" }, \"version\");");
+        await Assert.That(journal).Contains("new string[] { \"id\" }, \"rev\");");
+    }
+
+    [Test]
+    public async Task AnUnversionedShapeHasNoVersionColumn()
+    {
+        var plain = Persistence(Mappings, "PlainMapping");
+
+        await Assert.That(plain).Contains("new string[] { \"id\" });");
+        await Assert.That(plain).DoesNotContain("\"version\"");
+    }
+
+    [Test]
+    public async Task DirtyCheckingNeverComparesTheVersion()
+    {
+        var ledger = Persistence(Mappings, "LedgerMapping");
+        var changes = Between(ledger, ".Changes(", "BindId");
+
+        await Assert.That(changes).Contains("snapshot.Name");
+        await Assert.That(changes).DoesNotContain("snapshot.Version");
+    }
+
+    [Test]
+    public async Task AnUpdateBindsTheChangedColumnsThenTheNextVersionThenTheKeyThenTheOldVersion()
+    {
+        var ledger = Persistence(Mappings, "LedgerMapping");
+        var update = Between(ledger, ".BindUpdate(", "AttachLoaders");
+
+        var next = update.IndexOf(
+            "unchecked(Accessors.Version(entity) + 1)",
+            System.StringComparison.Ordinal
+        );
+        var key = update.IndexOf("Accessors.Id(entity)", System.StringComparison.Ordinal);
+        var old = update.LastIndexOf("Accessors.Version(entity)", System.StringComparison.Ordinal);
+
+        await Assert
+            .That(next)
+            .IsGreaterThan(
+                update.IndexOf("Accessors.Name(entity)", System.StringComparison.Ordinal)
+            );
+        await Assert.That(key).IsGreaterThan(next);
+        await Assert.That(old).IsGreaterThan(key);
+        await Assert.That(update).DoesNotContain("case 2:");
+    }
+
+    [Test]
+    public async Task TheVersionIsBoundForADeleteAndIncrementedWhenTheWriteIsAccepted()
+    {
+        var ledger = Persistence(Mappings, "LedgerMapping");
+
+        await Assert
+            .That(Between(ledger, ".BindVersion(", "AdvanceVersion"))
+            .Contains("Accessors.Version(entity)");
+        await Assert
+            .That(Between(ledger, ".AdvanceVersion(", "Verify"))
+            .Contains("unchecked { Accessors.Version(entity)++; }");
+    }
+
+    [Test]
+    public async Task AnUnversionedEntityBindsAndAdvancesNothing()
+    {
+        var plain = Persistence(Mappings, "PlainMapping");
+
+        await Assert
+            .That(Between(plain, ".BindVersion(", "AdvanceVersion"))
+            .DoesNotContain("sink.Add");
+        await Assert.That(Between(plain, ".AdvanceVersion(", "Verify")).DoesNotContain("++");
+    }
+
+    [Test]
+    public async Task AVersionPropertyOfALongIsReadAndWrittenThroughItsBackingField()
+    {
+        var journal = Persistence(Mappings, "JournalMapping");
+
+        await Assert.That(journal).Contains("unchecked { Accessors.Revision(entity)++; }");
+        await Assert.That(journal).Contains("Name = \"<Revision>k__BackingField\"");
+    }
+
+    [Test]
+    [Arguments("Version<uint>(\"_version\")")]
+    [Arguments("Version<byte>(\"_version\")")]
+    [Arguments("Version<short>(\"_version\")")]
+    [Arguments(
+        "Version<int>(\"_version\").ConvertedBy<global::Shop.Persistence.NoConverter, int>()"
+    )]
+    public async Task ReportsTorp0038ForAVersionThatIsNotAPlainIntOrLong(string declaration)
+    {
+        var (run, output) = Run(WithVersion(declaration));
+
+        // Only the mapping diagnostic: the member is emitted as a plain one, with no version code
+        // that would not compile for its type.
+        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0038"]);
+        await Assert
+            .That(
+                Problems(output)
+                    .Where(problem =>
+                        !problem.StartsWith("Source0.cs", System.StringComparison.Ordinal)
+                    )
+            )
+            .IsEmpty();
+    }
+
+    [Test]
+    public async Task ReportsTorp0039ForMoreThanOneVersion()
+    {
+        var mapping = WithVersion("Version<int>(\"_version\");\n        Version<int>(\"_other\")");
+
+        var (run, _) = Run(mapping);
+
+        await Assert.That(Ids(run)).Contains("TORP0039");
+    }
+
+    [Test]
+    public async Task ReportsTheDuplicateMemberWhenTheVersionIsAlsoAField()
+    {
+        var mapping = WithVersion("Version<int>(\"_version\");\n        Field<int>(\"_version\")");
+
+        var (run, _) = Run(mapping);
+
+        await Assert.That(Ids(run)).Contains("TORP0008");
+    }
+
+    private static string WithVersion(string declaration) => $$"""
+        using System;
+        using Shop;
+        using Torpor.Mapping;
+
+        namespace Shop.Persistence;
+
+        public sealed class LedgerMapping : ClassMapping<Ledger>
+        {
+            public LedgerMapping()
+            {
+                Table("ledgers");
+                Id<Guid>("_id");
+                Field<string>("_name");
+                {{declaration}};
+            }
+        }
+        """;
+
+    private static string Between(string source, string start, string end)
+    {
+        var from = source.IndexOf(start, System.StringComparison.Ordinal);
+        var to = source.IndexOf(end, from + start.Length, System.StringComparison.Ordinal);
+
+        return source[from..to];
+    }
+
+    private static (GeneratorDriverRunResult Run, Compilation Output) Run(params string[] sources)
+    {
+        var domain = GeneratorHarness.CompileReferenceAssembly(Domain);
+
+        var driver = GeneratorHarness
+            .Driver()
+            .RunGeneratorsAndUpdateCompilation(
+                GeneratorHarness.CompilationAgainst(domain, sources),
+                out var output,
+                out _
+            );
+
+        return (driver.GetRunResult(), output);
+    }
+
+    private static string Persistence(string mappings, string mapping)
+    {
+        var (run, _) = Run(mappings);
+
+        return run.GeneratedTrees.Single(tree => tree.FilePath.Contains(mapping)).ToString();
+    }
+
+    private static List<string> Ids(GeneratorDriverRunResult run) =>
+        [.. run.Diagnostics.Select(diagnostic => diagnostic.Id).OrderBy(id => id)];
+
+    private static List<string> Problems(Compilation output) =>
+        [
+            .. output
+                .GetDiagnostics()
+                .Where(diagnostic => diagnostic.Severity >= DiagnosticSeverity.Warning)
+                .Select(diagnostic => diagnostic.ToString()),
+        ];
+}

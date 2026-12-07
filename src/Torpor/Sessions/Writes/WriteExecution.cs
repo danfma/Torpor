@@ -60,13 +60,15 @@ internal abstract class WriteExecution
     /// Adds one command per write to a new batch, from <paramref name="first"/> to the last write
     /// <paramref name="writes"/> finds. CPU only, so the sync and async executions share it.
     /// </summary>
-    protected static void Fill(
+    /// <returns>The writes whose affected rows the execution checks once the batch ran.</returns>
+    protected static StaleWriteChecks Fill(
         DbBatch batch,
         IParameterBinder binder,
         ref PendingWriteCursor writes,
         in PendingWrite first
     )
     {
+        var checks = default(StaleWriteChecks);
         var write = first;
 
         do
@@ -74,9 +76,12 @@ internal abstract class WriteExecution
             var command = batch.CreateBatchCommand();
 
             command.CommandText = write.Tracker.PrepareWrite(write, command.Parameters, binder);
+            checks.Note(batch.BatchCommands.Count, write);
             batch.BatchCommands.Add(command);
             write = writes.Next();
         } while (write.Exists);
+
+        return checks;
     }
 
     /// <summary>

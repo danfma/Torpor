@@ -55,6 +55,9 @@ internal sealed record EntityMap(
     /// <summary>Whether the entity owns collections, whose children and back-references only the other mappings know.</summary>
     public bool HasCollections => Collections.Count > 0;
 
+    /// <summary>The version member (ADR-0010), or <see langword="null"/> for an unversioned entity.</summary>
+    public MemberMap? Version => Members.FirstOrDefault(member => member.IsVersion);
+
     /// <summary>What other mappings need to know to reference this entity (ADR-0008, Decision 1).</summary>
     public ReferenceTarget AsTarget =>
         new(
@@ -138,6 +141,7 @@ internal enum MemberKind
     Id,
     Field,
     Property,
+    Version,
     Component,
     Reference,
 }
@@ -162,6 +166,8 @@ internal sealed record MemberMap(
 {
     /// <summary>The identifier is never compared for dirty checking.</summary>
     public bool IsIdentity => Kind == MemberKind.Id;
+
+    public bool IsVersion => Kind == MemberKind.Version;
 
     public bool IsComponent => Kind == MemberKind.Component;
 

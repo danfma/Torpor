@@ -54,6 +54,10 @@ internal sealed class WidgetPersistence : IEntityPersistence<Widget, string, Wid
 
     public static void BindUpdate(Widget entity, ColumnSet changes, ParameterSink sink) { }
 
+    public static void BindVersion(Widget entity, ParameterSink sink) { }
+
+    public static void AdvanceVersion(Widget entity) { }
+
     public static EntityAssociations Associations => EntityAssociations.None;
 
     public static void AttachLoaders(
@@ -110,6 +114,10 @@ internal sealed class HookedWidgetPersistence : IEntityPersistence<Widget, strin
 
     public static void BindUpdate(Widget entity, ColumnSet changes, ParameterSink sink) { }
 
+    public static void BindVersion(Widget entity, ParameterSink sink) { }
+
+    public static void AdvanceVersion(Widget entity) { }
+
     public static EntityAssociations Associations => EntityAssociations.None;
 
     public static void AttachLoaders(
@@ -156,6 +164,10 @@ internal sealed class GadgetPersistence : IEntityPersistence<Gadget, int, Widget
     public static void BindInsert(Gadget entity, ParameterSink sink) { }
 
     public static void BindUpdate(Gadget entity, ColumnSet changes, ParameterSink sink) { }
+
+    public static void BindVersion(Gadget entity, ParameterSink sink) { }
+
+    public static void AdvanceVersion(Gadget entity) { }
 
     public static EntityAssociations Associations => EntityAssociations.None;
 

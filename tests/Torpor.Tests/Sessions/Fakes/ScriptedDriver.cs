@@ -21,6 +21,9 @@ internal sealed class ScriptedDriver
     /// <summary>Gets the number of commands disposed.</summary>
     public int CommandsDisposed { get; private set; }
 
+    /// <summary>Gets or sets a value indicating whether connections report <c>CanCreateBatch</c>.</summary>
+    public bool SupportsBatches { get; set; }
+
     /// <summary>Gets or sets a value indicating whether the next open throws.</summary>
     public bool FailsOpen { get; set; }
 

@@ -32,7 +32,8 @@ internal sealed class AtomicBatch : WriteExecution
 
         try
         {
-            Fill(batch, target.Binder, ref writes, first);
+            RequireNoCheckedWrite(Fill(batch, target.Binder, ref writes, first));
+
             target.Connection.OpenFor(batch);
             sent = true;
             batch.ExecuteNonQuery();
@@ -61,7 +62,8 @@ internal sealed class AtomicBatch : WriteExecution
 
         try
         {
-            Fill(batch, target.Binder, ref writes, first);
+            RequireNoCheckedWrite(Fill(batch, target.Binder, ref writes, first));
+
             await target.Connection.OpenForAsync(batch, cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
             sent = true;
@@ -76,6 +78,21 @@ internal sealed class AtomicBatch : WriteExecution
         finally
         {
             await DisposeQuietlyAsync(batch).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// A batch outside a transaction cannot undo the other writes of a stale one (0 rows is not an
+    /// error), so <c>Session</c> never routes a versioned update or delete here (ADR-0010,
+    /// Decision 3). Reaching this is a bug in the session, caught before anything is sent.
+    /// </summary>
+    private static void RequireNoCheckedWrite(StaleWriteChecks checks)
+    {
+        if (checks.HasAny)
+        {
+            throw new InvalidOperationException(
+                "A write whose affected rows must be checked reached an atomic batch outside a transaction; the session must send it in the implicit transaction."
+            );
         }
     }
 }

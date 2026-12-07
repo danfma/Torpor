@@ -4,38 +4,40 @@ using Torpor.Sql.Providers;
 namespace Torpor.Sessions.Writes;
 
 /// <summary>
-/// Picks the <see cref="WriteExecution"/> of each flush from the number of writes, whether the
-/// user's transaction is active and how the provider batches. Built once per session factory, so
-/// the batch support of the driver is checked once, not per flush; immutable and thread-safe.
+/// Picks the <see cref="WriteExecution"/> of each flush from its <see cref="FlushProfile"/> and how
+/// the provider batches. Built once per session factory, so the batch support of the driver is
+/// checked once, not per flush; immutable and thread-safe.
 /// </summary>
 /// <remarks>
+/// A flush that has a write whose affected rows are checked (ADR-0010, Decision 3) must be able to
+/// roll back together, so with several writes it is treated as if inside a transaction.
 /// <list type="table">
 /// <listheader>
-/// <term>Writes</term>
+/// <term>Profile</term>
 /// <description>Execution</description>
 /// </listheader>
 /// <item>
-/// <term>one, no user transaction</term>
-/// <description><see cref="AutocommitStatement"/></description>
+/// <term>one write, no transaction</term>
+/// <description><see cref="AutocommitStatement"/> (a checked write included: its 0 rows leave nothing to undo)</description>
 /// </item>
 /// <item>
-/// <term>one, in the user's transaction</term>
+/// <term>one write, in a transaction</term>
 /// <description><see cref="StatementsInTransaction"/></description>
 /// </item>
 /// <item>
 /// <term>several, <see cref="WriteBatching.None"/></term>
-/// <description><see cref="StatementsInTransaction"/></description>
+/// <description><see cref="StatementsInTransaction"/> (whatever else the profile says)</description>
 /// </item>
 /// <item>
 /// <term>several, <see cref="WriteBatching.InTransaction"/></term>
-/// <description><see cref="BatchInTransaction"/></description>
+/// <description><see cref="BatchInTransaction"/> (whatever else the profile says)</description>
 /// </item>
 /// <item>
-/// <term>several, <see cref="WriteBatching.Atomic"/>, no user transaction</term>
+/// <term>several, <see cref="WriteBatching.Atomic"/>, no transaction, no checked write</term>
 /// <description><see cref="AtomicBatch"/></description>
 /// </item>
 /// <item>
-/// <term>several, <see cref="WriteBatching.Atomic"/>, in the user's transaction</term>
+/// <term>several, <see cref="WriteBatching.Atomic"/>, in a transaction or with a checked write</term>
 /// <description><see cref="BatchInTransaction"/></description>
 /// </item>
 /// </list>
@@ -69,17 +71,25 @@ internal sealed class WriteExecutionFactory
         _severalInTransaction = severalInTransaction;
     }
 
+    /// <summary>
+    /// Gets whether <see cref="FlushProfile.HasCheckedWrite"/> can change the execution: only when
+    /// an atomic batch is the pick for several writes outside a transaction. Otherwise the session
+    /// need not look ahead for a checked write.
+    /// </summary>
+    public bool NeedsCheckedWriteLookahead =>
+        !ReferenceEquals(_severalOutsideTransaction, _severalInTransaction);
+
     /// <summary>Picks the execution of one flush.</summary>
-    /// <param name="several">Whether the flush has two or more writes.</param>
-    /// <param name="inTransaction">Whether the user's transaction is active.</param>
+    /// <param name="flush">What the flush looks like.</param>
     /// <returns>The execution.</returns>
-    public WriteExecution For(bool several, bool inTransaction) =>
-        (several, inTransaction) switch
+    public WriteExecution For(FlushProfile flush) =>
+        (flush.Several, flush.InTransaction) switch
         {
             (false, false) => AutocommitStatement.Instance,
             (false, true) => StatementsInTransaction.Instance,
-            (true, false) => _severalOutsideTransaction,
             (true, true) => _severalInTransaction,
+            (true, false) when flush.HasCheckedWrite => _severalInTransaction,
+            (true, false) => _severalOutsideTransaction,
         };
 
     /// <summary>

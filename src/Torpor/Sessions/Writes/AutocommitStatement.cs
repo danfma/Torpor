@@ -27,13 +27,14 @@ internal sealed class AutocommitStatement : WriteExecution
     {
         var command = target.Connection.CreateCommand();
         var sent = false;
+        var affected = 0;
 
         try
         {
             Prepare(command, first, target.Binder);
             target.Connection.OpenFor(command);
             sent = true;
-            command.ExecuteNonQuery();
+            affected = command.ExecuteNonQuery();
         }
         catch (Exception failure)
         {
@@ -45,6 +46,10 @@ internal sealed class AutocommitStatement : WriteExecution
         {
             DisposeQuietly(command);
         }
+
+        // Outside the try: a stale write is a known outcome (nothing was written), not a failure that
+        // leaves the outcome unknown, so it must not discard the session (ADR-0010, Decision 4).
+        first.Tracker.VerifyAffected(first, affected);
     }
 
     public override async ValueTask ExecuteAsync(
@@ -56,6 +61,7 @@ internal sealed class AutocommitStatement : WriteExecution
     {
         var command = target.Connection.CreateCommand();
         var sent = false;
+        var affected = 0;
 
         try
         {
@@ -63,7 +69,7 @@ internal sealed class AutocommitStatement : WriteExecution
             await target.Connection.OpenForAsync(command, cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
             sent = true;
-            await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            affected = await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
         catch (Exception failure)
         {
@@ -75,5 +81,7 @@ internal sealed class AutocommitStatement : WriteExecution
         {
             await DisposeQuietlyAsync(command).ConfigureAwait(false);
         }
+
+        first.Tracker.VerifyAffected(first, affected);
     }
 }

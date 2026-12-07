@@ -7,6 +7,9 @@
 - **Amends** [ADR-0006](0006-query-runtime-contract.md), Decision 1: `ISqlDialect` gains
   `Write(DeleteStatement, SqlTextWriter)`. A third-party dialect fails to compile until it adds it.
   `ISession` gains `Delete`, so a third-party implementer of `ISession` breaks the same way.
+- **Amended by** [ADR-0010](0010-optimistic-concurrency.md), Decision 3 (versioned deletes): a
+  `DELETE` of a versioned entity checks the version and throws `StaleObjectStateException` when it
+  affects no row; an unversioned entity keeps the silent 0-row delete described here.
 - **Evidence:** the code at `f0588e9`; NHibernate's `ISession.Delete` and its flush order
   (inserts, updates, deletes), from the owner's NHibernate-first principle (ADR-0006).
 

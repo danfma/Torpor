@@ -39,7 +39,11 @@ public abstract class NpgsqlScenarios
     private const string SelectOrderLines =
         "SELECT \"id\", \"description\", \"quantity\", \"order_id\" FROM \"order_lines\" WHERE \"order_id\" = $1";
 
-    private const string DeleteOrder = "DELETE FROM \"orders\" WHERE \"id\" = $1";
+    private const string DeleteOrder =
+        "DELETE FROM \"orders\" WHERE \"id\" = $1 AND \"version\" = $2";
+
+    private const string UpdateNotes =
+        "UPDATE \"orders\" SET \"notes\" = $1, \"version\" = $2 WHERE \"id\" = $3 AND \"version\" = $4";
 
     /// <summary>
     /// The constraint key of every scenario that touches <c>parcels</c>: one of them locks the
@@ -307,11 +311,9 @@ public abstract class NpgsqlScenarios
         // A full-row UPDATE would have written the stale total back over the other writer's change.
         await Assert
             .That(await scenario.Orders.FindAsync(id))
-            .IsEqualTo(new OrderRow(id, "2026-0042", "draft", "keep upright", null, 0, 5m, "BRL"));
+            .IsEqualTo(new OrderRow(id, "2026-0042", "draft", "keep upright", null, 1, 5m, "BRL"));
 
-        await Assert
-            .That(scenario.Statements)
-            .IsEqualTo($"{SelectOrder}\nUPDATE \"orders\" SET \"notes\" = $1 WHERE \"id\" = $2");
+        await Assert.That(scenario.Statements).IsEqualTo($"{SelectOrder}\n{UpdateNotes}");
     }
 
     [Test]
@@ -330,9 +332,7 @@ public abstract class NpgsqlScenarios
         order!.Annotate("keep upright");
         await session.Flush(api);
 
-        await Assert
-            .That(scenario.Statements)
-            .IsEqualTo($"{SelectOrder}\nUPDATE \"orders\" SET \"notes\" = $1 WHERE \"id\" = $2");
+        await Assert.That(scenario.Statements).IsEqualTo($"{SelectOrder}\n{UpdateNotes}");
 
         await Assert.That((await scenario.Orders.FindAsync(id))!.Notes).IsEqualTo("keep upright");
     }
@@ -869,11 +869,12 @@ public abstract class NpgsqlScenarios
 
         var parameters = scenario.Binder.Parameters;
 
-        // The INSERT binds every column in ordinal order; the UPDATE binds notes, then the key.
+        // The INSERT binds every column in ordinal order; the UPDATE binds notes, the next version, the key
+        // and the current version.
         await Assert
             .That(string.Join(" | ", parameters.Select(Describe)))
             .IsEqualTo(
-                $"Guid:{id} | String:2026-0042 | String:draft | String:NULL | NULL:TimestampTz | Int32:0 | Decimal:99.9 | String:BRL | NULL:Uuid | String:keep upright | Guid:{id}"
+                $"Guid:{id} | String:2026-0042 | String:draft | String:NULL | NULL:TimestampTz | Int32:0 | Decimal:99.9 | String:BRL | NULL:Uuid | String:keep upright | Int32:1 | Guid:{id} | Int32:0"
             );
 
         // Unnamed, so Npgsql sends the positional $n placeholders as written.
@@ -1148,12 +1149,12 @@ public abstract class NpgsqlScenarios
         session.Add(NewOrder(added));
         await session.Flush(api);
 
-        var update = "UPDATE \"orders\" SET \"notes\" = $1 WHERE \"id\" = $2";
+        var update = UpdateNotes;
 
         await Assert
             .That(scenario.Statements)
             .IsEqualTo(
-                $"{SelectOrder}\n{SelectOrder}\n{SelectOrderLines}\nBATCH {InsertOrder}; {update}; {DeleteOrder}"
+                $"{SelectOrder}\n{SelectOrder}\n{SelectOrderLines}\nBEGIN\nBATCH {InsertOrder}; {update}; {DeleteOrder}\nCOMMIT"
             );
 
         await Assert.That(await scenario.Orders.FindAsync(added)).IsNotNull();
@@ -1270,6 +1271,147 @@ public abstract class NpgsqlScenarios
     [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
+    public async Task TwoSessionsUpdatingTheSameRowTheSecondFails(SessionApi api)
+    {
+        await using var scenario = NpgsqlScenario.Open(_database);
+        var id = Guid.NewGuid();
+
+        await scenario.Orders.InsertAsync(id, "draft", "fragile");
+
+        await using var first = scenario.Factory.OpenSession();
+        await using var second = scenario.Factory.OpenSession();
+        var firstOrder = await first.Get<Order, OrderId>(api, OrderId.From(id));
+        var secondOrder = await second.Get<Order, OrderId>(api, OrderId.From(id));
+
+        firstOrder!.Annotate("first wins");
+        await first.Flush(api);
+
+        secondOrder!.Annotate("second loses");
+
+        var stale = await Assert
+            .That(async () => await second.Flush(api))
+            .Throws<StaleObjectStateException>();
+
+        await Assert.That(stale!.EntityType).IsEqualTo(typeof(Order));
+        await Assert.That(stale.Identifier).IsEqualTo(OrderId.From(id));
+
+        var row = await scenario.Orders.FindAsync(id);
+
+        await Assert.That(row!.Notes).IsEqualTo("first wins");
+        await Assert.That(row.Version).IsEqualTo(1);
+
+        // The failed flush wrote nothing and did not discard the session: it still reads.
+        await Assert.That(secondOrder.Version).IsEqualTo(0);
+        await Assert.That(await second.Get<Order, OrderId>(api, OrderId.From(id))).IsNotNull();
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task TheVersionIncrementsInTheDatabaseOnEachUpdate(SessionApi api)
+    {
+        await using var scenario = NpgsqlScenario.Open(_database);
+        var id = Guid.NewGuid();
+
+        await scenario.Orders.InsertAsync(id, "draft", "fragile");
+
+        await using var session = scenario.Factory.OpenSession();
+        var order = await session.Get<Order, OrderId>(api, OrderId.From(id));
+
+        for (var update = 1; update <= 3; update++)
+        {
+            order!.Annotate($"note {update}");
+            await session.Flush(api);
+
+            await Assert.That(order.Version).IsEqualTo(update);
+            await Assert.That((await scenario.Orders.FindAsync(id))!.Version).IsEqualTo(update);
+        }
+
+        // A flush with nothing to write leaves the version alone.
+        await session.Flush(api);
+
+        await Assert.That((await scenario.Orders.FindAsync(id))!.Version).IsEqualTo(3);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ADeleteOfAStaleEntityFails(SessionApi api)
+    {
+        await using var scenario = NpgsqlScenario.Open(_database);
+        var id = Guid.NewGuid();
+
+        await scenario.Orders.InsertAsync(id, "draft", "fragile");
+
+        await using var first = scenario.Factory.OpenSession();
+        await using var second = scenario.Factory.OpenSession();
+        var firstOrder = await first.Get<Order, OrderId>(api, OrderId.From(id));
+        var secondOrder = await second.Get<Order, OrderId>(api, OrderId.From(id));
+
+        firstOrder!.Annotate("changed meanwhile");
+        await first.Flush(api);
+
+        second.Delete(secondOrder!);
+
+        await Assert.That(async () => await second.Flush(api)).Throws<StaleObjectStateException>();
+
+        await Assert.That(await scenario.Orders.FindAsync(id)).IsNotNull();
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task DeletingARowAnotherSessionDeletedFails(SessionApi api)
+    {
+        await using var scenario = NpgsqlScenario.Open(_database);
+        var id = Guid.NewGuid();
+
+        await scenario.Orders.InsertAsync(id, "draft", "fragile");
+
+        await using var session = scenario.Factory.OpenSession();
+        var order = await session.Get<Order, OrderId>(api, OrderId.From(id));
+
+        await scenario.Orders.DeleteAsync(id);
+        session.Delete(order!);
+
+        await Assert.That(async () => await session.Flush(api)).Throws<StaleObjectStateException>();
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AFlushWithAStaleAndAFreshUpdateWritesNeither(SessionApi api)
+    {
+        await using var scenario = NpgsqlScenario.Open(_database);
+        var stale = Guid.NewGuid();
+        var fresh = Guid.NewGuid();
+
+        await scenario.Orders.InsertAsync(stale, "draft", "fragile");
+        await scenario.Orders.InsertAsync(fresh, "draft", "fragile");
+
+        await using var first = scenario.Factory.OpenSession();
+        await using var second = scenario.Factory.OpenSession();
+        var firstStale = await first.Get<Order, OrderId>(api, OrderId.From(stale));
+        var secondFresh = await second.Get<Order, OrderId>(api, OrderId.From(fresh));
+        var secondStale = await second.Get<Order, OrderId>(api, OrderId.From(stale));
+
+        firstStale!.Annotate("first wins");
+        await first.Flush(api);
+
+        // One batch of two writes, the fresh one first: the stale one makes it roll back with it.
+        secondFresh!.Annotate("never written");
+        secondStale!.Annotate("never written either");
+
+        await Assert.That(async () => await second.Flush(api)).Throws<StaleObjectStateException>();
+
+        await Assert.That((await scenario.Orders.FindAsync(stale))!.Notes).IsEqualTo("first wins");
+        await Assert.That((await scenario.Orders.FindAsync(fresh))!.Notes).IsEqualTo("fragile");
+        await Assert.That((await scenario.Orders.FindAsync(fresh))!.Version).IsEqualTo(0);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
     public async Task RePointingAnOrderUpdatesOnlyItsForeignKey(SessionApi api)
     {
         await using var scenario = NpgsqlScenario.Open(_database);
@@ -1298,7 +1440,9 @@ public abstract class NpgsqlScenarios
 
         await Assert
             .That(scenario.Statements[before.Length..].Trim())
-            .IsEqualTo("UPDATE \"orders\" SET \"customer_id\" = $1 WHERE \"id\" = $2");
+            .IsEqualTo(
+                "UPDATE \"orders\" SET \"customer_id\" = $1, \"version\" = $2 WHERE \"id\" = $3 AND \"version\" = $4"
+            );
 
         await using var reload = scenario.Factory.OpenSession();
 

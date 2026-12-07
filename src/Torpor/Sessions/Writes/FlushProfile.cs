@@ -1,0 +1,22 @@
+namespace Torpor.Sessions.Writes;
+
+/// <summary>
+/// What <see cref="WriteExecutionFactory"/> needs to know about one flush to pick its
+/// <see cref="WriteExecution"/>.
+/// </summary>
+/// <param name="Several">Whether the flush has two or more writes.</param>
+/// <param name="InTransaction">
+/// Whether a transaction already surrounds the flush: the user's, or the implicit one the caller
+/// asked for.
+/// </param>
+/// <param name="HasCheckedWrite">
+/// Whether a write is an update or a delete of a versioned type, whose affected rows are checked
+/// (ADR-0010, Decision 3). Only meaningful, and only worth computing, with several writes outside
+/// a transaction and a factory whose <see cref="WriteExecutionFactory.NeedsCheckedWriteLookahead"/>
+/// holds.
+/// </param>
+internal readonly record struct FlushProfile(
+    bool Several,
+    bool InTransaction,
+    bool HasCheckedWrite
+);

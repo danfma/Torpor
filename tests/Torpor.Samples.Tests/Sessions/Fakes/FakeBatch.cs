@@ -47,6 +47,11 @@ internal sealed class FakeBatch(FakeDatabase database) : DbBatch
 
         database.ExecuteBatch(executed);
 
+        foreach (FakeBatchCommand command in _commands)
+        {
+            command.Affected = database.NextAffectedRows();
+        }
+
         return executed.Count;
     }
 

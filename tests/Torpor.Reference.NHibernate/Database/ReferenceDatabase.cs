@@ -8,6 +8,7 @@ using Testcontainers.PostgreSql;
 using Torpor.NHibernateReference.Baskets;
 using Torpor.NHibernateReference.Parcels;
 using Torpor.NHibernateReference.Shipments;
+using Torpor.NHibernateReference.Versions;
 using TUnit.Core.Interfaces;
 
 namespace Torpor.NHibernateReference.Database;
@@ -29,6 +30,7 @@ public sealed class ReferenceDatabase : IAsyncInitializer, IAsyncDisposable
     private NpgsqlDataSource? _dataSource;
     private ISessionFactory? _sessions;
     private ISessionFactory? _shipmentSessions;
+    private ISessionFactory? _ledgerSessions;
     private string? _connectionString;
 
     private readonly ConcurrentDictionary<string, Lazy<ISessionFactory>> _basketSessions = new();
@@ -38,6 +40,9 @@ public sealed class ReferenceDatabase : IAsyncInitializer, IAsyncDisposable
         _sessions ?? throw new InvalidOperationException("The database is not initialized.");
 
     /// <summary>Gets the NHibernate session factory of the shipments and carriers, once initialized.</summary>
+    public ISessionFactory LedgerSessions =>
+        _ledgerSessions ?? throw new InvalidOperationException("The database is not initialized.");
+
     public ISessionFactory ShipmentSessions =>
         _shipmentSessions
         ?? throw new InvalidOperationException("The database is not initialized.");
@@ -83,6 +88,9 @@ public sealed class ReferenceDatabase : IAsyncInitializer, IAsyncDisposable
 
         ShipmentMapping.ExportSchema(connectionString);
         _shipmentSessions = ShipmentMapping.BuildSessionFactory(connectionString);
+
+        LedgerMapping.ExportSchema(connectionString);
+        _ledgerSessions = LedgerMapping.BuildSessionFactory(connectionString);
     }
 
     /// <summary>Reads the column names NHibernate's schema export gave a table, in table order.</summary>
@@ -161,6 +169,17 @@ public sealed class ReferenceDatabase : IAsyncInitializer, IAsyncDisposable
     /// <param name="column">The column.</param>
     /// <param name="id">The identifier of the row.</param>
     /// <returns>The value, or <see langword="null"/> for a missing row or a NULL.</returns>
+    public async Task<int> IntColumnAsync(string table, string column, Guid id)
+    {
+        await using var command = DataSource.CreateCommand(
+            $"SELECT \"{column}\" FROM {table} WHERE id = $1"
+        );
+
+        command.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = id });
+
+        return (int)(await command.ExecuteScalarAsync() ?? -1);
+    }
+
     public async Task<Guid?> GuidColumnAsync(string table, string column, Guid id)
     {
         await using var command = DataSource.CreateCommand(
@@ -225,6 +244,7 @@ public sealed class ReferenceDatabase : IAsyncInitializer, IAsyncDisposable
         {
             _sessions?.Dispose();
             _shipmentSessions?.Dispose();
+            _ledgerSessions?.Dispose();
 
             foreach (var basketSessions in _basketSessions.Values)
             {

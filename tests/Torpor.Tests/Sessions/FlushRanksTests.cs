@@ -183,6 +183,10 @@ public sealed class FlushRanksTests
 
         public static void BindUpdate(TEntity entity, ColumnSet changes, ParameterSink sink) { }
 
+        public static void BindVersion(TEntity entity, ParameterSink sink) { }
+
+        public static void AdvanceVersion(TEntity entity) { }
+
         public static EntityAssociations Associations => Graph<TEntity>.Associations;
 
         public static void AttachLoaders(

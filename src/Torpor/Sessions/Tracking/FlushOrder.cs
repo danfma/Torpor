@@ -47,6 +47,9 @@ internal sealed class FlushOrder
     /// <summary>Gets the number of trackers whose entity type owns collections (ADR-0009, Decision 5).</summary>
     public int CollectionOwnerCount => _collectionOwners?.Count ?? 0;
 
+    /// <summary>Gets whether any tracker of the session is of a versioned entity type (ADR-0010).</summary>
+    public bool HasVersioned { get; private set; }
+
     /// <summary>Gets the number of write kinds a flush walks.</summary>
     public static int KindCount => Kinds.Length;
 
@@ -62,6 +65,7 @@ internal sealed class FlushOrder
         }
 
         _trackers.Insert(position, tracker);
+        HasVersioned |= tracker.IsVersioned;
 
         if (tracker.HasCollections)
         {

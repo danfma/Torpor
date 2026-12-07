@@ -140,25 +140,31 @@ Status: Complete (2026-12-07)
 
 
 ## Phase 4: Optimistic concurrency
-Status: Not started
+Status: Complete (2026-12-07)
 
-- [ ] ADR-0010: `Version(...)` in the mapping DSL (an `int`/`long` counter first; a timestamp
+- [x] ADR-0010: `Version(...)` in the mapping DSL (an `int`/`long` counter first; a timestamp
   later if needed). The version is incremented and checked in the `UPDATE`/`DELETE` `WHERE`.
   0 rows affected throws `StaleObjectStateException` (NHibernate's name) and makes the flush
   fail as other write failures do. This closes Phase 7's "0-row UPDATE" carry-over of the query
   plan for versioned entities.
-- [ ] Generator, statements (AST) and the flush failure path; how a stale flush leaves the session
+- [x] Generator, statements (AST) and the flush failure path; how a stale flush leaves the session
   (discard or rollback-only, per ADR-0004's rules).
-- [ ] Tests: two sessions update the same row (the second fails); delete of a stale entity; the
+- [x] Tests: two sessions update the same row (the second fails); delete of a stale entity; the
   version increments; unversioned entities unchanged.
-- [ ] The sample's `VersionedEntity` uses it.
+- [x] The sample's `VersionedEntity` uses it.
 
 ### Verification Plan
 - Build 0/0; all tests pass; AOT suite exit 0.
 - Mutation: removing the version predicate makes the concurrent-update test fail.
 
 ### Phase Summary
-_(write when phase completes)_
+- ADR-0010 (NHibernate observed in `tests/Torpor.Reference.NHibernate/Versions`). `Version<int|long>("_field")`; versioned UPDATE `SET ..., version = $next WHERE key AND version = $old`, DELETE `WHERE key AND version = $old`; the in-memory version advances only after the whole flush succeeds; the counter wraps (`unchecked`), consistent in memory and database. TORP0038/TORP0039.
+- A 0-row versioned write throws `StaleObjectStateException` (single command via `ExecuteNonQuery`, batches via `DbBatchCommand.RecordsAffected`); a provider that reports -1 for a versioned write throws `InvalidOperationException` (providers must report affected rows). Unversioned entities stay silent and pay nothing extra.
+- After a stale flush the outcome is known: writes return to pending, an explicit transaction becomes rollback-only, an implicit one rolls back; the session is not usable for more writes or queries — recovery is a new session (NHibernate parity).
+- A multi-write flush with a versioned update or delete runs in the implicit transaction instead of an atomic batch (the decision table lives in `WriteExecutionFactory.For(FlushProfile)`); the lookahead runs only where an atomic batch is possible. Costs unmeasured (`docs/benchmarks/0006`).
+- Deviation: a collection membership change does not bump the owner's version (NHibernate does). Amends ADR-0004 and ADR-0007.
+- Verification: build 0/0; tests 2373 total, 0 failed; AOT script exit 0, 0 IL warnings; mutation: dropping the version predicate fails 72 tests incl. PostgreSQL two-session scenarios. Reviews: backend, architecture, two blind rounds; reservations addressed.
+
 
 ## Phase 5: Typed queries (generated criteria)
 Status: Not started

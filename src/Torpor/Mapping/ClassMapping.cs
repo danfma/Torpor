@@ -56,6 +56,32 @@ public abstract class ClassMapping<TEntity>
         throw MappingIsCompiled.Error();
 
     /// <summary>
+    /// Declares the private field that holds the optimistic-concurrency version (ADR-0010): an
+    /// <c>int</c> or <c>long</c> counter the persistence layer maintains. An update and a delete of
+    /// the entity check it, and an update increments it.
+    /// </summary>
+    /// <remarks>
+    /// An entity has at most one version, and it takes no converter. The insert writes the field's
+    /// current value (<c>0</c> for a new entity). A write that finds the row with another version
+    /// throws <c>StaleObjectStateException</c>.
+    /// </remarks>
+    /// <typeparam name="TVersion">Declared type of the field: <c>int</c> or <c>long</c>.</typeparam>
+    /// <param name="field">Field name, as a literal or constant.</param>
+    /// <returns>Modifiers for the column.</returns>
+    protected ColumnMapping<TVersion> Version<TVersion>(string field)
+        where TVersion : struct => throw MappingIsCompiled.Error();
+
+    /// <summary>
+    /// Declares the auto-property that holds the optimistic-concurrency version; its compiler-generated
+    /// backing field is written. See <see cref="Version{TVersion}(string)"/>.
+    /// </summary>
+    /// <typeparam name="TVersion">Type of the property: <c>int</c> or <c>long</c>.</typeparam>
+    /// <param name="property">Direct member access, such as <c>order =&gt; order.Revision</c>.</param>
+    /// <returns>Modifiers for the column.</returns>
+    protected ColumnMapping<TVersion> Version<TVersion>(Func<TEntity, TVersion> property)
+        where TVersion : struct => throw MappingIsCompiled.Error();
+
+    /// <summary>
     /// Declares a many-to-one association (ADR-0008): a private <c>LazyRef&lt;TTarget, TId&gt;</c>
     /// field whose key is stored in one foreign key column and whose target loads lazily.
     /// </summary>

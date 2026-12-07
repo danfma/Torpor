@@ -33,6 +33,8 @@ internal sealed class ScriptedConnection : DbConnection
     public override ConnectionState State =>
         _state == ConnectionState.Open && _driver.Broken ? ConnectionState.Broken : _state;
 
+    public override bool CanCreateBatch => _driver.SupportsBatches;
+
     public override void ChangeDatabase(string databaseName) { }
 
     public override void Open()
@@ -49,6 +51,8 @@ internal sealed class ScriptedConnection : DbConnection
 
         return new ScriptedTransaction(this);
     }
+
+    protected override DbBatch CreateDbBatch() => new ScriptedBatch(_driver) { Connection = this };
 
     protected override DbCommand CreateDbCommand() =>
         new ScriptedCommand(_driver) { Connection = this };

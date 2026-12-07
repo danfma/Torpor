@@ -28,9 +28,11 @@ internal sealed class BatchInTransaction : WriteExecution
 
         using var batch = target.Connection.CreateBatch();
 
-        Fill(batch, target.Binder, ref writes, first);
+        var checks = Fill(batch, target.Binder, ref writes, first);
+
         target.Connection.OpenFor(batch);
         batch.ExecuteNonQuery();
+        checks.Verify(batch);
     }
 
     public override async ValueTask ExecuteAsync(
@@ -48,9 +50,11 @@ internal sealed class BatchInTransaction : WriteExecution
 
         await using (batch.ConfigureAwait(false))
         {
-            Fill(batch, target.Binder, ref writes, first);
+            var checks = Fill(batch, target.Binder, ref writes, first);
+
             await target.Connection.OpenForAsync(batch, cancellationToken).ConfigureAwait(false);
             await batch.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            checks.Verify(batch);
         }
     }
 }

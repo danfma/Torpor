@@ -22,7 +22,7 @@ public sealed class ManyToOneTests
         "INSERT INTO \"customers\" (\"id\", \"name\") VALUES ($1, $2)";
 
     private const string SetCustomer =
-        "UPDATE \"orders\" SET \"customer_id\" = $1 WHERE \"id\" = $2";
+        "UPDATE \"orders\" SET \"customer_id\" = $1, \"version\" = $2 WHERE \"id\" = $3 AND \"version\" = $4";
 
     private static readonly Guid OrderGuid = Guid.Parse("6f9619ff-8b86-d011-b42d-00c04fc964ff");
     private static readonly Guid CustomerGuid = Guid.Parse("7f9619ff-8b86-d011-b42d-00c04fc964ff");
@@ -133,7 +133,7 @@ public sealed class ManyToOneTests
         await Assert.That(scenario.Database.Commands[1].Sql).IsEqualTo(SetCustomer);
         await Assert
             .That(scenario.Database.Commands[1].ParameterText)
-            .IsEqualTo($"Guid:{OtherGuid} | Guid:{OrderGuid}");
+            .IsEqualTo($"Guid:{OtherGuid} | Int32:4 | Guid:{OrderGuid} | Int32:3");
     }
 
     [Test]
@@ -155,7 +155,7 @@ public sealed class ManyToOneTests
         await Assert.That(scenario.Database.Commands[1].Sql).IsEqualTo(SetCustomer);
         await Assert
             .That(scenario.Database.Commands[1].ParameterText)
-            .IsEqualTo($"Guid:NULL | Guid:{OrderGuid}");
+            .IsEqualTo($"Guid:NULL | Int32:4 | Guid:{OrderGuid} | Int32:3");
     }
 
     [Test]

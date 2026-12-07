@@ -190,6 +190,11 @@ internal sealed class MappingReader
 
                 break;
 
+            case TorporNames.Version:
+                AddVersion(root, chain.Modifiers);
+
+                break;
+
             case TorporNames.Component:
                 AddComponent(root);
 
@@ -234,6 +239,49 @@ internal sealed class MappingReader
         {
             AddMember(MemberKind.Property, root, target, modifiers);
         }
+    }
+
+    /// <summary>
+    /// A <c>Version</c> (ADR-0010): a scalar member like a <c>Field</c> or <c>Property</c>, which
+    /// dirty checking skips and the session increments. It must be an <c>int</c> or a <c>long</c>
+    /// with no converter, and there is at most one.
+    /// </summary>
+    private void AddVersion(DslCall root, IReadOnlyList<DslCall> modifiers)
+    {
+        var byName = root.Method.Parameters[0].Type.SpecialType == SpecialType.System_String;
+
+        if ((byName ? FieldTargetOf(root) : PropertyTargetOf(root, _entity)) is not { } target)
+        {
+            return;
+        }
+
+        if (_members.Any(member => member.IsVersion))
+        {
+            Report(MappingDiagnostics.MultipleVersions, root.Call, target.FieldName);
+        }
+
+        var isPlain =
+            target.FieldType.SpecialType is SpecialType.System_Int32 or SpecialType.System_Int64
+            && !modifiers.Any(modifier => modifier.Method.Name == TorporNames.ConvertedBy);
+
+        if (!isPlain)
+        {
+            Report(
+                MappingDiagnostics.InvalidVersion,
+                root.Call,
+                target.FieldName,
+                TypeDisplay.Readable(target.FieldType)
+            );
+        }
+
+        // An invalid version is mapped as the plain member it names, so the generator does not emit
+        // version code for a type it cannot increment, which would add compile errors to TORP0038.
+        var kind =
+            isPlain ? MemberKind.Version
+            : byName ? MemberKind.Field
+            : MemberKind.Property;
+
+        AddMember(kind, root, target, modifiers);
     }
 
     private void AddMember(

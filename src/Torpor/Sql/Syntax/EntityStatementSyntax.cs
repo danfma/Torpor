@@ -14,6 +14,11 @@ namespace Torpor.Sql.Syntax;
 /// order; the delete binds the key columns in key order.
 /// </para>
 /// <para>
+/// A versioned shape (ADR-0010) adds the version to the end of each: the update sets the version
+/// after the changed columns (parameter: the next value) and checks it after the key (parameter: the
+/// current value); the delete checks it after the key. Select and insert are the same.
+/// </para>
+/// <para>
 /// Every placeholder it builds is assigned to or compared with a column (<c>VALUES</c> of an
 /// <c>INSERT</c>, <c>SET column =</c>, <c>WHERE column =</c>), so the database can infer the type
 /// of a parameter the binder left untyped, such as an untyped NULL.
@@ -93,6 +98,14 @@ internal sealed class EntityStatementSyntax
                 );
             }
 
+            if (ordinal == _shape.VersionOrdinal)
+            {
+                throw new ArgumentException(
+                    $"Column ordinal {ordinal} is the version column of table '{_shape.Table}'; the statement sets it itself.",
+                    nameof(changed)
+                );
+            }
+
             if (_shape.KeyOrdinals.Contains(ordinal))
             {
                 throw new ArgumentException(
@@ -109,39 +122,69 @@ internal sealed class EntityStatementSyntax
             parameter++;
         }
 
+        var nextVersion = parameter;
+        var versioned = _shape.IsVersioned;
+
         return UpdateStatement.Of(
             _shape.Table,
-            assignments,
-            KeyCondition(firstParameter: parameter)
+            versioned ? WithNextVersion(assignments, nextVersion) : assignments,
+            RowCondition(firstParameter: versioned ? nextVersion + 1 : nextVersion)
         );
     }
 
     /// <summary>Builds the statement that deletes one row by its key.</summary>
     /// <returns>The delete by the key, which binds the key columns in key order.</returns>
     public DeleteStatement Delete() =>
-        DeleteStatement.From(_shape.Table, KeyCondition(firstParameter: 0));
+        DeleteStatement.From(_shape.Table, RowCondition(firstParameter: 0));
+
+    /// <summary>The assignments followed by the version set to the parameter holding its next value.</summary>
+    private Assignment[] WithNextVersion(Assignment[] assignments, int parameter)
+    {
+        var all = new Assignment[assignments.Length + 1];
+
+        assignments.CopyTo(all, 0);
+        all[^1] = Assignment.Of(_columns[_shape.VersionOrdinal], ParameterReference.At(parameter));
+
+        return all;
+    }
+
+    /// <summary>
+    /// The condition that finds the row an update or delete writes: the key, and the current version
+    /// when the shape has one, in parameter order from <paramref name="firstParameter"/>.
+    /// </summary>
+    private SqlExpression RowCondition(int firstParameter) =>
+        Condition(firstParameter, withVersion: _shape.IsVersioned);
 
     /// <summary>The key columns, in key order, each equal to a parameter from <paramref name="firstParameter"/> on.</summary>
-    private SqlExpression KeyCondition(int firstParameter)
+    private SqlExpression KeyCondition(int firstParameter) =>
+        Condition(firstParameter, withVersion: false);
+
+    private SqlExpression Condition(int firstParameter, bool withVersion)
     {
         var keys = _shape.KeyOrdinals;
+        var count = keys.Length + (withVersion ? 1 : 0);
 
-        if (keys.Length == 1)
+        if (count == 1)
         {
-            return KeyEquality(keys[0], firstParameter);
+            return ColumnEquality(keys[0], firstParameter);
         }
 
-        var terms = new SqlExpression[keys.Length];
+        var terms = new SqlExpression[count];
 
         for (var i = 0; i < keys.Length; i++)
         {
-            terms[i] = KeyEquality(keys[i], firstParameter + i);
+            terms[i] = ColumnEquality(keys[i], firstParameter + i);
+        }
+
+        if (withVersion)
+        {
+            terms[^1] = ColumnEquality(_shape.VersionOrdinal, firstParameter + keys.Length);
         }
 
         return Conjunction.Of(terms);
     }
 
-    private Equality KeyEquality(int ordinal, int parameter) =>
+    private Equality ColumnEquality(int ordinal, int parameter) =>
         Equality.Of(_columns[ordinal], ParameterReference.At(parameter));
 
     private static ColumnReference[] ColumnsOf(EntityShape shape)
