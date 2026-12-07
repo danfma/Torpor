@@ -28,6 +28,7 @@ internal sealed class PersistenceEmitter
 
     private readonly EntityMap _map;
     private readonly IReadOnlyList<MemberEmission> _members;
+    private readonly List<ICollectionWriter> _collections;
     private readonly MemberEmission _identity;
     private readonly CodeWriter _code = new();
 
@@ -39,6 +40,11 @@ internal sealed class PersistenceEmitter
             .Members.Zip(map.FirstOrdinals, (member, ordinal) =>
                 new MemberEmission(member, MemberWriter.For(member), ordinal)
             )
+            .ToList();
+
+        _collections = map
+            .Collections.OrderBy(collection => collection.Index)
+            .Select(collection => (ICollectionWriter)new CollectionMemberWriter(collection, map))
             .ToList();
 
         _identity = _members.Single(member => member.Map.IsIdentity);
@@ -134,6 +140,8 @@ internal sealed class PersistenceEmitter
         WriteBindUpdate();
         _code.Line();
         WriteAttachLoaders();
+        WriteCascadeCollections();
+        _code.Line();
         WriteVerification();
         _code.Line();
         WriteConversions();
@@ -172,8 +180,9 @@ internal sealed class PersistenceEmitter
     private void WriteAssociationsField()
     {
         var edges = string.Join(", ", AssociationWriters().Select(writer => writer.Edge()));
+        var collections = string.Join(", ", _collections.Select(writer => writer.Edge()));
 
-        if (edges.Length == 0)
+        if (edges.Length == 0 && collections.Length == 0)
         {
             return;
         }
@@ -183,14 +192,24 @@ internal sealed class PersistenceEmitter
             $"private static readonly {TorporRuntime.EntityAssociations} {CachedAssociations} ="
         );
         _code.Line($"    {TorporRuntime.EntityAssociations}.Create(");
-        _code.Line($"        new {TorporRuntime.ManyToOneEdge}[] {{ {edges} }});");
+
+        if (collections.Length == 0)
+        {
+            _code.Line($"        new {TorporRuntime.ManyToOneEdge}[] {{ {edges} }});");
+
+            return;
+        }
+
+        _code.Line($"        new {TorporRuntime.ManyToOneEdge}[] {{ {edges} }},");
+        _code.Line($"        new {TorporRuntime.OneToManyEdge}[] {{ {collections} }});");
     }
 
     private void WriteAssociations()
     {
-        var associations = AssociationWriters().Any()
-            ? CachedAssociations
-            : $"{TorporRuntime.EntityAssociations}.None";
+        var associations =
+            AssociationWriters().Any() || _collections.Count > 0
+                ? CachedAssociations
+                : $"{TorporRuntime.EntityAssociations}.None";
 
         _code.Line(InheritDoc);
         _code.Line(
@@ -371,7 +390,8 @@ internal sealed class PersistenceEmitter
     /// </summary>
     private void WriteAttachLoaders()
     {
-        var parameters = $"{_map.EntityType} entity, {TorporRuntime.AssociationLoaders} loaders";
+        var parameters =
+            $"{_map.EntityType} entity, {TorporRuntime.AssociationLoaders} loaders, {TorporRuntime.EntityOrigin} origin";
 
         _code.Line(InheritDoc);
         _code.Open($"static void {Contract}.AttachLoaders({parameters})");
@@ -381,14 +401,44 @@ internal sealed class PersistenceEmitter
             association.WriteLoaderAttachment(_code);
         }
 
+        foreach (var collection in _collections)
+        {
+            collection.WriteLoaderAttachment(_code);
+        }
+
         _code.Close();
         _code.Line();
+    }
+
+    /// <summary>
+    /// Hands each collection field to the session's cascade pass; empty for an entity without
+    /// collections, which the session never visits (ADR-0009, Decision 5).
+    /// </summary>
+    private void WriteCascadeCollections()
+    {
+        var parameters = $"{_map.EntityType} entity, {TorporRuntime.CollectionCascade} cascade";
+
+        _code.Line(InheritDoc);
+        _code.Open($"static void {Contract}.CascadeCollections({parameters})");
+
+        foreach (var collection in _collections)
+        {
+            collection.WriteCascade(_code);
+        }
+
+        _code.Close();
     }
 
     private void WriteVerification()
     {
         var writers = _members.Select(member => member.Writer).ToList();
-        var verification = new MappingVerificationWriter(_code, _map, Contract, writers);
+        var verification = new MappingVerificationWriter(
+            _code,
+            _map,
+            Contract,
+            writers,
+            _collections
+        );
 
         verification.WriteVerify();
         _code.Line();
@@ -424,6 +474,11 @@ internal sealed class PersistenceEmitter
         foreach (var member in _members)
         {
             member.Writer.WriteAccessors(_code);
+        }
+
+        foreach (var collection in _collections)
+        {
+            collection.WriteAccessors(_code);
         }
 
         if (_map.References.FirstOrDefault() is { } first)

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
+using Torpor.Sessions.Collections;
 using Torpor.Sessions.Loading;
 using Torpor.Sql;
 using Torpor.Sql.Binding;
@@ -65,6 +66,19 @@ internal abstract class EntityTracker
         IParameterBinder binder
     );
 
+    /// <summary>
+    /// Gets whether the entity type owns collections, so a flush's cascade pass visits its entities
+    /// (ADR-0009, Decision 5). A type without collections is never visited and pays nothing.
+    /// </summary>
+    public virtual bool HasCollections => false;
+
+    /// <summary>
+    /// Visits every entity of the type that is new, loaded or marked for deletion, handing each
+    /// collection field to <paramref name="cascade"/> (ADR-0009, Decision 5).
+    /// </summary>
+    /// <param name="cascade">The session's pass.</param>
+    public virtual void CascadeCollections(CollectionCascade cascade) { }
+
     /// <summary>Re-captures the snapshot of every entry the flush wrote.</summary>
     public abstract void AcceptWrites();
 
@@ -97,6 +111,14 @@ internal abstract class EntityTracker<TEntity> : EntityTracker, IEntityStaging
     /// is writing the entity.
     /// </exception>
     public abstract void Delete(TEntity entity);
+
+    /// <summary>Tells where an instance stands with this tracker, for a collection cascade.</summary>
+    /// <param name="entity">The instance.</param>
+    /// <returns>
+    /// <see cref="EntityStanding.Untracked"/> when this instance is not tracked, even if another
+    /// instance holds its key (then <c>Add</c> reports the conflict); otherwise present or removed.
+    /// </returns>
+    public abstract EntityStanding StandingOf(TEntity entity);
 
     /// <summary>
     /// Turns a query row into an entity (ADR-0006, Decision 8). It reads the key once and probes the
@@ -250,6 +272,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
     private readonly EntityStatements _statements;
     private readonly AssociationLoaders _loaders;
     private readonly EntityEntryTable<TEntity, TId, TSnapshot> _entries = new();
+    private readonly bool _hasCollections = TPersistence.Associations.HasCollections;
 
     private StagedEntities<TEntity, TId, TSnapshot>? _staged;
     private int _pendingWrites;
@@ -260,6 +283,8 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
         _statements = statements;
         _loaders = loaders;
     }
+
+    public override bool HasCollections => _hasCollections;
 
     public override bool TryFind(TId id, out TEntity? entity)
     {
@@ -387,7 +412,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
         {
             ThrowIfStaged(id, "add");
             _entries.AddNew(id, entity);
-            TPersistence.AttachLoaders(entity, _loaders);
+            TPersistence.AttachLoaders(entity, _loaders, EntityOrigin.Added);
 
             return;
         }
@@ -442,6 +467,39 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
                 break;
             default:
                 throw BeingWritten(id, "delete");
+        }
+    }
+
+    public override EntityStanding StandingOf(TEntity entity)
+    {
+        var id = TPersistence.IdOf(entity);
+
+        if (
+            !_entries.TryFindIndex(id, out var index)
+            || !ReferenceEquals(_entries.EntityAt(index), entity)
+        )
+        {
+            return EntityStanding.Untracked;
+        }
+
+        return IsRemoved(_entries.StateAt(index)) ? EntityStanding.Removed : EntityStanding.Present;
+    }
+
+    public override void CascadeCollections(CollectionCascade cascade)
+    {
+        for (var index = 0; index < _entries.Count; index++)
+        {
+            var state = _entries.StateAt(index);
+
+            if (state is not (EntryState.New or EntryState.Loaded or EntryState.Removed))
+            {
+                continue;
+            }
+
+            var entity = _entries.EntityAt(index);
+
+            cascade.Enter(entity, state == EntryState.Removed, _loaders);
+            TPersistence.CascadeCollections(entity, cascade);
         }
     }
 
@@ -555,7 +613,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
     {
         var entity = TPersistence.Hydrate(reader, columns, id);
 
-        TPersistence.AttachLoaders(entity, _loaders);
+        TPersistence.AttachLoaders(entity, _loaders, EntityOrigin.Loaded);
 
         return entity;
     }

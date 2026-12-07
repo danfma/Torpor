@@ -3,6 +3,7 @@ using System.Data.Common;
 using System.Threading.Tasks;
 using Torpor.Sessions;
 using Torpor.Sessions.Associations;
+using Torpor.Sessions.Collections;
 using Torpor.Sessions.Loading;
 using Torpor.Sessions.Tracking;
 using Torpor.Sql;
@@ -65,7 +66,13 @@ public sealed class EntityTrackerLoadTests
 
         public static EntityAssociations Associations => EntityAssociations.None;
 
-        public static void AttachLoaders(Widget entity, AssociationLoaders loaders) { }
+        public static void AttachLoaders(
+            Widget entity,
+            AssociationLoaders loaders,
+            EntityOrigin origin
+        ) { }
+
+        public static void CascadeCollections(Widget entity, CollectionCascade cascade) { }
 
         public static void Verify() { }
     }

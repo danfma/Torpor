@@ -1,6 +1,7 @@
 using System;
 using System.Data.Common;
 using Torpor.Sessions.Associations;
+using Torpor.Sessions.Collections;
 using Torpor.Sessions.Loading;
 using Torpor.Sql;
 using Torpor.Sql.Binding;
@@ -91,7 +92,25 @@ public interface IEntityPersistence<TEntity, TId, TSnapshot>
     /// </summary>
     /// <param name="entity">The entity.</param>
     /// <param name="loaders">The loaders of the session for this entity type.</param>
-    static abstract void AttachLoaders(TEntity entity, AssociationLoaders loaders);
+    /// <param name="origin">
+    /// Whether the entity was hydrated or added (ADR-0009, Decision 2): a collection of a loaded
+    /// entity is uninitialized; one of an added entity wraps what the domain holds.
+    /// </param>
+    static abstract void AttachLoaders(
+        TEntity entity,
+        AssociationLoaders loaders,
+        EntityOrigin origin
+    );
+
+    /// <summary>
+    /// Hands each collection field of the entity to the session's cascade pass at the flush
+    /// (ADR-0009, Decision 5): the field, the owner's key and how to read a member's back-reference.
+    /// Generated code stays thin; every rule lives in <see cref="CollectionCascade"/>. Empty for an
+    /// entity without collections, which the session never calls.
+    /// </summary>
+    /// <param name="entity">The entity.</param>
+    /// <param name="cascade">The pass, already told which entity is visited.</param>
+    static abstract void CascadeCollections(TEntity entity, CollectionCascade cascade);
 
     /// <summary>Checks that the mapping agrees with the entity type; throws when it does not.</summary>
     static abstract void Verify();

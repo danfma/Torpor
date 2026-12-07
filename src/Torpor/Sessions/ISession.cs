@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
@@ -237,6 +238,34 @@ public interface ISession : IDisposable, IAsyncDisposable
     /// </exception>
     /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
     ValueTask FlushAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Loads a lazy collection now (ADR-0009, Decision 3), so reading it later is a memory read. It
+    /// does nothing for a collection that is loaded, and for the collection of an added entity.
+    /// </summary>
+    /// <remarks>
+    /// Pass the collection itself: the field or a property that returns it. A wrapper that hides it,
+    /// such as <c>AsReadOnly()</c>, is not a collection of this session.
+    /// </remarks>
+    /// <typeparam name="TElement">The member entity.</typeparam>
+    /// <param name="collection">The collection of an entity this session loaded.</param>
+    /// <exception cref="ArgumentException"><paramref name="collection"/> is not a collection Torpor manages.</exception>
+    /// <exception cref="LazyInitializationException">The session that loaded the collection is disposed.</exception>
+    /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
+    void Initialize<TElement>(IEnumerable<TElement> collection)
+        where TElement : class;
+
+    /// <summary>Loads a lazy collection asynchronously; see <see cref="Initialize{TElement}"/>.</summary>
+    /// <typeparam name="TElement">The member entity.</typeparam>
+    /// <param name="collection">The collection of an entity this session loaded.</param>
+    /// <param name="cancellationToken">Cancels the operation.</param>
+    /// <returns>A task that completes when the members are in memory.</returns>
+    /// <exception cref="ArgumentException"><paramref name="collection"/> is not a collection Torpor manages.</exception>
+    ValueTask InitializeAsync<TElement>(
+        IEnumerable<TElement> collection,
+        CancellationToken cancellationToken = default
+    )
+        where TElement : class;
 
     /// <summary>
     /// Begins a transaction that every command of the session joins until it completes. Its commit

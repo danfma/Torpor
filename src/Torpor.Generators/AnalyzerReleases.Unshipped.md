@@ -35,3 +35,8 @@ TORP0028 | Torpor.Mapping | Error | The ManyToOne target is not mapped in this c
 TORP0029 | Torpor.Mapping | Error | The ManyToOne identifier type is not the target's
 TORP0030 | Torpor.Mapping | Error | The domain assembly has no usable generated LazyRef
 TORP0031 | Torpor.Mapping | Error | Self-reference or cycle of ManyToOne references
+TORP0033 | Torpor.Mapping | Error | The OneToMany child is not mapped in this compilation
+TORP0034 | Torpor.Mapping | Error | OneToMany has no Inverse
+TORP0035 | Torpor.Mapping | Error | The OneToMany Inverse is not a ManyToOne of the child back to this entity
+TORP0036 | Torpor.Mapping | Error | The OneToMany Cascade is not a constant of Cascade
+TORP0037 | Torpor.Mapping | Error | Two collections name the same child back-reference

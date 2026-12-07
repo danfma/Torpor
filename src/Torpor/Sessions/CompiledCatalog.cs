@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using Torpor.Conversion;
 using Torpor.Mapping;
+using Torpor.Sessions.Associations;
 using Torpor.Sessions.Loading;
 using Torpor.Sessions.Tracking;
 using Torpor.Sql;
@@ -121,6 +122,7 @@ internal sealed class CompiledCatalog
         VerifyAll(registrations);
 
         var ranks = FlushRanks.Of(registrations);
+        var collections = CollectionEdges.Of(registrations);
         var entities = new CompiledEntity?[registrations.Length];
 
         for (var index = 0; index < registrations.Length; index++)
@@ -132,7 +134,8 @@ internal sealed class CompiledCatalog
                     new EntityStatements(
                         model.Shape,
                         provider.Dialect,
-                        provider.Binder.Placeholders
+                        provider.Binder.Placeholders,
+                        collections[index]
                     ),
                     ranks[index]
                 );

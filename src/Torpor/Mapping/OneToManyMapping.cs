@@ -1,0 +1,23 @@
+namespace Torpor.Mapping;
+
+/// <summary>Fluent modifiers of a one-to-many collection (ADR-0009, Decision 1).</summary>
+/// <typeparam name="TChild">The member entity.</typeparam>
+public sealed class OneToManyMapping<TChild>
+    where TChild : class
+{
+    private OneToManyMapping() { }
+
+    /// <summary>
+    /// Names the field of the child that holds the key: the child's own <c>ManyToOne</c> back to this
+    /// entity. The key column comes from that mapping, so the two cannot disagree. Required in this
+    /// phase: only the inverse side ships.
+    /// </summary>
+    /// <param name="childField">The child's <c>ManyToOne</c> field name, as a literal or constant.</param>
+    /// <returns>The same collection, for further modifiers.</returns>
+    public OneToManyMapping<TChild> Inverse(string childField) => throw MappingIsCompiled.Error();
+
+    /// <summary>Sets what the collection cascades at the flush; by default <see cref="Cascade.None"/>.</summary>
+    /// <param name="styles">The styles, as a compile-time constant.</param>
+    /// <returns>The same collection, for further modifiers.</returns>
+    public OneToManyMapping<TChild> Cascade(Cascade styles) => throw MappingIsCompiled.Error();
+}

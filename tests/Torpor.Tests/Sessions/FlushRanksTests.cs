@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Torpor.Sessions;
 using Torpor.Sessions.Associations;
+using Torpor.Sessions.Collections;
 using Torpor.Sessions.Loading;
 using Torpor.Sql;
 using Torpor.Sql.Binding;
@@ -182,7 +183,13 @@ public sealed class FlushRanksTests
 
         public static EntityAssociations Associations => Graph<TEntity>.Associations;
 
-        public static void AttachLoaders(TEntity entity, AssociationLoaders loaders) { }
+        public static void AttachLoaders(
+            TEntity entity,
+            AssociationLoaders loaders,
+            EntityOrigin origin
+        ) { }
+
+        public static void CascadeCollections(TEntity entity, CollectionCascade cascade) { }
 
         public static void Verify() { }
     }

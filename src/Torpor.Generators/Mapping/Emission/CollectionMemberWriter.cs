@@ -1,0 +1,92 @@
+using Torpor.Generators.Emission;
+using Torpor.Layout;
+using static Torpor.Generators.Mapping.GeneratedCodeNames;
+
+namespace Torpor.Generators.Mapping.Emission;
+
+/// <summary>
+/// A <c>OneToMany</c> member (ADR-0009): a private <c>IList&lt;TChild&gt;</c> field that Torpor swaps for
+/// a <c>PersistentBag</c> through an <c>[UnsafeAccessor]</c>, whose key is held by the child's own
+/// <c>ManyToOne</c>. The key a child's back-reference holds is read through the public
+/// <c>HasValue</c> and <c>Id</c> of its <c>LazyRef</c>, for the cascade's "set both sides" check.
+/// </summary>
+internal sealed class CollectionMemberWriter(CollectionMap collection, EntityMap owner)
+    : ICollectionWriter
+{
+    private const string ListType = "global::System.Collections.Generic.IList";
+
+    private string Name => collection.Name;
+
+    private string Child => collection.ChildType;
+
+    private string FieldType => $"{ListType}<{Child}>";
+
+    private string OwnerId => owner.Identity.FieldType;
+
+    private string BackReferenceType =>
+        collection.BackReferenceType
+        ?? throw new System.InvalidOperationException(
+            $"The collection '{collection.FieldName}' reached emission without its child's back-reference: the ReferenceResolver completes it."
+        );
+
+    public int Index => collection.Index;
+
+    public string Edge() =>
+        $"new {TorporRuntime.OneToManyEdge}(typeof({Child}), "
+        + $"{GeneratedSyntax.Literal(collection.InverseColumn!)}, "
+        + $"({TorporRuntime.Cascade}){collection.Cascade}, "
+        + $"{GeneratedSyntax.Literal(collection.FieldName)})";
+
+    public void WriteLoaderAttachment(CodeWriter code) =>
+        code.Line(
+            $"{TorporRuntime.CollectionAttachment}.Attach(ref {Accessor()}(entity), entity, "
+                + $"loaders.Collection<{Child}>({Index}), origin);"
+        );
+
+    public void WriteCascade(CodeWriter code) =>
+        code.Line(
+            $"cascade.Visit({Index}, ref {Accessor()}(entity), {AccessorsClass}.{owner.Identity.AccessorName}(entity), "
+                + $"static child => {Accessor(CollectionBackReference)}(child));"
+        );
+
+    public void WriteVerification(CodeWriter code)
+    {
+        var field = GeneratedSyntax.Literal(
+            $"field {collection.FieldName} (IList<{collection.ChildDisplay}>)"
+        );
+
+        code.Line($"{ProbeField}(problems, {field}, static () => {{ _ = {Accessor()}(null!); }});");
+
+        var inverse = GeneratedSyntax.Literal(
+            $"field {collection.InverseField} of {collection.ChildDisplay}, the back-reference of the collection {collection.FieldName}"
+        );
+
+        code.Line(
+            $"{ProbeField}(problems, {inverse}, static () => {{ _ = {Accessor(CollectionInverse)}(null!); }});"
+        );
+    }
+
+    public void WriteAccessors(CodeWriter code)
+    {
+        code.Line();
+        code.Line(GeneratedSyntax.FieldAccessorAttribute(collection.FieldName));
+        code.Line($"public static extern ref {FieldType} {Name}({owner.EntityType} entity);");
+        code.Line();
+        code.Line(GeneratedSyntax.FieldAccessorAttribute(collection.InverseField));
+        code.Line(
+            $"public static extern ref {BackReferenceType} {Name}{CollectionInverse}({Child} child);"
+        );
+        code.Line();
+        code.Open(
+            $"public static {TorporRuntime.BackReference}<{OwnerId}> {Name}{CollectionBackReference}({Child} child)"
+        );
+        code.Line($"ref var reference = ref {Name}{CollectionInverse}(child);");
+        code.Line();
+        code.Line(
+            $"return reference.{LazyRefLayout.HasValueProperty} ? new {TorporRuntime.BackReference}<{OwnerId}>(reference.{LazyRefLayout.IdProperty}) : default;"
+        );
+        code.Close();
+    }
+
+    private string Accessor(string suffix = "") => $"{AccessorsClass}.{Name}{suffix}";
+}

@@ -53,6 +53,12 @@ internal static class GeneratedCodeNames
     /// <summary>Suffix of the accessor of the identifier field of a reference's target.</summary>
     public const string ReferenceTargetId = "TargetId";
 
+    /// <summary>Suffix of the accessor of the child's field that holds the key of a collection's owner: the member name plus this.</summary>
+    public const string CollectionInverse = "Inverse";
+
+    /// <summary>Suffix of the accessor that reads the key a child's back-reference holds.</summary>
+    public const string CollectionBackReference = "BackReference";
+
     /// <summary>Private static field of the persistence class that holds its <c>EntityAssociations</c>, when it has any.</summary>
     public const string CachedAssociations = "CachedAssociations";
 

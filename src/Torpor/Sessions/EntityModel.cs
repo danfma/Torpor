@@ -125,6 +125,19 @@ internal sealed class EntityModel<TEntity, TId, TSnapshot, TPersistence> : Entit
         new EntityTracker<TEntity, TId, TSnapshot, TPersistence>(
             statements,
             flushRank,
-            AssociationLoaders.For(session, typeof(TEntity), Associations)
+            AssociationLoaders.For(
+                session,
+                typeof(TEntity),
+                Associations,
+                CollectionSupportOf(statements)
+            )
         );
+
+    private CollectionSupport? CollectionSupportOf(EntityStatements statements) =>
+        Associations.HasCollections
+            ? new CollectionSupport(
+                statements.CollectionSelects,
+                new CollectionOwnerKey<TEntity, TId, TSnapshot, TPersistence>()
+            )
+            : null;
 }

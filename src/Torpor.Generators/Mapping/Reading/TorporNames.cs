@@ -21,6 +21,12 @@ internal static class TorporNames
 
     public const string ManyToOne = "ManyToOne";
 
+    public const string OneToMany = "OneToMany";
+
+    public const string Inverse = "Inverse";
+
+    public const string Cascade = "Cascade";
+
     public const string Column = "Column";
 
     public const string ConvertedBy = "ConvertedBy";
@@ -32,6 +38,12 @@ internal static class TorporNames
 
     /// <summary>Parameter of <c>Id</c>, <c>Field</c> and <c>Component</c>.</summary>
     public const string FieldParameter = "field";
+
+    /// <summary>Parameter of <c>Inverse</c>.</summary>
+    public const string ChildFieldParameter = "childField";
+
+    /// <summary>Parameter of <c>Cascade</c>.</summary>
+    public const string StylesParameter = "styles";
 
     /// <summary>Parameter of <c>Property</c>.</summary>
     public const string PropertyParameter = "property";
@@ -56,9 +68,15 @@ internal static class TorporNames
     public static bool IsReferenceMapping(INamedTypeSymbol type) =>
         IsMappingType(type, "ReferenceMapping`2");
 
-    /// <summary>Whether a method is one the chain of a column or a reference can continue with.</summary>
+    public static bool IsOneToManyMapping(INamedTypeSymbol type) =>
+        IsMappingType(type, "OneToManyMapping`1");
+
+    /// <summary>Whether a method is one the chain of a column, a reference or a collection can continue with.</summary>
     public static bool IsColumnModifier(INamedTypeSymbol type) =>
-        IsColumnMapping(type) || IsNullableColumnConversion(type) || IsReferenceMapping(type);
+        IsColumnMapping(type)
+        || IsNullableColumnConversion(type)
+        || IsReferenceMapping(type)
+        || IsOneToManyMapping(type);
 
     public static bool IsValueConverter(INamedTypeSymbol type) =>
         type.OriginalDefinition.MetadataName == "IValueConverter`2"

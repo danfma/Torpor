@@ -1,8 +1,10 @@
 using System;
+using System.Collections.Generic;
 using System.Data;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
+using Torpor.Sessions.Collections;
 using Torpor.Sessions.Flushing;
 using Torpor.Sessions.Loading;
 using Torpor.Sessions.Queries;
@@ -27,7 +29,8 @@ internal sealed class Session
         IFlushTarget,
         IQueryOrigin,
         IEntityRowsSource,
-        ILoaderSession
+        ILoaderSession,
+        ICascadeTrackers
 {
     private readonly WriteExecutionFactory _writeExecutions;
     private readonly IParameterBinder _binder;
@@ -37,6 +40,7 @@ internal sealed class Session
     private readonly EntityTrackers _trackers;
 
     private FlushPolicy _flushPolicy = AutoFlushPolicy.Instance;
+    private CollectionCascade? _cascade;
     private SessionTransaction? _transaction;
     private bool _disposed;
     private bool _discarded;
@@ -58,6 +62,8 @@ internal sealed class Session
     }
 
     bool ILoaderSession.IsDisposed => _disposed;
+
+    EntityTracker<TChild> ICascadeTrackers.TrackerOf<TChild>() => _trackers.For<TChild>();
 
     SessionConnection IWriteTarget.Connection => _connection;
 
@@ -155,7 +161,7 @@ internal sealed class Session
         _connection.Guard.ThrowIfReading();
         WriteAll(intoImplicitTransaction: false);
         _implicitTransaction.Commit();
-        _trackers.AcceptWrites();
+        AcceptWrites();
     }
 
     public async ValueTask FlushAsync(CancellationToken cancellationToken = default)
@@ -166,7 +172,29 @@ internal sealed class Session
         await WriteAllAsync(intoImplicitTransaction: false, cancellationToken)
             .ConfigureAwait(false);
         await _implicitTransaction.CommitAsync(cancellationToken).ConfigureAwait(false);
-        _trackers.AcceptWrites();
+        AcceptWrites();
+    }
+
+    public void Initialize<TElement>(IEnumerable<TElement> collection)
+        where TElement : class
+    {
+        ThrowIfUnusable();
+        PersistentOf(collection).Initialize();
+    }
+
+    public ValueTask InitializeAsync<TElement>(
+        IEnumerable<TElement> collection,
+        CancellationToken cancellationToken = default
+    )
+        where TElement : class
+    {
+        ThrowIfUnusable();
+
+        var persistent = PersistentOf(collection);
+
+        return cancellationToken.IsCancellationRequested
+            ? ValueTask.FromCanceled(cancellationToken)
+            : persistent.InitializeAsync(cancellationToken);
     }
 
     public ISessionTransaction BeginTransaction()
@@ -303,13 +331,13 @@ internal sealed class Session
     void IFlushTarget.CommitImplicitTransaction()
     {
         _implicitTransaction.CommitBegun();
-        _trackers.AcceptWrites();
+        AcceptWrites();
     }
 
     async ValueTask IFlushTarget.CommitImplicitTransactionAsync(CancellationToken cancellationToken)
     {
         await _implicitTransaction.CommitBegunAsync(cancellationToken).ConfigureAwait(false);
-        _trackers.AcceptWrites();
+        AcceptWrites();
     }
 
     void IFlushTarget.RollBackImplicitTransaction()
@@ -424,6 +452,8 @@ internal sealed class Session
     /// <returns>Whether there was anything to write.</returns>
     private bool WriteAll(bool intoImplicitTransaction)
     {
+        CascadeCollections();
+
         // The flush is a statement too (ADR-0006, Decision 11): a converter that calls back into
         // the session while a write binds is refused, so it cannot end the writes' transaction.
         _connection.Guard.Enter();
@@ -472,6 +502,8 @@ internal sealed class Session
         CancellationToken cancellationToken
     )
     {
+        await CascadeCollectionsAsync(cancellationToken).ConfigureAwait(false);
+
         _connection.Guard.Enter();
 
         var writes = _trackers.PendingWrites();
@@ -514,6 +546,228 @@ internal sealed class Session
         {
             _connection.Guard.Exit();
         }
+    }
+
+    /// <summary>
+    /// The collection cascade pass of a flush (ADR-0009, Decision 5): it turns membership into
+    /// <c>Add</c> and <c>Delete</c> calls on the trackers, before the statement guard is entered and
+    /// before any write is marked, repeating while a round changes something, because a cascaded
+    /// child can own collections too. A delete cascade through a collection that is not loaded
+    /// loads it between rounds, outside the pass, so this method and its async twin differ only there.
+    /// A session with no entity type that owns collections skips it with one check.
+    /// </summary>
+    private void CascadeCollections()
+    {
+        if (!_trackers.HasCollectionOwners)
+        {
+            return;
+        }
+
+        var cascade = _cascade ??= new CollectionCascade(this);
+
+        cascade.Begin();
+
+        do
+        {
+            cascade.BeginRound();
+            _trackers.CascadeCollections(cascade);
+
+            var pending = cascade.TakeUninitialized();
+
+            foreach (var collection in pending)
+            {
+                collection.Initialize();
+            }
+
+            if (pending.Length == 0 && !cascade.Changed)
+            {
+                return;
+            }
+        } while (true);
+    }
+
+    /// <summary>The cascade pass of a flush, asynchronously; see <see cref="CascadeCollections"/>.</summary>
+    private async ValueTask CascadeCollectionsAsync(CancellationToken cancellationToken)
+    {
+        if (!_trackers.HasCollectionOwners)
+        {
+            return;
+        }
+
+        var cascade = _cascade ??= new CollectionCascade(this);
+
+        cascade.Begin();
+
+        do
+        {
+            cascade.BeginRound();
+            _trackers.CascadeCollections(cascade);
+
+            var pending = cascade.TakeUninitialized();
+
+            foreach (var collection in pending)
+            {
+                await collection.InitializeAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            if (pending.Length == 0 && !cascade.Changed)
+            {
+                return;
+            }
+        } while (true);
+    }
+
+    /// <summary>Settles the trackers' entries and the collections the cascade pass touched after a successful flush.</summary>
+    private void AcceptWrites()
+    {
+        _trackers.AcceptWrites();
+        _cascade?.Accepted();
+    }
+
+    private static IPersistentCollection PersistentOf<TElement>(IEnumerable<TElement> collection)
+        where TElement : class =>
+        collection as IPersistentCollection
+        ?? throw new ArgumentException(
+            "Only a collection that Torpor manages can be initialized: pass the field or the property that returns it, not a wrapper such as AsReadOnly().",
+            nameof(collection)
+        );
+
+    IList<TChild> ILoaderSession.ReadChildren<TChild>(
+        string select,
+        ICollectionOwnerKey ownerKey,
+        object owner
+    )
+    {
+        ThrowIfUnusable();
+        _connection.Guard.ThrowIfReading();
+
+        var query = ChildrenQuery(select, ownerKey, owner);
+        var rows = new EntityRows<TChild>(
+            _trackers.For<TChild>(),
+            _trackers.ColumnMapsOf<TChild>(),
+            select
+        );
+
+        var children = InExplicitTransaction ? ReadJoined(query, rows) : ReadStaged(query, rows);
+
+        return WithoutRemoved(children);
+    }
+
+    async ValueTask<IList<TChild>> ILoaderSession.ReadChildrenAsync<TChild>(
+        string select,
+        ICollectionOwnerKey ownerKey,
+        object owner,
+        CancellationToken cancellationToken
+    )
+    {
+        ThrowIfUnusable();
+        _connection.Guard.ThrowIfReading();
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var query = ChildrenQuery(select, ownerKey, owner);
+        var rows = new EntityRows<TChild>(
+            _trackers.For<TChild>(),
+            _trackers.ColumnMapsOf<TChild>(),
+            select
+        );
+
+        var children = InExplicitTransaction
+            ? await ReadJoinedAsync(query, rows, cancellationToken).ConfigureAwait(false)
+            : await ReadStagedAsync(query, rows, cancellationToken).ConfigureAwait(false);
+
+        return WithoutRemoved(children);
+    }
+
+    /// <summary>Prepares the select of a collection's children, CPU only; a failure to prepare disposes the command.</summary>
+    private QueryCommand ChildrenQuery(string select, ICollectionOwnerKey ownerKey, object owner)
+    {
+        var command = _connection.CreateCommand();
+
+        try
+        {
+            command.CommandText = select;
+            ownerKey.Bind(owner, new ParameterSink(command.Parameters, _binder));
+        }
+        catch
+        {
+            command.Dispose();
+
+            throw;
+        }
+
+        return new QueryCommand(_connection, command, this);
+    }
+
+    /// <summary>Reads rows inside the user's transaction: they join the identity map as they are read.</summary>
+    private static IList<TChild> ReadJoined<TChild>(QueryCommand query, EntityRows<TChild> rows)
+        where TChild : class =>
+        new MaterializedRows<IList<TChild>, EntityList<TChild>>(
+            new EntityList<TChild>(rows.Staged(false)),
+            CommandBehavior.Default
+        ).Execute(query);
+
+    private static ValueTask<IList<TChild>> ReadJoinedAsync<TChild>(
+        QueryCommand query,
+        EntityRows<TChild> rows,
+        CancellationToken cancellationToken
+    )
+        where TChild : class =>
+        new MaterializedRows<IList<TChild>, EntityList<TChild>>(
+            new EntityList<TChild>(rows.Staged(false)),
+            CommandBehavior.Default
+        ).ExecuteAsync(query, cancellationToken);
+
+    /// <summary>Reads rows outside a transaction: new entities are staged and tracked only when the call succeeded (ADR-0006, Decision 9).</summary>
+    private static IList<TChild> ReadStaged<TChild>(QueryCommand query, EntityRows<TChild> rows)
+        where TChild : class
+    {
+        var statement = new StagedRows<IList<TChild>, EntityList<TChild>>(
+            new EntityList<TChild>(rows.Staged(true)),
+            CommandBehavior.Default
+        );
+
+        var children = statement.Execute(query);
+
+        statement.Complete(children);
+
+        return children;
+    }
+
+    private static async ValueTask<IList<TChild>> ReadStagedAsync<TChild>(
+        QueryCommand query,
+        EntityRows<TChild> rows,
+        CancellationToken cancellationToken
+    )
+        where TChild : class
+    {
+        var statement = new StagedRows<IList<TChild>, EntityList<TChild>>(
+            new EntityList<TChild>(rows.Staged(true)),
+            CommandBehavior.Default
+        );
+
+        var children = await statement.ExecuteAsync(query, cancellationToken).ConfigureAwait(false);
+
+        statement.Complete(children);
+
+        return children;
+    }
+
+    /// <summary>A collection of loaded children never holds one the session deleted (ADR-0009, Decision 3).</summary>
+    private List<TChild> WithoutRemoved<TChild>(IList<TChild> children)
+        where TChild : class
+    {
+        var tracker = _trackers.For<TChild>();
+        var kept = new List<TChild>(children.Count);
+
+        foreach (var child in children)
+        {
+            if (tracker.StandingOf(child) != EntityStanding.Removed)
+            {
+                kept.Add(child);
+            }
+        }
+
+        return kept;
     }
 
     /// <summary>

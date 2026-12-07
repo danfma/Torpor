@@ -22,7 +22,7 @@ internal static class ReferenceResolver
     /// <returns>The mapping with its references completed, or no map and the diagnostics.</returns>
     public static MappingResult Resolve(MappingResult result, MappedEntities entities)
     {
-        if (result.Map is not { HasReferences: true } map)
+        if (result.Map is not { } map || !(map.HasReferences || map.HasCollections))
         {
             return result;
         }
@@ -47,14 +47,21 @@ internal static class ReferenceResolver
             )
             .ToList();
 
+        var collections = map
+            .Collections.Select(collection =>
+                ResolvedCollection(collection, map, known, rejected, diagnostics)
+            )
+            .ToList();
+
         var all = EquatableArray.From(result.Diagnostics.Concat(diagnostics));
 
-        return members.Contains(null)
+        return members.Contains(null) || collections.Contains(null)
             ? new MappingResult(null, all, result.EntityIdentity)
             : new MappingResult(
                 map with
                 {
                     Members = EquatableArray.From(members.OfType<MemberMap>()),
+                    Collections = EquatableArray.From(collections.OfType<CollectionMap>()),
                 },
                 all,
                 result.EntityIdentity
@@ -123,6 +130,65 @@ internal static class ReferenceResolver
         {
             Columns = EquatableArray.From([KeyColumn(member, target)]),
             Reference = reference with { TargetId = target.IdAccessor },
+        };
+    }
+
+    /// <summary>
+    /// The collection completed with its child's foreign key column and back-reference field type
+    /// (ADR-0009, Decision 8), or <see langword="null"/> when the child is not mapped (TORP0033) or
+    /// its <c>Inverse</c> is not a <c>ManyToOne</c> back to this entity (TORP0035). A child the reader
+    /// rejected is mapped, so it is not reported as missing: the build fails on its own diagnostic.
+    /// </summary>
+    private static CollectionMap? ResolvedCollection(
+        CollectionMap collection,
+        EntityMap map,
+        Dictionary<string, ReferenceTarget> known,
+        HashSet<string> rejected,
+        List<PipelineDiagnostic> diagnostics
+    )
+    {
+        if (!known.TryGetValue(collection.ChildIdentity, out var child))
+        {
+            if (!rejected.Contains(collection.ChildIdentity))
+            {
+                diagnostics.Add(
+                    new PipelineDiagnostic(
+                        MappingDiagnostics.CollectionChildNotMapped,
+                        collection.Call,
+                        EquatableArray.From([collection.FieldName, collection.ChildDisplay])
+                    )
+                );
+            }
+
+            return null;
+        }
+
+        var inverse = child.BackReferences.FirstOrDefault(back =>
+            back.FieldName == collection.InverseField && back.TargetIdentity == map.EntityIdentity
+        );
+
+        if (inverse is null)
+        {
+            diagnostics.Add(
+                new PipelineDiagnostic(
+                    MappingDiagnostics.CollectionInverseNotAReference,
+                    collection.Call,
+                    EquatableArray.From([
+                        collection.FieldName,
+                        collection.InverseField,
+                        collection.ChildDisplay,
+                        map.EntityDisplayName,
+                    ])
+                )
+            );
+
+            return null;
+        }
+
+        return collection with
+        {
+            InverseColumn = inverse.ColumnName,
+            BackReferenceType = inverse.LazyRefType,
         };
     }
 

@@ -5,6 +5,7 @@ using Ordering.Domain.Orders;
 using Ordering.Persistence.Orders;
 using Torpor.Sessions;
 using Torpor.Sessions.Associations;
+using Torpor.Sessions.Collections;
 using Torpor.Sessions.Loading;
 using Torpor.Sql;
 using Torpor.Sql.Binding;
@@ -98,8 +99,14 @@ internal sealed class HookedOrderPersistence : IEntityPersistence<Order, OrderId
         Generated<OrderPersistence>.BindUpdate(entity, changes, sink);
     }
 
-    public static void AttachLoaders(Order entity, AssociationLoaders loaders) =>
-        Generated<OrderPersistence>.AttachLoaders(entity, loaders);
+    public static void AttachLoaders(
+        Order entity,
+        AssociationLoaders loaders,
+        EntityOrigin origin
+    ) => Generated<OrderPersistence>.AttachLoaders(entity, loaders, origin);
+
+    public static void CascadeCollections(Order entity, CollectionCascade cascade) =>
+        Generated<OrderPersistence>.CascadeCollections(entity, cascade);
 
     public static void Verify() => Generated<OrderPersistence>.Verify();
 
@@ -132,8 +139,14 @@ internal sealed class HookedOrderPersistence : IEntityPersistence<Order, OrderId
         public static void BindUpdate(Order entity, ColumnSet changes, ParameterSink sink) =>
             TPersistence.BindUpdate(entity, changes, sink);
 
-        public static void AttachLoaders(Order entity, AssociationLoaders loaders) =>
-            TPersistence.AttachLoaders(entity, loaders);
+        public static void AttachLoaders(
+            Order entity,
+            AssociationLoaders loaders,
+            EntityOrigin origin
+        ) => TPersistence.AttachLoaders(entity, loaders, origin);
+
+        public static void CascadeCollections(Order entity, CollectionCascade cascade) =>
+            TPersistence.CascadeCollections(entity, cascade);
 
         public static void Verify() => TPersistence.Verify();
     }

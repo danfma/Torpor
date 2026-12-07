@@ -14,6 +14,7 @@
     <ProjectReference Include="..\..\samples\Ordering\Ordering.Persistence\Ordering.Persistence.csproj" />
     <ProjectReference Include="..\Torpor.Testing.Sessions\Torpor.Testing.Sessions.csproj" />
     <ProjectReference Include="..\Torpor.Testing.Publishing\Torpor.Testing.Publishing.csproj" />
+    <ProjectReference Include="..\Torpor.Testing.Albums\Torpor.Testing.Albums.csproj" />
     <!-- Deliberately broken mappings in Mismatches/ exercise the generated Verify(). -->
     <ProjectReference
       Include="..\..\src\Torpor.Generators\Torpor.Generators.csproj"

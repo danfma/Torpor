@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Sessions;
 using Torpor.Sessions.Associations;
@@ -115,5 +116,22 @@ public sealed class AssociationLoadersTests
             where TEntity : class
             where TId : notnull, IEquatable<TId> =>
             Rows.GetValueOrDefault((int)(object)id) as TEntity;
+
+        public IList<TChild> ReadChildren<TChild>(
+            string select,
+            ICollectionOwnerKey ownerKey,
+            object owner
+        )
+            where TChild : class =>
+            throw new NotSupportedException("This session loads no collection.");
+
+        public ValueTask<IList<TChild>> ReadChildrenAsync<TChild>(
+            string select,
+            ICollectionOwnerKey ownerKey,
+            object owner,
+            CancellationToken cancellationToken
+        )
+            where TChild : class =>
+            throw new NotSupportedException("This session loads no collection.");
     }
 }

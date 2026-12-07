@@ -1,0 +1,43 @@
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using Torpor.Sessions.Loading;
+
+namespace Torpor.Sessions.Collections;
+
+/// <summary>
+/// Wires the collection fields of an entity as it reaches the session (ADR-0009, Decision 2).
+/// Generated persistence calls it from <c>AttachLoaders</c>; the domain never does.
+/// </summary>
+[EditorBrowsable(EditorBrowsableState.Never)]
+public static class CollectionAttachment
+{
+    /// <summary>
+    /// Puts a <see cref="PersistentBag{T}"/> in a collection field: an uninitialized one for a loaded
+    /// entity, whose domain-built list is discarded; one that wraps the domain's list for an added
+    /// entity, so its members are kept and nothing loads.
+    /// </summary>
+    /// <typeparam name="T">The member entity.</typeparam>
+    /// <param name="field">The collection field of the entity.</param>
+    /// <param name="owner">The entity that owns the field.</param>
+    /// <param name="loader">The session's loader of the collection edge.</param>
+    /// <param name="origin">Whether the entity was loaded or added.</param>
+    /// <exception cref="InvalidOperationException">The list of an added entity is the bag of another owner.</exception>
+    public static void Attach<T>(
+        ref IList<T> field,
+        object owner,
+        CollectionLoader<T> loader,
+        EntityOrigin origin
+    )
+        where T : class
+    {
+        if (origin == EntityOrigin.Loaded)
+        {
+            field = new PersistentBag<T>(owner, loader, items: null, modified: false);
+
+            return;
+        }
+
+        PersistentBag<T>.Adopt(ref field, owner, loader);
+    }
+}

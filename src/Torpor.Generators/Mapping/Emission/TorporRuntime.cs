@@ -23,6 +23,19 @@ internal static class TorporRuntime
 
     public const string ManyToOneEdge = "global::Torpor.Sessions.Associations.ManyToOneEdge";
 
+    public const string OneToManyEdge = "global::Torpor.Sessions.Associations.OneToManyEdge";
+
+    public const string Cascade = "global::Torpor.Mapping.Cascade";
+
+    public const string EntityOrigin = "global::Torpor.Sessions.Loading.EntityOrigin";
+
+    public const string CollectionAttachment =
+        "global::Torpor.Sessions.Collections.CollectionAttachment";
+
+    public const string CollectionCascade = "global::Torpor.Sessions.Collections.CollectionCascade";
+
+    public const string BackReference = "global::Torpor.Sessions.Collections.BackReference";
+
     public const string AssociationLoaders = "global::Torpor.Sessions.Loading.AssociationLoaders";
 
     public const string ColumnSet = "global::Torpor.Sql.ColumnSet";

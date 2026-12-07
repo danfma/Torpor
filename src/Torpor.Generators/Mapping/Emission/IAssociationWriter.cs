@@ -7,7 +7,7 @@ namespace Torpor.Generators.Mapping.Emission;
 /// edge in the entity's associations and the statement that wires it to the session's loader. A
 /// separate capability, not part of <see cref="IMemberWriter"/>, so a scalar or a component does not
 /// carry methods it would leave empty; the emitter selects the writers that have it with
-/// <c>OfType&lt;IAssociationWriter&gt;</c>. Many-to-one only: Phase 3's collections get a capability of their own, as their edges are another type.
+/// <c>OfType&lt;IAssociationWriter&gt;</c>. Many-to-one only: collections have their own capability, <see cref="ICollectionWriter"/>, as their edges are another type.
 /// </summary>
 internal interface IAssociationWriter
 {
