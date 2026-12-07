@@ -10,12 +10,17 @@ public readonly record struct TenantIdentifier
     /// <summary>Gets the canonical uuid.</summary>
     public Guid Value { get; }
 
+    /// <summary>Gets whether this identifier is assigned to a tenant.</summary>
+    public bool IsValid => Value != Guid.Empty;
+
     /// <summary>Creates a tenant identifier.</summary>
     /// <param name="value">The tenant uuid.</param>
     /// <returns>The tenant identifier.</returns>
     public static TenantIdentifier From(Guid value)
     {
-        if (value == Guid.Empty)
+        var identifier = new TenantIdentifier(value);
+
+        if (!identifier.IsValid)
         {
             throw new ArgumentException(
                 "A tenant identifier must be a nonempty Guid.",
@@ -23,6 +28,6 @@ public readonly record struct TenantIdentifier
             );
         }
 
-        return new(value);
+        return identifier;
     }
 }

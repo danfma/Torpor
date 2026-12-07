@@ -488,7 +488,7 @@ internal sealed class PersistenceEmitter
     {
         _code.Line(InheritDoc);
         _code.Open(
-            $"static void {Contract}.EnsureTenant({_map.EntityType} entity, global::System.Guid tenant, bool fill, string operation)"
+            $"static void {Contract}.EnsureTenant({_map.EntityType} entity, global::System.Guid tenant, global::Torpor.Sessions.TenantAssignment assignment, string operation)"
         );
 
         if (_map.Tenant is { } member)
@@ -507,7 +507,7 @@ internal sealed class PersistenceEmitter
                 : access;
 
             _code.Open($"if ({unset})");
-            _code.Open("if (!fill)");
+            _code.Open("if (assignment != global::Torpor.Sessions.TenantAssignment.Fill)");
             _code.Line($"throw {mismatch};");
             _code.Close();
             _code.Line($"{access} = {filled};");

@@ -16,7 +16,7 @@ internal sealed class CollectionOwnerKey<TEntity, TId, TSnapshot, TPersistence, 
 {
     public void Bind(object owner, ParameterSink sink)
     {
-        ownership.Ensure((TEntity)owner, false, "collection load");
+        ownership.Ensure((TEntity)owner, TenantAssignment.Verify, TenantOperations.CollectionLoad);
         TPersistence.BindId(TPersistence.IdOf((TEntity)owner), sink);
     }
 

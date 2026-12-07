@@ -125,9 +125,8 @@ internal sealed class EntityModel<TEntity, TId, TSnapshot, TPersistence> : Entit
     {
         if (Shape.IsTenantScoped)
         {
-            var tenant = session is ISession { TenantIdentifier: { } bound }
-                ? bound
-                : throw new InvalidOperationException(
+            var tenant = session.TenantIdentifier
+                ?? throw new InvalidOperationException(
                     "An explicit global session cannot access tenant-scoped entities."
                 );
 
@@ -154,7 +153,7 @@ internal sealed class EntityModel<TEntity, TId, TSnapshot, TPersistence> : Entit
             );
         }
 
-        return new EntityTracker<TEntity, TId, TSnapshot, TPersistence>(
+        return new EntityTracker<TEntity, TId, TSnapshot, TPersistence, NoOwnership<TEntity>>(
             statements,
             flushRank,
             AssociationLoaders.For(
@@ -162,7 +161,8 @@ internal sealed class EntityModel<TEntity, TId, TSnapshot, TPersistence> : Entit
                 typeof(TEntity),
                 Associations,
                 CollectionSupportOf(statements, new NoOwnership<TEntity>())
-            )
+            ),
+            default
         );
     }
 

@@ -272,16 +272,6 @@ internal sealed class Session
     {
         ThrowIfUnusable();
 
-        if (_catalog.ShapeOf<TEntity>().IsTenantScoped)
-        {
-            if (TenantIdentifier is null)
-            {
-                throw new InvalidOperationException(
-                    "An explicit global session cannot query tenant-scoped entities."
-                );
-            }
-        }
-
         return new SessionCriteria<TEntity>(
             this,
             _trackers.For<TEntity>(),
@@ -380,7 +370,14 @@ internal sealed class Session
     ValueTask IFlushTarget.FlushAsync(CancellationToken cancellationToken) =>
         FlushAsync(cancellationToken);
 
-    bool IFlushTarget.HasPendingWrites() => _trackers.PendingWrites().HasNext();
+    bool IFlushTarget.HasPendingWrites()
+    {
+        // A stream's preflight is not a flush, but must still refuse tenant-only mutation.
+        _trackers.BeginFlush();
+        _trackers.VerifyOwnership();
+
+        return _trackers.PendingWrites().HasNext();
+    }
 
     bool IFlushTarget.FlushIntoImplicitTransaction() => WriteAll(intoImplicitTransaction: true);
 
@@ -512,6 +509,7 @@ internal sealed class Session
     /// <returns>Whether there was anything to write.</returns>
     private bool WriteAll(bool intoImplicitTransaction)
     {
+        _trackers.BeginFlush();
         CascadeCollections();
 
         // The flush is a statement too (ADR-0006, Decision 11): a converter that calls back into
@@ -522,6 +520,8 @@ internal sealed class Session
 
         try
         {
+            _trackers.VerifyOwnership();
+
             var first = writes.Next();
 
             if (!first.Exists)
@@ -561,6 +561,7 @@ internal sealed class Session
         CancellationToken cancellationToken
     )
     {
+        _trackers.BeginFlush();
         await CascadeCollectionsAsync(cancellationToken).ConfigureAwait(false);
 
         _connection.Guard.Enter();
@@ -569,6 +570,8 @@ internal sealed class Session
 
         try
         {
+            _trackers.VerifyOwnership();
+
             var first = writes.Next();
 
             if (!first.Exists)

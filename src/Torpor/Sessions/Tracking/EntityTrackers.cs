@@ -76,6 +76,22 @@ internal readonly struct EntityTrackers : ICascadeTrackers
     /// <returns>A cursor before the first pending write.</returns>
     public PendingWriteCursor PendingWrites() => new(_flushOrder);
 
+    public void BeginFlush()
+    {
+        foreach (var tracker in _flushOrder)
+        {
+            tracker.BeginFlush();
+        }
+    }
+
+    public void VerifyOwnership()
+    {
+        foreach (var tracker in _flushOrder)
+        {
+            tracker.VerifyOwnership();
+        }
+    }
+
     ICascadeMembers<TChild> ICascadeTrackers.MembersOf<TChild>() => For<TChild>();
 
     /// <summary>Runs one round of the cascade pass over the trackers that own collections.</summary>

@@ -174,7 +174,11 @@ internal sealed class CompiledCatalog
             {
                 if (
                     owner.Shape.IsTenantScoped
-                    && edge.Column == owner.Shape.Columns[owner.Shape.TenantOrdinal]
+                    && string.Equals(
+                        edge.Column,
+                        owner.Shape.Columns[owner.Shape.TenantOrdinal],
+                        StringComparison.OrdinalIgnoreCase
+                    )
                 )
                 {
                     throw new InvalidOperationException(

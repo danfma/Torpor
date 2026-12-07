@@ -41,6 +41,30 @@ public sealed class DeferredTenantPathsTests
     }
 
     [Test]
+    public async Task TenantAssociationCannotReuseOwnershipColumnIgnoringCase()
+    {
+        var provider = new DatabaseProvider(
+            PostgreSqlDialect.Instance,
+            new Torpor.Tests.Sql.Providers.NoopBinder(),
+            new ScriptedDataSource(new())
+        );
+
+        await Assert
+            .That(() => SessionFactory.Create(provider, catalog =>
+                {
+                    catalog.Add<
+                        DeferredPersistence<UpperTenantColumnAssociation>,
+                        TenantWidget,
+                        int,
+                        TenantWidgetSnapshot
+                    >();
+                    catalog.Add<WidgetPersistence, Widget, string, WidgetSnapshot>();
+                }))
+            .ThrowsExactly<InvalidOperationException>()
+            .WithMessageContaining("both tenant ownership and foreign key");
+    }
+
+    [Test]
     public async Task UnscopedTrackerCannotBypassTenantOwnership()
     {
         await Assert
@@ -49,8 +73,14 @@ public sealed class DeferredTenantPathsTests
                     TenantWidget,
                     int,
                     TenantWidgetSnapshot,
-                    TenantWidgetPersistence
-                >(Widgets.Statements(TenantWidgetPersistence.Shape), 0, AssociationLoaders.None)
+                    TenantWidgetPersistence,
+                    Torpor.Sessions.Tracking.NoOwnership<TenantWidget>
+                >(
+                    Widgets.Statements(TenantWidgetPersistence.Shape),
+                    0,
+                    AssociationLoaders.None,
+                    default
+                )
             )
             .ThrowsExactly<InvalidOperationException>()
             .WithMessageContaining("tenant");
@@ -71,6 +101,24 @@ public sealed class DeferredTenantPathsTests
         model.CreateTracker(Widgets.Statements(model.Shape), 0, (ILoaderSession)session);
 
         await Assert.That(driver.Events).IsEqualTo("");
+    }
+
+    [Test]
+    public async Task TrackerReadsTenantFromLoaderPortWithoutPublicSessionDowncast()
+    {
+        var tenant = Torpor.Sessions.MultiTenancy.TenantIdentifier.From(Guid.NewGuid());
+        var model =
+            new EntityModel<TenantWidget, int, TenantWidgetSnapshot, TenantWidgetPersistence>();
+        var tracker = model.CreateTracker(
+            Widgets.Statements(model.Shape),
+            0,
+            new NoLoaderSession { TenantIdentifier = tenant }
+        );
+        var entity = new TenantWidget(8, default, "port");
+
+        tracker.Add(entity);
+
+        await Assert.That(entity.Tenant).IsEqualTo(tenant.Value);
     }
 
     private static EntityModel<TenantWidget, int> Model(bool collection) =>
@@ -105,6 +153,12 @@ public sealed class DeferredTenantPathsTests
             EntityAssociations.Create([new(typeof(Widget), "tenant_id")]);
     }
 
+    private readonly struct UpperTenantColumnAssociation : IAssociation
+    {
+        public static EntityAssociations Edges =>
+            EntityAssociations.Create([new(typeof(Widget), "TENANT_ID")]);
+    }
+
     private readonly struct CollectionAssociation : IAssociation
     {
         public static EntityAssociations Edges =>
@@ -124,9 +178,9 @@ public sealed class DeferredTenantPathsTests
         public static void EnsureTenant(
             TenantWidget entity,
             Guid tenant,
-            bool fill,
+            TenantAssignment assignment,
             string operation
-        ) => TenantWidgetPersistence.EnsureTenant(entity, tenant, fill, operation);
+        ) => TenantWidgetPersistence.EnsureTenant(entity, tenant, assignment, operation);
 
         public static int ReadId<TColumns>(DbDataReader reader, TColumns columns)
             where TColumns : struct, IColumnMap => TenantWidgetPersistence.ReadId(reader, columns);

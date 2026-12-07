@@ -120,7 +120,21 @@ internal sealed class CollectionCascadePass
 
             foreach (var member in members)
             {
-                tracker.EnsureMembership(member);
+                if (
+                    visit.Mode is CascadeMode.Added or CascadeMode.Loaded
+                    && (loader.Cascade & Cascade.Persist) != 0
+                    && tracker.StandingOf(member) == EntityStanding.Untracked
+                )
+                {
+                    // This is persistence admission, not a membership probe: Add alone may fill
+                    // an unset tenant, and must do so before the collection is adopted or read.
+                    tracker.Add(member);
+                    _changed = true;
+                }
+                else
+                {
+                    tracker.EnsureMembership(member);
+                }
             }
         }
 

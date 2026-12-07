@@ -1,15 +1,15 @@
 # ADR-0013: Multi-tenancy at the session boundary
 
-- **Status:** Proposed (2026-12-07). Phase 6, step A: decision only, not an isolation claim about today's runtime.
+- **Status:** Accepted for the implemented column model (2026-12-07). Database/schema routing remains Proposed and unimplemented.
 - **Date:** 2026-12-07
-- **Scope:** Phase 6 of `plans/developer-journey-8020.md`: database/schema routing and a tenant column, both opt-in.
+- **Scope:** Phase 6 column isolation and scoped hosting. Database/schema routing below is a future slice, not a shipped capability.
 - **Builds on:** [ADR-0004](0004-dialect-binding-and-runtime-contract.md) (compiled catalog, typed binding and write outcomes), [ADR-0006](0006-query-runtime-contract.md) (SQL AST, native SQL and staging), [ADR-0007](0007-session-delete.md), [ADR-0008](0008-many-to-one.md), [ADR-0009](0009-one-to-many.md), [ADR-0010](0010-optimistic-concurrency.md), [ADR-0011](0011-criteria-queries.md) and [ADR-0012](0012-hosting.md).
-- **Proposed amendments:** ADR-0004/0007/0010: tenant-qualified UPDATE/DELETE check affected rows even without a version; ADR-0006: tenant validation precedes tracked native-entity materialization; ADR-0011: activate the mandatory-filter render seam; ADR-0012: resolve the core tenant port per scope.
+- **Column-model amendments:** ADR-0004/0007/0010: tenant-qualified UPDATE/DELETE check affected rows even without a version; ADR-0006: tenant validation precedes tracked native-entity materialization; ADR-0011: activate the mandatory-filter render seam; ADR-0012: resolve the core tenant port per scope.
 - **Evidence:** worktree at `fbcd2c2`; both `AnalyzerReleases.Unshipped.md`; current `SessionFactory`, `DatabaseProvider`, `EntityShape`, `IEntityPersistence`, `EntityTracker` and `SessionConnection`. NHibernate 5.7.1 source and its filter manual are cited below. No new executable NHibernate multi-tenancy observation is claimed.
 
 ## Implementation checkpoint — slices B and C1 (2026-12-07)
 
-The complete Phase 6 decision remains Proposed. Slice B implements automatic column isolation
+Historical checkpoint: slice B implements automatic column isolation
 for `TenantId` mappings, `TenantIdentifier.From(Guid)`, immutable session scope,
 `SessionFactory.RequiresTenant`, tenant/global opening, generated `EnsureTenant`, and struct-generic
 tracker ownership. Get binds key then tenant; returned rows are guarded before identity/staging lookup.
@@ -45,8 +45,9 @@ Column-model hosting now implements the core `ITenantResolver.ResolveTenant()` p
 `Current` property). `AddTorpor` resolves it from the session's scope once, validates the returned
 identifier, and opens a fixed-tenant session. A missing registration or tenant fails closed;
 root resolution is refused even with `ValidateScopes=false`. Startup checks resolver registration
-presence without resolving the scoped port. Resolver lifetime/authorization is application-owned:
-register it scoped with an explicit factory and authorize the job before resolving `ISession`.
+descriptors without resolving the scoped port. Every unkeyed `ITenantResolver` descriptor must be
+scoped; missing, singleton, transient or unverifiable registrations fail closed. Authorization remains
+application-owned: register with an explicit AOT-safe factory and authorize the job before resolving `ISession`.
 Non-tenant hosting does not consult the resolver. The singleton factory never retains one.
 
 Catalog compilation rejects associations that reuse their owner's tenant column as a foreign key.
@@ -81,7 +82,7 @@ tenant-qualified primary/unique keys and composite FKs as in these scenarios. No
 execution is claimed; Torpor's mandatory column isolation, explicit global sessions and checked
 unversioned tenant writes remain the documented deviations below.
 
-The full ADR remains **Proposed**. C2a does not implement database/schema routing, route-specific
+The routing portion remains **Proposed**. C2a does not implement database/schema routing, route-specific
 execution policies, Npgsql schema pools/search_path validation/reset, physical-route isolation or
 pool lifecycle proofs. Those are precisely C2b, governed by Decisions 1–3, 8–9 and 11.
 
@@ -105,7 +106,7 @@ security, distributed transactions or an ignore-filter administrative session.
 ## Decision 1: immutable tenant-at-open ports in the core
 
 Use NHibernate's tenant-at-session-creation model, with small core ports in
-`Torpor.Sessions.MultiTenancy`. Proposed public contract (not implemented here):
+`Torpor.Sessions.MultiTenancy`. The resolver is implemented; the connection-provider port is a future proposal:
 
 ```csharp
 public interface ITenantResolver
@@ -113,6 +114,7 @@ public interface ITenantResolver
     TenantIdentifier ResolveTenant();
 }
 
+// Future routing slice only; not an implemented public API.
 public interface IMultiTenancyConnectionProvider
 {
     DatabaseProvider ResolveProvider(TenantIdentifier tenant);
@@ -120,14 +122,14 @@ public interface IMultiTenancyConnectionProvider
 ```
 
 `TenantIdentifier` is a `readonly record struct` with a private constructor, `Guid Value`, and a
-validating `From(Guid)` factory. `Guid.Empty` and `default(TenantIdentifier)` are invalid, checked
+validating `From(Guid)` factory and a shared `IsValid` predicate. `Guid.Empty` and `default(TenantIdentifier)` are invalid, checked
 at every opening/resolution boundary. Equality is Guid equality. It is not a connection string,
 schema name or a domain reference, and has no implicit conversion from Guid. The separate name
 avoids confusion with the mapping DSL's `TenantId`. Guid/uuid is the initial canonical representation:
 stable, bounded and independent of collation; arbitrary tenant-key types are deferred rather than
 introducing an object bag, reflection or unbounded generic runtime conversion.
 
-Add `SessionFactory.OpenSession(TenantIdentifier tenant)` and a read-only
+The implemented `SessionFactory.OpenSession(TenantIdentifier tenant)` and read-only
 `ISession.TenantIdentifier` (`TenantIdentifier?`, null only for a non-tenant session). There is **no
 setter**, `SetTenant`, ambient AsyncLocal or tenant switching, even before the first query. A manual
 caller uses `factory.OpenSession(resolver.ResolveTenant())`; the factory does not retain a scoped
@@ -135,18 +137,23 @@ resolver. Opening fixes the tenant and route once; lazy connection acquisition d
 The resolver is synchronous and performs no database I/O; an application needing asynchronous tenant
 lookup completes that lookup before opening the session or resolving its DI scope's session.
 
-Add a typed immutable option to `SessionFactory.Create(provider, register, multiTenancy)`:
-`MultiTenancy.Column` or `MultiTenancy.Database(connectionProvider)`. The provider's presence
-defines routing; there is no writable enum plus nullable-provider combination. Expose read-only
-`MultiTenancyStrategy` (None/Database) for NHibernate familiarity. A mapped TenantId also activates
-column isolation. Both protections may be combined. Choose the non-tenant, column or routed
-opening policy once at Create, rather than branching across session operations.
+`SessionFactory.Create(provider, register, multiTenancy)` accepts immutable `MultiTenancy.None`
+or `MultiTenancy.Column`. The existing two-argument overload uses None; a mapped TenantId still
+activates column isolation automatically. Explicit Column requires tenant-at-open even with only
+global mappings. The frozen opening policy owns parameterless, tenant and explicit global opening;
+each returns tenant/provider/write executions. SessionFactory only constructs the session from that
+result and makes no provider-selection decision. The internal loader session port explicitly exposes
+the fixed tenant; tracker creation never downcasts it to the public ISession.
+
+Future routing would add `MultiTenancy.Database(connectionProvider)`, with the provider's presence
+defining routing instead of a writable enum plus nullable-provider combination. It is not implemented.
 
 | Factory configuration | Parameterless OpenSession | OpenSession(valid tenant) |
 |---|---|---|
 | None, no TenantId mapping | Existing non-tenant behaviour | Refuse: configuration supplies no isolation mechanism |
 | None, at least one TenantId mapping | Refuse before session/connection creation | Fixed provider, automatic column isolation |
-| Database, with or without TenantId mappings | Refuse before session/connection creation | Resolve route once, plus column isolation where mapped |
+| Column, with or without TenantId mappings | Refuse before session/connection creation | Fixed provider, column isolation where mapped |
+| Future Database, with or without TenantId mappings | Refuse before session/connection creation | Proposed: resolve route once, plus column isolation where mapped |
 
 Absence, unknown tenant, an invalid resolver result or missing route throws `InvalidOperationException`
 at session opening (invalid explicit arguments throw `ArgumentException`). Never fall back to the
@@ -162,7 +169,7 @@ Decision 6. Opt-in means the application must map every tenant-owned entity.
 **Reason:** this works without hosting, makes a session's identity namespace invariant and prevents
 an absent request/message context from silently becoming an all-tenant operation.
 
-## Decision 2: resolve a provider, share a compiled catalog, pool by route
+## Future decision 2: resolve a provider, share a compiled catalog, pool by route
 
 `SessionFactory.Provider` is the compilation template and explicit global-session provider, not
 the current tenant's provider or a fallback route in Database mode. Register, verify and freeze
@@ -178,7 +185,7 @@ session's `WriteExecutionFactory` from the **resolved provider**, including its 
 `CanCreateBatch` capability, not from the template. That capability probe creates/disposes an unopened
 connection. Memoize WriteExecutionFactory by DatabaseProvider instance with a weak-key cache:
 CanCreateBatch is probed once per route, including concurrent opens, never per OpenSession.
-Today's factory probes once per factory, not per provider; that behavior must change.
+The existing WriteExecutionFactory already memoizes the capability by provider instance; routing must preserve it.
 No tenant database is contacted just to compile the catalog.
 Models, ordinals, association graph, ranks and rendered SQL remain shared; the provider/connection,
 tracker, bound tenant and execution strategy belong to the session.
@@ -195,7 +202,7 @@ database/schema configuration. Transactions never span routes; rotation affects 
 whole existing provider preserves driver ownership and capability contracts instead of adding a
 second driver abstraction or assuming all tenants can use the template's batching.
 
-## Decision 3: schema search_path is an adapter-owned, resettable connection policy
+## Future decision 3: schema search_path is an adapter-owned, resettable connection policy
 
 Prefer the Npgsql adapter's schema-specific data-source configuration: set its configured SearchPath
 to `pg_catalog, "<tenant schema>", pg_temp`, built from a **trusted registry's single schema name**.
@@ -246,7 +253,7 @@ avoid cross-tenant switching in one pool and keep driver reset details out of th
 
 ## Decision 4: TenantId is a mapped, generated, immutable ownership column
 
-Add `TenantId<TTenant>(string field)` and `TenantId<TTenant>(Func<TEntity, TTenant> property)` to
+`TenantId<TTenant>(string field)` and `TenantId<TTenant>(Func<TEntity, TTenant> property)` on
 `ClassMapping<TEntity>`, returning `ColumnMapping<TTenant>` like Version/Field. `.Column(...)`,
 `.DeclaredOn<T>()` and `.ConvertedBy<TConverter, Guid>()` work as appropriate. Default physical name
 is **tenant_id**, regardless of member name; an override is allowed. At most one tenant member per
@@ -300,14 +307,28 @@ Generated `<Stem>Columns.TenantId` (or the normalized mapped member's name) expo
 descriptor at that same ordinal and cached shape. It is queryable/orderable but never updatable.
 `Changes` excludes the tenant ordinal; BindUpdate and syntax reject it in an update mask.
 
-Extend IEntityPersistence with only a required static-abstract CPU-only fill/verify entity ownership
-operation (accessor plus local converter). Generated non-tenant bodies are empty. Row guards and
+IEntityPersistence has the required static-abstract CPU-only ownership operation
+`EnsureTenant(entity, Guid tenant, TenantAssignment assignment, string operation)` (accessor plus
+local converter). `TenantAssignment.Fill` is used only by actual Add/Persist admission;
+`TenantAssignment.Verify` never changes ownership. `TenantOperations` centralizes diagnostic names.
+Collection members without Cascade.Persist, queued members checked before a load, and removed or
+forgotten-owner traversal only verify: merely appearing in a collection cannot fill an unset tenant.
+A Persist cascade admits an untracked child through Add before adoption; that admission may fill it.
+Generated non-tenant bodies are empty. Row guards and
 canonical tenant binding live in the core from EntityShape's tenant ordinal/provider type; later
 string/long support must not change the generated contract. Choose a struct ownership policy at
 tracker construction (NoOwnership/ColumnOwnership) as a generic parameter, JIT/AOT-specialized
 like TColumns. Do not scatter if (_isTenantScoped) branches across tracker operations.
 Use closed generic accessors/converters, not reflection or runtime MakeGenericType.
-Exact generated-only method names are finalized with implementation tests, not alternate public DSLs.
+Every live entry is verified once per flush, including clean entries and cascade-admitted entries.
+Cascade rounds share that scan; write selection/lookahead does not repeat it. PrepareWrite retains
+its independent final guard so mutation after selection is still refused. The canonical Guid row
+guard precedes key/staged lookup on every returned row; hydration does not repeat the same entity
+ownership check. Staged publication still verifies entity ownership, because it is a later admission
+boundary. These are structural changes, not measured performance claims.
+
+The stream pending-write preflight is a separate scan, not a flush: it also verifies clean ownership
+before deciding to stream, preserving the previous refusal of tenant-only mutation without I/O.
 
 **Reason:** ownership is relational metadata, like the key/version, not a user-removable criterion.
 Domain value objects remain independent of Torpor runtime types and use the existing conversion port.
@@ -465,8 +486,8 @@ is not. Keying text by every tenant would add needless unbounded cardinality.
 
 ## Decision 9: hosting resolves the core tenant once per scope
 
-Extend `Torpor.Hosting`'s explicit options/registration to enable Database routing and use the same
-factory configuration as manual code. Applications register `ITenantResolver` scoped with explicit
+Column-enabled `Torpor.Hosting` composes the same factory as manual code. Database routing options
+remain future work. Applications register `ITenantResolver` scoped with explicit
 AOT-safe factories. When a tenant-enabled scoped ISession is first resolved, resolve ITenantResolver
 from **that scope**, call ResolveTenant once and open from the singleton SessionFactory. Do not capture
 it in the singleton provider/factory callback. Missing resolver/tenant fails before opening; two
@@ -482,15 +503,21 @@ explicit registration and disposal/rollback semantics. With tenancy active the r
 applies, regardless of ValidateScopes. Startup validates mapping/strategy/resolver
 registration contracts without resolving a scoped tenant or contacting every tenant database.
 
+Descriptor validation runs on singleton SessionFactory creation (including host startup validation).
+All unkeyed resolver registrations must have Scoped lifetime, and the provider must expose
+IServiceProviderIsService so presence is independently verifiable. Keyed-only, missing, singleton,
+transient and unverifiable registrations are refused, without constructing the resolver.
+Register all services before building the provider; mutation of descriptors after provider construction
+is outside the supported DI composition contract. Tenant context must be ready before the first scoped
+ISession resolution; asynchronous lookup and authorization happen beforehand, not inside this port.
+
 **Reason:** hosting composes the core ports instead of owning tenancy, and a missing scope context
 cannot silently open a system session.
 
 ## Decision 10: diagnostic allocation
 
-Checked both release files at the evidence commit: mapping generator ends at **TORP0040**;
-Torpor.Domain has **TORP0032**. Propose TORP0041–0043, all Torpor.Mapping/Error, owned by the
-infrastructure generator. Recheck both files before implementation to avoid a parallel-phase collision;
-this ADR does not modify the release files or claim these diagnostics exist yet.
+TORP0041–0043 are implemented Torpor.Mapping/Error diagnostics, owned by the infrastructure generator.
+Their allocation was checked against both release files at the initial evidence commit.
 
 | Id | Rule |
 |---|---|
@@ -507,13 +534,15 @@ knowledge. Hand-registered catalog/shape validation supplies equivalent runtime 
 
 ## Decision 11: implementation tests, mutation and sample
 
-All names below are **required future tests**, not tests added or observed red in this ADR-only step.
+The table below is the acceptance matrix; its family labels are not claims of exact test names.
+Column paths have scripted-driver and shared PostgreSQL JIT/Native AOT tests. Database/schema rows
+are required future tests, not implemented or observed isolation evidence.
 Write each test first and record its actual name/failure, implement only after a meaningful red;
 compiler failures alone are not runtime isolation evidence. Fake ADO.NET first, then shared
 PostgreSQL JIT/Native AOT scenarios. Repeat applicable terminals/lifecycle scenarios sync and async,
 all FlushModes, explicit/implicit transactions and autocommit; pre-cancelled calls must do no I/O.
 
-| Proposed test name/family | Required assertion |
+| Test name/family (routing families remain future) | Required assertion |
 |---|---|
 | TenantIsRequiredAtOpen / InvalidTenantIsRejected / NonTenantFactoryIsUnchanged | Fail closed with no SQL; no implicit system session; existing non-tenant behaviour |
 | TenantCannotChangeWithinSession / TenantResolverRunsOncePerScope | Immutable tenant and route, fresh tenant in a new scope, missing resolver and root resolution refused |
@@ -541,22 +570,19 @@ GetCannotReadAnotherTenant. It must fail: returning a foreign row or throwing th
 guard instead of returning null both violate the Get contract. Also require a Count isolation test
 to fail when its predicate is removed, since Count has no row guard. Save actual failing names/messages;
 restore only the mutation, rebuild and rerun green. Never report compiler errors or stale binaries
-as killed mutations (`tasks/lessons.md`). These mutation runs belong to implementation, not this step.
+as killed mutations (`tasks/lessons.md`). Exact Phase 6 review-fix evidence is recorded in the external report.
 
-Sample change for implementation: add a domain `OrganizationId` value object and tenant member to
-Customer, Order and OrderLine (all association endpoints), with single-column Guid converters and
-TenantId mappings. Keep existing non-tenant fixtures working by explicitly setting tenant context
-where they exercise these now-tenant mappings. Hand-write NOT NULL tenant columns/indexes and
-tenant-consistent FKs; no migrations feature. The generic-host Ordering walkthrough creates two
-authorized tenant scopes, inserts/fills each tenant, gets/lists/counts drafts, lazily loads references
-and lines, removes an orphan and cascades a delete, then asserts the other tenant is unchanged.
-Also demonstrate two database/schema routes using the same catalog, and an explicitly tenant-bound
-native query. Each check must execute (not only publish) through scripts/test-npgsql-aot.sh.
+The implemented Ordering demonstration adds tenant-owned OrderNote in the hosted app's opt-in
+registry. Original Customer, Order and OrderLine mappings and walkthrough expectations stay global
+and unchanged. Resolver-authorized fresh scopes exercise note fill/isolation; composite DDL lives in
+Ordering.Persistence. The shared PostgreSQL scenarios cover value objects, scoped associations,
+orphan and unseen-owner delete cascades. Both scenarios and the walkthrough execute (not just publish)
+through scripts/test-npgsql-aot.sh. Demonstrating database/schema routes is a future slice.
 
 Implementation gates: `dotnet csharpier check .` exit 0; Release no-incremental solution build
 0 warnings/0 errors; exact solution test totals; pack exit 0; scripts/test-npgsql-aot.sh exit 0 with
 0 IL warnings. No reflection, suppressions, runtime expression compilation or benchmark authorization
-is implied. This ADR-only commit changes neither sample nor runtime/tests.
+is implied. The implementation and these review fixes change runtime/tests; routing is not shipped.
 
 ## Deviations from NHibernate
 
@@ -574,25 +600,25 @@ semantics with the manual's XML/class/collection filters; this phase adds neithe
 general Filter DSL. No claim is made here that ordinary NHibernate filters uniformly protect Get,
 every association, insert or write. Such a blanket parity claim requires executable probes.
 
-| Topic | NHibernate 5 | Torpor proposal | Reason |
+| Topic | NHibernate 5 | Torpor column model / future routing | Reason |
 |---|---|---|---|
-| Physical routing | MultiTenancyStrategy.Database and IMultiTenancyConnectionProvider | Same strategy/port vocabulary, returns existing DatabaseProvider | Reuse ADO.NET data-source/dialect/binder ownership and AOT contracts |
+| Physical routing (future) | MultiTenancyStrategy.Database and IMultiTenancyConnectionProvider | Proposed port returns existing DatabaseProvider; not implemented | Reuse ADO.NET data-source/dialect/binder ownership and AOT contracts |
 | Tenant value/opening | String/TenantConfiguration, builder Tenant(...) | Validated Guid-backed TenantIdentifier, OpenSession(tenant), read-only session tenant | Bounded canonical uuid, no reflection/builder overhead or mutable context |
 | Missing tenant in Database mode | Required by session creation source | Required for physical and column modes, no system-session bypass | Fail closed |
 | Shared-table model | Named parameterized filters; Discriminator strategy not implemented in the cited enum | TenantId mapping with mandatory generated predicates and insert fill | Isolation cannot depend on remembering EnableFilter |
 | Filter removal/scope | Disabled by default; attached to class/collection; many-to-one behaviour configurable | Non-removable for every tenant-scoped generated path, including Get/cascade/Count | Security invariant, not optional visibility |
 | Updates/deletes | Ordinary filters are not treated here as ownership/version enforcement | Tenant WHERE, mandatory affected counts, existing stale exception | Refuse cross-tenant writes without leaking existence |
-| Schema mode | No dedicated active Schema enum; connection provider can customize access | Database strategy with schema-specific/reset-verified pools | Same connection port, PostgreSQL-specific safety in adapter |
+| Schema mode (future) | No dedicated active Schema enum; connection provider can customize access | Proposed database strategy with schema-specific/reset-verified pools; not implemented | Same connection port, PostgreSQL-specific safety in adapter |
 | Native SQL | Separate native SQL query-plan path in the cited source | Unchanged literals; tracked-entity tenant admission guard; scalar/DTO escape hatch | Preserve native SQL and identity-map invariants |
 | Caches | Tenant identifier in data CacheKey in cited source | Structural text cache shared; future data caches must include tenant | Separate metadata/text from tenant data |
 | Mixed global/scoped associations | General mappings/filters allow broader models | Scoped-to-global lookups allowed; global-to-scoped edges refused | Avoid global-owner/scoped-child leaks |
 
 ## Consequences
 
-- Both models are explicit and composable; existing fully non-tenant factories stay unchanged.
+- The column model is implemented; the proposed routing model would compose with it. Existing fully non-tenant factories stay unchanged.
   Mapping a TenantId makes tenant-at-open mandatory and changes unversioned zero-row write behaviour.
 - The implementation changes public ISession/generated persistence contracts and metadata. Mark its
-  breaking feature commits `!`; this Proposed ADR-only commit is `docs(adr)` without `!`.
+  breaking implementation/refactor commits `!`, including the TenantAssignment signature change.
 - No new SQL AST node/dialect Write overload is necessary. Generated static operations and explicit
   core/hosting registration keep Native AOT first; every implementation gate must prove 0 IL warnings.
 - Tenant validation costs admission and clean tenant-scoped flush comparisons, not identity hits;

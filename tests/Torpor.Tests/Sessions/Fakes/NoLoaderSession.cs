@@ -16,6 +16,8 @@ internal sealed class NoLoaderSession : ILoaderSession
 
     public bool IsDisposed => false;
 
+    public Torpor.Sessions.MultiTenancy.TenantIdentifier? TenantIdentifier { get; init; }
+
     public void EnsureChild<TChild>(TChild child)
         where TChild : class =>
         throw new NotSupportedException("This session loads no collection.");

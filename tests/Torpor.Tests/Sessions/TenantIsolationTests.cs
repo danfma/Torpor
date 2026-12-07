@@ -20,6 +20,85 @@ public sealed class TenantIsolationTests
     private static readonly Guid Foreign = Guid.Parse("22222222-2222-2222-2222-222222222222");
 
     [Test]
+    [Arguments(false, false)]
+    [Arguments(true, false)]
+    [Arguments(false, true)]
+    [Arguments(true, true)]
+    public async Task OwnershipIsVerifiedOncePerEntryPerFlush(bool asynchronous, bool dirty)
+    {
+        using var session = Open(new() { ReaderFor = _ => Row(Tenant) });
+        var entity = session.Get<TenantWidget, int>(1)!;
+        entity.OwnershipChecks = 0;
+
+        if (dirty)
+        {
+            entity.Name = "changed";
+        }
+
+        if (asynchronous)
+        {
+            await session.FlushAsync();
+        }
+        else
+        {
+            session.Flush();
+        }
+
+        await Assert.That(entity.OwnershipChecks).IsEqualTo(dirty ? 2 : 1);
+    }
+
+    [Test]
+    public async Task VerifiedGuidRowDoesNotRepeatEntityOwnershipCheck()
+    {
+        using var session = Open(new() { ReaderFor = _ => Row(Tenant) });
+        var entity = session.Get<TenantWidget, int>(1)!;
+
+        await Assert.That(entity.OwnershipChecks).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task PendingWriteProbeStillRejectsAlteredCleanOwnership()
+    {
+        var driver = new ScriptedDriver { ReaderFor = _ => Row(Tenant) };
+        using var session = Open(driver);
+        var entity = session.Get<TenantWidget, int>(1)!;
+        entity.Tenant = Foreign;
+        var events = driver.Events;
+
+        await Assert
+            .That(() => ((Torpor.Sessions.Flushing.IFlushTarget)session).HasPendingWrites())
+            .ThrowsExactly<TenantMismatchException>();
+        await Assert.That(driver.Events).IsEqualTo(events);
+    }
+
+    [Test]
+    public async Task MembershipVerificationNeverFillsAnUnadmittedEntity()
+    {
+        using var session = Open(new());
+        var tracker = CompiledCatalog
+            .Compile(Catalog(), Provider(new(), new()))
+            .CreateTracker<TenantWidget, int>((ILoaderSession)session);
+        var entity = new TenantWidget(7, default, "not admitted");
+
+        await Assert
+            .That(() => tracker.EnsureMembership(entity))
+            .ThrowsExactly<TenantMismatchException>();
+        await Assert.That(entity.Tenant).IsEqualTo(Guid.Empty);
+        await Assert.That(tracker.TryFind(7, out _)).IsFalse();
+    }
+
+    [Test]
+    public async Task GlobalQueryUsesTheSingleTrackerRefusal()
+    {
+        using var session = TenantOpeningTests.CreateFactory(new()).OpenSession(TenantScope.Global);
+
+        await Assert
+            .That(() => session.Query<TenantWidget>())
+            .ThrowsExactly<InvalidOperationException>()
+            .WithMessage("An explicit global session cannot access tenant-scoped entities.");
+    }
+
+    [Test]
     public async Task InsertFillsTenant()
     {
         using var session = Open(new());

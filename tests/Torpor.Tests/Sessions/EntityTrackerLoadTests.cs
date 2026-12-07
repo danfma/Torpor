@@ -18,14 +18,21 @@ public sealed class EntityTrackerLoadTests
     [Test]
     public async Task ANullKeyIsATorporErrorNamingTheEntityAndThePersistence()
     {
-        var tracker = new EntityTracker<Widget, string, WidgetSnapshot, NullKeyPersistence>(
+        var tracker = new EntityTracker<
+            Widget,
+            string,
+            WidgetSnapshot,
+            NullKeyPersistence,
+            NoOwnership<Widget>
+        >(
             new EntityStatements(
                 NullKeyPersistence.Shape,
                 PostgreSqlDialect.Instance,
                 PlaceholderStyle.Positional
             ),
             flushRank: 0,
-            AssociationLoaders.None
+            AssociationLoaders.None,
+            default
         );
 
         await Assert
@@ -43,7 +50,12 @@ public sealed class EntityTrackerLoadTests
     /// <summary>A hand-written persistence whose key reads as null, as a broken converter could.</summary>
     private sealed class NullKeyPersistence : IEntityPersistence<Widget, string, WidgetSnapshot>
     {
-        public static void EnsureTenant(Widget entity, Guid tenant, bool fill, string operation) { }
+        public static void EnsureTenant(
+            Widget entity,
+            Guid tenant,
+            TenantAssignment assignment,
+            string operation
+        ) { }
 
         public static EntityShape Shape { get; } = EntityShape.Create("widgets", ["id"], ["id"]);
 

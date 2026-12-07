@@ -162,6 +162,7 @@ internal sealed class SessionCriteria<TEntity>(
                     ),
                     shape
                 );
+
                 var sink = new ParameterSink(command.Parameters, binder);
 
                 definition.BindPredicate(sink);

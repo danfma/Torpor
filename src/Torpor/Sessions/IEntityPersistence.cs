@@ -26,9 +26,14 @@ public interface IEntityPersistence<TEntity, TId, TSnapshot>
     /// <summary>Fills an unassigned new tenant member, or verifies its canonical ownership.</summary>
     /// <param name="entity">The entity to admit or write.</param>
     /// <param name="tenant">The fixed session uuid.</param>
-    /// <param name="fill">Whether an unassigned new member may be filled.</param>
+    /// <param name="assignment">Whether an unassigned new member may be filled.</param>
     /// <param name="operation">The operation for ownership diagnostics.</param>
-    static abstract void EnsureTenant(TEntity entity, Guid tenant, bool fill, string operation);
+    static abstract void EnsureTenant(
+        TEntity entity,
+        Guid tenant,
+        TenantAssignment assignment,
+        string operation
+    );
 
     /// <summary>
     /// Gets the associations of the entity: the many-to-one edges the session ranks flushes by and

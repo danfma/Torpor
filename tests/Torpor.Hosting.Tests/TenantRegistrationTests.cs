@@ -15,6 +15,37 @@ namespace Torpor.Hosting.Tests;
 public sealed class TenantRegistrationTests
 {
     [Test]
+    [Arguments(ServiceLifetime.Singleton)]
+    [Arguments(ServiceLifetime.Transient)]
+    public async Task NonScopedResolverRegistrationFailsBeforeResolution(ServiceLifetime lifetime)
+    {
+        await using var source = Source();
+        var services = Services(source);
+        var calls = new System.Collections.Generic.List<int>();
+
+        ((IServiceCollection)services).Add(
+            new ServiceDescriptor(
+                typeof(ITenantResolver),
+                _ =>
+                {
+                    calls.Add(1);
+
+                    return new ScopeTenant();
+                },
+                lifetime
+            )
+        );
+
+        await using var provider = services.BuildServiceProvider();
+
+        await Assert
+            .That(() => provider.GetRequiredService<SessionFactory>())
+            .ThrowsExactly<InvalidOperationException>()
+            .WithMessageContaining("scoped ITenantResolver");
+        await Assert.That(calls).IsEmpty();
+    }
+
+    [Test]
     public async Task TenantResolverRunsOncePerScope()
     {
         await using var source = Source();

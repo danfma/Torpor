@@ -216,6 +216,33 @@ public sealed class TenantAssociationTests
         await Assert.That(database.Deletes.Count).IsEqualTo(0);
     }
 
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task PersistCascadeFillsTenantOnlyAtChildAdmission(bool asynchronous)
+    {
+        var database = new TenantRows();
+        using var session = database.Factory.OpenSession(TenantIdentifier.From(Tenant));
+        var basket = TenantBasket.Create(5, Tenant);
+        var child = TenantItem.Create(7);
+        basket.Add(child);
+        session.Add(basket);
+
+        await Assert.That(child.Tenant).IsEqualTo(Guid.Empty);
+
+        if (asynchronous)
+        {
+            await session.FlushAsync();
+        }
+        else
+        {
+            session.Flush();
+        }
+
+        await Assert.That(child.Tenant).IsEqualTo(Tenant);
+        await Assert.That(session.Get<TenantItem, int>(7)).IsSameReferenceAs(child);
+    }
+
     private sealed class TenantRows
     {
         public TenantRows()
@@ -377,7 +404,7 @@ public sealed class TenantAssociationTests
         var database = new TenantRows();
         using var session = database.Factory.OpenSession(TenantIdentifier.From(Tenant));
         var basket = session.Get<TenantBasket, int>(1)!;
-        var queued = TenantItem.Create(7);
+        var queued = TenantItem.Create(7, Tenant);
         basket.Add(queued);
 
         if (asynchronous)

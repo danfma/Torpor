@@ -18,6 +18,35 @@ namespace Torpor.Tests.Sessions;
 public sealed class TenantOpeningTests
 {
     [Test]
+    public async Task ExplicitColumnOptionRequiresTenantWithoutScopedMappings()
+    {
+        var driver = new ScriptedDriver();
+        var provider = new DatabaseProvider(
+            PostgreSqlDialect.Instance,
+            new NoopBinder(),
+            new ScriptedDataSource(driver)
+        )
+        {
+            WriteBatching = WriteBatching.None,
+        };
+        var factory = SessionFactory.Create(
+            provider,
+            _ => { },
+            Torpor.Sessions.MultiTenancy.MultiTenancy.Column
+        );
+
+        await Assert.That(factory.RequiresTenant).IsTrue();
+        await Assert.That(() => factory.OpenSession()).ThrowsExactly<InvalidOperationException>();
+
+        using var tenant = factory.OpenSession(TenantIdentifier.From(Guid.NewGuid()));
+        using var global = factory.OpenSession(TenantScope.Global);
+
+        await Assert.That(tenant.TenantIdentifier).IsNotNull();
+        await Assert.That(global.TenantIdentifier).IsNull();
+        await Assert.That(driver.ConnectionsCreated).IsEqualTo(0);
+    }
+
+    [Test]
     public async Task InvalidTenantIsRejected()
     {
         await Assert
@@ -96,6 +125,7 @@ internal sealed class TenantWidget(int id, Guid tenant, string name)
     public int Id { get; } = id;
     public Guid Tenant { get; set; } = tenant;
     public string Name { get; set; } = name;
+    public int OwnershipChecks { get; set; }
 }
 
 internal readonly record struct TenantWidgetSnapshot(string Name);
@@ -114,9 +144,16 @@ internal sealed class TenantWidgetPersistence
         );
     public static EntityAssociations Associations => EntityAssociations.None;
 
-    public static void EnsureTenant(TenantWidget entity, Guid tenant, bool fill, string operation)
+    public static void EnsureTenant(
+        TenantWidget entity,
+        Guid tenant,
+        TenantAssignment assignment,
+        string operation
+    )
     {
-        if (fill && entity.Tenant == Guid.Empty)
+        entity.OwnershipChecks++;
+
+        if (assignment == TenantAssignment.Fill && entity.Tenant == Guid.Empty)
         {
             entity.Tenant = tenant;
         }

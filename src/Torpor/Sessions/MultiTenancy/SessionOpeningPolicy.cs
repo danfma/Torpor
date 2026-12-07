@@ -1,57 +1,48 @@
 using System;
+using Torpor.Sessions.Writes;
+using Torpor.Sql.Providers;
 
 namespace Torpor.Sessions.MultiTenancy;
 
 /// <summary>The opening contract selected once from the frozen catalog.</summary>
 internal abstract class SessionOpeningPolicy
 {
+    protected SessionOpeningPolicy(DatabaseProvider provider, WriteExecutionFactory writeExecutions)
+    {
+        Provider = provider;
+        WriteExecutions = writeExecutions;
+    }
+
+    protected DatabaseProvider Provider { get; }
+
+    protected WriteExecutionFactory WriteExecutions { get; }
+
     public abstract bool RequiresTenant { get; }
 
-    public abstract TenantIdentifier? OpenWithoutTenant();
+    public abstract SessionOpening OpenWithoutTenant();
 
-    public abstract TenantIdentifier OpenForTenant(TenantIdentifier tenant);
+    public abstract SessionOpening OpenForTenant(TenantIdentifier tenant);
 
-    public static SessionOpeningPolicy For(bool hasTenantMappings) =>
-        hasTenantMappings ? ColumnOpening.Instance : GlobalOpening.Instance;
+    public SessionOpening OpenGlobal() => new(null, Provider, WriteExecutions);
 
-    protected static void Validate(TenantIdentifier tenant) => TenantIdentifier.From(tenant.Value);
-}
+    public static SessionOpeningPolicy For(
+        MultiTenancy options,
+        bool hasTenantMappings,
+        DatabaseProvider provider,
+        WriteExecutionFactory writeExecutions
+    ) =>
+        options.UsesColumn || hasTenantMappings
+            ? new ColumnOpening(provider, writeExecutions)
+            : new GlobalOpening(provider, writeExecutions);
 
-internal sealed class ColumnOpening : SessionOpeningPolicy
-{
-    private ColumnOpening() { }
-
-    public static ColumnOpening Instance { get; } = new();
-
-    public override bool RequiresTenant => true;
-
-    public override TenantIdentifier? OpenWithoutTenant() =>
-        throw new InvalidOperationException(
-            "A tenant is required. Use OpenSession(tenant) or an explicit TenantScope.Global."
-        );
-
-    public override TenantIdentifier OpenForTenant(TenantIdentifier tenant)
+    protected static void EnsureValid(TenantIdentifier tenant)
     {
-        Validate(tenant);
-
-        return tenant;
-    }
-}
-
-internal sealed class GlobalOpening : SessionOpeningPolicy
-{
-    private GlobalOpening() { }
-
-    public static GlobalOpening Instance { get; } = new();
-
-    public override bool RequiresTenant => false;
-
-    public override TenantIdentifier? OpenWithoutTenant() => null;
-
-    public override TenantIdentifier OpenForTenant(TenantIdentifier tenant)
-    {
-        Validate(tenant);
-
-        throw new InvalidOperationException("This factory has no tenant isolation mechanism.");
+        if (!tenant.IsValid)
+        {
+            throw new ArgumentException(
+                "A tenant identifier must be a nonempty Guid.",
+                nameof(tenant)
+            );
+        }
     }
 }

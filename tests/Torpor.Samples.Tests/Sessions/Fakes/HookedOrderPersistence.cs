@@ -19,7 +19,12 @@ namespace Torpor.Samples.Tests.Sessions.Fakes;
 /// </summary>
 internal sealed class HookedOrderPersistence : IEntityPersistence<Order, OrderId, OrderSnapshot>
 {
-    public static void EnsureTenant(Order entity, Guid tenant, bool fill, string operation) { }
+    public static void EnsureTenant(
+        Order entity,
+        Guid tenant,
+        TenantAssignment assignment,
+        string operation
+    ) { }
 
     private static readonly AsyncLocal<Action?> Hook = new();
     private static readonly AsyncLocal<Action?> BindHook = new();

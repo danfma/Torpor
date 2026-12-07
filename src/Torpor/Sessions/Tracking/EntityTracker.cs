@@ -99,6 +99,12 @@ internal abstract class EntityTracker
     /// </summary>
     public virtual bool HasCollections => false;
 
+    /// <summary>Starts a fresh ownership scan for this flush, including cascade rounds.</summary>
+    public virtual void BeginFlush() { }
+
+    /// <summary>Verifies every live entry once, including entries a cascade admitted.</summary>
+    public virtual void VerifyOwnership() { }
+
     /// <summary>
     /// Visits every entity of the type that is new, loaded or marked for deletion, handing each
     /// the pass's value for it, with which it visits its collection fields (ADR-0009, Decision 5).
@@ -319,7 +325,7 @@ internal abstract class EntityTracker<TEntity, TId> : EntityTracker<TEntity>
 /// The tracker closed over the generated persistence: every call through
 /// <typeparamref name="TPersistence"/> is static, so its loops are monomorphic.
 /// </summary>
-internal class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwnership>
+internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwnership>
     : EntityTracker<TEntity, TId>
     where TEntity : class
     where TId : notnull, IEquatable<TId>
@@ -336,6 +342,7 @@ internal class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwnership>
 
     private StagedEntities<TEntity, TId, TSnapshot>? _staged;
     private int _pendingWrites;
+    private int _verifiedEntries;
 
     public EntityTracker(
         EntityStatements statements,
@@ -348,13 +355,20 @@ internal class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwnership>
         _statements = statements;
         _loaders = loaders;
         _ownership = ownership;
+
+        if (TPersistence.Shape.IsTenantScoped != ownership.ChecksRows)
+        {
+            throw new InvalidOperationException(
+                "A tenant-scoped shape requires an ownership tracker."
+            );
+        }
     }
 
     public override bool HasCollections => _hasCollections;
 
-    public override void BindTenant(ParameterSink sink) => _ownership.Bind(sink);
-
     public override bool HasCheckedRows => _isVersioned || _ownership.ChecksRows;
+
+    public override void BindTenant(ParameterSink sink) => _ownership.Bind(sink);
 
     public override bool ChecksRows(WriteKind kind) => HasCheckedRows && kind != WriteKind.Insert;
 
@@ -485,7 +499,11 @@ internal class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwnership>
             for (var index = 0; index < staged.Count; index++)
             {
                 var id = staged.At(index).Id;
-                _ownership.Ensure(staged.At(index).Entity, false, "publish");
+                _ownership.Ensure(
+                    staged.At(index).Entity,
+                    TenantAssignment.Verify,
+                    TenantOperations.Publish
+                );
 
                 if (_entries.TryFindIndex(id, out _))
                 {
@@ -515,7 +533,7 @@ internal class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwnership>
         if (!_entries.TryFindIndex(id, out var index))
         {
             ThrowIfStaged(id, "add");
-            _ownership.Ensure(entity, true, "add");
+            _ownership.Ensure(entity, TenantAssignment.Fill, TenantOperations.Add);
 
             // Attached before the entry exists: attaching can refuse the entity (a list shared with
             // another owner), and a refused Add must leave nothing tracked.
@@ -525,7 +543,7 @@ internal class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwnership>
             return;
         }
 
-        _ownership.Ensure(entity, false, "add");
+        _ownership.Ensure(entity, TenantAssignment.Verify, TenantOperations.Add);
 
         if (!ReferenceEquals(_entries.EntityAt(index), entity))
         {
@@ -546,7 +564,7 @@ internal class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwnership>
     public override bool Delete(TEntity entity)
     {
         ArgumentNullException.ThrowIfNull(entity);
-        _ownership.Ensure(entity, false, "delete");
+        _ownership.Ensure(entity, TenantAssignment.Verify, TenantOperations.Delete);
 
         var id = TPersistence.IdOf(entity);
 
@@ -611,11 +629,36 @@ internal class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwnership>
     }
 
     public override void EnsureMembership(TEntity entity) =>
-        _ownership.Ensure(
-            entity,
-            StandingOf(entity) == EntityStanding.Untracked,
-            "collection membership"
-        );
+        _ownership.Ensure(entity, TenantAssignment.Verify, TenantOperations.CollectionMembership);
+
+    public override void BeginFlush() => _verifiedEntries = 0;
+
+    public override void VerifyOwnership() => VerifyOwnershipThrough(_entries.Count);
+
+    private void VerifyOwnershipThrough(int count)
+    {
+        if (!_ownership.ChecksRows)
+        {
+            return;
+        }
+
+        for (; _verifiedEntries < count; _verifiedEntries++)
+        {
+            if (
+                _entries.StateAt(_verifiedEntries)
+                is EntryState.New
+                    or EntryState.Loaded
+                    or EntryState.Removed
+            )
+            {
+                _ownership.Ensure(
+                    _entries.EntityAt(_verifiedEntries),
+                    TenantAssignment.Verify,
+                    TenantOperations.Flush
+                );
+            }
+        }
+    }
 
     public override void CascadeCollections(CollectionCascadePass pass)
     {
@@ -646,7 +689,7 @@ internal class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwnership>
                 _ => CascadeMode.Loaded,
             };
 
-            _ownership.Ensure(entity, false, "cascade traversal");
+            VerifyOwnershipThrough(index + 1);
             TPersistence.CascadeCollections(entity, pass.Enter(entity, mode, _loaders));
         }
     }
@@ -691,7 +734,7 @@ internal class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwnership>
     )
     {
         var entity = _entries.EntityAt(write.Index);
-        _ownership.Ensure(entity, false, "write binding");
+        _ownership.Ensure(entity, TenantAssignment.Verify, TenantOperations.WriteBinding);
         var sink = new ParameterSink(parameters, binder);
 
         switch (write.Kind)
@@ -772,7 +815,6 @@ internal class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwnership>
         where TColumns : struct, IColumnMap
     {
         var entity = TPersistence.Hydrate(reader, columns, id);
-        _ownership.Ensure(entity, false, "load");
 
         TPersistence.AttachLoaders(entity, _loaders, EntityOrigin.Loaded);
 
@@ -787,11 +829,6 @@ internal class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwnership>
     private bool NeedsWrite(WriteKind kind, int index, out PendingWrite write)
     {
         var state = _entries.StateAt(index);
-
-        if (state is EntryState.New or EntryState.Loaded or EntryState.Removed)
-        {
-            _ownership.Ensure(_entries.EntityAt(index), false, "flush");
-        }
 
         switch (kind)
         {

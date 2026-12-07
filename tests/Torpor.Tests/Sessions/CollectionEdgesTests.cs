@@ -132,7 +132,7 @@ public sealed class CollectionEdgesTests
         public static void EnsureTenant(
             TEntity entity,
             Guid tenant,
-            bool fill,
+            TenantAssignment assignment,
             string operation
         ) { }
 

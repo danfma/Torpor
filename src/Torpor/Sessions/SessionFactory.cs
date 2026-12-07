@@ -7,7 +7,7 @@ namespace Torpor.Sessions;
 
 /// <summary>
 /// Opens sessions over one database provider and one frozen set of mappings. Build it once at
-/// startup and share it: it is immutable after <see cref="Create"/> and thread-safe.
+/// startup and share it: it is immutable after construction and thread-safe.
 /// </summary>
 /// <remarks>
 /// Mapping TenantId on any entity makes tenant-at-open mandatory. Unmarked entities remain global:
@@ -18,19 +18,23 @@ namespace Torpor.Sessions;
 public sealed class SessionFactory
 {
     private readonly CompiledCatalog _catalog;
-    private readonly WriteExecutionFactory _writeExecutions;
     private readonly SessionOpeningPolicy _opening;
 
     private SessionFactory(
         DatabaseProvider provider,
         CompiledCatalog catalog,
-        WriteExecutionFactory writeExecutions
+        WriteExecutionFactory writeExecutions,
+        MultiTenancy.MultiTenancy multiTenancy
     )
     {
         Provider = provider;
         _catalog = catalog;
-        _writeExecutions = writeExecutions;
-        _opening = SessionOpeningPolicy.For(catalog.HasTenantMappings);
+        _opening = SessionOpeningPolicy.For(
+            multiTenancy,
+            catalog.HasTenantMappings,
+            provider,
+            writeExecutions
+        );
     }
 
     /// <summary>Gets the provider the factory's sessions talk to.</summary>
@@ -41,14 +45,12 @@ public sealed class SessionFactory
 
     /// <summary>Opens a session. The session opens its connection on first use.</summary>
     /// <returns>The session; dispose it to release its connection.</returns>
-    public ISession OpenSession() =>
-        new Session(Provider, _catalog, _writeExecutions, _opening.OpenWithoutTenant());
+    public ISession OpenSession() => Open(_opening.OpenWithoutTenant());
 
     /// <summary>Opens a session bound to one tenant.</summary>
     /// <param name="tenant">The immutable tenant scope.</param>
     /// <returns>The session.</returns>
-    public ISession OpenSession(TenantIdentifier tenant) =>
-        new Session(Provider, _catalog, _writeExecutions, _opening.OpenForTenant(tenant));
+    public ISession OpenSession(TenantIdentifier tenant) => Open(_opening.OpenForTenant(tenant));
 
     /// <summary>Opens an explicit global-only session.</summary>
     /// <param name="scope">The global scope.</param>
@@ -57,8 +59,11 @@ public sealed class SessionFactory
     {
         ArgumentNullException.ThrowIfNull(scope);
 
-        return new Session(Provider, _catalog, _writeExecutions);
+        return Open(_opening.OpenGlobal());
     }
+
+    private Session Open(SessionOpening opening) =>
+        new(opening.Provider, _catalog, opening.WriteExecutions, opening.Tenant);
 
     /// <summary>
     /// Builds a factory: registers the mappings, freezes them, verifies each against its entity and
@@ -78,8 +83,23 @@ public sealed class SessionFactory
     /// <returns>The factory.</returns>
     /// <exception cref="InvalidOperationException">An entity is registered more than once.</exception>
     /// <exception cref="AggregateException">One or more mappings do not match their entity.</exception>
-    public static SessionFactory Create(DatabaseProvider provider, Action<MappingCatalog> register)
+    public static SessionFactory Create(
+        DatabaseProvider provider,
+        Action<MappingCatalog> register
+    ) => Create(provider, register, MultiTenancy.MultiTenancy.None);
+
+    /// <summary>Builds a factory with explicit tenant isolation options.</summary>
+    /// <param name="provider">The database provider.</param>
+    /// <param name="register">Registers the mappings.</param>
+    /// <param name="multiTenancy">The immutable isolation options.</param>
+    /// <returns>The factory.</returns>
+    public static SessionFactory Create(
+        DatabaseProvider provider,
+        Action<MappingCatalog> register,
+        MultiTenancy.MultiTenancy multiTenancy
+    )
     {
+        ArgumentNullException.ThrowIfNull(multiTenancy);
         ArgumentNullException.ThrowIfNull(provider);
         ArgumentNullException.ThrowIfNull(register);
 
@@ -90,7 +110,8 @@ public sealed class SessionFactory
         return new SessionFactory(
             provider,
             CompiledCatalog.Compile(registrations, provider),
-            WriteExecutionFactory.Create(provider)
+            WriteExecutionFactory.Create(provider),
+            multiTenancy
         );
     }
 }

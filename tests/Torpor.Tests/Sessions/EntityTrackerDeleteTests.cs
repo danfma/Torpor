@@ -190,11 +190,13 @@ public sealed class EntityTrackerDeleteTests
     [Test]
     public async Task ATrackerKeepsTheFlushRankItWasCreatedWith()
     {
-        var ranked = new EntityTracker<Widget, string, WidgetSnapshot, WidgetPersistence>(
-            Statements(WidgetPersistence.Shape),
-            flushRank: 3,
-            AssociationLoaders.None
-        );
+        var ranked = new EntityTracker<
+            Widget,
+            string,
+            WidgetSnapshot,
+            WidgetPersistence,
+            NoOwnership<Widget>
+        >(Statements(WidgetPersistence.Shape), flushRank: 3, AssociationLoaders.None, default);
 
         await Assert.That(ranked.FlushRank).IsEqualTo(3);
         await Assert.That(NewTracker().FlushRank).IsEqualTo(0);

@@ -11,7 +11,7 @@ internal interface IEntityOwnership<TEntity>
 {
     bool ChecksRows { get; }
 
-    void Ensure(TEntity entity, bool fill, string operation);
+    void Ensure(TEntity entity, TenantAssignment assignment, string operation);
 
     void VerifyRow<TColumns>(DbDataReader reader, TColumns columns)
         where TColumns : struct, IColumnMap;
@@ -24,7 +24,7 @@ internal readonly struct NoOwnership<TEntity> : IEntityOwnership<TEntity>
 {
     public bool ChecksRows => false;
 
-    public void Ensure(TEntity entity, bool fill, string operation) { }
+    public void Ensure(TEntity entity, TenantAssignment assignment, string operation) { }
 
     public void VerifyRow<TColumns>(DbDataReader reader, TColumns columns)
         where TColumns : struct, IColumnMap { }
@@ -41,8 +41,8 @@ internal readonly struct ColumnOwnership<TEntity, TId, TSnapshot, TPersistence>(
 {
     public bool ChecksRows => true;
 
-    public void Ensure(TEntity entity, bool fill, string operation) =>
-        TPersistence.EnsureTenant(entity, tenant, fill, operation);
+    public void Ensure(TEntity entity, TenantAssignment assignment, string operation) =>
+        TPersistence.EnsureTenant(entity, tenant, assignment, operation);
 
     public void VerifyRow<TColumns>(DbDataReader reader, TColumns columns)
         where TColumns : struct, IColumnMap
@@ -52,7 +52,7 @@ internal readonly struct ColumnOwnership<TEntity, TId, TSnapshot, TPersistence>(
         if (reader.IsDBNull(ordinal) || reader.GetGuid(ordinal) != tenant)
         {
             // Before reading a key: a duplicate tracked/staged key must not conceal a foreign row.
-            throw new TenantMismatchException(typeof(TEntity), null, "row admission");
+            throw new TenantMismatchException(typeof(TEntity), null, TenantOperations.RowAdmission);
         }
     }
 

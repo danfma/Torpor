@@ -12,6 +12,11 @@ namespace Torpor.Hosting;
 public static class TorporServiceCollectionExtensions
 {
     /// <summary>Adds a singleton session factory and a scoped session.</summary>
+    /// <remarks>
+    /// Register ITenantResolver scoped with an explicit AOT-safe factory. Its authorized tenant
+    /// context must be ready before the first ISession in the scope is resolved. Resolver descriptors
+    /// are validated when the singleton factory is created, without resolving the scoped resolver.
+    /// </remarks>
     public static IServiceCollection AddTorpor(
         this IServiceCollection services,
         DatabaseProvider provider,
@@ -26,6 +31,12 @@ public static class TorporServiceCollectionExtensions
     }
 
     /// <summary>Adds a singleton session factory and a scoped session.</summary>
+    /// <remarks>
+    /// Register ITenantResolver scoped with an explicit AOT-safe factory. Its authorized tenant
+    /// context must be ready before the first ISession in the scope is resolved. Register all services
+    /// before building the provider; descriptor validation fails closed if a scoped registration
+    /// cannot be verified. A non-tenant factory does not require or resolve this port.
+    /// </remarks>
     public static IServiceCollection AddTorpor(
         this IServiceCollection services,
         Func<IServiceProvider, DatabaseProvider> provider,
@@ -67,15 +78,9 @@ public static class TorporServiceCollectionExtensions
         {
             var factory = SessionFactory.Create(provider(serviceProvider), register);
 
-            if (
-                factory.RequiresTenant
-                && serviceProvider.GetService<IServiceProviderIsService>() is { } registrations
-                && !registrations.IsService(typeof(ITenantResolver))
-            )
+            if (factory.RequiresTenant)
             {
-                throw new InvalidOperationException(
-                    "Tenant-enabled AddTorpor requires a scoped ITenantResolver registration."
-                );
+                EnsureScopedTenantResolver(services, serviceProvider);
             }
 
             return factory;
@@ -123,7 +128,7 @@ public static class TorporServiceCollectionExtensions
             );
         var tenant = resolver.ResolveTenant();
 
-        if (tenant.Value == Guid.Empty)
+        if (!tenant.IsValid)
         {
             throw new InvalidOperationException(
                 "ITenantResolver must resolve a valid tenant for this scope."
@@ -131,6 +136,30 @@ public static class TorporServiceCollectionExtensions
         }
 
         return tenant;
+    }
+
+    private static void EnsureScopedTenantResolver(
+        IServiceCollection services,
+        IServiceProvider serviceProvider
+    )
+    {
+        var resolvers = services
+            .Where(descriptor =>
+                descriptor.ServiceType == typeof(ITenantResolver) && !descriptor.IsKeyedService
+            )
+            .ToArray();
+
+        if (
+            resolvers.Length == 0
+            || resolvers.Any(descriptor => descriptor.Lifetime != ServiceLifetime.Scoped)
+            || serviceProvider.GetService<IServiceProviderIsService>() is not { } registrations
+            || !registrations.IsService(typeof(ITenantResolver))
+        )
+        {
+            throw new InvalidOperationException(
+                "Tenant-enabled AddTorpor requires a verifiable scoped ITenantResolver registration."
+            );
+        }
     }
 
     private sealed class RootServiceProvider(IServiceProvider serviceProvider)
