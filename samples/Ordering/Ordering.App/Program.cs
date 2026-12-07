@@ -1,9 +1,11 @@
 using System;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Npgsql;
 using Ordering.App;
 using Ordering.Persistence;
+using Torpor.Hosting;
 using Torpor.Npgsql;
-using Torpor.Sessions;
 
 const string Primary = "TORPOR_ORDERING_PG";
 const string Fallback = "TORPOR_TEST_PG";
@@ -21,20 +23,31 @@ try
 {
     // The slim builder keeps Npgsql trimming and Native AOT friendly.
     await using var dataSource = new NpgsqlSlimDataSourceBuilder(connectionString).Build();
-    var sessions = SessionFactory.Create(NpgsqlProvider.Create(dataSource), OrderingMappings.AddTo);
+    var builder = Host.CreateApplicationBuilder(args);
+
+    builder.Services.AddSingleton(dataSource);
+    builder.Services.AddTorpor(
+        services => NpgsqlProvider.Create(services.GetRequiredService<NpgsqlDataSource>()),
+        OrderingMappings.AddTo
+    );
+    builder.Services.AddOrderingWalkthrough();
+
+    var host = builder.Build();
+    await using var hostDisposal = (IAsyncDisposable)host;
+    var exitCode = host.Services.GetRequiredService<WalkthroughExitCode>();
 
     await using (var command = dataSource.CreateCommand(OrderingSchema.ReadPostgreSql()))
     {
         await command.ExecuteNonQueryAsync();
     }
 
-    await new OrderWalkthrough(sessions).RunAsync();
-}
-catch (ExpectationFailedException failure)
-{
-    Console.Error.WriteLine($"FAILED: {failure.Message}");
+    await host.RunAsync();
 
-    return (int)ExitCode.ExpectationFailed;
+    return (int)exitCode.Value;
+}
+catch (OperationCanceledException)
+{
+    return (int)ExitCode.Success;
 }
 catch (Exception error)
 {
@@ -42,10 +55,6 @@ catch (Exception error)
 
     return (int)ExitCode.Unexpected;
 }
-
-Console.WriteLine("Ordering walkthrough completed.");
-
-return (int)ExitCode.Success;
 
 // Returns the variable's value, or null when it is unset, empty or whitespace.
 static string? Read(string name) =>

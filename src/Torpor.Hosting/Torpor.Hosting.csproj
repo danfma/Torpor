@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
+    <RootNamespace>Torpor.Hosting</RootNamespace>
+    <IsPackable>true</IsPackable>
+    <IsAotCompatible>true</IsAotCompatible>
+    <Description>Generic Host and dependency-injection integration for Torpor, with a scoped unit of work and Native AOT-safe explicit registration. Pre-alpha.</Description>
+    <PackageTags>$(PackageTags);hosting;dependency-injection</PackageTags>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
+    <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Torpor\Torpor.csproj" PrivateAssets="none" />
+  </ItemGroup>
+</Project>
