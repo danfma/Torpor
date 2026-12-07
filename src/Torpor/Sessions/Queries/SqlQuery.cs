@@ -40,27 +40,31 @@ namespace Torpor.Sessions.Queries;
 internal sealed class SqlQuery : ISQLQuery
 {
     private readonly IQueryOrigin _origin;
+    private readonly IEntityRowsSource _entities;
     private readonly ValueConversions _conversions;
     private readonly ParameterSink _parameters;
 
-    private DbCommand? _command;
+    private OwnedCommand _command;
 
     /// <summary>Starts a query over a new command of <paramref name="origin"/>.</summary>
     /// <param name="origin">The session that prepared the query.</param>
+    /// <param name="entities">Where <see cref="AddEntity{TEntity}"/> finds how rows become entities.</param>
     /// <param name="command">The command, created and not executed; the query owns it.</param>
     /// <param name="binder">The binder of the session's driver.</param>
     /// <param name="conversions">The value conversions of the session's factory.</param>
     public SqlQuery(
         IQueryOrigin origin,
+        IEntityRowsSource entities,
         DbCommand command,
         IParameterBinder binder,
         ValueConversions conversions
     )
     {
         _origin = origin;
+        _entities = entities;
         _conversions = conversions;
         _parameters = new ParameterSink(command.Parameters, binder);
-        _command = command;
+        _command = new OwnedCommand(command);
         Placeholders = binder.Placeholders;
     }
 
@@ -78,10 +82,20 @@ internal sealed class SqlQuery : ISQLQuery
         where T : struct => _conversions.BindNullable(_parameters, value);
 
     /// <summary>Sets the text of the command, once every hole is bound.</summary>
-    public void Ready(string commandText) => _command!.CommandText = commandText;
+    public void Ready(string commandText) => _command.Current.CommandText = commandText;
 
     /// <summary>Disposes the command of a query that will never run.</summary>
-    public void Abandon() => TakeCommand()?.Dispose();
+    public void Abandon() => _command.Abandon();
+
+    public ISQLQuery<TEntity> AddEntity<TEntity>()
+        where TEntity : class
+    {
+        _command.EnsureRunnable(_origin);
+
+        var rows = EntityRowsOrAbandon<TEntity>();
+
+        return new SqlEntityQuery<TEntity>(_origin, Take(), rows);
+    }
 
     public T? UniqueResult<T>() =>
         QueryRun.Run<T?, MaterializedRows<T?, UniqueScalar<T>>>(
@@ -155,26 +169,10 @@ internal sealed class SqlQuery : ISQLQuery
 
     /// <summary>
     /// Checks, before any I/O and without taking the command, that the query can run: not spent,
-    /// and its session usable. A failed usability check spends the query and disposes the command.
+    /// its session usable, and no other statement of the session executing. A failed check spends
+    /// the query and disposes the command.
     /// </summary>
-    private void EnsureRunnable()
-    {
-        if (_command is null)
-        {
-            throw AlreadyUsed();
-        }
-
-        try
-        {
-            _origin.ThrowIfUnusable();
-        }
-        catch
-        {
-            Abandon();
-
-            throw;
-        }
-    }
+    private void EnsureRunnable() => _command.EnsureExecutable(_origin);
 
     /// <summary>
     /// <see cref="EnsureRunnable"/>, then checks that <typeparamref name="T"/> can be a
@@ -188,6 +186,26 @@ internal sealed class SqlQuery : ISQLQuery
         try
         {
             _conversions.EnsureScalar<T>();
+        }
+        catch
+        {
+            Abandon();
+
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Finds how the rows become entities of <typeparamref name="TEntity"/>, with the command's
+    /// text as the key of its column map; an unmapped type spends the query and disposes the
+    /// command.
+    /// </summary>
+    private EntityRows<TEntity> EntityRowsOrAbandon<TEntity>()
+        where TEntity : class
+    {
+        try
+        {
+            return _entities.EntityRowsOf<TEntity>(_command.Current.CommandText);
         }
         catch
         {
@@ -213,23 +231,5 @@ internal sealed class SqlQuery : ISQLQuery
         return Take();
     }
 
-    /// <summary>
-    /// Takes the command, which the caller checked is still there; a concurrent misuse that took it
-    /// in between gets the same error as a second execution.
-    /// </summary>
-    private DbCommand Take() => TakeCommand() ?? throw AlreadyUsed();
-
-    private DbCommand? TakeCommand()
-    {
-        var command = _command;
-
-        _command = null;
-
-        return command;
-    }
-
-    private static InvalidOperationException AlreadyUsed() =>
-        new(
-            "This query was already used: a query executes once. Build a new one with CreateSQLQuery."
-        );
+    private DbCommand Take() => _command.Take();
 }

@@ -508,3 +508,170 @@ Sandboxes: `main` JIT `torpor-bench-20261206-191655-54963-6314`, branch JIT
   cloud run alive): sync 10.92 and 10.34 ns on the branch against 10.62 and 10.60 ns on `main`
   (medians 10.63 against 10.61 ns); async 11.54 and 11.54 against 12.53 and 11.66 ns; 0 B on both
   sides. The slot shift changes nothing measurable.
+
+## Phase 5, slice B: the probe on x64 and the staged path
+
+### Torpor's probe on x64 (disassembly and in-memory timing)
+
+- **Method.** A throwaway Native AOT probe at `f9dd6b1`, as in "The inspection" above, published
+  and disassembled (GNU `objdump -M intel`) on one cloud sandbox,
+  `torpor-ilc-probe-x64-20261206-194635` (medium, AMD EPYC, 4 vCPU, TTL 1 h, removed afterwards).
+  Timings: `Stopwatch` loops of 5,000,000 calls, 11 interleaved rounds, median, two launches; an
+  in-memory reader, with a second `DbDataReader` type loaded so reader calls stay virtual.
+- **`TryFindIndex` is inlined on x64.** The real `Materialize` and its replica both load
+  `_entries`, then `_identityMap`, null-check it and call
+  `Dictionary<OrderId, int>.TryGetValue` directly: no dictionary slot, no helper. The hand-written
+  row calls `Dictionary<OrderId, __Canon>.TryGetValue` the same way, minus the `_entries` load (it
+  receives the map as a parameter).
+- **The two `FindValue` bodies are the same code** apart from entry size and field offsets:
+  `EqualityComparer<OrderId>.Default` is devirtualized, `OrderId.Equals` (a `record struct`) is
+  inlined as an SSE compare, and `OrderId.GetHashCode` reaches `Guid.GetHashCode`, a small call
+  in both.
+- **Timed in place, the probes cost the same.** Probe alone: 17.8 to 18.4 ns in every form (exact
+  or shared, `int` or reference value). Inside the same shape: Torpor's probe 17.1 and 12.8 ns
+  against the hand-written 16.8 and 16.4 ns. The same binary moved the replica by 6.3 ns between
+  two launches while the hand-written row moved 0.6 ns.
+- **What this supports.** On x64, `TryFindIndex` inlines to the same `TryGetValue` as the plain
+  probe, and on an in-memory reader the two cost the same in isolation and in place. It does not
+  explain the Npgsql path: in the diagnostic run of `c075bc1` (above), `TorporMaterialize` minus
+  `TorporMaterializeWithoutProbe`, both with the virtual call and the shared code, was 31.9 ns,
+  and an empty map's probe 18.3 ns, against 1.7 to 3.1 ns of virtual call plus shared code on the
+  in-memory reader. Why adding the probe costs 18 to 32 ns next to Npgsql's calls (spilling,
+  layout, something else) is not ruled out and not yet re-measured; the cloud gate below is where
+  `TorporMaterializeWithoutProbe` measures it like for like.
+- **No code change.** Tried on the in-memory probe and rejected: a `TEntity` value, the
+  dictionary held as a direct field (no change); moving `Materialize`'s miss path out of line
+  (the hit path got slower); a custom comparer (it would bring back interface calls).
+- Outside the probe, the real `Materialize` zeroes a 192-byte frame per call (the `OrderSnapshot`
+  temporaries) and copies the snapshot on a miss; that is the snapshot's size, not the probe.
+
+### Harness changes (`8cc033c`)
+
+- `HandWrittenTrackedColumnMap`: the hand-written tracked row reading every ordinal through the
+  same `ColumnMap` as Torpor's query path. It is the gate's baseline from this slice on.
+- `TorporMaterializeWithoutProbe`: the replica's `Materialize` without the probe.
+- `TorporMaterializeStaged`: the real tracker (`EntityTracker<Order>`, 16 other orders added), per
+  call: open the staging set, `Materialize` (probe the map, probe the set, hydrate, probe the map
+  again, capture, stage), drop the set. A real call opens and drops or publishes once per call,
+  not per row, so this row overstates the per-row cost by one open and one drop. Its allocation is
+  not measured yet; note that `[GlobalSetup]` calls it once to verify the hydration, which creates
+  the staging set before BenchmarkDotNet measures, so the row cannot show a first call's
+  allocations.
+
+### Local JIT gate (slice B): get by id must not regress
+
+- Run on 2026-12-06 on the owner's Apple M1 Pro: `scripts/run-benchmarks.sh --filter
+  '*GetByIdBenchmarks.Torpor' '*IdentityMapHit*Torpor*'`, `main` at `f9dd6b1` (its own worktree)
+  against the branch at `3338229`, four interleaved rounds (odd rounds `main` first).
+- Before each run the script waited for a 1-minute load below 4, no `run-benchmarks-cloud.sh`, no
+  Torpor sandbox in `sbx --cloud ls` and no other benchmark process. Start loads 2.43 to 3.57; no
+  cloud run at any start or end. Round 4's `main` run ended at load 7.74 (its start was 2.43). No
+  round was discarded or redone.
+- The later review refactor (`f2b59f5`) does not touch `Get`, `Load` or the hit path.
+
+| Round | `main` get by id | branch get by id | `main` hit, sync / async | branch hit, sync / async |
+|---|---:|---:|---:|---:|
+| 1 | 329.2 µs | 332.1 µs | 10.44 / 11.71 ns | 10.66 / 11.58 ns |
+| 2 | 330.2 µs | 329.0 µs | 10.49 / 11.71 ns | 10.43 / 11.59 ns |
+| 3 | 330.0 µs | 330.2 µs | 10.51 / 11.69 ns | 10.52 / 11.77 ns |
+| 4 | 330.5 µs | 328.8 µs | 10.81 / 11.77 ns | 10.48 / 11.59 ns |
+
+(Means. Get by id allocates 4.05 KB and the hits 0 B in every round on both sides.)
+
+- **Passes on the median of rounds:** get by id 329.6 against 330.1 µs; sync hit 10.50 against
+  10.50 ns (equal); async hit 11.59 against 11.71 ns. Allocations equal.
+
+### Cloud gate (same-sandbox A/B against `main`)
+
+- **Command.** `scripts/run-benchmarks-cloud.sh --compare main --rounds 3 -- --filter
+  '*NpgsqlRowBenchmarks*' --launchCount 3`, then the same with `--runtimes nativeaot10.0`: `main`
+  at `24d4fda` (#38) as base, the branch at `eef4d7d` (rebased on it) as head, both in one sandbox,
+  rounds alternating which side goes first. Medium sandboxes (4 vCPU / 8 GiB, linux/amd64): JIT
+  `torpor-bench-20261206-204425-16938-9480`, Native AOT `torpor-bench-20261206-204430-17172-3371`,
+  started together and removed (`sbx --cloud ls` empty afterwards). Decided before the runs: three
+  rounds each, judged on the median of rounds; every round reported.
+- **Rows on both sides** judge "no regression against `main`"; the rows only the branch has are
+  judged within the head side against `HandWrittenTrackedColumnMap`.
+
+| P50 (ns), head side | JIT r1 | JIT r2 | JIT r3 | JIT median | AOT r1 | AOT r2 | AOT r3 | AOT median |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| TorporMaterialize | 360.8 | 353.8 | 356.1 | 356.1 | 500.1 | 491.0 | 502.0 | 500.1 |
+| TorporMaterializeWithoutProbe | 335.4 | 333.4 | 334.3 | 334.3 | 479.1 | 477.5 | 476.0 | 477.5 |
+| TorporMaterializeStaged | 432.3 | 421.9 | 426.5 | 426.5 | 601.8 | 603.6 | 599.9 | 601.8 |
+| HandWrittenDbDataReader | 343.4 | 331.3 | 326.0 | 331.3 | 471.1 | 472.6 | 469.3 | 471.1 |
+| HandWrittenTracked | 356.5 | 349.5 | 345.5 | 349.5 | 499.9 | 502.6 | 496.1 | 499.9 |
+| **HandWrittenTrackedColumnMap** | 371.0 | 350.6 | 358.1 | 358.1 | 497.4 | 495.7 | 490.9 | 495.7 |
+
+| Against `HandWrittenTrackedColumnMap` (same round) | r1 | r2 | r3 | median of the rounds' ratios | ratio of the medians |
+|---|---:|---:|---:|---:|---:|
+| **TorporMaterialize, JIT (gate)** | −2.75% | +0.91% | −0.56% | **−0.56%** | −0.56% |
+| **TorporMaterialize, Native AOT (gate)** | +0.54% | −0.95% | +2.26% | **+0.54%** | +0.89% |
+| TorporMaterialize against `HandWrittenTracked`, JIT | +1.21% | +1.23% | +3.07% | +1.23% | +1.89% |
+| TorporMaterialize against `HandWrittenTracked`, Native AOT | +0.04% | −2.31% | +1.19% | +0.04% | +0.04% |
+| *Base side:* TorporMaterialize against `HandWrittenTracked`, Native AOT (same code as head) | +3.02% | +2.85% | +2.47% | +2.85% | +2.47% |
+| TorporMaterializeStaged, JIT (reported, not gated) | +16.5% | +20.3% | +19.1% | +19.1% | +19.1% |
+| TorporMaterializeStaged, Native AOT (reported, not gated) | +21.0% | +21.8% | +22.2% | +21.8% | +21.4% |
+
+| Median P50 (ns), rows on both sides | JIT base | JIT head | JIT head vs base | AOT base | AOT head | AOT head vs base |
+|---|---:|---:|---:|---:|---:|---:|
+| Torpor (`OrderedColumns`) | 330.0 | 328.0 | −0.61% | 492.6 | 473.7 | −3.84% |
+| Torpor (`ColumnMap`) | 336.0 | 335.0 | −0.29% | 496.4 | 478.4 | −3.62% |
+| TorporThroughTracker | 328.2 | 327.2 | −0.29% | 503.5 | 490.1 | −2.65% |
+| **TorporMaterialize** | 353.6 | 356.1 | **+0.71%** | 518.7 | 500.1 | **−3.58%** |
+| HandWrittenDbDataReader | 325.0 | 331.3 | +1.94% | 486.8 | 471.1 | −3.22% |
+| HandWrittenTracked | 358.5 | 349.5 | −2.50% | 506.2 | 499.9 | −1.25% |
+
+Every Torpor and hand-written row allocates 272 B on both sides, the staged row included (in the
+steady state: `[GlobalSetup]` already created the staging set, see above).
+
+- **Gate: passes on the median of rounds,** JIT −0.56% and Native AOT +0.54% (+0.89% as the ratio
+  of the medians) against `HandWrittenTrackedColumnMap`. One Native AOT round (r3) is above 2% (+2.26%).
+- **No regression against `main`.** `TorporMaterialize` moves +0.71% (JIT) and −3.58% (Native AOT);
+  the rows whose code is the same on both sides move −2.50 to +1.94% (JIT) and −3.84 to −1.25%
+  (Native AOT) in the table above.
+- **But the builds shift identical code unevenly.** Under Native AOT, `TorporMaterialize` and
+  `HandWrittenTracked` are unchanged between base and head, yet their ratio is +2.47% on base and
+  +0.04% on head (ratio of the medians): a non-uniform build offset of about 2.3 points, larger than
+  the gate's margin. Under JIT the same ratio is −1.37% on base and +1.89% on head.
+- **Torpor's probe on the Npgsql path, like for like** (`TorporMaterialize` minus
+  `TorporMaterializeWithoutProbe`, against `HandWrittenTracked` minus `HandWrittenDbDataReader`):
+  JIT 21.8 against 18.2 ns, Native AOT 22.6 against 28.8 ns, on the head side. Slice A's diagnostic
+  run measured 31.9 ns for the same subtraction; why it moved is not isolated.
+- **The staged path costs 70 (JIT) to 100 ns (Native AOT) more per row than the replica's miss.**
+  The row includes, per call, what a query pays once (open and drop of the set) and what the
+  replica leaves out (`Capture`, adding the entity), plus the second and third probes and the copy
+  into the set. Not decomposed further; reported, not gated, as decided for this slice. A real
+  call pays the open and drop once, not per row.
+
+### The slice A exception
+
+**Inconclusive.** On the head side the query path shows no regression against `main` and is within
+2% of both baselines on the median of rounds (one Native AOT round at +2.26% against
+`HandWrittenTrackedColumnMap`). But the same, unchanged code is +2.47% against `HandWrittenTracked`
+on the base side of the same Native AOT sandbox, so the difference to slice A's miss is within the
+same-sandbox build noise, and the exception's status stays open. The canonical-code overhead of
+Phase 3 (0.4 to 0.8% of a row, contract change open to the owner) is unchanged.
+
+### Local JIT gate after the guard (`eef4d7d`)
+
+The guard added an enter/exit around every statement, the get-by-id path included, so the local
+gate was rerun after the cloud runs ended: `main` `24d4fda` against the branch `eef4d7d`, four
+interleaved rounds, same guards (load below 4 at every start, no cloud run). Round 1's `main` run
+ended at load 5.35; round 2's `main` sync hit is an outlier (18.16 ns).
+
+| Round | Start load (`main`, branch) | `main` get by id | branch get by id | `main` hit, sync / async | branch hit, sync / async |
+|---|---|---:|---:|---:|---:|
+| 1 | 2.59, 3.07 | 330.2 µs | 326.7 µs | 10.46 / 11.68 ns | 10.42 / 11.65 ns |
+| 2 | 2.35, 2.65 | 327.3 µs | 326.9 µs | 18.16 / 11.67 ns | 10.43 / 11.66 ns |
+| 3 | 2.87, 2.27 | 329.8 µs | 328.5 µs | 10.49 / 11.63 ns | 10.53 / 11.75 ns |
+| 4 | 3.19, 2.58 | 327.6 µs | 338.1 µs | 10.61 / 11.75 ns | 10.55 / 11.59 ns |
+
+(Means. Get by id allocates 4.05 KB and the hits 0 B in every round on both sides.)
+
+- Medians: get by id 327.7 µs (branch) against 328.7 µs (`main`); sync hit 10.48 against
+  10.55 ns; async hit 11.66 against 11.68 ns. **Passes,** with a caveat: `main`'s round 2 sync hit
+  (18.16 ns) is an outlier that raises `main`'s sync median; without it `main`'s three rounds are
+  10.46 to 10.61 ns, against the branch's 10.42 to 10.55 ns, so the sync hit is level, not faster.
+- These numbers were taken at `eef4d7d`. The later fix round guards the flush writes and checks the
+  guard once more on a `Get` miss; the get-by-id gate was not rerun after it (no new benchmark runs
+  were allowed in that round).

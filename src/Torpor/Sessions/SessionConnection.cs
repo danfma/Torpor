@@ -35,8 +35,16 @@ internal sealed class SessionConnection : IDisposable, IAsyncDisposable
     private DbTransaction? _transaction;
     private bool _opened;
     private bool _disposed;
+    private OpenReaderGuard _guard;
 
     public SessionConnection(DbDataSource dataSource) => _dataSource = dataSource;
+
+    /// <summary>
+    /// Gets the guard of the statement executing on this connection (ADR-0006, Decision 11), by
+    /// reference: the connection owns it, and the session, its transactions and its queries check
+    /// it.
+    /// </summary>
+    public ref OpenReaderGuard Guard => ref _guard;
 
     /// <summary>Gets a value indicating whether commands join a transaction.</summary>
     public bool InTransaction => _transaction is not null;

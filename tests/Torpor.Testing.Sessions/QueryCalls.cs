@@ -23,6 +23,24 @@ public static class QueryCalls
         CancellationToken cancellationToken = default
     ) => api == SessionApi.Sync ? query.List<T>() : await query.ListAsync<T>(cancellationToken);
 
+    public static async ValueTask<TResult?> UniqueResult<TResult>(
+        this ISQLQuery<TResult> query,
+        SessionApi api,
+        CancellationToken cancellationToken = default
+    )
+        where TResult : class =>
+        api == SessionApi.Sync
+            ? query.UniqueResult()
+            : await query.UniqueResultAsync(cancellationToken);
+
+    public static async ValueTask<IList<TResult>> List<TResult>(
+        this ISQLQuery<TResult> query,
+        SessionApi api,
+        CancellationToken cancellationToken = default
+    )
+        where TResult : class =>
+        api == SessionApi.Sync ? query.List() : await query.ListAsync(cancellationToken);
+
     public static async ValueTask<int> ExecuteUpdate(
         this ISQLQuery query,
         SessionApi api,

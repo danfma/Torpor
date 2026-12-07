@@ -69,6 +69,29 @@ internal sealed class FakeDatabase(bool supportsBatches = false)
         ReaderFailure failure
     ) => _results.Enqueue(new RowReader(columns, failure: failure));
 
+    /// <summary>
+    /// Scripts the next query to return several rows of the same columns: the first row's names
+    /// and values, then the values of each next row.
+    /// </summary>
+    /// <param name="first">The first row's columns.</param>
+    /// <param name="next">The values of the rows after it, in column order.</param>
+    /// <param name="failsAtRow">The row (counting from 1) whose read throws; 0 for none.</param>
+    /// <param name="cancelsAfterFirstRow">A source cancelled once the first row was read.</param>
+    public void ReturnsRows(
+        IReadOnlyList<(string Name, object? Value)> first,
+        IReadOnlyList<object?[]> next,
+        int failsAtRow = 0,
+        CancellationTokenSource? cancelsAfterFirstRow = null
+    ) =>
+        _results.Enqueue(
+            new RowReader(
+                first,
+                nextRows: next,
+                failsAtRow: failsAtRow,
+                cancelsAfterFirstRow: cancelsAfterFirstRow
+            )
+        );
+
     /// <summary>Scripts the next query to return no row, and no column.</summary>
     public void ReturnsNoRow() => _results.Enqueue(new RowReader([], hasRow: false));
 

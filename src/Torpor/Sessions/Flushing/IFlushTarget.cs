@@ -45,7 +45,8 @@ internal interface IFlushTarget
 
     /// <summary>
     /// Commits the implicit transaction and accepts the writes it holds. A failed commit discards
-    /// the session, as after a flush.
+    /// the session, as after a flush; so does a transaction that is no longer active, which throws
+    /// instead of committing nothing silently.
     /// </summary>
     void CommitImplicitTransaction();
 

@@ -1,0 +1,103 @@
+using System;
+using System.Data.Common;
+using System.Threading;
+using Ordering.Domain.Orders;
+using Ordering.Persistence.Orders;
+using Torpor.Sessions;
+using Torpor.Sql;
+using Torpor.Sql.Binding;
+
+namespace Torpor.Samples.Tests.Sessions.Fakes;
+
+/// <summary>
+/// The generated <see cref="OrderPersistence"/> with a hook that runs inside <c>Hydrate</c>, as a
+/// converter that calls back into the session would. The hook flows with the test's execution
+/// context, so parallel tests do not see each other's hooks.
+/// </summary>
+internal sealed class HookedOrderPersistence : IEntityPersistence<Order, OrderId, OrderSnapshot>
+{
+    private static readonly AsyncLocal<Action?> Hook = new();
+    private static readonly AsyncLocal<Action?> BindHook = new();
+
+    public static EntityShape Shape => Generated<OrderPersistence>.Shape;
+
+    /// <summary>Sets the action <c>Hydrate</c> runs before it hydrates, or clears it.</summary>
+    public static Action? DuringHydrate
+    {
+        get => Hook.Value;
+        set => Hook.Value = value;
+    }
+
+    /// <summary>
+    /// Sets the action <c>BindInsert</c> runs before it binds, as a <c>ToProvider</c> converter that
+    /// calls back into the session would, or clears it.
+    /// </summary>
+    public static Action? DuringBindInsert
+    {
+        get => BindHook.Value;
+        set => BindHook.Value = value;
+    }
+
+    public static OrderId ReadId<TColumns>(DbDataReader reader, TColumns columns)
+        where TColumns : struct, IColumnMap => Generated<OrderPersistence>.ReadId(reader, columns);
+
+    public static Order Hydrate<TColumns>(DbDataReader reader, TColumns columns, OrderId id)
+        where TColumns : struct, IColumnMap
+    {
+        DuringHydrate?.Invoke();
+
+        return Generated<OrderPersistence>.Hydrate(reader, columns, id);
+    }
+
+    public static OrderSnapshot Capture(Order entity) =>
+        Generated<OrderPersistence>.Capture(entity);
+
+    public static OrderId IdOf(Order entity) => Generated<OrderPersistence>.IdOf(entity);
+
+    public static ColumnSet Changes(Order entity, in OrderSnapshot snapshot) =>
+        Generated<OrderPersistence>.Changes(entity, snapshot);
+
+    public static void BindId(OrderId id, ParameterSink sink) =>
+        Generated<OrderPersistence>.BindId(id, sink);
+
+    public static void BindInsert(Order entity, ParameterSink sink)
+    {
+        DuringBindInsert?.Invoke();
+        Generated<OrderPersistence>.BindInsert(entity, sink);
+    }
+
+    public static void BindUpdate(Order entity, ColumnSet changes, ParameterSink sink) =>
+        Generated<OrderPersistence>.BindUpdate(entity, changes, sink);
+
+    public static void Verify() => Generated<OrderPersistence>.Verify();
+
+    /// <summary>Reaches the generated persistence's static members, which it implements explicitly.</summary>
+    private static class Generated<TPersistence>
+        where TPersistence : IEntityPersistence<Order, OrderId, OrderSnapshot>
+    {
+        public static EntityShape Shape => TPersistence.Shape;
+
+        public static OrderId ReadId<TColumns>(DbDataReader reader, TColumns columns)
+            where TColumns : struct, IColumnMap => TPersistence.ReadId(reader, columns);
+
+        public static Order Hydrate<TColumns>(DbDataReader reader, TColumns columns, OrderId id)
+            where TColumns : struct, IColumnMap => TPersistence.Hydrate(reader, columns, id);
+
+        public static OrderSnapshot Capture(Order entity) => TPersistence.Capture(entity);
+
+        public static OrderId IdOf(Order entity) => TPersistence.IdOf(entity);
+
+        public static ColumnSet Changes(Order entity, in OrderSnapshot snapshot) =>
+            TPersistence.Changes(entity, snapshot);
+
+        public static void BindId(OrderId id, ParameterSink sink) => TPersistence.BindId(id, sink);
+
+        public static void BindInsert(Order entity, ParameterSink sink) =>
+            TPersistence.BindInsert(entity, sink);
+
+        public static void BindUpdate(Order entity, ColumnSet changes, ParameterSink sink) =>
+            TPersistence.BindUpdate(entity, changes, sink);
+
+        public static void Verify() => TPersistence.Verify();
+    }
+}

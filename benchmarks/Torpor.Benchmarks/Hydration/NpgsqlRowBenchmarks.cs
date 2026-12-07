@@ -9,7 +9,11 @@ using Ordering.Domain.Orders;
 using Ordering.Domain.Pricing;
 using Ordering.Persistence.Orders;
 using Torpor.Benchmarks.Database;
+using Torpor.Sessions;
+using Torpor.Sessions.Tracking;
 using Torpor.Sql;
+using Torpor.Sql.Binding;
+using Torpor.Sql.Dialects;
 
 namespace Torpor.Benchmarks.Hydration;
 
@@ -48,6 +52,10 @@ public class NpgsqlRowBenchmarks : IDisposable
         OrderSnapshot,
         OrderPersistence
     >(OtherOrders);
+
+    // The real tracker, typed as AddEntity reaches it, holding the same orders; it measures the
+    // staged path, whose staging set is opened and dropped around each row.
+    private readonly EntityTracker<Order> _tracker = TrackerOf(OtherOrders);
 
     // The hand-written identity map, holding the same orders as the replica's.
     private readonly Dictionary<OrderId, Order> _identityMap = IdentityMapOf(OtherOrders);
@@ -96,6 +104,9 @@ public class NpgsqlRowBenchmarks : IDisposable
         VerifyHydrated("Hand-written on NpgsqlDataReader", HandWrittenNpgsqlReader());
         VerifyHydrated("Hand-written on DbDataReader", HandWrittenDbDataReader());
         VerifyHydrated("Hand-written tracked on DbDataReader", HandWrittenTracked());
+        VerifyHydrated("Hand-written tracked through a ColumnMap", HandWrittenTrackedColumnMap());
+        VerifyHydrated("Torpor's query path without the probe", TorporMaterializeWithoutProbe());
+        VerifyHydrated("Torpor's staged query path", TorporMaterializeStaged());
     }
 
     /// <summary>
@@ -138,6 +149,35 @@ public class NpgsqlRowBenchmarks : IDisposable
     [Benchmark]
     public Order TorporMaterialize() => _loader.Materialize(_row, _columnMap, out _);
 
+    /// <summary>
+    /// <see cref="TorporMaterialize"/> without the probe (a replica): <c>TorporMaterialize</c>
+    /// minus this row is Torpor's probe, measured like the hand-written probe
+    /// (<see cref="HandWrittenTrackedColumnMap"/> minus the hand-written row), with the virtual call
+    /// and the shared code on both sides of the subtraction.
+    /// </summary>
+    [Benchmark]
+    public Order TorporMaterializeWithoutProbe() =>
+        _loader.MaterializeWithoutProbe(_row, _columnMap);
+
+    /// <summary>
+    /// The real tracker's staged path (ADR-0006, Decision 9), as a query outside an explicit
+    /// transaction runs it, per row: the staging set is opened, the row probes the identity map and
+    /// the set, is hydrated, probes the map again, is captured and staged, and the set is dropped.
+    /// Dropping instead of publishing keeps the row a miss on every call; a real call opens and
+    /// closes the set once, not per row.
+    /// </summary>
+    [Benchmark]
+    public Order TorporMaterializeStaged()
+    {
+        _tracker.OpenStaging();
+
+        var order = _tracker.MaterializeStaged(_row, _columnMap, out _);
+
+        _tracker.DropStaged();
+
+        return order;
+    }
+
     /// <summary>Hand-written, built like the generated code, on the sealed <see cref="NpgsqlDataReader"/>.</summary>
     [Benchmark]
     public Order HandWrittenNpgsqlReader() => HandWrittenHydration.ReadIdAndHydrate(_reader);
@@ -158,6 +198,15 @@ public class NpgsqlRowBenchmarks : IDisposable
     [Benchmark]
     public Order HandWrittenTracked() =>
         HandWrittenHydration.ReadIdProbeAndHydrate(_row, _identityMap);
+
+    /// <summary>
+    /// The baseline of <see cref="TorporMaterialize"/> since Phase 5 slice B: <see cref="HandWrittenTracked"/>
+    /// reading every ordinal through the same <see cref="ColumnMap"/>, so the gate compares the
+    /// tracker against hand-written code doing the same work.
+    /// </summary>
+    [Benchmark]
+    public Order HandWrittenTrackedColumnMap() =>
+        HandWrittenHydration.ReadIdProbeAndHydrate(_row, _columnMap, _identityMap);
 
     // One row per getter, each through DbDataReader as the generated code calls it: column 0 is
     // uuid, 1 text, 3 nullable text, 4 timestamptz, 5 integer and 6 numeric.
@@ -227,6 +276,25 @@ public class NpgsqlRowBenchmarks : IDisposable
         }
 
         return orders;
+    }
+
+    private static EntityTracker<Order> TrackerOf(Order[] orders)
+    {
+        var model = new EntityModel<Order, OrderId, OrderSnapshot, OrderPersistence>();
+        var tracker = model.CreateTracker(
+            new EntityStatements(
+                model.Shape,
+                PostgreSqlDialect.Instance,
+                PlaceholderStyle.Positional
+            )
+        );
+
+        foreach (var order in orders)
+        {
+            tracker.Add(order);
+        }
+
+        return tracker;
     }
 
     private static Dictionary<OrderId, Order> IdentityMapOf(Order[] orders)

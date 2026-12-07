@@ -407,7 +407,7 @@ public sealed class QueryCommandTests
         new(connection, connection.CreateCommand(), new UserTransaction());
 
     private static SessionTransaction Begin(SessionConnection connection) =>
-        new(new DetachingOwner(connection), connection.BeginTransaction());
+        new(new DetachingOwner(connection), connection, connection.BeginTransaction());
 
     /// <summary>Reads with a recording reaction, which stands for any reaction.</summary>
     private static async ValueTask<int> Read(

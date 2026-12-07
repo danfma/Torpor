@@ -19,6 +19,8 @@ internal sealed class TestOrigin(
 
     public IFlushTarget Flushing => flushing;
 
+    public bool InExplicitTransaction => Transactions.Current is not null;
+
     public void ThrowIfUnusable() { }
 
     public QueryExecution ExecutionFor(StatementKind kind) => execution;

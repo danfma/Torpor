@@ -1,6 +1,8 @@
+using System;
 using System.Data.Common;
 using System.Globalization;
 using System.Runtime.CompilerServices;
+using System.Threading;
 using Torpor.Sessions;
 using Torpor.Sessions.Tracking;
 using Torpor.Sql;
@@ -42,6 +44,52 @@ internal sealed class WidgetPersistence : IEntityPersistence<Widget, string, Wid
 
     public static ColumnSet Changes(Widget entity, in WidgetSnapshot snapshot) =>
         entity.Name == snapshot.Name ? default : default(ColumnSet).With(1);
+
+    public static void BindId(string id, ParameterSink sink) { }
+
+    public static void BindInsert(Widget entity, ParameterSink sink) { }
+
+    public static void BindUpdate(Widget entity, ColumnSet changes, ParameterSink sink) { }
+
+    public static void Verify() { }
+}
+
+/// <summary>
+/// <see cref="WidgetPersistence"/> with a hook that runs inside <c>Hydrate</c>, after the probes
+/// missed, as a converter that calls back into the session would (ADR-0006, Decision 9, the
+/// re-entrancy window). The hook flows with the test's execution context, so parallel tests do not
+/// see each other's hooks.
+/// </summary>
+internal sealed class HookedWidgetPersistence : IEntityPersistence<Widget, string, WidgetSnapshot>
+{
+    private static readonly AsyncLocal<Action<string>?> Hook = new();
+
+    public static EntityShape Shape => WidgetPersistence.Shape;
+
+    /// <summary>Sets the action <c>Hydrate</c> runs with the row's key, or clears it.</summary>
+    public static Action<string>? DuringHydrate
+    {
+        get => Hook.Value;
+        set => Hook.Value = value;
+    }
+
+    public static string ReadId<TColumns>(DbDataReader reader, TColumns columns)
+        where TColumns : struct, IColumnMap => WidgetPersistence.ReadId(reader, columns);
+
+    public static Widget Hydrate<TColumns>(DbDataReader reader, TColumns columns, string id)
+        where TColumns : struct, IColumnMap
+    {
+        DuringHydrate?.Invoke(id);
+
+        return WidgetPersistence.Hydrate(reader, columns, id);
+    }
+
+    public static WidgetSnapshot Capture(Widget entity) => WidgetPersistence.Capture(entity);
+
+    public static string IdOf(Widget entity) => entity.Id;
+
+    public static ColumnSet Changes(Widget entity, in WidgetSnapshot snapshot) =>
+        WidgetPersistence.Changes(entity, snapshot);
 
     public static void BindId(string id, ParameterSink sink) { }
 
@@ -97,6 +145,11 @@ internal static class Widgets
             Statements(WidgetPersistence.Shape)
         );
 
+    public static EntityTracker<Widget, string> NewHookedTracker() =>
+        new EntityTracker<Widget, string, WidgetSnapshot, HookedWidgetPersistence>(
+            Statements(HookedWidgetPersistence.Shape)
+        );
+
     public static EntityTracker<Gadget, int> NewGadgetTracker() =>
         new EntityTracker<Gadget, int, WidgetSnapshot, GadgetPersistence>(
             Statements(GadgetPersistence.Shape)
@@ -106,6 +159,15 @@ internal static class Widgets
     public static TEntity Row<TEntity>(EntityTracker<TEntity> tracker, string? id, string? name)
         where TEntity : class =>
         tracker.Materialize(new OneRowReader(["name", "id"], [name, id]), Map(1, 0), out _);
+
+    /// <summary><see cref="Row"/> read by the call that owns the tracker's open staging set.</summary>
+    public static TEntity StagedRow<TEntity>(
+        EntityTracker<TEntity> tracker,
+        string? id,
+        string? name
+    )
+        where TEntity : class =>
+        tracker.MaterializeStaged(new OneRowReader(["name", "id"], [name, id]), Map(1, 0), out _);
 
     public static ColumnMap Map(params int[] readerOrdinals) => NewColumnMap(readerOrdinals);
 

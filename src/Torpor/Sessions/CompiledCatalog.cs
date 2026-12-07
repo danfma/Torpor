@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using Torpor.Conversion;
 using Torpor.Mapping;
 using Torpor.Sessions.Tracking;
+using Torpor.Sql;
 using Torpor.Sql.Providers;
 
 namespace Torpor.Sessions;
@@ -52,6 +53,11 @@ internal sealed class CompiledCatalog
         // The slot of TEntity only ever holds a model of TEntity, so this cast cannot fail.
         return (EntityTracker<TEntity>)entity.Model.CreateTracker(entity.Statements);
     }
+
+    /// <summary>Gets the column maps of an entity's query results.</summary>
+    /// <exception cref="InvalidOperationException">The entity is not registered.</exception>
+    public EntityColumnMapCache ColumnMapsOf<TEntity>()
+        where TEntity : class => EntityAt<TEntity>().ColumnMaps;
 
     /// <summary>Creates the error for a caller that named another identifier type for a registered entity.</summary>
     /// <returns>The exception, naming both identifier types.</returns>

@@ -109,7 +109,10 @@ internal static class QueryRun
     }
 
     /// <summary>
-    /// Picks the execution and runs its first hook, disposing the command when either fails, so
+    /// Refuses a statement while another one of the session is executing (a converter calling
+    /// back into the session, ADR-0006, Decision 11), before the flush hook can touch the running
+    /// call's transaction; then picks the execution and runs its first hook, disposing the command
+    /// when any of them fails, so
     /// the command is owned from the start.
     /// </summary>
     private static (QueryExecution Execution, bool Scoped, QueryCommand Query) Begin(
@@ -120,6 +123,8 @@ internal static class QueryRun
     {
         try
         {
+            origin.Connection.Guard.ThrowIfReading();
+
             var execution = origin.ExecutionFor(kind);
             var scoped = execution.BeforeStatement(origin.Flushing);
 
@@ -137,7 +142,10 @@ internal static class QueryRun
         }
     }
 
-    /// <summary>Picks the execution, disposing the command if that fails.</summary>
+    /// <summary>
+    /// Refuses a statement while another one is executing, then picks the execution, disposing the
+    /// command if either fails.
+    /// </summary>
     private static QueryExecution ExecutionOrDispose(
         IQueryOrigin origin,
         DbCommand command,
@@ -146,6 +154,8 @@ internal static class QueryRun
     {
         try
         {
+            origin.Connection.Guard.ThrowIfReading();
+
             return origin.ExecutionFor(kind);
         }
         catch

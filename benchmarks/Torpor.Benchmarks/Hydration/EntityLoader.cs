@@ -21,4 +21,11 @@ internal abstract class EntityLoader<TEntity, TId>
     /// resolved <see cref="ColumnMap"/>.
     /// </summary>
     public abstract TEntity Materialize(DbDataReader reader, ColumnMap columns, out bool added);
+
+    /// <summary>
+    /// <see cref="Materialize"/> without the identity-map probe: the same shared code, virtual call
+    /// and hydration, so <c>Materialize</c> minus this row is the probe alone, measured like the
+    /// hand-written probe.
+    /// </summary>
+    public abstract TEntity MaterializeWithoutProbe(DbDataReader reader, ColumnMap columns);
 }

@@ -60,6 +60,45 @@ internal sealed class ImplicitTransaction
             return;
         }
 
+        CommitCore(transaction);
+    }
+
+    /// <summary>
+    /// Commits the transaction a native statement's call began around itself (ADR-0006,
+    /// Decision 9). Unlike <see cref="Commit"/>, a transaction that is gone is an error, never a
+    /// no-op: the call's writes and its statement were meant to commit together, so a missing
+    /// transaction means they did not, and the session is discarded.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">No transaction is active any more.</exception>
+    public void CommitBegun()
+    {
+        if (_transaction is not { } transaction)
+        {
+            _discardSession();
+
+            throw Gone();
+        }
+
+        CommitCore(transaction);
+    }
+
+    /// <summary>Commits the transaction a native statement's call began, asynchronously; see <see cref="CommitBegun"/>.</summary>
+    /// <param name="cancellationToken">Cancels the operation.</param>
+    /// <returns>A task that completes when the transaction is committed.</returns>
+    public ValueTask CommitBegunAsync(CancellationToken cancellationToken)
+    {
+        if (_transaction is not { } transaction)
+        {
+            _discardSession();
+
+            return ValueTask.FromException(Gone());
+        }
+
+        return CommitCoreAsync(transaction, cancellationToken);
+    }
+
+    private void CommitCore(DbTransaction transaction)
+    {
         try
         {
             transaction.Commit();
@@ -79,13 +118,16 @@ internal sealed class ImplicitTransaction
     /// <summary>Commits the transaction asynchronously, if this flush began one.</summary>
     /// <param name="cancellationToken">Cancels the operation.</param>
     /// <returns>A task that completes when the transaction is committed.</returns>
-    public async ValueTask CommitAsync(CancellationToken cancellationToken)
-    {
-        if (_transaction is not { } transaction)
-        {
-            return;
-        }
+    public ValueTask CommitAsync(CancellationToken cancellationToken) =>
+        _transaction is { } transaction
+            ? CommitCoreAsync(transaction, cancellationToken)
+            : ValueTask.CompletedTask;
 
+    private async ValueTask CommitCoreAsync(
+        DbTransaction transaction,
+        CancellationToken cancellationToken
+    )
+    {
         try
         {
             await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
@@ -182,4 +224,13 @@ internal sealed class ImplicitTransaction
             // See End: disposing is best-effort once the outcome is decided.
         }
     }
+
+    /// <summary>
+    /// The error of a call whose transaction is gone before its commit; the caller discards the
+    /// session first, as after a failed commit, because the outcome is unknown.
+    /// </summary>
+    private static InvalidOperationException Gone() =>
+        new(
+            "The transaction this call began around its writes and its statement is no longer active, so nothing was committed. The session must be discarded."
+        );
 }
