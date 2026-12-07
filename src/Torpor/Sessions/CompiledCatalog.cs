@@ -24,10 +24,22 @@ internal sealed class CompiledCatalog
     {
         _entities = entities;
         Conversions = conversions;
+
+        foreach (var entity in entities)
+        {
+            if (entity?.Model.Shape.IsTenantScoped == true)
+            {
+                HasTenantMappings = true;
+
+                break;
+            }
+        }
     }
 
     /// <summary>Gets the number of entity slots a session must hold.</summary>
     public int SlotCount => _entities.Length;
+
+    public bool HasTenantMappings { get; }
 
     /// <summary>Gets the value conversions of the factory: parameters, scalars and projection members.</summary>
     public ValueConversions Conversions { get; }
@@ -123,6 +135,7 @@ internal sealed class CompiledCatalog
         var registrations = catalog.Models;
 
         VerifyAll(registrations);
+        VerifyAssociationOwnership(registrations);
 
         var ranks = FlushRanks.Of(registrations);
         var collections = CollectionEdges.Of(registrations);
@@ -146,5 +159,43 @@ internal sealed class CompiledCatalog
         }
 
         return new CompiledCatalog(entities, catalog.BuildConversions());
+    }
+
+    private static void VerifyAssociationOwnership(ReadOnlySpan<EntityModel?> models)
+    {
+        foreach (var owner in models)
+        {
+            if (owner is null || owner.Shape.IsTenantScoped)
+            {
+                continue;
+            }
+
+            foreach (var edge in owner.Associations.ManyToOne)
+            {
+                VerifyGlobalTarget(owner, edge.Target, models);
+            }
+
+            foreach (var edge in owner.Associations.OneToMany)
+            {
+                VerifyGlobalTarget(owner, edge.Child, models);
+            }
+        }
+    }
+
+    private static void VerifyGlobalTarget(
+        EntityModel owner,
+        Type target,
+        ReadOnlySpan<EntityModel?> models
+    )
+    {
+        foreach (var candidate in models)
+        {
+            if (candidate is { Shape.IsTenantScoped: true } && candidate.EntityType == target)
+            {
+                throw new InvalidOperationException(
+                    $"Global entity '{owner.EntityName}' cannot associate with tenant-scoped entity '{candidate.EntityName}'."
+                );
+            }
+        }
     }
 }

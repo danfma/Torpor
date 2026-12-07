@@ -70,7 +70,7 @@ internal abstract class EntityTracker
     /// they affect. A flush that may write such a type goes through the implicit transaction, so a
     /// stale write can be rolled back.
     /// </summary>
-    public virtual bool IsVersioned => false;
+    public virtual bool HasCheckedRows => false;
 
     /// <summary>
     /// Tells whether the execution must look at the rows a write affected: the entity type is
@@ -87,9 +87,9 @@ internal abstract class EntityTracker
     /// </summary>
     /// <param name="write">The write that was sent.</param>
     /// <param name="affected">The rows the statement affected.</param>
-    /// <exception cref="StaleObjectStateException">The versioned write found no row.</exception>
+    /// <exception cref="StaleObjectStateException">The checked write found no row.</exception>
     /// <exception cref="InvalidOperationException">
-    /// The provider did not report affected rows for the versioned write (a contract violation).
+    /// The provider did not report affected rows for the checked write (a contract violation).
     /// </exception>
     public virtual void VerifyAffected(in PendingWrite write, int affected) { }
 
@@ -313,13 +313,15 @@ internal abstract class EntityTracker<TEntity, TId> : EntityTracker<TEntity>
 /// The tracker closed over the generated persistence: every call through
 /// <typeparamref name="TPersistence"/> is static, so its loops are monomorphic.
 /// </summary>
-internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
+internal class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwnership>
     : EntityTracker<TEntity, TId>
     where TEntity : class
     where TId : notnull, IEquatable<TId>
     where TSnapshot : struct
     where TPersistence : IEntityPersistence<TEntity, TId, TSnapshot>
+    where TOwnership : struct, IEntityOwnership<TEntity>
 {
+    private readonly TOwnership _ownership;
     private readonly EntityStatements _statements;
     private readonly AssociationLoaders _loaders;
     private readonly EntityEntryTable<TEntity, TId, TSnapshot> _entries = new();
@@ -329,18 +331,24 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
     private StagedEntities<TEntity, TId, TSnapshot>? _staged;
     private int _pendingWrites;
 
-    public EntityTracker(EntityStatements statements, int flushRank, AssociationLoaders loaders)
+    public EntityTracker(
+        EntityStatements statements,
+        int flushRank,
+        AssociationLoaders loaders,
+        TOwnership ownership
+    )
         : base(flushRank)
     {
         _statements = statements;
         _loaders = loaders;
+        _ownership = ownership;
     }
 
     public override bool HasCollections => _hasCollections;
 
-    public override bool IsVersioned => _isVersioned;
+    public override bool HasCheckedRows => _isVersioned || _ownership.ChecksRows;
 
-    public override bool ChecksRows(WriteKind kind) => _isVersioned && kind != WriteKind.Insert;
+    public override bool ChecksRows(WriteKind kind) => HasCheckedRows && kind != WriteKind.Insert;
 
     public override void VerifyAffected(in PendingWrite write, int affected)
     {
@@ -352,7 +360,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
         if (affected < 0)
         {
             throw new InvalidOperationException(
-                $"The database provider did not report the rows affected by the write of {typeof(TEntity)}, so its version cannot be checked. A provider must report affected rows for a versioned type (DatabaseProvider)."
+                $"The database provider did not report the rows affected by the write of {typeof(TEntity)}, so its tenant or version cannot be checked. A provider must report affected rows for a checked type (DatabaseProvider)."
             );
         }
 
@@ -379,12 +387,16 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
     public override void PrepareSelectById(TId id, DbCommand command, IParameterBinder binder)
     {
         command.CommandText = _statements.SelectById;
-        TPersistence.BindId(id, new ParameterSink(command.Parameters, binder));
+        var sink = new ParameterSink(command.Parameters, binder);
+
+        TPersistence.BindId(id, sink);
+        _ownership.Bind(sink);
     }
 
     public override TEntity? Load(DbDataReader reader, TId requestedId)
     {
         var columns = default(OrderedColumns);
+        _ownership.VerifyRow(reader, columns);
         var id = TPersistence.ReadId(reader, columns) ?? throw NullKey();
 
         // Get already probed requestedId, so only a different key needs a second probe.
@@ -409,6 +421,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
         out bool added
     )
     {
+        _ownership.VerifyRow(reader, columns);
         var id = TPersistence.ReadId(reader, columns) ?? throw NullKey();
 
         if (_entries.TryFindIndex(id, out var index))
@@ -436,6 +449,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
             ? open
             : throw new InvalidOperationException("No staging set is open for this query.");
 
+        _ownership.VerifyRow(reader, columns);
         var id = TPersistence.ReadId(reader, columns) ?? throw NullKey();
 
         if (_entries.TryFindIndex(id, out var index))
@@ -463,6 +477,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
             for (var index = 0; index < staged.Count; index++)
             {
                 var id = staged.At(index).Id;
+                _ownership.Ensure(staged.At(index).Entity, false, "publish");
 
                 if (_entries.TryFindIndex(id, out _))
                 {
@@ -491,6 +506,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
 
         if (!_entries.TryFindIndex(id, out var index))
         {
+            _ownership.Ensure(entity, true, "add");
             ThrowIfStaged(id, "add");
 
             // Attached before the entry exists: attaching can refuse the entity (a list shared with
@@ -500,6 +516,8 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
 
             return;
         }
+
+        _ownership.Ensure(entity, false, "add");
 
         if (!ReferenceEquals(_entries.EntityAt(index), entity))
         {
@@ -520,6 +538,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
     public override bool Delete(TEntity entity)
     {
         ArgumentNullException.ThrowIfNull(entity);
+        _ownership.Ensure(entity, false, "delete");
 
         var id = TPersistence.IdOf(entity);
 
@@ -656,6 +675,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
     )
     {
         var entity = _entries.EntityAt(write.Index);
+        _ownership.Ensure(entity, false, "write binding");
         var sink = new ParameterSink(parameters, binder);
 
         switch (write.Kind)
@@ -666,6 +686,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
                 return _statements.Insert;
             case WriteKind.Update:
                 TPersistence.BindUpdate(entity, write.Changes, sink);
+                _ownership.Bind(sink);
 
                 return _statements.Update(write.Changes);
             case WriteKind.Delete:
@@ -673,6 +694,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
                 // and Forget clears the entity, which is why the table stores the id.
                 TPersistence.BindId(_entries.IdAt(write.Index), sink);
                 TPersistence.BindVersion(entity, sink);
+                _ownership.Bind(sink);
 
                 return _statements.Delete;
             default:
@@ -734,6 +756,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
         where TColumns : struct, IColumnMap
     {
         var entity = TPersistence.Hydrate(reader, columns, id);
+        _ownership.Ensure(entity, false, "load");
 
         TPersistence.AttachLoaders(entity, _loaders, EntityOrigin.Loaded);
 
@@ -748,6 +771,11 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
     private bool NeedsWrite(WriteKind kind, int index, out PendingWrite write)
     {
         var state = _entries.StateAt(index);
+
+        if (state is EntryState.New or EntryState.Loaded or EntryState.Removed)
+        {
+            _ownership.Ensure(_entries.EntityAt(index), false, "flush");
+        }
 
         switch (kind)
         {

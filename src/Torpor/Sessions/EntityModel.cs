@@ -121,8 +121,33 @@ internal sealed class EntityModel<TEntity, TId, TSnapshot, TPersistence> : Entit
         EntityStatements statements,
         int flushRank,
         ILoaderSession session
-    ) =>
-        new EntityTracker<TEntity, TId, TSnapshot, TPersistence>(
+    )
+    {
+        if (Shape.IsTenantScoped)
+        {
+            var tenant = session is ISession { TenantIdentifier: { } bound }
+                ? bound
+                : throw new InvalidOperationException(
+                    "An explicit global session cannot access tenant-scoped entities."
+                );
+
+            if (!Associations.IsEmpty)
+            {
+                throw new NotSupportedException(
+                    "Tenant-scoped collections, cascades and lazy references require slice C."
+                );
+            }
+
+            return new EntityTracker<
+                TEntity,
+                TId,
+                TSnapshot,
+                TPersistence,
+                ColumnOwnership<TEntity, TId, TSnapshot, TPersistence>
+            >(statements, flushRank, AssociationLoaders.None, new(tenant.Value));
+        }
+
+        return new EntityTracker<TEntity, TId, TSnapshot, TPersistence>(
             statements,
             flushRank,
             AssociationLoaders.For(
@@ -132,6 +157,7 @@ internal sealed class EntityModel<TEntity, TId, TSnapshot, TPersistence> : Entit
                 CollectionSupportOf(statements)
             )
         );
+    }
 
     private CollectionSupport? CollectionSupportOf(EntityStatements statements) =>
         Associations.HasCollections

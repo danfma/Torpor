@@ -43,6 +43,8 @@ public sealed class EntityTrackerLoadTests
     /// <summary>A hand-written persistence whose key reads as null, as a broken converter could.</summary>
     private sealed class NullKeyPersistence : IEntityPersistence<Widget, string, WidgetSnapshot>
     {
+        public static void EnsureTenant(Widget entity, Guid tenant, bool fill, string operation) { }
+
         public static EntityShape Shape { get; } = EntityShape.Create("widgets", ["id"], ["id"]);
 
         public static string ReadId<TColumns>(DbDataReader reader, TColumns columns)

@@ -163,6 +163,13 @@ public sealed class FlushRanksTests
     private sealed class Persistence<TEntity> : IEntityPersistence<TEntity, int, Snapshot>
         where TEntity : class, new()
     {
+        public static void EnsureTenant(
+            TEntity entity,
+            Guid tenant,
+            bool fill,
+            string operation
+        ) { }
+
         public static EntityShape Shape { get; } = EntityShape.Create("entities", ["id"], ["id"]);
 
         public static int ReadId<TColumns>(DbDataReader reader, TColumns columns)

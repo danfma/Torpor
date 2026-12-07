@@ -48,7 +48,7 @@ internal sealed class ScriptedBatch(ScriptedDriver driver) : DbBatch
 
     public override void Cancel() { }
 
-    protected override DbBatchCommand CreateDbBatchCommand() => new ScriptedBatchCommand();
+    protected override DbBatchCommand CreateDbBatchCommand() => new ScriptedBatchCommand(driver);
 
     protected override DbDataReader ExecuteDbDataReader(CommandBehavior behavior) =>
         throw new NotSupportedException();
@@ -58,14 +58,14 @@ internal sealed class ScriptedBatch(ScriptedDriver driver) : DbBatch
         CancellationToken cancellationToken
     ) => throw new NotSupportedException();
 
-    private sealed class ScriptedBatchCommand : DbBatchCommand
+    private sealed class ScriptedBatchCommand(ScriptedDriver driver) : DbBatchCommand
     {
         [AllowNull]
         public override string CommandText { get; set; } = "";
 
         public override CommandType CommandType { get; set; }
 
-        public override int RecordsAffected => 1;
+        public override int RecordsAffected => driver.BatchAffectedFor?.Invoke(this) ?? 1;
 
         protected override DbParameterCollection DbParameterCollection { get; } =
             new Conversion.Fakes.InertParameters();

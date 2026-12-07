@@ -184,6 +184,8 @@ public sealed class MappingCatalogTests
     private sealed class UnreachableShapePersistence
         : IEntityPersistence<Widget, int, WidgetSnapshot>
     {
+        public static void EnsureTenant(Widget entity, Guid tenant, bool fill, string operation) { }
+
         public static EntityShape Shape => throw new InvalidOperationException("shape built");
 
         public static int ReadId<TColumns>(DbDataReader reader, TColumns columns)
@@ -223,6 +225,8 @@ public sealed class MappingCatalogTests
 
     private sealed class NullShapePersistence : IEntityPersistence<Gadget, int, WidgetSnapshot>
     {
+        public static void EnsureTenant(Gadget entity, Guid tenant, bool fill, string operation) { }
+
         public static EntityShape Shape => null!;
 
         public static int ReadId<TColumns>(DbDataReader reader, TColumns columns)
@@ -262,6 +266,8 @@ public sealed class MappingCatalogTests
 
     private sealed class GadgetPersistence : IEntityPersistence<Gadget, int, WidgetSnapshot>
     {
+        public static void EnsureTenant(Gadget entity, Guid tenant, bool fill, string operation) { }
+
         public static EntityShape Shape { get; } = EntityShape.Create("gadgets", ["id"], ["id"]);
 
         public static int ReadId<TColumns>(DbDataReader reader, TColumns columns)
@@ -301,6 +307,13 @@ public sealed class MappingCatalogTests
 
     private sealed class SprocketPersistence : IEntityPersistence<Sprocket, int, WidgetSnapshot>
     {
+        public static void EnsureTenant(
+            Sprocket entity,
+            Guid tenant,
+            bool fill,
+            string operation
+        ) { }
+
         public static EntityShape Shape { get; } = EntityShape.Create("sprockets", ["id"], ["id"]);
 
         public static int ReadId<TColumns>(DbDataReader reader, TColumns columns)
@@ -340,6 +353,8 @@ public sealed class MappingCatalogTests
 
     private sealed class WidgetPersistence : IEntityPersistence<Widget, int, WidgetSnapshot>
     {
+        public static void EnsureTenant(Widget entity, Guid tenant, bool fill, string operation) { }
+
         public static EntityShape Shape { get; } = EntityShape.Create("widgets", ["id"], ["id"]);
 
         public static int ReadId<TColumns>(DbDataReader reader, TColumns columns)
@@ -380,6 +395,8 @@ public sealed class MappingCatalogTests
     /// <summary>Counts its verifications; only <see cref="VerifiesThroughTheClosedPersistence"/> compiles it.</summary>
     private sealed class GizmoPersistence : IEntityPersistence<Gizmo, int, WidgetSnapshot>
     {
+        public static void EnsureTenant(Gizmo entity, Guid tenant, bool fill, string operation) { }
+
         private static int _verifyCalls;
 
         public static int VerifyCalls => Volatile.Read(ref _verifyCalls);

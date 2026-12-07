@@ -201,6 +201,11 @@ internal sealed class MappingReader
 
                 break;
 
+            case TorporNames.TenantId:
+                AddTenant(root, chain.Modifiers);
+
+                break;
+
             case TorporNames.Component:
                 AddComponent(root);
 
@@ -319,7 +324,8 @@ internal sealed class MappingReader
         }
 
         var settings = ReadModifiers(modifiers, read, allowDeclaredOn: true);
-        var columnName = settings.Column ?? ColumnNaming.ColumnName(read.Name);
+        var columnName = settings.Column
+            ?? (kind == MemberKind.Tenant ? "tenant_id" : ColumnNaming.ColumnName(read.Name));
         var column = Column(read, columnName, settings);
 
         _members.Add(
@@ -333,6 +339,41 @@ internal sealed class MappingReader
                 EquatableArray.From([column])
             )
         );
+    }
+
+    private void AddTenant(DslCall root, IReadOnlyList<DslCall> modifiers)
+    {
+        var byName = root.Method.Parameters[0].Type.SpecialType == SpecialType.System_String;
+
+        if ((byName ? FieldTargetOf(root) : PropertyTargetOf(root, _entity)) is not { } target)
+        {
+            return;
+        }
+
+        if (_members.Any(member => member.IsTenant))
+        {
+            Report(MappingDiagnostics.MultipleTenants, root.Call, target.FieldName);
+        }
+
+        AddMember(MemberKind.Tenant, root, target, modifiers);
+
+        var member = _members.LastOrDefault(candidate =>
+            candidate.IsTenant && candidate.FieldName == target.FieldName
+        );
+        var isGuid = TypeDisplay.Qualified(target.FieldType) == "global::System.Guid";
+        var isValueObject =
+            !ProviderTypes.Contains(target.FieldType)
+            && IsEquatableToItself(target.FieldType)
+            && (target.FieldType is not INamedTypeSymbol { IsValueType: true, IsReadOnly: false });
+
+        if (
+            NonNullableDomainOf(target.FieldType) is not null
+            || member?.Columns[0].ProviderType != "global::System.Guid"
+            || (!isGuid && !(isValueObject && member.Columns[0].Conversion is not null))
+        )
+        {
+            Report(MappingDiagnostics.InvalidTenant, root.Call, target.FieldName);
+        }
     }
 
     /// <summary>

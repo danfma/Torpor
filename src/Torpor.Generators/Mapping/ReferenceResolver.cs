@@ -112,6 +112,19 @@ internal static class ReferenceResolver
             return null;
         }
 
+        if (map.Tenant is null && target.IsTenantScoped)
+        {
+            Report(
+                diagnostics,
+                MappingDiagnostics.GlobalToTenantAssociation,
+                reference,
+                map.EntityDisplayName,
+                target.Display
+            );
+
+            return null;
+        }
+
         if (Reaches(target.Identity, map.EntityIdentity, known))
         {
             Report(
@@ -166,6 +179,19 @@ internal static class ReferenceResolver
         var inverse = child.BackReferences.FirstOrDefault(back =>
             back.FieldName == collection.InverseField && back.TargetIdentity == map.EntityIdentity
         );
+
+        if (map.Tenant is null && child.IsTenantScoped)
+        {
+            diagnostics.Add(
+                new PipelineDiagnostic(
+                    MappingDiagnostics.GlobalToTenantAssociation,
+                    collection.Call,
+                    EquatableArray.From([map.EntityDisplayName, child.Display])
+                )
+            );
+
+            return null;
+        }
 
         if (inverse is null)
         {

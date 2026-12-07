@@ -59,13 +59,13 @@ public sealed class EntityShape
     public bool IsVersioned => VersionOrdinal >= 0;
 
     /// <summary>Gets the tenant column ordinal, or -1 for a global entity.</summary>
-    internal int TenantOrdinal { get; }
+    public int TenantOrdinal { get; }
 
     /// <summary>Gets the canonical tenant provider type, or null for a global entity.</summary>
-    internal Type? TenantProviderType { get; }
+    public Type? TenantProviderType { get; }
 
     /// <summary>Gets whether the shape requires column ownership.</summary>
-    internal bool IsTenantScoped => TenantOrdinal >= 0;
+    public bool IsTenantScoped => TenantOrdinal >= 0;
 
     /// <summary>Gets the name of the column at <paramref name="ordinal"/>.</summary>
     /// <param name="ordinal">The zero-based hydrate ordinal.</param>
@@ -111,7 +111,7 @@ public sealed class EntityShape
     /// <param name="tenantColumn">An optional tenant column, distinct from key and version.</param>
     /// <param name="tenantProviderType">Guid when a tenant column is supplied; null otherwise.</param>
     /// <returns>The immutable shape.</returns>
-    internal static EntityShape Create(
+    public static EntityShape Create(
         string table,
         ReadOnlySpan<string> columns,
         ReadOnlySpan<string> keyColumns,

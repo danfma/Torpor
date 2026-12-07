@@ -35,7 +35,7 @@ internal sealed class ScriptedCommand(ScriptedDriver driver) : DbCommand
     {
         driver.Execute(DbTransaction is not null);
 
-        return 1;
+        return driver.AffectedFor?.Invoke(this) ?? 1;
     }
 
     public override object ExecuteScalar() => throw new NotSupportedException();
@@ -48,7 +48,7 @@ internal sealed class ScriptedCommand(ScriptedDriver driver) : DbCommand
     {
         driver.Execute(DbTransaction is not null);
 
-        return new ScriptedReader(driver);
+        return driver.ReaderFor?.Invoke(this) ?? new ScriptedReader(driver);
     }
 
     protected override void Dispose(bool disposing)

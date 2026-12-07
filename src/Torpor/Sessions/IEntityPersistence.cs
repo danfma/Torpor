@@ -23,6 +23,13 @@ public interface IEntityPersistence<TEntity, TId, TSnapshot>
     /// <summary>Gets the table, columns and key of the entity.</summary>
     static abstract EntityShape Shape { get; }
 
+    /// <summary>Fills an unassigned new tenant member, or verifies its canonical ownership.</summary>
+    /// <param name="entity">The entity to admit or write.</param>
+    /// <param name="tenant">The fixed session uuid.</param>
+    /// <param name="fill">Whether an unassigned new member may be filled.</param>
+    /// <param name="operation">The operation for ownership diagnostics.</param>
+    static abstract void EnsureTenant(TEntity entity, Guid tenant, bool fill, string operation);
+
     /// <summary>
     /// Gets the associations of the entity: the many-to-one edges the session ranks flushes by and
     /// sizes its loaders from (ADR-0008). <see cref="EntityAssociations.None"/> for an entity that
@@ -80,6 +87,7 @@ public interface IEntityPersistence<TEntity, TId, TSnapshot>
     /// Binds the changed columns in ascending ordinal order, then the key. For a versioned shape
     /// (ADR-0010) it binds the next version after the changed columns and the current version after the
     /// key, in the order <c>EntityStatementSyntax.Update</c> numbers them.
+    /// Tenant ownership is never updatable; the tracker appends its canonical tenant after this method.
     /// </summary>
     /// <param name="entity">The entity.</param>
     /// <param name="changes">The columns to bind; must not be empty and never holds a key column.</param>

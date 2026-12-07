@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Data.Common;
 using System.Threading;
 
 namespace Torpor.Tests.Sessions.Fakes;
@@ -36,6 +37,20 @@ internal sealed class ScriptedDriver
     public int Rows { get; set; }
 
     public object? Scalar { get; set; }
+
+    public Func<DbCommand, DbDataReader>? ReaderFor { get; set; }
+
+    public Func<DbCommand, int>? AffectedFor { get; set; }
+
+    public Func<DbBatchCommand, int>? BatchAffectedFor { get; set; }
+
+    public int Commits { get; private set; }
+
+    public int Rollbacks { get; private set; }
+
+    public void Commit() => Commits++;
+
+    public void Rollback() => Rollbacks++;
 
     public Action? BeforeCommandCreation { get; set; }
 

@@ -1,4 +1,5 @@
 using System;
+using Torpor.Sessions.MultiTenancy;
 using Torpor.Sessions.Writes;
 using Torpor.Sql.Providers;
 
@@ -8,10 +9,17 @@ namespace Torpor.Sessions;
 /// Opens sessions over one database provider and one frozen set of mappings. Build it once at
 /// startup and share it: it is immutable after <see cref="Create"/> and thread-safe.
 /// </summary>
+/// <remarks>
+/// Mapping TenantId on any entity makes tenant-at-open mandatory. Unmarked entities remain global:
+/// applications must mark every tenant-owned entity. Native scalar/DTO SQL and ExecuteUpdate remain
+/// trusted, unfiltered escape hatches. Slice B refuses tenant-scoped criteria and entities with
+/// associations until slice C supplies their complete mandatory-filter paths.
+/// </remarks>
 public sealed class SessionFactory
 {
     private readonly CompiledCatalog _catalog;
     private readonly WriteExecutionFactory _writeExecutions;
+    private readonly SessionOpeningPolicy _opening;
 
     private SessionFactory(
         DatabaseProvider provider,
@@ -22,6 +30,7 @@ public sealed class SessionFactory
         Provider = provider;
         _catalog = catalog;
         _writeExecutions = writeExecutions;
+        _opening = SessionOpeningPolicy.For(catalog.HasTenantMappings);
     }
 
     /// <summary>Gets the provider the factory's sessions talk to.</summary>
@@ -29,7 +38,27 @@ public sealed class SessionFactory
 
     /// <summary>Opens a session. The session opens its connection on first use.</summary>
     /// <returns>The session; dispose it to release its connection.</returns>
-    public ISession OpenSession() => new Session(Provider, _catalog, _writeExecutions);
+    public ISession OpenSession() =>
+        new Session(Provider, _catalog, _writeExecutions, _opening.OpenWithoutTenant());
+
+    /// <summary>Gets whether opening requires an explicit tenant.</summary>
+    public bool RequiresTenant => _opening.RequiresTenant;
+
+    /// <summary>Opens a session bound to one tenant.</summary>
+    /// <param name="tenant">The immutable tenant scope.</param>
+    /// <returns>The session.</returns>
+    public ISession OpenSession(TenantIdentifier tenant) =>
+        new Session(Provider, _catalog, _writeExecutions, _opening.OpenForTenant(tenant));
+
+    /// <summary>Opens an explicit global-only session.</summary>
+    /// <param name="scope">The global scope.</param>
+    /// <returns>The session.</returns>
+    public ISession OpenSession(TenantScope scope)
+    {
+        ArgumentNullException.ThrowIfNull(scope);
+
+        return new Session(Provider, _catalog, _writeExecutions);
+    }
 
     /// <summary>
     /// Builds a factory: registers the mappings, freezes them, verifies each against its entity and

@@ -31,6 +31,8 @@ internal readonly record struct WidgetSnapshot(string Name);
 /// </summary>
 internal sealed class WidgetPersistence : IEntityPersistence<Widget, string, WidgetSnapshot>
 {
+    public static void EnsureTenant(Widget entity, Guid tenant, bool fill, string operation) { }
+
     public static EntityShape Shape { get; } =
         EntityShape.Create("widgets", ["id", "name"], ["id"]);
 
@@ -79,6 +81,8 @@ internal sealed class WidgetPersistence : IEntityPersistence<Widget, string, Wid
 /// </summary>
 internal sealed class HookedWidgetPersistence : IEntityPersistence<Widget, string, WidgetSnapshot>
 {
+    public static void EnsureTenant(Widget entity, Guid tenant, bool fill, string operation) { }
+
     private static readonly AsyncLocal<Action<string>?> Hook = new();
 
     public static EntityShape Shape => WidgetPersistence.Shape;
@@ -142,6 +146,8 @@ internal sealed class Gadget(int id, string name)
 /// <summary>The persistence of <see cref="Gadget"/>: the key column holds the number as text.</summary>
 internal sealed class GadgetPersistence : IEntityPersistence<Gadget, int, WidgetSnapshot>
 {
+    public static void EnsureTenant(Gadget entity, Guid tenant, bool fill, string operation) { }
+
     public static EntityShape Shape { get; } =
         EntityShape.Create("gadgets", ["id", "name"], ["id"]);
 

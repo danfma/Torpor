@@ -7,6 +7,31 @@
 - **Proposed amendments:** ADR-0004/0007/0010: tenant-qualified UPDATE/DELETE check affected rows even without a version; ADR-0006: tenant validation precedes tracked native-entity materialization; ADR-0011: activate the mandatory-filter render seam; ADR-0012: resolve the core tenant port per scope.
 - **Evidence:** worktree at `fbcd2c2`; both `AnalyzerReleases.Unshipped.md`; current `SessionFactory`, `DatabaseProvider`, `EntityShape`, `IEntityPersistence`, `EntityTracker` and `SessionConnection`. NHibernate 5.7.1 source and its filter manual are cited below. No new executable NHibernate multi-tenancy observation is claimed.
 
+## Implementation checkpoint — slice B (2026-12-07)
+
+The complete Phase 6 decision remains Proposed. Slice B implements automatic column isolation
+for `TenantId` mappings, `TenantIdentifier.From(Guid)`, immutable session scope,
+`SessionFactory.RequiresTenant`, tenant/global opening, generated `EnsureTenant`, and struct-generic
+tracker ownership. Get binds key then tenant; returned rows are guarded before identity/staging lookup.
+UPDATE/DELETE bind the session tenant last and check affected rows even without Version. Clean flush
+and staged publication verify ownership; Add never refills an already tracked entity's cleared tenant.
+The generated contract change is breaking and is required of hand-written persistences too.
+
+Unmarked mappings are **global**, not implicitly tenant-owned. Explicit global sessions refuse scoped
+trackers, criteria and native AddEntity. Native scalar/DTO SQL and ExecuteUpdate remain unfiltered;
+tracked native entity results must include tenant ownership in their header and pass row admission.
+
+Until slice C, tenant-scoped criteria throw `NotSupportedException`, and creation of a scoped tracker
+with **any association** throws `NotSupportedException` before attachment or I/O. This intentionally
+also blocks otherwise-valid scoped-to-global lookups for now: lazy references, collection loading,
+cascades and orphan traversal have not been delivered. Global-to-scoped association mappings are
+rejected by TORP0043 and by catalog compilation. This temporary refusal is not a claim that the full
+read/association isolation matrix is implemented. Physical routing, schema pooling, hosting, the
+Ordering sample and PostgreSQL tenancy scenarios remain for slice C.
+
+NHibernate deviations remain those documented below; no new executable NHibernate parity claim
+is made by the column-isolation implementation.
+
 ## Context
 
 A worker or Native AOT CLI needs one tenant per unit of work, without depending on HTTP or DI.

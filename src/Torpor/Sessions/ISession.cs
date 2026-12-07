@@ -50,6 +50,9 @@ namespace Torpor.Sessions;
 /// </remarks>
 public interface ISession : IDisposable, IAsyncDisposable
 {
+    /// <summary>Gets the fixed tenant, or null for a global-only session.</summary>
+    MultiTenancy.TenantIdentifier? TenantIdentifier { get; }
+
     /// <summary>
     /// Gets or sets when the session flushes on its own: before native queries and commands, and
     /// before a commit (<see cref="Sessions.FlushMode"/>). <see cref="FlushMode.Auto"/> by default.

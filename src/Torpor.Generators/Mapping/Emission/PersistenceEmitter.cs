@@ -136,6 +136,8 @@ internal sealed class PersistenceEmitter
         _code.Line();
         WriteIdOf();
         _code.Line();
+        WriteEnsureTenant();
+        _code.Line();
         WriteChanges();
         _code.Line();
         WriteBindId();
@@ -172,6 +174,19 @@ internal sealed class PersistenceEmitter
         _code.Line($"    {TorporRuntime.EntityShape}.Create(");
         _code.Line($"        {GeneratedSyntax.Literal(_map.Table)},");
         _code.Line($"        new string[] {{ {columns} }},");
+
+        if (_map.Tenant is { } tenant)
+        {
+            var versionColumn = _map.Version is { } mappedVersion
+                ? GeneratedSyntax.Literal(mappedVersion.Columns[0].ColumnName)
+                : "null";
+
+            _code.Line(
+                $"        new string[] {{ {key} }}, {versionColumn}, {GeneratedSyntax.Literal(tenant.Columns[0].ColumnName)}, typeof(global::System.Guid));"
+            );
+
+            return;
+        }
 
         _code.Line(
             _map.Version is { } version
@@ -316,7 +331,9 @@ internal sealed class PersistenceEmitter
         var parameters = $"{_map.EntityType} entity, in {_map.SnapshotType} snapshot";
 
         var compared = _members
-            .Where(member => !member.Map.IsIdentity && !member.Map.IsVersion)
+            .Where(member =>
+                !member.Map.IsIdentity && !member.Map.IsVersion && !member.Map.IsTenant
+            )
             .ToList();
 
         _code.Line(InheritDoc);
@@ -463,7 +480,45 @@ internal sealed class PersistenceEmitter
         );
 
     private bool IsUpdatable(BoundColumn column, BoundColumn key) =>
-        column.Ordinal != key.Ordinal && _versionColumn?.Ordinal != column.Ordinal;
+        column.Ordinal != key.Ordinal
+        && _versionColumn?.Ordinal != column.Ordinal
+        && !(_map.Tenant is { } tenant && column.Map == tenant.Columns[0]);
+
+    private void WriteEnsureTenant()
+    {
+        _code.Line(InheritDoc);
+        _code.Open(
+            $"static void {Contract}.EnsureTenant({_map.EntityType} entity, global::System.Guid tenant, bool fill, string operation)"
+        );
+
+        if (_map.Tenant is { } member)
+        {
+            var column = member.Columns[0];
+            var access = $"{AccessorsClass}.{member.AccessorName}(entity)";
+            var unset =
+                $"global::System.Collections.Generic.EqualityComparer<{member.FieldType}>.Default.Equals({access}, default!)";
+            var mismatch =
+                $"new global::Torpor.Sessions.TenantMismatchException(typeof({_map.EntityType}), {AccessorsClass}.{_map.Identity.AccessorName}(entity), operation)";
+            var filled = column.Conversion is { } conversion
+                ? $"{FromProvider}<{conversion.Converter}, {conversion.Domain}, {conversion.Provider}>(tenant)"
+                : "tenant";
+            var provided = column.Conversion is { } converted
+                ? $"{ToProvider}<{converted.Converter}, {converted.Domain}, {converted.Provider}>({access})"
+                : access;
+
+            _code.Open($"if ({unset})");
+            _code.Open("if (!fill)");
+            _code.Line($"throw {mismatch};");
+            _code.Close();
+            _code.Line($"{access} = {filled};");
+            _code.Close();
+            _code.Open($"if ({unset} || {provided} != tenant)");
+            _code.Line($"throw {mismatch};");
+            _code.Close();
+        }
+
+        _code.Close();
+    }
 
     /// <summary>
     /// Gives every lazy association the session's loader, in the order of its index. An entity
