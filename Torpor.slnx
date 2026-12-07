@@ -4,6 +4,7 @@
     <Project Path="src/Torpor.Generators/Torpor.Generators.csproj" />
     <Project Path="src/Torpor.Domain/Torpor.Domain.csproj" />
     <Project Path="src/Torpor.Npgsql/Torpor.Npgsql.csproj" />
+    <Project Path="src/Torpor.Hosting/Torpor.Hosting.csproj" />
   </Folder>
   <Folder Name="/samples/">
     <Project Path="samples/Ordering/Ordering.App/Ordering.App.csproj" />
@@ -30,6 +31,7 @@
     <Project Path="tests/Torpor.Npgsql.IntegrationTests/Torpor.Npgsql.IntegrationTests.csproj" />
     <Project Path="tests/Torpor.Npgsql.AotTests/Torpor.Npgsql.AotTests.csproj" />
     <Project Path="tests/Torpor.Reference.NHibernate/Torpor.Reference.NHibernate.csproj" />
+    <Project Path="tests/Torpor.Hosting.Tests/Torpor.Hosting.Tests.csproj" />
   </Folder>
   <Folder Name="/tests/spikes/">
     <Project Path="tests/Torpor.Spikes.AotAccess/Torpor.Spikes.AotAccess.csproj" />

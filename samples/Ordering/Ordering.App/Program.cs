@@ -1,9 +1,11 @@
 using System;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Npgsql;
 using Ordering.App;
 using Ordering.Persistence;
+using Torpor.Hosting;
 using Torpor.Npgsql;
-using Torpor.Sessions;
 
 const string Primary = "TORPOR_ORDERING_PG";
 const string Fallback = "TORPOR_TEST_PG";
@@ -21,14 +23,23 @@ try
 {
     // The slim builder keeps Npgsql trimming and Native AOT friendly.
     await using var dataSource = new NpgsqlSlimDataSourceBuilder(connectionString).Build();
-    var sessions = SessionFactory.Create(NpgsqlProvider.Create(dataSource), OrderingMappings.AddTo);
+    var builder = Host.CreateApplicationBuilder(args);
+
+    builder.Services.AddSingleton(dataSource);
+    builder.Services.AddTorpor(NpgsqlProvider.Create(dataSource), OrderingMappings.AddTo);
+    builder.Services.AddScoped<OrderWalkthrough>();
+
+    using var host = builder.Build();
 
     await using (var command = dataSource.CreateCommand(OrderingSchema.ReadPostgreSql()))
     {
         await command.ExecuteNonQueryAsync();
     }
 
-    await new OrderWalkthrough(sessions).RunAsync();
+    await using var scope = host.Services.CreateAsyncScope();
+    var walkthrough = scope.ServiceProvider.GetRequiredService<OrderWalkthrough>();
+
+    await walkthrough.RunAsync();
 }
 catch (ExpectationFailedException failure)
 {

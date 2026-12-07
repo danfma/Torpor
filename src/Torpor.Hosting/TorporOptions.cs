@@ -1,0 +1,16 @@
+using Torpor.Sessions;
+
+namespace Torpor.Hosting;
+
+/// <summary>Controls sessions opened by the hosting integration.</summary>
+public sealed class TorporOptions
+{
+    /// <summary>
+    /// Gets or sets whether resolving a session from the root provider is rejected. The default is
+    /// <see langword="true"/>.
+    /// </summary>
+    public bool ValidateScopes { get; set; } = true;
+
+    /// <summary>Gets or sets the flush mode assigned to each newly opened scoped session.</summary>
+    public FlushMode DefaultFlushMode { get; set; } = FlushMode.Auto;
+}

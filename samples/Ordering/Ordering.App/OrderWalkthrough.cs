@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using System.Threading.Tasks;
+using Microsoft.Extensions.DependencyInjection;
 using Ordering.Domain.Customers;
 using Ordering.Domain.Orders;
 using Ordering.Domain.Pricing;
@@ -14,7 +15,7 @@ namespace Ordering.App;
 /// step prints a line and checks what it observed, so a mismatch fails the run.
 /// </summary>
 /// <remarks>The steps use the async API; every call has a synchronous twin (Get, Flush, Commit...).</remarks>
-public sealed class OrderWalkthrough(SessionFactory sessions)
+public sealed class OrderWalkthrough(IServiceScopeFactory scopes)
 {
     private const string Number = "2026-0001";
     private const string Notes = "Leave at the front desk";
@@ -41,7 +42,8 @@ public sealed class OrderWalkthrough(SessionFactory sessions)
     // Add only tracks the order; committing the transaction flushes it as an INSERT.
     private async Task AddOrderAsync(Order order)
     {
-        await using var session = sessions.OpenSession();
+        await using var sessionScope = scopes.CreateAsyncScope();
+        var session = sessionScope.ServiceProvider.GetRequiredService<ISession>();
         await using var transaction = await session.BeginTransactionAsync();
 
         session.Add(order);
@@ -54,7 +56,8 @@ public sealed class OrderWalkthrough(SessionFactory sessions)
     // The second Get is answered by the session's identity map: same instance, no query.
     private async Task LoadTwiceAsync(OrderId id)
     {
-        await using var session = sessions.OpenSession();
+        await using var sessionScope = scopes.CreateAsyncScope();
+        var session = sessionScope.ServiceProvider.GetRequiredService<ISession>();
 
         var first = Expect.Found(await session.GetAsync<Order, OrderId>(id), "Order not found.");
         var second = await session.GetAsync<Order, OrderId>(id);
@@ -71,7 +74,8 @@ public sealed class OrderWalkthrough(SessionFactory sessions)
     // The flush UPDATEs only the changed column; the integration tests assert the SQL itself.
     private async Task AnnotateAsync(OrderId id)
     {
-        await using var session = sessions.OpenSession();
+        await using var sessionScope = scopes.CreateAsyncScope();
+        var session = sessionScope.ServiceProvider.GetRequiredService<ISession>();
 
         var order = Expect.Found(await session.GetAsync<Order, OrderId>(id), "Order not found.");
 
@@ -84,7 +88,8 @@ public sealed class OrderWalkthrough(SessionFactory sessions)
 
     private async Task VerifyAnnotationAsync(OrderId id)
     {
-        await using var session = sessions.OpenSession();
+        await using var sessionScope = scopes.CreateAsyncScope();
+        var session = sessionScope.ServiceProvider.GetRequiredService<ISession>();
 
         var order = Expect.Found(await session.GetAsync<Order, OrderId>(id), "Order not found.");
 
@@ -97,8 +102,9 @@ public sealed class OrderWalkthrough(SessionFactory sessions)
     // Delete only marks the order: Get answers null at once, and the flush sends the DELETE.
     private async Task DeleteOrderAsync(OrderId id)
     {
-        await using (var session = sessions.OpenSession())
+        await using (var sessionScope = scopes.CreateAsyncScope())
         {
+            var session = sessionScope.ServiceProvider.GetRequiredService<ISession>();
             var order = Expect.Found(
                 await session.GetAsync<Order, OrderId>(id),
                 "Order not found."
@@ -116,7 +122,8 @@ public sealed class OrderWalkthrough(SessionFactory sessions)
 
         Report("Deleted it and flushed");
 
-        await using var check = sessions.OpenSession();
+        await using var checkScope = scopes.CreateAsyncScope();
+        var check = checkScope.ServiceProvider.GetRequiredService<ISession>();
 
         Expect.That(
             await check.GetAsync<Order, OrderId>(id) is null,
@@ -204,9 +211,11 @@ public sealed class OrderWalkthrough(SessionFactory sessions)
             Money.From(10m, CurrencyCode.From("BRL"))
         );
 
-        await using (var session = sessions.OpenSession())
-        await using (var transaction = await session.BeginTransactionAsync())
+        await using (var sessionScope = scopes.CreateAsyncScope())
         {
+            var session = sessionScope.ServiceProvider.GetRequiredService<ISession>();
+            await using var transaction = await session.BeginTransactionAsync();
+
             session.Add(discarded);
 
             await session.FlushAsync();
@@ -216,7 +225,8 @@ public sealed class OrderWalkthrough(SessionFactory sessions)
         Report("Added another order, flushed it and rolled the transaction back");
 
         // A rollback discards its session (every member except dispose throws), so verify in a new one.
-        await using var check = sessions.OpenSession();
+        await using var checkScope = scopes.CreateAsyncScope();
+        var check = checkScope.ServiceProvider.GetRequiredService<ISession>();
 
         var found = await check.GetAsync<Order, OrderId>(discarded.Id);
 
@@ -240,8 +250,9 @@ public sealed class OrderWalkthrough(SessionFactory sessions)
 
         order.PlaceFor(ana);
 
-        await using (var session = sessions.OpenSession())
+        await using (var sessionScope = scopes.CreateAsyncScope())
         {
+            var session = sessionScope.ServiceProvider.GetRequiredService<ISession>();
             // The order is added before its customers; the flush still inserts the customers first.
             session.Add(order);
             session.Add(ana);
@@ -259,7 +270,8 @@ public sealed class OrderWalkthrough(SessionFactory sessions)
 
     private async Task LoadCustomerAsync(OrderId orderId, CustomerId customerId)
     {
-        await using var session = sessions.OpenSession();
+        await using var sessionScope = scopes.CreateAsyncScope();
+        var session = sessionScope.ServiceProvider.GetRequiredService<ISession>();
 
         var order = Expect.Found(
             await session.GetAsync<Order, OrderId>(orderId),
@@ -285,8 +297,9 @@ public sealed class OrderWalkthrough(SessionFactory sessions)
     // Only the foreign key column is written; the customers are untouched.
     private async Task RePointAsync(OrderId orderId, CustomerId customerId)
     {
-        await using (var session = sessions.OpenSession())
+        await using (var sessionScope = scopes.CreateAsyncScope())
         {
+            var session = sessionScope.ServiceProvider.GetRequiredService<ISession>();
             var order = Expect.Found(
                 await session.GetAsync<Order, OrderId>(orderId),
                 "Order not found."
@@ -302,7 +315,8 @@ public sealed class OrderWalkthrough(SessionFactory sessions)
             await session.FlushAsync();
         }
 
-        await using var check = sessions.OpenSession();
+        await using var checkScope = scopes.CreateAsyncScope();
+        var check = checkScope.ServiceProvider.GetRequiredService<ISession>();
 
         var reloaded = Expect.Found(
             await check.GetAsync<Order, OrderId>(orderId),
@@ -317,8 +331,9 @@ public sealed class OrderWalkthrough(SessionFactory sessions)
     // The flush deletes the order before the customers it points to, whatever order they were marked in.
     private async Task DeleteOrderAndCustomersAsync(OrderId orderId, params CustomerId[] customers)
     {
-        await using (var session = sessions.OpenSession())
+        await using (var sessionScope = scopes.CreateAsyncScope())
         {
+            var session = sessionScope.ServiceProvider.GetRequiredService<ISession>();
             foreach (var customerId in customers)
             {
                 session.Delete(
@@ -355,8 +370,9 @@ public sealed class OrderWalkthrough(SessionFactory sessions)
         order.AddLine(keep);
         order.AddLine(drop);
 
-        await using (var session = sessions.OpenSession())
+        await using (var sessionScope = scopes.CreateAsyncScope())
         {
+            var session = sessionScope.ServiceProvider.GetRequiredService<ISession>();
             session.Add(order);
 
             await session.FlushAsync();
@@ -373,7 +389,8 @@ public sealed class OrderWalkthrough(SessionFactory sessions)
     // The lines load lazily on the first read; InitializeAsync loads them without blocking a thread.
     private async Task LoadLinesAsync(OrderId orderId, int expected)
     {
-        await using var session = sessions.OpenSession();
+        await using var sessionScope = scopes.CreateAsyncScope();
+        var session = sessionScope.ServiceProvider.GetRequiredService<ISession>();
 
         var order = Expect.Found(
             await session.GetAsync<Order, OrderId>(orderId),
@@ -399,7 +416,8 @@ public sealed class OrderWalkthrough(SessionFactory sessions)
     // The mapping deletes orphans, so taking a line out of the collection deletes its row.
     private async Task RemoveLineAsync(OrderId orderId, Guid lineId)
     {
-        await using var session = sessions.OpenSession();
+        await using var sessionScope = scopes.CreateAsyncScope();
+        var session = sessionScope.ServiceProvider.GetRequiredService<ISession>();
 
         var order = Expect.Found(
             await session.GetAsync<Order, OrderId>(orderId),
@@ -412,7 +430,8 @@ public sealed class OrderWalkthrough(SessionFactory sessions)
 
         await session.FlushAsync();
 
-        await using var check = sessions.OpenSession();
+        await using var checkScope = scopes.CreateAsyncScope();
+        var check = checkScope.ServiceProvider.GetRequiredService<ISession>();
 
         Expect.That(
             await check.GetAsync<OrderLine, Guid>(lineId) is null,
@@ -426,8 +445,9 @@ public sealed class OrderWalkthrough(SessionFactory sessions)
     // before the order, or the foreign key would refuse.
     private async Task DeleteOrderWithLinesAsync(OrderId orderId, Guid lineId)
     {
-        await using (var session = sessions.OpenSession())
+        await using (var sessionScope = scopes.CreateAsyncScope())
         {
+            var session = sessionScope.ServiceProvider.GetRequiredService<ISession>();
             session.Delete(
                 Expect.Found(await session.GetAsync<Order, OrderId>(orderId), "Order not found.")
             );
@@ -435,7 +455,8 @@ public sealed class OrderWalkthrough(SessionFactory sessions)
             await session.FlushAsync();
         }
 
-        await using var check = sessions.OpenSession();
+        await using var checkScope = scopes.CreateAsyncScope();
+        var check = checkScope.ServiceProvider.GetRequiredService<ISession>();
 
         Expect.That(
             await check.GetAsync<Order, OrderId>(orderId) is null,

@@ -82,7 +82,8 @@ one intended unit of work in one scope and explicitly commit or flush it.
 scoped session factory. It detects resolving `ISession` from the root provider and throws before a
 session is opened. This makes the lifetime rule independent of whether the chosen container enables
 its own scope validation. Applications may turn it off only for containers that provide an
-equivalent guarantee.
+equivalent guarantee. `TorporOptions.DefaultFlushMode`, `Auto` by default, initializes each scoped
+session; an undefined enum value is rejected before any registration is added.
 
 ## Decision 4: generic host first
 
