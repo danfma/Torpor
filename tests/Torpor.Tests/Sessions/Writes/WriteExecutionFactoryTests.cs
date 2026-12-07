@@ -16,6 +16,52 @@ namespace Torpor.Tests.Sessions.Writes;
 public sealed class WriteExecutionFactoryTests
 {
     [Test]
+    [Arguments(2, false)]
+    [Arguments(10, false)]
+    [Arguments(32, true)]
+    public async Task ProbesBatchSupportOncePerProviderInstance(int calls, bool concurrent)
+    {
+        var driver = new ScriptedDriver { SupportsBatches = true };
+        var provider = new DatabaseProvider(
+            PostgreSqlDialect.Instance,
+            new NoopBinder(),
+            new ScriptedDataSource(driver)
+        )
+        {
+            WriteBatching = WriteBatching.Atomic,
+        };
+
+        if (concurrent)
+        {
+            Parallel.For(0, calls, _ => WriteExecutionFactory.Create(provider));
+        }
+        else
+        {
+            for (var index = 0; index < calls; index++)
+            {
+                _ = WriteExecutionFactory.Create(provider);
+            }
+        }
+
+        await Assert.That(driver.ConnectionsCreated).IsEqualTo(1);
+        await Assert.That(driver.Events).IsEqualTo("");
+
+        // Reference identity, not a shared source or equal dialect/binder, defines a route.
+        var anotherProvider = new DatabaseProvider(
+            provider.Dialect,
+            provider.Binder,
+            provider.DataSource
+        )
+        {
+            WriteBatching = WriteBatching.Atomic,
+        };
+
+        _ = WriteExecutionFactory.Create(anotherProvider);
+
+        await Assert.That(driver.ConnectionsCreated).IsEqualTo(2);
+    }
+
+    [Test]
     [Arguments(false, false, false, WriteBatching.None, typeof(AutocommitStatement))]
     [Arguments(false, false, true, WriteBatching.None, typeof(AutocommitStatement))]
     [Arguments(false, true, false, WriteBatching.None, typeof(StatementsInTransaction))]

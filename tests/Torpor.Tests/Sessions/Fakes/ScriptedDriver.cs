@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
 
 namespace Torpor.Tests.Sessions.Fakes;
 
@@ -11,12 +12,13 @@ namespace Torpor.Tests.Sessions.Fakes;
 internal sealed class ScriptedDriver
 {
     private readonly List<string> _events = [];
+    private int _connectionsCreated;
 
     /// <summary>Gets the driver calls, in order: open, begin, execute, read, close.</summary>
     public string Events => string.Join(",", _events);
 
     /// <summary>Gets the number of connection objects created, opened or not.</summary>
-    public int ConnectionsCreated { get; private set; }
+    public int ConnectionsCreated => Volatile.Read(ref _connectionsCreated);
 
     /// <summary>Gets the number of commands disposed.</summary>
     public int CommandsDisposed { get; private set; }
@@ -49,7 +51,7 @@ internal sealed class ScriptedDriver
     /// </summary>
     public bool Broken { get; set; }
 
-    public void ConnectionCreated() => ConnectionsCreated++;
+    public void ConnectionCreated() => Interlocked.Increment(ref _connectionsCreated);
 
     public void CommandDisposed() => CommandsDisposed++;
 

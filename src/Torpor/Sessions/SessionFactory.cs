@@ -36,7 +36,8 @@ public sealed class SessionFactory
     /// renders its SQL with the provider's dialect. Unless the provider's
     /// <see cref="DatabaseProvider.WriteBatching"/> is <see cref="WriteBatching.None"/>, it also
     /// calls <see cref="System.Data.Common.DbDataSource.CreateConnection"/> on the provider's data
-    /// source once, to read <see cref="System.Data.Common.DbConnection.CanCreateBatch"/>, and
+    /// source once per provider instance (shared across factories), to read
+    /// <see cref="System.Data.Common.DbConnection.CanCreateBatch"/>, and
     /// disposes that connection without ever opening it, so building a factory sends nothing to
     /// the database.
     /// </summary>
