@@ -44,8 +44,6 @@ internal sealed class ComponentMemberWriter(MemberMap member) : IMemberWriter
 
     public string SnapshotValue() => _owner.SnapshotValue();
 
-    public void WriteLoaderAttachment(CodeWriter code, int referenceIndex) { }
-
     public void WriteVerification(CodeWriter code)
     {
         _owner.WriteVerification(code);

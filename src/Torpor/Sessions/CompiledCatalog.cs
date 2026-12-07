@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using Torpor.Conversion;
 using Torpor.Mapping;
+using Torpor.Sessions.Loading;
 using Torpor.Sessions.Tracking;
 using Torpor.Sql;
 using Torpor.Sql.Providers;
@@ -32,7 +33,7 @@ internal sealed class CompiledCatalog
 
     /// <summary>Creates the tracker of an entity, checking its identifier type.</summary>
     /// <exception cref="InvalidOperationException">The entity is not registered, or is identified by another type.</exception>
-    public EntityTracker<TEntity, TId> CreateTracker<TEntity, TId>(ILoaderSession? session = null)
+    public EntityTracker<TEntity, TId> CreateTracker<TEntity, TId>(ILoaderSession session)
         where TEntity : class
         where TId : notnull, IEquatable<TId>
     {
@@ -45,7 +46,7 @@ internal sealed class CompiledCatalog
 
     /// <summary>Creates the tracker of an entity whose identifier type the caller does not know.</summary>
     /// <exception cref="InvalidOperationException">The entity is not registered.</exception>
-    public EntityTracker<TEntity> CreateTracker<TEntity>(ILoaderSession? session = null)
+    public EntityTracker<TEntity> CreateTracker<TEntity>(ILoaderSession session)
         where TEntity : class
     {
         var entity = EntityAt<TEntity>();

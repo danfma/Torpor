@@ -1,4 +1,6 @@
 using System;
+using Torpor.Sessions.Associations;
+using Torpor.Sessions.Loading;
 using Torpor.Sessions.Tracking;
 using Torpor.Sql;
 
@@ -12,16 +14,19 @@ internal abstract class EntityModel
         string entityName,
         string idName,
         string persistenceName,
-        EntityShape shape
+        EntityShape shape,
+        EntityAssociations associations
     )
     {
         ArgumentNullException.ThrowIfNull(shape);
+        ArgumentNullException.ThrowIfNull(associations);
 
         EntityType = entityType;
         EntityName = entityName;
         IdName = idName;
         PersistenceName = persistenceName;
         Shape = shape;
+        Associations = associations;
     }
 
     /// <summary>The entity type; the references of other models name their targets by it.</summary>
@@ -36,6 +41,9 @@ internal abstract class EntityModel
 
     public EntityShape Shape { get; }
 
+    /// <summary>The associations of the entity: the graph flush ranks and lazy loaders come from (ADR-0008).</summary>
+    public EntityAssociations Associations { get; }
+
     public abstract void Verify();
 
     /// <summary>Creates the error for a caller that named another identifier type for this entity.</summary>
@@ -49,12 +57,12 @@ internal abstract class EntityModel
     /// <summary>Creates the per-session tracker of this entity, typed by the closed persistence.</summary>
     /// <param name="statements">The SQL the owning factory rendered for this entity.</param>
     /// <param name="flushRank">Where the entity type stands in a flush, from its references (ADR-0008, Decision 6).</param>
-    /// <param name="session">The session whose loaders the entity's lazy references use; none when it has no references.</param>
+    /// <param name="session">The session whose loaders the entity's lazy associations use.</param>
     /// <returns>A tracker that is an <see cref="EntityTracker{TEntity}"/> of the model's entity.</returns>
     public abstract EntityTracker CreateTracker(
         EntityStatements statements,
-        int flushRank = 0,
-        ILoaderSession? session = null
+        int flushRank,
+        ILoaderSession session
     );
 }
 
@@ -67,20 +75,25 @@ internal abstract class EntityModel<TEntity, TId> : EntityModel
     where TEntity : class
     where TId : notnull, IEquatable<TId>
 {
-    protected EntityModel(string persistenceName, EntityShape shape)
+    protected EntityModel(
+        string persistenceName,
+        EntityShape shape,
+        EntityAssociations associations
+    )
         : base(
             typeof(TEntity),
             typeof(TEntity).FullName ?? typeof(TEntity).Name,
             typeof(TId).FullName ?? typeof(TId).Name,
             persistenceName,
-            shape
+            shape,
+            associations
         ) { }
 
     /// <inheritdoc />
     public abstract override EntityTracker<TEntity, TId> CreateTracker(
         EntityStatements statements,
-        int flushRank = 0,
-        ILoaderSession? session = null
+        int flushRank,
+        ILoaderSession session
     );
 }
 
@@ -95,25 +108,23 @@ internal sealed class EntityModel<TEntity, TId, TSnapshot, TPersistence> : Entit
     where TPersistence : IEntityPersistence<TEntity, TId, TSnapshot>
 {
     public EntityModel()
-        : base(typeof(TPersistence).FullName ?? typeof(TPersistence).Name, TPersistence.Shape) { }
+        : base(
+            typeof(TPersistence).FullName ?? typeof(TPersistence).Name,
+            TPersistence.Shape,
+            TPersistence.Associations
+        ) { }
 
     public override void Verify() => TPersistence.Verify();
 
     /// <inheritdoc />
     public override EntityTracker<TEntity, TId> CreateTracker(
         EntityStatements statements,
-        int flushRank = 0,
-        ILoaderSession? session = null
+        int flushRank,
+        ILoaderSession session
     ) =>
         new EntityTracker<TEntity, TId, TSnapshot, TPersistence>(
             statements,
             flushRank,
-            LoadersFor(session)
+            AssociationLoaders.For(session, typeof(TEntity), Associations)
         );
-
-    /// <summary>One loader set per session for an entity with references; none to allocate otherwise.</summary>
-    private ReferenceLoaders LoadersFor(ILoaderSession? session) =>
-        Shape.References.IsEmpty
-            ? ReferenceLoaders.None
-            : new ReferenceLoaders(session, typeof(TEntity), Shape.References.Length);
 }

@@ -1,5 +1,6 @@
 using System;
 using Torpor.Conversion;
+using Torpor.Sessions.Loading;
 using Torpor.Sql;
 
 namespace Torpor.Sessions.Tracking;
@@ -15,13 +16,13 @@ namespace Torpor.Sessions.Tracking;
 internal readonly struct EntityTrackers
 {
     private readonly CompiledCatalog _catalog;
-    private readonly ILoaderSession? _session;
+    private readonly ILoaderSession _session;
     private readonly EntityTracker?[] _bySlot;
     private readonly FlushOrder _flushOrder;
 
     /// <param name="catalog">The compiled catalog the trackers are created from.</param>
-    /// <param name="session">The session whose loaders the lazy references of its entities use.</param>
-    public EntityTrackers(CompiledCatalog catalog, ILoaderSession? session = null)
+    /// <param name="session">The session whose loaders the lazy associations of its entities use.</param>
+    public EntityTrackers(CompiledCatalog catalog, ILoaderSession session)
     {
         _catalog = catalog;
         _session = session;

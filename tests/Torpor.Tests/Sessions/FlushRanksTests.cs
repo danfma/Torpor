@@ -1,7 +1,10 @@
 using System;
 using System.Data.Common;
+using System.Linq;
 using System.Threading.Tasks;
 using Torpor.Sessions;
+using Torpor.Sessions.Associations;
+using Torpor.Sessions.Loading;
 using Torpor.Sql;
 using Torpor.Sql.Binding;
 using Torpor.Sql.Dialects;
@@ -19,9 +22,9 @@ public sealed class FlushRanksTests
     [Test]
     public async Task ATypeThatReferencesNothingRanksZeroAndOthersOnePastTheirDeepestTarget()
     {
-        Shapes<Publisher>.Value = EntityShape.Create("publishers", ["id"], ["id"]);
-        Shapes<Imprint>.Value = Shape("imprints", typeof(Publisher));
-        Shapes<Book>.Value = Shape("books", typeof(Imprint));
+        Graph<Publisher>.Associations = EntityAssociations.None;
+        Graph<Imprint>.Associations = Associations(typeof(Publisher));
+        Graph<Book>.Associations = Associations(typeof(Imprint));
 
         var catalog = new MappingCatalog();
 
@@ -32,17 +35,23 @@ public sealed class FlushRanksTests
 
         var compiled = Compile(catalog);
 
-        await Assert.That(compiled.CreateTracker<Publisher, int>().FlushRank).IsEqualTo(0);
-        await Assert.That(compiled.CreateTracker<Imprint, int>().FlushRank).IsEqualTo(1);
-        await Assert.That(compiled.CreateTracker<Book, int>().FlushRank).IsEqualTo(2);
+        await Assert
+            .That(compiled.CreateTracker<Publisher, int>(Fakes.NoLoaderSession.Instance).FlushRank)
+            .IsEqualTo(0);
+        await Assert
+            .That(compiled.CreateTracker<Imprint, int>(Fakes.NoLoaderSession.Instance).FlushRank)
+            .IsEqualTo(1);
+        await Assert
+            .That(compiled.CreateTracker<Book, int>(Fakes.NoLoaderSession.Instance).FlushRank)
+            .IsEqualTo(2);
     }
 
     [Test]
     public async Task ATypeRanksPastTheDeepestOfSeveralTargets()
     {
-        Shapes<Region>.Value = EntityShape.Create("regions", ["id"], ["id"]);
-        Shapes<Country>.Value = Shape("countries", typeof(Region));
-        Shapes<Address>.Value = Shape("addresses", typeof(Region), typeof(Country));
+        Graph<Region>.Associations = EntityAssociations.None;
+        Graph<Country>.Associations = Associations(typeof(Region));
+        Graph<Address>.Associations = Associations(typeof(Region), typeof(Country));
 
         var catalog = new MappingCatalog();
 
@@ -50,13 +59,19 @@ public sealed class FlushRanksTests
         catalog.Add<Persistence<Country>, Country, int, Snapshot>();
         catalog.Add<Persistence<Address>, Address, int, Snapshot>();
 
-        await Assert.That(Compile(catalog).CreateTracker<Address, int>().FlushRank).IsEqualTo(2);
+        await Assert
+            .That(
+                Compile(catalog)
+                    .CreateTracker<Address, int>(Fakes.NoLoaderSession.Instance)
+                    .FlushRank
+            )
+            .IsEqualTo(2);
     }
 
     [Test]
     public async Task ASelfReferenceFailsTheBuildNamingTheType()
     {
-        Shapes<Category>.Value = Shape("categories", typeof(Category));
+        Graph<Category>.Associations = Associations(typeof(Category));
 
         var catalog = new MappingCatalog();
 
@@ -72,8 +87,8 @@ public sealed class FlushRanksTests
     [Test]
     public async Task ACycleBetweenTypesFailsTheBuildNamingThePath()
     {
-        Shapes<Left>.Value = Shape("lefts", typeof(Right));
-        Shapes<Right>.Value = Shape("rights", typeof(Left));
+        Graph<Left>.Associations = Associations(typeof(Right));
+        Graph<Right>.Associations = Associations(typeof(Left));
 
         var catalog = new MappingCatalog();
 
@@ -90,7 +105,7 @@ public sealed class FlushRanksTests
     [Test]
     public async Task AnUnmappedTargetFailsTheBuildNamingBothTypes()
     {
-        Shapes<Orphan>.Value = Shape("orphans", typeof(Missing));
+        Graph<Orphan>.Associations = Associations(typeof(Missing));
 
         var catalog = new MappingCatalog();
 
@@ -103,21 +118,8 @@ public sealed class FlushRanksTests
             .And.WithMessageContaining(nameof(Missing));
     }
 
-    private static EntityShape Shape(string table, params Type[] targets)
-    {
-        var columns = new string[targets.Length + 1];
-        var references = new EntityReference[targets.Length];
-
-        columns[0] = "id";
-
-        for (var index = 0; index < targets.Length; index++)
-        {
-            columns[index + 1] = "target" + index;
-            references[index] = new EntityReference(targets[index], index + 1, false);
-        }
-
-        return EntityShape.Create(table, columns, ["id"], references);
-    }
+    private static EntityAssociations Associations(params Type[] targets) =>
+        EntityAssociations.Create([.. targets.Select(target => new ManyToOneEdge(target))]);
 
     private static CompiledCatalog Compile(MappingCatalog catalog) =>
         CompiledCatalog.Compile(
@@ -150,15 +152,15 @@ public sealed class FlushRanksTests
     private readonly record struct Snapshot;
 
     /// <summary>Each test names its own entity types, so these statics are never shared between tests.</summary>
-    private static class Shapes<TEntity>
+    private static class Graph<TEntity>
     {
-        public static EntityShape Value { get; set; } = null!;
+        public static EntityAssociations Associations { get; set; } = EntityAssociations.None;
     }
 
     private sealed class Persistence<TEntity> : IEntityPersistence<TEntity, int, Snapshot>
         where TEntity : class, new()
     {
-        public static EntityShape Shape => Shapes<TEntity>.Value;
+        public static EntityShape Shape { get; } = EntityShape.Create("entities", ["id"], ["id"]);
 
         public static int ReadId<TColumns>(DbDataReader reader, TColumns columns)
             where TColumns : struct, IColumnMap => 0;
@@ -177,6 +179,10 @@ public sealed class FlushRanksTests
         public static void BindInsert(TEntity entity, ParameterSink sink) { }
 
         public static void BindUpdate(TEntity entity, ColumnSet changes, ParameterSink sink) { }
+
+        public static EntityAssociations Associations => Graph<TEntity>.Associations;
+
+        public static void AttachLoaders(TEntity entity, AssociationLoaders loaders) { }
 
         public static void Verify() { }
     }

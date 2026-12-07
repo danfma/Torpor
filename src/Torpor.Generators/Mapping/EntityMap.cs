@@ -25,7 +25,7 @@ internal sealed record EntityMap(
     string EntityIdentity,
     string Table,
     EquatableArray<MemberMap> Members,
-    string IdIdentity = ""
+    string IdIdentity
 )
 {
     /// <summary>Suffix every mapping name ends with; the rest of the name is the type stem.</summary>
@@ -44,8 +44,9 @@ internal sealed record EntityMap(
     /// <summary>The identifier member; the reader requires exactly one (TORP0004).</summary>
     public MemberMap Identity => Members.First(member => member.IsIdentity);
 
-    /// <summary>The many-to-one members, in declaration order (ADR-0008).</summary>
-    public IEnumerable<MemberMap> References => Members.Where(member => member.IsReference);
+    /// <summary>The many-to-one members, ordered by their reference index, which is declaration order (ADR-0008).</summary>
+    public IEnumerable<MemberMap> References =>
+        Members.Where(member => member.IsReference).OrderBy(member => member.Reference!.Index);
 
     /// <summary>Whether the entity references another one, so its persistence depends on the other mappings.</summary>
     public bool HasReferences => Members.Any(member => member.IsReference);
@@ -161,7 +162,7 @@ internal sealed record MemberMap(
 
     /// <summary>The accessor of a reference's key, which the snapshot and the binding read.</summary>
     public IEnumerable<string> ReferenceAccessorNames =>
-        IsReference ? [Name + ReferenceAccessors.Key] : [];
+        IsReference ? [Name + GeneratedCodeNames.ReferenceKey] : [];
 
     /// <summary>The accessors of a component's fields (<c>TotalAmount</c>); empty for other members.</summary>
     public IEnumerable<string> ComponentAccessorNames =>
@@ -178,19 +179,17 @@ internal sealed record MemberMap(
     public string DescriptionOf(MappedColumn column) => $"{FieldTypeDisplay}.{column.Description}";
 }
 
-/// <summary>The accessor the generated code declares for a reference's key.</summary>
-internal static class ReferenceAccessors
-{
-    public const string Key = "Key";
-}
-
 /// <summary>
-/// A many-to-one reference of a mapping, as the reader found it: the target and its identifier type
-/// (identities compare CLR types, display strings are for messages), whether it is nullable, and the
-/// closed generated <c>LazyRef</c> the field holds. <see cref="Call"/> locates the diagnostics of
-/// the resolution (TORP0028, TORP0029, TORP0031).
+/// A many-to-one reference of a mapping, as the reader found it: its <see cref="Index"/> among the
+/// mapping's references, the target and its identifier type (identities compare CLR types, display
+/// strings are for messages), whether it is nullable, and the closed generated <c>LazyRef</c> the
+/// field holds. <see cref="Call"/> locates the diagnostics of the resolution (TORP0028, TORP0029,
+/// TORP0031). The index is the position of the reference in declaration order, and the one place
+/// that order lives: the edge of the persistence's associations, the loader it attaches and the
+/// count of loaders all follow it.
 /// </summary>
 internal sealed record ReferenceMap(
+    int Index,
     string TargetType,
     string TargetIdentity,
     string TargetDisplay,
@@ -200,7 +199,6 @@ internal sealed record ReferenceMap(
     bool IsNullable,
     string LazyRefType,
     string LazyRefDefinition,
-    string LoaderType,
     SourceSpan? Call
 );
 

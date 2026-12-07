@@ -3,6 +3,8 @@ using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.Emit;
+using Torpor.Generators.Tests.Domain;
 
 namespace Torpor.Generators.Tests.Mapping;
 
@@ -105,23 +107,31 @@ public sealed class ReferenceMappingTests
     }
 
     [Test]
-    public async Task ShapeListsTheReferencesWithTheirOrdinalAndNullability()
+    public async Task ShapeIsOnlyTheTableTheColumnsAndTheKey()
     {
         var source = Persistence(Mappings, OrderMapping, "OrderPersistence");
 
         await Assert
             .That(source)
-            .Contains("""new string[] { "id", "customer_id", "referrer_customer" }""");
+            .Contains("""new string[] { "id", "customer_id", "referrer_customer" },""");
+        await Assert.That(source).DoesNotContain("EntityReference");
+    }
+
+    [Test]
+    public async Task AssociationsListOneEdgeForEachReferenceInDeclarationOrder()
+    {
+        var source = Persistence(Mappings, OrderMapping, "OrderPersistence");
+
         await Assert
             .That(source)
             .Contains(
-                "new global::Torpor.Sql.EntityReference(typeof(global::Shop.Customer), 1, false)"
+                "private static readonly global::Torpor.Sessions.Associations.EntityAssociations CachedAssociations =\n"
+                    + "        global::Torpor.Sessions.Associations.EntityAssociations.Create(\n"
+                    + "            new global::Torpor.Sessions.Associations.ManyToOneEdge[] { "
+                    + "new global::Torpor.Sessions.Associations.ManyToOneEdge(typeof(global::Shop.Customer)), "
+                    + "new global::Torpor.Sessions.Associations.ManyToOneEdge(typeof(global::Shop.Customer)) });"
             );
-        await Assert
-            .That(source)
-            .Contains(
-                "new global::Torpor.Sql.EntityReference(typeof(global::Shop.Customer), 2, true)"
-            );
+        await Assert.That(source).Contains(".Associations => CachedAssociations;");
     }
 
     [Test]
@@ -192,19 +202,109 @@ public sealed class ReferenceMappingTests
 
         await Assert
             .That(source)
-            .Contains("loaders.For<global::Shop.Customer, global::Shop.CustomerId>(0)");
+            .Contains("loaders.Reference<global::Shop.Customer, global::Shop.CustomerId>(0)");
         await Assert
             .That(source)
-            .Contains("loaders.For<global::Shop.Customer, global::Shop.CustomerId>(1)");
+            .Contains("loaders.Reference<global::Shop.Customer, global::Shop.CustomerId>(1)");
     }
 
     [Test]
-    public async Task EntityWithoutReferencesAttachesNothing()
+    public async Task EntityWithoutReferencesStillImplementsAnEmptyAttachAndHasNoAssociations()
     {
         var source = Persistence(Mappings, OrderMapping, "CustomerPersistence");
 
-        await Assert.That(source).DoesNotContain("loaders.For<");
-        await Assert.That(source).DoesNotContain("EntityReference");
+        await Assert.That(source).Contains("AttachLoaders(global::Shop.Customer entity,");
+        await Assert.That(source).DoesNotContain("loaders.Reference<");
+        await Assert.That(source).DoesNotContain("CachedAssociations");
+        await Assert.That(source).DoesNotContain("ManyToOneEdge");
+        await Assert
+            .That(source)
+            .Contains(
+                ".Associations => global::Torpor.Sessions.Associations.EntityAssociations.None;"
+            );
+    }
+
+    [Test]
+    public async Task ADomainWhoseRootNamespaceDiffersFromItsAssemblyNameIsFound()
+    {
+        const string domainSource = """
+            using System;
+            using Acme.Domain.LazyLoading;
+
+            namespace Shop;
+
+            public sealed class Customer
+            {
+                private Guid _id;
+            }
+
+            public sealed class Order
+            {
+                private Guid _id;
+                private LazyRef<Customer, Guid> _customer;
+            }
+            """;
+
+        const string mappings = """
+            using System;
+            using Torpor.Mapping;
+
+            namespace Shop.Persistence;
+
+            public sealed class CustomerMapping : ClassMapping<Customer>
+            {
+                public CustomerMapping()
+                {
+                    Table("customers");
+                    Id<Guid>("_id");
+                }
+            }
+
+            public sealed class OrderMapping : ClassMapping<Order>
+            {
+                public OrderMapping()
+                {
+                    Table("orders");
+                    Id<Guid>("_id");
+                    ManyToOne<Customer, Guid>("_customer");
+                }
+            }
+            """;
+
+        // The assembly is Shop; the build property RootNamespace, as MSBuild hands it over, is Acme.Domain.
+        var (generated, _) = LazyRefHarness.Generate("Shop", "Acme.Domain", domainSource);
+
+        var domain = MetadataReference.CreateFromImage(
+            GeneratorHarness.Emit(
+                generated,
+                new EmitOptions(metadataOnly: true, includePrivateMembers: false)
+            )
+        );
+
+        var compilation = GeneratorHarness.CompilationAgainst(domain, mappings);
+
+        var driver = GeneratorHarness
+            .Driver()
+            .RunGeneratorsAndUpdateCompilation(compilation, out var output, out _);
+
+        var source = driver
+            .GetRunResult()
+            .Results.Single()
+            .GeneratedSources.Single(generatedSource =>
+                generatedSource.HintName.EndsWith(
+                    "OrderMapping.g.cs",
+                    System.StringComparison.Ordinal
+                )
+            )
+            .SourceText.ToString();
+
+        await Assert.That(driver.GetRunResult().Diagnostics).IsEmpty();
+        await Assert.That(Problems(output)).IsEmpty();
+        await Assert
+            .That(source)
+            .Contains(
+                "global::Acme.Domain.LazyLoading.LazyRef<global::Shop.Customer, global::System.Guid>"
+            );
     }
 
     [Test]

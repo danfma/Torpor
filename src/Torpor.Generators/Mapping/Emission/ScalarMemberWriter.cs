@@ -24,8 +24,6 @@ internal sealed class ScalarMemberWriter(MemberMap member) : IMemberWriter
 
     public string SnapshotValue() => $"{AccessorsClass}.{member.AccessorName}(entity)";
 
-    public void WriteLoaderAttachment(CodeWriter code, int referenceIndex) { }
-
     public void WriteVerification(CodeWriter code)
     {
         var description = GeneratedSyntax.Literal(member.Description);

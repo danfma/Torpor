@@ -4,6 +4,8 @@ using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using Torpor.Sessions;
+using Torpor.Sessions.Associations;
+using Torpor.Sessions.Loading;
 using Torpor.Sessions.Tracking;
 using Torpor.Sql;
 using Torpor.Sql.Binding;
@@ -51,6 +53,10 @@ internal sealed class WidgetPersistence : IEntityPersistence<Widget, string, Wid
 
     public static void BindUpdate(Widget entity, ColumnSet changes, ParameterSink sink) { }
 
+    public static EntityAssociations Associations => EntityAssociations.None;
+
+    public static void AttachLoaders(Widget entity, AssociationLoaders loaders) { }
+
     public static void Verify() { }
 }
 
@@ -97,6 +103,10 @@ internal sealed class HookedWidgetPersistence : IEntityPersistence<Widget, strin
 
     public static void BindUpdate(Widget entity, ColumnSet changes, ParameterSink sink) { }
 
+    public static EntityAssociations Associations => EntityAssociations.None;
+
+    public static void AttachLoaders(Widget entity, AssociationLoaders loaders) { }
+
     public static void Verify() { }
 }
 
@@ -134,6 +144,10 @@ internal sealed class GadgetPersistence : IEntityPersistence<Gadget, int, Widget
 
     public static void BindUpdate(Gadget entity, ColumnSet changes, ParameterSink sink) { }
 
+    public static EntityAssociations Associations => EntityAssociations.None;
+
+    public static void AttachLoaders(Gadget entity, AssociationLoaders loaders) { }
+
     public static void Verify() { }
 }
 
@@ -143,19 +157,22 @@ internal static class Widgets
     public static EntityTracker<Widget, string> NewTracker() =>
         new EntityTracker<Widget, string, WidgetSnapshot, WidgetPersistence>(
             Statements(WidgetPersistence.Shape),
-            flushRank: 0
+            flushRank: 0,
+            AssociationLoaders.None
         );
 
     public static EntityTracker<Widget, string> NewHookedTracker() =>
         new EntityTracker<Widget, string, WidgetSnapshot, HookedWidgetPersistence>(
             Statements(HookedWidgetPersistence.Shape),
-            flushRank: 0
+            flushRank: 0,
+            AssociationLoaders.None
         );
 
     public static EntityTracker<Gadget, int> NewGadgetTracker() =>
         new EntityTracker<Gadget, int, WidgetSnapshot, GadgetPersistence>(
             Statements(GadgetPersistence.Shape),
-            flushRank: 0
+            flushRank: 0,
+            AssociationLoaders.None
         );
 
     /// <summary>A row whose columns arrive reversed (<c>name</c>, then <c>id</c>), read through a map.</summary>

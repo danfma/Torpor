@@ -4,6 +4,7 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Sessions.Flushing;
+using Torpor.Sessions.Loading;
 using Torpor.Sessions.Queries;
 using Torpor.Sessions.Tracking;
 using Torpor.Sessions.Transactions;

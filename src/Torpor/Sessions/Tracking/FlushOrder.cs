@@ -10,13 +10,16 @@ namespace Torpor.Sessions.Tracking;
 /// </summary>
 /// <remarks>
 /// <para>
-/// A rank orders only types, so it fits foreign keys between different types that form no cycle;
-/// ADR-0007 states what it cannot order.
+/// The rank of a type comes from the graph of its many-to-one associations (<see cref="FlushRanks"/>):
+/// a type that others reference ranks below them, so a rank orders the types that foreign keys link,
+/// when they form no cycle. It orders only types: ADR-0007 states what it cannot order, such as the
+/// rows of one type that reference each other.
 /// </para>
 /// <para>
-/// With equal ranks, inserts and updates follow tracker creation order and deletes follow it in
-/// reverse. Neither is a foreign-key guarantee: every rank is 0 today, so the order across types
-/// depends on which type the session touched first.
+/// Types of equal rank are never linked by a foreign key (a type that references another ranks above
+/// it), so their relative order is a tie-break and not a guarantee: inserts and updates follow tracker
+/// creation order and deletes follow it in reverse, which depends on which type the session touched
+/// first.
 /// </para>
 /// <para>
 /// A tracker may be placed while a flush walks the order (a converter that calls <c>Add</c> or

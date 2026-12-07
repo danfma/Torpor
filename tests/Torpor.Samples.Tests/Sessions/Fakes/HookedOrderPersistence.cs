@@ -4,6 +4,8 @@ using System.Threading;
 using Ordering.Domain.Orders;
 using Ordering.Persistence.Orders;
 using Torpor.Sessions;
+using Torpor.Sessions.Associations;
+using Torpor.Sessions.Loading;
 using Torpor.Sql;
 using Torpor.Sql.Binding;
 
@@ -22,6 +24,8 @@ internal sealed class HookedOrderPersistence : IEntityPersistence<Order, OrderId
     private static readonly AsyncLocal<Action?> KeyHook = new();
 
     public static EntityShape Shape => Generated<OrderPersistence>.Shape;
+
+    public static EntityAssociations Associations => Generated<OrderPersistence>.Associations;
 
     /// <summary>Sets the action <c>Hydrate</c> runs before it hydrates, or clears it.</summary>
     public static Action? DuringHydrate
@@ -94,6 +98,9 @@ internal sealed class HookedOrderPersistence : IEntityPersistence<Order, OrderId
         Generated<OrderPersistence>.BindUpdate(entity, changes, sink);
     }
 
+    public static void AttachLoaders(Order entity, AssociationLoaders loaders) =>
+        Generated<OrderPersistence>.AttachLoaders(entity, loaders);
+
     public static void Verify() => Generated<OrderPersistence>.Verify();
 
     /// <summary>Reaches the generated persistence's static members, which it implements explicitly.</summary>
@@ -101,6 +108,8 @@ internal sealed class HookedOrderPersistence : IEntityPersistence<Order, OrderId
         where TPersistence : IEntityPersistence<Order, OrderId, OrderSnapshot>
     {
         public static EntityShape Shape => TPersistence.Shape;
+
+        public static EntityAssociations Associations => TPersistence.Associations;
 
         public static OrderId ReadId<TColumns>(DbDataReader reader, TColumns columns)
             where TColumns : struct, IColumnMap => TPersistence.ReadId(reader, columns);
@@ -122,6 +131,9 @@ internal sealed class HookedOrderPersistence : IEntityPersistence<Order, OrderId
 
         public static void BindUpdate(Order entity, ColumnSet changes, ParameterSink sink) =>
             TPersistence.BindUpdate(entity, changes, sink);
+
+        public static void AttachLoaders(Order entity, AssociationLoaders loaders) =>
+            TPersistence.AttachLoaders(entity, loaders);
 
         public static void Verify() => TPersistence.Verify();
     }

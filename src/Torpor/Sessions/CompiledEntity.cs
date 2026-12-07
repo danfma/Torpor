@@ -9,7 +9,7 @@ namespace Torpor.Sessions;
 /// </summary>
 internal sealed class CompiledEntity
 {
-    public CompiledEntity(EntityModel model, EntityStatements statements, int flushRank = 0)
+    public CompiledEntity(EntityModel model, EntityStatements statements, int flushRank)
     {
         Model = model;
         Statements = statements;

@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using Torpor.Generators.Emission;
+using Torpor.Layout;
 using static Torpor.Generators.Mapping.GeneratedCodeNames;
 
 namespace Torpor.Generators.Mapping.Emission;
@@ -10,7 +11,7 @@ namespace Torpor.Generators.Mapping.Emission;
 /// (<c>_id</c>, <c>_hasId</c>, <c>_loader</c>) is written through the <see cref="LazyRefState"/>
 /// accessors, the layout <c>Torpor.Domain</c> generates and <c>Verify()</c> checks at startup.
 /// </summary>
-internal sealed class ReferenceMemberWriter(MemberMap member) : IMemberWriter
+internal sealed class ReferenceMemberWriter(MemberMap member) : IMemberWriter, IAssociationWriter
 {
     private static readonly string[] LayoutFields =
     [
@@ -24,6 +25,10 @@ internal sealed class ReferenceMemberWriter(MemberMap member) : IMemberWriter
     private MappedColumn Column => member.Columns[0];
 
     private string Name => member.Name;
+
+    private string Entity => member.DeclaringType;
+
+    private string KeyName => Accessor(ReferenceKey, qualified: false);
 
     public void WriteHydration(CodeWriter code, int firstOrdinal, string table)
     {
@@ -53,11 +58,16 @@ internal sealed class ReferenceMemberWriter(MemberMap member) : IMemberWriter
     /// </summary>
     public IReadOnlyList<string> ColumnValues() => [SnapshotValue()];
 
-    public string SnapshotValue() => $"{Accessor(ReferenceAccessors.Key)}(entity)";
+    public string SnapshotValue() => $"{Accessor(ReferenceKey)}(entity)";
 
-    public void WriteLoaderAttachment(CodeWriter code, int referenceIndex)
+    public int Index => Reference.Index;
+
+    public string Edge() => $"new {TorporRuntime.ManyToOneEdge}(typeof({Reference.TargetType}))";
+
+    public void WriteLoaderAttachment(CodeWriter code)
     {
-        var loader = $"loaders.For<{Reference.TargetType}, {Reference.IdType}>({referenceIndex})";
+        var loader =
+            $"loaders.Reference<{Reference.TargetType}, {Reference.IdType}>({Reference.Index})";
 
         code.Line($"{State(LazyRefState.Loader)}(ref {Accessor()}(entity)) = {loader};");
     }
@@ -86,19 +96,19 @@ internal sealed class ReferenceMemberWriter(MemberMap member) : IMemberWriter
 
     public void WriteAccessors(CodeWriter code)
     {
-        code.Line();
-        code.Line(GeneratedSyntax.FieldAccessorAttribute(member.FieldName));
-        code.Line(
-            $"public static extern ref {Reference.LazyRefType} {Name}({member.DeclaringType} entity);"
-        );
+        var field = $"public static extern ref {Reference.LazyRefType} {Name}({Entity} entity);";
+        var key = $"public static {member.FieldType} {KeyName}({Entity} entity)";
 
         code.Line();
-        code.Open(
-            $"public static {member.FieldType} {Accessor(ReferenceAccessors.Key, qualified: false)}({member.DeclaringType} entity)"
-        );
+        code.Line(GeneratedSyntax.FieldAccessorAttribute(member.FieldName));
+        code.Line(field);
+        code.Line();
+        code.Open(key);
         code.Line($"ref var reference = ref {Name}(entity);");
         code.Line();
-        code.Line($"return reference.HasValue ? reference.Id : default({member.FieldType});");
+        code.Line(
+            $"return reference.{LazyRefLayout.HasValueProperty} ? reference.{LazyRefLayout.IdProperty} : default({member.FieldType});"
+        );
         code.Close();
     }
 

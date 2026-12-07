@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
+using Torpor.Sessions.Loading;
 using Torpor.Sql;
 using Torpor.Sql.Binding;
 
@@ -31,9 +32,10 @@ internal abstract class EntityTracker
     /// <summary>
     /// Gets where this entity type stands in a flush (ADR-0007, Decision 4): types with a lower rank
     /// are inserted and updated before higher ones and deleted after them, so a type that others
-    /// reference ranks below them. Equal ranks keep the order the trackers were created in for
-    /// inserts and updates, and use it in reverse for deletes; neither is a foreign-key guarantee.
-    /// Zero until associations rank their types.
+    /// reference ranks below them. Ranks come from the graph of associations (ADR-0008, Decision 6),
+    /// so they order types linked by foreign keys; equal ranks keep the order the trackers were
+    /// created in for inserts and updates, and use it in reverse for deletes, which is only a
+    /// tie-break between unrelated types.
     /// </summary>
     public int FlushRank { get; }
 
@@ -246,21 +248,17 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
     where TPersistence : IEntityPersistence<TEntity, TId, TSnapshot>
 {
     private readonly EntityStatements _statements;
-    private readonly ReferenceLoaders _loaders;
+    private readonly AssociationLoaders _loaders;
     private readonly EntityEntryTable<TEntity, TId, TSnapshot> _entries = new();
 
     private StagedEntities<TEntity, TId, TSnapshot>? _staged;
     private int _pendingWrites;
 
-    public EntityTracker(
-        EntityStatements statements,
-        int flushRank,
-        ReferenceLoaders? loaders = null
-    )
+    public EntityTracker(EntityStatements statements, int flushRank, AssociationLoaders loaders)
         : base(flushRank)
     {
         _statements = statements;
-        _loaders = loaders ?? ReferenceLoaders.None;
+        _loaders = loaders;
     }
 
     public override bool TryFind(TId id, out TEntity? entity)

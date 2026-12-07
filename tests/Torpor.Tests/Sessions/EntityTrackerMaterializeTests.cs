@@ -200,7 +200,7 @@ public sealed class EntityTrackerMaterializeTests
     public async Task TheCompiledEntityResolvesQueryColumnsAgainstItsModelsShape()
     {
         var model = new EntityModel<Widget, string, WidgetSnapshot, WidgetPersistence>();
-        var compiled = new CompiledEntity(model, null!);
+        var compiled = new CompiledEntity(model, null!, flushRank: 0);
 
         var columns = compiled.ColumnMaps.For(
             "SELECT name, id FROM widgets",

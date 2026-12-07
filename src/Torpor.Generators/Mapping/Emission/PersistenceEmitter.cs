@@ -108,11 +108,14 @@ internal sealed class PersistenceEmitter
         _code.Line(GeneratedSyntax.Attribute);
         _code.Open($"internal sealed class {_map.PersistenceType} : {Contract}");
         WriteShapeField();
+        WriteAssociationsField();
         _code.Line();
         _code.Line($"private {_map.PersistenceType}() {{ }}");
         _code.Line();
         _code.Line(InheritDoc);
         _code.Line($"static {TorporRuntime.EntityShape} {Contract}.Shape => {CachedShape};");
+        _code.Line();
+        WriteAssociations();
         _code.Line();
         WriteReadId();
         _code.Line();
@@ -152,28 +155,48 @@ internal sealed class PersistenceEmitter
         _code.Line($"    {TorporRuntime.EntityShape}.Create(");
         _code.Line($"        {GeneratedSyntax.Literal(_map.Table)},");
         _code.Line($"        new string[] {{ {columns} }},");
-
-        if (_map.HasReferences)
-        {
-            _code.Line($"        new string[] {{ {key} }},");
-            _code.Line($"        new {TorporRuntime.EntityReference}[] {{ {References()} }});");
-
-            return;
-        }
-
         _code.Line($"        new string[] {{ {key} }});");
     }
 
-    /// <summary>The references of the shape: the target, the ordinal of the foreign key and whether it is nullable.</summary>
-    private string References() =>
-        string.Join(
-            ", ",
-            _members
-                .Where(member => member.Map.IsReference)
-                .Select(member =>
-                    $"new {TorporRuntime.EntityReference}(typeof({member.Map.Reference!.TargetType}), {member.FirstOrdinal}, {(member.Map.Reference.IsNullable ? "true" : "false")})"
-                )
+    /// <summary>The association writers of the members, in the order of the association's index.</summary>
+    private IEnumerable<IAssociationWriter> AssociationWriters() =>
+        _members
+            .Select(member => member.Writer)
+            .OfType<IAssociationWriter>()
+            .OrderBy(writer => writer.Index);
+
+    /// <summary>
+    /// The associations of the entity, built once from the edges of its association writers. An
+    /// entity that references nothing needs no field: it shares <c>EntityAssociations.None</c>.
+    /// </summary>
+    private void WriteAssociationsField()
+    {
+        var edges = string.Join(", ", AssociationWriters().Select(writer => writer.Edge()));
+
+        if (edges.Length == 0)
+        {
+            return;
+        }
+
+        _code.Line();
+        _code.Line(
+            $"private static readonly {TorporRuntime.EntityAssociations} {CachedAssociations} ="
         );
+        _code.Line($"    {TorporRuntime.EntityAssociations}.Create(");
+        _code.Line($"        new {TorporRuntime.ManyToOneEdge}[] {{ {edges} }});");
+    }
+
+    private void WriteAssociations()
+    {
+        var associations = AssociationWriters().Any()
+            ? CachedAssociations
+            : $"{TorporRuntime.EntityAssociations}.None";
+
+        _code.Line(InheritDoc);
+        _code.Line(
+            $"static {TorporRuntime.EntityAssociations} {Contract}.Associations => {associations};"
+        );
+    }
 
     /// <summary>The key is one scalar column: <c>Id&lt;T&gt;</c> never maps a component.</summary>
     private void WriteReadId()
@@ -342,26 +365,20 @@ internal sealed class PersistenceEmitter
     }
 
     /// <summary>
-    /// Gives every lazy reference the session's loader. An entity without references gets an empty
-    /// body, which the JIT inlines away: the others pay nothing (ADR-0008, Decision 3).
+    /// Gives every lazy association the session's loader, in the order of its index. An entity
+    /// without associations gets an empty body, which the JIT inlines away: the others pay nothing
+    /// (ADR-0008, Decision 3).
     /// </summary>
     private void WriteAttachLoaders()
     {
-        var parameters = $"{_map.EntityType} entity, {TorporRuntime.ReferenceLoaders} loaders";
+        var parameters = $"{_map.EntityType} entity, {TorporRuntime.AssociationLoaders} loaders";
 
         _code.Line(InheritDoc);
         _code.Open($"static void {Contract}.AttachLoaders({parameters})");
 
-        var index = 0;
-
-        foreach (var member in _members)
+        foreach (var association in AssociationWriters())
         {
-            member.Writer.WriteLoaderAttachment(_code, index);
-
-            if (member.Map.IsReference)
-            {
-                index++;
-            }
+            association.WriteLoaderAttachment(_code);
         }
 
         _code.Close();

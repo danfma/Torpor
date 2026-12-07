@@ -3,6 +3,8 @@ using System.Data.Common;
 using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Sessions;
+using Torpor.Sessions.Associations;
+using Torpor.Sessions.Loading;
 using Torpor.Sql;
 using Torpor.Sql.Binding;
 using Torpor.Sql.Dialects;
@@ -27,7 +29,9 @@ public sealed class MappingCatalogTests
             .IsTypeOf<EntityModel<Widget, int, WidgetSnapshot, WidgetPersistence>>();
         await Assert.That(model!.Shape.Table).IsEqualTo("widgets");
         await Assert.That(model.EntityName).Contains(nameof(Widget));
-        await Assert.That(Compile(catalog).CreateTracker<Widget, int>()).IsNotNull();
+        await Assert
+            .That(Compile(catalog).CreateTracker<Widget, int>(Fakes.NoLoaderSession.Instance))
+            .IsNotNull();
     }
 
     [Test]
@@ -36,7 +40,7 @@ public sealed class MappingCatalogTests
         var compiled = Compile(new MappingCatalog());
 
         await Assert
-            .That(() => compiled.CreateTracker<Gadget, int>())
+            .That(() => compiled.CreateTracker<Gadget, int>(Fakes.NoLoaderSession.Instance))
             .Throws<InvalidOperationException>()
             .WithMessageContaining("has no mapping");
     }
@@ -49,7 +53,7 @@ public sealed class MappingCatalogTests
         var compiled = Compile(new MappingCatalog());
 
         await Assert
-            .That(() => compiled.CreateTracker<Widget, int>())
+            .That(() => compiled.CreateTracker<Widget, int>(Fakes.NoLoaderSession.Instance))
             .Throws<InvalidOperationException>()
             .WithMessageContaining("has no mapping");
     }
@@ -103,7 +107,7 @@ public sealed class MappingCatalogTests
         var compiled = Compile(catalog);
 
         await Assert
-            .That(() => compiled.CreateTracker<Widget, Guid>())
+            .That(() => compiled.CreateTracker<Widget, Guid>(Fakes.NoLoaderSession.Instance))
             .Throws<InvalidOperationException>()
             .WithMessageContaining("'System.Int32'")
             .And.WithMessageContaining("'System.Guid'");
@@ -120,9 +124,15 @@ public sealed class MappingCatalogTests
 
         var compiled = Compile(catalog);
 
-        await Assert.That(compiled.CreateTracker<Widget, int>()).IsNotNull();
-        await Assert.That(compiled.CreateTracker<Gadget, int>()).IsNotNull();
-        await Assert.That(compiled.CreateTracker<Sprocket, int>()).IsNotNull();
+        await Assert
+            .That(compiled.CreateTracker<Widget, int>(Fakes.NoLoaderSession.Instance))
+            .IsNotNull();
+        await Assert
+            .That(compiled.CreateTracker<Gadget, int>(Fakes.NoLoaderSession.Instance))
+            .IsNotNull();
+        await Assert
+            .That(compiled.CreateTracker<Sprocket, int>(Fakes.NoLoaderSession.Instance))
+            .IsNotNull();
     }
 
     [Test]
@@ -135,7 +145,7 @@ public sealed class MappingCatalogTests
         var compiled = Compile(catalog);
 
         await Assert
-            .That(() => compiled.CreateTracker<Widget, Guid>())
+            .That(() => compiled.CreateTracker<Widget, Guid>(Fakes.NoLoaderSession.Instance))
             .Throws<InvalidOperationException>()
             .WithMessageContaining("Int32");
     }
@@ -193,6 +203,10 @@ public sealed class MappingCatalogTests
 
         public static void BindUpdate(Widget entity, ColumnSet changes, ParameterSink sink) { }
 
+        public static EntityAssociations Associations => EntityAssociations.None;
+
+        public static void AttachLoaders(Widget entity, AssociationLoaders loaders) { }
+
         public static void Verify() { }
     }
 
@@ -217,6 +231,10 @@ public sealed class MappingCatalogTests
         public static void BindInsert(Gadget entity, ParameterSink sink) { }
 
         public static void BindUpdate(Gadget entity, ColumnSet changes, ParameterSink sink) { }
+
+        public static EntityAssociations Associations => EntityAssociations.None;
+
+        public static void AttachLoaders(Gadget entity, AssociationLoaders loaders) { }
 
         public static void Verify() { }
     }
@@ -243,6 +261,10 @@ public sealed class MappingCatalogTests
 
         public static void BindUpdate(Gadget entity, ColumnSet changes, ParameterSink sink) { }
 
+        public static EntityAssociations Associations => EntityAssociations.None;
+
+        public static void AttachLoaders(Gadget entity, AssociationLoaders loaders) { }
+
         public static void Verify() { }
     }
 
@@ -268,6 +290,10 @@ public sealed class MappingCatalogTests
 
         public static void BindUpdate(Sprocket entity, ColumnSet changes, ParameterSink sink) { }
 
+        public static EntityAssociations Associations => EntityAssociations.None;
+
+        public static void AttachLoaders(Sprocket entity, AssociationLoaders loaders) { }
+
         public static void Verify() { }
     }
 
@@ -292,6 +318,10 @@ public sealed class MappingCatalogTests
         public static void BindInsert(Widget entity, ParameterSink sink) { }
 
         public static void BindUpdate(Widget entity, ColumnSet changes, ParameterSink sink) { }
+
+        public static EntityAssociations Associations => EntityAssociations.None;
+
+        public static void AttachLoaders(Widget entity, AssociationLoaders loaders) { }
 
         public static void Verify() { }
     }
@@ -322,6 +352,10 @@ public sealed class MappingCatalogTests
         public static void BindInsert(Gizmo entity, ParameterSink sink) { }
 
         public static void BindUpdate(Gizmo entity, ColumnSet changes, ParameterSink sink) { }
+
+        public static EntityAssociations Associations => EntityAssociations.None;
+
+        public static void AttachLoaders(Gizmo entity, AssociationLoaders loaders) { }
 
         public static void Verify() => Interlocked.Increment(ref _verifyCalls);
     }
