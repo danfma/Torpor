@@ -250,6 +250,48 @@ public sealed class NativeSqlEntityReentrancyTests
     }
 
     /// <summary>
+    /// <c>Delete</c> of a key the call already staged, through the session, inside the call's
+    /// implicit transaction: the reservation throws, the call fails, the transaction rolls back,
+    /// nothing is tracked and the write stays pending.
+    /// </summary>
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task DeleteOfAStagedKeyInsideTheImplicitTransactionFailsTheCall(SessionApi api)
+    {
+        var scenario = new SessionScenario(RegisterHookedOrders);
+        await using var session = scenario.Factory.OpenSession();
+        var hydrations = 0;
+
+        session.Add(SessionScenario.NewOrder(Pending));
+        scenario.Database.ReturnsRows(Row(First), [Values(Second)]);
+        HookedOrderPersistence.DuringHydrate = () =>
+        {
+            if (++hydrations == 2)
+            {
+                session.Delete(SessionScenario.NewOrder(First));
+            }
+        };
+
+        await Assert
+            .That(async () =>
+                await session.CreateSQLQuery($"SELECT * FROM orders").AddEntity<Order>().List(api)
+            )
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("is being read by a query")
+            .And.HasMessageContaining("delete it after");
+
+        HookedOrderPersistence.DuringHydrate = null;
+
+        await Assert.That(scenario.Database.Events).IsEqualTo("open,begin,rollback");
+
+        session.Add(SessionScenario.NewOrder(First));
+        await session.Flush(api);
+
+        await Assert.That(scenario.Database.Persisted).Count().IsEqualTo(2);
+    }
+
+    /// <summary>
     /// A staged query that fails and whose rollback fails too: the query's own error propagates,
     /// nothing is tracked, and the session is discarded.
     /// </summary>

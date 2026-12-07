@@ -30,14 +30,15 @@ the entity, performs no I/O, and the next flush sends the `DELETE`.
 | Situation | Behaviour | Reason |
 |---|---|---|
 | `Get` of a removed entity | Returns `null`, without a query. `GetAsync` likewise. | NHibernate returns null for an entity deleted in the session; a query would load the row again and break the identity map. |
-| `Add` of the removed instance | Cancels the delete: the entry is loaded again, and its changes are still written. | NHibernate re-saves a deleted instance and unschedules the delete. |
+| `Add` of the removed instance | Cancels the delete: the entry is loaded again, and its changes are still written. If the session never saw the instance (the entry came from `Delete` of an untracked instance), the entry is new again, so the flush inserts it. | NHibernate re-saves a deleted instance and unschedules the delete. An instance the session never read is not known to exist: an `INSERT` of a row that still exists fails loudly with a key violation, where assuming it loaded would lose the write silently. |
 | `Delete` of an entity added and not yet flushed | Cancels the insert: the entry leaves the identity map and no SQL is sent. | There is no row to delete; the plan fixes it. |
 | `Delete` twice | The second call does nothing. | Idempotent while the entity is removed. |
-| `Delete` of an instance that is not tracked | Tracked as removed, so the flush sends `DELETE ... WHERE key = ?`. It is assumed to exist: a later `Add` of that instance cancels the delete and tracks it as loaded. | NHibernate deletes a detached instance. Deviation: it first selects the row to tell a transient from a detached instance; Torpor assigns identifiers, so it does not spend that query. |
+| `Delete` of an instance that is not tracked | Tracked as removed, so the flush sends `DELETE ... WHERE key = ?`. It is assumed to exist; a later `Add` of that instance cancels the delete and tracks it as new (see `Add` above). | NHibernate deletes a detached instance. Deviation: it first selects the row to tell a transient from a detached instance; Torpor assigns identifiers, so it does not spend that query. |
 | `Delete` of an instance whose identifier another instance holds | Throws `InvalidOperationException`, as `Add` does. | The identity map holds one instance per identifier. |
 | `Delete` of an entity type without a mapping | Throws `InvalidOperationException`, as `Add` does. | Same lookup. |
 | `Delete` while a query of this entity type reads its rows (the key is reserved by the staging set) | Throws `InvalidOperationException`, as `Add` does. | ADR-0006, Decision 9. |
-| `Delete` of an entity the running flush is writing (a converter that calls back into the session) | Throws `InvalidOperationException`. | The entry is between states; the flush decides its outcome. |
+| `Delete` or `Add` of an entity the running flush is writing (a converter that calls back into the session) | `Delete` of an entry being inserted, updated or deleted throws `InvalidOperationException`; so does `Add` of one being deleted. | The entry is between states; the flush decides its outcome. |
+| `Get` whose row carries another key than the requested one (a non-binary collation) and that key is removed | Returns `null`. | `Get` never returns a removed entity, by whichever key it finds it. |
 | A query returns a row whose entity is removed (`FlushMode.Manual`) | Returns the tracked instance, as it does for any tracked entity. | A result list cannot hold a `null`. In the other modes a query flushes first, so the row is already gone. Deviation from `Get`, listed below. |
 
 ## Decision 3: a delete that affects 0 rows is silent, for now
@@ -55,26 +56,40 @@ per-statement counts of a batch, so it is designed there, not guessed here.
 - The flush walks every entity type for inserts, then every type for updates, then every type for
   deletes. Within one type, entries are written in the order they were tracked. `DbBatch`
   batching, the implicit transaction, the failure rollback and the open-reader guard are unchanged.
-- **Ordering hook for Phase 2.** Each tracker has a `FlushRank` (0 for every type today). Types
-  with a lower rank are inserted and updated first and deleted last, so a parent type ranks below
-  the types that reference it. Equal ranks keep creation order. Phase 2 supplies the ranks from the
-  foreign keys; nothing else changes.
+- **Ordering hook for Phase 2.** Each tracker has a `FlushRank`, a value given to its constructor
+  (0 for every type today). Types with a lower rank are inserted and updated first and deleted
+  last, so a parent type ranks below the types that reference it. Equal ranks keep creation order.
+  One type, `FlushOrder`, owns the trackers' placement, the walk direction of each write kind and
+  the kind sequence; the cursor only navigates through it.
+- **The limit of a rank.** A rank orders types, so it orders only foreign keys between different
+  types that form no cycle. A self-referencing many-to-one (such as `Category.Parent`) and a cycle
+  between types cannot be ordered by type: they need per-entity ordering, or a post-insert foreign
+  key `UPDATE`. Phase 2 decides which, and what else it changes with it; this phase does not claim
+  to settle it.
 - The statement is `DELETE FROM table WHERE key = ?`, built as a public `DeleteStatement` node
   (`DeleteStatement.From(table, where)`; the condition is required, as for `UpdateStatement`) and
   rendered by the dialect. The key is bound by the generated `BindId`, the same as `SelectById`.
 
 ## Assumptions and known costs
 
-- An identifier does not change while its entity is tracked (an assigned key is immutable). The
-  flush derives the key of a `DELETE` and of the identity-map removal from the entity itself.
-- `FlushRank` is a virtual member of the tracker, not yet fed by the mapping. Phase 2 sets it from
-  the catalog (by passing it to the tracker's constructor); the hook is the ordering rule in
-  `FlushSequence`, which is tested with ranked trackers.
+- The tracker remembers the identifier each entry was tracked with. The `DELETE` is bound with it,
+  and the identity-map removal uses it, never the entity's current key. Like NHibernate, which
+  throws `HibernateException` ("identifier of an instance of X was altered from A to B"), the flush
+  throws `InvalidOperationException` for an entry about to be updated or deleted whose identifier
+  no longer equals the tracked one. It checks only the entries it is about to write, as it finds
+  them (so an unchanged entity pays nothing); the writes stay pending, by the usual failure rules.
+  An entity that is not written is not checked, and an insert is not checked either (it is not
+  tracked under another key yet).
+- `FlushRank` is a read-only value of the tracker, not yet fed by the mapping: the catalog creates
+  every tracker with rank 0. Phase 2 passes the rank it computes from the foreign keys; the
+  ordering rule in `FlushOrder` is tested with ranked trackers.
 - A deleted entry keeps its index (a tombstone, `Gone`), so a session that deletes many entities
   scans them in each of the three passes. Measure it with `--compare` before Phase 2 adds passes.
-- `Delete(x)` then `Add(x)` for an instance the session never saw ends as loaded, not new, so no
-  `INSERT` follows. This is the price of Decision 2's untracked delete; `Add` of a new instance
-  that was never passed to `Delete` still inserts.
+- `Delete(x)` then `Add(x)` for an instance the session never saw ends as new, so the flush
+  inserts it. That is the price of Decision 2's untracked delete; an instance that was loaded
+  before `Delete` ends as loaded.
+- `Get` and a query differ for a removed entity under `FlushMode.Manual` (Decision 2): `Get`
+  answers `null`, a query returns the tracked instance. In the other modes a query flushes first.
 
 ## Deviations from NHibernate
 
@@ -88,6 +103,8 @@ per-statement counts of a batch, so it is designed there, not guessed here.
 
 - A third-party `ISqlDialect` needs `Write(DeleteStatement, ...)`: a breaking change, approved as
   pre-release (the plan's 80/20 mode). The commit is marked `!`.
-- The get-by-id hit path adds one state check to the identity-map lookup (the removed state).
-- Phase 2 can order foreign-key writes by setting a rank; Phase 4 can add the row-count check
-  without touching the ordering.
+- The get-by-id hit path adds one state byte compare to the identity-map lookup (the removed
+  state), made by the tracker; the entry table is a neutral store.
+- Phase 2 can order foreign-key writes between acyclic types by setting a rank; the cases a rank
+  cannot order are listed in Decision 4. Phase 4 can add the row-count check without touching the
+  ordering.

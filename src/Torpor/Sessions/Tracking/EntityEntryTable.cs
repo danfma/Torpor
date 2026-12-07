@@ -5,9 +5,9 @@ namespace Torpor.Sessions.Tracking;
 
 /// <summary>
 /// The entities of one type tracked by a session: an identity map from identifier to entry index,
-/// plus the entities, their snapshots and their states in parallel contiguous arrays, so a flush
-/// walks memory in order. An entry is never removed from the arrays, so an index stays valid for
-/// the session; a deleted one is only forgotten (<see cref="Forget"/>).
+/// plus the entities, their snapshots, states and identifiers in parallel contiguous arrays, so a
+/// flush walks memory in order. An entry is never removed from the arrays, so an index stays valid
+/// for the session; a deleted one is only forgotten (<see cref="Forget"/>).
 /// </summary>
 /// <remarks>Not thread-safe, like the session that owns it.</remarks>
 internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
@@ -22,9 +22,14 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
     private TEntity[] _entities = [];
     private TSnapshot[] _snapshots = [];
     private EntryState[] _states = [];
+    private TId[] _ids = [];
+    private bool[] _unseen = [];
     private int _count;
 
-    /// <summary>Gets the number of tracked entities.</summary>
+    /// <summary>
+    /// Gets the number of entries, forgotten ones included: an index is never reused, so this is
+    /// the bound of every index walk, not the number of tracked entities.
+    /// </summary>
     public int Count => _count;
 
     /// <summary>Finds the entry of an identifier.</summary>
@@ -32,29 +37,6 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
     /// <param name="index">The entry index, when found.</param>
     /// <returns><see langword="true"/> if the identifier is tracked.</returns>
     public bool TryFindIndex(TId id, out int index) => _identityMap.TryGetValue(id, out index);
-
-    /// <summary>
-    /// Finds the entity of an identifier as <c>Get</c> sees it: an entry marked for deletion is
-    /// found, but without its entity, because the session no longer has it.
-    /// </summary>
-    /// <param name="id">The identifier.</param>
-    /// <param name="entity">The tracked entity; <see langword="null"/> when not found or removed.</param>
-    /// <returns><see langword="true"/> if the identifier is tracked, removed ones included.</returns>
-    public bool TryFind(TId id, out TEntity? entity)
-    {
-        if (_identityMap.TryGetValue(id, out var index))
-        {
-            entity = _states[index] is EntryState.Removed or EntryState.Deleting
-                ? null
-                : _entities[index];
-
-            return true;
-        }
-
-        entity = null;
-
-        return false;
-    }
 
     /// <summary>Tracks an entity added to the session; it has no snapshot until it is inserted.</summary>
     /// <param name="id">Its identifier, which must not be tracked yet.</param>
@@ -70,27 +52,52 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
 
     /// <summary>
     /// Tracks an entity the session never saw as marked for deletion, so the next flush deletes its
-    /// row. The snapshot is what a later <c>Add</c> of the instance goes back to.
+    /// row. It stays <see cref="IsUnseen"/> until <see cref="MarkSeen"/>.
     /// </summary>
     /// <param name="id">Its identifier, which must not be tracked yet.</param>
     /// <param name="entity">The entity.</param>
     /// <param name="snapshot">Its state as the session found it.</param>
-    public void AddRemoved(TId id, TEntity entity, in TSnapshot snapshot) =>
+    public void AddRemoved(TId id, TEntity entity, in TSnapshot snapshot)
+    {
         Append(id, entity, snapshot, EntryState.Removed);
+        _unseen[_count - 1] = true;
+    }
 
     /// <summary>
-    /// Stops tracking an entry: its identifier leaves the identity map, and the entry keeps its index
-    /// but holds nothing.
+    /// Stops tracking an entry: the identifier it was tracked with leaves the identity map, and the
+    /// entry keeps its index but holds nothing.
     /// </summary>
     /// <param name="index">The entry index.</param>
-    /// <param name="id">Its identifier.</param>
-    public void Forget(int index, TId id)
+    public void Forget(int index)
     {
-        _identityMap.Remove(id);
+        _identityMap.Remove(_ids[index]);
         _entities[index] = null!;
         _snapshots[index] = default;
+        _ids[index] = default!;
+        _unseen[index] = false;
         _states[index] = EntryState.Gone;
     }
+
+    /// <summary>
+    /// Gets the identifier an entry was tracked with, which the entity may no longer hold.
+    /// </summary>
+    /// <param name="index">The entry index.</param>
+    /// <returns>The identifier.</returns>
+    public TId IdAt(int index) => _ids[index];
+
+    /// <summary>
+    /// Tells whether an entry was first tracked by a delete of an instance the session never saw,
+    /// and has not been seen since.
+    /// </summary>
+    /// <param name="index">The entry index.</param>
+    /// <returns>
+    /// <see langword="true"/> if the session knows nothing of the instance but its delete.
+    /// </returns>
+    public bool IsUnseen(int index) => _unseen[index];
+
+    /// <summary>Records that the session knows the instance as more than a delete.</summary>
+    /// <param name="index">The entry index.</param>
+    public void MarkSeen(int index) => _unseen[index] = false;
 
     /// <summary>Gets the entity of an entry.</summary>
     /// <param name="index">The entry index.</param>
@@ -138,6 +145,8 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
         _entities[_count] = entity;
         _snapshots[_count] = snapshot;
         _states[_count] = state;
+        _ids[_count] = id;
+        _unseen[_count] = false;
         _count++;
     }
 
@@ -148,5 +157,7 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
         Array.Resize(ref _entities, capacity);
         Array.Resize(ref _snapshots, capacity);
         Array.Resize(ref _states, capacity);
+        Array.Resize(ref _ids, capacity);
+        Array.Resize(ref _unseen, capacity);
     }
 }

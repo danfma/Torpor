@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Reflection;
 using System.Threading.Tasks;
 using Ordering.Domain.Orders;
 using Torpor.Samples.Tests.Labels;
@@ -456,6 +457,139 @@ public sealed class SessionDeleteTests
             .That(async () => await transaction.Commit(api))
             .Throws<InvalidOperationException>();
     }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task GetNeverReturnsARemovedEntityWhoseRowIsFoundUnderAnotherKey(SessionApi api)
+    {
+        var scenario = new SessionScenario();
+
+        scenario.Database.ReturnsRow(OrderRows.Columns(Id, "draft", "fragile", null));
+        scenario.Database.ReturnsRow(OrderRows.Columns(Id, "draft", "fragile", null));
+
+        await using var session = scenario.Factory.OpenSession();
+
+        session.FlushMode = FlushMode.Manual;
+
+        var order = await session.Get<Order, OrderId>(api, OrderId.From(Id));
+
+        session.Delete(order!);
+
+        // The database matches the requested key to the row of the removed entity, as a
+        // case-insensitive collation matches "ABC" to "abc".
+        var found = await session.Get<Order, OrderId>(api, OrderId.From(SecondId));
+
+        await Assert.That(found).IsNull();
+        await Assert.That(scenario.Database.Commands).Count().IsEqualTo(2);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ADeleteOfAnEntityWhoseIdentifierWasAlteredThrowsAndSendsNothing(
+        SessionApi api
+    )
+    {
+        var scenario = new SessionScenario();
+
+        scenario.Database.ReturnsRow(OrderRows.Columns(Id, "draft", "fragile", null));
+
+        await using var session = scenario.Factory.OpenSession();
+        var order = await session.Get<Order, OrderId>(api, OrderId.From(Id));
+
+        session.Delete(order!);
+        AlterId(order!, SecondId);
+
+        await Assert
+            .That(async () => await session.Flush(api))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("identifier of an instance of")
+            .And.HasMessageContaining("was altered from")
+            .And.HasMessageContaining(Id.ToString())
+            .And.HasMessageContaining(SecondId.ToString());
+
+        await Assert.That(scenario.Database.Commands).Count().IsEqualTo(1);
+
+        // The delete stays pending: with the identifier restored, the next flush sends it.
+        AlterId(order!, Id);
+        await session.Flush(api);
+
+        await Assert.That(scenario.Database.Commands).Count().IsEqualTo(2);
+        await Assert.That(scenario.Database.Commands[1].Sql).IsEqualTo(DeleteOrder);
+        await Assert.That(scenario.Database.Commands[1].ParameterText).IsEqualTo($"Guid:{Id}");
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AnUpdateOfAnEntityWhoseIdentifierWasAlteredThrowsAndSendsNothing(
+        SessionApi api
+    )
+    {
+        var scenario = new SessionScenario();
+
+        scenario.Database.ReturnsRow(OrderRows.Columns(Id, "draft", "fragile", null));
+
+        await using var session = scenario.Factory.OpenSession();
+        var order = await session.Get<Order, OrderId>(api, OrderId.From(Id));
+
+        order!.Annotate("changed");
+        AlterId(order, SecondId);
+
+        await Assert
+            .That(async () => await session.Flush(api))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("was altered from");
+
+        await Assert.That(scenario.Database.Commands).Count().IsEqualTo(1);
+
+        AlterId(order, Id);
+        await session.Flush(api);
+
+        await Assert.That(scenario.Database.Commands).Count().IsEqualTo(2);
+        await Assert.That(scenario.Database.Commands[1].Sql).StartsWith("UPDATE \"orders\"");
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AnAlteredIdentifierOfAnUnchangedEntityIsNotChecked(SessionApi api)
+    {
+        var scenario = new SessionScenario();
+
+        scenario.Database.ReturnsRow(OrderRows.Columns(Id, "draft", "fragile", null));
+
+        await using var session = scenario.Factory.OpenSession();
+        var order = await session.Get<Order, OrderId>(api, OrderId.From(Id));
+
+        AlterId(order!, SecondId);
+        await session.Flush(api);
+
+        await Assert.That(scenario.Database.Commands).Count().IsEqualTo(1);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AddOfADeletedInstanceTheSessionNeverSawInsertsIt(SessionApi api)
+    {
+        var scenario = new SessionScenario();
+        await using var session = scenario.Factory.OpenSession();
+        var order = SessionScenario.NewOrder(Id);
+
+        session.Delete(order);
+        session.Add(order);
+        await session.Flush(api);
+
+        await Assert.That(scenario.Database.Commands).Count().IsEqualTo(1);
+        await Assert.That(scenario.Database.Commands[0].Sql).StartsWith("INSERT INTO \"orders\"");
+    }
+
+    private static void AlterId(Order order, Guid id) =>
+        typeof(Order)
+            .GetField("_id", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(order, OrderId.From(id));
 
     /// <summary>The SQL of the writes that survived, leaving out the selects that loaded entities.</summary>
     private static string[] PersistedWrites(SessionScenario scenario) =>

@@ -23,12 +23,18 @@ namespace Torpor.Sessions.Tracking;
 internal abstract class EntityTracker
 {
     /// <summary>
+    /// Initializes the tracker with its place in a flush.
+    /// </summary>
+    /// <param name="flushRank">See <see cref="FlushRank"/>.</param>
+    protected EntityTracker(int flushRank) => FlushRank = flushRank;
+
+    /// <summary>
     /// Gets where this entity type stands in a flush (ADR-0007, Decision 4): types with a lower rank
     /// are inserted and updated before higher ones and deleted after them, so a type that others
     /// reference ranks below them. Equal ranks keep the order the trackers were created in. Zero
     /// until associations rank their types.
     /// </summary>
-    public virtual int FlushRank => 0;
+    public int FlushRank { get; }
 
     /// <summary>Finds the next entry that needs a write of a kind and marks it as being written.</summary>
     /// <param name="kind">The kind of write to find: an insert, an update or a delete.</param>
@@ -68,6 +74,9 @@ internal abstract class EntityTracker
 internal abstract class EntityTracker<TEntity> : EntityTracker, IEntityStaging
     where TEntity : class
 {
+    protected EntityTracker(int flushRank)
+        : base(flushRank) { }
+
     /// <summary>Tracks an entity for insert. Adding the instance already tracked does nothing.</summary>
     /// <param name="entity">The entity.</param>
     /// <exception cref="InvalidOperationException">Another instance with the same identifier is tracked.</exception>
@@ -179,6 +188,9 @@ internal abstract class EntityTracker<TEntity, TId> : EntityTracker<TEntity>
     where TEntity : class
     where TId : notnull, IEquatable<TId>
 {
+    protected EntityTracker(int flushRank)
+        : base(flushRank) { }
+
     /// <summary>Looks an identifier up in the identity map, as <c>Get</c> does.</summary>
     /// <param name="id">The identifier.</param>
     /// <param name="entity">
@@ -213,9 +225,12 @@ internal abstract class EntityTracker<TEntity, TId> : EntityTracker<TEntity>
     /// </remarks>
     /// <param name="reader">The reader positioned on the row.</param>
     /// <param name="requestedId">The identifier the row was selected by, already missed.</param>
-    /// <returns>The tracked entity.</returns>
+    /// <returns>
+    /// The tracked entity; <see langword="null"/> when the row's own identifier is tracked and
+    /// marked for deletion, because <c>Get</c> never returns a removed entity.
+    /// </returns>
     /// <exception cref="InvalidOperationException">The row's key reads as null.</exception>
-    public abstract TEntity Load(DbDataReader reader, TId requestedId);
+    public abstract TEntity? Load(DbDataReader reader, TId requestedId);
 }
 
 /// <summary>
@@ -235,9 +250,22 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
     private StagedEntities<TEntity, TId, TSnapshot>? _staged;
     private int _pendingWrites;
 
-    public EntityTracker(EntityStatements statements) => _statements = statements;
+    public EntityTracker(EntityStatements statements, int flushRank = 0)
+        : base(flushRank) => _statements = statements;
 
-    public override bool TryFind(TId id, out TEntity? entity) => _entries.TryFind(id, out entity);
+    public override bool TryFind(TId id, out TEntity? entity)
+    {
+        if (!_entries.TryFindIndex(id, out var index))
+        {
+            entity = null;
+
+            return false;
+        }
+
+        entity = IsRemoved(_entries.StateAt(index)) ? null : _entries.EntityAt(index);
+
+        return true;
+    }
 
     public override void PrepareSelectById(TId id, DbCommand command, IParameterBinder binder)
     {
@@ -245,7 +273,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
         TPersistence.BindId(id, new ParameterSink(command.Parameters, binder));
     }
 
-    public override TEntity Load(DbDataReader reader, TId requestedId)
+    public override TEntity? Load(DbDataReader reader, TId requestedId)
     {
         var columns = default(OrderedColumns);
         var id = TPersistence.ReadId(reader, columns) ?? throw NullKey();
@@ -256,7 +284,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
             && _entries.TryFindIndex(id, out var index)
         )
         {
-            return _entries.EntityAt(index);
+            return IsRemoved(_entries.StateAt(index)) ? null : _entries.EntityAt(index);
         }
 
         var entity = TPersistence.Hydrate(reader, columns, id);
@@ -360,9 +388,14 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
             throw AlreadyTracked(id);
         }
 
-        if (_entries.StateAt(index) == EntryState.Removed)
+        switch (_entries.StateAt(index))
         {
-            _entries.SetState(index, EntryState.Loaded);
+            case EntryState.Removed:
+                CancelDelete(index);
+
+                break;
+            case EntryState.Deleting:
+                throw BeingWritten(id, "add");
         }
     }
 
@@ -388,7 +421,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
         switch (_entries.StateAt(index))
         {
             case EntryState.New:
-                _entries.Forget(index, id);
+                _entries.Forget(index);
 
                 break;
             case EntryState.Loaded:
@@ -398,9 +431,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
             case EntryState.Removed:
                 break;
             default:
-                throw new InvalidOperationException(
-                    $"The '{typeof(TEntity).FullName}' with identifier '{id}' is being written by a flush; delete it after the flush returns."
-                );
+                throw BeingWritten(id, "delete");
         }
     }
 
@@ -410,6 +441,11 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
         {
             if (NeedsWrite(kind, index, out var write))
             {
+                if (kind != WriteKind.Insert)
+                {
+                    ThrowIfIdentifierAltered(index);
+                }
+
                 Mark(index, StateWhileWriting(kind));
 
                 return write;
@@ -452,7 +488,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
 
                 return _statements.Update(write.Changes);
             case WriteKind.Delete:
-                TPersistence.BindId(TPersistence.IdOf(entity), sink);
+                TPersistence.BindId(_entries.IdAt(write.Index), sink);
 
                 return _statements.Delete;
             default:
@@ -476,7 +512,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
 
                     break;
                 case EntryState.Deleting:
-                    _entries.Forget(index, TPersistence.IdOf(_entries.EntityAt(index)));
+                    _entries.Forget(index);
                     _pendingWrites--;
 
                     break;
@@ -532,6 +568,44 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
                 return false;
         }
     }
+
+    /// <summary>
+    /// Refuses to update or delete an entity whose identifier changed since it was tracked, as
+    /// NHibernate does: the row to write is the one it was tracked with, not whichever row the new
+    /// identifier names. The caller checks only the entries it is about to write.
+    /// </summary>
+    private void ThrowIfIdentifierAltered(int index)
+    {
+        var tracked = _entries.IdAt(index);
+        var current = TPersistence.IdOf(_entries.EntityAt(index));
+
+        if (!EqualityComparer<TId>.Default.Equals(tracked, current))
+        {
+            throw new InvalidOperationException(
+                $"The identifier of an instance of '{typeof(TEntity).FullName}' was altered from '{tracked}' to '{current}'."
+            );
+        }
+    }
+
+    /// <summary>
+    /// Cancels a pending delete: the entry is loaded again, or new when the session never saw the
+    /// instance, so the flush inserts it and a row that still exists fails loudly.
+    /// </summary>
+    private void CancelDelete(int index)
+    {
+        var state = _entries.IsUnseen(index) ? EntryState.New : EntryState.Loaded;
+
+        _entries.MarkSeen(index);
+        _entries.SetState(index, state);
+    }
+
+    private static bool IsRemoved(EntryState state) =>
+        state is EntryState.Removed or EntryState.Deleting;
+
+    private static InvalidOperationException BeingWritten(TId id, string action) =>
+        new(
+            $"The '{typeof(TEntity).FullName}' with identifier '{id}' is being written by a flush; {action} it after the flush returns."
+        );
 
     private void Mark(int index, EntryState state)
     {

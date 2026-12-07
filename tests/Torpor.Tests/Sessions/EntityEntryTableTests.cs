@@ -40,8 +40,8 @@ public sealed class EntityEntryTableTests
         table.AddNew(7, item);
 
         await Assert.That(table.StateAt(0)).IsEqualTo(EntryState.New);
-        await Assert.That(table.TryFind(7, out Item? found)).IsTrue();
-        await Assert.That(ReferenceEquals(found, item)).IsTrue();
+        await Assert.That(table.TryFindIndex(7, out var index)).IsTrue();
+        await Assert.That(ReferenceEquals(table.EntityAt(index), item)).IsTrue();
 
         table.MarkLoaded(0, new ItemSnapshot(7));
 
@@ -63,29 +63,33 @@ public sealed class EntityEntryTableTests
     }
 
     [Test]
-    public async Task FindsARemovedEntryWithoutItsEntity()
+    public async Task KeepsTheIdentifierAnEntryWasTrackedWith()
     {
         var table = new EntityEntryTable<Item, int, ItemSnapshot>();
 
-        table.AddLoaded(1, new Item(), new ItemSnapshot(1));
-        table.SetState(0, EntryState.Removed);
+        table.AddNew(3, new Item());
+        table.AddLoaded(4, new Item(), new ItemSnapshot(4));
+        table.AddRemoved(5, new Item(), new ItemSnapshot(5));
 
-        await Assert.That(table.TryFind(1, out Item? found)).IsTrue();
-        await Assert.That(found).IsNull();
-        await Assert.That(table.TryFindIndex(1, out var index)).IsTrue();
-        await Assert.That(index).IsEqualTo(0);
+        await Assert.That(table.IdAt(0)).IsEqualTo(3);
+        await Assert.That(table.IdAt(1)).IsEqualTo(4);
+        await Assert.That(table.IdAt(2)).IsEqualTo(5);
     }
 
     [Test]
-    public async Task FindsAnEntryBeingDeletedWithoutItsEntity()
+    public async Task OnlyAnEntryTrackedByARemoveIsUnseenUntilItIsMarkedSeen()
     {
         var table = new EntityEntryTable<Item, int, ItemSnapshot>();
 
         table.AddLoaded(1, new Item(), new ItemSnapshot(1));
-        table.SetState(0, EntryState.Deleting);
+        table.AddRemoved(2, new Item(), new ItemSnapshot(2));
 
-        await Assert.That(table.TryFind(1, out Item? found)).IsTrue();
-        await Assert.That(found).IsNull();
+        await Assert.That(table.IsUnseen(0)).IsFalse();
+        await Assert.That(table.IsUnseen(1)).IsTrue();
+
+        table.MarkSeen(1);
+
+        await Assert.That(table.IsUnseen(1)).IsFalse();
     }
 
     [Test]
@@ -96,9 +100,9 @@ public sealed class EntityEntryTableTests
 
         table.AddLoaded(1, new Item(), new ItemSnapshot(1));
         table.AddLoaded(2, second, new ItemSnapshot(2));
-        table.Forget(0, 1);
+        table.Forget(0);
 
-        await Assert.That(table.TryFind(1, out Item? _)).IsFalse();
+        await Assert.That(table.TryFindIndex(1, out _)).IsFalse();
         await Assert.That(table.StateAt(0)).IsEqualTo(EntryState.Gone);
         await Assert.That(table.Count).IsEqualTo(2);
         await Assert.That(ReferenceEquals(table.EntityAt(1), second)).IsTrue();

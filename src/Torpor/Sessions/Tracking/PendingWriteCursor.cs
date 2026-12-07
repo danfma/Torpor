@@ -1,5 +1,3 @@
-using System.Collections.Generic;
-
 namespace Torpor.Sessions.Tracking;
 
 /// <summary>
@@ -9,9 +7,9 @@ namespace Torpor.Sessions.Tracking;
 /// </summary>
 /// <remarks>
 /// <para>
-/// The order is every insert, then every update, then every delete (ADR-0007, Decision 4). Inserts
-/// and updates walk the trackers in flush order (lower <see cref="EntityTracker.FlushRank"/> first);
-/// deletes walk them backwards, so what others depend on is deleted last.
+/// The order is owned by <see cref="FlushOrder"/> (ADR-0007, Decision 4): every insert, then every
+/// update, then every delete, each kind across the trackers in the direction the order gives it.
+/// The cursor only navigates through it.
 /// </para>
 /// <para>
 /// <see cref="Next"/> finds each write with <see cref="EntityTracker.NextWrite"/>, which marks it as
@@ -21,30 +19,28 @@ namespace Torpor.Sessions.Tracking;
 /// </remarks>
 internal struct PendingWriteCursor
 {
-    private readonly List<EntityTracker> _trackers;
+    private readonly FlushOrder _order;
 
-    private WriteKind _kind;
+    private int _step;
     private int _position;
     private int _nextEntry;
 
-    public PendingWriteCursor(List<EntityTracker> trackers)
-    {
-        _trackers = trackers;
-        _kind = WriteKind.Insert;
-    }
+    public PendingWriteCursor(FlushOrder order) => _order = order;
 
     /// <summary>Gets the tracker of the write <see cref="Next"/> returned last.</summary>
-    public readonly EntityTracker Tracker => TrackerAt(_kind, _position);
+    public readonly EntityTracker Tracker => _order.TrackerAt(FlushOrder.KindAt(_step), _position);
 
     /// <summary>Finds the next pending write and marks it as being written.</summary>
     /// <returns>The write, or <c>default</c> when no write is left.</returns>
     public PendingWrite Next()
     {
-        for (; _kind <= WriteKind.Delete; _kind++)
+        for (; _step < FlushOrder.KindCount; _step++)
         {
-            for (; _position < _trackers.Count; _position++)
+            var kind = FlushOrder.KindAt(_step);
+
+            for (; _position < _order.Count; _position++)
             {
-                var write = TrackerAt(_kind, _position).NextWrite(_kind, _nextEntry);
+                var write = _order.TrackerAt(kind, _position).NextWrite(kind, _nextEntry);
 
                 if (write.Exists)
                 {
@@ -70,11 +66,13 @@ internal struct PendingWriteCursor
         var start = _nextEntry;
         var position = _position;
 
-        for (var kind = _kind; kind <= WriteKind.Delete; kind++)
+        for (var step = _step; step < FlushOrder.KindCount; step++)
         {
-            for (; position < _trackers.Count; position++)
+            var kind = FlushOrder.KindAt(step);
+
+            for (; position < _order.Count; position++)
             {
-                if (TrackerAt(kind, position).HasWrite(kind, start))
+                if (_order.TrackerAt(kind, position).HasWrite(kind, start))
                 {
                     return true;
                 }
@@ -88,7 +86,4 @@ internal struct PendingWriteCursor
 
         return false;
     }
-
-    private readonly EntityTracker TrackerAt(WriteKind kind, int position) =>
-        _trackers[kind == WriteKind.Delete ? _trackers.Count - 1 - position : position];
 }

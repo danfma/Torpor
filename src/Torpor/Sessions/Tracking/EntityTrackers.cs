@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using Torpor.Conversion;
 using Torpor.Sql;
 
@@ -17,13 +16,13 @@ internal readonly struct EntityTrackers
 {
     private readonly CompiledCatalog _catalog;
     private readonly EntityTracker?[] _bySlot;
-    private readonly List<EntityTracker> _inFlushOrder;
+    private readonly FlushOrder _inFlushOrder;
 
     public EntityTrackers(CompiledCatalog catalog)
     {
         _catalog = catalog;
         _bySlot = new EntityTracker?[catalog.SlotCount];
-        _inFlushOrder = [];
+        _inFlushOrder = new();
     }
 
     /// <summary>Gets the value conversions of the session factory, which native queries bind and read through.</summary>
@@ -91,7 +90,7 @@ internal readonly struct EntityTrackers
         where T : EntityTracker
     {
         _bySlot[index] = tracker;
-        FlushSequence.Place(_inFlushOrder, tracker);
+        _inFlushOrder.Place(tracker);
 
         return tracker;
     }

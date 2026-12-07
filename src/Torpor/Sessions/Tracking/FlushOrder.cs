@@ -1,0 +1,61 @@
+using System.Collections.Generic;
+
+namespace Torpor.Sessions.Tracking;
+
+/// <summary>
+/// The order of a flush (ADR-0007, Decision 4), in one place: the trackers of a session, placed by
+/// <see cref="EntityTracker.FlushRank"/> and by creation within a rank, and the sequence of write
+/// kinds the flush walks them with. Inserts and updates walk the trackers forwards, so a type that
+/// others reference is written first; deletes walk them backwards, so it is deleted last.
+/// </summary>
+/// <remarks>
+/// A rank orders only types, so it fits foreign keys between different types that form no cycle;
+/// ADR-0007 states what it cannot order.
+/// </remarks>
+internal sealed class FlushOrder
+{
+    private static readonly WriteKind[] Kinds =
+    [
+        WriteKind.Insert,
+        WriteKind.Update,
+        WriteKind.Delete,
+    ];
+
+    private readonly List<EntityTracker> _trackers = [];
+
+    /// <summary>Gets the number of trackers.</summary>
+    public int Count => _trackers.Count;
+
+    /// <summary>Gets the number of write kinds a flush walks.</summary>
+    public static int KindCount => Kinds.Length;
+
+    /// <summary>Gets the write kind of a step of the flush.</summary>
+    /// <param name="step">The step, from zero to <see cref="KindCount"/> exclusive.</param>
+    /// <returns>The write kind: inserts first, then updates, then deletes.</returns>
+    public static WriteKind KindAt(int step) => Kinds[step];
+
+    /// <summary>Places a tracker after every tracker of the same or a lower rank.</summary>
+    /// <param name="tracker">The new tracker.</param>
+    public void Place(EntityTracker tracker)
+    {
+        var position = _trackers.Count;
+
+        while (position > 0 && _trackers[position - 1].FlushRank > tracker.FlushRank)
+        {
+            position--;
+        }
+
+        _trackers.Insert(position, tracker);
+    }
+
+    /// <summary>Gets the tracker a flush visits at a position, when it writes one kind.</summary>
+    /// <param name="kind">The write kind.</param>
+    /// <param name="position">How many trackers the walk has visited of this kind.</param>
+    /// <returns>The tracker: forwards for inserts and updates, backwards for deletes.</returns>
+    public EntityTracker TrackerAt(WriteKind kind, int position) =>
+        _trackers[kind == WriteKind.Delete ? _trackers.Count - 1 - position : position];
+
+    /// <summary>Enumerates the trackers without allocating, in placement order.</summary>
+    /// <returns>The enumerator.</returns>
+    public List<EntityTracker>.Enumerator GetEnumerator() => _trackers.GetEnumerator();
+}

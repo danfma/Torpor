@@ -18,7 +18,7 @@ internal enum EntryState : byte
     /// <summary>
     /// Marked for deletion by <c>Delete</c>, and not yet deleted: still in the identity map, hidden
     /// from <c>Get</c>, deleted by the next flush (ADR-0007). A later <c>Add</c> of the instance
-    /// makes it loaded again.
+    /// cancels the delete: the entry is loaded again, or new if the session never saw the instance.
     /// </summary>
     Removed = 4,
 

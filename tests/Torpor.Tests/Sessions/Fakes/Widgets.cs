@@ -171,7 +171,7 @@ internal static class Widgets
 
     public static ColumnMap Map(params int[] readerOrdinals) => NewColumnMap(readerOrdinals);
 
-    private static EntityStatements Statements(EntityShape shape) =>
+    internal static EntityStatements Statements(EntityShape shape) =>
         new(shape, PostgreSqlDialect.Instance, PlaceholderStyle.Positional);
 
     [UnsafeAccessor(UnsafeAccessorKind.Constructor)]

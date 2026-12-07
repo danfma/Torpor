@@ -1,8 +1,8 @@
 namespace Torpor.Sessions.Tracking;
 
 /// <summary>
-/// The statement a pending write issues. The numeric order of the values is the order a flush
-/// writes them in (ADR-0007, Decision 4): <c>PendingWriteCursor</c> walks them by value.
+/// The statement a pending write issues. The order a flush writes them in is not the numeric order
+/// of the values: <see cref="FlushOrder"/> owns it (ADR-0007, Decision 4).
 /// </summary>
 internal enum WriteKind : byte
 {

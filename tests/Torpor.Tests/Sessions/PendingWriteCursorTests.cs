@@ -31,7 +31,7 @@ public sealed class PendingWriteCursorTests
             WriteKind.Insert
         );
 
-        var walked = Walk([parents, children]);
+        var walked = Walk(Order(parents, children));
 
         await Assert
             .That(string.Join(", ", walked))
@@ -46,7 +46,7 @@ public sealed class PendingWriteCursorTests
     {
         var parents = new ScriptedTracker("parents", WriteKind.Insert);
         var children = new ScriptedTracker("children", WriteKind.Delete);
-        var cursor = new PendingWriteCursor([parents, children]);
+        var cursor = new PendingWriteCursor(Order(parents, children));
 
         await Assert.That(cursor.HasNext()).IsTrue();
 
@@ -80,15 +80,10 @@ public sealed class PendingWriteCursorTests
             WriteKind.Insert,
             WriteKind.Delete
         );
-        var sequence = new List<EntityTracker>();
-
-        FlushSequence.Place(sequence, child);
-        FlushSequence.Place(sequence, firstParent);
-        FlushSequence.Place(sequence, secondParent);
 
         // Parents first (in creation order) to insert; the child first to delete.
         await Assert
-            .That(string.Join(", ", Walk(sequence)))
+            .That(string.Join(", ", Walk(Order(child, firstParent, secondParent))))
             .IsEqualTo(
                 "Insert firstParent:0, Insert secondParent:0, Insert child:0, "
                     + "Delete child:1, Delete secondParent:1, Delete firstParent:1"
@@ -98,15 +93,27 @@ public sealed class PendingWriteCursorTests
     [Test]
     public async Task FindsNothingInTrackersWithNoWrite()
     {
-        var cursor = new PendingWriteCursor([new ScriptedTracker("idle")]);
+        var cursor = new PendingWriteCursor(Order(new ScriptedTracker("idle")));
 
         await Assert.That(cursor.HasNext()).IsFalse();
         await Assert.That(cursor.Next().Exists).IsFalse();
     }
 
-    private static List<string> Walk(List<EntityTracker> trackers)
+    private static FlushOrder Order(params EntityTracker[] trackers)
     {
-        var cursor = new PendingWriteCursor(trackers);
+        var order = new FlushOrder();
+
+        foreach (var tracker in trackers)
+        {
+            order.Place(tracker);
+        }
+
+        return order;
+    }
+
+    private static List<string> Walk(FlushOrder order)
+    {
+        var cursor = new PendingWriteCursor(order);
         var walked = new List<string>();
         var write = cursor.Next();
 
@@ -121,14 +128,12 @@ public sealed class PendingWriteCursorTests
 
     /// <summary>A tracker whose entry <c>i</c> needs the write <c>kinds[i]</c>.</summary>
     private sealed class ScriptedTracker(string name, int rank, params WriteKind[] kinds)
-        : EntityTracker
+        : EntityTracker(rank)
     {
         public ScriptedTracker(string name, params WriteKind[] kinds)
             : this(name, 0, kinds) { }
 
         public string Name => name;
-
-        public override int FlushRank => rank;
 
         public override PendingWrite NextWrite(WriteKind kind, int start)
         {

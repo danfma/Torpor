@@ -18,6 +18,8 @@ internal sealed class HookedOrderPersistence : IEntityPersistence<Order, OrderId
 {
     private static readonly AsyncLocal<Action?> Hook = new();
     private static readonly AsyncLocal<Action?> BindHook = new();
+    private static readonly AsyncLocal<Action?> UpdateHook = new();
+    private static readonly AsyncLocal<Action?> KeyHook = new();
 
     public static EntityShape Shape => Generated<OrderPersistence>.Shape;
 
@@ -36,6 +38,23 @@ internal sealed class HookedOrderPersistence : IEntityPersistence<Order, OrderId
     {
         get => BindHook.Value;
         set => BindHook.Value = value;
+    }
+
+    /// <summary>Sets the action <c>BindUpdate</c> runs before it binds, or clears it.</summary>
+    public static Action? DuringBindUpdate
+    {
+        get => UpdateHook.Value;
+        set => UpdateHook.Value = value;
+    }
+
+    /// <summary>
+    /// Sets the action <c>BindId</c> runs before it binds the key, which a delete and a get by
+    /// identifier both do, or clears it.
+    /// </summary>
+    public static Action? DuringBindId
+    {
+        get => KeyHook.Value;
+        set => KeyHook.Value = value;
     }
 
     public static OrderId ReadId<TColumns>(DbDataReader reader, TColumns columns)
@@ -57,8 +76,11 @@ internal sealed class HookedOrderPersistence : IEntityPersistence<Order, OrderId
     public static ColumnSet Changes(Order entity, in OrderSnapshot snapshot) =>
         Generated<OrderPersistence>.Changes(entity, snapshot);
 
-    public static void BindId(OrderId id, ParameterSink sink) =>
+    public static void BindId(OrderId id, ParameterSink sink)
+    {
+        DuringBindId?.Invoke();
         Generated<OrderPersistence>.BindId(id, sink);
+    }
 
     public static void BindInsert(Order entity, ParameterSink sink)
     {
@@ -66,8 +88,11 @@ internal sealed class HookedOrderPersistence : IEntityPersistence<Order, OrderId
         Generated<OrderPersistence>.BindInsert(entity, sink);
     }
 
-    public static void BindUpdate(Order entity, ColumnSet changes, ParameterSink sink) =>
+    public static void BindUpdate(Order entity, ColumnSet changes, ParameterSink sink)
+    {
+        DuringBindUpdate?.Invoke();
         Generated<OrderPersistence>.BindUpdate(entity, changes, sink);
+    }
 
     public static void Verify() => Generated<OrderPersistence>.Verify();
 
