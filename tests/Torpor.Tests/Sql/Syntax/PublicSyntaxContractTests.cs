@@ -34,6 +34,10 @@ public sealed class PublicSyntaxContractTests
         "Conjunction.ReadOnlySpan<SqlExpression> Terms { get; }",
         "Conjunction.override Void Accept(SqlTextWriter)",
         "Conjunction.static Conjunction Of(ReadOnlySpan<SqlExpression>)",
+        "DeleteStatement.SqlExpression Where { get; }",
+        "DeleteStatement.String Table { get; }",
+        "DeleteStatement.override Void Accept(SqlTextWriter)",
+        "DeleteStatement.static DeleteStatement From(String, SqlExpression)",
         "Equality.SqlExpression Left { get; }",
         "Equality.SqlExpression Right { get; }",
         "Equality.override Void Accept(SqlTextWriter)",
@@ -41,6 +45,7 @@ public sealed class PublicSyntaxContractTests
         "ISqlDialect.abstract String QuoteIdentifier(String)",
         "ISqlDialect.abstract Void Write(ColumnReference, SqlTextWriter)",
         "ISqlDialect.abstract Void Write(Conjunction, SqlTextWriter)",
+        "ISqlDialect.abstract Void Write(DeleteStatement, SqlTextWriter)",
         "ISqlDialect.abstract Void Write(Equality, SqlTextWriter)",
         "ISqlDialect.abstract Void Write(InsertStatement, SqlTextWriter)",
         "ISqlDialect.abstract Void Write(ParameterReference, SqlTextWriter)",
@@ -57,6 +62,7 @@ public sealed class PublicSyntaxContractTests
         "PostgreSqlDialect.String QuoteIdentifier(String)",
         "PostgreSqlDialect.Void Write(ColumnReference, SqlTextWriter)",
         "PostgreSqlDialect.Void Write(Conjunction, SqlTextWriter)",
+        "PostgreSqlDialect.Void Write(DeleteStatement, SqlTextWriter)",
         "PostgreSqlDialect.Void Write(Equality, SqlTextWriter)",
         "PostgreSqlDialect.Void Write(InsertStatement, SqlTextWriter)",
         "PostgreSqlDialect.Void Write(ParameterReference, SqlTextWriter)",
@@ -90,7 +96,7 @@ public sealed class PublicSyntaxContractTests
         await Assert
             .That(string.Join(", ", PublicTypes.Select(type => type.Name)))
             .IsEqualTo(
-                "Assignment, ColumnReference, Conjunction, Equality, ISqlDialect, InsertStatement, "
+                "Assignment, ColumnReference, Conjunction, DeleteStatement, Equality, ISqlDialect, InsertStatement, "
                     + "ParameterReference, SelectStatement, SqlExpression, SqlStatement, "
                     + "SqlTextWriter, UpdateStatement"
             );

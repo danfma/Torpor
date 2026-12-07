@@ -34,6 +34,8 @@ public abstract class NpgsqlScenarios
         "INSERT INTO \"orders\" (\"id\", \"number\", \"status\", \"notes\", \"placed_at\", \"version\", \"total_amount\", \"total_currency\") "
         + "VALUES ($1, $2, $3, $4, $5, $6, $7, $8)";
 
+    private const string DeleteOrder = "DELETE FROM \"orders\" WHERE \"id\" = $1";
+
     /// <summary>
     /// The constraint key of every scenario that touches <c>parcels</c>: one of them locks the
     /// whole table, so they never run in parallel.
@@ -996,6 +998,195 @@ public abstract class NpgsqlScenarios
 
     /// <summary>A lower-case topic code of its own, so scenarios run in parallel and on a reused database.</summary>
     private static string TopicCode() => $"topic-{Guid.NewGuid():N}";
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task DeletingALoadedEntityRemovesItsRowOnFlush(SessionApi api)
+    {
+        await using var scenario = NpgsqlScenario.Open(_database);
+        var id = Guid.NewGuid();
+
+        await scenario.Orders.InsertAsync(id, "draft", "fragile");
+
+        await using var session = scenario.Factory.OpenSession();
+        var order = await session.Get<Order, OrderId>(api, OrderId.From(id));
+
+        session.Delete(order!);
+
+        // Marked, not sent: the row is still there until the flush.
+        await Assert.That(await scenario.Orders.FindAsync(id)).IsNotNull();
+        await Assert.That(await session.Get<Order, OrderId>(api, OrderId.From(id))).IsNull();
+
+        await session.Flush(api);
+        await session.Flush(api);
+
+        await Assert.That(scenario.Statements).IsEqualTo($"{SelectOrder}\n{DeleteOrder}");
+        await Assert.That(await scenario.Orders.FindAsync(id)).IsNull();
+        await Assert.That(await session.Get<Order, OrderId>(api, OrderId.From(id))).IsNull();
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task DeletingANewUnflushedEntitySendsNoSql(SessionApi api)
+    {
+        await using var scenario = NpgsqlScenario.Open(_database);
+        await using var session = scenario.Factory.OpenSession();
+        var id = Guid.NewGuid();
+        var order = NewOrder(id);
+
+        session.Add(order);
+        session.Delete(order);
+        await session.Flush(api);
+
+        await Assert.That(scenario.Statements).IsEqualTo("");
+        await Assert.That(await scenario.Orders.FindAsync(id)).IsNull();
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task DeletingAnUntrackedInstanceDeletesTheRowByItsIdentifier(SessionApi api)
+    {
+        await using var scenario = NpgsqlScenario.Open(_database);
+        var id = Guid.NewGuid();
+
+        await scenario.Orders.InsertAsync(id, "draft", "fragile");
+
+        await using var session = scenario.Factory.OpenSession();
+
+        session.Delete(NewOrder(id));
+        await session.Flush(api);
+
+        await Assert.That(scenario.Statements).IsEqualTo(DeleteOrder);
+        await Assert.That(await scenario.Orders.FindAsync(id)).IsNull();
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ADeleteInAnExplicitTransactionCommitsWithIt(SessionApi api)
+    {
+        await using var scenario = NpgsqlScenario.Open(_database);
+        var id = Guid.NewGuid();
+
+        await scenario.Orders.InsertAsync(id, "draft", "fragile");
+
+        await using var session = scenario.Factory.OpenSession();
+        var transaction = await session.Begin(api);
+        var order = await session.Get<Order, OrderId>(api, OrderId.From(id));
+
+        session.Delete(order!);
+
+        await Assert.That(await scenario.Orders.FindAsync(id)).IsNotNull();
+
+        await transaction.Commit(api);
+        await transaction.Close(api);
+
+        await Assert
+            .That(scenario.Statements)
+            .IsEqualTo($"BEGIN\n{SelectOrder}\n{DeleteOrder}\nCOMMIT");
+
+        await Assert.That(await scenario.Orders.FindAsync(id)).IsNull();
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ARolledBackDeleteLeavesTheRow(SessionApi api)
+    {
+        await using var scenario = NpgsqlScenario.Open(_database);
+        var id = Guid.NewGuid();
+
+        await scenario.Orders.InsertAsync(id, "draft", "fragile");
+
+        await using var session = scenario.Factory.OpenSession();
+        var transaction = await session.Begin(api);
+        var order = await session.Get<Order, OrderId>(api, OrderId.From(id));
+
+        session.Delete(order!);
+        await session.Flush(api);
+        await transaction.Rollback(api);
+        await transaction.Close(api);
+
+        await Assert
+            .That(scenario.Statements)
+            .IsEqualTo($"BEGIN\n{SelectOrder}\n{DeleteOrder}\nROLLBACK");
+
+        await Assert.That(await scenario.Orders.FindAsync(id)).IsNotNull();
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AFlushSendsTheInsertTheUpdateAndTheDeleteInOneBatchInThatOrder(SessionApi api)
+    {
+        await using var scenario = NpgsqlScenario.Open(_database);
+        var updated = Guid.NewGuid();
+        var deleted = Guid.NewGuid();
+        var added = Guid.NewGuid();
+
+        await scenario.Orders.InsertAsync(updated, "draft", "fragile");
+        await scenario.Orders.InsertAsync(deleted, "draft", "fragile");
+
+        await using var session = scenario.Factory.OpenSession();
+        var toUpdate = await session.Get<Order, OrderId>(api, OrderId.From(updated));
+        var toDelete = await session.Get<Order, OrderId>(api, OrderId.From(deleted));
+
+        // Written in the opposite order of the flush's.
+        session.Delete(toDelete!);
+        toUpdate!.Annotate("keep upright");
+        session.Add(NewOrder(added));
+        await session.Flush(api);
+
+        var update = "UPDATE \"orders\" SET \"notes\" = $1 WHERE \"id\" = $2";
+
+        await Assert
+            .That(scenario.Statements)
+            .IsEqualTo(
+                $"{SelectOrder}\n{SelectOrder}\nBATCH {InsertOrder}; {update}; {DeleteOrder}"
+            );
+
+        await Assert.That(await scenario.Orders.FindAsync(added)).IsNotNull();
+        await Assert
+            .That((await scenario.Orders.FindAsync(updated))!.Notes)
+            .IsEqualTo("keep upright");
+        await Assert.That(await scenario.Orders.FindAsync(deleted)).IsNull();
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AFailedBatchKeepsTheDeletePendingAndTheRetrySendsIt(SessionApi api)
+    {
+        await using var scenario = NpgsqlScenario.Open(_database);
+        var victim = Guid.NewGuid();
+        var duplicate = Guid.NewGuid();
+
+        await scenario.Orders.InsertAsync(victim, "draft", "fragile");
+        await scenario.Orders.InsertAsync(duplicate, "placed", "fragile");
+
+        await using var session = scenario.Factory.OpenSession();
+        var order = await session.Get<Order, OrderId>(api, OrderId.From(victim));
+
+        session.Delete(order!);
+        session.Add(NewOrder(duplicate));
+
+        var error = await Assert
+            .That(async () => await session.Flush(api))
+            .Throws<PostgresException>();
+
+        // The insert failed, so the batch applied nothing: the victim's row is still there.
+        await Assert.That(error!.SqlState).IsEqualTo(PostgresErrorCodes.UniqueViolation);
+        await Assert.That(await scenario.Orders.FindAsync(victim)).IsNotNull();
+
+        await scenario.Orders.DeleteAsync(duplicate);
+        await session.Flush(api);
+
+        await Assert.That(await scenario.Orders.FindAsync(victim)).IsNull();
+        await Assert.That(await scenario.Orders.FindAsync(duplicate)).IsNotNull();
+    }
 
     private static Order NewOrder(Guid id) =>
         new(

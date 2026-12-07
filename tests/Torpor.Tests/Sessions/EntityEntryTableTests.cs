@@ -40,8 +40,8 @@ public sealed class EntityEntryTableTests
         table.AddNew(7, item);
 
         await Assert.That(table.StateAt(0)).IsEqualTo(EntryState.New);
-        await Assert.That(table.TryFind(7, out Item? found)).IsTrue();
-        await Assert.That(ReferenceEquals(found, item)).IsTrue();
+        await Assert.That(table.TryFindIndex(7, out var index)).IsTrue();
+        await Assert.That(ReferenceEquals(table.EntityAt(index), item)).IsTrue();
 
         table.MarkLoaded(0, new ItemSnapshot(7));
 
@@ -60,6 +60,95 @@ public sealed class EntityEntryTableTests
             .That(() => table.AddNew(1, new Item()))
             .Throws<InvalidOperationException>()
             .WithMessageContaining("already tracked");
+    }
+
+    [Test]
+    public async Task KeepsTheIdentifierAnEntryWasTrackedWith()
+    {
+        var table = new EntityEntryTable<Item, int, ItemSnapshot>();
+
+        table.AddNew(3, new Item());
+        table.AddLoaded(4, new Item(), new ItemSnapshot(4));
+        table.AddRemoved(5, new Item(), new ItemSnapshot(5));
+
+        await Assert.That(table.IdAt(0)).IsEqualTo(3);
+        await Assert.That(table.IdAt(1)).IsEqualTo(4);
+        await Assert.That(table.IdAt(2)).IsEqualTo(5);
+    }
+
+    [Test]
+    public async Task AnEntryIsUnseenOnlyWhenTheTrackerMarksItAndUntilItIsLoaded()
+    {
+        var table = new EntityEntryTable<Item, int, ItemSnapshot>();
+
+        table.AddLoaded(1, new Item(), new ItemSnapshot(1));
+
+        var removed = table.AddRemoved(2, new Item(), new ItemSnapshot(2));
+
+        await Assert.That(table.IsUnseen(0)).IsFalse();
+        await Assert.That(table.IsUnseen(removed)).IsFalse();
+
+        table.MarkUnseen(removed);
+
+        await Assert.That(table.IsUnseen(removed)).IsTrue();
+
+        table.MarkLoaded(removed, new ItemSnapshot(2));
+
+        await Assert.That(table.IsUnseen(removed)).IsFalse();
+    }
+
+    [Test]
+    public async Task FindsTheEntryOfAnInstanceWhateverItsIdentifierAndNotAForgottenOne()
+    {
+        var table = new EntityEntryTable<Item, int, ItemSnapshot>();
+        var first = new Item();
+        var second = new Item();
+
+        table.AddLoaded(1, first, new ItemSnapshot(1));
+        table.AddLoaded(2, second, new ItemSnapshot(2));
+
+        await Assert.That(table.TryFindInstance(second, out var index)).IsTrue();
+        await Assert.That(index).IsEqualTo(1);
+
+        table.Forget(1);
+
+        await Assert.That(table.TryFindInstance(second, out _)).IsFalse();
+        await Assert.That(table.TryFindInstance(new Item(), out _)).IsFalse();
+    }
+
+    [Test]
+    public async Task ForgetsAnEntryButKeepsEveryOtherIndex()
+    {
+        var table = new EntityEntryTable<Item, int, ItemSnapshot>();
+        var second = new Item();
+
+        table.AddLoaded(1, new Item(), new ItemSnapshot(1));
+        table.AddLoaded(2, second, new ItemSnapshot(2));
+        table.Forget(0);
+
+        await Assert.That(table.TryFindIndex(1, out _)).IsFalse();
+        await Assert.That(table.StateAt(0)).IsEqualTo(EntryState.Gone);
+        await Assert.That(table.Count).IsEqualTo(2);
+        await Assert.That(ReferenceEquals(table.EntityAt(1), second)).IsTrue();
+
+        // The identifier is free: a new entity takes a new index.
+        table.AddNew(1, new Item());
+
+        await Assert.That(table.TryFindIndex(1, out var index)).IsTrue();
+        await Assert.That(index).IsEqualTo(2);
+    }
+
+    [Test]
+    public async Task TracksAnUntrackedEntityAsRemovedWithItsSnapshot()
+    {
+        var table = new EntityEntryTable<Item, int, ItemSnapshot>();
+        var item = new Item();
+
+        table.AddRemoved(5, item, new ItemSnapshot(5));
+
+        await Assert.That(table.StateAt(0)).IsEqualTo(EntryState.Removed);
+        await Assert.That(ReferenceEquals(table.EntityAt(0), item)).IsTrue();
+        await Assert.That(table.SnapshotAt(0).Value).IsEqualTo(5);
     }
 
     private sealed class Item;

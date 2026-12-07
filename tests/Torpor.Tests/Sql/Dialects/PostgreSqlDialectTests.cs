@@ -240,6 +240,17 @@ public sealed class PostgreSqlDialectTests
     }
 
     [Test]
+    public async Task RendersADeleteByItsCondition()
+    {
+        var delete = DeleteStatement.From("orders", Equality.Of(Id, ParameterReference.At(0)));
+
+        await Assert.That(Rendered(delete)).IsEqualTo("DELETE FROM \"orders\" WHERE \"id\" = $1");
+        await Assert
+            .That(Rendered(delete, PlaceholderStyle.Named))
+            .IsEqualTo("DELETE FROM \"orders\" WHERE \"id\" = @p0");
+    }
+
+    [Test]
     public async Task QuotesTheTableOfEveryStatement()
     {
         var where = Equality.Of(Id, ParameterReference.At(0));

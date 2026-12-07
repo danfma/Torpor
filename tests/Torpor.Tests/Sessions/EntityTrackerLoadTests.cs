@@ -20,7 +20,8 @@ public sealed class EntityTrackerLoadTests
                 NullKeyPersistence.Shape,
                 PostgreSqlDialect.Instance,
                 PlaceholderStyle.Positional
-            )
+            ),
+            flushRank: 0
         );
 
         await Assert

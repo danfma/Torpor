@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using Torpor.Conversion;
 using Torpor.Sql;
 
@@ -7,7 +6,7 @@ namespace Torpor.Sessions.Tracking;
 
 /// <summary>
 /// The trackers of one session, one per entity type it touched, created from the catalog on first
-/// use: found by entity slot, for lookup, and kept in creation order, for flush order.
+/// use: found by entity slot, for lookup, and kept in flush order (by rank, then creation order).
 /// </summary>
 /// <remarks>
 /// A struct with only read-only references, held in a read-only field of the session, so it adds
@@ -17,13 +16,13 @@ internal readonly struct EntityTrackers
 {
     private readonly CompiledCatalog _catalog;
     private readonly EntityTracker?[] _bySlot;
-    private readonly List<EntityTracker> _inCreationOrder;
+    private readonly FlushOrder _flushOrder;
 
     public EntityTrackers(CompiledCatalog catalog)
     {
         _catalog = catalog;
         _bySlot = new EntityTracker?[catalog.SlotCount];
-        _inCreationOrder = [];
+        _flushOrder = new();
     }
 
     /// <summary>Gets the value conversions of the session factory, which native queries bind and read through.</summary>
@@ -63,12 +62,12 @@ internal readonly struct EntityTrackers
 
     /// <summary>Starts walking the pending writes of a flush, in flush order.</summary>
     /// <returns>A cursor before the first pending write.</returns>
-    public PendingWriteCursor PendingWrites() => new(_inCreationOrder);
+    public PendingWriteCursor PendingWrites() => new(_flushOrder);
 
     /// <summary>Re-captures the snapshot of every entry the flush wrote.</summary>
     public void AcceptWrites()
     {
-        foreach (var tracker in _inCreationOrder)
+        foreach (var tracker in _flushOrder)
         {
             tracker.AcceptWrites();
         }
@@ -77,7 +76,7 @@ internal readonly struct EntityTrackers
     /// <summary>Returns every entry the failed flush wrote to the state it had before.</summary>
     public void RejectWrites()
     {
-        foreach (var tracker in _inCreationOrder)
+        foreach (var tracker in _flushOrder)
         {
             tracker.RejectWrites();
         }
@@ -86,12 +85,12 @@ internal readonly struct EntityTrackers
     private EntityTracker? Existing(int index) =>
         (uint)index < (uint)_bySlot.Length ? _bySlot[index] : null;
 
-    /// <summary>Keeps a new tracker by slot, for lookup, and in creation order, for flush order.</summary>
+    /// <summary>Keeps a new tracker by slot, for lookup, and in flush order.</summary>
     private T Track<T>(int index, T tracker)
         where T : EntityTracker
     {
         _bySlot[index] = tracker;
-        _inCreationOrder.Add(tracker);
+        _flushOrder.Place(tracker);
 
         return tracker;
     }

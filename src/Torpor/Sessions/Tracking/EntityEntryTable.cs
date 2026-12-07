@@ -1,13 +1,13 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics.CodeAnalysis;
 
 namespace Torpor.Sessions.Tracking;
 
 /// <summary>
 /// The entities of one type tracked by a session: an identity map from identifier to entry index,
-/// plus the entities, their snapshots and their states in parallel contiguous arrays, so a flush
-/// walks memory in order. Entries are never removed, so an index stays valid for the session.
+/// plus the entities, their snapshots, states and identifiers in parallel contiguous arrays, so a
+/// flush walks memory in order. An entry is never removed from the arrays, so an index stays valid
+/// for the session; a deleted one is only forgotten (<see cref="Forget"/>).
 /// </summary>
 /// <remarks>Not thread-safe, like the session that owns it.</remarks>
 internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
@@ -22,9 +22,14 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
     private TEntity[] _entities = [];
     private TSnapshot[] _snapshots = [];
     private EntryState[] _states = [];
+    private TId[] _ids = [];
+    private bool[] _unseen = [];
     private int _count;
 
-    /// <summary>Gets the number of tracked entities.</summary>
+    /// <summary>
+    /// Gets the number of entries, forgotten ones included: an index is never reused, so this is
+    /// the bound of every index walk, not the number of tracked entities.
+    /// </summary>
     public int Count => _count;
 
     /// <summary>Finds the entry of an identifier.</summary>
@@ -32,24 +37,6 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
     /// <param name="index">The entry index, when found.</param>
     /// <returns><see langword="true"/> if the identifier is tracked.</returns>
     public bool TryFindIndex(TId id, out int index) => _identityMap.TryGetValue(id, out index);
-
-    /// <summary>Finds the entity of an identifier.</summary>
-    /// <param name="id">The identifier.</param>
-    /// <param name="entity">The tracked entity, when found.</param>
-    /// <returns><see langword="true"/> if the identifier is tracked.</returns>
-    public bool TryFind(TId id, [MaybeNullWhen(false)] out TEntity entity)
-    {
-        if (_identityMap.TryGetValue(id, out var index))
-        {
-            entity = _entities[index];
-
-            return true;
-        }
-
-        entity = null;
-
-        return false;
-    }
 
     /// <summary>Tracks an entity added to the session; it has no snapshot until it is inserted.</summary>
     /// <param name="id">Its identifier, which must not be tracked yet.</param>
@@ -62,6 +49,73 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
     /// <param name="snapshot">Its state as read.</param>
     public void AddLoaded(TId id, TEntity entity, in TSnapshot snapshot) =>
         Append(id, entity, snapshot, EntryState.Loaded);
+
+    /// <summary>Tracks an entity as marked for deletion, so the next flush deletes its row.</summary>
+    /// <param name="id">Its identifier, which must not be tracked yet.</param>
+    /// <param name="entity">The entity.</param>
+    /// <param name="snapshot">Its state as the session found it.</param>
+    /// <returns>The index of the new entry.</returns>
+    public int AddRemoved(TId id, TEntity entity, in TSnapshot snapshot) =>
+        Append(id, entity, snapshot, EntryState.Removed);
+
+    /// <summary>Finds the entry that holds an instance, whatever identifier it now answers to.</summary>
+    /// <remarks>
+    /// A scan of every entry: it is for the rare miss of an identifier lookup, never for the paths
+    /// that add, get or hydrate.
+    /// </remarks>
+    /// <param name="entity">The instance.</param>
+    /// <param name="index">The entry index, when found.</param>
+    /// <returns><see langword="true"/> if the instance is tracked.</returns>
+    public bool TryFindInstance(TEntity entity, out int index)
+    {
+        for (index = 0; index < _count; index++)
+        {
+            if (ReferenceEquals(_entities[index], entity))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Stops tracking an entry: the identifier it was tracked with leaves the identity map, and the
+    /// entry keeps its index but holds nothing.
+    /// </summary>
+    /// <param name="index">The entry index.</param>
+    public void Forget(int index)
+    {
+        _identityMap.Remove(_ids[index]);
+        _entities[index] = null!;
+        _snapshots[index] = default;
+        _ids[index] = default!;
+        _unseen[index] = false;
+        _states[index] = EntryState.Gone;
+    }
+
+    /// <summary>
+    /// Gets the identifier an entry was tracked with, which the entity may no longer hold.
+    /// </summary>
+    /// <param name="index">The entry index.</param>
+    /// <returns>The identifier.</returns>
+    public TId IdAt(int index) => _ids[index];
+
+    /// <summary>
+    /// Records that an entry came from a delete of an instance the session never saw. The mark
+    /// outlives state changes, so a failed flush keeps it; <see cref="MarkLoaded"/> and
+    /// <see cref="Forget"/> clear it.
+    /// </summary>
+    /// <param name="index">The entry index.</param>
+    public void MarkUnseen(int index) => _unseen[index] = true;
+
+    /// <summary>
+    /// Tells whether an entry came from a delete of an instance the session never saw and has not
+    /// been written since: its row may exist although the session never read it.
+    /// </summary>
+    /// <param name="index">The entry index.</param>
+    /// <returns><see langword="true"/> if the session knows the instance only by its delete.</returns>
+    public bool IsUnseen(int index) => _unseen[index];
 
     /// <summary>Gets the entity of an entry.</summary>
     /// <param name="index">The entry index.</param>
@@ -83,16 +137,20 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
     /// <param name="state">The new state.</param>
     public void SetState(int index, EntryState state) => _states[index] = state;
 
-    /// <summary>Records that an entry matches the database again.</summary>
+    /// <summary>
+    /// Records that an entry matches the database again, which also makes it seen: the session no
+    /// longer knows it by a delete alone.
+    /// </summary>
     /// <param name="index">The entry index.</param>
     /// <param name="snapshot">Its state as written.</param>
     public void MarkLoaded(int index, in TSnapshot snapshot)
     {
         _snapshots[index] = snapshot;
         _states[index] = EntryState.Loaded;
+        _unseen[index] = false;
     }
 
-    private void Append(TId id, TEntity entity, in TSnapshot snapshot, EntryState state)
+    private int Append(TId id, TEntity entity, in TSnapshot snapshot, EntryState state)
     {
         if (!_identityMap.TryAdd(id, _count))
         {
@@ -109,7 +167,10 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
         _entities[_count] = entity;
         _snapshots[_count] = snapshot;
         _states[_count] = state;
-        _count++;
+        _ids[_count] = id;
+        _unseen[_count] = false;
+
+        return _count++;
     }
 
     private void Grow()
@@ -119,5 +180,7 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
         Array.Resize(ref _entities, capacity);
         Array.Resize(ref _snapshots, capacity);
         Array.Resize(ref _states, capacity);
+        Array.Resize(ref _ids, capacity);
+        Array.Resize(ref _unseen, capacity);
     }
 }

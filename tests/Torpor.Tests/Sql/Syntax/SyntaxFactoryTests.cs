@@ -166,6 +166,23 @@ public sealed class SyntaxFactoryTests
     }
 
     [Test]
+    [Arguments(null)]
+    [Arguments("")]
+    [Arguments(" ")]
+    public async Task RejectsAnEmptyTableOnFromOfADelete(string? table)
+    {
+        await Assert.That(() => DeleteStatement.From(table!, ById)).Throws<ArgumentException>();
+    }
+
+    [Test]
+    public async Task RejectsADeleteWithoutWhere()
+    {
+        await Assert
+            .That(() => DeleteStatement.From("orders", null!))
+            .Throws<ArgumentNullException>();
+    }
+
+    [Test]
     public async Task RejectsANegativeParameterIndex()
     {
         await Assert.That(() => ParameterReference.At(-1)).Throws<ArgumentOutOfRangeException>();

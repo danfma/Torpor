@@ -17,6 +17,9 @@ internal sealed class QuotingDialect(Func<string, string> quote) : ISqlDialect
     public void Write(UpdateStatement statement, SqlTextWriter writer) =>
         throw new NotSupportedException();
 
+    public void Write(DeleteStatement statement, SqlTextWriter writer) =>
+        throw new NotSupportedException();
+
     public void Write(ColumnReference expression, SqlTextWriter writer) =>
         throw new NotSupportedException();
 
