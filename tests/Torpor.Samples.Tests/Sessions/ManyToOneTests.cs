@@ -217,14 +217,17 @@ public sealed class ManyToOneTests
     {
         var scenario = new SessionScenario();
 
-        scenario.Database.ReturnsRow(CustomerRow(CustomerGuid));
         scenario.Database.ReturnsRow(
             OrderRows.Columns(OrderGuid, "draft", null, null, CustomerGuid)
         );
+        scenario.Database.ReturnsRow(CustomerRow(CustomerGuid));
 
         await using var session = scenario.Factory.OpenSession();
-        var customer = session.Get<Customer, CustomerId>(CustomerId.From(CustomerGuid))!;
+
+        // The child is loaded first, so its tracker is created first: only the ranks, not the
+        // creation order, can put its DELETE before the parent's.
         var order = session.Get<Order, OrderId>(Id)!;
+        var customer = session.Get<Customer, CustomerId>(CustomerId.From(CustomerGuid))!;
 
         // The parent is deleted first, yet the flush deletes the child first.
         session.Delete(customer);

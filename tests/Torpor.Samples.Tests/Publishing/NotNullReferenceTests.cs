@@ -92,22 +92,25 @@ public sealed class NotNullReferenceTests
     {
         var scenario = Scenario();
 
-        scenario.Database.ReturnsRow([("id", PublisherId), ("name", "Acme")]);
-        scenario.Database.ReturnsRow([
-            ("id", ImprintId),
-            ("name", "Pocket"),
-            ("publisher_id", PublisherId),
-        ]);
         scenario.Database.ReturnsRow([
             ("id", BookId),
             ("title", "Dune"),
             ("imprint_id", ImprintId),
         ]);
+        scenario.Database.ReturnsRow([
+            ("id", ImprintId),
+            ("name", "Pocket"),
+            ("publisher_id", PublisherId),
+        ]);
+        scenario.Database.ReturnsRow([("id", PublisherId), ("name", "Acme")]);
 
         await using var session = scenario.Factory.OpenSession();
-        var publisher = session.Get<Publisher, Guid>(PublisherId)!;
-        var imprint = session.Get<Imprint, Guid>(ImprintId)!;
+
+        // Leaf first, so the trackers are created leaf first: only the ranks, not the creation
+        // order, can put the parents' DELETEs last.
         var book = session.Get<Book, Guid>(BookId)!;
+        var imprint = session.Get<Imprint, Guid>(ImprintId)!;
+        var publisher = session.Get<Publisher, Guid>(PublisherId)!;
 
         session.Delete(publisher);
         session.Delete(imprint);

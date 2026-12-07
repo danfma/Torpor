@@ -1245,8 +1245,11 @@ public abstract class NpgsqlScenarios
         }
 
         await using var deleting = scenario.Factory.OpenSession();
-        var loadedCustomer = await deleting.Get<Customer, CustomerId>(api, customerId);
+
+        // The child is loaded first, so its tracker is created first: only the ranks, not the
+        // creation order, can put its DELETE before the parent's.
         var loadedOrder = await deleting.Get<Order, OrderId>(api, orderId);
+        var loadedCustomer = await deleting.Get<Customer, CustomerId>(api, customerId);
 
         // The parent is marked first; deleting it first would violate the constraint.
         deleting.Delete(loadedCustomer!);
