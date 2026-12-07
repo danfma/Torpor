@@ -1,9 +1,11 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Torpor.Generators.Mapping;
+using RuntimeCascade = global::Torpor.Mapping.Cascade;
 
 namespace Torpor.Generators.Tests.Mapping;
 
@@ -310,6 +312,31 @@ public sealed class OneToManyMappingTests
         var (run, _) = Run(bad, OtherMappings);
 
         await Assert.That(Ids(run)).Contains("TORP0036");
+    }
+
+    [Test]
+    public async Task EveryFlagTheCascadeEnumDefinesIsAcceptedAndTheNextBitIsTorp0036()
+    {
+        // The generator cannot reference Torpor, so it holds the defined bits itself: a style added
+        // to the runtime enum must be added there, or its use would be reported as TORP0036.
+        var defined = Enum.GetValues<RuntimeCascade>()
+            .Aggregate(0, (bits, style) => bits | (int)style);
+        var undefined = (defined << 1) | 1;
+
+        await Assert.That(Ids(RunWithCascade(defined))).DoesNotContain("TORP0036");
+        await Assert.That(Ids(RunWithCascade(undefined))).Contains("TORP0036");
+    }
+
+    private static GeneratorDriverRunResult RunWithCascade(int styles)
+    {
+        var mapping = ShelfMapping.Replace(
+            "Cascade.All | Cascade.DeleteOrphans",
+            $"(Cascade){styles}"
+        );
+
+        var (run, _) = Run(mapping, OtherMappings);
+
+        return run;
     }
 
     [Test]
