@@ -3,7 +3,9 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Npgsql;
 using Ordering.App;
+using Ordering.Domain.Orders;
 using Ordering.Persistence;
+using Ordering.Persistence.Orders;
 using Torpor.Hosting;
 using Torpor.Npgsql;
 
@@ -30,6 +32,7 @@ try
         services => NpgsqlProvider.Create(services.GetRequiredService<NpgsqlDataSource>()),
         OrderingMappings.AddTo
     );
+    builder.Services.AddScoped<IDraftOrders, DraftOrders>();
     builder.Services.AddOrderingWalkthrough();
 
     var host = builder.Build();
