@@ -30,6 +30,7 @@ internal sealed class PersistenceEmitter
     private readonly IReadOnlyList<MemberEmission> _members;
     private readonly List<ICollectionWriter> _collections;
     private readonly MemberEmission _identity;
+    private readonly BoundColumn? _versionColumn;
     private readonly CodeWriter _code = new();
 
     private PersistenceEmitter(EntityMap map)
@@ -48,6 +49,7 @@ internal sealed class PersistenceEmitter
             .ToList();
 
         _identity = _members.Single(member => member.Map.IsIdentity);
+        _versionColumn = VersionColumnOf(map);
     }
 
     private string SeeEntity => $"<see cref=\"{_map.EntityType}\"/>";
@@ -392,12 +394,12 @@ internal sealed class PersistenceEmitter
         _code.Close();
         _code.Line();
 
-        if (VersionColumn() is { } version)
+        if (_versionColumn is { } version)
         {
             ColumnBinding.Write(
                 _code,
                 version.Map,
-                $"{version.Value} + 1",
+                $"unchecked({version.Value} + 1)",
                 version.Ordinal,
                 _map.Table
             );
@@ -405,7 +407,7 @@ internal sealed class PersistenceEmitter
 
         ColumnBinding.Write(_code, key.Map, key.Value, key.Ordinal, _map.Table);
 
-        if (VersionColumn() is { } current)
+        if (_versionColumn is { } current)
         {
             ColumnBinding.Write(_code, current.Map, current.Value, current.Ordinal, _map.Table);
         }
@@ -422,7 +424,7 @@ internal sealed class PersistenceEmitter
         _code.Line(InheritDoc);
         _code.Open($"static void {Contract}.BindVersion({_map.EntityType} entity, {Sink})");
 
-        if (VersionColumn() is { } version)
+        if (_versionColumn is { } version)
         {
             ColumnBinding.Write(_code, version.Map, version.Value, version.Ordinal, _map.Table);
         }
@@ -439,21 +441,21 @@ internal sealed class PersistenceEmitter
         _code.Line(InheritDoc);
         _code.Open($"static void {Contract}.AdvanceVersion({_map.EntityType} entity)");
 
-        if (VersionColumn() is { } version)
+        if (_versionColumn is { } version)
         {
-            _code.Line($"{version.Value}++;");
+            _code.Line($"unchecked {{ {version.Value}++; }}");
         }
 
         _code.Close();
     }
 
-    private BoundColumn? VersionColumn() =>
+    private BoundColumn? VersionColumnOf(EntityMap map) =>
         Columns.FirstOrDefault(column =>
-            _map.Version is { } version && column.Map == version.Columns[0]
+            map.Version is { } version && column.Map == version.Columns[0]
         );
 
     private bool IsUpdatable(BoundColumn column, BoundColumn key) =>
-        column.Ordinal != key.Ordinal && VersionColumn()?.Ordinal != column.Ordinal;
+        column.Ordinal != key.Ordinal && _versionColumn?.Ordinal != column.Ordinal;
 
     /// <summary>
     /// Gives every lazy association the session's loader, in the order of its index. An entity

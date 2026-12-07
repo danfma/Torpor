@@ -274,7 +274,14 @@ internal sealed class MappingReader
             );
         }
 
-        AddMember(MemberKind.Version, root, target, modifiers);
+        // An invalid version is mapped as the plain member it names, so the generator does not emit
+        // version code for a type it cannot increment, which would add compile errors to TORP0038.
+        var kind =
+            isPlain ? MemberKind.Version
+            : byName ? MemberKind.Field
+            : MemberKind.Property;
+
+        AddMember(kind, root, target, modifiers);
     }
 
     private void AddMember(

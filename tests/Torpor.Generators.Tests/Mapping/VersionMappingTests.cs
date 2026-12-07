@@ -122,7 +122,10 @@ public sealed class VersionMappingTests
         var ledger = Persistence(Mappings, "LedgerMapping");
         var update = Between(ledger, ".BindUpdate(", "AttachLoaders");
 
-        var next = update.IndexOf("Accessors.Version(entity) + 1", System.StringComparison.Ordinal);
+        var next = update.IndexOf(
+            "unchecked(Accessors.Version(entity) + 1)",
+            System.StringComparison.Ordinal
+        );
         var key = update.IndexOf("Accessors.Id(entity)", System.StringComparison.Ordinal);
         var old = update.LastIndexOf("Accessors.Version(entity)", System.StringComparison.Ordinal);
 
@@ -146,7 +149,7 @@ public sealed class VersionMappingTests
             .Contains("Accessors.Version(entity)");
         await Assert
             .That(Between(ledger, ".AdvanceVersion(", "Verify"))
-            .Contains("Accessors.Version(entity)++;");
+            .Contains("unchecked { Accessors.Version(entity)++; }");
     }
 
     [Test]
@@ -165,7 +168,7 @@ public sealed class VersionMappingTests
     {
         var journal = Persistence(Mappings, "JournalMapping");
 
-        await Assert.That(journal).Contains("Accessors.Revision(entity)++;");
+        await Assert.That(journal).Contains("unchecked { Accessors.Revision(entity)++; }");
         await Assert.That(journal).Contains("Name = \"<Revision>k__BackingField\"");
     }
 
@@ -178,9 +181,19 @@ public sealed class VersionMappingTests
     )]
     public async Task ReportsTorp0038ForAVersionThatIsNotAPlainIntOrLong(string declaration)
     {
-        var (run, _) = Run(WithVersion(declaration));
+        var (run, output) = Run(WithVersion(declaration));
 
-        await Assert.That(Ids(run)).Contains("TORP0038");
+        // Only the mapping diagnostic: the member is emitted as a plain one, with no version code
+        // that would not compile for its type.
+        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0038"]);
+        await Assert
+            .That(
+                Problems(output)
+                    .Where(problem =>
+                        !problem.StartsWith("Source0.cs", System.StringComparison.Ordinal)
+                    )
+            )
+            .IsEmpty();
     }
 
     [Test]
