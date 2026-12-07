@@ -23,7 +23,7 @@ namespace Torpor.Sessions.Loading;
 /// generated code, which breaks before 1.0 as <see cref="MappingCatalog"/> documents.
 /// </para>
 /// </remarks>
-public sealed class AssociationLoaders
+public sealed class AssociationLoaders : ICollectionLoaders
 {
     private readonly ILoaderSession? _session;
     private readonly Type _owner;
@@ -44,7 +44,8 @@ public sealed class AssociationLoaders
         _associations = associations;
         _support = support;
         _references = new object?[associations.ManyToOne.Length];
-        _collections = new object?[associations.OneToMany.Length];
+        _collections =
+            associations.OneToMany.Length == 0 ? [] : new object?[associations.OneToMany.Length];
     }
 
     /// <summary>Gets whether the entity type has collection edges: the session's pass over its entities is needed.</summary>
@@ -195,8 +196,3 @@ public sealed class AssociationLoaders
     ) =>
         associations.IsEmpty ? None : new AssociationLoaders(session, owner, associations, support);
 }
-
-/// <summary>What the collection loaders of one entity type need beyond the session: the rendered select of each edge and the owner's key.</summary>
-/// <param name="Selects">The select of each collection edge, in declaration order.</param>
-/// <param name="OwnerKey">The owner's key, as its persistence binds it.</param>
-internal sealed record CollectionSupport(string[] Selects, ICollectionOwnerKey OwnerKey);

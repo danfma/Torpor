@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using Torpor.Mapping;
 using Torpor.Sessions.Loading;
-using Torpor.Sessions.Tracking;
 
 namespace Torpor.Sessions.Collections;
 
@@ -31,10 +30,13 @@ public sealed class CollectionCascade
 
     private object? _owner;
     private bool _ownerRemoved;
-    private AssociationLoaders? _loaders;
+    private ICollectionLoaders? _loaders;
     private bool _changed;
 
     internal CollectionCascade(ICascadeTrackers trackers) => _trackers = trackers;
+
+    /// <summary>Gets whether the round added or deleted an entry, so another round may find more to cascade.</summary>
+    internal bool Changed => _changed;
 
     /// <summary>Starts a pass: forgets the collections the previous one touched.</summary>
     internal void Begin() => _touched.Clear();
@@ -45,9 +47,6 @@ public sealed class CollectionCascade
         _changed = false;
         _toLoad.Clear();
     }
-
-    /// <summary>Gets whether the round added or deleted an entry, so another round may find more to cascade.</summary>
-    internal bool Changed => _changed;
 
     /// <summary>Takes the collections the last round could not read because they are not loaded.</summary>
     /// <returns>The uninitialized collections of removed owners whose members must be deleted.</returns>
@@ -75,7 +74,7 @@ public sealed class CollectionCascade
     /// <param name="owner">The entity whose collections are visited.</param>
     /// <param name="removed">Whether the entity is marked for deletion.</param>
     /// <param name="loaders">The session's loaders for the entity's type.</param>
-    internal void Enter(object owner, bool removed, AssociationLoaders loaders)
+    internal void Enter(object owner, bool removed, ICollectionLoaders loaders)
     {
         _owner = owner;
         _ownerRemoved = removed;
@@ -180,7 +179,7 @@ public sealed class CollectionCascade
             return;
         }
 
-        var tracker = _trackers.TrackerOf<TChild>();
+        var tracker = _trackers.MembersOf<TChild>();
 
         for (var position = 0; position < members.Count; position++)
         {
@@ -216,7 +215,7 @@ public sealed class CollectionCascade
         }
 
         var current = new HashSet<TChild>(bag.Members ?? [], ReferenceEqualityComparer.Instance);
-        var tracker = _trackers.TrackerOf<TChild>();
+        var tracker = _trackers.MembersOf<TChild>();
 
         foreach (var member in snapshot)
         {
@@ -239,7 +238,7 @@ public sealed class CollectionCascade
             return;
         }
 
-        IList<TChild>? members = field;
+        var members = (IList<TChild>?)field;
 
         if (field is PersistentBag<TChild> bag && ReferenceEquals(bag.Owner, owner))
         {
@@ -258,7 +257,7 @@ public sealed class CollectionCascade
             return;
         }
 
-        var tracker = _trackers.TrackerOf<TChild>();
+        var tracker = _trackers.MembersOf<TChild>();
 
         for (var position = 0; position < members.Count; position++)
         {
@@ -266,7 +265,7 @@ public sealed class CollectionCascade
         }
     }
 
-    private void Delete<TChild>(EntityTracker<TChild> tracker, TChild child)
+    private void Delete<TChild>(ICascadeMembers<TChild> tracker, TChild child)
         where TChild : class
     {
         if (tracker.StandingOf(child) == EntityStanding.Removed)

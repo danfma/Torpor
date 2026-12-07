@@ -318,6 +318,7 @@ public sealed class OrderWalkthrough(SessionFactory sessions)
         var lines = order.Lines.ToList();
 
         Expect.That(lines.Count == expected, $"Expected {expected} lines but found {lines.Count}.");
+
         Expect.That(
             lines.All(line => line.OrderId == orderId),
             "A line does not point back at its order."
@@ -371,6 +372,7 @@ public sealed class OrderWalkthrough(SessionFactory sessions)
             await check.GetAsync<Order, OrderId>(orderId) is null,
             "The deleted order is still in the database."
         );
+
         Expect.That(
             await check.GetAsync<OrderLine, Guid>(lineId) is null,
             "The line of the deleted order is still in the database."

@@ -138,7 +138,7 @@ public sealed class OneToManyMappingTests
         await Assert
             .That(source)
             .Contains(
-                "AttachLoaders(global::Shop.Shelf entity, global::Torpor.Sessions.Loading.AssociationLoaders loaders, global::Torpor.Sessions.Loading.EntityOrigin origin)"
+                "AttachLoaders(global::Shop.Shelf entity, global::Torpor.Sessions.Loading.AssociationLoaders loaders, global::Torpor.Sessions.EntityOrigin origin)"
             );
         await Assert
             .That(source)

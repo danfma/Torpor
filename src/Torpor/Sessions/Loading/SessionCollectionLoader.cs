@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
@@ -22,7 +23,7 @@ internal sealed class SessionCollectionLoader<TChild> : CollectionLoader<TChild>
 
     public SessionCollectionLoader(
         ILoaderSession session,
-        System.Type ownerType,
+        Type ownerType,
         OneToManyEdge edge,
         string select,
         ICollectionOwnerKey ownerKey

@@ -27,7 +27,7 @@ internal static class TorporRuntime
 
     public const string Cascade = "global::Torpor.Mapping.Cascade";
 
-    public const string EntityOrigin = "global::Torpor.Sessions.Loading.EntityOrigin";
+    public const string EntityOrigin = "global::Torpor.Sessions.EntityOrigin";
 
     public const string CollectionAttachment =
         "global::Torpor.Sessions.Collections.CollectionAttachment";

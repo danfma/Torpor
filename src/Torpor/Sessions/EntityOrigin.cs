@@ -1,4 +1,4 @@
-namespace Torpor.Sessions.Loading;
+namespace Torpor.Sessions;
 
 /// <summary>
 /// How an entity reached the session, which decides how a collection is wired

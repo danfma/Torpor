@@ -10,13 +10,14 @@ namespace Ordering.Domain.Orders;
 public sealed class Order : VersionedEntity
 {
     private readonly OrderId _id;
+
+    // Torpor swaps this list for a lazy one when the order is loaded (a readonly field is fine).
+    private readonly IList<OrderLine> _lines = new List<OrderLine>();
+
     private OrderStatus _status;
     private Money _total;
     private string? _notes;
     private DateTimeOffset? _placedAt;
-
-    // Torpor swaps this list for a lazy one when the order is loaded (a readonly field is fine).
-    private readonly IList<OrderLine> _lines = new List<OrderLine>();
 
     // Plain, never readonly: Value caches the customer in the struct (TORP0032).
     private LazyRef<Customer, CustomerId> _customer;

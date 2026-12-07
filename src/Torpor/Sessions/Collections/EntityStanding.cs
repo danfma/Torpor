@@ -1,4 +1,4 @@
-namespace Torpor.Sessions.Tracking;
+namespace Torpor.Sessions.Collections;
 
 /// <summary>Where an instance stands with its session's tracker, as a collection cascade sees it.</summary>
 internal enum EntityStanding

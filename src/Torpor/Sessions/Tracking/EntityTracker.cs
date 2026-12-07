@@ -88,7 +88,10 @@ internal abstract class EntityTracker
 
 /// <summary>The per-session state of one entity type, as <c>Add</c> sees it.</summary>
 /// <typeparam name="TEntity">The entity type.</typeparam>
-internal abstract class EntityTracker<TEntity> : EntityTracker, IEntityStaging
+internal abstract class EntityTracker<TEntity>
+    : EntityTracker,
+        IEntityStaging,
+        ICascadeMembers<TEntity>
     where TEntity : class
 {
     protected EntityTracker(int flushRank)

@@ -52,6 +52,14 @@ internal static class AlbumScenario
 
     public static readonly Guid OtherAlbumId = Guid.Parse("a0000000-0000-0000-0000-000000000002");
 
+    public static IReadOnlyList<string> TrackColumns => ["id", "title", "album_id"];
+
+    public static IReadOnlyList<string> ReviewColumns => ["id", "text", "album_id"];
+
+    public static IReadOnlyList<string> GuestColumns => ["id", "name", "album_id"];
+
+    public static IReadOnlyList<string> CreditColumns => ["id", "name", "track_id"];
+
     public static SessionScenario Open() => new(register: Register);
 
     public static Guid Id(int number) => new($"b0000000-0000-0000-0000-{number:D12}");
@@ -67,14 +75,6 @@ internal static class AlbumScenario
 
     /// <summary>The values of a further row of the same columns, for <c>ReturnsRows</c>.</summary>
     public static object?[] Values(params object?[] values) => values;
-
-    public static IReadOnlyList<string> TrackColumns => ["id", "title", "album_id"];
-
-    public static IReadOnlyList<string> ReviewColumns => ["id", "text", "album_id"];
-
-    public static IReadOnlyList<string> GuestColumns => ["id", "name", "album_id"];
-
-    public static IReadOnlyList<string> CreditColumns => ["id", "name", "track_id"];
 
     private static void Register(MappingCatalog catalog)
     {

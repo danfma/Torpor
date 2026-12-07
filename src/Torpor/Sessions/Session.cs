@@ -63,7 +63,7 @@ internal sealed class Session
 
     bool ILoaderSession.IsDisposed => _disposed;
 
-    EntityTracker<TChild> ICascadeTrackers.TrackerOf<TChild>() => _trackers.For<TChild>();
+    ICascadeMembers<TChild> ICascadeTrackers.MembersOf<TChild>() => _trackers.For<TChild>();
 
     SessionConnection IWriteTarget.Connection => _connection;
 
@@ -642,6 +642,7 @@ internal sealed class Session
         _connection.Guard.ThrowIfReading();
 
         var query = ChildrenQuery(select, ownerKey, owner);
+
         var rows = new EntityRows<TChild>(
             _trackers.For<TChild>(),
             _trackers.ColumnMapsOf<TChild>(),
@@ -665,6 +666,7 @@ internal sealed class Session
         cancellationToken.ThrowIfCancellationRequested();
 
         var query = ChildrenQuery(select, ownerKey, owner);
+
         var rows = new EntityRows<TChild>(
             _trackers.For<TChild>(),
             _trackers.ColumnMapsOf<TChild>(),

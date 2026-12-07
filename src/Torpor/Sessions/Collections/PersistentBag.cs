@@ -18,7 +18,7 @@ namespace Torpor.Sessions.Collections;
 /// <remarks>Not thread-safe, like the session that loads it.</remarks>
 /// <typeparam name="T">The member entity.</typeparam>
 [EditorBrowsable(EditorBrowsableState.Never)]
-public sealed class PersistentBag<T> : IList<T>, IPersistentCollection
+internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
     where T : class
 {
     private readonly object _owner;
@@ -39,12 +39,6 @@ public sealed class PersistentBag<T> : IList<T>, IPersistentCollection
 
     /// <summary>Gets the entity that owns the bag.</summary>
     internal object Owner => _owner;
-
-    /// <summary>Gets what the owner's collection cascades.</summary>
-    internal Torpor.Mapping.Cascade Cascade => _loader.Cascade;
-
-    /// <summary>Gets the loader of the bag's edge.</summary>
-    internal CollectionLoader<T> Loader => _loader;
 
     /// <summary>Gets whether the members are in memory: <see langword="false"/> until the first read loads them.</summary>
     public bool IsInitialized => _items is not null;

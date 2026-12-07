@@ -68,7 +68,7 @@ public void AddLine(OrderLine line)
 }
 ```
 
-- **The persistent collection is `PersistentBag<T>`**, public sealed in `Torpor.Sessions.Collections` (public because generated code in another assembly names it, `[EditorBrowsable(Never)]`), implementing `IList<T>`. NHibernate's name is `PersistentGenericBag`; the spec and ADR-0001 say `PersistentList<T>`, which suggests index semantics Torpor does not offer (Contradictions).
+- **The persistent collection is `PersistentBag<T>`**, internal sealed in `Torpor.Sessions.Collections` (generated code never names it: it calls the public `CollectionAttachment.Attach` and `CollectionCascade.Visit`, and the domain asks `LazyCollections.IsInitialized`; changed from public during the review). `EntityOrigin` lives in `Torpor.Sessions`, next to `IEntityPersistence`, so `Collections` does not depend on `Loading`, implementing `IList<T>`. NHibernate's name is `PersistentGenericBag`; the spec and ADR-0001 say `PersistentList<T>`, which suggests index semantics Torpor does not offer (Contradictions).
 - **The generated persistence swaps the field through an `[UnsafeAccessor]`** declared in `Accessors` (`public static extern ref IList<OrderLine> Lines(Order entity)`), exactly the shape ADR-0001 spiked, `Verify()` probing it. Because every type involved is a BCL type, the cross-assembly limits of ADR-0001 do not apply.
 - **When it is swapped (`AttachLoaders(entity, loaders, EntityOrigin origin)`, ADR-0008 Decision 3 amended):**
   - `EntityOrigin.Loaded` (hydration): the field gets an **uninitialized** `PersistentBag<T>` holding the session's collection loader and the owner's key. The list the domain's constructor created is discarded (an allocation the domain pays, once per hydrated entity).

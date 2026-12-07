@@ -34,6 +34,9 @@ internal readonly struct EntityTrackers
     /// <summary>Gets the value conversions of the session factory, which native queries bind and read through.</summary>
     public ValueConversions Conversions => _catalog.Conversions;
 
+    /// <summary>Gets whether any tracker of the session owns collections, so a flush needs a cascade pass.</summary>
+    public bool HasCollectionOwners => _flushOrder.CollectionOwnerCount > 0;
+
     /// <summary>Finds or creates the tracker of an entity, checking its identifier type.</summary>
     /// <exception cref="InvalidOperationException">The entity is not registered, or is identified by another type.</exception>
     public EntityTracker<TEntity, TId> For<TEntity, TId>()
@@ -69,9 +72,6 @@ internal readonly struct EntityTrackers
     /// <summary>Starts walking the pending writes of a flush, in flush order.</summary>
     /// <returns>A cursor before the first pending write.</returns>
     public PendingWriteCursor PendingWrites() => new(_flushOrder);
-
-    /// <summary>Gets whether any tracker of the session owns collections, so a flush needs a cascade pass.</summary>
-    public bool HasCollectionOwners => _flushOrder.CollectionOwnerCount > 0;
 
     /// <summary>Runs one round of the cascade pass over the trackers that own collections.</summary>
     /// <param name="cascade">The session's pass.</param>
