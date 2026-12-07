@@ -122,6 +122,7 @@ internal sealed class SessionTransaction : ISessionTransaction
             return;
         }
 
+        ThrowIfReadingWhileActive();
         _disposed = true;
 
         if (!_completed)
@@ -148,6 +149,7 @@ internal sealed class SessionTransaction : ISessionTransaction
             return;
         }
 
+        ThrowIfReadingWhileActive();
         _disposed = true;
 
         if (!_completed)
@@ -165,6 +167,19 @@ internal sealed class SessionTransaction : ISessionTransaction
         }
 
         await DisposeDriverTransactionAsync().ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Refuses to roll back an active transaction while a statement of the session executes
+    /// (ADR-0006, Decision 11): the dispose would end the running call's transaction under it. A
+    /// completed transaction's dispose touches no connection, so it stays allowed.
+    /// </summary>
+    private void ThrowIfReadingWhileActive()
+    {
+        if (!_completed)
+        {
+            _connection.Guard.ThrowIfReading();
+        }
     }
 
     private void DisposeDriverTransaction()

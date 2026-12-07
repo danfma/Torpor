@@ -90,7 +90,7 @@ internal sealed class SqlQuery : ISQLQuery
     public ISQLQuery<TEntity> AddEntity<TEntity>()
         where TEntity : class
     {
-        EnsureRunnable();
+        _command.EnsureRunnable(_origin);
 
         var rows = EntityRowsOrAbandon<TEntity>();
 
@@ -169,9 +169,10 @@ internal sealed class SqlQuery : ISQLQuery
 
     /// <summary>
     /// Checks, before any I/O and without taking the command, that the query can run: not spent,
-    /// and its session usable. A failed usability check spends the query and disposes the command.
+    /// its session usable, and no other statement of the session executing. A failed check spends
+    /// the query and disposes the command.
     /// </summary>
-    private void EnsureRunnable() => _command.EnsureRunnable(_origin);
+    private void EnsureRunnable() => _command.EnsureExecutable(_origin);
 
     /// <summary>
     /// <see cref="EnsureRunnable"/>, then checks that <typeparamref name="T"/> can be a

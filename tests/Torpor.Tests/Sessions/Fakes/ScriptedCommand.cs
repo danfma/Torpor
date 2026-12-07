@@ -24,8 +24,8 @@ internal sealed class ScriptedCommand(ScriptedDriver driver) : DbCommand
 
     protected override DbConnection? DbConnection { get; set; }
 
-    protected override DbParameterCollection DbParameterCollection =>
-        throw new NotSupportedException();
+    protected override DbParameterCollection DbParameterCollection { get; } =
+        new Conversion.Fakes.InertParameters();
 
     protected override DbTransaction? DbTransaction { get; set; }
 

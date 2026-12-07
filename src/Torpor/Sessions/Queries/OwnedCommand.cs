@@ -49,6 +49,28 @@ internal struct OwnedCommand
     }
 
     /// <summary>
+    /// <see cref="EnsureRunnable"/> for a result method, then refuses to execute while another
+    /// statement of the session executes (ADR-0006, Decision 11). A usage check like the others,
+    /// so it comes before the token check and spends the query: the command is disposed.
+    /// </summary>
+    /// <param name="origin">The session that prepared the command.</param>
+    public void EnsureExecutable(IQueryOrigin origin)
+    {
+        EnsureRunnable(origin);
+
+        try
+        {
+            origin.Connection.Guard.ThrowIfReading();
+        }
+        catch
+        {
+            Abandon();
+
+            throw;
+        }
+    }
+
+    /// <summary>
     /// Takes the command, which the caller checked is still owned; a concurrent misuse that took it
     /// in between gets the same error as a second execution.
     /// </summary>

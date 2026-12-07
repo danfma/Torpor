@@ -17,6 +17,7 @@ namespace Torpor.Samples.Tests.Sessions.Fakes;
 internal sealed class HookedOrderPersistence : IEntityPersistence<Order, OrderId, OrderSnapshot>
 {
     private static readonly AsyncLocal<Action?> Hook = new();
+    private static readonly AsyncLocal<Action?> BindHook = new();
 
     public static EntityShape Shape => Generated<OrderPersistence>.Shape;
 
@@ -25,6 +26,16 @@ internal sealed class HookedOrderPersistence : IEntityPersistence<Order, OrderId
     {
         get => Hook.Value;
         set => Hook.Value = value;
+    }
+
+    /// <summary>
+    /// Sets the action <c>BindInsert</c> runs before it binds, as a <c>ToProvider</c> converter that
+    /// calls back into the session would, or clears it.
+    /// </summary>
+    public static Action? DuringBindInsert
+    {
+        get => BindHook.Value;
+        set => BindHook.Value = value;
     }
 
     public static OrderId ReadId<TColumns>(DbDataReader reader, TColumns columns)
@@ -49,8 +60,11 @@ internal sealed class HookedOrderPersistence : IEntityPersistence<Order, OrderId
     public static void BindId(OrderId id, ParameterSink sink) =>
         Generated<OrderPersistence>.BindId(id, sink);
 
-    public static void BindInsert(Order entity, ParameterSink sink) =>
+    public static void BindInsert(Order entity, ParameterSink sink)
+    {
+        DuringBindInsert?.Invoke();
         Generated<OrderPersistence>.BindInsert(entity, sink);
+    }
 
     public static void BindUpdate(Order entity, ColumnSet changes, ParameterSink sink) =>
         Generated<OrderPersistence>.BindUpdate(entity, changes, sink);

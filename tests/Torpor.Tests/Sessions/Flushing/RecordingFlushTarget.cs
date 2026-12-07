@@ -19,6 +19,15 @@ internal sealed class RecordingFlushTarget : IFlushTarget
     /// <summary>Gets or sets an action run when the implicit transaction commits, before any injected failure.</summary>
     public System.Action? OnCommit { get; init; }
 
+    /// <summary>
+    /// Gets or sets a value indicating whether the asynchronous flush yields before it completes, as
+    /// a flush waiting for the network does, so the caller takes its asynchronous path.
+    /// </summary>
+    public bool YieldsFlush { get; init; }
+
+    /// <summary>Gets or sets a value indicating whether the asynchronous flush fails after it yields.</summary>
+    public bool FailsFlush { get; init; }
+
     /// <summary>Gets the calls, in order, separated by commas.</summary>
     public string Calls => string.Join(",", _calls);
 
@@ -49,7 +58,7 @@ internal sealed class RecordingFlushTarget : IFlushTarget
     {
         _calls.Add("flush-into-implicit-async");
 
-        return ValueTask.FromResult(Pending);
+        return YieldsFlush ? YieldThenFlushAsync() : ValueTask.FromResult(Pending);
     }
 
     /// <summary>Records an event of the code under test, in order with the session's calls.</summary>
@@ -77,6 +86,18 @@ internal sealed class RecordingFlushTarget : IFlushTarget
         _calls.Add("rollback-implicit-async");
 
         return ValueTask.CompletedTask;
+    }
+
+    private async ValueTask<bool> YieldThenFlushAsync()
+    {
+        await Task.Yield();
+
+        if (FailsFlush)
+        {
+            throw new System.InvalidOperationException("Injected flush failure.");
+        }
+
+        return Pending;
     }
 
     private void ThrowIfCommitFails()

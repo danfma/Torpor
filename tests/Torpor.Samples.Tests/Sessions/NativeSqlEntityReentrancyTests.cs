@@ -21,7 +21,7 @@ namespace Torpor.Samples.Tests.Sessions;
 /// </summary>
 public sealed class NativeSqlEntityReentrancyTests
 {
-    private const string Reading = "still being read";
+    private const string Reading = "still executing";
 
     private static readonly Guid First = Guid.Parse("00000000-0000-0000-0000-00000000000a");
     private static readonly Guid Second = Guid.Parse("00000000-0000-0000-0000-00000000000b");
@@ -50,6 +50,8 @@ public sealed class NativeSqlEntityReentrancyTests
             Refused(refusals, () => session.Get<Order, OrderId>(OrderId.From(Guid.NewGuid())));
             Refused(refusals, session.Flush);
             Refused(refusals, () => session.BeginTransaction());
+            Refused(refusals, () => session.CreateSQLQuery($"UPDATE t SET a = 1").ExecuteUpdate());
+            Refused(refusals, session.Dispose);
         };
 
         var orders = await session
@@ -60,7 +62,7 @@ public sealed class NativeSqlEntityReentrancyTests
         HookedOrderPersistence.DuringHydrate = null;
 
         await Assert.That(orders).Count().IsEqualTo(2);
-        await Assert.That(refusals).Count().IsEqualTo(10);
+        await Assert.That(refusals).Count().IsEqualTo(14);
         await Assert
             .That(
                 refusals.All(refusal =>
@@ -125,6 +127,7 @@ public sealed class NativeSqlEntityReentrancyTests
         {
             Refused(refusals, transaction.Commit);
             Refused(refusals, transaction.Rollback);
+            Refused(refusals, transaction.Dispose);
             Refused(refusals, () =>
                 session.CreateSQLQuery($"SELECT * FROM orders").AddEntity<Order>().List()
             );
@@ -137,7 +140,7 @@ public sealed class NativeSqlEntityReentrancyTests
 
         HookedOrderPersistence.DuringHydrate = null;
 
-        await Assert.That(refusals).Count().IsEqualTo(3);
+        await Assert.That(refusals).Count().IsEqualTo(4);
         await Assert.That(refusals.All(refusal => refusal.Message.Contains(Reading))).IsTrue();
 
         order!.Annotate("committed after the read");
@@ -146,6 +149,140 @@ public sealed class NativeSqlEntityReentrancyTests
 
         await Assert.That(scenario.Database.Events).IsEqualTo("open,begin,commit");
         await Assert.That(scenario.Database.Persisted[^1].Sql).StartsWith("UPDATE \"orders\"");
+    }
+
+    /// <summary>A get by identifier hydrates through the same persistence: a nested flush from it is refused too.</summary>
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ANestedCallFromAGetsHydrationIsRefused(SessionApi api)
+    {
+        var scenario = new SessionScenario(RegisterHookedOrders);
+        await using var session = scenario.Factory.OpenSession();
+        var refusals = new List<Exception>();
+
+        scenario.Database.ReturnsRow(Row(First));
+        session.Add(SessionScenario.NewOrder(Pending));
+        HookedOrderPersistence.DuringHydrate = () => Refused(refusals, session.Flush);
+
+        var order = await session.Get<Order, OrderId>(api, OrderId.From(First));
+
+        HookedOrderPersistence.DuringHydrate = null;
+
+        await Assert.That(order).IsNotNull();
+        await Assert.That(refusals).Count().IsEqualTo(1);
+        await Assert.That(refusals[0].Message).Contains(Reading);
+        await Assert.That(scenario.Database.Persisted).Count().IsEqualTo(1);
+    }
+
+    /// <summary>
+    /// A <c>ToProvider</c> converter that calls back into the session while the auto-flush binds a
+    /// write is refused, so it cannot commit the implicit transaction under the writes; the call
+    /// commits once, with the write and the statement.
+    /// </summary>
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ANestedCallWhileAFlushBindsIsRefused(SessionApi api)
+    {
+        var scenario = new SessionScenario(RegisterHookedOrders);
+        await using var session = scenario.Factory.OpenSession();
+        var refusals = new List<Exception>();
+
+        session.Add(SessionScenario.NewOrder(Pending));
+
+        HookedOrderPersistence.DuringBindInsert = () =>
+        {
+            Refused(refusals, session.Flush);
+            Refused(refusals, () => session.CreateSQLQuery($"SELECT 1").UniqueResult<int>());
+            Refused(refusals, () => session.BeginTransaction());
+        };
+
+        _ = await session.CreateSQLQuery($"UPDATE t SET a = 1").ExecuteUpdate(api);
+
+        HookedOrderPersistence.DuringBindInsert = null;
+
+        await Assert.That(refusals).Count().IsEqualTo(3);
+        await Assert.That(refusals.All(refusal => refusal.Message.Contains(Reading))).IsTrue();
+        await Assert.That(scenario.Database.Events).IsEqualTo("open,begin,commit");
+        await Assert.That(scenario.Database.Persisted).Count().IsEqualTo(2);
+    }
+
+    /// <summary>
+    /// <c>Add</c> of a key the call already staged, through the session, inside the call's implicit
+    /// transaction: the reservation throws, the call fails, the transaction rolls back, nothing is
+    /// tracked and the write stays pending.
+    /// </summary>
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AddOfAStagedKeyInsideTheImplicitTransactionFailsTheCall(SessionApi api)
+    {
+        var scenario = new SessionScenario(RegisterHookedOrders);
+        await using var session = scenario.Factory.OpenSession();
+        var hydrations = 0;
+
+        session.Add(SessionScenario.NewOrder(Pending));
+        scenario.Database.ReturnsRows(Row(First), [Values(Second)]);
+        HookedOrderPersistence.DuringHydrate = () =>
+        {
+            if (++hydrations == 2)
+            {
+                session.Add(SessionScenario.NewOrder(First));
+            }
+        };
+
+        await Assert
+            .That(async () =>
+                await session.CreateSQLQuery($"SELECT * FROM orders").AddEntity<Order>().List(api)
+            )
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("is being read by a query");
+
+        HookedOrderPersistence.DuringHydrate = null;
+
+        await Assert.That(scenario.Database.Events).IsEqualTo("open,begin,rollback");
+
+        session.Add(SessionScenario.NewOrder(First));
+        await session.Flush(api);
+
+        await Assert.That(scenario.Database.Persisted).Count().IsEqualTo(2);
+    }
+
+    /// <summary>
+    /// A staged query that fails and whose rollback fails too: the query's own error propagates,
+    /// nothing is tracked, and the session is discarded.
+    /// </summary>
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AFailedRollbackAfterAStagedQueryKeepsItsErrorAndDiscardsTheSession(
+        SessionApi api
+    )
+    {
+        var scenario = new SessionScenario(RegisterHookedOrders);
+        await using var session = scenario.Factory.OpenSession();
+        object?[] bogus =
+        [
+            .. OrderRows.Columns(Second, "bogus", null, null).Select(column => column.Value),
+        ];
+
+        session.Add(SessionScenario.NewOrder(Pending));
+        scenario.Database.ReturnsRows(Row(First), [bogus]);
+        scenario.Database.FailsRollback();
+
+        await Assert
+            .That(async () =>
+                await session.CreateSQLQuery($"SELECT * FROM orders").AddEntity<Order>().List(api)
+            )
+            .Throws<ArgumentOutOfRangeException>();
+
+        await Assert.That(scenario.Database.Events).IsEqualTo("open,begin,rollback-failed");
+
+        await Assert
+            .That(() => session.Add(SessionScenario.NewOrder(First)))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("must be discarded");
     }
 
     private static void RegisterHookedOrders(MappingCatalog catalog) =>

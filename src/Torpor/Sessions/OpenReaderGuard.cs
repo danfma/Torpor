@@ -3,11 +3,11 @@ using System;
 namespace Torpor.Sessions;
 
 /// <summary>
-/// Records that a statement of the session is executing (ADR-0006, Decision 11): from before its
-/// first driver call until its reader closed. While one is, a statement execution, a <c>Get</c>
-/// miss, a flush, and beginning, committing or rolling back a transaction throw before any I/O, so
-/// a converter that calls back into the session can never touch the running call's connection or
-/// transaction. Identity-map hits, <c>Add</c> and <c>FlushMode</c> need no connection and stay
+/// Records that a statement of the session is executing (ADR-0006, Decision 11): a query from
+/// before its first driver call until its reader closed, and a flush while it writes. While one
+/// is, a statement execution, a <c>Get</c> miss, a flush, beginning, committing, rolling back or
+/// disposing an active transaction, and disposing the session throw before any I/O, so a converter
+/// that calls back into the session cannot touch the running call's connection or transaction. Identity-map hits, <c>Add</c> and <c>FlushMode</c> need no connection and stay
 /// allowed.
 /// </summary>
 /// <remarks>
@@ -23,9 +23,6 @@ namespace Torpor.Sessions;
 internal struct OpenReaderGuard
 {
     private bool _executing;
-
-    /// <summary>Gets a value indicating whether a statement is executing.</summary>
-    public readonly bool IsReading => _executing;
 
     /// <summary>Records that a statement starts executing.</summary>
     /// <exception cref="InvalidOperationException">Another statement is executing.</exception>
@@ -45,7 +42,7 @@ internal struct OpenReaderGuard
         if (_executing)
         {
             throw new InvalidOperationException(
-                "A query result of this session is still being read: finish it before running another statement, flushing, or beginning or ending a transaction."
+                "A statement of this session is still executing (a query result being read, or a flush being written): finish it before running another statement, flushing, disposing, or beginning or ending a transaction."
             );
         }
     }

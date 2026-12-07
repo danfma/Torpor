@@ -206,6 +206,10 @@ internal sealed class Session
             return;
         }
 
+        // Refused while a statement executes (ADR-0006, Decision 11): disposing the connection and
+        // the transactions under the running call would leave it committing or rolling back
+        // disposed objects.
+        _connection.Guard.ThrowIfReading();
         _disposed = true;
 
         try
@@ -225,6 +229,10 @@ internal sealed class Session
             return;
         }
 
+        // Refused while a statement executes (ADR-0006, Decision 11): disposing the connection and
+        // the transactions under the running call would leave it committing or rolling back
+        // disposed objects.
+        _connection.Guard.ThrowIfReading();
         _disposed = true;
 
         try
@@ -318,12 +326,18 @@ internal sealed class Session
     [MethodImpl(MethodImplOptions.NoInlining)]
     private TEntity? Load<TEntity, TId>(EntityTracker<TEntity, TId> tracker, TId id)
         where TEntity : class
-        where TId : notnull, IEquatable<TId> =>
-        SelectById(tracker, id)
+        where TId : notnull, IEquatable<TId>
+    {
+        // A miss is a statement: refused while another executes, before the command is created or
+        // a converter binds the key (ADR-0006, Decision 11).
+        _connection.Guard.ThrowIfReading();
+
+        return SelectById(tracker, id)
             .Read<TEntity?, EntityById<TEntity, TId>>(
                 new EntityById<TEntity, TId>(tracker, id),
                 CommandBehavior.SingleRow
             );
+    }
 
     /// <summary>Loads one row by identifier, asynchronously; see <see cref="Load"/>.</summary>
     /// <remarks>
@@ -340,6 +354,9 @@ internal sealed class Session
         where TEntity : class
         where TId : notnull, IEquatable<TId>
     {
+        // A usage error, so it throws from GetAsync itself, as its other usage errors do.
+        _connection.Guard.ThrowIfReading();
+
         try
         {
             return SelectById(tracker, id)
@@ -394,6 +411,10 @@ internal sealed class Session
     /// <returns>Whether there was anything to write.</returns>
     private bool WriteAll(bool intoImplicitTransaction)
     {
+        // The flush is a statement too (ADR-0006, Decision 11): a converter that calls back into
+        // the session while a write binds is refused, so it cannot end the writes' transaction.
+        _connection.Guard.Enter();
+
         var writes = _trackers.PendingWrites();
 
         try
@@ -426,6 +447,10 @@ internal sealed class Session
 
             throw;
         }
+        finally
+        {
+            _connection.Guard.Exit();
+        }
     }
 
     /// <summary>Issues every pending write asynchronously; see <see cref="WriteAll"/>.</summary>
@@ -434,6 +459,8 @@ internal sealed class Session
         CancellationToken cancellationToken
     )
     {
+        _connection.Guard.Enter();
+
         var writes = _trackers.PendingWrites();
 
         try
@@ -469,6 +496,10 @@ internal sealed class Session
             await _implicitTransaction.TryRollbackAsync().ConfigureAwait(false);
 
             throw;
+        }
+        finally
+        {
+            _connection.Guard.Exit();
         }
     }
 

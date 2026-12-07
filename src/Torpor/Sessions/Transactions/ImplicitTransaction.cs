@@ -70,15 +70,32 @@ internal sealed class ImplicitTransaction
     /// transaction means they did not, and the session is discarded.
     /// </summary>
     /// <exception cref="InvalidOperationException">No transaction is active any more.</exception>
-    public void CommitBegun() => CommitCore(_transaction ?? throw Gone());
+    public void CommitBegun()
+    {
+        if (_transaction is not { } transaction)
+        {
+            _discardSession();
+
+            throw Gone();
+        }
+
+        CommitCore(transaction);
+    }
 
     /// <summary>Commits the transaction a native statement's call began, asynchronously; see <see cref="CommitBegun"/>.</summary>
     /// <param name="cancellationToken">Cancels the operation.</param>
     /// <returns>A task that completes when the transaction is committed.</returns>
-    public ValueTask CommitBegunAsync(CancellationToken cancellationToken) =>
-        _transaction is { } transaction
-            ? CommitCoreAsync(transaction, cancellationToken)
-            : ValueTask.FromException(Gone());
+    public ValueTask CommitBegunAsync(CancellationToken cancellationToken)
+    {
+        if (_transaction is not { } transaction)
+        {
+            _discardSession();
+
+            return ValueTask.FromException(Gone());
+        }
+
+        return CommitCoreAsync(transaction, cancellationToken);
+    }
 
     private void CommitCore(DbTransaction transaction)
     {
@@ -209,15 +226,11 @@ internal sealed class ImplicitTransaction
     }
 
     /// <summary>
-    /// The error of a call whose transaction is gone before its commit: its outcome is unknown, so
-    /// the session is discarded, as after a failed commit.
+    /// The error of a call whose transaction is gone before its commit; the caller discards the
+    /// session first, as after a failed commit, because the outcome is unknown.
     /// </summary>
-    private InvalidOperationException Gone()
-    {
-        _discardSession();
-
-        return new InvalidOperationException(
+    private static InvalidOperationException Gone() =>
+        new(
             "The transaction this call began around its writes and its statement is no longer active, so nothing was committed. The session must be discarded."
         );
-    }
 }

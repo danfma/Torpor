@@ -217,6 +217,57 @@ public sealed class StagedRowsTests
         await Assert.That(tracker.TryFind("a", out _)).IsTrue();
     }
 
+    /// <summary>
+    /// A flush that completes asynchronously before the statement: the rows are staged after it and
+    /// published after the commit.
+    /// </summary>
+    [Test]
+    public async Task AFlushThatYieldsBeforeTheRowsStillStagesAndPublishesAfterTheCommit()
+    {
+        var tracker = NewTracker();
+        var log = new RecordingFlushTarget { Pending = true, YieldsFlush = true };
+
+        var widgets = await Run(
+            new ScriptedDriver { Rows = 1 },
+            log,
+            tracker,
+            true,
+            ("a", "first")
+        );
+
+        await Assert.That(log.Calls).IsEqualTo("flush-into-implicit-async,commit-implicit-async");
+        await Assert.That(tracker.TryFind("a", out var tracked)).IsTrue();
+        await Assert.That(tracked).IsSameReferenceAs(widgets[0]);
+    }
+
+    /// <summary>
+    /// A flush that fails after yielding: the statement never runs, so no set is opened and the
+    /// command is disposed.
+    /// </summary>
+    [Test]
+    public async Task AFlushThatFailsAfterYieldingOpensNoSetAndDisposesTheCommand()
+    {
+        var tracker = NewTracker();
+        var driver = new ScriptedDriver { Rows = 1 };
+        var log = new RecordingFlushTarget
+        {
+            Pending = true,
+            YieldsFlush = true,
+            FailsFlush = true,
+        };
+
+        await Assert
+            .That(async () => await Run(driver, log, tracker, true, ("a", "first")))
+            .Throws<InvalidOperationException>()
+            .WithMessage("Injected flush failure.");
+
+        await Assert.That(driver.CommandsDisposed).IsEqualTo(1);
+        await Assert.That(driver.Events).IsEqualTo("");
+
+        tracker.OpenStaging();
+        tracker.DropStaged();
+    }
+
     private static async ValueTask<IList<Widget>> Run(
         ScriptedDriver driver,
         RecordingFlushTarget log,

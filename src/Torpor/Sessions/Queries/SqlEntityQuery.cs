@@ -168,7 +168,7 @@ internal sealed class SqlEntityQuery<TEntity> : ISQLQuery<TEntity>
         return Take();
     }
 
-    private void EnsureRunnable() => _command.EnsureRunnable(_origin);
+    private void EnsureRunnable() => _command.EnsureExecutable(_origin);
 
     private DbCommand Take() => _command.Take();
 }
