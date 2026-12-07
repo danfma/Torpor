@@ -131,6 +131,14 @@ Shipped styles: `None` (default), `Persist`, `Remove`, `DeleteOrphans`, and thei
 
 - **A failed flush keeps the cascaded writes pending** (ADR-0004's failure rules): the entries the pass added or removed live in the trackers, `RejectWrites` returns the written ones to pending, and the pass is **idempotent**, so a retry re-runs it: `Add` of a tracked instance and `Delete` of a removed one do nothing, orphans come out of the same unchanged snapshot, and a user who fixes the membership between attempts (removes or adds members, changes the back-references) gets the new membership, except that a child the failed pass deleted as an orphan and the user puts back must also be re-added with `session.Add` (Decision 5, known limits). The bags' flags and snapshots change only on success.
 - **A failing pass** (a duplicate key from `Add`, the back-reference check, a removed child in the collection, the replacement error) throws before any write; the entries it had already produced stay pending, the session stays usable, and inside an explicit transaction nothing is marked rollback-only because no statement reached the database.
+
+  Back-reference validation precedes **every admission in that modified bag**, including tenant fill
+  (ADR-0013). If it fails, removing the invalid member before retry leaves no child insert behind.
+  Pending entries from other already-validated bags may remain; this is not whole-pass rollback.
+  Persist never scans an unmodified bag to admit children, so an explicit child delete stands across
+  successive flushes even when the domain retains that member. This preserves the intentional
+  modified-only deviation from NHibernate's initialized-collection cascade described in Decision 5;
+  tenant-only membership verification is not a save-update cascade or existence probe.
 - **A failing load** (driver I/O) follows `Get`: inside an explicit transaction it makes the transaction rollback-only (ADR-0006, Decision 10); the collection stays uninitialized and a staged load tracks nothing, so it can be asked again.
 - **After a rollback** the session is discarded (ADR-0004): initialized collections remain readable, uninitialized ones throw the session's discard error. **Mutating a collection from inside a converter while a flush writes** is outside the contract (the guard refuses session calls, not collection writes; the modification would be cleared by the accept).
 

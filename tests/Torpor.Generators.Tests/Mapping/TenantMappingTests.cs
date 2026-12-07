@@ -62,6 +62,13 @@ public sealed class TenantMappingTests
         var (run, _) = Run(declaration);
 
         await Assert.That(run.Diagnostics.Select(problem => problem.Id)).Contains("TORP0041");
+
+        await Assert
+            .That(
+                run.Diagnostics.Single(problem => problem.Id == "TORP0041")
+                    .GetMessage(System.Globalization.CultureInfo.InvariantCulture)
+            )
+            .DoesNotContain("immutable");
     }
 
     [Test]

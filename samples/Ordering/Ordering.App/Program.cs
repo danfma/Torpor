@@ -29,6 +29,11 @@ try
     var builder = Host.CreateApplicationBuilder(args);
 
     builder.Services.AddSingleton(dataSource);
+    builder.Services.AddScoped(_ => new ScopedTenant());
+    builder.Services.AddScoped<ITenantResolver>(services =>
+        services.GetRequiredService<ScopedTenant>()
+    );
+
     builder.Services.AddTorpor(
         services => NpgsqlProvider.Create(services.GetRequiredService<NpgsqlDataSource>()),
         catalog =>
@@ -36,10 +41,6 @@ try
             OrderingMappings.AddTo(catalog);
             Ordering.App.TorporMappings.AddTo(catalog);
         }
-    );
-    builder.Services.AddScoped(_ => new ScopedTenant());
-    builder.Services.AddScoped<ITenantResolver>(services =>
-        services.GetRequiredService<ScopedTenant>()
     );
     builder.Services.AddScoped<IDraftOrders, DraftOrders>();
     builder.Services.AddOrderingWalkthrough();

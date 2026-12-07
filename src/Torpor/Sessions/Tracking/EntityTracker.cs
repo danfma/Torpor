@@ -131,6 +131,9 @@ internal abstract class EntityTracker<TEntity>
     protected EntityTracker(int flushRank)
         : base(flushRank) { }
 
+    /// <summary>Gets whether collection members require tenant ownership verification.</summary>
+    public abstract bool RequiresMembershipVerification { get; }
+
     /// <summary>Tracks an entity for insert. Adding the instance already tracked does nothing.</summary>
     /// <param name="entity">The entity.</param>
     /// <exception cref="InvalidOperationException">Another instance with the same identifier is tracked.</exception>
@@ -174,7 +177,7 @@ internal abstract class EntityTracker<TEntity>
     /// </returns>
     public abstract EntityStanding StandingOf(TEntity entity);
 
-    /// <summary>Checks collection membership before loading, adoption or cascade traversal.</summary>
+    /// <summary>Verifies collection ownership without admitting or filling the member.</summary>
     public abstract void EnsureMembership(TEntity entity);
 
     /// <summary>
@@ -367,6 +370,8 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
     public override bool HasCollections => _hasCollections;
 
     public override bool HasCheckedRows => _isVersioned || _ownership.ChecksRows;
+
+    public override bool RequiresMembershipVerification => _ownership.ChecksRows;
 
     public override void BindTenant(ParameterSink sink) => _ownership.Bind(sink);
 

@@ -15,12 +15,44 @@ namespace Torpor.Hosting.Tests;
 public sealed class TenantRegistrationTests
 {
     [Test]
+    public async Task ResolverValidationUsesDescriptorsCapturedAtAddTorpor()
+    {
+        await using var source = Source();
+        var services = new ServiceCollection();
+
+        services.AddScoped<ITenantResolver>(_ => new ScopeTenant());
+        services.AddTorpor(NpgsqlProvider.Create(source), TorporMappings.AddTo);
+
+        await using var provider = services.BuildServiceProvider();
+
+        services.Clear();
+
+        await Assert.That(provider.GetRequiredService<SessionFactory>().RequiresTenant).IsTrue();
+    }
+
+    [Test]
+    public async Task ResolverAddedAfterAddTorporCannotRewriteCapturedContract()
+    {
+        await using var source = Source();
+        var services = Services(source);
+
+        services.AddScoped<ITenantResolver>(_ => new ScopeTenant());
+
+        await using var provider = services.BuildServiceProvider();
+
+        await Assert
+            .That(() => provider.GetRequiredService<SessionFactory>())
+            .ThrowsExactly<InvalidOperationException>()
+            .WithMessageContaining("scoped ITenantResolver");
+    }
+
+    [Test]
     [Arguments(ServiceLifetime.Singleton)]
     [Arguments(ServiceLifetime.Transient)]
     public async Task NonScopedResolverRegistrationFailsBeforeResolution(ServiceLifetime lifetime)
     {
         await using var source = Source();
-        var services = Services(source);
+        var services = new ServiceCollection();
         var calls = new System.Collections.Generic.List<int>();
 
         ((IServiceCollection)services).Add(
@@ -36,6 +68,8 @@ public sealed class TenantRegistrationTests
             )
         );
 
+        Register(services, source);
+
         await using var provider = services.BuildServiceProvider();
 
         await Assert
@@ -49,9 +83,10 @@ public sealed class TenantRegistrationTests
     public async Task TenantResolverRunsOncePerScope()
     {
         await using var source = Source();
-        var services = Services(source);
+        var services = new ServiceCollection();
 
         services.AddScoped<ITenantResolver>(_ => new ScopeTenant());
+        Register(services, source);
 
         await using var provider = services.BuildServiceProvider();
         await using var firstScope = provider.CreateAsyncScope();
@@ -75,7 +110,7 @@ public sealed class TenantRegistrationTests
     public async Task TenantRootResolutionIsAlwaysRefused(bool validateScopes)
     {
         await using var source = Source();
-        var services = Services(source, validateScopes);
+        var services = new ServiceCollection();
         var calls = new System.Collections.Generic.List<int>();
 
         services.AddScoped<ITenantResolver>(_ =>
@@ -84,6 +119,8 @@ public sealed class TenantRegistrationTests
 
             return new ScopeTenant();
         });
+
+        Register(services, source, validateScopes);
 
         await using var provider = services.BuildServiceProvider();
 
@@ -111,9 +148,10 @@ public sealed class TenantRegistrationTests
     public async Task InvalidResolvedTenantFailsClosedWithClearError()
     {
         await using var source = Source();
-        var services = Services(source);
+        var services = new ServiceCollection();
 
         services.AddScoped<ITenantResolver>(_ => new MissingTenant());
+        Register(services, source);
 
         await using var provider = services.BuildServiceProvider();
         await using var scope = provider.CreateAsyncScope();
@@ -128,11 +166,13 @@ public sealed class TenantRegistrationTests
     public async Task StartupDoesNotResolveAScopedTenant()
     {
         await using var source = Source();
-        var services = Services(source);
+        var services = new ServiceCollection();
 
         services.AddScoped<ITenantResolver>(_ =>
             throw new InvalidOperationException("scoped resolver was captured")
         );
+
+        Register(services, source);
 
         await using var provider = services.BuildServiceProvider();
 
@@ -170,13 +210,22 @@ public sealed class TenantRegistrationTests
     {
         var services = new ServiceCollection();
 
+        Register(services, source, validateScopes);
+
+        return services;
+    }
+
+    private static void Register(
+        ServiceCollection services,
+        NpgsqlDataSource source,
+        bool validateScopes = true
+    )
+    {
         services.AddTorpor(NpgsqlProvider.Create(source), TorporMappings.AddTo, options =>
         {
             options.ValidateScopes = validateScopes;
             options.DefaultFlushMode = FlushMode.Commit;
         });
-
-        return services;
     }
 
     private sealed class ScopeTenant : ITenantResolver

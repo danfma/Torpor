@@ -48,6 +48,9 @@ root resolution is refused even with `ValidateScopes=false`. Startup checks reso
 descriptors without resolving the scoped port. Every unkeyed `ITenantResolver` descriptor must be
 scoped; missing, singleton, transient or unverifiable registrations fail closed. Authorization remains
 application-owned: register with an explicit AOT-safe factory and authorize the job before resolving `ISession`.
+Register that resolver **before `AddTorpor`**: it snapshots unkeyed resolver descriptors at the call,
+so later mutations of `IServiceCollection` cannot rewrite the captured validation contract. Startup
+checks only that snapshot; it does not require `IServiceProviderIsService` or resolve the scoped port.
 Non-tenant hosting does not consult the resolver. The singleton factory never retains one.
 
 Catalog compilation rejects associations that reuse their owner's tenant column as a foreign key.
@@ -273,7 +276,7 @@ public sealed class OrderMapping : ClassMapping<Order>
 }
 ```
 
-Initial types: non-nullable Guid, or an immutable equatable single-column domain value object whose
+Initial types: non-nullable Guid, or a non-nullable equatable single-column domain value object whose
 explicit `IValueConverter<TTenant, Guid>` converts to/from the canonical uuid. Value-object factories
 validate via FromProvider; a converter must round-trip the same nonempty Guid. Reject nullable types,
 components, provider types other than Guid and converters with non-Guid/nullable provider types.
@@ -282,6 +285,9 @@ implicit operators. String/int/long tenant keys are deliberately not supported i
 (Decision 1); diagnostics name the supported forms. Existing accessibility/nullability/converter
 diagnostics still apply. Private class fields remain invisible at build time: startup Verify probes
 the exact accessor/type, including DeclaredOn. Do not invent an analyzer claim about unseen fields.
+Immutability of a domain value object remains an application obligation, not a generator proof:
+TORP0041 checks supported nullability, self-equatability and explicit canonical Guid conversion,
+not setters or transitive reference-state mutation. Its message deliberately does not claim otherwise.
 
 Before Add tracks or attaches loaders, generated code fills an unset member (default Guid, default
 struct value object, or null reference value object) from the session tenant using its column-local
@@ -313,7 +319,13 @@ local converter). `TenantAssignment.Fill` is used only by actual Add/Persist adm
 `TenantAssignment.Verify` never changes ownership. `TenantOperations` centralizes diagnostic names.
 Collection members without Cascade.Persist, queued members checked before a load, and removed or
 forgotten-owner traversal only verify: merely appearing in a collection cannot fill an unset tenant.
-A Persist cascade admits an untracked child through Add before adoption; that admission may fill it.
+A Persist cascade admits an untracked child through Add **only inside Persist for a modified bag,
+after all of that bag's back-references have passed**; that admission may fill it. A failed
+back-reference check neither tracks nor fills children of that bag. Other collection members receive
+Verify only when the child tracker is tenant-scoped. Non-tenant unmodified collections incur no
+per-member standing or ownership walk; an explicitly deleted member retained there is not resurrected
+by the next flush. The modified-bag-only cascade remains an intentional NHibernate deviation
+(ADR-0009); tenant ownership verification does not broaden persistence admission.
 Generated non-tenant bodies are empty. Row guards and
 canonical tenant binding live in the core from EntityShape's tenant ordinal/provider type; later
 string/long support must not change the generated contract. Choose a struct ownership policy at
@@ -327,8 +339,10 @@ guard precedes key/staged lookup on every returned row; hydration does not repea
 ownership check. Staged publication still verifies entity ownership, because it is a later admission
 boundary. These are structural changes, not measured performance claims.
 
-The stream pending-write preflight is a separate scan, not a flush: it also verifies clean ownership
-before deciding to stream, preserving the previous refusal of tenant-only mutation without I/O.
+`HasPendingWrites` is a pure lookahead: it does not reset or advance ownership verification state.
+The explicit `VerifyStreamOwnership` preflight is a separate scan, not a flush: the autocommit stream
+policy calls it before pending-write lookahead, verifying even clean ownership and preserving the
+refusal of tenant-only mutation without I/O. It admits no collection members and runs no cascade.
 
 **Reason:** ownership is relational metadata, like the key/version, not a user-removable criterion.
 Domain value objects remain independent of Torpor runtime types and use the existing conversion port.
@@ -504,11 +518,11 @@ applies, regardless of ValidateScopes. Startup validates mapping/strategy/resolv
 registration contracts without resolving a scoped tenant or contacting every tenant database.
 
 Descriptor validation runs on singleton SessionFactory creation (including host startup validation).
-All unkeyed resolver registrations must have Scoped lifetime, and the provider must expose
-IServiceProviderIsService so presence is independently verifiable. Keyed-only, missing, singleton,
-transient and unverifiable registrations are refused, without constructing the resolver.
-Register all services before building the provider; mutation of descriptors after provider construction
-is outside the supported DI composition contract. Tenant context must be ready before the first scoped
+All unkeyed resolver registrations captured at `AddTorpor` must have Scoped lifetime. Keyed-only,
+missing, singleton and transient registrations are refused, without constructing the resolver.
+No `IServiceProviderIsService` probe is required: the captured descriptors establish this contract.
+Register the resolver before `AddTorpor` and all services before building the provider; later descriptor
+mutation cannot change the captured validation. Tenant context must be ready before the first scoped
 ISession resolution; asynchronous lookup and authorization happen beforehand, not inside this port.
 
 **Reason:** hosting composes the core ports instead of owning tenancy, and a missing scope context

@@ -370,13 +370,12 @@ internal sealed class Session
     ValueTask IFlushTarget.FlushAsync(CancellationToken cancellationToken) =>
         FlushAsync(cancellationToken);
 
-    bool IFlushTarget.HasPendingWrites()
+    bool IFlushTarget.HasPendingWrites() => _trackers.PendingWrites().HasNext();
+
+    void IFlushTarget.VerifyStreamOwnership()
     {
-        // A stream's preflight is not a flush, but must still refuse tenant-only mutation.
         _trackers.BeginFlush();
         _trackers.VerifyOwnership();
-
-        return _trackers.PendingWrites().HasNext();
     }
 
     bool IFlushTarget.FlushIntoImplicitTransaction() => WriteAll(intoImplicitTransaction: true);

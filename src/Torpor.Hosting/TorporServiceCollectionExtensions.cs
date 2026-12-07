@@ -14,7 +14,8 @@ public static class TorporServiceCollectionExtensions
     /// <summary>Adds a singleton session factory and a scoped session.</summary>
     /// <remarks>
     /// Register ITenantResolver scoped with an explicit AOT-safe factory. Its authorized tenant
-    /// context must be ready before the first ISession in the scope is resolved. Resolver descriptors
+    /// context must be ready before the first ISession in the scope is resolved. Register the resolver
+    /// before AddTorpor, which snapshots its descriptors. Resolver descriptors
     /// are validated when the singleton factory is created, without resolving the scoped resolver.
     /// </remarks>
     public static IServiceCollection AddTorpor(
@@ -33,9 +34,9 @@ public static class TorporServiceCollectionExtensions
     /// <summary>Adds a singleton session factory and a scoped session.</summary>
     /// <remarks>
     /// Register ITenantResolver scoped with an explicit AOT-safe factory. Its authorized tenant
-    /// context must be ready before the first ISession in the scope is resolved. Register all services
-    /// before building the provider; descriptor validation fails closed if a scoped registration
-    /// cannot be verified. A non-tenant factory does not require or resolve this port.
+    /// context must be ready before the first ISession in the scope is resolved. Register the resolver
+    /// before AddTorpor, which snapshots its descriptors; descriptor validation fails closed if a
+    /// scoped registration cannot be verified. A non-tenant factory does not require or resolve this port.
     /// </remarks>
     public static IServiceCollection AddTorpor(
         this IServiceCollection services,
@@ -72,6 +73,12 @@ public static class TorporServiceCollectionExtensions
         var validateScopes = options.ValidateScopes;
         var defaultFlushMode = options.DefaultFlushMode;
 
+        var resolvers = services
+            .Where(descriptor =>
+                descriptor.ServiceType == typeof(ITenantResolver) && !descriptor.IsKeyedService
+            )
+            .ToArray();
+
         services.AddSingleton<TorporRegistration>();
         services.AddSingleton<RootServiceProvider>();
         services.AddSingleton(serviceProvider =>
@@ -80,7 +87,7 @@ public static class TorporServiceCollectionExtensions
 
             if (factory.RequiresTenant)
             {
-                EnsureScopedTenantResolver(services, serviceProvider);
+                EnsureScopedTenantResolver(resolvers);
             }
 
             return factory;
@@ -138,22 +145,11 @@ public static class TorporServiceCollectionExtensions
         return tenant;
     }
 
-    private static void EnsureScopedTenantResolver(
-        IServiceCollection services,
-        IServiceProvider serviceProvider
-    )
+    private static void EnsureScopedTenantResolver(ServiceDescriptor[] resolvers)
     {
-        var resolvers = services
-            .Where(descriptor =>
-                descriptor.ServiceType == typeof(ITenantResolver) && !descriptor.IsKeyedService
-            )
-            .ToArray();
-
         if (
             resolvers.Length == 0
             || resolvers.Any(descriptor => descriptor.Lifetime != ServiceLifetime.Scoped)
-            || serviceProvider.GetService<IServiceProviderIsService>() is not { } registrations
-            || !registrations.IsService(typeof(ITenantResolver))
         )
         {
             throw new InvalidOperationException(

@@ -114,29 +114,7 @@ internal sealed class CollectionCascadePass
     {
         var loader = visit.Loaders.Collection<TChild>(index);
 
-        if (MembersOf(field, visit.Owner) is { } members)
-        {
-            var tracker = _trackers.MembersOf<TChild>();
-
-            foreach (var member in members)
-            {
-                if (
-                    visit.Mode is CascadeMode.Added or CascadeMode.Loaded
-                    && (loader.Cascade & Cascade.Persist) != 0
-                    && tracker.StandingOf(member) == EntityStanding.Untracked
-                )
-                {
-                    // This is persistence admission, not a membership probe: Add alone may fill
-                    // an unset tenant, and must do so before the collection is adopted or read.
-                    tracker.Add(member);
-                    _changed = true;
-                }
-                else
-                {
-                    tracker.EnsureMembership(member);
-                }
-            }
-        }
+        EnsureNonPersistingMembership(visit, loader, field);
 
         switch (visit.Mode)
         {
@@ -159,6 +137,34 @@ internal sealed class CollectionCascadePass
                 );
 
                 break;
+        }
+    }
+
+    private void EnsureNonPersistingMembership<TChild>(
+        in CollectionCascade visit,
+        CollectionLoader<TChild> loader,
+        IList<TChild> field
+    )
+        where TChild : class
+    {
+        if (
+            visit.Mode is CascadeMode.Added or CascadeMode.Loaded
+            && (loader.Cascade & Cascade.Persist) != 0
+            && field is not PersistentBag<TChild> { Modified: false }
+        )
+        {
+            // Persist verifies existing members and admits new ones only after back-references.
+            return;
+        }
+
+        var tracker = _trackers.MembersOf<TChild>();
+
+        if (tracker.RequiresMembershipVerification && MembersOf(field, visit.Owner) is { } members)
+        {
+            foreach (var member in members)
+            {
+                tracker.EnsureMembership(member);
+            }
         }
     }
 
@@ -252,6 +258,13 @@ internal sealed class CollectionCascadePass
                 case EntityStanding.Untracked:
                     tracker.Add(child);
                     _changed = true;
+
+                    break;
+                default:
+                    if (tracker.RequiresMembershipVerification)
+                    {
+                        tracker.EnsureMembership(child);
+                    }
 
                     break;
             }

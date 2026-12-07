@@ -357,7 +357,7 @@ internal static class MappingDiagnostics
     public static readonly DiagnosticDescriptor InvalidTenant = new(
         "TORP0041",
         "Invalid TenantId type or converter",
-        "TenantId '{0}' must be non-nullable Guid, or an immutable equatable value object explicitly converted to non-nullable Guid",
+        "TenantId '{0}' must be non-nullable Guid, or a non-nullable equatable value object explicitly converted to non-nullable Guid",
         Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true

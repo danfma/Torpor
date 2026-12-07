@@ -57,17 +57,52 @@ public sealed class TenantIsolationTests
     }
 
     [Test]
-    public async Task PendingWriteProbeStillRejectsAlteredCleanOwnership()
+    public async Task PendingWriteProbeIsPureEvenWithAlteredCleanOwnership()
     {
         var driver = new ScriptedDriver { ReaderFor = _ => Row(Tenant) };
         using var session = Open(driver);
         var entity = session.Get<TenantWidget, int>(1)!;
         entity.Tenant = Foreign;
+        entity.OwnershipChecks = 0;
         var events = driver.Events;
 
         await Assert
-            .That(() => ((Torpor.Sessions.Flushing.IFlushTarget)session).HasPendingWrites())
+            .That(((Torpor.Sessions.Flushing.IFlushTarget)session).HasPendingWrites())
+            .IsFalse();
+
+        await Assert.That(entity.OwnershipChecks).IsEqualTo(0);
+        await Assert.That(driver.Events).IsEqualTo(events);
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task StreamPreflightRejectsAlteredCleanOwnershipBeforeIo(bool asynchronous)
+    {
+        var driver = new ScriptedDriver { ReaderFor = _ => Row(Tenant) };
+        using var session = Open(driver);
+        var entity = session.Get<TenantWidget, int>(1)!;
+        var target = (Torpor.Sessions.Flushing.IFlushTarget)session;
+        var execution = Torpor.Sessions.Flushing.RejectPendingThenExecute.Instance;
+
+        target.VerifyStreamOwnership();
+        entity.Tenant = Foreign;
+        var events = driver.Events;
+
+        await Assert
+            .That(async () =>
+            {
+                if (asynchronous)
+                {
+                    await execution.BeforeStatementAsync(target, default);
+                }
+                else
+                {
+                    execution.BeforeStatement(target);
+                }
+            })
             .ThrowsExactly<TenantMismatchException>();
+
         await Assert.That(driver.Events).IsEqualTo(events);
     }
 
