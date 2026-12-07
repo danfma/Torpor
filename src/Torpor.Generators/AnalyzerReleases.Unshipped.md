@@ -17,6 +17,7 @@ TORP0009 | Torpor.Mapping | Error | Invalid component
 TORP0010 | Torpor.Mapping | Error | Unsupported mapping class
 TORP0011 | Torpor.Mapping | Error | Invalid mapping name
 TORP0012 | Torpor.Mapping | Error | Generated type conflicts with an existing type
+TORP0040 | Torpor.Mapping | Error | Generated column member conflicts
 TORP0013 | Torpor.Mapping | Error | Repeated mapping setting
 TORP0014 | Torpor.Mapping | Error | Invalid member name
 TORP0015 | Torpor.Mapping | Error | Component field mismatch

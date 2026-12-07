@@ -517,7 +517,7 @@ public sealed class RuntimeContractTests
             );
 
         // Per-mapping code still generates and compiles; only the registry loses AddTo.
-        await Assert.That(run.GeneratedTrees.Length).IsEqualTo(3);
+        await Assert.That(run.GeneratedTrees.Length).IsEqualTo(5);
         await Assert.That(WarningsAndErrors(output)).IsEmpty();
         await Assert.That(registry).DoesNotContain("AddTo");
         await Assert.That(registry).Contains("public static void VerifyAll()");
@@ -674,7 +674,7 @@ public sealed class RuntimeContractTests
             .Select(diagnostic => diagnostic.Location.IsInSource)
             .ToList();
 
-        await Assert.That(run.GeneratedTrees.Length).IsEqualTo(3);
+        await Assert.That(run.GeneratedTrees.Length).IsEqualTo(5);
         await Assert.That(locations.Count).IsEqualTo(2);
         await Assert.That(locations.All(inSource => inSource)).IsTrue();
     }

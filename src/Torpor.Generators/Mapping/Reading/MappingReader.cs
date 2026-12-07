@@ -94,6 +94,10 @@ internal sealed class MappingReader
         ReportSharedInverses(declaration);
         ReportUnusableComponentAccessors(declaration);
         ReportGeneratedTypeConflicts(declaration, mapping, typeStem);
+        if (!HasBlockingDiagnostics)
+        {
+            ReportCriteriaNameConflicts(declaration, typeStem);
+        }
 
         // The only decision point: any blocking diagnostic above rejects the mapping.
         return Result(HasBlockingDiagnostics ? null : MapOf(mapping, typeStem));
@@ -115,7 +119,8 @@ internal sealed class MappingReader
             _tables[0],
             EquatableArray.From(_members),
             IdentityKeyOf(_idType),
-            EquatableArray.From(_collections)
+            EquatableArray.From(_collections),
+            PublicType(_entity)
         );
 
     /// <summary>
@@ -1391,6 +1396,7 @@ internal sealed class MappingReader
         {
             GeneratedCodeNames.SnapshotTypeOf(typeStem),
             GeneratedCodeNames.PersistenceTypeOf(typeStem),
+            typeStem + "Columns",
         };
 
         var conflicts = generatedTypes.Where(type =>
@@ -1480,8 +1486,56 @@ internal sealed class MappingReader
             valueType.NullHandling,
             columnName,
             settings.Conversion,
-            settings.ProviderGetter ?? valueType.ReadGetter
+            settings.ProviderGetter ?? valueType.ReadGetter,
+            PublicType(target.FieldType)
         );
+    }
+
+    private static bool PublicType(ITypeSymbol type) =>
+        type switch
+        {
+            IArrayTypeSymbol array => PublicType(array.ElementType),
+            INamedTypeSymbol named => named.DeclaredAccessibility == Accessibility.Public
+                && (named.ContainingType is null || PublicType(named.ContainingType))
+                && named.TypeArguments.All(PublicType),
+            _ => false,
+        };
+
+    private void ReportCriteriaNameConflicts(ClassDeclarationSyntax declaration, string typeStem)
+    {
+        var names = new Dictionary<string, string>(StringComparer.Ordinal);
+
+        foreach (var member in _members)
+        {
+            foreach (var column in member.Columns)
+            {
+                var name = member.IsComponent
+                    ? member.AccessorOf(column)
+                    : member.Name + (member.IsReference ? "Id" : "");
+                var source = member.FieldName + (member.IsComponent ? "." + column.FieldName : "");
+
+                if (
+                    name == typeStem + "Columns"
+                    || name == "ToProvider"
+                    || names.TryGetValue(name, out var previous)
+                )
+                {
+                    Report(
+                        MappingDiagnostics.CriteriaMemberConflict,
+                        declaration.Identifier,
+                        name,
+                        source,
+                        names.TryGetValue(name, out var first)
+                            ? first
+                            : "generated column container"
+                    );
+                }
+                else
+                {
+                    names.Add(name, source);
+                }
+            }
+        }
     }
 
     /// <summary>

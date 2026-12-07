@@ -429,7 +429,7 @@ public sealed class OneToManyMappingTests
 
         return run
             .GeneratedTrees.Single(tree =>
-                tree.FilePath.Contains(type.Replace("Persistence", "Mapping"))
+                tree.FilePath.Contains(type.Replace("Persistence", "Mapping") + ".g.cs")
             )
             .ToString();
     }

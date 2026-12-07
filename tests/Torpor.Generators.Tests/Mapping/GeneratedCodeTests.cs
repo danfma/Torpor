@@ -40,7 +40,9 @@ public sealed class GeneratedCodeTests
                     run.GeneratedTrees.Select(tree => tree.FilePath.Split('/', '\\').Last())
                 )
             )
-            .IsEqualTo("Shop.Persistence.OrderMapping.g.cs,TorporMappings.g.cs");
+            .IsEqualTo(
+                "Shop.Persistence.OrderMapping.g.cs,Shop.Persistence.OrderMapping.Columns.g.cs,TorporMappings.g.cs"
+            );
     }
 
     [Test]
@@ -252,7 +254,7 @@ public sealed class GeneratedCodeTests
 
         await Assert
             .That(string.Join(",", run.GeneratedTrees.Select(tree => FileName(tree))))
-            .IsEqualTo("OrderMapping.g.cs,TorporMappings.g.cs");
+            .IsEqualTo("OrderMapping.g.cs,OrderMapping.Columns.g.cs,TorporMappings.g.cs");
 
         await Assert
             .That(registry)

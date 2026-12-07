@@ -397,7 +397,7 @@ public sealed class ReferenceMappingTests
         var compilation = GeneratorHarness.CompilationAgainst(domain, Mappings, OrderMapping);
         var run = GeneratorHarness.Driver().RunGenerators(compilation).GetRunResult();
         var source = run
-            .GeneratedTrees.Single(tree => tree.FilePath.Contains("OrderMapping"))
+            .GeneratedTrees.Single(tree => tree.FilePath.Contains("OrderMapping.g.cs"))
             .ToString();
 
         await Assert.That(Ids(run)).IsEmpty();
@@ -615,7 +615,7 @@ public sealed class ReferenceMappingTests
 
         return run
             .GeneratedTrees.Single(tree =>
-                tree.FilePath.Contains(type.Replace("Persistence", "Mapping"))
+                tree.FilePath.Contains(type.Replace("Persistence", "Mapping") + ".g.cs")
             )
             .ToString();
     }

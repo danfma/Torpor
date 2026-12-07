@@ -218,7 +218,7 @@ public sealed class CollectionCascadeTests
 
         scenario.Database.ReturnsRow(AlbumRow(AlbumId, "Kind"));
         scenario.Database.ReturnsRow(TrackRow(Id(1), "So What", AlbumId));
-        scenario.Database.ReturnsNoRow(ReviewColumns);
+        scenario.Database.ReturnsNoRow(AlbumScenario.ReviewColumns);
         scenario.Database.ReturnsRow([("id", credit), ("name", "Miles"), ("track_id", Id(1))]);
 
         await using var session = scenario.Factory.OpenSession();
@@ -244,8 +244,8 @@ public sealed class CollectionCascadeTests
         var scenario = Open();
 
         scenario.Database.ReturnsRow(AlbumRow(AlbumId, "Kind"));
-        scenario.Database.ReturnsNoRow(TrackColumns);
-        scenario.Database.ReturnsNoRow(ReviewColumns);
+        scenario.Database.ReturnsNoRow(AlbumScenario.TrackColumns);
+        scenario.Database.ReturnsNoRow(AlbumScenario.ReviewColumns);
 
         await using var session = scenario.Factory.OpenSession();
         var album = session.Get<Album, Guid>(AlbumId)!;
@@ -305,7 +305,7 @@ public sealed class CollectionCascadeTests
             TrackRow(removed, "So What", AlbumId),
             [Values(Id(2), "Freddie", AlbumId)]
         );
-        scenario.Database.ReturnsNoRow(CreditColumns);
+        scenario.Database.ReturnsNoRow(AlbumScenario.CreditColumns);
 
         await using var session = scenario.Factory.OpenSession();
         var album = session.Get<Album, Guid>(AlbumId)!;
@@ -332,8 +332,8 @@ public sealed class CollectionCascadeTests
             TrackRow(Id(1), "So What", AlbumId),
             [Values(Id(2), "Freddie", AlbumId)]
         );
-        scenario.Database.ReturnsNoRow(CreditColumns);
-        scenario.Database.ReturnsNoRow(CreditColumns);
+        scenario.Database.ReturnsNoRow(AlbumScenario.CreditColumns);
+        scenario.Database.ReturnsNoRow(AlbumScenario.CreditColumns);
 
         await using var session = scenario.Factory.OpenSession();
         var album = session.Get<Album, Guid>(AlbumId)!;
@@ -354,7 +354,7 @@ public sealed class CollectionCascadeTests
         var scenario = Open();
 
         scenario.Database.ReturnsRow(PinboardRow(PinboardId, "Wall"));
-        scenario.Database.ReturnsNoRow(PinColumns);
+        scenario.Database.ReturnsNoRow(AlbumScenario.PinColumns);
 
         await using var session = scenario.Factory.OpenSession();
         var pinboard = session.Get<Pinboard, Guid>(PinboardId)!;
@@ -558,8 +558,8 @@ public sealed class CollectionCascadeTests
 
         scenario.Database.ReturnsRow(AlbumRow(AlbumId, "Kind"));
         scenario.Database.ReturnsRow(TrackRow(Id(1), "Of another album", OtherAlbumId));
-        scenario.Database.ReturnsNoRow(ReviewColumns);
-        scenario.Database.ReturnsNoRow(CreditColumns);
+        scenario.Database.ReturnsNoRow(AlbumScenario.ReviewColumns);
+        scenario.Database.ReturnsNoRow(AlbumScenario.CreditColumns);
 
         await using var session = scenario.Factory.OpenSession();
         var album = session.Get<Album, Guid>(AlbumId)!;
@@ -629,7 +629,7 @@ public sealed class CollectionCascadeTests
         var scenario = Open();
 
         scenario.Database.ReturnsRow(AlbumRow(AlbumId, "Kind"));
-        scenario.Database.ReturnsNoRow(GuestColumns);
+        scenario.Database.ReturnsNoRow(AlbumScenario.GuestColumns);
 
         await using var session = scenario.Factory.OpenSession();
         var album = session.Get<Album, Guid>(AlbumId)!;
@@ -648,8 +648,8 @@ public sealed class CollectionCascadeTests
         var scenario = Open();
 
         scenario.Database.ReturnsRow(AlbumRow(AlbumId, "Kind"));
-        scenario.Database.ReturnsNoRow(TrackColumns);
-        scenario.Database.ReturnsNoRow(ReviewColumns);
+        scenario.Database.ReturnsNoRow(AlbumScenario.TrackColumns);
+        scenario.Database.ReturnsNoRow(AlbumScenario.ReviewColumns);
 
         await using var session = scenario.Factory.OpenSession();
         var album = session.Get<Album, Guid>(AlbumId)!;
@@ -667,8 +667,8 @@ public sealed class CollectionCascadeTests
         var scenario = Open();
 
         scenario.Database.ReturnsRow(AlbumRow(AlbumId, "Kind"));
-        scenario.Database.ReturnsNoRow(ReviewColumns);
-        scenario.Database.ReturnsNoRow(CreditColumns);
+        scenario.Database.ReturnsNoRow(AlbumScenario.ReviewColumns);
+        scenario.Database.ReturnsNoRow(AlbumScenario.CreditColumns);
 
         await using var session = scenario.Factory.OpenSession();
         var album = session.Get<Album, Guid>(AlbumId)!;
@@ -692,8 +692,8 @@ public sealed class CollectionCascadeTests
 
         scenario.Database.ReturnsRow(AlbumRow(AlbumId, "Kind"));
         scenario.Database.ReturnsRow(AlbumRow(OtherAlbumId, "Blue"));
-        scenario.Database.ReturnsNoRow(TrackColumns);
-        scenario.Database.ReturnsNoRow(ReviewColumns);
+        scenario.Database.ReturnsNoRow(AlbumScenario.TrackColumns);
+        scenario.Database.ReturnsNoRow(AlbumScenario.ReviewColumns);
 
         await using var session = scenario.Factory.OpenSession();
         var first = session.Get<Album, Guid>(AlbumId)!;
@@ -717,7 +717,7 @@ public sealed class CollectionCascadeTests
 
         scenario.Database.ReturnsRow(AlbumRow(AlbumId, "Kind"));
         scenario.Database.ReturnsRow(TrackRow(removed, "So What", AlbumId));
-        scenario.Database.ReturnsNoRow(CreditColumns);
+        scenario.Database.ReturnsNoRow(AlbumScenario.CreditColumns);
 
         await using var session = scenario.Factory.OpenSession();
         var album = session.Get<Album, Guid>(AlbumId)!;

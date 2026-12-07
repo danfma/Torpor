@@ -322,7 +322,7 @@ public sealed class CollectionLoadingTests
 
         scenario.Database.ReturnsRow(AlbumRow(AlbumId, "Kind"));
         scenario.Database.ReturnsRow(ReviewRow(Id(1), "Five stars", AlbumId));
-        scenario.Database.ReturnsNoRow(GuestColumns);
+        scenario.Database.ReturnsNoRow(AlbumScenario.GuestColumns);
 
         await using var session = scenario.Factory.OpenSession();
         var album = session.Get<Album, Guid>(AlbumId)!;

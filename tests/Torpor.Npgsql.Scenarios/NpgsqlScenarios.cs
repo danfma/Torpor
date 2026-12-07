@@ -25,7 +25,7 @@ namespace Torpor.Npgsql.Scenarios;
 /// the Npgsql adapter. A suite inherits them with <c>[InheritsTests]</c> and supplies the database.
 /// Every scenario uses identifiers of its own, so scenarios run in parallel and on a reused database.
 /// </summary>
-public abstract class NpgsqlScenarios
+public abstract partial class NpgsqlScenarios
 {
     private const string SelectOrder =
         "SELECT \"id\", \"number\", \"status\", \"notes\", \"placed_at\", \"version\", \"total_amount\", \"total_currency\", \"customer_id\" "

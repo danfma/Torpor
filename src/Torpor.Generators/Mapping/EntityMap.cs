@@ -26,7 +26,8 @@ internal sealed record EntityMap(
     string Table,
     EquatableArray<MemberMap> Members,
     string IdIdentity,
-    EquatableArray<CollectionMap> Collections
+    EquatableArray<CollectionMap> Collections,
+    bool EntityIsPublic = false
 )
 {
     /// <summary>Suffix every mapping name ends with; the rest of the name is the type stem.</summary>
@@ -349,7 +350,8 @@ internal sealed record MappedColumn(
     NullHandling NullHandling,
     string ColumnName,
     ColumnConversion? Conversion,
-    TypedGetter Getter
+    TypedGetter Getter,
+    bool ValueIsPublic = true
 )
 {
     /// <summary>The type exchanged with the provider: read from the reader and bound as a parameter.</summary>

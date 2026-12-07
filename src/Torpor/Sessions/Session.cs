@@ -37,6 +37,8 @@ internal sealed class Session
     private readonly ImplicitTransaction _implicitTransaction;
     private readonly AutocommitOutcome _autocommit;
     private readonly EntityTrackers _trackers;
+    private readonly CompiledCatalog _catalog;
+    private readonly Torpor.Sql.Syntax.ISqlDialect _dialect;
 
     private FlushPolicy _flushPolicy = AutoFlushPolicy.Instance;
     private CollectionCascadePass? _cascade;
@@ -55,6 +57,8 @@ internal sealed class Session
 
         _writeExecutions = writeExecutions;
         _binder = provider.Binder;
+        _catalog = catalog;
+        _dialect = provider.Dialect;
         _connection = new SessionConnection(provider.DataSource);
         _implicitTransaction = new ImplicitTransaction(_connection, discard);
         _autocommit = new AutocommitOutcome(_connection, provider.FailureClassifier, discard);
@@ -253,6 +257,19 @@ internal sealed class Session
         sql.IsPrepared
             ? sql.Complete(this)
             : throw new ArgumentException(SqlQueryHandler.NotPrepared, nameof(sql));
+
+    public Queries.Criteria.ICriteria<TEntity> Query<TEntity>()
+        where TEntity : class
+    {
+        ThrowIfUnusable();
+        return new Queries.Criteria.SessionCriteria<TEntity>(
+            this,
+            _trackers.For<TEntity>(),
+            _dialect,
+            _binder,
+            new(_catalog.ShapeOf<TEntity>())
+        );
+    }
 
     public PreparedSqlQuery PrepareSQLQuery()
     {
