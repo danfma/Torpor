@@ -47,7 +47,11 @@
     The analyzer assembly is the whole package. It is added when packing, from the built target path,
     as Torpor packs its mapping generator: an evaluation-time path misses the RuntimeIdentifier folder.
   -->
-  <Target Name="PackDomainAnalyzer" BeforeTargets="_GetPackageFiles" DependsOnTargets="GetTargetPath">
+  <Target
+    Name="PackDomainAnalyzer"
+    BeforeTargets="_GetPackageFiles"
+    DependsOnTargets="GetTargetPath"
+  >
     <ItemGroup>
       <None Include="$(TargetPath)" Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
     </ItemGroup>
