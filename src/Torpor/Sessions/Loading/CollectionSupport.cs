@@ -1,5 +1,3 @@
-using Torpor.Sessions.Collections;
-
 namespace Torpor.Sessions.Loading;
 
 /// <summary>What the collection loaders of one entity type need beyond the session: the rendered select of each edge and the owner's key.</summary>

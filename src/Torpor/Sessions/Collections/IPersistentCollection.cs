@@ -15,6 +15,14 @@ internal interface IPersistentCollection
     /// <summary>Gets whether the collection changed since it was loaded or last flushed.</summary>
     bool Modified { get; }
 
+    /// <summary>Gets or sets whether the cascade pass in progress already visited the collection, so it is listed once.</summary>
+    bool Touched { get; set; }
+
+    /// <summary>Tells whether the collection loads through <paramref name="session"/>, the session that must initialize it.</summary>
+    /// <param name="session">The session.</param>
+    /// <returns><see langword="true"/> when the session loaded the collection or took it over.</returns>
+    bool IsLoadedBy(object session);
+
     /// <summary>Loads the members.</summary>
     void Initialize();
 

@@ -26,6 +26,9 @@ internal static class AlbumScenario
     public const string SelectCreditsOfTrack =
         "SELECT \"id\", \"name\", \"track_id\" FROM \"credits\" WHERE \"track_id\" = $1";
 
+    public const string SelectEntriesOfPlaylist =
+        "SELECT \"id\", \"text\", \"playlist_id\" FROM \"entries\" WHERE \"playlist_id\" = $1";
+
     public const string InsertAlbum = "INSERT INTO \"albums\" (\"id\", \"title\") VALUES ($1, $2)";
 
     public const string InsertTrack =
@@ -48,6 +51,8 @@ internal static class AlbumScenario
 
     public const string DeleteCredit = "DELETE FROM \"credits\" WHERE \"id\" = $1";
 
+    public static readonly Guid PlaylistId = Guid.Parse("c0000000-0000-0000-0000-000000000001");
+
     public static readonly Guid AlbumId = Guid.Parse("a0000000-0000-0000-0000-000000000001");
 
     public static readonly Guid OtherAlbumId = Guid.Parse("a0000000-0000-0000-0000-000000000002");
@@ -59,6 +64,8 @@ internal static class AlbumScenario
     public static IReadOnlyList<string> GuestColumns => ["id", "name", "album_id"];
 
     public static IReadOnlyList<string> CreditColumns => ["id", "name", "track_id"];
+
+    public static IReadOnlyList<string> EntryColumns => ["id", "text", "playlist_id"];
 
     public static SessionScenario Open() => new(register: Register);
 
@@ -73,6 +80,9 @@ internal static class AlbumScenario
     public static (string Name, object? Value)[] ReviewRow(Guid id, string text, Guid albumId) =>
         [("id", id), ("text", text), ("album_id", albumId)];
 
+    public static (string Name, object? Value)[] PlaylistRow(Guid id, string name) =>
+        [("id", id), ("name", name)];
+
     /// <summary>The values of a further row of the same columns, for <c>ReturnsRows</c>.</summary>
     public static object?[] Values(params object?[] values) => values;
 
@@ -83,5 +93,7 @@ internal static class AlbumScenario
         catalog.Add<CreditPersistence, Credit, Guid, CreditSnapshot>();
         catalog.Add<ReviewPersistence, Review, Guid, ReviewSnapshot>();
         catalog.Add<GuestPersistence, Guest, Guid, GuestSnapshot>();
+        catalog.Add<PlaylistPersistence, Playlist, Guid, PlaylistSnapshot>();
+        catalog.Add<EntryPersistence, Entry, Guid, EntrySnapshot>();
     }
 }

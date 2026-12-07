@@ -613,7 +613,7 @@ public sealed class SessionDeleteTests
         var scenario = new SessionScenario();
 
         scenario.Database.ReturnsRow(OrderRows.Columns(Id, "draft", "fragile", null));
-        // The delete cascade loads the lines of the order before the DELETE.
+        // The delete cascade loads the lines of the order before the DELETE, once the identifier is restored.
         scenario.Database.ReturnsNoOrderLines();
 
         await using var session = scenario.Factory.OpenSession();
@@ -630,18 +630,18 @@ public sealed class SessionDeleteTests
             .And.HasMessageContaining(Id.ToString())
             .And.HasMessageContaining(SecondId.ToString());
 
-        await Assert.That(scenario.Database.Commands).Count().IsEqualTo(2);
+        // Only the get of the order: the cascade did not read the lines of the altered identifier.
+        await Assert.That(scenario.Database.Commands).Count().IsEqualTo(1);
 
-        // Only the read of the lines for the delete cascade went out, no DELETE.
-        await Assert
-            .That(scenario.Database.Commands[1].Sql)
-            .IsEqualTo(SessionScenario.SelectOrderLines);
-
-        // The delete stays pending: with the identifier restored, the next flush sends it.
+        // The delete stays pending: with the identifier restored, the next flush loads the lines
+        // of the order and sends the DELETE.
         AlterId(order!, Id);
         await session.Flush(api);
 
         await Assert.That(scenario.Database.Commands).Count().IsEqualTo(3);
+        await Assert
+            .That(scenario.Database.Commands[1].Sql)
+            .IsEqualTo(SessionScenario.SelectOrderLines);
         await Assert.That(scenario.Database.Commands[2].Sql).IsEqualTo(DeleteOrder);
         await Assert.That(scenario.Database.Commands[2].ParameterText).IsEqualTo($"Guid:{Id}");
     }

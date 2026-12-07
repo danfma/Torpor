@@ -1,39 +1,7 @@
-using System;
-using System.Collections.Generic;
-using System.Threading;
-using System.Threading.Tasks;
-
 namespace Torpor.Sessions.Loading;
 
-/// <summary>What a lazy association needs of its session: to know it is disposed, and to get an entity by key.</summary>
-internal interface ILoaderSession
-{
-    /// <summary>Gets whether the session was disposed.</summary>
-    bool IsDisposed { get; }
-
-    /// <summary>Gets an entity by key, through the identity map first, as <see cref="ISession"/> does.</summary>
-    TEntity? Get<TEntity, TId>(TId id)
-        where TEntity : class
-        where TId : notnull, IEquatable<TId>;
-
-    /// <summary>
-    /// Selects the children of one collection by the owner's key through the tracked entity path
-    /// (ADR-0009, Decision 3): without a flush, in the user's transaction if there is one, and without
-    /// the children the session marked for deletion.
-    /// </summary>
-    /// <param name="select">The rendered select of the collection edge, bound by the owner's key.</param>
-    /// <param name="ownerKey">The owner's key, as its persistence binds it.</param>
-    /// <param name="owner">The entity that owns the collection.</param>
-    /// <returns>The children, tracked by the session.</returns>
-    IList<TChild> ReadChildren<TChild>(string select, ICollectionOwnerKey ownerKey, object owner)
-        where TChild : class;
-
-    /// <summary>Selects the children of one collection asynchronously; see <see cref="ReadChildren{TChild}"/>.</summary>
-    ValueTask<IList<TChild>> ReadChildrenAsync<TChild>(
-        string select,
-        ICollectionOwnerKey ownerKey,
-        object owner,
-        CancellationToken cancellationToken
-    )
-        where TChild : class;
-}
+/// <summary>
+/// What a session offers the loaders of its entities: the two capabilities, which each loader
+/// receives alone. It only joins them, so a tracker is created from one object.
+/// </summary>
+internal interface ILoaderSession : IReferenceSource, ICollectionSource;

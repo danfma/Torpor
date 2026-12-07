@@ -61,3 +61,25 @@ public sealed class GuestMapping : ClassMapping<Guest>
         ManyToOne<Album, Guid>("_album");
     }
 }
+
+public sealed class PlaylistMapping : ClassMapping<Playlist>
+{
+    public PlaylistMapping()
+    {
+        Table("playlists");
+        Id<Guid>("_id");
+        Field<string>("_name");
+        OneToMany<Entry>("_entries").Inverse("_playlist").Cascade(Cascade.Remove);
+    }
+}
+
+public sealed class EntryMapping : ClassMapping<Entry>
+{
+    public EntryMapping()
+    {
+        Table("entries");
+        Id<Guid>("_id");
+        Field<string>("_text");
+        ManyToOne<Playlist, Guid>("_playlist");
+    }
+}

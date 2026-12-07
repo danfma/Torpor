@@ -14,7 +14,7 @@ namespace Torpor.Sessions.Tracking;
 /// A struct with only read-only references, held in a read-only field of the session, so it adds
 /// no allocation per session; every copy shares the same trackers. <c>default</c> is not usable.
 /// </remarks>
-internal readonly struct EntityTrackers
+internal readonly struct EntityTrackers : ICascadeTrackers
 {
     private readonly CompiledCatalog _catalog;
     private readonly ILoaderSession _session;
@@ -73,14 +73,16 @@ internal readonly struct EntityTrackers
     /// <returns>A cursor before the first pending write.</returns>
     public PendingWriteCursor PendingWrites() => new(_flushOrder);
 
+    ICascadeMembers<TChild> ICascadeTrackers.MembersOf<TChild>() => For<TChild>();
+
     /// <summary>Runs one round of the cascade pass over the trackers that own collections.</summary>
-    /// <param name="cascade">The session's pass.</param>
-    public void CascadeCollections(CollectionCascade cascade)
+    /// <param name="pass">The session's pass.</param>
+    public void CascadeCollections(CollectionCascadePass pass)
     {
         // By position: a visited tracker may create trackers of child types, which join the list.
         for (var position = 0; position < _flushOrder.CollectionOwnerCount; position++)
         {
-            _flushOrder.CollectionOwnerAt(position).CascadeCollections(cascade);
+            _flushOrder.CollectionOwnerAt(position).CascadeCollections(pass);
         }
     }
 

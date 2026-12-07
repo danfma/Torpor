@@ -36,6 +36,11 @@ public abstract class CollectionLoader<TChild>
     /// <summary>Gets whether a loaded collection keeps a snapshot of its members, to find orphans.</summary>
     internal bool KeepsSnapshot => (Cascade & Cascade.DeleteOrphans) != 0;
 
+    /// <summary>Tells whether the loader reads through a session: a collection belongs to one only.</summary>
+    /// <param name="session">The session.</param>
+    /// <returns><see langword="true"/> for the session that created the loader.</returns>
+    internal abstract bool IsLoadedBy(object session);
+
     /// <summary>
     /// Throws <see cref="LazyInitializationException"/> when the session is disposed, so a queued
     /// <c>Add</c> to an unloaded collection is refused as its read would be.

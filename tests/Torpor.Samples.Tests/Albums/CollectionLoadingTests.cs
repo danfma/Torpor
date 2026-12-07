@@ -332,4 +332,51 @@ public sealed class CollectionLoadingTests
         await Assert.That(scenario.Database.Commands[1].Sql).IsEqualTo(SelectReviewsOfAlbum);
         await Assert.That(scenario.Database.Commands[2].Sql).IsEqualTo(SelectGuestsOfAlbum);
     }
+
+    [Test]
+    public async Task InitializeOnADisposedSessionThrowsLazyInitializationExceptionAsReadingDoes()
+    {
+        var scenario = Open();
+
+        scenario.Database.ReturnsRow(AlbumRow(AlbumId, "Kind"));
+
+        var session = scenario.Factory.OpenSession();
+        var album = session.Get<Album, Guid>(AlbumId)!;
+
+        session.Dispose();
+
+        await Assert
+            .That(() => session.Initialize(album.Tracks))
+            .Throws<LazyInitializationException>();
+    }
+
+    [Test]
+    public async Task InitializeAsyncOnADisposedSessionReturnsAFaultedTaskInsteadOfThrowing()
+    {
+        var scenario = Open();
+
+        scenario.Database.ReturnsRow(AlbumRow(AlbumId, "Kind"));
+
+        var session = scenario.Factory.OpenSession();
+        var album = session.Get<Album, Guid>(AlbumId)!;
+
+        session.Dispose();
+
+        var task = session.InitializeAsync(album.Tracks);
+
+        await Assert.That(async () => await task).Throws<LazyInitializationException>();
+    }
+
+    [Test]
+    public async Task InitializeRefusesNullWithAnArgumentNullException()
+    {
+        var scenario = Open();
+
+        await using var session = scenario.Factory.OpenSession();
+
+        await Assert.That(() => session.Initialize<Track>(null!)).Throws<ArgumentNullException>();
+        await Assert
+            .That(async () => await session.InitializeAsync<Track>(null!))
+            .Throws<ArgumentNullException>();
+    }
 }

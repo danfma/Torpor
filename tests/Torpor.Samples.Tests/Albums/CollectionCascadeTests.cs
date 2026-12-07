@@ -493,4 +493,205 @@ public sealed class CollectionCascadeTests
 
         await Assert.That(Written(scenario).SequenceEqual([InsertAlbum, InsertTrack])).IsTrue();
     }
+
+    [Test]
+    public async Task AnAlteredOwnerIdFailsTheDeleteFlushBeforeItCascadesToAnotherOwnersChildren()
+    {
+        var scenario = Open();
+
+        scenario.Database.ReturnsRow(AlbumRow(AlbumId, "Kind"));
+        scenario.Database.ReturnsRow(TrackRow(Id(1), "Of another album", OtherAlbumId));
+        scenario.Database.ReturnsNoRow(ReviewColumns);
+        scenario.Database.ReturnsNoRow(CreditColumns);
+
+        await using var session = scenario.Factory.OpenSession();
+        var album = session.Get<Album, Guid>(AlbumId)!;
+
+        session.Delete(album);
+        album.ChangeIdTo(OtherAlbumId);
+
+        await Assert
+            .That(() => session.Flush())
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("altered");
+
+        // Only the get of the album: no select of the children of the identifier it was altered to.
+        await Assert.That(scenario.Database.Commands).Count().IsEqualTo(1);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task DeletingANewParentCancelsTheInsertsOfChildrenAndGrandchildrenAddedByHand(
+        SessionApi api
+    )
+    {
+        var scenario = Open();
+
+        await using var session = scenario.Factory.OpenSession();
+        var album = new Album(AlbumId, "Kind");
+        var track = new Track(Id(1), "So What");
+        var credit = new Credit(Id(2), "Miles");
+
+        album.AddTrack(track);
+        track.AddCredit(credit);
+        session.Add(album);
+        session.Add(track);
+        session.Add(credit);
+        session.Delete(album);
+        await session.Flush(api);
+
+        await Assert.That(scenario.Database.Commands).IsEmpty();
+    }
+
+    [Test]
+    public async Task AMemberAddedToAnUninitializedCollectionWithoutPersistIsStillThereWhenItLoads()
+    {
+        var scenario = Open();
+
+        scenario.Database.ReturnsRow(PlaylistRow(PlaylistId, "Evening"));
+        scenario.Database.ReturnsRow([
+            ("id", Id(1)),
+            ("text", "Stored"),
+            ("playlist_id", PlaylistId),
+        ]);
+
+        await using var session = scenario.Factory.OpenSession();
+        var playlist = session.Get<Playlist, Guid>(PlaylistId)!;
+
+        playlist.AddEntry(new Entry(Id(2), "Queued"));
+        session.Flush();
+
+        await Assert.That(playlist.Entries.Select(entry => entry.Text)).Contains("Queued");
+        await Assert.That(playlist.Entries).Count().IsEqualTo(2);
+    }
+
+    [Test]
+    public async Task AMemberAddedToAnUninitializedCollectionThatCascadesNothingIsStillThereWhenItLoads()
+    {
+        var scenario = Open();
+
+        scenario.Database.ReturnsRow(AlbumRow(AlbumId, "Kind"));
+        scenario.Database.ReturnsNoRow(GuestColumns);
+
+        await using var session = scenario.Factory.OpenSession();
+        var album = session.Get<Album, Guid>(AlbumId)!;
+
+        album.AddGuest(new Guest(Id(1), "Coltrane"));
+        session.Flush();
+
+        await Assert.That(album.Guests).Count().IsEqualTo(1);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task DeletingAParentDoesNotDeleteAQueuedMemberThatWasNeverInserted(SessionApi api)
+    {
+        var scenario = Open();
+
+        scenario.Database.ReturnsRow(AlbumRow(AlbumId, "Kind"));
+        scenario.Database.ReturnsNoRow(TrackColumns);
+        scenario.Database.ReturnsNoRow(ReviewColumns);
+
+        await using var session = scenario.Factory.OpenSession();
+        var album = session.Get<Album, Guid>(AlbumId)!;
+
+        album.AddReview(new Review(Id(1), "Never inserted"));
+        session.Delete(album);
+        await session.Flush(api);
+
+        await Assert.That(Written(scenario).SequenceEqual([DeleteAlbum])).IsTrue();
+    }
+
+    [Test]
+    public async Task DeletingAParentWhoseDeleteOrphansFieldWasReplacedThrowsAsAFlushWould()
+    {
+        var scenario = Open();
+
+        scenario.Database.ReturnsRow(AlbumRow(AlbumId, "Kind"));
+        scenario.Database.ReturnsNoRow(ReviewColumns);
+        scenario.Database.ReturnsNoRow(CreditColumns);
+
+        await using var session = scenario.Factory.OpenSession();
+        var album = session.Get<Album, Guid>(AlbumId)!;
+        var track = new Track(Id(1), "So What");
+
+        track.PlaceOn(album);
+        album.ReplaceTracks([track]);
+        session.Delete(album);
+
+        await Assert
+            .That(() => session.Flush())
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("replaced");
+        await Assert.That(Written(scenario)).IsEmpty();
+    }
+
+    [Test]
+    public async Task DeletingAParentWhoseCollectionIsSharedWithAnotherThrowsWithoutLoadingIt()
+    {
+        var scenario = Open();
+
+        scenario.Database.ReturnsRow(AlbumRow(AlbumId, "Kind"));
+        scenario.Database.ReturnsRow(AlbumRow(OtherAlbumId, "Blue"));
+        scenario.Database.ReturnsNoRow(TrackColumns);
+        scenario.Database.ReturnsNoRow(ReviewColumns);
+
+        await using var session = scenario.Factory.OpenSession();
+        var first = session.Get<Album, Guid>(AlbumId)!;
+        var second = session.Get<Album, Guid>(OtherAlbumId)!;
+
+        first.ShareTracksWith(second);
+        session.Delete(second);
+
+        await Assert
+            .That(() => session.Flush())
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("must not be shared");
+        await Assert.That(scenario.Database.Commands).Count().IsEqualTo(2);
+    }
+
+    [Test]
+    public async Task ARemovedAndReAddedMemberLeavesNoStaleChangeForALaterDeleteOfThatMember()
+    {
+        var scenario = Open();
+        var removed = Id(1);
+
+        scenario.Database.ReturnsRow(AlbumRow(AlbumId, "Kind"));
+        scenario.Database.ReturnsRow(TrackRow(removed, "So What", AlbumId));
+        scenario.Database.ReturnsNoRow(CreditColumns);
+
+        await using var session = scenario.Factory.OpenSession();
+        var album = session.Get<Album, Guid>(AlbumId)!;
+        var track = album.Tracks.Single();
+
+        album.RemoveTrack(track);
+        album.AddTrack(track);
+        _ = session.CreateSQLQuery($"UPDATE audit SET touched = 1").ExecuteUpdate();
+
+        session.Delete(track);
+        session.Flush();
+
+        await Assert.That(Written(scenario).Last()).IsEqualTo(DeleteTrack);
+    }
+
+    [Test]
+    public async Task AMemberOfACollectionThatCascadesNothingMustPointBackToo()
+    {
+        var scenario = Open();
+
+        await using var session = scenario.Factory.OpenSession();
+        var album = new Album(AlbumId, "Kind");
+
+        album.AddGuestToTheCollectionOnly(new Guest(Id(1), "Coltrane"));
+        session.Add(album);
+
+        await Assert
+            .That(() => session.Flush())
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("_guests")
+            .And.WithMessageContaining("Set both sides");
+        await Assert.That(scenario.Database.Commands).IsEmpty();
+    }
 }

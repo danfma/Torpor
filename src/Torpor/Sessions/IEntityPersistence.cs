@@ -105,11 +105,11 @@ public interface IEntityPersistence<TEntity, TId, TSnapshot>
     /// <summary>
     /// Hands each collection field of the entity to the session's cascade pass at the flush
     /// (ADR-0009, Decision 5): the field, the owner's key and how to read a member's back-reference.
-    /// Generated code stays thin; every rule lives in <see cref="CollectionCascade"/>. Empty for an
-    /// entity without collections, which the session never calls.
+    /// Generated code stays thin; every rule lives in <see cref="CollectionCascadePass"/>. Empty for
+    /// an entity without collections, which the session never calls.
     /// </summary>
     /// <param name="entity">The entity.</param>
-    /// <param name="cascade">The pass, already told which entity is visited.</param>
+    /// <param name="cascade">The pass as this entity sees it: how it stands, and where its collections are visited.</param>
     static abstract void CascadeCollections(TEntity entity, CollectionCascade cascade);
 
     /// <summary>Checks that the mapping agrees with the entity type; throws when it does not.</summary>

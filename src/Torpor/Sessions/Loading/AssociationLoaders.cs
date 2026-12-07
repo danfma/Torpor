@@ -105,7 +105,7 @@ public sealed class AssociationLoaders : ICollectionLoaders
     }
 
     private CollectionLoader<TChild> CreateCollection<TChild>(
-        ILoaderSession session,
+        ICollectionSource session,
         CollectionSupport support,
         int index
     )
@@ -131,7 +131,7 @@ public sealed class AssociationLoaders : ICollectionLoaders
         return loader;
     }
 
-    private Func<TId, TTarget?> Create<TTarget, TId>(ILoaderSession session, int index)
+    private Func<TId, TTarget?> Create<TTarget, TId>(IReferenceSource session, int index)
         where TTarget : class
         where TId : notnull, IEquatable<TId>
     {

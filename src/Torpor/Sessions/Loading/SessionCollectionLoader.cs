@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
-using Torpor.Mapping;
 using Torpor.Sessions.Associations;
 using Torpor.Sessions.Collections;
 
@@ -17,12 +16,12 @@ namespace Torpor.Sessions.Loading;
 internal sealed class SessionCollectionLoader<TChild> : CollectionLoader<TChild>
     where TChild : class
 {
-    private readonly ILoaderSession _session;
+    private readonly ICollectionSource _source;
     private readonly ICollectionOwnerKey _ownerKey;
     private readonly string _select;
 
     public SessionCollectionLoader(
-        ILoaderSession session,
+        ICollectionSource source,
         Type ownerType,
         OneToManyEdge edge,
         string select,
@@ -30,14 +29,16 @@ internal sealed class SessionCollectionLoader<TChild> : CollectionLoader<TChild>
     )
         : base(ownerType, edge.Collection, edge.Cascade)
     {
-        _session = session;
+        _source = source;
         _select = select;
         _ownerKey = ownerKey;
     }
 
+    internal override bool IsLoadedBy(object session) => ReferenceEquals(_source, session);
+
     internal override void ThrowIfDisconnected(object owner)
     {
-        if (_session.IsDisposed)
+        if (_source.IsDisposed)
         {
             throw Disposed(owner);
         }
@@ -47,7 +48,7 @@ internal sealed class SessionCollectionLoader<TChild> : CollectionLoader<TChild>
     {
         ThrowIfDisconnected(owner);
 
-        return _session.ReadChildren<TChild>(_select, _ownerKey, owner);
+        return _source.ReadChildren<TChild>(_select, _ownerKey, owner);
     }
 
     internal override ValueTask<IList<TChild>> LoadAsync(
@@ -55,12 +56,12 @@ internal sealed class SessionCollectionLoader<TChild> : CollectionLoader<TChild>
         CancellationToken cancellationToken
     )
     {
-        if (_session.IsDisposed)
+        if (_source.IsDisposed)
         {
             return ValueTask.FromException<IList<TChild>>(Disposed(owner));
         }
 
-        return _session.ReadChildrenAsync<TChild>(_select, _ownerKey, owner, cancellationToken);
+        return _source.ReadChildrenAsync<TChild>(_select, _ownerKey, owner, cancellationToken);
     }
 
     private LazyInitializationException Disposed(object owner) =>

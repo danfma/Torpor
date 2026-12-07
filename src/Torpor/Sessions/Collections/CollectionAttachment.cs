@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
-using Torpor.Sessions.Loading;
 
 namespace Torpor.Sessions.Collections;
 
@@ -22,6 +21,10 @@ public static class CollectionAttachment
     /// <param name="owner">The entity that owns the field.</param>
     /// <param name="loader">The session's loader of the collection edge.</param>
     /// <param name="origin">Whether the entity was loaded or added.</param>
+    /// <remarks>
+    /// A bag of another session, in an entity this session meets through <c>Add</c> or the delete of an
+    /// instance it never saw, is replaced by one of this session over the same members.
+    /// </remarks>
     /// <exception cref="InvalidOperationException">The list of an added entity is the bag of another owner.</exception>
     public static void Attach<T>(
         ref IList<T> field,

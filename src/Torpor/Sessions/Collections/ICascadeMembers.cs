@@ -16,5 +16,11 @@ internal interface ICascadeMembers<in TChild>
 
     /// <summary>Marks an instance for deletion.</summary>
     /// <param name="entity">The instance.</param>
-    void Delete(TChild entity);
+    /// <returns><see langword="true"/> when the instance was new and is forgotten, so its own collections still need to cancel their members' inserts.</returns>
+    bool Delete(TChild entity);
+
+    /// <summary>Hands the collections of an instance that was new and was forgotten to the pass, to cancel its members' inserts.</summary>
+    /// <param name="entity">The forgotten instance.</param>
+    /// <param name="pass">The pass.</param>
+    void CascadeForgotten(TChild entity, CollectionCascadePass pass);
 }

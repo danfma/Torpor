@@ -249,9 +249,12 @@ public interface ISession : IDisposable, IAsyncDisposable
     /// </remarks>
     /// <typeparam name="TElement">The member entity.</typeparam>
     /// <param name="collection">The collection of an entity this session loaded.</param>
-    /// <exception cref="ArgumentException"><paramref name="collection"/> is not a collection Torpor manages.</exception>
-    /// <exception cref="LazyInitializationException">The session that loaded the collection is disposed.</exception>
-    /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
+    /// <exception cref="ArgumentNullException"><paramref name="collection"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="collection"/> is not a collection Torpor manages, or belongs to another session.
+    /// </exception>
+    /// <exception cref="LazyInitializationException">The session is disposed and the collection is not loaded, as reading it would throw.</exception>
+    /// <exception cref="InvalidOperationException">The session must be discarded.</exception>
     void Initialize<TElement>(IEnumerable<TElement> collection)
         where TElement : class;
 
@@ -259,8 +262,15 @@ public interface ISession : IDisposable, IAsyncDisposable
     /// <typeparam name="TElement">The member entity.</typeparam>
     /// <param name="collection">The collection of an entity this session loaded.</param>
     /// <param name="cancellationToken">Cancels the operation.</param>
-    /// <returns>A task that completes when the members are in memory.</returns>
-    /// <exception cref="ArgumentException"><paramref name="collection"/> is not a collection Torpor manages.</exception>
+    /// <returns>
+    /// A task that completes when the members are in memory; it faults with
+    /// <see cref="LazyInitializationException"/> when the session is disposed and the collection is not loaded.
+    /// </returns>
+    /// <exception cref="ArgumentNullException"><paramref name="collection"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="collection"/> is not a collection Torpor manages, or belongs to another session.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">The session must be discarded.</exception>
     ValueTask InitializeAsync<TElement>(
         IEnumerable<TElement> collection,
         CancellationToken cancellationToken = default

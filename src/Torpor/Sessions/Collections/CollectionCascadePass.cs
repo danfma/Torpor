@@ -1,0 +1,429 @@
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+using Torpor.Mapping;
+
+namespace Torpor.Sessions.Collections;
+
+/// <summary>
+/// The cascade pass of a flush (ADR-0009, Decision 5): it turns collection membership into <c>Add</c>
+/// and <c>Delete</c> calls on the session's trackers before the writes are marked. One instance per
+/// session; the tracker of each entity type that owns collections visits its entities, handing each
+/// the <see cref="CollectionCascade"/> value that tells how the owner stands.
+/// </summary>
+/// <remarks>
+/// <para>
+/// CPU-only, round after round: a delete cascade that needs an unloaded collection does not load it
+/// inside the round, the round lists it and the pass loads it between rounds, so <see cref="Run"/>
+/// and <see cref="RunAsync"/> differ only in how they load. The pass is idempotent: a retry after a
+/// failed flush finds every entry it added or removed already in place.
+/// </para>
+/// <para>Not thread-safe, like the session.</para>
+/// </remarks>
+internal sealed class CollectionCascadePass
+{
+    private readonly ICascadeTrackers _trackers;
+    private readonly List<IPersistentCollection> _touched = [];
+    private readonly List<IPersistentCollection> _toLoad = [];
+
+    private bool _changed;
+
+    public CollectionCascadePass(ICascadeTrackers trackers) => _trackers = trackers;
+
+    /// <summary>
+    /// Runs the pass: rounds over the entities of every type that owns collections, repeating while
+    /// a round changed something or loaded a collection, because a cascaded child can own
+    /// collections too.
+    /// </summary>
+    public void Run()
+    {
+        Begin();
+
+        while (NextRound() is { } pending)
+        {
+            foreach (var collection in pending)
+            {
+                collection.Initialize();
+            }
+        }
+    }
+
+    /// <summary>Runs the pass asynchronously; see <see cref="Run"/>.</summary>
+    /// <param name="cancellationToken">Cancels the loads.</param>
+    public async ValueTask RunAsync(CancellationToken cancellationToken)
+    {
+        Begin();
+
+        while (NextRound() is { } pending)
+        {
+            foreach (var collection in pending)
+            {
+                await collection.InitializeAsync(cancellationToken).ConfigureAwait(false);
+            }
+        }
+    }
+
+    /// <summary>Settles the collections the pass touched after a successful flush.</summary>
+    public void Accepted()
+    {
+        foreach (var collection in _touched)
+        {
+            collection.Accepted();
+            collection.Touched = false;
+        }
+
+        _touched.Clear();
+    }
+
+    /// <summary>Starts the visit of one entity's collections.</summary>
+    /// <param name="owner">The entity whose collections are visited.</param>
+    /// <param name="mode">Where the entity stands, which decides what its collections cascade.</param>
+    /// <param name="loaders">The session's loaders for the entity's type.</param>
+    /// <returns>The value the entity's generated persistence hands each collection field to.</returns>
+    public CollectionCascade Enter(object owner, CascadeMode mode, ICollectionLoaders loaders) =>
+        new(this, owner, mode, loaders);
+
+    /// <summary>
+    /// Marks an entity for deletion for the session, and when it was new and is forgotten, cancels
+    /// the inserts of the members of its collections at once, because the forgotten entity is never
+    /// visited by a flush (ADR-0009, Decision 5).
+    /// </summary>
+    /// <typeparam name="TEntity">The entity.</typeparam>
+    /// <param name="members">The entity's tracker.</param>
+    /// <param name="entity">The entity.</param>
+    public void Delete<TEntity>(ICascadeMembers<TEntity> members, TEntity entity)
+        where TEntity : class
+    {
+        if (members.Delete(entity))
+        {
+            members.CascadeForgotten(entity, this);
+        }
+    }
+
+    /// <summary>Applies one collection's cascade to its owner; see <see cref="CollectionCascade.Visit{TChild, TOwnerId}"/>.</summary>
+    public void Visit<TChild, TOwnerId>(
+        in CollectionCascade visit,
+        int index,
+        ref IList<TChild> field,
+        TOwnerId ownerId,
+        Func<TChild, BackReference<TOwnerId>> backReference
+    )
+        where TChild : class
+        where TOwnerId : notnull, IEquatable<TOwnerId>
+    {
+        var loader = visit.Loaders.Collection<TChild>(index);
+
+        switch (visit.Mode)
+        {
+            case CascadeMode.Removed:
+                RemoveMembers(loader, ref field, visit.Owner);
+
+                break;
+            case CascadeMode.Forgotten:
+                CancelMembers(loader, field, visit.Owner);
+
+                break;
+            default:
+                CascadeMembership(loader, ref field, visit.Owner, ownerId, backReference);
+
+                break;
+        }
+    }
+
+    /// <summary>Forgets what the previous pass touched, then starts this one.</summary>
+    private void Begin()
+    {
+        foreach (var collection in _touched)
+        {
+            collection.Touched = false;
+        }
+
+        _touched.Clear();
+    }
+
+    /// <summary>Runs one round over the entities.</summary>
+    /// <returns>The uninitialized collections of removed owners it asks to load, none when the round found nothing to load or change; <see langword="null"/> when the pass is done.</returns>
+    private IPersistentCollection[]? NextRound()
+    {
+        _changed = false;
+        _toLoad.Clear();
+        _trackers.CascadeCollections(this);
+
+        var pending = _toLoad.ToArray();
+
+        return pending.Length == 0 && !_changed ? null : pending;
+    }
+
+    /// <summary>The cascade of an owner that is new or loaded: persist what was added, delete the orphans.</summary>
+    private void CascadeMembership<TChild, TOwnerId>(
+        CollectionLoader<TChild> loader,
+        ref IList<TChild> field,
+        object owner,
+        TOwnerId ownerId,
+        Func<TChild, BackReference<TOwnerId>> backReference
+    )
+        where TChild : class
+        where TOwnerId : notnull, IEquatable<TOwnerId>
+    {
+        var bag = OwnBag(loader, ref field, owner);
+
+        if (!bag.Modified)
+        {
+            return;
+        }
+
+        Touch(bag);
+        CheckBackReferences(bag, loader, ownerId, backReference);
+
+        if ((loader.Cascade & Cascade.Persist) != 0)
+        {
+            Persist(bag, loader);
+        }
+
+        if (loader.KeepsSnapshot)
+        {
+            DeleteOrphans(bag);
+        }
+    }
+
+    private void Touch<TChild>(PersistentBag<TChild> bag)
+        where TChild : class
+    {
+        if (bag.Touched)
+        {
+            return;
+        }
+
+        bag.Touched = true;
+        _touched.Add(bag);
+    }
+
+    private void Persist<TChild>(PersistentBag<TChild> bag, CollectionLoader<TChild> loader)
+        where TChild : class
+    {
+        if (bag.Members is not { Count: > 0 } members)
+        {
+            return;
+        }
+
+        var tracker = _trackers.MembersOf<TChild>();
+
+        for (var position = 0; position < members.Count; position++)
+        {
+            var child = members[position];
+
+            switch (tracker.StandingOf(child))
+            {
+                case EntityStanding.Removed:
+                    throw DeletedMember(loader);
+                case EntityStanding.Untracked:
+                    tracker.Add(child);
+                    _changed = true;
+
+                    break;
+            }
+        }
+    }
+
+    private void DeleteOrphans<TChild>(PersistentBag<TChild> bag)
+        where TChild : class
+    {
+        var snapshot = bag.Snapshot();
+
+        if (snapshot.IsEmpty)
+        {
+            return;
+        }
+
+        var current = new HashSet<TChild>(bag.Members ?? [], ReferenceEqualityComparer.Instance);
+        var tracker = _trackers.MembersOf<TChild>();
+
+        foreach (var member in snapshot)
+        {
+            if (!current.Contains(member))
+            {
+                DeleteMember(tracker, member);
+            }
+        }
+    }
+
+    /// <summary>
+    /// The delete cascade of a removed owner: its members are deleted, the collection loaded
+    /// between rounds if it is not. A member that was only queued on an unloaded collection and the
+    /// session never tracked was never inserted, so there is no row to delete.
+    /// </summary>
+    private void RemoveMembers<TChild>(
+        CollectionLoader<TChild> loader,
+        ref IList<TChild> field,
+        object owner
+    )
+        where TChild : class
+    {
+        if ((loader.Cascade & Cascade.Remove) == 0)
+        {
+            return;
+        }
+
+        var bag = OwnBag(loader, ref field, owner);
+
+        if (!bag.IsInitialized)
+        {
+            _toLoad.Add(bag);
+
+            return;
+        }
+
+        if (bag.Members is not { } members)
+        {
+            return;
+        }
+
+        var tracker = _trackers.MembersOf<TChild>();
+
+        for (var position = 0; position < members.Count; position++)
+        {
+            var member = members[position];
+
+            if (tracker.StandingOf(member) == EntityStanding.Untracked && bag.WasQueued(member))
+            {
+                continue;
+            }
+
+            DeleteMember(tracker, member);
+        }
+    }
+
+    /// <summary>
+    /// The delete cascade of an owner that was new and is forgotten: no row exists, so only the
+    /// members the session tracks are deleted (new ones are forgotten, their inserts cancelled) and
+    /// nothing loads or throws.
+    /// </summary>
+    private void CancelMembers<TChild>(
+        CollectionLoader<TChild> loader,
+        IList<TChild> field,
+        object owner
+    )
+        where TChild : class
+    {
+        if ((loader.Cascade & Cascade.Remove) == 0)
+        {
+            return;
+        }
+
+        var members = MembersOf(field, owner);
+
+        if (members is null)
+        {
+            return;
+        }
+
+        var tracker = _trackers.MembersOf<TChild>();
+
+        for (var position = 0; position < members.Count; position++)
+        {
+            var member = members[position];
+
+            if (tracker.StandingOf(member) != EntityStanding.Untracked)
+            {
+                DeleteMember(tracker, member);
+            }
+        }
+    }
+
+    private void DeleteMember<TChild>(ICascadeMembers<TChild> tracker, TChild child)
+        where TChild : class
+    {
+        if (tracker.StandingOf(child) == EntityStanding.Removed)
+        {
+            return;
+        }
+
+        Delete(tracker, child);
+        _changed = true;
+    }
+
+    private static PersistentBag<TChild> OwnBag<TChild>(
+        CollectionLoader<TChild> loader,
+        ref IList<TChild> field,
+        object owner
+    )
+        where TChild : class
+    {
+        // A replaced list. Under orphan deletion the old members' fate is unknown, which NHibernate
+        // refuses too; otherwise the new list is the collection and the old rows stay.
+        if (field is not PersistentBag<TChild> && loader.KeepsSnapshot)
+        {
+            throw Replaced(loader, owner);
+        }
+
+        return PersistentBag<TChild>.Adopt(ref field, owner, loader);
+    }
+
+    /// <summary>The "set both sides" check (ADR-0009, Decision 4): every member of a modified collection points back at its owner, whatever the cascade.</summary>
+    private static void CheckBackReferences<TChild, TOwnerId>(
+        PersistentBag<TChild> bag,
+        CollectionLoader<TChild> loader,
+        TOwnerId ownerId,
+        Func<TChild, BackReference<TOwnerId>> backReference
+    )
+        where TChild : class
+        where TOwnerId : notnull, IEquatable<TOwnerId>
+    {
+        if (bag.Members is not { Count: > 0 } members)
+        {
+            return;
+        }
+
+        for (var position = 0; position < members.Count; position++)
+        {
+            var child = members[position];
+            var key = backReference(child);
+
+            if (!key.Names(ownerId))
+            {
+                throw BackReferenceMissing(loader, child, ownerId, key);
+            }
+        }
+    }
+
+    /// <summary>The members a forgotten owner holds in memory: those of its own list or bag, never another owner's.</summary>
+    private static IList<TChild>? MembersOf<TChild>(IList<TChild> field, object owner)
+        where TChild : class =>
+        field switch
+        {
+            PersistentBag<TChild> bag => ReferenceEquals(bag.Owner, owner) ? bag.Members : null,
+            _ => field,
+        };
+
+    private static InvalidOperationException BackReferenceMissing<TChild, TOwnerId>(
+        CollectionLoader<TChild> loader,
+        TChild child,
+        TOwnerId ownerId,
+        BackReference<TOwnerId> key
+    )
+        where TChild : class
+        where TOwnerId : notnull, IEquatable<TOwnerId> =>
+        new(
+            $"A {typeof(TChild).Name} in the collection '{loader.Collection}' of {loader.OwnerType.Name} '{ownerId}' does not point back at it: "
+                + $"its reference to the {loader.OwnerType.Name} is {key}. Set both sides of the association before flushing "
+                + $"(the {typeof(TChild).Name} writes the key, not the collection)."
+        );
+
+    private static InvalidOperationException DeletedMember<TChild>(CollectionLoader<TChild> loader)
+        where TChild : class =>
+        new(
+            $"A {typeof(TChild).Name} that the session deleted is still in the collection '{loader.Collection}' of {loader.OwnerType.Name}, "
+                + "which cascades Persist and would save it again. Remove it from the collection too."
+        );
+
+    private static InvalidOperationException Replaced<TChild>(
+        CollectionLoader<TChild> loader,
+        object owner
+    )
+        where TChild : class =>
+        new(
+            $"The collection '{loader.Collection}' of {owner.GetType().Name} was replaced by another list, but it deletes orphans: "
+                + "the members of the old collection would no longer be referenced. Change the collection in place with Clear, Add and Remove."
+        );
+}

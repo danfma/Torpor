@@ -9,7 +9,7 @@ namespace Torpor.Testing.Albums;
 /// </summary>
 public sealed class Album
 {
-    private readonly Guid _id;
+    private Guid _id;
     private IList<Review> _reviews = new List<Review>();
     private string _title;
     private IList<Track> _tracks = new List<Track>();
@@ -38,6 +38,9 @@ public sealed class Album
     public IList<Track> TrackList => _tracks;
 
     public void Retitle(string title) => _title = title;
+
+    /// <summary>Alters the identifier after the instance was tracked, which the session refuses to write.</summary>
+    public void ChangeIdTo(Guid id) => _id = id;
 
     /// <summary>Sets both sides, as the domain must: the collection and the track's own reference.</summary>
     public void AddTrack(Track track)
@@ -72,4 +75,7 @@ public sealed class Album
         _guests.Add(guest);
         guest.PlaceOn(this);
     }
+
+    /// <summary>Adds to the collection only, which leaves the guest's reference as it was.</summary>
+    public void AddGuestToTheCollectionOnly(Guest guest) => _guests.Add(guest);
 }

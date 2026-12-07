@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Threading;
 using System.Threading.Tasks;
+using Torpor.Mapping;
 
 namespace Torpor.Sessions.Collections;
 
@@ -40,6 +41,9 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
     /// <summary>Gets the entity that owns the bag.</summary>
     internal object Owner => _owner;
 
+    /// <summary>Gets the loader of the session the bag belongs to: a bag loads through one session only.</summary>
+    internal CollectionLoader<T> Loader => _loader;
+
     /// <summary>Gets whether the members are in memory: <see langword="false"/> until the first read loads them.</summary>
     public bool IsInitialized => _items is not null;
 
@@ -48,6 +52,9 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
 
     /// <summary>Gets whether the bag changed since it was loaded or last flushed.</summary>
     internal bool Modified => _modified;
+
+    /// <inheritdoc />
+    public bool Touched { get; set; }
 
     /// <summary>
     /// Gets the members the cascade looks at: all of them when loaded, the queued additions when
@@ -73,26 +80,45 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
     }
 
     /// <summary>
-    /// Makes the field the owner's own bag: a field that is already its bag stays; the bag of
-    /// another owner is refused (NHibernate: "shared references to a collection"); any other list
-    /// is wrapped, a <see langword="null"/> one replaced by an empty bag.
+    /// Makes the field the owner's own bag of this session: a field that already is stays; the bag
+    /// of another owner is refused (NHibernate: "shared references to a collection"); the bag of
+    /// another session, which the entity met through <c>Add</c> or <c>Delete</c>, is replaced by
+    /// one of this session over the same members; any other list is wrapped, a
+    /// <see langword="null"/> one replaced by an empty bag.
     /// </summary>
     /// <param name="field">The collection field.</param>
     /// <param name="owner">The entity that owns the field.</param>
     /// <param name="loader">The session's loader of the collection edge.</param>
-    /// <returns><see langword="true"/> when the field held a list that was wrapped or replaced.</returns>
-    internal static bool Adopt(ref IList<T> field, object owner, CollectionLoader<T> loader)
+    /// <returns>The bag the field holds afterwards.</returns>
+    internal static PersistentBag<T> Adopt(
+        ref IList<T> field,
+        object owner,
+        CollectionLoader<T> loader
+    )
     {
         switch (field)
         {
-            case PersistentBag<T> own when ReferenceEquals(own._owner, owner):
-                return false;
-            case PersistentBag<T> other:
+            case PersistentBag<T> other when !ReferenceEquals(other._owner, owner):
                 throw SharedCollection(other, owner, loader);
-            default:
-                field = new PersistentBag<T>(owner, loader, field ?? new List<T>(), modified: true);
+            case PersistentBag<T> own when ReferenceEquals(own._loader, loader):
+                return own;
+            case PersistentBag<T> foreign:
+                var rebound = foreign.Rebound(loader);
 
-                return true;
+                field = rebound;
+
+                return rebound;
+            default:
+                var wrapped = new PersistentBag<T>(
+                    owner,
+                    loader,
+                    field ?? new List<T>(),
+                    modified: true
+                );
+
+                field = wrapped;
+
+                return wrapped;
         }
     }
 
@@ -176,10 +202,23 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
     /// <returns>The snapshot; empty when the bag keeps none.</returns>
     internal ReadOnlySpan<T> Snapshot() => _snapshot;
 
+    bool IPersistentCollection.IsLoadedBy(object session) => _loader.IsLoadedBy(session);
+
+    /// <summary>Tells whether a member was added while the bag was uninitialized and never persisted by a cascade.</summary>
+    /// <param name="member">The member.</param>
+    /// <returns><see langword="true"/> when the member is among the queued additions.</returns>
+    internal bool WasQueued(T member) => _queued is { } queued && ContainsInstance(queued, member);
+
     void IPersistentCollection.Accepted()
     {
         _modified = false;
-        _queued = null;
+
+        // The queue is spent when a Persist cascade inserted its members; without one nothing
+        // persisted them, so they must still be there when the collection loads.
+        if ((_loader.Cascade & Cascade.Persist) != 0)
+        {
+            _queued = null;
+        }
 
         if (_loader.KeepsSnapshot && _items is { } items)
         {
@@ -227,10 +266,17 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
         }
 
         _items = items;
-        _queued = null;
     }
 
-    private static bool ContainsInstance(List<T> items, T candidate)
+    /// <summary>Gives the same members to a bag of another session, which keeps its state: uninitialized stays so.</summary>
+    private PersistentBag<T> Rebound(CollectionLoader<T> loader) =>
+        new(_owner, loader, _items is null ? null : new List<T>(_items), _modified)
+        {
+            _snapshot = _snapshot,
+            _queued = _queued is null ? null : new List<T>(_queued),
+        };
+
+    private static bool ContainsInstance(IList<T> items, T candidate)
     {
         foreach (var item in items)
         {

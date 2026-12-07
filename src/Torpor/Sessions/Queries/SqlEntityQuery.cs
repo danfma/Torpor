@@ -1,10 +1,7 @@
-using System;
 using System.Collections.Generic;
-using System.Data;
 using System.Data.Common;
 using System.Threading;
 using System.Threading.Tasks;
-using Torpor.Sessions.Flushing;
 
 namespace Torpor.Sessions.Queries;
 
@@ -51,7 +48,7 @@ internal sealed class SqlEntityQuery<TEntity> : ISQLQuery<TEntity>
     /// Gets whether a call made now stages its new entities: only outside an explicit transaction,
     /// read through the same predicate the flush policy reads (ADR-0006, Decision 9).
     /// </summary>
-    private bool Stages => !_origin.InExplicitTransaction;
+    private bool Stages => EntityQueryRun.Stages(_origin);
 
     public IList<TEntity> List()
     {
@@ -123,19 +120,7 @@ internal sealed class SqlEntityQuery<TEntity> : ISQLQuery<TEntity>
         bool staged
     )
         where TMaterializer : struct, IEntityMaterializer<TResult> =>
-        staged
-            ? QueryRun.Run<TResult, StagedRows<TResult, TMaterializer>>(
-                _origin,
-                command,
-                new StagedRows<TResult, TMaterializer>(materializer, CommandBehavior.Default),
-                StatementKind.Query
-            )
-            : QueryRun.Run<TResult, MaterializedRows<TResult, TMaterializer>>(
-                _origin,
-                command,
-                new MaterializedRows<TResult, TMaterializer>(materializer, CommandBehavior.Default),
-                StatementKind.Query
-            );
+        EntityQueryRun.Run<TResult, TMaterializer>(_origin, command, materializer, staged);
 
     private ValueTask<TResult> RunAsync<TResult, TMaterializer>(
         DbCommand command,
@@ -144,21 +129,13 @@ internal sealed class SqlEntityQuery<TEntity> : ISQLQuery<TEntity>
         CancellationToken cancellationToken
     )
         where TMaterializer : struct, IEntityMaterializer<TResult> =>
-        staged
-            ? QueryRun.RunAsync<TResult, StagedRows<TResult, TMaterializer>>(
-                _origin,
-                command,
-                new StagedRows<TResult, TMaterializer>(materializer, CommandBehavior.Default),
-                StatementKind.Query,
-                cancellationToken
-            )
-            : QueryRun.RunAsync<TResult, MaterializedRows<TResult, TMaterializer>>(
-                _origin,
-                command,
-                new MaterializedRows<TResult, TMaterializer>(materializer, CommandBehavior.Default),
-                StatementKind.Query,
-                cancellationToken
-            );
+        EntityQueryRun.RunAsync<TResult, TMaterializer>(
+            _origin,
+            command,
+            materializer,
+            staged,
+            cancellationToken
+        );
 
     /// <summary>Checks the query and takes its command for a synchronous execution.</summary>
     private DbCommand Start()
