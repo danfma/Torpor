@@ -342,6 +342,10 @@ public class NpgsqlRowBenchmarks : IDisposable
     {
         public bool IsDisposed => false;
 
+        public void EnsureChild<TChild>(TChild child)
+            where TChild : class =>
+            throw new NotSupportedException("This session loads no collection.");
+
         public TEntity? Get<TEntity, TId>(TId id)
             where TEntity : class
             where TId : notnull, IEquatable<TId> =>

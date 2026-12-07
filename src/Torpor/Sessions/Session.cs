@@ -280,8 +280,6 @@ internal sealed class Session
                     "An explicit global session cannot query tenant-scoped entities."
                 );
             }
-
-            throw new NotSupportedException("Tenant-scoped criteria require slice C.");
         }
 
         return new SessionCriteria<TEntity>(
@@ -670,6 +668,9 @@ internal sealed class Session
         ICollectionOwnerKey ownerKey,
         object owner
     ) => Children.ReadChildren<TChild>(select, ownerKey, owner);
+
+    void ICollectionSource.EnsureChild<TChild>(TChild child) =>
+        _trackers.For<TChild>().EnsureMembership(child);
 
     ValueTask<IList<TChild>> ICollectionSource.ReadChildrenAsync<TChild>(
         string select,

@@ -10,6 +10,9 @@ internal interface ICollectionSource
     /// <summary>Gets whether the session was disposed.</summary>
     bool IsDisposed { get; }
 
+    void EnsureChild<TChild>(TChild child)
+        where TChild : class;
+
     /// <summary>
     /// Selects the children of one collection by the owner's key through the tracked entity path
     /// (ADR-0009, Decision 3): without a flush, in the user's transaction if there is one, and without

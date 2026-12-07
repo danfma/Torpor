@@ -154,8 +154,19 @@ internal sealed class SessionCriteria<TEntity>(
 
             try
             {
-                command.CommandText = definition.Render(new(dialect, binder.Placeholders), shape);
-                definition.Bind(new ParameterSink(command.Parameters, binder), shape);
+                command.CommandText = definition.Render(
+                    new(
+                        dialect,
+                        binder.Placeholders,
+                        definition.Shape.IsTenantScoped ? definition.Shape : null
+                    ),
+                    shape
+                );
+                var sink = new ParameterSink(command.Parameters, binder);
+
+                definition.BindPredicate(sink);
+                tracker.BindTenant(sink);
+                shape.Bind(sink);
 
                 return command;
             }

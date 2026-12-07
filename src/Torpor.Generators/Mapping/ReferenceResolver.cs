@@ -142,7 +142,11 @@ internal static class ReferenceResolver
         return member with
         {
             Columns = EquatableArray.From([KeyColumn(member, target)]),
-            Reference = reference with { TargetId = target.IdAccessor },
+            Reference = reference with
+            {
+                TargetId = target.IdAccessor,
+                TargetTenant = target.Tenant,
+            },
         };
     }
 

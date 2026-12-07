@@ -80,4 +80,6 @@ internal sealed class CriteriaDefinition<TEntity>
         _predicate?.Bind(sink);
         shape.Bind(sink);
     }
+
+    internal void BindPredicate(ParameterSink sink) => _predicate?.Bind(sink);
 }

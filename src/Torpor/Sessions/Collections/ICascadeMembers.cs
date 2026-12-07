@@ -10,6 +10,8 @@ internal interface ICascadeMembers<in TChild>
     /// <returns>Untracked, present or removed.</returns>
     EntityStanding StandingOf(TChild entity);
 
+    void EnsureMembership(TChild entity);
+
     /// <summary>Tracks a new instance, to be inserted at the flush.</summary>
     /// <param name="entity">The instance.</param>
     void Add(TChild entity);

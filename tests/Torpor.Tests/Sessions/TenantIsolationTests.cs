@@ -361,15 +361,12 @@ public sealed class TenantIsolationTests
     }
 
     [Test]
-    public async Task TenantCriteriaIsExplicitlyDeferred()
+    public async Task TenantCriteriaPreparationPerformsNoIo()
     {
         var driver = new ScriptedDriver();
         using var session = Open(driver);
 
-        await Assert
-            .That(() => session.Query<TenantWidget>())
-            .ThrowsExactly<NotSupportedException>()
-            .WithMessageContaining("slice C");
+        session.Query<TenantWidget>();
         await Assert.That(driver.Events).IsEqualTo("");
     }
 

@@ -12,8 +12,8 @@ namespace Torpor.Sessions;
 /// <remarks>
 /// Mapping TenantId on any entity makes tenant-at-open mandatory. Unmarked entities remain global:
 /// applications must mark every tenant-owned entity. Native scalar/DTO SQL and ExecuteUpdate remain
-/// trusted, unfiltered escape hatches. Slice B refuses tenant-scoped criteria and entities with
-/// associations until slice C supplies their complete mandatory-filter paths.
+/// trusted, unfiltered escape hatches. Generated criteria and association loads bind mandatory
+/// tenant predicates; loaded association targets and in-memory cascade members verify ownership.
 /// </remarks>
 public sealed class SessionFactory
 {

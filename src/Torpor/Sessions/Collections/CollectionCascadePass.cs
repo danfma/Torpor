@@ -114,6 +114,16 @@ internal sealed class CollectionCascadePass
     {
         var loader = visit.Loaders.Collection<TChild>(index);
 
+        if (MembersOf(field, visit.Owner) is { } members)
+        {
+            var tracker = _trackers.MembersOf<TChild>();
+
+            foreach (var member in members)
+            {
+                tracker.EnsureMembership(member);
+            }
+        }
+
         switch (visit.Mode)
         {
             case CascadeMode.Removed:

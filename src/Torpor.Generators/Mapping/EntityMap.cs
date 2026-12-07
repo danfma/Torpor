@@ -80,7 +80,8 @@ internal sealed record EntityMap(
                     member.Reference.LazyRefType
                 ))
             ),
-            Tenant is not null
+            Tenant is not null,
+            Tenant
         );
 
     /// <summary>What the per-assembly registry needs to register this mapping.</summary>
@@ -247,7 +248,8 @@ internal sealed record ReferenceMap(
     string LazyRefType,
     string LazyRefDefinition,
     SourceSpan? Call,
-    TargetIdAccessor? TargetId = null
+    TargetIdAccessor? TargetId = null,
+    MemberMap? TargetTenant = null
 );
 
 /// <summary>
@@ -269,7 +271,8 @@ internal sealed record ReferenceTarget(
     TargetIdAccessor IdAccessor,
     EquatableArray<string> References,
     EquatableArray<BackReferenceTarget> BackReferences,
-    bool IsTenantScoped = false
+    bool IsTenantScoped = false,
+    MemberMap? Tenant = null
 );
 
 /// <summary>

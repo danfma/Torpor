@@ -51,6 +51,19 @@ internal sealed class SessionCollectionLoader<TChild> : CollectionLoader<TChild>
         return _source.ReadChildren<TChild>(_select, _ownerKey, owner);
     }
 
+    internal override void EnsurePending(IList<TChild>? members)
+    {
+        if (members is null)
+        {
+            return;
+        }
+
+        foreach (var member in members)
+        {
+            _source.EnsureChild(member);
+        }
+    }
+
     internal override ValueTask<IList<TChild>> LoadAsync(
         object owner,
         CancellationToken cancellationToken

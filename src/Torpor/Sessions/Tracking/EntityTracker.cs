@@ -130,6 +130,9 @@ internal abstract class EntityTracker<TEntity>
     /// <exception cref="InvalidOperationException">Another instance with the same identifier is tracked.</exception>
     public abstract void Add(TEntity entity);
 
+    /// <summary>Binds this session's mandatory ownership parameter, if mapped.</summary>
+    public abstract void BindTenant(ParameterSink sink);
+
     /// <summary>
     /// Marks an entity for deletion (ADR-0007, Decision 2): a loaded one is deleted by the next
     /// flush; a new one is forgotten, so its insert never happens; one the session never saw is
@@ -164,6 +167,9 @@ internal abstract class EntityTracker<TEntity>
     /// instance holds its key (then <c>Add</c> reports the conflict); otherwise present or removed.
     /// </returns>
     public abstract EntityStanding StandingOf(TEntity entity);
+
+    /// <summary>Checks collection membership before loading, adoption or cascade traversal.</summary>
+    public abstract void EnsureMembership(TEntity entity);
 
     /// <summary>
     /// Turns a query row into an entity (ADR-0006, Decision 8). It reads the key once and probes the
@@ -345,6 +351,8 @@ internal class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwnership>
     }
 
     public override bool HasCollections => _hasCollections;
+
+    public override void BindTenant(ParameterSink sink) => _ownership.Bind(sink);
 
     public override bool HasCheckedRows => _isVersioned || _ownership.ChecksRows;
 
@@ -602,6 +610,13 @@ internal class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwnership>
         };
     }
 
+    public override void EnsureMembership(TEntity entity) =>
+        _ownership.Ensure(
+            entity,
+            StandingOf(entity) == EntityStanding.Untracked,
+            "collection membership"
+        );
+
     public override void CascadeCollections(CollectionCascadePass pass)
     {
         for (var index = 0; index < _entries.Count; index++)
@@ -631,6 +646,7 @@ internal class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwnership>
                 _ => CascadeMode.Loaded,
             };
 
+            _ownership.Ensure(entity, false, "cascade traversal");
             TPersistence.CascadeCollections(entity, pass.Enter(entity, mode, _loaders));
         }
     }

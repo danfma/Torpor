@@ -33,9 +33,7 @@ public sealed class DeferredTenantPathsTests
     [Test]
     [Arguments(false)]
     [Arguments(true)]
-    public async Task TenantCollectionsCascadesAndLazyReferencesRefuseTrackerCreation(
-        bool collection
-    )
+    public async Task TenantAssociationsPermitTrackerCreationWithoutIo(bool collection)
     {
         var driver = new ScriptedDriver();
         var factory = TenantOpeningTests.CreateFactory(driver);
@@ -44,12 +42,7 @@ public sealed class DeferredTenantPathsTests
         );
         var model = Model(collection);
 
-        await Assert
-            .That(() =>
-                model.CreateTracker(Widgets.Statements(model.Shape), 0, (ILoaderSession)session)
-            )
-            .ThrowsExactly<NotSupportedException>()
-            .WithMessageContaining("slice C");
+        model.CreateTracker(Widgets.Statements(model.Shape), 0, (ILoaderSession)session);
 
         await Assert.That(driver.Events).IsEqualTo("");
     }

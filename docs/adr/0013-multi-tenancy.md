@@ -7,7 +7,7 @@
 - **Proposed amendments:** ADR-0004/0007/0010: tenant-qualified UPDATE/DELETE check affected rows even without a version; ADR-0006: tenant validation precedes tracked native-entity materialization; ADR-0011: activate the mandatory-filter render seam; ADR-0012: resolve the core tenant port per scope.
 - **Evidence:** worktree at `fbcd2c2`; both `AnalyzerReleases.Unshipped.md`; current `SessionFactory`, `DatabaseProvider`, `EntityShape`, `IEntityPersistence`, `EntityTracker` and `SessionConnection`. NHibernate 5.7.1 source and its filter manual are cited below. No new executable NHibernate multi-tenancy observation is claimed.
 
-## Implementation checkpoint — slice B (2026-12-07)
+## Implementation checkpoint — slices B and C1 (2026-12-07)
 
 The complete Phase 6 decision remains Proposed. Slice B implements automatic column isolation
 for `TenantId` mappings, `TenantIdentifier.From(Guid)`, immutable session scope,
@@ -21,13 +21,20 @@ Unmarked mappings are **global**, not implicitly tenant-owned. Explicit global s
 trackers, criteria and native AddEntity. Native scalar/DTO SQL and ExecuteUpdate remain unfiltered;
 tracked native entity results must include tenant ownership in their header and pass row admission.
 
-Until slice C, tenant-scoped criteria throw `NotSupportedException`, and creation of a scoped tracker
-with **any association** throws `NotSupportedException` before attachment or I/O. This intentionally
-also blocks otherwise-valid scoped-to-global lookups for now: lazy references, collection loading,
-cascades and orphan traversal have not been delivered. Global-to-scoped association mappings are
-rejected by TORP0043 and by catalog compilation. This temporary refusal is not a claim that the full
-read/association isolation matrix is implemented. Physical routing, schema pooling, hosting, the
-Ordering sample and PostgreSQL tenancy scenarios remain for slice C.
+Slice C1 removes the temporary scoped-criteria/association refusals. Criteria render context carries
+the mandatory filter's mapped shape, never its tenant value; user terms, tenant and paging bind in
+that order. List/UniqueResult/Count reuse the same mandatory rendering. Collection loads bind owner
+key then child tenant, including delete cascades of unseen owners. Scoped references use target Get;
+global lookups remain unfiltered. Generated ownership verification checks held scoped targets without
+loading id-only references, using startup-probed accessors and column-local converters. Owners and
+in-memory members are checked before cascade traversal; queued members are checked before collection
+loading/merging. Orphan deletion and native/staged admission retain their existing semantics.
+Global-to-scoped association mappings remain rejected by TORP0043 and catalog compilation.
+
+C1 evidence uses a predicate-sensitive scripted driver with overlapping ids in separate tenant rows
+and a compiled criteria-predicate removal that fails Count, paging and row admission tests. It is not
+PostgreSQL-proven tenant isolation. Physical routing, schema pooling, hosting, the tenant-aware Ordering
+sample and PostgreSQL JIT/Native AOT tenancy scenarios remain for C2. The full ADR stays Proposed.
 
 NHibernate deviations remain those documented below; no new executable NHibernate parity claim
 is made by the column-isolation implementation.

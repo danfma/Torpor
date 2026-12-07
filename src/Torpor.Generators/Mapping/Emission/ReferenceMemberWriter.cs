@@ -97,6 +97,16 @@ internal sealed class ReferenceMemberWriter(MemberMap member) : IMemberWriter, I
             $"{ProbeField}(problems, {targetId}, static () => {{ _ = {Accessor(ReferenceTargetId)}(null!); }});"
         );
 
+        if (Reference.TargetTenant is { } tenant)
+        {
+            var targetTenant = GeneratedSyntax.Literal(
+                $"field {tenant.FieldName} ({tenant.FieldType}) of {Reference.TargetDisplay}, the tenant of {member.Description}"
+            );
+            code.Line(
+                $"{ProbeField}(problems, {targetTenant}, static () => {{ _ = {Accessor("TargetTenant")}(null!); }});"
+            );
+        }
+
         // The struct's private layout: one probe per field, so a mismatch names the field.
         foreach (var layoutField in LayoutFields)
         {
@@ -135,6 +145,44 @@ internal sealed class ReferenceMemberWriter(MemberMap member) : IMemberWriter, I
         code.Line(
             $"public static extern ref {TargetId.FieldType} {Name}{ReferenceTargetId}({TargetId.DeclaringType} target);"
         );
+
+        if (Reference.TargetTenant is { } tenant)
+        {
+            code.Line();
+            code.Line(GeneratedSyntax.FieldAccessorAttribute(tenant.FieldName));
+            code.Line(
+                $"public static extern ref {tenant.FieldType} {Name}TargetTenant({tenant.DeclaringType} target);"
+            );
+        }
+    }
+
+    /// <summary>Checks a held target without forcing an id-only reference to load.</summary>
+    public void WriteTenantVerification(CodeWriter code)
+    {
+        if (Reference.TargetTenant is not { } tenant)
+        {
+            return;
+        }
+
+        var access = $"{Accessor("TargetTenant")}(target)";
+        var provider = tenant.Columns[0].Conversion is { } conversion
+            ? $"{ToProvider}<{conversion.Converter}, {conversion.Domain}, {conversion.Provider}>({access})"
+            : access;
+
+        code.Open("");
+        code.Line($"ref var reference = ref {Accessor()}(entity);");
+        code.Open(
+            $"if (reference.{LazyRefLayout.IsLoadedProperty} && reference.{LazyRefLayout.ValueProperty} is {{ }} target)"
+        );
+        code.Open(
+            $"if ({GeneratedSyntax.EqualityComparer}<{tenant.FieldType}>.Default.Equals({access}, default!) || {provider} != tenant)"
+        );
+        code.Line(
+            $"throw new global::Torpor.Sessions.TenantMismatchException(typeof({Reference.TargetType}), {Accessor(ReferenceTargetId)}(target), operation);"
+        );
+        code.Close();
+        code.Close();
+        code.Close();
     }
 
     /// <summary>

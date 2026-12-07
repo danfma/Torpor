@@ -20,7 +20,7 @@ internal abstract class CriteriaCommandShape
         }
 
         var parameter = 0;
-        var where = predicate?.Syntax(ref parameter);
+        var where = context.Filter(predicate?.Syntax(ref parameter), ref parameter);
         var statement = Statement(where, parameter);
         var text = new SqlRenderer(context.Dialect, context.Placeholders).Render(statement);
         _cached = new(context, text);

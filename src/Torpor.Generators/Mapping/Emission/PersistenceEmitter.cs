@@ -515,6 +515,15 @@ internal sealed class PersistenceEmitter
             _code.Open($"if ({unset} || {provided} != tenant)");
             _code.Line($"throw {mismatch};");
             _code.Close();
+
+            foreach (
+                var reference in _members
+                    .Select(item => item.Writer)
+                    .OfType<ReferenceMemberWriter>()
+            )
+            {
+                reference.WriteTenantVerification(_code);
+            }
         }
 
         _code.Close();
