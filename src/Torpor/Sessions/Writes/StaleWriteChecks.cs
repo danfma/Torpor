@@ -12,6 +12,9 @@ internal struct StaleWriteChecks
 {
     private List<(int Position, PendingWrite Write)>? _writes;
 
+    /// <summary>Gets whether any write added to the batch must have its rows checked.</summary>
+    public readonly bool HasAny => _writes is not null;
+
     /// <summary>Remembers a write added to the batch at a position, when its rows must be checked.</summary>
     /// <param name="position">The position of the write's command in the batch.</param>
     /// <param name="write">The write.</param>
