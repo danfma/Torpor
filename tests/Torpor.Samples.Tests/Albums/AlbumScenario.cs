@@ -32,6 +32,9 @@ internal static class AlbumScenario
     public const string SelectBookmarksOfPlaylist =
         "SELECT \"id\", \"note\", \"playlist_id\" FROM \"bookmarks\" WHERE \"playlist_id\" = $1";
 
+    public const string SelectPinsOfPinboard =
+        "SELECT \"id\", \"label\", \"pinboard_id\" FROM \"pins\" WHERE \"pinboard_id\" = $1";
+
     public const string InsertAlbum = "INSERT INTO \"albums\" (\"id\", \"title\") VALUES ($1, $2)";
 
     public const string InsertTrack =
@@ -50,6 +53,8 @@ internal static class AlbumScenario
 
     public const string DeleteBookmark = "DELETE FROM \"bookmarks\" WHERE \"id\" = $1";
 
+    public const string DeletePin = "DELETE FROM \"pins\" WHERE \"id\" = $1";
+
     public const string DeleteAlbum = "DELETE FROM \"albums\" WHERE \"id\" = $1";
 
     public const string DeleteTrack = "DELETE FROM \"tracks\" WHERE \"id\" = $1";
@@ -59,6 +64,8 @@ internal static class AlbumScenario
     public const string DeleteCredit = "DELETE FROM \"credits\" WHERE \"id\" = $1";
 
     public static readonly Guid PlaylistId = Guid.Parse("c0000000-0000-0000-0000-000000000001");
+
+    public static readonly Guid PinboardId = Guid.Parse("d0000000-0000-0000-0000-000000000001");
 
     public static readonly Guid AlbumId = Guid.Parse("a0000000-0000-0000-0000-000000000001");
 
@@ -73,6 +80,8 @@ internal static class AlbumScenario
     public static IReadOnlyList<string> CreditColumns => ["id", "name", "track_id"];
 
     public static IReadOnlyList<string> BookmarkColumns => ["id", "note", "playlist_id"];
+
+    public static IReadOnlyList<string> PinColumns => ["id", "label", "pinboard_id"];
 
     public static IReadOnlyList<string> EntryColumns => ["id", "text", "playlist_id"];
 
@@ -92,6 +101,9 @@ internal static class AlbumScenario
     public static (string Name, object? Value)[] PlaylistRow(Guid id, string name) =>
         [("id", id), ("name", name)];
 
+    public static (string Name, object? Value)[] PinboardRow(Guid id, string name) =>
+        [("id", id), ("name", name)];
+
     /// <summary>The values of a further row of the same columns, for <c>ReturnsRows</c>.</summary>
     public static object?[] Values(params object?[] values) => values;
 
@@ -105,5 +117,7 @@ internal static class AlbumScenario
         catalog.Add<PlaylistPersistence, Playlist, Guid, PlaylistSnapshot>();
         catalog.Add<EntryPersistence, Entry, Guid, EntrySnapshot>();
         catalog.Add<BookmarkPersistence, Bookmark, Guid, BookmarkSnapshot>();
+        catalog.Add<PinboardPersistence, Pinboard, Guid, PinboardSnapshot>();
+        catalog.Add<PinPersistence, Pin, Guid, PinSnapshot>();
     }
 }

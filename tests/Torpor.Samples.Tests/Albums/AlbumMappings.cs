@@ -97,3 +97,25 @@ public sealed class BookmarkMapping : ClassMapping<Bookmark>
         ManyToOne<Playlist, Guid>("_playlist");
     }
 }
+
+public sealed class PinboardMapping : ClassMapping<Pinboard>
+{
+    public PinboardMapping()
+    {
+        Table("pinboards");
+        Id<Guid>("_id");
+        Field<string>("_name");
+        OneToMany<Pin>("_pins").Inverse("_pinboard").Cascade(Cascade.DeleteOrphans);
+    }
+}
+
+public sealed class PinMapping : ClassMapping<Pin>
+{
+    public PinMapping()
+    {
+        Table("pins");
+        Id<Guid>("_id");
+        Field<string>("_label");
+        ManyToOne<Pinboard, Guid>("_pinboard");
+    }
+}

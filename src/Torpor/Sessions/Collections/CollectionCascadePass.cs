@@ -234,6 +234,11 @@ internal sealed class CollectionCascadePass
         }
     }
 
+    /// <summary>
+    /// Deletes the members the collection held at its snapshot and no longer holds. A member the
+    /// session does not track was never loaded nor inserted by it (a collection without a Persist
+    /// cascade can hold one the domain added), so it has no row to delete.
+    /// </summary>
     private void DeleteOrphans<TChild>(
         PersistentBag<TChild> bag,
         Func<TChild, bool>? isDeletable = null
@@ -252,7 +257,11 @@ internal sealed class CollectionCascadePass
 
         foreach (var member in snapshot)
         {
-            if (!current.Contains(member) && (isDeletable?.Invoke(member) ?? true))
+            if (
+                !current.Contains(member)
+                && tracker.StandingOf(member) != EntityStanding.Untracked
+                && (isDeletable?.Invoke(member) ?? true)
+            )
             {
                 DeleteMember(tracker, member);
             }

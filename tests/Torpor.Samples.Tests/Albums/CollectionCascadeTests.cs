@@ -345,6 +345,32 @@ public sealed class CollectionCascadeTests
     }
 
     [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task RemovingAMemberTheSessionNeverInsertedFromADeleteOrphansOnlyCollectionDeletesNothing(
+        SessionApi api
+    )
+    {
+        var scenario = Open();
+
+        scenario.Database.ReturnsRow(PinboardRow(PinboardId, "Wall"));
+        scenario.Database.ReturnsNoRow(PinColumns);
+
+        await using var session = scenario.Factory.OpenSession();
+        var pinboard = session.Get<Pinboard, Guid>(PinboardId)!;
+        var pin = new Pin(Id(1), "never added to the session");
+
+        // Loaded, so the flush after the Attach snapshots the pin; no Persist: the session never tracked it.
+        await Assert.That(pinboard.Pins).IsEmpty();
+        pinboard.Attach(pin);
+        await session.Flush(api);
+        pinboard.Detach(pin);
+        await session.Flush(api);
+
+        await Assert.That(Written(scenario)).IsEmpty();
+    }
+
+    [Test]
     public async Task ReAddingARemovedMemberKeepsItsRow()
     {
         var scenario = Open();
