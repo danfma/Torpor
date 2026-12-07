@@ -121,6 +121,29 @@ public sealed class CollectionSessionBoundaryTests
     }
 
     [Test]
+    public async Task AddingAnAlbumWhoseLoadedTracksAnotherSessionLoadedInsertsThem()
+    {
+        var scenario = Open();
+
+        scenario.Database.ReturnsRow(AlbumRow(AlbumId, "Kind"));
+        scenario.Database.ReturnsRow(TrackRow(Id(1), "So What", AlbumId));
+
+        var first = scenario.Factory.OpenSession();
+        var album = first.Get<Album, Guid>(AlbumId)!;
+        _ = album.Tracks.Single();
+
+        first.Dispose();
+
+        await using var second = scenario.Factory.OpenSession();
+
+        // The album is new to this session, as a plain list would be: its members are inserted.
+        second.Add(album);
+        second.Flush();
+
+        await Assert.That(Written(scenario).SequenceEqual([InsertAlbum, InsertTrack])).IsTrue();
+    }
+
+    [Test]
     public async Task AnInitializedCollectionOfADisposedSessionStaysInitializedWhenThisSessionTakesTheAlbum()
     {
         var scenario = Open();

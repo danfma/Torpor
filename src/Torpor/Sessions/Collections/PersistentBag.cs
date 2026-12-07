@@ -263,7 +263,9 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
     /// <see cref="Adopt"/> for an entity the user <c>Add</c>s. A bag that the delete of the same
     /// instance made uninitialized, holding the domain's own members, becomes the initialized
     /// wrapper of those members again, as <see cref="Adopt"/> would have made it: an entity that is
-    /// new has no rows to load.
+    /// new has no rows to load. The bag of another session is, like a plain list, modified, so the
+    /// cascade persists its members, and loses the snapshot of rows that the other session saw, for
+    /// an added owner has no rows to orphan.
     /// </summary>
     /// <param name="field">The collection field.</param>
     /// <param name="owner">The entity that owns the field.</param>
@@ -275,7 +277,15 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
         CollectionLoader<T> loader
     )
     {
+        var fromAnotherSession =
+            field is PersistentBag<T> other && !ReferenceEquals(other._loader, loader);
         var bag = Adopt(ref field, owner, loader);
+
+        if (fromAnotherSession)
+        {
+            bag._modified = true;
+            bag._snapshot = null;
+        }
 
         if (bag is { _items: null, _holdsDomainMembers: true })
         {
