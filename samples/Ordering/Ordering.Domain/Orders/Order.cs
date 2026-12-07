@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using Ordering.Domain.Customers;
 using Ordering.Domain.LazyLoading;
 using Ordering.Domain.Pricing;
@@ -12,6 +13,11 @@ public sealed class Order : VersionedEntity
     private readonly OrderId _id;
 
     // Torpor swaps this list for a lazy one when the order is loaded (a readonly field is fine).
+    [SuppressMessage(
+        "Performance",
+        "CA1859:Use concrete types when possible for improved performance",
+        Justification = "A mapped collection field is declared IList<T> because Torpor swaps it for a lazy list; List<T> would not accept it."
+    )]
     private readonly IList<OrderLine> _lines = new List<OrderLine>();
 
     private OrderStatus _status;
