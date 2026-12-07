@@ -166,6 +166,12 @@ public interface ISession : IDisposable, IAsyncDisposable
     /// a row that does not exist is not an error. See ADR-0007 for the rules and their deviations
     /// from NHibernate.
     /// </para>
+    /// <para>
+    /// The flush writes every insert, then every update, then every delete, within one entity type
+    /// too. Deleting a row and adding another with a different identifier that reuses a
+    /// <c>UNIQUE</c> non-key value therefore fails on the insert (as in NHibernate); flush between
+    /// the <c>Delete</c> and the <see cref="Add{TEntity}"/>.
+    /// </para>
     /// </remarks>
     /// <typeparam name="TEntity">The entity type.</typeparam>
     /// <param name="entity">The entity.</param>

@@ -1,6 +1,6 @@
 # ADR-0007: Session delete and flush write ordering
 
-- **Status:** Proposed (2026-12-07), Phase 1 of `plans/developer-journey-8020.md`.
+- **Status:** Accepted (2026-12-07), Phase 1 of `plans/developer-journey-8020.md`.
 - **Date:** 2026-12-07
 - **Amends** [ADR-0004](0004-dialect-binding-and-runtime-contract.md): the flush writes inserts,
   then updates, then deletes (it used to write each entity type's writes in creation order).
@@ -79,6 +79,10 @@ per-statement counts of a batch, so it is designed there, not guessed here.
   between types cannot be ordered by type: they need per-entity ordering, or a post-insert foreign
   key `UPDATE`. Phase 2 decides which, and what else it changes with it; this phase does not claim
   to settle it.
+- **The order holds within one type too.** Deleting a row and inserting another with a different
+  identifier that reuses a `UNIQUE` non-key value fails on the `INSERT`, because the insert is
+  written before the delete (the same as NHibernate). The workaround is a flush between the
+  `Delete` and the `Add`.
 - The statement is `DELETE FROM table WHERE key = ?`, built as a public `DeleteStatement` node
   (`DeleteStatement.From(table, where)`; the condition is required, as for `UpdateStatement`) and
   rendered by the dialect. The key is bound by the generated `BindId`, the same as `SelectById`.
