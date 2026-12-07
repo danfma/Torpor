@@ -1107,15 +1107,18 @@ static abstract TEntity Hydrate<TColumns>(DbDataReader reader, TColumns columns,
       The same code is within 2% of `HandWrittenTracked` on `main`'s sandboxes (−1.29%, +0.98%) and
       outside it on the branch's (+3.41%, +3.04%), so the gate ratio moves 2 to 5 points between
       sandboxes (benchmark 0004).
-    - **Exit (Phase 5 slice B, 2026-12-06, benchmark 0004): resolved.** Same-sandbox A/B against
-      `main` (`24d4fda`), three rounds each: `TorporMaterialize` against
-      `HandWrittenTrackedColumnMap` (hand-written code through the same `ColumnMap`) is −0.56%
-      (JIT) and +0.54% (Native AOT) on the median of the rounds' ratios, one Native AOT round at
-      +2.26%; against `main` it moves with the rows of unchanged code. Measured like for like,
-      Torpor's probe costs 21.8 and 22.6 ns against 18.2 and 28.8 ns for the plain probe; the
-      7 to 12 ns came from subtracting rows of different shape. The staged path is reported, not
-      gated: +19.1% (JIT) and +21.8% (Native AOT) over the baseline per row, opening and dropping
-      the set on every row.
+    - **Phase 5 slice B (2026-12-06, benchmark 0004): inconclusive.** Same-sandbox A/B against
+      `main` (`24d4fda`), three rounds each. On the head side `TorporMaterialize` is within 2% of
+      both baselines (median of the rounds' ratios against `HandWrittenTrackedColumnMap`: JIT
+      −0.56%, Native AOT +0.54%, one Native AOT round at +2.26%; against `HandWrittenTracked`:
+      JIT +1.23%, Native AOT +0.04%), and no regression against `main` is found. But on the base
+      side the same, unchanged code is +2.47% against `HandWrittenTracked` under Native AOT (ratio
+      of the medians; +3.02, +2.85 and +2.47% per round): the
+      two builds shift identical rows by different amounts (about 2.3 points between those two
+      rows), more than the gate's margin. So the difference to slice A is within same-sandbox
+      build noise, and the exception's status stays open. The staged path is reported, not
+      gated: +19.1% (JIT) and +21.8% (Native AOT) over `HandWrittenTrackedColumnMap` per row,
+      opening and dropping the set on every row.
 - **The key is read once.** `Hydrate` receives the identifier and never reads or converts the key
   column again.
   - On `Get(requestedId)`, the map was already missed for `requestedId`. It calls `ReadId`, the
@@ -1524,12 +1527,26 @@ NHibernate never auto-flushes outside a transaction.
   driver I/O call after adding a new entity discards the session (Decision 9, "Entity rows are
   staged").
 - *Phase 5 slice B brought the guard's core forward (see Decision 9, "Re-entrancy: the guard
-  comes first").* `OpenReaderGuard` is a mutable struct held in a field of `SessionConnection` and
-  reached by reference (`SessionConnection.Guard`), so it adds no allocation per session; `Session`
-  and `SessionTransaction` (which now receives the connection) check it through the connection.
-  Slice B has `Enter()`, `Exit()` and `ThrowIfReading()`; `QueryCommand` enters before its first
-  driver call and exits after the reader closed, and `QueryRun` checks before the flush hook. The
-  reader itself and the forced `Close`/`CloseAsync` arrive with slice C's streams.
+  comes first").* What slice B built, which differs from the text below:
+  - `OpenReaderGuard` is a mutable struct held in a field of `SessionConnection` and reached by
+    reference (`SessionConnection.Guard`), so it adds no allocation per session. `Session`,
+    `SessionTransaction` (which now receives the connection) and the queries reach it through the
+    connection; it is not handed to them at construction.
+  - Its API is `Enter()` (it checks, then records), `Exit()` and `ThrowIfReading()`; it records
+    "a statement executes", not the reader. `QueryCommand` enters before its first driver call
+    (before opening the connection) and exits after the reader closed or the command failed. A
+    flush enters it for the whole of its writes (`WriteAll`), so a `ToProvider` converter that
+    calls back into the session is refused too.
+  - Checked before any I/O: a query's result method (with its usage checks, before the token
+    check, so it throws from the call and spends the query), `QueryRun` again before the flush
+    hook, a `Get` miss (before the command is created or the key bound; from `GetAsync`'s call),
+    `Flush`, `BeginTransaction`, `Commit`, `Rollback`, the dispose of an active transaction, and
+    the dispose of the session. *Decided:* the session's dispose during a read is refused, not
+    deferred: deferring would need a pending-dispose state that every exit path honours, while
+    refusing keeps the connection, the user's transaction and `ImplicitTransaction` untouched
+    under the running call, so `ImplicitTransaction` can never hold a disposed transaction.
+  - The reader itself, and the forced `Close`/`CloseAsync` of a dispose that this text describes,
+    arrive with slice C's streams; until then a dispose during a read throws instead of closing.
 - **The guard is its own collaborator.** `OpenReaderGuard` (internal, `Torpor.Sessions`) records
   the open reader. `SessionConnection` owns it, and `Session` and `SessionTransaction` receive it
   at construction. `ITransactionOwner` keeps only flush and completion (its three members today).

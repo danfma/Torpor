@@ -606,6 +606,9 @@ Sandboxes: `main` JIT `torpor-bench-20261206-191655-54963-6314`, branch JIT
 |---|---:|---:|---:|---:|---:|
 | **TorporMaterialize, JIT (gate)** | −2.75% | +0.91% | −0.56% | **−0.56%** | −0.56% |
 | **TorporMaterialize, Native AOT (gate)** | +0.54% | −0.95% | +2.26% | **+0.54%** | +0.89% |
+| TorporMaterialize against `HandWrittenTracked`, JIT | +1.21% | +1.23% | +3.07% | +1.23% | +1.89% |
+| TorporMaterialize against `HandWrittenTracked`, Native AOT | +0.04% | −2.31% | +1.19% | +0.04% | +0.04% |
+| *Base side:* TorporMaterialize against `HandWrittenTracked`, Native AOT (same code as head) | +3.02% | +2.85% | +2.47% | +2.85% | +2.47% |
 | TorporMaterializeStaged, JIT (reported, not gated) | +16.5% | +20.3% | +19.1% | +19.1% | +19.1% |
 | TorporMaterializeStaged, Native AOT (reported, not gated) | +21.0% | +21.8% | +22.2% | +21.8% | +21.4% |
 
@@ -623,14 +626,17 @@ steady state: `[GlobalSetup]` already created the staging set, see above).
 
 - **Gate: passes on the median of rounds,** JIT −0.56% and Native AOT +0.54% (+0.89% as the ratio
   of the medians) against `HandWrittenTrackedColumnMap`. One Native AOT round (r3) is above 2% (+2.26%).
-- **No regression against `main`.** `TorporMaterialize` moves +0.71% (JIT) and −3.58% (Native AOT),
-  in line with rows whose code is the same on both sides (−0.61 to +1.94% JIT; −4.51 to −1.25%
-  Native AOT). Under Native AOT the head side is 3 to 4.5% faster on every unchanged row, so that
-  half of the A/B carries a build-level offset of that size; it favours neither conclusion here.
+- **No regression against `main`.** `TorporMaterialize` moves +0.71% (JIT) and −3.58% (Native AOT);
+  the rows whose code is the same on both sides move −2.50 to +1.94% (JIT) and −3.84 to −1.25%
+  (Native AOT) in the table above.
+- **But the builds shift identical code unevenly.** Under Native AOT, `TorporMaterialize` and
+  `HandWrittenTracked` are unchanged between base and head, yet their ratio is +2.47% on base and
+  +0.04% on head (ratio of the medians): a non-uniform build offset of about 2.3 points, larger than
+  the gate's margin. Under JIT the same ratio is −1.37% on base and +1.89% on head.
 - **Torpor's probe on the Npgsql path, like for like** (`TorporMaterialize` minus
   `TorporMaterializeWithoutProbe`, against `HandWrittenTracked` minus `HandWrittenDbDataReader`):
-  JIT 21.8 against 18.2 ns, Native AOT 22.6 against 28.8 ns. The probe is not dearer than the plain
-  one here; the 7 to 12 ns of slice A came from subtracting rows of different shape.
+  JIT 21.8 against 18.2 ns, Native AOT 22.6 against 28.8 ns, on the head side. Slice A's diagnostic
+  run measured 31.9 ns for the same subtraction; why it moved is not isolated.
 - **The staged path costs 70 (JIT) to 100 ns (Native AOT) more per row than the replica's miss.**
   The row includes, per call, what a query pays once (open and drop of the set) and what the
   replica leaves out (`Capture`, adding the entity), plus the second and third probes and the copy
@@ -639,10 +645,12 @@ steady state: `[GlobalSetup]` already created the staging set, see above).
 
 ### The slice A exception
 
-**Resolved,** on the median-of-rounds rule: with the `ColumnMap` baseline the query path is within
-2% under JIT and Native AOT in the same sandbox, and no regression against `main` is found. What
-remains is the canonical-code overhead of Phase 3 (0.4 to 0.8% of a row, contract change open to
-the owner) and one Native AOT round at +2.26%.
+**Inconclusive.** On the head side the query path shows no regression against `main` and is within
+2% of both baselines on the median of rounds (one Native AOT round at +2.26% against
+`HandWrittenTrackedColumnMap`). But the same, unchanged code is +2.47% against `HandWrittenTracked`
+on the base side of the same Native AOT sandbox, so the difference to slice A's miss is within the
+same-sandbox build noise, and the exception's status stays open. The canonical-code overhead of
+Phase 3 (0.4 to 0.8% of a row, contract change open to the owner) is unchanged.
 
 ### Local JIT gate after the guard (`eef4d7d`)
 
@@ -651,5 +659,19 @@ gate was rerun after the cloud runs ended: `main` `24d4fda` against the branch `
 interleaved rounds, same guards (load below 4 at every start, no cloud run). Round 1's `main` run
 ended at load 5.35; round 2's `main` sync hit is an outlier (18.16 ns).
 
+| Round | Start load (`main`, branch) | `main` get by id | branch get by id | `main` hit, sync / async | branch hit, sync / async |
+|---|---|---:|---:|---:|---:|
+| 1 | 2.59, 3.07 | 330.2 µs | 326.7 µs | 10.46 / 11.68 ns | 10.42 / 11.65 ns |
+| 2 | 2.35, 2.65 | 327.3 µs | 326.9 µs | 18.16 / 11.67 ns | 10.43 / 11.66 ns |
+| 3 | 2.87, 2.27 | 329.8 µs | 328.5 µs | 10.49 / 11.63 ns | 10.53 / 11.75 ns |
+| 4 | 3.19, 2.58 | 327.6 µs | 338.1 µs | 10.61 / 11.75 ns | 10.55 / 11.59 ns |
+
+(Means. Get by id allocates 4.05 KB and the hits 0 B in every round on both sides.)
+
 - Medians: get by id 327.7 µs (branch) against 328.7 µs (`main`); sync hit 10.48 against
-  10.55 ns; async hit 11.66 against 11.68 ns. 4.05 KB on both sides in every round. **Passes.**
+  10.55 ns; async hit 11.66 against 11.68 ns. **Passes,** with a caveat: `main`'s round 2 sync hit
+  (18.16 ns) is an outlier that raises `main`'s sync median; without it `main`'s three rounds are
+  10.46 to 10.61 ns, against the branch's 10.42 to 10.55 ns, so the sync hit is level, not faster.
+- These numbers were taken at `eef4d7d`. The later fix round guards the flush writes and checks the
+  guard once more on a `Get` miss; the get-by-id gate was not rerun after it (no new benchmark runs
+  were allowed in that round).
