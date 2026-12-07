@@ -44,7 +44,7 @@ public sealed class EntityShape
     /// Gets the ordinal of the version column (ADR-0010), or -1 when the table has none. An update and a
     /// delete of a versioned table check it, and an update sets the next value.
     /// </summary>
-    public int VersionOrdinal { get; }
+    internal int VersionOrdinal { get; }
 
     /// <summary>Gets a value indicating whether the table has a version column.</summary>
     public bool IsVersioned => VersionOrdinal >= 0;

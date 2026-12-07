@@ -122,21 +122,13 @@ internal sealed class EntityStatementSyntax
             parameter++;
         }
 
-        if (!_shape.IsVersioned)
-        {
-            return UpdateStatement.Of(
-                _shape.Table,
-                assignments,
-                RowCondition(firstParameter: parameter)
-            );
-        }
-
         var nextVersion = parameter;
+        var versioned = _shape.IsVersioned;
 
         return UpdateStatement.Of(
             _shape.Table,
-            WithNextVersion(assignments, nextVersion),
-            RowCondition(firstParameter: nextVersion + 1)
+            versioned ? WithNextVersion(assignments, nextVersion) : assignments,
+            RowCondition(firstParameter: versioned ? nextVersion + 1 : nextVersion)
         );
     }
 
@@ -174,25 +166,25 @@ internal sealed class EntityStatementSyntax
 
         if (count == 1)
         {
-            return KeyEquality(keys[0], firstParameter);
+            return ColumnEquality(keys[0], firstParameter);
         }
 
         var terms = new SqlExpression[count];
 
         for (var i = 0; i < keys.Length; i++)
         {
-            terms[i] = KeyEquality(keys[i], firstParameter + i);
+            terms[i] = ColumnEquality(keys[i], firstParameter + i);
         }
 
         if (withVersion)
         {
-            terms[^1] = KeyEquality(_shape.VersionOrdinal, firstParameter + keys.Length);
+            terms[^1] = ColumnEquality(_shape.VersionOrdinal, firstParameter + keys.Length);
         }
 
         return Conjunction.Of(terms);
     }
 
-    private Equality KeyEquality(int ordinal, int parameter) =>
+    private Equality ColumnEquality(int ordinal, int parameter) =>
         Equality.Of(_columns[ordinal], ParameterReference.At(parameter));
 
     private static ColumnReference[] ColumnsOf(EntityShape shape)
