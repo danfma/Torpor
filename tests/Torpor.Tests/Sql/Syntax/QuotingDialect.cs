@@ -6,6 +6,49 @@ namespace Torpor.Tests.Sql.Syntax;
 /// <summary>A dialect that only quotes, as told; it writes no node.</summary>
 internal sealed class QuotingDialect(Func<string, string> quote) : ISqlDialect
 {
+    public void Write(Inequality expression, SqlTextWriter writer) =>
+        throw new NotSupportedException();
+
+    public void Write(LessThan expression, SqlTextWriter writer) =>
+        throw new NotSupportedException();
+
+    public void Write(LessThanOrEqual expression, SqlTextWriter writer) =>
+        throw new NotSupportedException();
+
+    public void Write(GreaterThan expression, SqlTextWriter writer) =>
+        throw new NotSupportedException();
+
+    public void Write(GreaterThanOrEqual expression, SqlTextWriter writer) =>
+        throw new NotSupportedException();
+
+    public void Write(Like expression, SqlTextWriter writer) => throw new NotSupportedException();
+
+    public void Write(IsNull expression, SqlTextWriter writer) => throw new NotSupportedException();
+
+    public void Write(IsNotNull expression, SqlTextWriter writer) =>
+        throw new NotSupportedException();
+
+    public void Write(Negation expression, SqlTextWriter writer) =>
+        throw new NotSupportedException();
+
+    public void Write(FalsePredicate expression, SqlTextWriter writer) =>
+        throw new NotSupportedException();
+
+    public void Write(Disjunction expression, SqlTextWriter writer) =>
+        throw new NotSupportedException();
+
+    public void Write(InPredicate expression, SqlTextWriter writer) =>
+        throw new NotSupportedException();
+
+    public void Write(AscendingOrder expression, SqlTextWriter writer) =>
+        throw new NotSupportedException();
+
+    public void Write(DescendingOrder expression, SqlTextWriter writer) =>
+        throw new NotSupportedException();
+
+    public void Write(CountStatement expression, SqlTextWriter writer) =>
+        throw new NotSupportedException();
+
     public string QuoteIdentifier(string identifier) => quote(identifier);
 
     public void Write(SelectStatement statement, SqlTextWriter writer) =>

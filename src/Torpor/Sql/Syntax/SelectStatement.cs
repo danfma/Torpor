@@ -6,12 +6,23 @@ namespace Torpor.Sql.Syntax;
 public sealed class SelectStatement : SqlStatement
 {
     private readonly ColumnReference[] _columns;
+    private readonly SqlOrder[] _orderBy;
 
-    private SelectStatement(string table, ColumnReference[] columns, SqlExpression? where)
+    private SelectStatement(
+        string table,
+        ColumnReference[] columns,
+        SqlExpression? where,
+        SqlOrder[] orderBy,
+        ParameterReference? limit,
+        ParameterReference? offset
+    )
     {
         Table = table;
         _columns = columns;
         Where = where;
+        _orderBy = orderBy;
+        Limit = limit;
+        Offset = offset;
     }
 
     /// <summary>Gets the table name, unquoted.</summary>
@@ -22,6 +33,15 @@ public sealed class SelectStatement : SqlStatement
 
     /// <summary>Gets the <c>WHERE</c> condition, or <see langword="null"/> when there is none.</summary>
     public SqlExpression? Where { get; }
+
+    /// <summary>Gets the sort keys in precedence order.</summary>
+    public ReadOnlySpan<SqlOrder> OrderBy => _orderBy;
+
+    /// <summary>Gets the maximum row count parameter, if present.</summary>
+    public ParameterReference? Limit { get; }
+
+    /// <summary>Gets the skipped row count parameter, if present.</summary>
+    public ParameterReference? Offset { get; }
 
     /// <inheritdoc />
     public override void Accept(SqlTextWriter writer)
@@ -50,6 +70,27 @@ public sealed class SelectStatement : SqlStatement
 
         SyntaxList.ThrowIfEmptyOrHoldsNull(columns, nameof(columns));
 
-        return new SelectStatement(table, columns.ToArray(), where);
+        return new SelectStatement(table, columns.ToArray(), where, [], null, null);
+    }
+
+    /// <summary>Creates a select with statement-owned ordering and parameterized paging.</summary>
+    public static SelectStatement From(
+        string table,
+        ReadOnlySpan<ColumnReference> columns,
+        SqlExpression? where,
+        ReadOnlySpan<SqlOrder> orderBy,
+        ParameterReference? limit,
+        ParameterReference? offset
+    )
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(table);
+        SyntaxList.ThrowIfEmptyOrHoldsNull(columns, nameof(columns));
+
+        foreach (var order in orderBy)
+        {
+            ArgumentNullException.ThrowIfNull(order);
+        }
+
+        return new(table, columns.ToArray(), where, orderBy.ToArray(), limit, offset);
     }
 }

@@ -11,6 +11,51 @@ namespace Torpor.Samples.Tests.Dialects;
 /// </summary>
 internal sealed class BracketDialect : ISqlDialect
 {
+    public void Write(Inequality expression, SqlTextWriter writer) =>
+        Torpor.Sql.Dialects.PostgreSqlDialect.Instance.Write(expression, writer);
+
+    public void Write(LessThan expression, SqlTextWriter writer) =>
+        Torpor.Sql.Dialects.PostgreSqlDialect.Instance.Write(expression, writer);
+
+    public void Write(LessThanOrEqual expression, SqlTextWriter writer) =>
+        Torpor.Sql.Dialects.PostgreSqlDialect.Instance.Write(expression, writer);
+
+    public void Write(GreaterThan expression, SqlTextWriter writer) =>
+        Torpor.Sql.Dialects.PostgreSqlDialect.Instance.Write(expression, writer);
+
+    public void Write(GreaterThanOrEqual expression, SqlTextWriter writer) =>
+        Torpor.Sql.Dialects.PostgreSqlDialect.Instance.Write(expression, writer);
+
+    public void Write(Like expression, SqlTextWriter writer) =>
+        Torpor.Sql.Dialects.PostgreSqlDialect.Instance.Write(expression, writer);
+
+    public void Write(IsNull expression, SqlTextWriter writer) =>
+        Torpor.Sql.Dialects.PostgreSqlDialect.Instance.Write(expression, writer);
+
+    public void Write(IsNotNull expression, SqlTextWriter writer) =>
+        Torpor.Sql.Dialects.PostgreSqlDialect.Instance.Write(expression, writer);
+
+    public void Write(Negation expression, SqlTextWriter writer) =>
+        Torpor.Sql.Dialects.PostgreSqlDialect.Instance.Write(expression, writer);
+
+    public void Write(FalsePredicate expression, SqlTextWriter writer) =>
+        Torpor.Sql.Dialects.PostgreSqlDialect.Instance.Write(expression, writer);
+
+    public void Write(Disjunction expression, SqlTextWriter writer) =>
+        Torpor.Sql.Dialects.PostgreSqlDialect.Instance.Write(expression, writer);
+
+    public void Write(InPredicate expression, SqlTextWriter writer) =>
+        Torpor.Sql.Dialects.PostgreSqlDialect.Instance.Write(expression, writer);
+
+    public void Write(AscendingOrder expression, SqlTextWriter writer) =>
+        Torpor.Sql.Dialects.PostgreSqlDialect.Instance.Write(expression, writer);
+
+    public void Write(DescendingOrder expression, SqlTextWriter writer) =>
+        Torpor.Sql.Dialects.PostgreSqlDialect.Instance.Write(expression, writer);
+
+    public void Write(CountStatement expression, SqlTextWriter writer) =>
+        Torpor.Sql.Dialects.PostgreSqlDialect.Instance.Write(expression, writer);
+
     public string QuoteIdentifier(string identifier) =>
         $"[{identifier.Replace("]", "]]", StringComparison.Ordinal)}]";
 

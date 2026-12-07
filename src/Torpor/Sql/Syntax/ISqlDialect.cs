@@ -30,6 +30,51 @@ namespace Torpor.Sql.Syntax;
 /// </remarks>
 public interface ISqlDialect
 {
+    /// <summary>Writes an inequality.</summary>
+    void Write(Inequality expression, SqlTextWriter writer);
+
+    /// <summary>Writes a lower-bound comparison.</summary>
+    void Write(LessThan expression, SqlTextWriter writer);
+
+    /// <summary>Writes an inclusive lower-bound comparison.</summary>
+    void Write(LessThanOrEqual expression, SqlTextWriter writer);
+
+    /// <summary>Writes an upper-bound comparison.</summary>
+    void Write(GreaterThan expression, SqlTextWriter writer);
+
+    /// <summary>Writes an inclusive upper-bound comparison.</summary>
+    void Write(GreaterThanOrEqual expression, SqlTextWriter writer);
+
+    /// <summary>Writes a LIKE predicate.</summary>
+    void Write(Like expression, SqlTextWriter writer);
+
+    /// <summary>Writes a null predicate.</summary>
+    void Write(IsNull expression, SqlTextWriter writer);
+
+    /// <summary>Writes a non-null predicate.</summary>
+    void Write(IsNotNull expression, SqlTextWriter writer);
+
+    /// <summary>Writes a negation.</summary>
+    void Write(Negation expression, SqlTextWriter writer);
+
+    /// <summary>Writes a false predicate.</summary>
+    void Write(FalsePredicate expression, SqlTextWriter writer);
+
+    /// <summary>Writes a disjunction.</summary>
+    void Write(Disjunction expression, SqlTextWriter writer);
+
+    /// <summary>Writes an IN predicate.</summary>
+    void Write(InPredicate expression, SqlTextWriter writer);
+
+    /// <summary>Writes an ascending key.</summary>
+    void Write(AscendingOrder order, SqlTextWriter writer);
+
+    /// <summary>Writes a descending key.</summary>
+    void Write(DescendingOrder order, SqlTextWriter writer);
+
+    /// <summary>Writes a count statement.</summary>
+    void Write(CountStatement statement, SqlTextWriter writer);
+
     /// <summary>Quotes an identifier, escaping any embedded quote character.</summary>
     /// <param name="identifier">The unquoted identifier; never null, empty or whitespace when called by <see cref="SqlTextWriter"/>.</param>
     /// <returns>The quoted identifier; never null or empty.</returns>
