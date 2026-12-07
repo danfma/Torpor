@@ -71,24 +71,24 @@ Status: Complete (2026-12-07, PR #41)
 
 
 ## Phase 2: Many-to-one associations
-Status: Not started
+Status: Complete (2026-12-07)
 
-- [ ] ADR-0008: the mapping DSL for `ManyToOne<T>(...)`/`Reference`, following spec §2.3's
+- [x] ADR-0008: the mapping DSL for `ManyToOne<T>(...)`/`Reference`, following spec §2.3's
   `LazyRef<T, TId>`:
   - a generated struct in the domain assembly, its foreign key readable without loading;
   - the loader is a BCL delegate set by the session;
   - the sync loading trade-off is spec risk 13;
   - it decides the null FK, the not-found behaviour, and what happens to a lazy reference used
     after the session is disposed.
-- [ ] Generator: `LazyRef<T, TId>` emission, the FK column read/write, and the diagnostics (a
+- [x] Generator: `LazyRef<T, TId>` emission, the FK column read/write, and the diagnostics (a
   `readonly` lazy field, an unmapped target type).
-- [ ] Session: resolving through the identity map first, then a get-by-id; setting a reference
+- [x] Session: resolving through the identity map first, then a get-by-id; setting a reference
   marks the FK dirty.
-- [ ] Flush ordering: parent inserts before the children that reference them.
-- [ ] Tests: lazy load hits and misses the identity map; FK read without load; reassigning a
+- [x] Flush ordering: parent inserts before the children that reference them.
+- [x] Tests: lazy load hits and misses the identity map; FK read without load; reassigning a
   reference updates the FK; a new parent and a new child flushed in the right order; disposed
   session.
-- [ ] The sample gains `Customer` and `Order.Customer`.
+- [x] The sample gains `Customer` and `Order.Customer`.
 
 ### Verification Plan
 - Build 0/0; all tests pass; AOT suite exit 0, 0 IL warnings (the generated struct crosses
@@ -96,7 +96,13 @@ Status: Not started
 - Mutation: flushing the children before the parents makes the FK-ordering test fail.
 
 ### Phase Summary
-_(write when phase completes)_
+- ADR-0008 (Accepted; NHibernate rows observed with `tests/Torpor.Reference.NHibernate`). `ManyToOne<TTarget, TId>("_field")` with `.Column(...)`; FK column `<member>_id`; nullability from the `TTarget` annotation; the FK converted by the target's id converter.
+- New analyzer-only `Torpor.Domain` package generating `LazyRef<T, TId>` into `<RootNamespace>.LazyLoading` (FK readable without loading; `Set`/`SetId`/`Clear`); diagnostics TORP0028–0032.
+- Runtime: one loader per session and reference (`AssociationLoaders`), sync `Value` through `Get` (identity map first), `ObjectNotFoundException`, `LazyInitializationException`; a lazy load during a flush or hydration hits the statement guard. A loaded reference whose instance's id differs from its key is refused before the write.
+- Contracts reshaped for Phase 3: associations live in `EntityAssociations` (not `EntityShape`); `IEntityPersistence.Associations`/`AttachLoaders` are static abstract; flush ranks come from the reference graph (`FlushRanks`), parents inserted first and deleted last.
+- Limits: self-references and cycles are rejected (TORP0031; workaround: a scalar FK field); no eager JOIN fetch; no transient-parent check (the database FK decides). The sample's `Order` gained `customer_id` (benchmarks on `Order` now read 9 columns).
+- Verification: build 0/0; tests 2046 total, 0 failed; AOT script exit 0, 0 IL warnings, 160/160; mutation: zeroing the ranks or walking deletes forwards fails the insert- and delete-order tests. Reviews: backend, architecture and blind, three rounds.
+
 
 ## Phase 3: One-to-many collections
 Status: Not started
