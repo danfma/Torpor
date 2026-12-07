@@ -15,9 +15,8 @@ namespace Torpor.Sessions.Tracking;
 /// <remarks>
 /// A flush calls <see cref="NextWrite"/> and <see cref="PrepareWrite"/> for each pending write,
 /// kind by kind (inserts, updates, deletes), executes it (alone, or in one batch with the others),
-/// and then calls
-/// <see cref="AcceptWrites"/> once every write succeeded, or <see cref="RejectWrites"/> if one
-/// failed, so the same changes are written by the next flush.
+/// and then calls <see cref="AcceptWrites"/> once every write succeeded, or
+/// <see cref="RejectWrites"/> if one failed, so the same changes are written by the next flush.
 /// After the first write, it calls <see cref="HasWrite"/> to learn, before executing anything,
 /// whether that write is the only one.
 /// </remarks>
@@ -603,7 +602,8 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
         {
             WriteKind.Insert => EntryState.Inserting,
             WriteKind.Update => EntryState.Updating,
-            _ => EntryState.Deleting,
+            WriteKind.Delete => EntryState.Deleting,
+            _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unknown write kind."),
         };
 
     private static EntryState StateBefore(EntryState writing) =>
@@ -611,6 +611,11 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
         {
             EntryState.Inserting => EntryState.New,
             EntryState.Updating => EntryState.Loaded,
-            _ => EntryState.Removed,
+            EntryState.Deleting => EntryState.Removed,
+            _ => throw new ArgumentOutOfRangeException(
+                nameof(writing),
+                writing,
+                "Not a state of a write in progress."
+            ),
         };
 }

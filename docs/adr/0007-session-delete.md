@@ -63,6 +63,19 @@ per-statement counts of a batch, so it is designed there, not guessed here.
   (`DeleteStatement.From(table, where)`; the condition is required, as for `UpdateStatement`) and
   rendered by the dialect. The key is bound by the generated `BindId`, the same as `SelectById`.
 
+## Assumptions and known costs
+
+- An identifier does not change while its entity is tracked (an assigned key is immutable). The
+  flush derives the key of a `DELETE` and of the identity-map removal from the entity itself.
+- `FlushRank` is a virtual member of the tracker, not yet fed by the mapping. Phase 2 sets it from
+  the catalog (by passing it to the tracker's constructor); the hook is the ordering rule in
+  `FlushSequence`, which is tested with ranked trackers.
+- A deleted entry keeps its index (a tombstone, `Gone`), so a session that deletes many entities
+  scans them in each of the three passes. Measure it with `--compare` before Phase 2 adds passes.
+- `Delete(x)` then `Add(x)` for an instance the session never saw ends as loaded, not new, so no
+  `INSERT` follows. This is the price of Decision 2's untracked delete; `Add` of a new instance
+  that was never passed to `Delete` still inserts.
+
 ## Deviations from NHibernate
 
 | Behaviour | NHibernate | Torpor | Reason |
