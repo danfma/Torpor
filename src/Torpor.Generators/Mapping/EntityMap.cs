@@ -24,7 +24,8 @@ internal sealed record EntityMap(
     string MappingMetadataName,
     string EntityIdentity,
     string Table,
-    EquatableArray<MemberMap> Members
+    EquatableArray<MemberMap> Members,
+    string IdIdentity = ""
 )
 {
     /// <summary>Suffix every mapping name ends with; the rest of the name is the type stem.</summary>
@@ -42,6 +43,22 @@ internal sealed record EntityMap(
 
     /// <summary>The identifier member; the reader requires exactly one (TORP0004).</summary>
     public MemberMap Identity => Members.First(member => member.IsIdentity);
+
+    /// <summary>The many-to-one members, in declaration order (ADR-0008).</summary>
+    public IEnumerable<MemberMap> References => Members.Where(member => member.IsReference);
+
+    /// <summary>Whether the entity references another one, so its persistence depends on the other mappings.</summary>
+    public bool HasReferences => Members.Any(member => member.IsReference);
+
+    /// <summary>What other mappings need to know to reference this entity (ADR-0008, Decision 1).</summary>
+    public ReferenceTarget AsTarget =>
+        new(
+            EntityIdentity,
+            EntityDisplayName,
+            IdIdentity,
+            Identity.Columns[0],
+            EquatableArray.From(References.Select(member => member.Reference!.TargetIdentity))
+        );
 
     /// <summary>What the per-assembly registry needs to register this mapping.</summary>
     public RegistryEntry RegistryEntry =>
@@ -108,6 +125,7 @@ internal enum MemberKind
     Field,
     Property,
     Component,
+    Reference,
 }
 
 /// <summary>
@@ -124,7 +142,8 @@ internal sealed record MemberMap(
     string FieldType,
     string FieldTypeDisplay,
     EquatableArray<MappedColumn> Columns,
-    bool IsProviderType = false
+    bool IsProviderType = false,
+    ReferenceMap? Reference = null
 )
 {
     /// <summary>The identifier is never compared for dirty checking.</summary>
@@ -132,10 +151,25 @@ internal sealed record MemberMap(
 
     public bool IsComponent => Kind == MemberKind.Component;
 
+    public bool IsReference => Kind == MemberKind.Reference;
+
     public string AccessorName => Name;
 
-    /// <summary>One accessor for the member, plus one per field of a component.</summary>
-    public IEnumerable<string> AccessorNames => ComponentAccessorNames.Prepend(AccessorName);
+    /// <summary>One accessor for the member, plus one per field of a component and four for a reference.</summary>
+    public IEnumerable<string> AccessorNames =>
+        ComponentAccessorNames.Concat(ReferenceAccessorNames).Prepend(AccessorName);
+
+    /// <summary>The accessors of the private state of a reference's struct, and of its key.</summary>
+    public IEnumerable<string> ReferenceAccessorNames =>
+        IsReference
+            ?
+            [
+                Name + ReferenceAccessors.Id,
+                Name + ReferenceAccessors.HasId,
+                Name + ReferenceAccessors.Loader,
+                Name + ReferenceAccessors.Key,
+            ]
+            : [];
 
     /// <summary>The accessors of a component's fields (<c>TotalAmount</c>); empty for other members.</summary>
     public IEnumerable<string> ComponentAccessorNames =>
@@ -151,6 +185,50 @@ internal sealed record MemberMap(
     /// <summary>How a component field is named in <c>Verify()</c> messages.</summary>
     public string DescriptionOf(MappedColumn column) => $"{FieldTypeDisplay}.{column.Description}";
 }
+
+/// <summary>The suffixes of the accessors the generated code declares for a reference.</summary>
+internal static class ReferenceAccessors
+{
+    public const string Id = "Id";
+
+    public const string HasId = "HasId";
+
+    public const string Loader = "Loader";
+
+    public const string Key = "Key";
+}
+
+/// <summary>
+/// A many-to-one reference of a mapping, as the reader found it: the target and its identifier type
+/// (identities compare CLR types, display strings are for messages), whether it is nullable, and the
+/// closed generated <c>LazyRef</c> the field holds. <see cref="Call"/> locates the diagnostics of
+/// the resolution (TORP0028, TORP0029, TORP0031).
+/// </summary>
+internal sealed record ReferenceMap(
+    string TargetType,
+    string TargetIdentity,
+    string TargetDisplay,
+    string IdType,
+    string IdIdentity,
+    string IdDisplay,
+    bool IsNullable,
+    string LazyRefType,
+    string LoaderType,
+    SourceSpan? Call
+);
+
+/// <summary>
+/// What a mapping that references an entity needs to know about it: the entity, its identifier type
+/// and key column (to convert the foreign key the way the target converts its key) and the entities
+/// it references in turn (to find cycles). Only strings and value types, so the pipeline compares it by value.
+/// </summary>
+internal sealed record ReferenceTarget(
+    string Identity,
+    string Display,
+    string IdIdentity,
+    MappedColumn IdColumn,
+    EquatableArray<string> References
+);
 
 /// <summary>Whether a column is read into a named field or into an auto-property's backing field.</summary>
 internal enum ColumnSource

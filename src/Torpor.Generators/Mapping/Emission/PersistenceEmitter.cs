@@ -130,6 +130,7 @@ internal sealed class PersistenceEmitter
         _code.Line();
         WriteBindUpdate();
         _code.Line();
+        WriteAttachLoaders();
         WriteVerification();
         _code.Line();
         WriteConversions();
@@ -151,8 +152,28 @@ internal sealed class PersistenceEmitter
         _code.Line($"    {TorporRuntime.EntityShape}.Create(");
         _code.Line($"        {GeneratedSyntax.Literal(_map.Table)},");
         _code.Line($"        new string[] {{ {columns} }},");
+
+        if (_map.HasReferences)
+        {
+            _code.Line($"        new string[] {{ {key} }},");
+            _code.Line($"        new {TorporRuntime.EntityReference}[] {{ {References()} }});");
+
+            return;
+        }
+
         _code.Line($"        new string[] {{ {key} }});");
     }
+
+    /// <summary>The references of the shape: the target, the ordinal of the foreign key and whether it is nullable.</summary>
+    private string References() =>
+        string.Join(
+            ", ",
+            _members
+                .Where(member => member.Map.IsReference)
+                .Select(member =>
+                    $"new {TorporRuntime.EntityReference}(typeof({member.Map.Reference!.TargetType}), {member.FirstOrdinal}, {(member.Map.Reference.IsNullable ? "true" : "false")})"
+                )
+        );
 
     /// <summary>The key is one scalar column: <c>Id&lt;T&gt;</c> never maps a component.</summary>
     private void WriteReadId()
@@ -208,10 +229,7 @@ internal sealed class PersistenceEmitter
 
     private void WriteCapture()
     {
-        var arguments = string.Join(
-            ", ",
-            _map.Members.Select(member => $"{AccessorsClass}.{member.AccessorName}(entity)")
-        );
+        var arguments = string.Join(", ", _members.Select(member => member.Writer.SnapshotValue()));
 
         _code.Line(InheritDoc);
         _code.Open($"static {_map.SnapshotType} {Contract}.Capture({_map.EntityType} entity)");
@@ -249,7 +267,7 @@ internal sealed class PersistenceEmitter
             );
 
             _code.Line();
-            _code.Open($"if ({Changed(member.Map)})");
+            _code.Open($"if ({Changed(member)})");
             _code.Line($"changes = changes{additions};");
             _code.Close();
         }
@@ -323,6 +341,33 @@ internal sealed class PersistenceEmitter
         _code.Close();
     }
 
+    /// <summary>
+    /// Gives every lazy reference the session's loader. An entity without references gets an empty
+    /// body, which the JIT inlines away: the others pay nothing (ADR-0008, Decision 3).
+    /// </summary>
+    private void WriteAttachLoaders()
+    {
+        var parameters = $"{_map.EntityType} entity, {TorporRuntime.ReferenceLoaders} loaders";
+
+        _code.Line(InheritDoc);
+        _code.Open($"static void {Contract}.AttachLoaders({parameters})");
+
+        var index = 0;
+
+        foreach (var member in _members)
+        {
+            member.Writer.WriteLoaderAttachment(_code, index);
+
+            if (member.Map.IsReference)
+            {
+                index++;
+            }
+        }
+
+        _code.Close();
+        _code.Line();
+    }
+
     private void WriteVerification()
     {
         var writers = _members.Select(member => member.Writer).ToList();
@@ -378,12 +423,11 @@ internal sealed class PersistenceEmitter
         return emitter._code.ToString();
     }
 
-    private static string Changed(MemberMap member)
+    private static string Changed(MemberEmission member)
     {
-        var comparer = $"{GeneratedSyntax.EqualityComparer}<{member.FieldType}>.Default";
-        var current = $"{AccessorsClass}.{member.AccessorName}(entity)";
+        var comparer = $"{GeneratedSyntax.EqualityComparer}<{member.Map.FieldType}>.Default";
 
-        return $"!{comparer}.Equals({current}, snapshot.{member.Name})";
+        return $"!{comparer}.Equals({member.Writer.SnapshotValue()}, snapshot.{member.Map.Name})";
     }
 
     private static string Parameter(MemberMap member) =>

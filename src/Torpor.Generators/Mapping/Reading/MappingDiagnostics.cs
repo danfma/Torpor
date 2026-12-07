@@ -245,4 +245,40 @@ internal static class MappingDiagnostics
         DiagnosticSeverity.Error,
         isEnabledByDefault: true
     );
+
+    public static readonly DiagnosticDescriptor ReferenceTargetNotMapped = new(
+        "TORP0028",
+        "The ManyToOne target is not mapped in this compilation",
+        "The target '{1}' of the reference '{0}' has no mapping in this compilation; map it here (a mapping in another assembly cannot be read yet)",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor ReferenceIdentifierMismatch = new(
+        "TORP0029",
+        "The ManyToOne identifier type is not the target's",
+        "The reference '{0}' declares the identifier type '{2}', but '{1}' is identified by '{3}'",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor LazyRefNotUsable = new(
+        "TORP0030",
+        "The domain assembly has no usable generated LazyRef",
+        "The reference '{0}' needs the LazyRef<T, TId> that Torpor.Domain generates into the domain assembly '{1}': {2}",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor ReferenceCycle = new(
+        "TORP0031",
+        "Self-reference or cycle of ManyToOne references",
+        "The reference '{0}' of '{1}' to '{2}' closes a cycle of references (a self-reference is one); a flush rank cannot order it. Map the key as a plain field instead.",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
 }

@@ -22,6 +22,19 @@ internal interface IMemberWriter
     /// </summary>
     IReadOnlyList<string> ColumnValues();
 
+    /// <summary>
+    /// The expression, over the local <c>entity</c>, of the member's current state as the snapshot
+    /// holds it: what dirty checking compares and capture stores.
+    /// </summary>
+    string SnapshotValue();
+
+    /// <summary>
+    /// Writes the statement that gives the member's lazy reference the session's loader, inside
+    /// <c>AttachLoaders</c>, where <c>loaders</c> is the session's loader set; nothing for a member
+    /// that is not a reference. <paramref name="referenceIndex"/> counts the references declared before it.
+    /// </summary>
+    void WriteLoaderAttachment(CodeWriter code, int referenceIndex);
+
     void WriteVerification(CodeWriter code);
 
     void WriteAccessors(CodeWriter code);

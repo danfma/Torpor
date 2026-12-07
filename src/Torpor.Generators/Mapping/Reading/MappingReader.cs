@@ -26,6 +26,7 @@ internal sealed class MappingReader
     private readonly List<MemberMap> _members = [];
     private readonly List<string> _tables = [];
 
+    private ITypeSymbol? _idType;
     private int _blockingCount;
 
     private MappingReader(
@@ -109,8 +110,13 @@ internal sealed class MappingReader
             ClrIdentity.MetadataNameOf(mapping),
             ClrIdentity.KeyOf(_entity),
             _tables[0],
-            EquatableArray.From(_members)
+            EquatableArray.From(_members),
+            IdentityKeyOf(_members)
         );
+
+    /// <summary>The CLR identity of the identifier type, for the references that point to this entity.</summary>
+    private string IdentityKeyOf(List<MemberMap> members) =>
+        _idType is { } type ? ClrIdentity.KeyOf(type) : "";
 
     private List<ExpressionSyntax> ExpressionsOf(
         ExpressionSyntax? expressionBody,
@@ -180,6 +186,11 @@ internal sealed class MappingReader
 
                 break;
 
+            case TorporNames.ManyToOne:
+                AddReference(root, chain.Modifiers);
+
+                break;
+
             default:
                 Report(MappingDiagnostics.UnsupportedStatement, root.Call, root.Call.ToString());
 
@@ -232,6 +243,7 @@ internal sealed class MappingReader
         if (isIdentifier)
         {
             RequireValidIdentifier(read, root.Call);
+            _idType = read.FieldType.WithNullableAnnotation(NullableAnnotation.NotAnnotated);
         }
         else
         {
@@ -253,6 +265,125 @@ internal sealed class MappingReader
                 EquatableArray.From([column])
             )
         );
+    }
+
+    /// <summary>
+    /// A <c>ManyToOne&lt;TTarget, TId&gt;</c> (ADR-0008): one foreign key column whose type, converter
+    /// and getter come from the target's identifier, which only the resolution step can see.
+    /// </summary>
+    private void AddReference(DslCall root, IReadOnlyList<DslCall> modifiers)
+    {
+        if (ConstantName(root, TorporNames.FieldParameter) is not { } fieldName)
+        {
+            return;
+        }
+
+        var name = GeneratedMemberNames.Of(fieldName);
+
+        if (!AcceptsMemberName(root.Call, name, fieldName))
+        {
+            return;
+        }
+
+        var target = root.Method.TypeArguments[0];
+        var id = root
+            .Method.TypeArguments[1]
+            .WithNullableAnnotation(NullableAnnotation.NotAnnotated);
+        var written = new FieldTarget(ColumnSource.Field, name, fieldName, target);
+
+        RequireVisible(target, root.Call);
+        RequireVisible(id, root.Call);
+        RequireKnownNullability(written, root.Call);
+
+        var settings = ReadModifiers(modifiers, written, allowDeclaredOn: false);
+        var lazyRef = LazyRefOf(root.Call, name, target, id);
+
+        if (lazyRef is null)
+        {
+            return;
+        }
+
+        var notNull = target.WithNullableAnnotation(NullableAnnotation.NotAnnotated);
+        var isNullable = target.NullableAnnotation != NullableAnnotation.NotAnnotated;
+        var columnName = settings.Column ?? ColumnNaming.ColumnName(name) + "_id";
+        var keyType = TypeDisplay.Qualified(id) + "?";
+        var targetDisplay = TypeDisplay.Readable(target);
+
+        var column = new MappedColumn(
+            ColumnSource.Field,
+            name,
+            fieldName,
+            keyType,
+            targetDisplay,
+            TypeDisplay.Qualified(id),
+            isNullable ? NullHandling.ReadAsNull : NullHandling.Reject,
+            columnName,
+            null,
+            TypedGetter.None
+        );
+
+        var reference = new ReferenceMap(
+            TypeDisplay.Qualified(notNull),
+            ClrIdentity.KeyOf(notNull),
+            TypeDisplay.Readable(notNull),
+            TypeDisplay.Qualified(id),
+            ClrIdentity.KeyOf(id),
+            TypeDisplay.Readable(id),
+            isNullable,
+            lazyRef,
+            $"global::System.Func<{TypeDisplay.Qualified(id)}, {TypeDisplay.Qualified(notNull)}?>",
+            SourceSpan.Of(root.Call)
+        );
+
+        _members.Add(
+            new MemberMap(
+                MemberKind.Reference,
+                name,
+                TypeDisplay.Qualified(_entity),
+                fieldName,
+                keyType,
+                targetDisplay,
+                EquatableArray.From([column]),
+                false,
+                reference
+            )
+        );
+    }
+
+    /// <summary>
+    /// The closed <c>LazyRef</c> the reference's field holds, found by metadata in the entity's
+    /// assembly (ADR-0008, Decision 2); reports TORP0030 when there is none, several, or one whose
+    /// private layout is not the one the generated code writes.
+    /// </summary>
+    private string? LazyRefOf(
+        InvocationExpressionSyntax call,
+        string member,
+        ITypeSymbol target,
+        ITypeSymbol id
+    )
+    {
+        var assembly = _entity.ContainingAssembly;
+        var candidates = LazyRefs.In(assembly);
+
+        var problem = candidates.Count switch
+        {
+            0 => "none was found; reference the Torpor.Domain package from it",
+            1 when !LazyRefs.HasExpectedLayout(candidates[0]) =>
+                "its layout is not the one this generator writes; build the domain with the matching version of Torpor.Domain",
+            1 => null,
+            _ => "several were found; each domain assembly generates exactly one",
+        };
+
+        if (problem is not null)
+        {
+            Report(MappingDiagnostics.LazyRefNotUsable, call, member, assembly.Name, problem);
+
+            return null;
+        }
+
+        var notNull = target.WithNullableAnnotation(NullableAnnotation.NotAnnotated);
+
+        return TypeDisplay.Qualified(candidates[0].Construct(notNull, id));
     }
 
     private void AddComponent(DslCall root)

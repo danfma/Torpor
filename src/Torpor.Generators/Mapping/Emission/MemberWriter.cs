@@ -4,5 +4,10 @@ namespace Torpor.Generators.Mapping.Emission;
 internal static class MemberWriter
 {
     public static IMemberWriter For(MemberMap member) =>
-        member.IsComponent ? new ComponentMemberWriter(member) : new ScalarMemberWriter(member);
+        member.Kind switch
+        {
+            MemberKind.Component => new ComponentMemberWriter(member),
+            MemberKind.Reference => new ReferenceMemberWriter(member),
+            _ => new ScalarMemberWriter(member),
+        };
 }

@@ -7,8 +7,9 @@
   DSL), [ADR-0003](0003-generator-placement.md) (what each generator can see) and
   [ADR-0007](0007-session-delete.md) (`FlushRank`).
 - **Amends** [ADR-0004](0004-dialect-binding-and-runtime-contract.md): `IEntityPersistence` and
-  `EntityShape` learn about references (Decision 3). A third-party implementer breaks; approved as
-  pre-release (plan's 80/20 mode), so the commit is marked `!`.
+  `EntityShape` learn about references (Decision 3). `EntityShape.Create` takes an optional
+  `references` argument and `AttachLoaders` has a default, so existing code keeps compiling; the
+  generated `TorporMappings.AddTo` contract still changes, so the commit is marked `!`.
 - **Risks addressed:** specification §7 risk 13 (sync I/O in lazy getters) in part, and the ordering
   limits ADR-0007 carried to this phase.
 - **Evidence:** the code at `0606c2c`: `src/Torpor/Mapping/ClassMapping.cs`,
@@ -144,11 +145,13 @@ public void PlaceFor(Customer customer) => _customer.Set(customer, customer.Id);
   the session, so a hydrated entity keeps its session alive (ADR-0001, Consequences).
 - **Attach points:** the loader is written when an entity is hydrated and when `Add` tracks it (a
   new entity may hold `SetId` references). An entity built with `Set(entity, id)` needs none. Entities
-  with no references do no extra work: the persistence contract gains a static abstract member that
-  generated code implements as a no-op for them. Its exact shape is the implementation's, under
-  three constraints: no allocation per hydrated entity, one delegate per session and reference, and
-  get-by-id keeps reading constant ordinals (ADR-0006, Decision 8). `IEntityPersistence` also exposes
-  the entity's references on `EntityShape` (target entity, column ordinal, nullable), which Decision 6
+  with no references do no extra work: the persistence contract gains `AttachLoaders(entity,
+  loaders)`, a **static virtual** member with an empty default (so hand-written implementers keep
+  compiling), which generated code overrides for every entity: an empty body when it has no
+  references, which the JIT inlines away. The `loaders` argument is a public `ReferenceLoaders`
+  (`Torpor.Sessions`) that hands out the session's one delegate per reference by declaration index. The constraints held: no allocation per hydrated entity, one delegate per session and reference, and
+  get-by-id keeps reading constant ordinals (ADR-0006, Decision 8). `EntityShape.References` exposes
+  the entity's references (`EntityReference`: target type, column ordinal, nullable), which Decision 6
   uses.
 - **Sync `Value`, async by pre-loading (risk 13).** `Value` loads synchronously, as NHibernate's
   proxy does. The asynchronous path adds **no new API**: `await session.GetAsync<Customer,

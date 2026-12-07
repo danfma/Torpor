@@ -74,6 +74,15 @@ public interface IEntityPersistence<TEntity, TId, TSnapshot>
     /// <exception cref="System.ArgumentOutOfRangeException"><paramref name="changes"/> holds a key ordinal or one outside the shape.</exception>
     static abstract void BindUpdate(TEntity entity, ColumnSet changes, ParameterSink sink);
 
+    /// <summary>
+    /// Writes the session's loader into every lazy reference field of an entity, as it is hydrated
+    /// and as it is added (ADR-0008, Decision 3). The default does nothing: generated persistence
+    /// overrides it only for an entity that has references, so the others pay nothing.
+    /// </summary>
+    /// <param name="entity">The entity.</param>
+    /// <param name="loaders">The loaders of the session, one per reference, in declaration order.</param>
+    static virtual void AttachLoaders(TEntity entity, ReferenceLoaders loaders) { }
+
     /// <summary>Checks that the mapping agrees with the entity type; throws when it does not.</summary>
     static abstract void Verify();
 }

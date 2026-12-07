@@ -55,6 +55,23 @@ public abstract class ClassMapping<TEntity>
     protected ColumnMapping<TMember> Property<TMember>(Func<TEntity, TMember> property) =>
         throw MappingIsCompiled.Error();
 
+    /// <summary>
+    /// Declares a many-to-one association (ADR-0008): a private <c>LazyRef&lt;TTarget, TId&gt;</c>
+    /// field whose key is stored in one foreign key column and whose target loads lazily.
+    /// </summary>
+    /// <remarks>
+    /// The nullability of <typeparamref name="TTarget"/> decides whether the column is nullable:
+    /// <c>Customer</c> is NOT NULL, <c>Customer?</c> allows an empty reference. <typeparamref name="TId"/>
+    /// must be the identifier type of the target, which converts the key.
+    /// </remarks>
+    /// <typeparam name="TTarget">The target entity, mapped in the same compilation.</typeparam>
+    /// <typeparam name="TId">The identifier type of the target.</typeparam>
+    /// <param name="field">Field name, as a literal or constant.</param>
+    /// <returns>Modifiers for the foreign key column.</returns>
+    protected ReferenceMapping<TTarget, TId> ManyToOne<TTarget, TId>(string field)
+        where TTarget : class?
+        where TId : notnull => throw MappingIsCompiled.Error();
+
     /// <summary>Declares a private value-object field flattened into several columns.</summary>
     /// <typeparam name="TComponent">The value object, a struct.</typeparam>
     /// <param name="field">Field name, as a literal or constant.</param>

@@ -19,12 +19,19 @@ public sealed class EntityShape
 {
     private readonly string[] _columns;
     private readonly int[] _keyOrdinals;
+    private readonly EntityReference[] _references;
 
-    private EntityShape(string table, string[] columns, int[] keyOrdinals)
+    private EntityShape(
+        string table,
+        string[] columns,
+        int[] keyOrdinals,
+        EntityReference[] references
+    )
     {
         Table = table;
         _columns = columns;
         _keyOrdinals = keyOrdinals;
+        _references = references;
     }
 
     /// <summary>Gets the table name, unquoted.</summary>
@@ -39,6 +46,12 @@ public sealed class EntityShape
     /// <summary>Gets the ordinals, into <see cref="Columns"/>, of the key columns, in key order.</summary>
     public ReadOnlySpan<int> KeyOrdinals => _keyOrdinals;
 
+    /// <summary>
+    /// Gets the many-to-one references of the entity, in declaration order; empty for an entity that
+    /// references nothing (ADR-0008, Decision 3).
+    /// </summary>
+    public ReadOnlySpan<EntityReference> References => _references;
+
     /// <summary>Gets the name of the column at <paramref name="ordinal"/>.</summary>
     /// <param name="ordinal">The zero-based hydrate ordinal.</param>
     /// <returns>The unquoted column name.</returns>
@@ -48,6 +61,7 @@ public sealed class EntityShape
     /// <param name="table">The table name, unquoted.</param>
     /// <param name="columns">The column names in hydrate ordinal order.</param>
     /// <param name="keyColumns">The key column names. Each must be one of <paramref name="columns"/>.</param>
+    /// <param name="references">The many-to-one references; each column ordinal must be a column of the shape.</param>
     /// <returns>The shape.</returns>
     /// <exception cref="ArgumentException">
     /// The table or a column name is blank, a name is duplicated, two names differ only in letter
@@ -56,7 +70,8 @@ public sealed class EntityShape
     public static EntityShape Create(
         string table,
         ReadOnlySpan<string> columns,
-        ReadOnlySpan<string> keyColumns
+        ReadOnlySpan<string> keyColumns,
+        ReadOnlySpan<EntityReference> references = default
     )
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(table);
@@ -125,7 +140,18 @@ public sealed class EntityShape
             keyOrdinals[i] = ordinal;
         }
 
-        return new EntityShape(table, columnCopy, keyOrdinals);
+        foreach (var reference in references)
+        {
+            if ((uint)reference.Ordinal >= (uint)columnCopy.Length)
+            {
+                throw new ArgumentException(
+                    $"A reference of table '{table}' names column ordinal {reference.Ordinal}, which is not a column.",
+                    nameof(references)
+                );
+            }
+        }
+
+        return new EntityShape(table, columnCopy, keyOrdinals, references.ToArray());
     }
 
     /// <summary>Finds a column before <paramref name="end"/> equal to <paramref name="name"/> ignoring case, or -1.</summary>
