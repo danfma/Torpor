@@ -38,22 +38,22 @@ Same as `plans/query-apis-sql-and-ast.md`, adjusted for 80/20:
   under Native AOT (`scripts/test-npgsql-aot.sh`).
 
 ## Phase 1: Delete and write ordering
-Status: Not started
+Status: Complete (2026-12-07, PR #41)
 
-- [ ] ADR-0007 (short): delete semantics, NHibernate parity (`ISession.Delete(entity)`). It covers:
+- [x] ADR-0007 (short): delete semantics, NHibernate parity (`ISession.Delete(entity)`). It covers:
   - a removed state in the tracker;
   - `Get` of a removed entity returns null within the session;
   - `Add` of a removed instance re-adds it;
   - deleting a new, unflushed entity cancels its insert;
   - a delete affecting 0 rows: an error or silent, decided with the Phase 4 version check in mind.
-- [ ] `ISession.Delete`/`DeleteAsync` (the async form only if it is needed for symmetry; Delete does no I/O), a `DeleteStatement` AST node and dialect
+- [x] `ISession.Delete`/`DeleteAsync` (the async form only if it is needed for symmetry; Delete does no I/O), a `DeleteStatement` AST node and dialect
   rendering, the generated key binding.
-- [ ] Flush ordering: inserts, then updates, then deletes, with a per-entity ordering hook for
+- [x] Flush ordering: inserts, then updates, then deletes, with a per-entity ordering hook for
   Phase 2's foreign keys. Keep batching and the implicit transaction intact.
-- [ ] Tests (fake database and PostgreSQL): delete of a loaded entity, of a new entity, and twice;
+- [x] Tests (fake database and PostgreSQL): delete of a loaded entity, of a new entity, and twice;
   `Get` after delete; delete inside and outside a transaction; failure rollback keeps the delete
   pending.
-- [ ] The sample deletes an order.
+- [x] The sample deletes an order.
 
 ### Verification Plan
 - Build 0/0; all tests pass; `scripts/test-npgsql-aot.sh` exit 0, 0 IL warnings.
@@ -61,7 +61,14 @@ Status: Not started
 - Get-by-id and load-modify-flush: `--compare main`, no regression (the tracker states changed).
 
 ### Phase Summary
-_(write when phase completes)_
+- ADR-0007 (Accepted). `ISession.Delete` marks for deletion with no I/O; tracker states Removed, Deleting and Gone; the DELETE and the identity-map removal use the tracked key. An altered identifier throws at flush and at `Delete`. `Delete` then `Add` of an instance the session never saw sends an INSERT.
+- Public `DeleteStatement` AST node and `ISqlDialect.Write(DeleteStatement, …)` (a break for third-party dialects and for `ISession` implementers).
+- `FlushOrder` owns the order: inserts, updates, then deletes in reverse, by a per-tracker `FlushRank` (0 until Phase 2). Each pending write carries its tracker.
+- Deviations: deleting an untracked instance sends no prior select; an identifier change with no other change is not detected; under `FlushMode.Manual` a query can return a removed entity.
+- Carried to Phase 2: a per-type rank cannot order a self-referencing FK or a cycle; a tracker created re-entrantly mid-flush may wait for the next flush; tombstone entries are never compacted.
+- Verification: build 0/0; tests 1921 total, 0 failed; AOT script exit 0, 0 IL warnings; mutation checks on the removed-state check and the altered-instance check fail tests. Reviews: backend, architecture and blind, three rounds. Implemented by Sonnet agents under Claude supervision (lite-opencode was unstable).
+- Benchmark (`--compare main`: get by id, identity-map hit, load-modify-flush): see `docs/benchmarks/` if it shows a regression.
+
 
 ## Phase 2: Many-to-one associations
 Status: Not started

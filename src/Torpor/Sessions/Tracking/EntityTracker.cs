@@ -550,7 +550,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
         switch (kind)
         {
             case WriteKind.Insert when state == EntryState.New:
-                write = new PendingWrite(index, WriteKind.Insert, default);
+                write = new PendingWrite(this, index, WriteKind.Insert, default);
 
                 return true;
             case WriteKind.Update when state == EntryState.Loaded:
@@ -559,11 +559,11 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
                     in _entries.SnapshotAt(index)
                 );
 
-                write = new PendingWrite(index, WriteKind.Update, changes);
+                write = new PendingWrite(this, index, WriteKind.Update, changes);
 
                 return !changes.IsEmpty;
             case WriteKind.Delete when state == EntryState.Removed:
-                write = new PendingWrite(index, WriteKind.Delete, default);
+                write = new PendingWrite(this, index, WriteKind.Delete, default);
 
                 return true;
             default:

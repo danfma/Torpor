@@ -37,17 +37,13 @@ internal struct PendingWriteCursor
 
             for (; _position < _order.Count; _position++)
             {
-                var tracker = _order.TrackerAt(kind, _position);
-                var write = tracker.NextWrite(kind, _nextEntry);
+                var write = _order.TrackerAt(kind, _position).NextWrite(kind, _nextEntry);
 
                 if (write.Exists)
                 {
                     _nextEntry = write.Index + 1;
 
-                    return write with
-                    {
-                        Tracker = tracker,
-                    };
+                    return write;
                 }
 
                 _nextEntry = 0;

@@ -159,7 +159,7 @@ public sealed class PendingWriteCursorTests
             {
                 if (kinds[index] == kind)
                 {
-                    return new PendingWrite(index, kind, default);
+                    return new PendingWrite(this, index, kind, default);
                 }
             }
 
