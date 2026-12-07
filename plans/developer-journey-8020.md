@@ -200,7 +200,7 @@ _(write when phase completes)_
 ## Phase 6: Multi-tenancy
 Status: Not started
 
-- [ ] ADR-0012: two models, both opt-in.
+- [ ] ADR-0013: two models, both opt-in.
   - **Database or schema per tenant:** a tenant resolver that picks the data source (or sets
     `search_path`) when a session opens; one compiled catalog shared by every tenant.
   - **`tenant_id` column:**
@@ -225,24 +225,30 @@ Status: Not started
 _(write when phase completes)_
 
 ## Phase 7: Hosting
-Status: Not started
+Status: Complete (2026-12-07)
 
-- [ ] `Torpor.Hosting` package (or an extension in an existing package, decided in a short ADR):
+- [x] `Torpor.Hosting` package (or an extension in an existing package, decided in a short ADR):
   `services.AddTorpor(...)` registers the `SessionFactory` (singleton) and an `ISession` per
   scope, plus the tenant resolver from Phase 6. It works under the generic host (worker/CLI), not only
   ASP.NET Core, and is Native AOT-safe (no reflection-based registration).
-- [ ] Tests and a worker sample (or the existing sample on the generic host).
+- [x] Tests and a worker sample (or the existing sample on the generic host).
 
 ### Verification Plan
 - Build 0/0; all tests pass; AOT publish of the hosted sample with 0 IL warnings.
 
 ### Phase Summary
-_(write when phase completes)_
+- ADR-0012 (Accepted; the hosting ADR took 0012, so multi-tenancy is ADR-0013 and compiled LINQ ADR-0014). New `Torpor.Hosting` package, dependent only on the DI and Hosting abstractions.
+- `services.AddTorpor(provider | Func<IServiceProvider, DatabaseProvider>, register, options)`: `SessionFactory` singleton, `ISession` scoped and disposed with its scope (an open transaction rolls back; disposing never commits); no reflection, AOT-safe; a second call throws.
+- Mapping validation at host start through `IHostedLifecycleService.StartingAsync` (before other hosted services; opt-out option); a guard refuses resolving `ISession` from the root provider (guaranteed for Microsoft.Extensions.DependencyInjection); `DefaultFlushMode` option.
+- Deviation from the plan: the tenant resolver is deferred to Phase 6, which defines the tenant port in the core (it must work without DI); Hosting will resolve it per scope.
+- The Ordering sample runs on the generic host: one `BackgroundService` runs each walkthrough step (constructor-injected `ISession`) in its own async scope; every cross-session database check of the earlier walkthrough was kept.
+- Verification: build 0/0; tests 2408 total, 0 failed; pack 0 (incl. `Torpor.Hosting`); AOT script exit 0, 0 IL warnings. Mutations: `ISession` as singleton, startup validator off, async dispose via sync path — each fails tests. Implemented with opencode (GPT-5.6 Sol) under Claude supervision; reviews: backend, architecture, two blind rounds.
+
 
 ## Phase 8: Compiled LINQ
 Status: Not started
 
-- [ ] ADR-0013: `session.Query<T>().Where(o => o.Status == x)...` rewritten at compile time by an
+- [ ] ADR-0014: `session.Query<T>().Where(o => o.Status == x)...` rewritten at compile time by an
   interceptor into Phase 5's criteria (no expression trees at run time).
   - the supported subset;
   - the diagnostics for what it can't translate;
