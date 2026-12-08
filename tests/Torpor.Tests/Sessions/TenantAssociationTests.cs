@@ -243,6 +243,79 @@ public sealed class TenantAssociationTests
         await Assert.That(session.Get<TenantItem, int>(7)).IsSameReferenceAs(child);
     }
 
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task NewParentWithUnsetTenantIsAdmittedInEitherAddOrder(bool childFirst)
+    {
+        var database = new TenantRows();
+        using var session = database.Factory.OpenSession(TenantIdentifier.From(Tenant));
+        var basket = TenantBasket.Create(5);
+        var item = TenantItem.Create(7);
+        item.PlaceIn(basket);
+
+        if (childFirst)
+        {
+            session.Add(item);
+            session.Add(basket);
+        }
+        else
+        {
+            session.Add(basket);
+            session.Add(item);
+        }
+
+        session.Flush();
+
+        await Assert.That(item.Tenant).IsEqualTo(Tenant);
+        await Assert.That(basket.Tenant).IsEqualTo(Tenant);
+        await Assert.That(database.Deletes.Count).IsEqualTo(2);
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ReferenceToNeverAddedParentFailsClosedAtFlush(bool asynchronous)
+    {
+        var database = new TenantRows();
+        using var session = database.Factory.OpenSession(TenantIdentifier.From(Tenant));
+        var basket = TenantBasket.Create(5);
+        var item = TenantItem.Create(7);
+        item.PlaceIn(basket);
+        session.Add(item);
+
+        await Assert
+            .That(async () =>
+            {
+                if (asynchronous)
+                {
+                    await session.FlushAsync();
+                }
+                else
+                {
+                    session.Flush();
+                }
+            })
+            .ThrowsExactly<TenantMismatchException>()
+            .WithMessageContaining("during flush");
+
+        await Assert.That(basket.Tenant).IsEqualTo(Guid.Empty);
+        await Assert.That(database.Texts.Count).IsEqualTo(0);
+        await Assert.That(database.Deletes.Count).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task DeleteOfChildWithUnsetParentTenantStaysRefused()
+    {
+        var database = new TenantRows();
+        using var session = database.Factory.OpenSession(TenantIdentifier.From(Tenant));
+        var item = TenantItem.Create(7, Tenant);
+        item.PlaceIn(TenantBasket.Create(5));
+
+        await Assert.That(() => session.Delete(item)).ThrowsExactly<TenantMismatchException>();
+        await Assert.That(database.Texts.Count).IsEqualTo(0);
+    }
+
     private sealed class TenantRows
     {
         public TenantRows()
