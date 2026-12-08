@@ -39,6 +39,11 @@ internal static class TorporNames
 
     public const string DeclaredOn = "DeclaredOn";
 
+    public const string Generated = "Generated";
+
+    /// <summary>Parameter of <c>Generated</c>.</summary>
+    public const string GenerationParameter = "generation";
+
     /// <summary>Parameter of <c>Schema</c>, <c>Table</c> and <c>Column</c>.</summary>
     public const string NameParameter = "name";
 
@@ -71,6 +76,9 @@ internal static class TorporNames
         type.MetadataName == "NullableColumnConversion"
         && IsMappingNamespace(type.ContainingNamespace);
 
+    public static bool IsVersionMapping(INamedTypeSymbol type) =>
+        IsMappingType(type, "VersionMapping`1");
+
     public static bool IsReferenceMapping(INamedTypeSymbol type) =>
         IsMappingType(type, "ReferenceMapping`2");
 
@@ -80,6 +88,7 @@ internal static class TorporNames
     /// <summary>Whether a method is one the chain of a column, a reference or a collection can continue with.</summary>
     public static bool IsColumnModifier(INamedTypeSymbol type) =>
         IsColumnMapping(type)
+        || IsVersionMapping(type)
         || IsNullableColumnConversion(type)
         || IsReferenceMapping(type)
         || IsOneToManyMapping(type);

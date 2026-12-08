@@ -47,3 +47,6 @@ TORP0041 | Torpor.Mapping | Error | Invalid TenantId type or converter
 TORP0042 | Torpor.Mapping | Error | More than one TenantId
 TORP0043 | Torpor.Mapping | Error | Global-to-tenant association
 TORP0044 | Torpor.Mapping | Error | More than one Schema
+TORP0045 | Torpor.Mapping | Error | Invalid generated version
+TORP0046 | Torpor.Mapping | Error | A system column is mapped as a writable column
+TORP0047 | Torpor.Mapping | Error | The version Generated argument is not a constant of VersionGeneration
