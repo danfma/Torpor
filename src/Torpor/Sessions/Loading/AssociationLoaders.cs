@@ -50,11 +50,14 @@ public sealed class AssociationLoaders : ICollectionLoaders
             associations.OneToMany.Length == 0 ? [] : new object?[associations.OneToMany.Length];
     }
 
-    /// <summary>Tells the loaders which tracker holds the owners they batch over; the tracker calls it as it is created.</summary>
-    internal void BindOwners(ICollectionOwners owners) => _owners = owners;
-
     /// <summary>Gets whether the entity type has collection edges: the session's pass over its entities is needed.</summary>
     internal bool HasCollections => _collections.Length > 0;
+
+    /// <summary>Gets the edges these loaders serve, against which a fetch descriptor is validated.</summary>
+    internal EntityAssociations Associations => _associations;
+
+    /// <summary>Tells the loaders which tracker holds the owners they batch over; the tracker calls it as it is created.</summary>
+    internal void BindOwners(ICollectionOwners owners) => _owners = owners;
 
     /// <summary>Gets the loader of one many-to-one reference of the entity, creating it on first use.</summary>
     /// <typeparam name="TTarget">The target entity.</typeparam>
@@ -90,6 +93,9 @@ public sealed class AssociationLoaders : ICollectionLoaders
     /// The entity has no collection at <paramref name="index"/>, or its loader was created for another child type.
     /// </exception>
     public CollectionLoader<TChild> Collection<TChild>(int index)
+        where TChild : class => CollectionOf<TChild>(index);
+
+    private SessionCollectionLoader<TChild> CollectionOf<TChild>(int index)
         where TChild : class
     {
         if (
@@ -104,15 +110,19 @@ public sealed class AssociationLoaders : ICollectionLoaders
         return _collections[index] switch
         {
             null => CreateCollection<TChild>(session, support, index),
-            CollectionLoader<TChild> loader => loader,
+            SessionCollectionLoader<TChild> loader => loader,
             var other => throw WrongCollectionType<TChild>(index, other),
         };
     }
 
+    /// <summary>Creates the fetch of the collection at <paramref name="index"/> for one query call (ADR-0017).</summary>
+    internal CollectionFetch Fetch<TChild>(int index)
+        where TChild : class => CollectionOf<TChild>(index).Fetch();
+
     bool ICollectionLoaders.Holds(int index, object loader) =>
         (uint)index < (uint)_collections.Length && ReferenceEquals(_collections[index], loader);
 
-    private CollectionLoader<TChild> CreateCollection<TChild>(
+    private SessionCollectionLoader<TChild> CreateCollection<TChild>(
         ICollectionSource session,
         CollectionSupport support,
         int index

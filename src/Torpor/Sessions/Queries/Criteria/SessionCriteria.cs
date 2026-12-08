@@ -4,7 +4,9 @@ using System.Data;
 using System.Data.Common;
 using System.Threading;
 using System.Threading.Tasks;
+using Torpor.Sessions.Associations;
 using Torpor.Sessions.Flushing;
+using Torpor.Sessions.Loading;
 using Torpor.Sessions.Tracking;
 using Torpor.Sql;
 using Torpor.Sql.Binding;
@@ -37,15 +39,25 @@ internal sealed class SessionCriteria<TEntity>(
 
     public ICriteria<TEntity> Take(int count) => Bind(definition.Take(count));
 
+    public ICriteria<TEntity> Fetch(Association<TEntity> association)
+    {
+        ArgumentNullException.ThrowIfNull(association);
+        association.Validate(definition.Shape, tracker.Loaders.Associations);
+
+        return Bind(definition.Fetch(association));
+    }
+
     public IList<TEntity> List()
     {
         EnsureRunnable();
-        var staged = EntityQueryRun.Stages(origin);
 
-        return EntityQueryRun.Run<
+        var fetches = FetchesOfCall();
+
+        return FetchingQueryRun.Run<
+            TEntity,
             IList<TEntity>,
             EntityList<TEntity, EntityRows<TEntity, OrderedColumns>>
-        >(origin, Prepare(definition.Select), new(new(tracker, default, staged)), staged);
+        >(origin, Prepare(definition.Select), new(new(tracker, default, false)), fetches);
     }
 
     public ValueTask<IList<TEntity>> ListAsync(CancellationToken cancellationToken = default)
@@ -57,16 +69,17 @@ internal sealed class SessionCriteria<TEntity>(
             return ValueTask.FromCanceled<IList<TEntity>>(cancellationToken);
         }
 
-        var staged = EntityQueryRun.Stages(origin);
+        var fetches = FetchesOfCall();
 
-        return EntityQueryRun.RunAsync<
+        return FetchingQueryRun.RunAsync<
+            TEntity,
             IList<TEntity>,
             EntityList<TEntity, EntityRows<TEntity, OrderedColumns>>
         >(
             origin,
             Prepare(definition.Select),
-            new(new(tracker, default, staged)),
-            staged,
+            new(new(tracker, default, false)),
+            fetches,
             cancellationToken
         );
     }
@@ -74,12 +87,14 @@ internal sealed class SessionCriteria<TEntity>(
     public TEntity? UniqueResult()
     {
         EnsureRunnable();
-        var staged = EntityQueryRun.Stages(origin);
 
-        return EntityQueryRun.Run<
+        var fetches = FetchesOfCall();
+
+        return FetchingQueryRun.Run<
+            TEntity,
             TEntity?,
             UniqueEntity<TEntity, EntityRows<TEntity, OrderedColumns>>
-        >(origin, Prepare(definition.Select), new(new(tracker, default, staged)), staged);
+        >(origin, Prepare(definition.Select), new(new(tracker, default, false)), fetches);
     }
 
     public ValueTask<TEntity?> UniqueResultAsync(CancellationToken cancellationToken = default)
@@ -91,16 +106,17 @@ internal sealed class SessionCriteria<TEntity>(
             return ValueTask.FromCanceled<TEntity?>(cancellationToken);
         }
 
-        var staged = EntityQueryRun.Stages(origin);
+        var fetches = FetchesOfCall();
 
-        return EntityQueryRun.RunAsync<
+        return FetchingQueryRun.RunAsync<
+            TEntity,
             TEntity?,
             UniqueEntity<TEntity, EntityRows<TEntity, OrderedColumns>>
         >(
             origin,
             Prepare(definition.Select),
-            new(new(tracker, default, staged)),
-            staged,
+            new(new(tracker, default, false)),
+            fetches,
             cancellationToken
         );
     }
@@ -137,6 +153,26 @@ internal sealed class SessionCriteria<TEntity>(
 
     private SessionCriteria<TEntity> Bind(CriteriaDefinition<TEntity> next) =>
         new(origin, tracker, dialect, binder, next);
+
+    /// <summary>The fetches of one call, in call order, each with its own state.</summary>
+    private CollectionFetch[] FetchesOfCall()
+    {
+        if (definition.Fetches.Length == 0)
+        {
+            return [];
+        }
+
+        var fetches = new CollectionFetch[definition.Fetches.Length];
+
+        for (var i = 0; i < fetches.Length; i++)
+        {
+            fetches[i] = definition
+                .Fetches[i]
+                .Accept(new AssociationFetch<TEntity>(tracker.Loaders));
+        }
+
+        return fetches;
+    }
 
     private void EnsureRunnable()
     {

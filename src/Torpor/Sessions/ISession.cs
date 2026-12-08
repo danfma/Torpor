@@ -5,6 +5,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
+using Torpor.Sessions.Associations;
 using Torpor.Sessions.Queries;
 using Torpor.Sessions.Queries.Criteria;
 
@@ -45,7 +46,7 @@ namespace Torpor.Sessions;
 /// <para>
 /// The session never reopens its connection. Once the connection that opened is no longer open
 /// (the server ended it, or the network failed), every operation that needs it, a
-/// <see cref="Get{TEntity, TId}"/> that misses the identity map, a flush with pending writes or
+/// <see cref="Get{TEntity, TId}(TId)"/> that misses the identity map, a flush with pending writes or
 /// <see cref="BeginTransaction"/>, throws <see cref="InvalidOperationException"/> before any I/O.
 /// The session is not discarded: identity-map hits and <see cref="Add{TEntity}"/> keep working,
 /// and a refused write stays pending. Dispose it and open a new one to reach the database again.
@@ -132,7 +133,7 @@ public interface ISession : IDisposable, IAsyncDisposable
     /// converter) included, faults the returned task. A cancelled token yields a cancelled task,
     /// even on a hit. A driver error inside an explicit transaction makes it rollback-only, and a
     /// row read before a failed close stays tracked outside one, as in
-    /// <see cref="Get{TEntity, TId}"/>.
+    /// <see cref="Get{TEntity, TId}(TId)"/>.
     /// </remarks>
     /// <typeparam name="TEntity">The entity type.</typeparam>
     /// <typeparam name="TId">The identifier type of <typeparamref name="TEntity"/>'s mapping.</typeparam>
@@ -147,6 +148,43 @@ public interface ISession : IDisposable, IAsyncDisposable
     /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
     ValueTask<TEntity?> GetAsync<TEntity, TId>(
         TId id,
+        CancellationToken cancellationToken = default
+    )
+        where TEntity : class
+        where TId : notnull, IEquatable<TId>;
+
+    /// <summary>
+    /// Gets an entity by identifier with one association loaded (ADR-0017, Decision 5): <c>Get</c>,
+    /// then what the first access of <paramref name="fetch"/> would do, done eagerly. A tracked
+    /// entity's uninitialized collection is initialized as <see cref="Initialize{TElement}"/> does;
+    /// an untracked entity is read with its collection in one call, and neither is tracked unless
+    /// both statements succeeded. It never flushes.
+    /// </summary>
+    /// <typeparam name="TEntity">The entity.</typeparam>
+    /// <typeparam name="TId">The identifier.</typeparam>
+    /// <param name="id">The identifier.</param>
+    /// <param name="fetch">A generated descriptor of the entity, from <c>&lt;Stem&gt;Associations</c>.</param>
+    /// <returns>The entity, or <see langword="null"/> when no row has the identifier or it was deleted in this session.</returns>
+    /// <exception cref="ArgumentException">The descriptor does not describe the entity as the session compiled it.</exception>
+    [SuppressMessage(
+        "Naming",
+        "CA1716:Identifiers should not match keywords",
+        Justification = "ADR-0017 Decision 5 names it Get, as the Get it extends; Torpor targets C# consumers."
+    )]
+    TEntity? Get<TEntity, TId>(TId id, Association<TEntity> fetch)
+        where TEntity : class
+        where TId : notnull, IEquatable<TId>;
+
+    /// <summary>Gets an entity with one association loaded, asynchronously; see <see cref="Get{TEntity, TId}(TId, Association{TEntity})"/>.</summary>
+    /// <typeparam name="TEntity">The entity.</typeparam>
+    /// <typeparam name="TId">The identifier.</typeparam>
+    /// <param name="id">The identifier.</param>
+    /// <param name="fetch">A generated descriptor of the entity.</param>
+    /// <param name="cancellationToken">Cancels the statements; a cancelled token returns a cancelled task before any command.</param>
+    /// <returns>The entity, or <see langword="null"/>.</returns>
+    ValueTask<TEntity?> GetAsync<TEntity, TId>(
+        TId id,
+        Association<TEntity> fetch,
         CancellationToken cancellationToken = default
     )
         where TEntity : class

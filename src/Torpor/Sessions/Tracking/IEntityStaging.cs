@@ -26,4 +26,15 @@ internal interface IEntityStaging
     /// No set is open, or a staged key is tracked already; then nothing is published.
     /// </exception>
     void PublishStaged();
+
+    /// <summary>
+    /// Runs every check <see cref="PublishStaged"/> makes, without publishing: a set is open, no
+    /// staged key is tracked already, and every staged entity belongs to the session's tenant
+    /// (ADR-0017, Decision 8). The set stays open.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">A check failed.</exception>
+    void ThrowIfUnpublishable();
+
+    /// <summary>Tracks every staged entity of a set <see cref="ThrowIfUnpublishable"/> accepted, then closes it.</summary>
+    void PublishValidated();
 }

@@ -5,7 +5,7 @@ using Torpor.Sql;
 namespace Torpor.Sessions.Queries;
 
 /// <summary>Shape-ordered rows bypass the native SQL text-keyed column-map cache.</summary>
-internal readonly struct EntityRows<TEntity, TColumns>(
+internal struct EntityRows<TEntity, TColumns>(
     EntityTracker<TEntity> tracker,
     TColumns columns,
     bool staged
@@ -13,12 +13,16 @@ internal readonly struct EntityRows<TEntity, TColumns>(
     where TEntity : class
     where TColumns : struct, IColumnMap
 {
-    public IEntityStaging Staging => tracker;
+    private bool _staged = staged;
+
+    public readonly IEntityStaging Staging => tracker;
+
+    public void Stage(bool stages) => _staged = stages;
 
     public void Begin(DbDataReader reader) { }
 
-    public TEntity Read(DbDataReader reader) =>
-        staged
+    public readonly TEntity Read(DbDataReader reader) =>
+        _staged
             ? tracker.MaterializeStaged(reader, columns, out _)
             : tracker.Materialize(reader, columns, out _);
 }

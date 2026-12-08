@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using Torpor.Sessions.Associations;
 
 namespace Torpor.Sessions.Queries.Criteria;
 
@@ -26,6 +27,17 @@ public interface ICriteria<TEntity>
     /// <summary>Replaces the maximum row count; rejects negatives.</summary>
     /// <remarks>Paging without ordering is permitted but nondeterministic. Use a unique tie-breaker for stable pages.</remarks>
     ICriteria<TEntity> Take(int count);
+
+    /// <summary>
+    /// Loads <paramref name="association"/> of every returned entity with the result (ADR-0017,
+    /// Decision 5): after the entities' statement, one statement for the collections of all of them,
+    /// filled before the call returns. Paging applies to the entities only; <c>Count</c> ignores it;
+    /// fetching the same association twice is one fetch.
+    /// </summary>
+    /// <param name="association">A generated descriptor of the entity, from <c>&lt;Stem&gt;Associations</c>.</param>
+    /// <returns>A new criteria with the fetch.</returns>
+    /// <exception cref="System.ArgumentException">The descriptor does not describe this entity as the session compiled it.</exception>
+    ICriteria<TEntity> Fetch(Association<TEntity> association);
 
     /// <summary>Returns tracked entities in database row order.</summary>
     IList<TEntity> List();

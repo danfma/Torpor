@@ -439,6 +439,33 @@ public sealed class SessionGeneratedVersionTests
         await Assert.That(scenario.Database.WriteNonQueries).IsEqualTo(2);
     }
 
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AQueryFetchHydratesTheChildsDatabaseGeneratedVersion(SessionApi api)
+    {
+        var scenario = Scenario();
+        await using var session = scenario.Factory.OpenSession();
+
+        scenario.Database.ReturnsRow(BoardRow(Loaded));
+
+        scenario.Database.ReturnsRow([
+            ("id", SecondId),
+            ("title", "Card"),
+            ("xmin", Loaded - 1),
+            ("board_id", Id),
+        ]);
+
+        var query = session.Query<Board>().Fetch(BoardAssociations.Cards);
+        var boards = api == SessionApi.Sync ? query.List() : await query.ListAsync();
+        var child = boards.Single().Cards.Single();
+
+        await Assert.That(boards.Single().RowVersion).IsEqualTo(Loaded);
+        await Assert.That(child.RowVersion).IsEqualTo(Loaded - 1);
+        await Assert.That(session.Get<Card, Guid>(SecondId)).IsSameReferenceAs(child);
+        await Assert.That(scenario.Database.Commands).Count().IsEqualTo(2);
+    }
+
     private static void MissingVersion(FakeDatabase database, int how)
     {
         switch (how)

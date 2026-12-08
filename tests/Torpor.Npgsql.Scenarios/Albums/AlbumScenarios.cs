@@ -179,6 +179,92 @@ public abstract class AlbumScenarios
     [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
+    public async Task APageOfTwoAlbumsFetchesAllThreeTracksOfEachInOneMoreStatement(SessionApi api)
+    {
+        await using var scenario = NpgsqlScenario.Open(_database);
+        var ids = Enumerable.Range(0, 3).Select(_ => Guid.NewGuid()).ToArray();
+
+        for (var i = 0; i < ids.Length; i++)
+        {
+            await scenario.Albums.InsertAlbumAsync(ids[i], $"Fetched {i}");
+
+            for (var track = 0; track < 3; track++)
+            {
+                await scenario.Albums.InsertTrackAsync(
+                    Guid.NewGuid(),
+                    $"Track {i}.{track}",
+                    ids[i]
+                );
+            }
+        }
+
+        await using var session = scenario.Factory.OpenSession();
+
+        var query = session
+            .Query<Album>()
+            .Where(AlbumColumns.Id.In(ids[0], ids[1], ids[2]))
+            .OrderBy(AlbumColumns.Title)
+            .Take(2)
+            .Fetch(AlbumAssociations.Tracks);
+
+        var albums = api == SessionApi.Async ? await query.ListAsync() : query.List();
+
+        await Assert
+            .That(string.Join(",", albums.Select(album => album.Id)))
+            .IsEqualTo(string.Join(",", ids.Take(2)));
+
+        foreach (var album in albums)
+        {
+            await Assert.That(LazyCollections.IsInitialized(album.Tracks)).IsTrue();
+            await Assert.That(album.Tracks.Count()).IsEqualTo(3);
+        }
+
+        var trackStatements = scenario
+            .Statements.Split('\n')
+            .Where(statement => statement.Contains("FROM \"tracks\""))
+            .ToArray();
+
+        await Assert.That(trackStatements.Length).IsEqualTo(1);
+        await Assert.That(trackStatements[0]).Contains("\"album_id\" = ANY($1)");
+        await Assert.That(trackStatements[0]).DoesNotContain("LIMIT");
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task GetWithAFetchedCollectionReadsTheAlbumAndItsTracksInTwoStatements(
+        SessionApi api
+    )
+    {
+        await using var scenario = NpgsqlScenario.Open(_database);
+        var id = Guid.NewGuid();
+
+        await scenario.Albums.InsertAlbumAsync(id, "Fetched by id");
+        await scenario.Albums.InsertTrackAsync(Guid.NewGuid(), "One", id);
+        await scenario.Albums.InsertTrackAsync(Guid.NewGuid(), "Two", id);
+
+        await using var session = scenario.Factory.OpenSession();
+
+        var album =
+            api == SessionApi.Async
+                ? await session.GetAsync(id, AlbumAssociations.Tracks)
+                : session.Get(id, AlbumAssociations.Tracks);
+
+        await Assert.That(LazyCollections.IsInitialized(album!.Tracks)).IsTrue();
+        await Assert.That(album.Tracks.Count()).IsEqualTo(2);
+
+        var statements = scenario
+            .Statements.Split('\n')
+            .Where(statement => statement.Contains("SELECT"))
+            .ToArray();
+
+        await Assert.That(statements.Length).IsEqualTo(2);
+        await Assert.That(statements[1]).Contains("\"album_id\" = $1");
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
     public async Task ACollectionInitializedAfterItsOwnerChangedMergesTheQueuedTrackAndWritesOnlyTheChanges(
         SessionApi api
     )

@@ -78,12 +78,19 @@ public static class LoadingVerification
         await Measure(table, counter, name, "Torpor", expected, () =>
             torpor.ChildrenOfOneAsync(id)
         );
+
+        await Measure(table, counter, name, "TorporFetch", expected, () =>
+            torpor.ChildrenOfOneFetchAsync(id)
+        );
+
         await Measure(table, counter, name, "NpgsqlJoin", expected, () =>
             hand.ChildrenOfOneJoinAsync(id.Value)
         );
+
         await Measure(table, counter, name, "NpgsqlBatch", expected, () =>
             hand.ChildrenOfOneBatchAsync(id.Value)
         );
+
         await Measure(table, counter, name, "NpgsqlLazy", expected, () =>
             hand.ChildrenOfOneLazyAsync(id.Value)
         );
@@ -107,15 +114,23 @@ public static class LoadingVerification
         await Measure(table, counter, name, "Torpor", expected, () =>
             torpor.ChildrenOfManyAsync(ids)
         );
+
+        await Measure(table, counter, name, "TorporFetch", expected, () =>
+            torpor.ChildrenOfManyFetchAsync(ids)
+        );
+
         await Measure(table, counter, name, "NpgsqlJoin", expected, () =>
             hand.ChildrenOfManyJoinAsync(guids)
         );
+
         await Measure(table, counter, name, "NpgsqlBatch", expected, () =>
             hand.ChildrenOfManyBatchAsync(guids)
         );
+
         await Measure(table, counter, name, "NpgsqlAny", expected, () =>
             hand.ChildrenOfManyAnyAsync(guids)
         );
+
         await Measure(table, counter, name, "NpgsqlLazy", expected, () =>
             hand.ChildrenOfManyLazyAsync(guids)
         );

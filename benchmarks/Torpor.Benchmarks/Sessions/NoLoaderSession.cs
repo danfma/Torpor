@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Sessions.Collections;
 using Torpor.Sessions.Loading;
+using Torpor.Sessions.Tracking;
 
 namespace Torpor.Benchmarks.Sessions;
 
@@ -33,6 +34,19 @@ internal sealed class NoLoaderSession : ILoaderSession
     public void ThrowIfCannotLoad() => throw new NotSupportedException(Refusal);
 
     public List<TChild>[] ReadChildrenBatch<TChild>(CollectionBatchRequest request)
+        where TChild : class => throw new NotSupportedException(Refusal);
+
+    public List<TChild>[] FetchChildren<TChild>(
+        CollectionBatchRequest request,
+        CallStaging? staging
+    )
+        where TChild : class => throw new NotSupportedException(Refusal);
+
+    public ValueTask<List<TChild>[]> FetchChildrenAsync<TChild>(
+        CollectionBatchRequest request,
+        CallStaging? staging,
+        CancellationToken cancellationToken
+    )
         where TChild : class => throw new NotSupportedException(Refusal);
 
     public ValueTask<List<TChild>[]> ReadChildrenBatchAsync<TChild>(

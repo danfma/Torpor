@@ -42,6 +42,32 @@ public sealed class TorporLoading(SessionFactory sessions)
         return sum;
     }
 
+    /// <summary>(a) with a fetch: <c>GetAsync(id, OrderAssociations.Lines)</c> (ADR-0017, Decision 5).</summary>
+    public async Task<int> ChildrenOfOneFetchAsync(OrderId id)
+    {
+        await using var session = sessions.OpenSession();
+
+        var order = await session.GetAsync(id, OrderAssociations.Lines)
+            ?? throw new InvalidOperationException($"Order {id.Value} is not seeded.");
+
+        return order.Lines.Sum(line => line.Quantity);
+    }
+
+    /// <summary>(b) with a fetch: the same criteria with <c>Fetch(OrderAssociations.Lines)</c>.</summary>
+    public async Task<int> ChildrenOfManyFetchAsync(OrderId[] ids)
+    {
+        await using var session = sessions.OpenSession();
+
+        var orders = await session
+            .Query<Order>()
+            .Where(OrderColumns.Id.In(ids))
+            .OrderBy(OrderColumns.Id)
+            .Fetch(OrderAssociations.Lines)
+            .ListAsync();
+
+        return orders.Sum(order => order.Lines.Sum(line => line.Quantity));
+    }
+
     /// <summary>Lists orders by a criteria query, then reads each one's customer (loaded on first use).</summary>
     public async Task<int> ParentsOfManyAsync(OrderId[] ids)
     {

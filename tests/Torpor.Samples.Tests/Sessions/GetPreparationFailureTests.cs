@@ -1,6 +1,7 @@
 using System;
 using System.Threading.Tasks;
 using Ordering.Domain.Orders;
+using Ordering.Persistence.Orders;
 using Torpor.Samples.Tests.Sessions.Fakes;
 
 namespace Torpor.Samples.Tests.Sessions;
@@ -36,6 +37,25 @@ public sealed class GetPreparationFailureTests
         await using var session = scenario.Factory.OpenSession();
 
         var pending = session.GetAsync<Order, OrderId>(OrderId.From(Id));
+
+        await Assert.That(pending.IsFaulted).IsTrue();
+
+        await Assert
+            .That(async () => await pending)
+            .Throws<InvalidOperationException>()
+            .WithMessage("Injected bind failure.");
+
+        await Assert.That(scenario.Database.StatementsDisposed).IsEqualTo(1);
+        await Assert.That(scenario.Database.Events).IsEqualTo("");
+    }
+
+    [Test]
+    public async Task AnAsyncGetWithFetchFaultsItsTaskWhenTheIdentifierBindingFails()
+    {
+        var scenario = new SessionScenario(binder: new FailingBinder());
+        await using var session = scenario.Factory.OpenSession();
+
+        var pending = session.GetAsync(OrderId.From(Id), OrderAssociations.Lines);
 
         await Assert.That(pending.IsFaulted).IsTrue();
 

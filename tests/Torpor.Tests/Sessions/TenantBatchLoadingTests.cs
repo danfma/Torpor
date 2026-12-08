@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Data;
+using System.Data.Common;
 using System.Linq;
 using System.Threading.Tasks;
 using Torpor.Sessions;
@@ -65,6 +66,28 @@ public sealed class TenantBatchLoadingTests
         await Assert.That(tracked[0].Items.Single().Id).IsEqualTo(10);
     }
 
+    [Test]
+    public async Task ACriteriaFetchBindsTheTenantAfterTheKeysOfTheReturnedParents()
+    {
+        var database = new BasketRows();
+        using var session = database.Factory.OpenSession(TenantIdentifier.From(Tenant));
+
+        var baskets = session.Query<TenantBasket>().Fetch(TenantBasketAssociations.Items).List();
+
+        await Assert.That(database.Texts).Count().IsEqualTo(2);
+
+        await Assert
+            .That(database.Texts[1])
+            .Contains("\"basket_id\" = ANY($1) AND \"tenant_id\" = $2");
+
+        await Assert.That(database.Binder.Calls[^2]).IsEqualTo("AddArray<Int32>(1,2)");
+        await Assert.That(database.Binder.Calls[^1]).IsEqualTo($"Add<Guid>({Tenant})");
+        await Assert.That(LazyCollections.IsInitialized(baskets[0].Items)).IsTrue();
+        await Assert.That(LazyCollections.IsInitialized(baskets[1].Items)).IsTrue();
+        await Assert.That(baskets[0].Items.Single().Id).IsEqualTo(10);
+        await Assert.That(baskets[1].Items).IsEmpty();
+    }
+
     private sealed class BasketRows
     {
         public BasketRows()
@@ -95,7 +118,7 @@ public sealed class TenantBatchLoadingTests
 
         public List<string> Texts { get; } = [];
 
-        private DataTableReader Read(System.Data.Common.DbCommand command)
+        private DataTableReader Read(DbCommand command)
         {
             Texts.Add(command.CommandText);
 
@@ -107,7 +130,16 @@ public sealed class TenantBatchLoadingTests
             if (command.CommandText.Contains("tenant_baskets", StringComparison.Ordinal))
             {
                 table.Columns.Add("lookup_id", typeof(int));
-                table.Rows.Add(KeyOfGet(), Tenant, 1);
+
+                if (command.CommandText.Contains("\"id\" = $1", StringComparison.Ordinal))
+                {
+                    table.Rows.Add(KeyOfGet(), Tenant, 1);
+                }
+                else
+                {
+                    table.Rows.Add(1, Tenant, 1);
+                    table.Rows.Add(2, Tenant, 1);
+                }
             }
             else
             {

@@ -1,0 +1,9 @@
+namespace Torpor.Sessions.Associations;
+
+/// <summary>A typed port for association operations; descriptors depend on no session implementation.</summary>
+internal interface IAssociationVisitor<TEntity, out TResult>
+    where TEntity : class
+{
+    TResult OneToMany<TChild>(OneToManyAssociation<TEntity, TChild> association)
+        where TChild : class;
+}

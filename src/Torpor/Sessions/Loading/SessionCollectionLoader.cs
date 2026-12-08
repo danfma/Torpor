@@ -48,6 +48,16 @@ internal sealed class SessionCollectionLoader<TChild> : CollectionLoader<TChild>
         _owners = owners;
     }
 
+    /// <summary>Creates the fetch of this edge for one query call (ADR-0017, Decision 5).</summary>
+    /// <returns>A fetch whose bags are this loader's.</returns>
+    internal CollectionFetch Fetch() =>
+        new CollectionFetch<TChild>(
+            _source,
+            this,
+            _field,
+            new FetchSelects(_select, _arraySelect, _foreignKeyColumn, _ownerKey)
+        );
+
     internal override bool IsLoadedBy(object session) => ReferenceEquals(_source, session);
 
     internal override void ThrowIfDisconnected(object owner)

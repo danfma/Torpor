@@ -40,6 +40,9 @@ public class ChildrenOfOneBenchmarks : LoadingBenchmarks
     public Task<int> Torpor() => Stores.TorporLoading.ChildrenOfOneAsync(_id);
 
     [Benchmark]
+    public Task<int> TorporFetch() => Stores.TorporLoading.ChildrenOfOneFetchAsync(_id);
+
+    [Benchmark]
     public Task<int> NpgsqlJoin() => Stores.Npgsql.ChildrenOfOneJoinAsync(_guid);
 
     [Benchmark]
@@ -72,6 +75,9 @@ public class ChildrenOfManyBenchmarks : LoadingBenchmarks
 
     [Benchmark(Baseline = true)]
     public Task<int> Torpor() => Stores.TorporLoading.ChildrenOfManyAsync(_ids);
+
+    [Benchmark]
+    public Task<int> TorporFetch() => Stores.TorporLoading.ChildrenOfManyFetchAsync(_ids);
 
     [Benchmark]
     public Task<int> NpgsqlJoin() => Stores.Npgsql.ChildrenOfManyJoinAsync(_guids);

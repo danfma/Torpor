@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using Torpor.Sessions;
 using Torpor.Sessions.Associations;
 using Torpor.Sessions.Loading;
+using Torpor.Sessions.Tracking;
 
 namespace Torpor.Tests.Sessions;
 
@@ -135,6 +136,21 @@ public sealed class AssociationLoadersTests
             throw new NotSupportedException("This session loads no collection.");
 
         public List<TChild>[] ReadChildrenBatch<TChild>(CollectionBatchRequest request)
+            where TChild : class =>
+            throw new NotSupportedException("This session loads no collection.");
+
+        public List<TChild>[] FetchChildren<TChild>(
+            CollectionBatchRequest request,
+            CallStaging? staging
+        )
+            where TChild : class =>
+            throw new NotSupportedException("This session loads no collection.");
+
+        public ValueTask<List<TChild>[]> FetchChildrenAsync<TChild>(
+            CollectionBatchRequest request,
+            CallStaging? staging,
+            CancellationToken cancellationToken
+        )
             where TChild : class =>
             throw new NotSupportedException("This session loads no collection.");
 

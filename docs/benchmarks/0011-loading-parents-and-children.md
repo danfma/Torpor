@@ -219,3 +219,38 @@ two round trips: only `Get` with a fetch (not built) would make it one.
 **No-regression gate** (same flags, same sandbox): `GetByIdBenchmarks.Torpor` 117.3 µs ± 9.8 µs, 5.09 KB
 (baseline 117 µs ± 9, 5.0 KB): unchanged. `LoadManyByIdBenchmarks.Torpor` Count=10: 944 µs ± 73 µs,
 25.12 KB (baseline 1.04 ms ± 136 µs, 25.1 KB): unchanged within spread.
+
+## After: query-level fetch of collections (ADR-0017 slice 3; same sandbox, same command)
+
+Measured on 2026-12-08, one launch (`scripts/run-benchmarks.sh --filter '*ChildrenOfOneBenchmarks*'
+'*ChildrenOfManyBenchmarks*' --launchCount 1 --warmupCount 5 --iterationCount 12`), decided before the
+run and run once. New contender `TorporFetch`: (a) `GetAsync(id, OrderAssociations.Lines)`; (b) the same
+criteria with `.Fetch(OrderAssociations.Lines)`. `Torpor` is unchanged code over the sample's
+`BatchSize(25)`, i.e. the batched lazy path. All rows below come from this one run (the hand-written rows
+moved by up to about 20% against the previous section: run-to-run variance of this single-launch setup).
+
+| Case | `Torpor` batched lazy (mean, RT, alloc) | `TorporFetch` (mean, RT, alloc) | `NpgsqlAny` (mean, RT, alloc) |
+|---|---|---|---|
+| b. M=10, N=10 | 318 µs, 2 RT, 112 KB | 315 µs, 2 RT, 112 KB | 277 µs, 2 RT, 23 KB |
+| b. M=10, N=100 | 764 µs, 2 RT, 739 KB | 745 µs, 2 RT, 739 KB | 697 µs, 2 RT, 149 KB |
+| b. M=100, N=10 | 1.51 ms, 5 RT, 748 KB | 1.42 ms, 2 RT, 941 KB | 1.05 ms, 2 RT, 199 KB |
+| b. M=100, N=100 | 9.14 ms ± 0.26, 5 RT, 6,322 KB | **9.55 ms ± 0.29, 2 RT, 8,859 KB** | 5.12 ms, 2 RT, 1,449 KB |
+| a. N=10 | 189 µs, 2 RT, 16.5 KB | 189 µs, 2 RT, 17.9 KB | `NpgsqlBatch` 149 µs, 1 RT |
+| a. N=100 | 247 µs, 2 RT, 86.0 KB | 243 µs, 2 RT, 87.3 KB | `NpgsqlBatch` 186 µs, 1 RT |
+
+Round trips are counted by `LoadingVerification` (`loading-counts.md`), not inferred: `TorporFetch` is
+2 in every (a) and (b) case; batched lazy `Torpor` is 2 for M=10 and 5 (1 + ⌈100/25⌉) for M=100.
+
+What it says, plainly:
+- **(b) M=100:** the fetch saves 3 round trips on loopback; with N=10 it is 6% faster than the batched lazy
+  path, with N=100 it is **4% slower** (9.55 against 9.14 ms, the spreads touch) and in both it
+  **allocates more** (941 against 748 KB; 8.9 against 6.3 MB). The extra allocation is not explained by
+  this run; the candidates are the one 100-key grouping (`KeyBatch`, `GroupedEntityList`) and one staging
+  set of 10,000 children published at once, against four sets of 2,500. Not measured further here.
+- Torpor with or without fetch stays 1.4 to 1.9 times the hand-written `ANY` form at M=100 and allocates
+  4 to 6 times more (the per-row allocation target, ADR-0017 Open question 11, untouched).
+- **(a)** is unchanged: `Get` with a fetch still costs 2 round trips because the one-`DbBatch` miss was not
+  built (ADR-0017 Amendment 2); its value is the asynchronous eager load, not speed.
+- The `GetByIdBenchmarks`/`LoadManyByIdBenchmarks` no-regression gate was **not re-run** for this slice.
+  Plain `Get` is unchanged code; a criteria without fetch gained one branch, and every staged query's
+  `PublishStaged` is now validate-then-publish (the same checks in two loops). Unmeasured.

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Sessions.Loading;
+using Torpor.Sessions.Tracking;
 
 namespace Torpor.Tests.Sessions.Fakes;
 
@@ -41,6 +42,21 @@ internal sealed class NoLoaderSession : ILoaderSession
         throw new NotSupportedException("This session loads no collection.");
 
     public List<TChild>[] ReadChildrenBatch<TChild>(CollectionBatchRequest request)
+        where TChild : class =>
+        throw new NotSupportedException("This session loads no collection.");
+
+    public List<TChild>[] FetchChildren<TChild>(
+        CollectionBatchRequest request,
+        CallStaging? staging
+    )
+        where TChild : class =>
+        throw new NotSupportedException("This session loads no collection.");
+
+    public ValueTask<List<TChild>[]> FetchChildrenAsync<TChild>(
+        CollectionBatchRequest request,
+        CallStaging? staging,
+        CancellationToken cancellationToken
+    )
         where TChild : class =>
         throw new NotSupportedException("This session loads no collection.");
 

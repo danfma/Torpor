@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Data;
 using System.Data.Common;
 using System.Threading;
 using System.Threading.Tasks;
@@ -110,33 +111,21 @@ internal sealed class CollectionChildrenReader
     {
         ThrowIfCannotLoad();
 
-        var progress = new ExecutionProgress();
-        var (command, keys) = BatchSelectOf<TChild>(request);
         var staged = EntityQueryRun.Stages(_origin);
 
-        try
-        {
-            var groups = EntityQueryRun.Run<
-                List<TChild>[],
-                GroupedEntityList<TChild, EntityRows<TChild>>
-            >(
-                _origin,
-                command,
-                new GroupedEntityList<TChild, EntityRows<TChild>>(
-                    RowsOf<TChild>(request.Select).Staged(staged),
-                    keys,
-                    request.ForeignKeyColumn,
-                    progress
-                ),
-                staged
-            );
+        var pending = ReadGroups<TChild>(request, staged, (command, materializer) =>
+            ValueTask.FromResult(
+                EntityQueryRun.Run<List<TChild>[], GroupedEntityList<TChild, EntityRows<TChild>>>(
+                    _origin,
+                    command,
+                    materializer,
+                    staged
+                )
+            )
+        );
 
-            return WithoutRemoved(groups);
-        }
-        catch (Exception failure) when (IsArrayBinding(failure, progress))
-        {
-            throw ArrayNotBound(failure);
-        }
+        // The executor above is synchronous: the shared pipeline has already completed, even on failure.
+        return Completed(pending);
     }
 
     /// <summary>Selects the children of several owners asynchronously; see <see cref="ReadChildrenBatch{TChild}"/>.</summary>
@@ -149,24 +138,123 @@ internal sealed class CollectionChildrenReader
         ThrowIfCannotLoad();
         cancellationToken.ThrowIfCancellationRequested();
 
+        var staged = EntityQueryRun.Stages(_origin);
+
+        return await ReadGroups<TChild>(request, staged, (command, materializer) =>
+                EntityQueryRun.RunAsync<
+                    List<TChild>[],
+                    GroupedEntityList<TChild, EntityRows<TChild>>
+                >(_origin, command, materializer, staged, cancellationToken)
+            )
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Selects the children of the collections a query fetches (ADR-0017, Decision 5) inside that
+    /// query's call, which already ran its flush and owns the transaction: each statement runs through
+    /// its own <see cref="QueryCommand"/> with the same failure reaction, and stages into the call's
+    /// staging, which publishes nothing here.
+    /// </summary>
+    /// <typeparam name="TChild">The member entity.</typeparam>
+    /// <param name="request">The fetched owners and the select: scalar for one owner, array for more.</param>
+    /// <param name="staging">The call's staging; <see langword="null"/> inside an explicit transaction.</param>
+    /// <returns>One list per owner, in the order of the request's owners.</returns>
+    public List<TChild>[] FetchChildren<TChild>(
+        CollectionBatchRequest request,
+        CallStaging? staging
+    )
+        where TChild : class
+    {
+        var staged = Open<TChild>(staging);
+
+        if (!request.UsesArray)
+        {
+            var children = QueryOf(
+                    SelectOf<TChild>(request.CommandText, request.OwnerKey, request.Touched)
+                )
+                .Read<IList<TChild>, EntityList<TChild, EntityRows<TChild>>>(
+                    new(RowsOf<TChild>(request.CommandText).Staged(staged)),
+                    CommandBehavior.Default
+                );
+
+            return [WithoutRemoved(children)];
+        }
+
+        var pending = ReadGroups<TChild>(request, staged, (command, materializer) =>
+            ValueTask.FromResult(
+                QueryOf(command)
+                    .Read<List<TChild>[], GroupedEntityList<TChild, EntityRows<TChild>>>(
+                        materializer,
+                        CommandBehavior.Default
+                    )
+            )
+        );
+
+        // This executor cannot suspend; no asynchronous I/O is synchronously waited here.
+        return Completed(pending);
+    }
+
+    /// <summary>Selects the fetched children asynchronously; see <see cref="FetchChildren{TChild}"/>.</summary>
+    public async ValueTask<List<TChild>[]> FetchChildrenAsync<TChild>(
+        CollectionBatchRequest request,
+        CallStaging? staging,
+        CancellationToken cancellationToken
+    )
+        where TChild : class
+    {
+        var staged = Open<TChild>(staging);
+
+        if (!request.UsesArray)
+        {
+            var children = await QueryOf(
+                    SelectOf<TChild>(request.CommandText, request.OwnerKey, request.Touched)
+                )
+                .ReadAsync<IList<TChild>, EntityList<TChild, EntityRows<TChild>>>(
+                    new(RowsOf<TChild>(request.CommandText).Staged(staged)),
+                    CommandBehavior.Default,
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
+
+            return [WithoutRemoved(children)];
+        }
+
+        return await ReadGroups<TChild>(request, staged, (command, materializer) =>
+                QueryOf(command)
+                    .ReadAsync<List<TChild>[], GroupedEntityList<TChild, EntityRows<TChild>>>(
+                        materializer,
+                        CommandBehavior.Default,
+                        cancellationToken
+                    )
+            )
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>Executes grouped rows once for lazy and fetch calls; only execution failures translate array errors.</summary>
+    private async ValueTask<List<TChild>[]> ReadGroups<TChild>(
+        CollectionBatchRequest request,
+        bool staged,
+        Func<
+            DbCommand,
+            GroupedEntityList<TChild, EntityRows<TChild>>,
+            ValueTask<List<TChild>[]>
+        > execute
+    )
+        where TChild : class
+    {
         var progress = new ExecutionProgress();
         var (command, keys) = BatchSelectOf<TChild>(request);
-        var staged = EntityQueryRun.Stages(_origin);
 
         try
         {
-            var groups = await EntityQueryRun
-                .RunAsync<List<TChild>[], GroupedEntityList<TChild, EntityRows<TChild>>>(
-                    _origin,
+            var groups = await execute(
                     command,
-                    new GroupedEntityList<TChild, EntityRows<TChild>>(
-                        RowsOf<TChild>(request.Select).Staged(staged),
+                    new(
+                        RowsOf<TChild>(request.CommandText).Staged(staged),
                         keys,
                         request.ForeignKeyColumn,
                         progress
-                    ),
-                    staged,
-                    cancellationToken
+                    )
                 )
                 .ConfigureAwait(false);
 
@@ -190,7 +278,7 @@ internal sealed class CollectionChildrenReader
 
         try
         {
-            command.CommandText = request.Select;
+            command.CommandText = request.CommandText;
 
             Collect(collector, request.OwnerKey, request.Touched);
 
@@ -212,21 +300,22 @@ internal sealed class CollectionChildrenReader
         }
     }
 
-    private static void Collect(KeyCollector collector, ICollectionOwnerKey ownerKey, object owner)
+    /// <summary>Opens the child tracker's set in the call's staging; inside an explicit transaction nothing stages.</summary>
+    private bool Open<TChild>(CallStaging? staging)
+        where TChild : class
     {
-        ownerKey.Bind(owner, collector.Sink());
-        collector.EndKey();
+        if (staging is null)
+        {
+            return false;
+        }
+
+        staging.Open(_trackers.For<TChild>());
+
+        return true;
     }
 
-    /// <summary>An <see cref="InvalidCastException"/> or <see cref="NotSupportedException"/> before the first row: the driver could not write the array.</summary>
-    private static bool IsArrayBinding(Exception failure, ExecutionProgress progress) =>
-        !progress.Reading && failure is InvalidCastException or NotSupportedException;
-
-    private static InvalidOperationException ArrayNotBound(Exception failure) =>
-        new(
-            "Binding the keys of a batch or fetch load as one array parameter failed: the data source must bind array parameters; see the database provider's documentation.",
-            failure
-        );
+    private QueryCommand QueryOf(DbCommand command) =>
+        new(_origin.Connection, command, _origin.Transactions);
 
     private List<TChild>[] WithoutRemoved<TChild>(List<TChild>[] groups)
         where TChild : class
@@ -283,5 +372,37 @@ internal sealed class CollectionChildrenReader
         }
 
         return kept;
+    }
+
+    private static void Collect(KeyCollector collector, ICollectionOwnerKey ownerKey, object owner)
+    {
+        ownerKey.Bind(owner, collector.Sink());
+        collector.EndKey();
+    }
+
+    /// <summary>An <see cref="InvalidCastException"/> or <see cref="NotSupportedException"/> before the first row: the driver could not write the array.</summary>
+    private static bool IsArrayBinding(Exception failure, ExecutionProgress progress) =>
+        !progress.Reading && failure is InvalidCastException or NotSupportedException;
+
+    private static InvalidOperationException ArrayNotBound(Exception failure) =>
+        new(
+            "Binding the keys of a batch or fetch load as one array parameter failed: the data source must bind array parameters; see the database provider's documentation.",
+            failure
+        );
+
+    /// <summary>
+    /// The result of the shared read when its executor was synchronous. A read that suspended would be
+    /// blocked on here, so it is refused in every build, not only in debug ones.
+    /// </summary>
+    private static TResult Completed<TResult>(ValueTask<TResult> pending)
+    {
+        if (!pending.IsCompleted)
+        {
+            throw new InvalidOperationException(
+                "The synchronous read of a collection's children suspended."
+            );
+        }
+
+        return pending.GetAwaiter().GetResult();
     }
 }

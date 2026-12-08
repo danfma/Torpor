@@ -26,6 +26,10 @@ internal sealed class GeneratedMemberNames(string typeStem)
         && name.Any(character => character != '_')
         && !_reserved.Contains(name);
 
+    /// <summary>A collection also becomes a member of the generated association container.</summary>
+    public bool AcceptsCollection(string name) =>
+        Accepts(name) && name != GeneratedCodeNames.AssociationsTypeOf(typeStem);
+
     /// <summary>
     /// <c>_placedAt</c> → <c>PlacedAt</c>; an auto-property backing field
     /// (<c>&lt;Version&gt;k__BackingField</c>) gives its property name (<c>Version</c>). A name of

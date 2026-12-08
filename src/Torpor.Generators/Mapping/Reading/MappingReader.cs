@@ -630,7 +630,8 @@ internal sealed class MappingReader
                 inverse,
                 cascade,
                 SourceSpan.Of(root.Call),
-                batchSize
+                batchSize,
+                ChildIsPublic: PublicType(child)
             )
         );
     }
@@ -645,7 +646,14 @@ internal sealed class MappingReader
 
         var name = GeneratedMemberNames.Of(fieldName);
 
-        return AcceptsMemberName(root.Call, name, fieldName) ? (name, fieldName) : null;
+        if (!_memberNames.AcceptsCollection(name))
+        {
+            Report(MappingDiagnostics.InvalidMemberName, root.Call, name, fieldName);
+
+            return null;
+        }
+
+        return (name, fieldName);
     }
 
     /// <summary>
@@ -1630,12 +1638,7 @@ internal sealed class MappingReader
         string typeStem
     )
     {
-        var generatedTypes = new[]
-        {
-            GeneratedCodeNames.SnapshotTypeOf(typeStem),
-            GeneratedCodeNames.PersistenceTypeOf(typeStem),
-            GeneratedCodeNames.CriteriaTypeOf(typeStem),
-        };
+        var generatedTypes = GeneratedTypesOf(typeStem);
 
         var conflicts = generatedTypes.Where(type =>
             !mapping.ContainingNamespace.GetTypeMembers(type).IsEmpty
@@ -1651,6 +1654,21 @@ internal sealed class MappingReader
                 mapping.Name
             );
         }
+    }
+
+    /// <summary>The types the mapping generates; the association descriptors only for an entity with a collection (ADR-0017, Decision 5).</summary>
+    private string[] GeneratedTypesOf(string typeStem)
+    {
+        string[] generated =
+        [
+            GeneratedCodeNames.SnapshotTypeOf(typeStem),
+            GeneratedCodeNames.PersistenceTypeOf(typeStem),
+            GeneratedCodeNames.CriteriaTypeOf(typeStem),
+        ];
+
+        return _collections.Count > 0
+            ? [.. generated, GeneratedCodeNames.AssociationsTypeOf(typeStem)]
+            : generated;
     }
 
     private void Report(

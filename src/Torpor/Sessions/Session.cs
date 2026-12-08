@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
 using System.Data;
+using System.Data.Common;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
+using Torpor.Sessions.Associations;
 using Torpor.Sessions.Collections;
 using Torpor.Sessions.Connections;
 using Torpor.Sessions.Flushing;
@@ -160,6 +162,94 @@ internal sealed class Session
         }
 
         return LoadAsync(tracker, id, cancellationToken);
+    }
+
+    public TEntity? Get<TEntity, TId>(TId id, Association<TEntity> fetch)
+        where TEntity : class
+        where TId : notnull, IEquatable<TId>
+    {
+        ThrowIfUnusable();
+
+        var tracker = FetchingTracker<TEntity, TId>(fetch);
+
+        if (tracker.TryFind(id, out var tracked))
+        {
+            if (tracked is not null)
+            {
+                fetch.Accept(
+                    new AssociationInitialization<TEntity>(
+                        tracked,
+                        this,
+                        tracker.Loaders.Associations
+                    )
+                );
+            }
+
+            return tracked;
+        }
+
+        // A miss is a statement: refused before the command is created or a converter binds the key.
+        _connection.Guard.ThrowIfReading();
+
+        var collectionFetch = fetch.Accept(new AssociationFetch<TEntity>(tracker.Loaders));
+        var command = SelectByIdCommand(tracker, id);
+
+        return FetchingQueryRun.Run<TEntity, TEntity?, UniqueEntity<TEntity, EntityRows<TEntity>>>(
+            new UnflushedOrigin(this),
+            command,
+            new(new(tracker, _trackers.ColumnMapsOf<TEntity>(), command.CommandText)),
+            [collectionFetch]
+        );
+    }
+
+    public ValueTask<TEntity?> GetAsync<TEntity, TId>(
+        TId id,
+        Association<TEntity> fetch,
+        CancellationToken cancellationToken = default
+    )
+        where TEntity : class
+        where TId : notnull, IEquatable<TId>
+    {
+        ThrowIfUnusable();
+
+        var tracker = FetchingTracker<TEntity, TId>(fetch);
+
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return ValueTask.FromCanceled<TEntity?>(cancellationToken);
+        }
+
+        if (tracker.TryFind(id, out var tracked))
+        {
+            return tracked is null
+                ? new ValueTask<TEntity?>(tracked)
+                : LoadTrackedAsync(tracked, tracker, fetch, cancellationToken);
+        }
+
+        // A usage error: refused before the command is created or a converter binds the key.
+        _connection.Guard.ThrowIfReading();
+
+        try
+        {
+            var collectionFetch = fetch.Accept(new AssociationFetch<TEntity>(tracker.Loaders));
+            var command = SelectByIdCommand(tracker, id);
+
+            return FetchingQueryRun.RunAsync<
+                TEntity,
+                TEntity?,
+                UniqueEntity<TEntity, EntityRows<TEntity>>
+            >(
+                new UnflushedOrigin(this),
+                command,
+                new(new(tracker, _trackers.ColumnMapsOf<TEntity>(), command.CommandText)),
+                [collectionFetch],
+                cancellationToken
+            );
+        }
+        catch (Exception exception)
+        {
+            return ValueTask.FromException<TEntity?>(exception);
+        }
     }
 
     public void Add<TEntity>(TEntity entity)
@@ -441,7 +531,7 @@ internal sealed class Session
     /// committable.
     /// </summary>
     /// <remarks>
-    /// Never inlined: the miss path stays out of <see cref="Get{TEntity, TId}"/>, whose identity-map
+    /// Never inlined: the miss path stays out of <see cref="Get{TEntity, TId}(TId)"/>, whose identity-map
     /// hit then keeps a small frame. Inlined, this method and <see cref="LoadAsync"/> nearly
     /// doubled the machine code of the hit path.
     /// </remarks>
@@ -464,7 +554,7 @@ internal sealed class Session
     /// <summary>Loads one row by identifier, asynchronously; see <see cref="Load"/>.</summary>
     /// <remarks>
     /// A failure to prepare the command (the binder, a converter) faults the returned task instead
-    /// of throwing from the call: <see cref="ISession.GetAsync{TEntity, TId}"/> throws
+    /// of throwing from the call: <see cref="ISession.GetAsync{TEntity, TId}(TId, CancellationToken)"/> throws
     /// synchronously only for usage errors.
     /// </remarks>
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -494,6 +584,64 @@ internal sealed class Session
         }
     }
 
+    /// <summary>The tracker of a <c>Get</c> with a fetch, once the descriptor was validated against it, before any lookup.</summary>
+    private EntityTracker<TEntity, TId> FetchingTracker<TEntity, TId>(Association<TEntity> fetch)
+        where TEntity : class
+        where TId : notnull, IEquatable<TId>
+    {
+        ArgumentNullException.ThrowIfNull(fetch);
+
+        var tracker = _trackers.For<TEntity, TId>();
+
+        fetch.Validate(_catalog.ShapeOf<TEntity>(), tracker.Loaders.Associations);
+
+        return tracker;
+    }
+
+    private async ValueTask<TEntity?> LoadTrackedAsync<TEntity, TId>(
+        TEntity tracked,
+        EntityTracker<TEntity, TId> tracker,
+        Association<TEntity> fetch,
+        CancellationToken cancellationToken
+    )
+        where TEntity : class
+        where TId : notnull, IEquatable<TId>
+    {
+        await fetch
+            .Accept(
+                new AsyncAssociationInitialization<TEntity>(
+                    tracked,
+                    this,
+                    tracker.Loaders.Associations,
+                    cancellationToken
+                )
+            )
+            .ConfigureAwait(false);
+
+        return tracked;
+    }
+
+    /// <summary>Prepares the select of one identifier, CPU only; a failure to prepare disposes the command.</summary>
+    private DbCommand SelectByIdCommand<TEntity, TId>(EntityTracker<TEntity, TId> tracker, TId id)
+        where TEntity : class
+        where TId : notnull, IEquatable<TId>
+    {
+        var command = _connection.CreateCommand();
+
+        try
+        {
+            tracker.PrepareSelectById(id, command, _binder);
+
+            return command;
+        }
+        catch
+        {
+            command.Dispose();
+
+            throw;
+        }
+    }
+
     /// <summary>
     /// Prepares the select of one identifier, CPU only, and hands its command to the
     /// <see cref="QueryCommand"/> that executes and disposes it. A failure to prepare disposes it
@@ -503,20 +651,7 @@ internal sealed class Session
         where TEntity : class
         where TId : notnull, IEquatable<TId>
     {
-        var command = _connection.CreateCommand();
-
-        try
-        {
-            tracker.PrepareSelectById(id, command, _binder);
-        }
-        catch
-        {
-            command.Dispose();
-
-            throw;
-        }
-
-        return new QueryCommand(_connection, command, this);
+        return new QueryCommand(_connection, SelectByIdCommand(tracker, id), this);
     }
 
     /// <summary>
@@ -706,6 +841,17 @@ internal sealed class Session
         CollectionBatchRequest request,
         CancellationToken cancellationToken
     ) => Children.ReadChildrenBatchAsync<TChild>(request, cancellationToken);
+
+    List<TChild>[] ICollectionSource.FetchChildren<TChild>(
+        CollectionBatchRequest request,
+        CallStaging? staging
+    ) => Children.FetchChildren<TChild>(request, staging);
+
+    ValueTask<List<TChild>[]> ICollectionSource.FetchChildrenAsync<TChild>(
+        CollectionBatchRequest request,
+        CallStaging? staging,
+        CancellationToken cancellationToken
+    ) => Children.FetchChildrenAsync<TChild>(request, staging, cancellationToken);
 
     void ICollectionSource.EnsureChild<TChild>(TChild child) =>
         _trackers.For<TChild>().EnsureMembership(child, TenantOperations.QueuedMembership);
