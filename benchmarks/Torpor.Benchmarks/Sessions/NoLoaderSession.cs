@@ -40,16 +40,14 @@ internal sealed class NoLoaderSession : ILoaderSession
         CollectionBatchRequest request,
         CallStaging? staging
     )
-        where TChild : class =>
-        throw new NotSupportedException("This session loads no collection.");
+        where TChild : class => throw new NotSupportedException(Refusal);
 
     public ValueTask<List<TChild>[]> FetchChildrenAsync<TChild>(
         CollectionBatchRequest request,
         CallStaging? staging,
         CancellationToken cancellationToken
     )
-        where TChild : class =>
-        throw new NotSupportedException("This session loads no collection.");
+        where TChild : class => throw new NotSupportedException(Refusal);
 
     public ValueTask<List<TChild>[]> ReadChildrenBatchAsync<TChild>(
         CollectionBatchRequest request,

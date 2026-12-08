@@ -33,7 +33,9 @@ internal struct EntityList<TEntity, TRows> : IFetchingMaterializer<IList<TEntity
 
     public void Stage(bool staged) => _rows.Stage(staged);
 
-    public readonly IReadOnlyList<object> ParentsOf(IList<TEntity> result) => _entities;
+    /// <summary>The fetched parents are the result itself: the list this materializer filled.</summary>
+    public readonly IReadOnlyList<object> ParentsOf(IList<TEntity> result) =>
+        (IReadOnlyList<object>)result;
 
     public void Begin(DbDataReader reader) => _rows.Begin(reader);
 

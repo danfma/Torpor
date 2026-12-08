@@ -42,7 +42,6 @@ public sealed class TorporLoading(SessionFactory sessions)
         return sum;
     }
 
-    /// <summary>Lists orders by a criteria query, then reads each one's customer (loaded on first use).</summary>
     /// <summary>(a) with a fetch: <c>GetAsync(id, OrderAssociations.Lines)</c> (ADR-0017, Decision 5).</summary>
     public async Task<int> ChildrenOfOneFetchAsync(OrderId id)
     {
@@ -69,6 +68,7 @@ public sealed class TorporLoading(SessionFactory sessions)
         return orders.Sum(order => order.Lines.Sum(line => line.Quantity));
     }
 
+    /// <summary>Lists orders by a criteria query, then reads each one's customer (loaded on first use).</summary>
     public async Task<int> ParentsOfManyAsync(OrderId[] ids)
     {
         await using var session = sessions.OpenSession();
