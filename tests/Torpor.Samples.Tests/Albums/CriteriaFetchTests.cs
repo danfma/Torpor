@@ -216,6 +216,109 @@ public sealed class CriteriaFetchTests
     }
 
     [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task TheSameParentTwiceHasOneFetchEntryAndItsBagIsFilledOnce(SessionApi api)
+    {
+        var scenario = Open();
+        await using var session = scenario.Factory.OpenSession();
+
+        ReturnsAlbums(scenario, 1, 1);
+        scenario.Database.ReturnsRow(TrackRow(Id(1), "One", AlbumOf(1)));
+
+        var albums = await List(session.Query<Album>().Fetch(AlbumAssociations.Tracks), api);
+
+        await Assert.That(albums).Count().IsEqualTo(2);
+        await Assert.That(albums[0]).IsSameReferenceAs(albums[1]);
+        await Assert.That(scenario.Database.Commands).Count().IsEqualTo(2);
+        await Assert
+            .That(scenario.Database.Commands[1].ParameterText)
+            .IsEqualTo($"Guid:{AlbumOf(1)}");
+        await Assert.That(albums[0].Tracks).Count().IsEqualTo(1);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync, false)]
+    [Arguments(SessionApi.Async, false)]
+    [Arguments(SessionApi.Sync, true)]
+    [Arguments(SessionApi.Async, true)]
+    public async Task AForeignBagIsSkippedWithoutInitializingItsRealOwner(
+        SessionApi api,
+        bool anotherSession
+    )
+    {
+        var scenario = Open();
+        await using var session = scenario.Factory.OpenSession();
+        await using var otherSession = scenario.Factory.OpenSession();
+
+        scenario.Database.ReturnsRow(AlbumRow(AlbumOf(1), "Fetched parent"));
+        scenario.Database.ReturnsRow(AlbumRow(AlbumOf(2), "Real owner"));
+
+        var parent = session.Get<Album, Guid>(AlbumOf(1))!;
+        var realOwner = (anotherSession ? otherSession : session).Get<Album, Guid>(AlbumOf(2))!;
+
+        realOwner.ShareTracksWith(parent);
+        session.FlushMode = FlushMode.Manual;
+        ReturnsAlbums(scenario, 1);
+
+        var albums = await List(session.Query<Album>().Fetch(AlbumAssociations.Tracks), api);
+
+        await Assert.That(albums[0]).IsSameReferenceAs(parent);
+        await Assert.That(scenario.Database.Commands).Count().IsEqualTo(3);
+        await Assert.That(LazyCollections.IsInitialized(realOwner.Tracks)).IsFalse();
+        await Assert.That(parent.TrackList).IsSameReferenceAs(realOwner.TrackList);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AnAddedParentsWrappedBagIsNotFetchedAndKeepsItsMembers(SessionApi api)
+    {
+        var scenario = Open();
+        await using var session = scenario.Factory.OpenSession();
+        var parent = new Album(AlbumOf(1), "Added");
+        var track = new Track(Id(1), "Pending member");
+
+        parent.AddTrack(track);
+        session.Add(parent);
+        session.FlushMode = FlushMode.Manual;
+        ReturnsAlbums(scenario, 1);
+
+        var albums = await List(session.Query<Album>().Fetch(AlbumAssociations.Tracks), api);
+
+        await Assert.That(albums[0]).IsSameReferenceAs(parent);
+        await Assert.That(scenario.Database.Commands).Count().IsEqualTo(1);
+        await Assert.That(LazyCollections.IsInitialized(parent.Tracks)).IsTrue();
+        await Assert.That(parent.Tracks.Single()).IsSameReferenceAs(track);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync, false)]
+    [Arguments(SessionApi.Async, false)]
+    [Arguments(SessionApi.Sync, true)]
+    [Arguments(SessionApi.Async, true)]
+    public async Task AFetchedBagOmitsAChildDeletedInThisSession(SessionApi api, bool severalOwners)
+    {
+        var scenario = Open();
+        await using var session = scenario.Factory.OpenSession();
+
+        scenario.Database.ReturnsRow(GuestRow(Id(1), "Deleted", AlbumOf(1)));
+
+        var removed = session.Get<Guest, Guid>(Id(1))!;
+
+        session.Delete(removed);
+        session.FlushMode = FlushMode.Manual;
+        ReturnsAlbums(scenario, severalOwners ? [1, 2] : [1]);
+        scenario.Database.ReturnsRow(GuestRow(Id(1), "Deleted", AlbumOf(1)));
+
+        var albums = await List(session.Query<Album>().Fetch(AlbumAssociations.Guests), api);
+
+        await Assert.That(albums[0].Guests).IsEmpty();
+        await Assert.That(LazyCollections.IsInitialized(albums[0].Guests)).IsTrue();
+        await Assert.That(scenario.Database.Commands).Count().IsEqualTo(3);
+    }
+
+    [Test]
     public async Task PagingAppliesToTheParentsOnly()
     {
         var scenario = Open();
