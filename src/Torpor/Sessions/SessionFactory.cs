@@ -24,13 +24,13 @@ public sealed class SessionFactory
         DatabaseProvider provider,
         CompiledCatalog catalog,
         WriteExecutionFactory writeExecutions,
-        MultiTenancy.MultiTenancy multiTenancy
+        TenantIsolation tenantIsolation
     )
     {
         Provider = provider;
         _catalog = catalog;
         _opening = SessionOpeningPolicy.For(
-            multiTenancy,
+            tenantIsolation,
             catalog.HasTenantMappings,
             provider,
             writeExecutions
@@ -86,20 +86,20 @@ public sealed class SessionFactory
     public static SessionFactory Create(
         DatabaseProvider provider,
         Action<MappingCatalog> register
-    ) => Create(provider, register, MultiTenancy.MultiTenancy.None);
+    ) => Create(provider, register, TenantIsolation.None);
 
     /// <summary>Builds a factory with explicit tenant isolation options.</summary>
     /// <param name="provider">The database provider.</param>
     /// <param name="register">Registers the mappings.</param>
-    /// <param name="multiTenancy">The immutable isolation options.</param>
+    /// <param name="tenantIsolation">The immutable isolation options.</param>
     /// <returns>The factory.</returns>
     public static SessionFactory Create(
         DatabaseProvider provider,
         Action<MappingCatalog> register,
-        MultiTenancy.MultiTenancy multiTenancy
+        TenantIsolation tenantIsolation
     )
     {
-        ArgumentNullException.ThrowIfNull(multiTenancy);
+        ArgumentNullException.ThrowIfNull(tenantIsolation);
         ArgumentNullException.ThrowIfNull(provider);
         ArgumentNullException.ThrowIfNull(register);
 
@@ -111,7 +111,7 @@ public sealed class SessionFactory
             provider,
             CompiledCatalog.Compile(registrations, provider),
             WriteExecutionFactory.Create(provider),
-            multiTenancy
+            tenantIsolation
         );
     }
 }

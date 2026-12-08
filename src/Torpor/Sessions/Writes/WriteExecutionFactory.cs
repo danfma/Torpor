@@ -46,10 +46,8 @@ namespace Torpor.Sessions.Writes;
 /// </remarks>
 internal sealed class WriteExecutionFactory
 {
-    private static readonly ConditionalWeakTable<
-        DatabaseProvider,
-        Lazy<WriteExecutionFactory>
-    > Providers = new();
+    private static readonly ConditionalWeakTable<DatabaseProvider, ProviderExecutions> Providers =
+        new();
 
     private static readonly WriteExecutionFactory PerCommand = new(
         StatementsInTransaction.Instance,
@@ -110,9 +108,24 @@ internal sealed class WriteExecutionFactory
     {
         ArgumentNullException.ThrowIfNull(provider);
 
-        // GetValue may call its callback concurrently, but only the retained Lazy is evaluated.
+        // Routing reuses provider instances across sessions. Retain only successful probes, and
+        // serialize first use so concurrent opens do not duplicate a successful capability probe.
         // The weak key does not keep disposed route providers alive for the process lifetime.
-        return Providers.GetValue(provider, static key => new(() => Build(key))).Value;
+        return Providers.GetValue(provider, static _ => new()).For(provider);
+    }
+
+    private sealed class ProviderExecutions
+    {
+        private readonly object _sync = new();
+        private WriteExecutionFactory? _value;
+
+        public WriteExecutionFactory For(DatabaseProvider provider)
+        {
+            lock (_sync)
+            {
+                return _value ??= Build(provider);
+            }
+        }
     }
 
     private static WriteExecutionFactory Build(DatabaseProvider provider) =>

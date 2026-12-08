@@ -15,6 +15,94 @@ namespace Torpor.Hosting.Tests;
 public sealed class TenantRegistrationTests
 {
     [Test]
+    public async Task HostedColumnIsolationRequiresTenantWithOnlyGlobalMappings()
+    {
+        await using var source = Source();
+        var services = new ServiceCollection();
+
+        services.AddScoped<ITenantResolver>(_ => new ScopeTenant());
+        services.AddTorpor(
+            NpgsqlProvider.Create(source),
+            _ => { },
+            options => options.TenantIsolation = TenantIsolation.Column
+        );
+
+        await using var provider = services.BuildServiceProvider();
+        await using var scope = provider.CreateAsyncScope();
+        var factory = provider.GetRequiredService<SessionFactory>();
+
+        await Assert.That(factory.RequiresTenant).IsTrue();
+        await Assert.That(() => factory.OpenSession()).ThrowsExactly<InvalidOperationException>();
+        await Assert
+            .That(scope.ServiceProvider.GetRequiredService<ISession>().TenantIdentifier)
+            .IsNotNull();
+    }
+
+    [Test]
+    public async Task RegisteredTenantFactoryCanOpenExplicitGlobalSessionWithoutResolvingTenant()
+    {
+        await using var source = Source();
+        var services = new ServiceCollection();
+
+        services.AddScoped<ITenantResolver>(_ =>
+            throw new InvalidOperationException("global opening must not resolve a tenant")
+        );
+
+        Register(services, source);
+
+        await using var provider = services.BuildServiceProvider();
+        var factory = provider.GetRequiredService<SessionFactory>();
+
+        await using var global = factory.OpenSession(TenantScope.Global);
+
+        await Assert.That(factory.RequiresTenant).IsTrue();
+        await Assert.That(global.TenantIdentifier).IsNull();
+        await Assert
+            .That(() => global.Query<ScopedOrder>())
+            .ThrowsExactly<InvalidOperationException>();
+    }
+
+    [Test]
+    public async Task ScopedResolverBeforeAddTorporCannotBeShadowedBySingletonAfter()
+    {
+        await using var source = Source();
+        var services = new ServiceCollection();
+        var validated = new ScopeTenant();
+        var shadow = new ScopeTenant();
+
+        services.AddScoped<ITenantResolver>(_ => validated);
+        Register(services, source);
+        services.AddSingleton<ITenantResolver>(shadow);
+
+        await using var provider = services.BuildServiceProvider();
+        await using var scope = provider.CreateAsyncScope();
+        var session = scope.ServiceProvider.GetRequiredService<ISession>();
+
+        await Assert.That(session.TenantIdentifier).IsEqualTo(validated.Tenant);
+        await Assert.That(validated.Calls).IsEqualTo(1);
+        await Assert.That(shadow.Calls).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task ScopedResolverTypeBeforeAddTorporCannotBeShadowedBySingletonAfter()
+    {
+        await using var source = Source();
+        var services = new ServiceCollection();
+        var shadow = new ScopeTenant();
+
+        services.AddScoped<ITenantResolver, ScopeTenant>();
+        Register(services, source);
+        services.AddSingleton<ITenantResolver>(shadow);
+
+        await using var provider = services.BuildServiceProvider();
+        await using var scope = provider.CreateAsyncScope();
+        var session = scope.ServiceProvider.GetRequiredService<ISession>();
+
+        await Assert.That(session.TenantIdentifier).IsNotEqualTo(shadow.Tenant);
+        await Assert.That(shadow.Calls).IsEqualTo(0);
+    }
+
+    [Test]
     public async Task ResolverValidationUsesDescriptorsCapturedAtAddTorpor()
     {
         await using var source = Source();

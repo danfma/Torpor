@@ -87,7 +87,8 @@ public sealed class TenantMembershipTests
 
         await Assert
             .That(() => visit.Visit(0, ref members, 1, static _ => new BackReference<int>(1)))
-            .ThrowsExactly<TenantMismatchException>();
+            .ThrowsExactly<TenantMismatchException>()
+            .WithMessageContaining("session.Add");
         await Assert.That(child.Tenant).IsEqualTo(Guid.Empty);
         await Assert.That(tracker.TryFind(7, out _)).IsFalse();
     }

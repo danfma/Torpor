@@ -10,7 +10,7 @@ public sealed class ScopedTenant : ITenantResolver
 
     public void Authorize(TenantIdentifier tenant)
     {
-        if (tenant.Value == Guid.Empty || _tenant is not null)
+        if (!tenant.IsValid || _tenant is not null)
         {
             throw new InvalidOperationException(
                 "A scoped tenant must be valid and can be assigned only once."

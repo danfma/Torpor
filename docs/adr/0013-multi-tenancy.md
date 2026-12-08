@@ -48,9 +48,11 @@ root resolution is refused even with `ValidateScopes=false`. Startup checks reso
 descriptors without resolving the scoped port. Every unkeyed `ITenantResolver` descriptor must be
 scoped; missing, singleton, transient or unverifiable registrations fail closed. Authorization remains
 application-owned: register with an explicit AOT-safe factory and authorize the job before resolving `ISession`.
-Register that resolver **before `AddTorpor`**: it snapshots unkeyed resolver descriptors at the call,
-so later mutations of `IServiceCollection` cannot rewrite the captured validation contract. Startup
-checks only that snapshot; it does not require `IServiceProviderIsService` or resolve the scoped port.
+Register that resolver **before `AddTorpor`**: it snapshots unkeyed resolver descriptors at the call
+and owns a private keyed scoped copy of the last captured scoped descriptor (factory or implementation
+type). The original public slot forwards to that instance; Torpor resolves only its private key.
+Later public registrations, including a singleton, cannot shadow the validated resolver used by Torpor.
+Startup checks only the snapshot; it does not require `IServiceProviderIsService` or resolve the scoped port.
 Non-tenant hosting does not consult the resolver. The singleton factory never retains one.
 
 Catalog compilation rejects associations that reuse their owner's tenant column as a foreign key.
@@ -140,15 +142,19 @@ resolver. Opening fixes the tenant and route once; lazy connection acquisition d
 The resolver is synchronous and performs no database I/O; an application needing asynchronous tenant
 lookup completes that lookup before opening the session or resolving its DI scope's session.
 
-`SessionFactory.Create(provider, register, multiTenancy)` accepts immutable `MultiTenancy.None`
-or `MultiTenancy.Column`. The existing two-argument overload uses None; a mapped TenantId still
+`SessionFactory.Create(provider, register, tenantIsolation)` accepts immutable `TenantIsolation.None`
+or `TenantIsolation.Column`. The existing two-argument overload uses None; a mapped TenantId still
 activates column isolation automatically. Explicit Column requires tenant-at-open even with only
 global mappings. The frozen opening policy owns parameterless, tenant and explicit global opening;
 each returns tenant/provider/write executions. SessionFactory only constructs the session from that
 result and makes no provider-selection decision. The internal loader session port explicitly exposes
 the fixed tenant; tracker creation never downcasts it to the public ISession.
 
-Future routing would add `MultiTenancy.Database(connectionProvider)`, with the provider's presence
+The public option is named `TenantIsolation`, not `MultiTenancy`: the latter repeated its namespace
+(`Torpor.Sessions.MultiTenancy.MultiTenancy`). This rename and the `tenantIsolation` parameter rename
+are pre-release public breaking changes with no compatibility shim.
+
+Future routing would add `TenantIsolation.Database(connectionProvider)`, with the provider's presence
 defining routing instead of a writable enum plus nullable-provider combination. It is not implemented.
 
 | Factory configuration | Parameterless OpenSession | OpenSession(valid tenant) |
@@ -187,8 +193,13 @@ cached SQL and parameters. The route may have its own batching and failure class
 session's `WriteExecutionFactory` from the **resolved provider**, including its actual connection's
 `CanCreateBatch` capability, not from the template. That capability probe creates/disposes an unopened
 connection. Memoize WriteExecutionFactory by DatabaseProvider instance with a weak-key cache:
-CanCreateBatch is probed once per route, including concurrent opens, never per OpenSession.
+successful CanCreateBatch results are probed once per route, including concurrent opens, never per
+OpenSession after success. A private per-provider holder serializes first use and publishes only after
+Build succeeds; a throwing connection creation/capability/disposal probe is not cached and a later open
+can retry. PublicationOnly was not chosen because it permits duplicate concurrent successful probes.
 The existing WriteExecutionFactory already memoizes the capability by provider instance; routing must preserve it.
+The memo is retained because routing reuses one provider across sessions, rather than building a new
+factory per session. Its weak keys avoid keeping route providers alive; values retain no provider.
 No tenant database is contacted just to compile the catalog.
 Models, ordinals, association graph, ranks and rendered SQL remain shared; the provider/connection,
 tracker, bound tenant and execution strategy belong to the session.
@@ -319,6 +330,12 @@ local converter). `TenantAssignment.Fill` is used only by actual Add/Persist adm
 `TenantAssignment.Verify` never changes ownership. `TenantOperations` centralizes diagnostic names.
 Collection members without Cascade.Persist, queued members checked before a load, and removed or
 forgotten-owner traversal only verify: merely appearing in a collection cannot fill an unset tenant.
+A new untracked child with an empty tenant in a non-Persist collection therefore fails closed with
+`TenantMismatchException`, even where global `Cascade.None` would persist nothing and throw nothing.
+The collection-membership exception explains that the caller must `session.Add(child)` first to assign
+ownership explicitly. This is a deliberate deviation from ADR-0009's global no-cascade behavior, not
+an existence probe or an implicit Persist cascade; it also applies to queued members verified before
+loading and remove/forgotten traversal. Already owned matching children are verified without admission.
 A Persist cascade admits an untracked child through Add **only inside Persist for a modified bag,
 after all of that bag's back-references have passed**; that admission may fill it. A failed
 back-reference check neither tracks nor fills children of that bag. Other collection members receive
@@ -507,6 +524,8 @@ from **that scope**, call ResolveTenant once and open from the singleton Session
 it in the singleton provider/factory callback. Missing resolver/tenant fails before opening; two
 resolutions in one scope keep the same session/tenant, different scopes have independent sessions.
 Public SessionFactory.RequiresTenant selects OpenSession() versus OpenSession(tenant).
+`TorporOptions.TenantIsolation` is captured at AddTorpor and passed to SessionFactory.Create; its default
+is TenantIsolation.None. Explicit Column requires the resolver even with only global mappings.
 Non-tenant AddTorpor keeps working without any tenant resolver. Database route registries may be
 singleton/thread-safe, but cannot capture a scoped resolver.
 
@@ -521,9 +540,28 @@ Descriptor validation runs on singleton SessionFactory creation (including host 
 All unkeyed resolver registrations captured at `AddTorpor` must have Scoped lifetime. Keyed-only,
 missing, singleton and transient registrations are refused, without constructing the resolver.
 No `IServiceProviderIsService` probe is required: the captured descriptors establish this contract.
-Register the resolver before `AddTorpor` and all services before building the provider; later descriptor
-mutation cannot change the captured validation. Tenant context must be ready before the first scoped
+AddTorpor copies the last scoped descriptor to a private keyed scoped registration, supporting its
+explicit factory or DI implementation type without custom reflection/activation. The public slot is
+an alias, so public resolution (unless later shadowed) and Torpor share the scoped instance. Resolution
+uses the private key, never GetService<ITenantResolver>(); "scoped before, singleton after" cannot
+select an unvalidated singleton. The singleton retains descriptors/key only, never a resolver instance.
+Register the resolver before `AddTorpor` and all services before building the provider; later public
+descriptor mutation cannot change either captured validation or Torpor's owned registration. Tenant context must be ready before the first scoped
 ISession resolution; asynchronous lookup and authorization happen beforehand, not inside this port.
+
+Hosted administrative/global work uses the registered factory explicitly; it does not omit a tenant
+when resolving ISession and does not need to resolve the tenant port:
+
+```csharp
+var factory = services.GetRequiredService<SessionFactory>();
+
+await using var global = factory.OpenSession(TenantScope.Global);
+```
+
+The caller owns this session's disposal and flush mode (TorporOptions.DefaultFlushMode applies only
+to DI-created ISession). It permits global mappings/native scalar or DTO SQL and rejects scoped
+trackers/criteria/AddEntity. Factory construction still validates resolver registration contracts,
+but neither factory creation nor global opening calls ResolveTenant. There is no filter bypass.
 
 **Reason:** hosting composes the core ports instead of owning tenancy, and a missing scope context
 cannot silently open a system session.
@@ -626,6 +664,7 @@ every association, insert or write. Such a blanket parity claim requires executa
 | Native SQL | Separate native SQL query-plan path in the cited source | Unchanged literals; tracked-entity tenant admission guard; scalar/DTO escape hatch | Preserve native SQL and identity-map invariants |
 | Caches | Tenant identifier in data CacheKey in cited source | Structural text cache shared; future data caches must include tenant | Separate metadata/text from tenant data |
 | Mixed global/scoped associations | General mappings/filters allow broader models | Scoped-to-global lookups allowed; global-to-scoped edges refused | Avoid global-owner/scoped-child leaks |
+| New untracked empty-tenant child in a non-Persist collection | General inverse no-cascade behavior does not assign tenant ownership | TenantMismatchException; explicitly session.Add(child) before membership verification | Fail closed without widening cascade admission; ADR-0009's global None behavior is unchanged |
 
 ## Consequences
 
@@ -638,6 +677,16 @@ every association, insert or write. Such a blanket parity claim requires executa
 - Tenant validation costs admission and clean tenant-scoped flush comparisons, not identity hits;
   ownership policies specialize away non-tenant work. Non-tenant generated operations remain empty.
   No performance claim is made without measurements.
+- The per-statement autocommit stream ownership preflight and the per-flush ownership scan are each
+  **O(entries)** in the visited trackers, including clean tracked entries (entry-table traversal also
+  visits tombstone slots). These costs are **unmeasured** in JIT and Native AOT; see
+  [benchmark note 0007](../benchmarks/0007-tenant-ownership-unmeasured.md). Repeated stream statements
+  repeat the preflight; flush rounds share their verification progress. Neither scan admits members.
+- The per-provider execution memo retains only successful builds. The first-use lock preserves one
+  successful capability probe across concurrent callers, while a failed probe remains retryable.
+  Retained route providers are reused across sessions; the weak-key memo does not own their lifetime.
+- TenantIsolation replaces the public MultiTenancy option type; Hosting exposes the same immutable
+  option and isolates resolver resolution from later public registrations using its owned scoped key.
 - Checked tenant batches add transactions; route-specific pools add operational memory/connection
   budgets. Operators own tenant DDL, registry authorization, least privilege, disposal and rotation.
 - Raw SQL/DTOs, global unmarked mappings and physical-only detached objects remain explicit trust

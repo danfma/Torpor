@@ -1,4 +1,5 @@
 using Torpor.Sessions;
+using Torpor.Sessions.MultiTenancy;
 
 namespace Torpor.Hosting;
 
@@ -20,4 +21,10 @@ public sealed class TorporOptions
 
     /// <summary>Gets or sets the flush mode assigned to each newly opened scoped session.</summary>
     public FlushMode DefaultFlushMode { get; set; } = FlushMode.Auto;
+
+    /// <summary>
+    /// Gets or sets isolation passed to the session factory. TenantId mappings require a tenant
+    /// even with None; Column also requires one for catalogs containing only global mappings.
+    /// </summary>
+    public TenantIsolation TenantIsolation { get; set; } = TenantIsolation.None;
 }

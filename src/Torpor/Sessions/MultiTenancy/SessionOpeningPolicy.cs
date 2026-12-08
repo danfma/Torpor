@@ -26,7 +26,7 @@ internal abstract class SessionOpeningPolicy
     public SessionOpening OpenGlobal() => new(null, Provider, WriteExecutions);
 
     public static SessionOpeningPolicy For(
-        MultiTenancy options,
+        TenantIsolation options,
         bool hasTenantMappings,
         DatabaseProvider provider,
         WriteExecutionFactory writeExecutions

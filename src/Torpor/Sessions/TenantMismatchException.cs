@@ -12,5 +12,10 @@ public sealed class TenantMismatchException : InvalidOperationException
     public TenantMismatchException(Type entityType, object? identifier, string operation)
         : base(
             $"Tenant ownership of '{entityType.FullName ?? entityType.Name}' with identifier '{identifier}' does not match the session during {operation}."
+                + (
+                    operation == TenantOperations.CollectionMembership
+                        ? " For a new untracked child with an empty tenant, call session.Add(child) before using a collection that does not cascade Persist; membership verification never assigns ownership."
+                        : string.Empty
+                )
         ) { }
 }

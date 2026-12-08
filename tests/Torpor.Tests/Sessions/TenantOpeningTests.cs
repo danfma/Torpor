@@ -29,11 +29,7 @@ public sealed class TenantOpeningTests
         {
             WriteBatching = WriteBatching.None,
         };
-        var factory = SessionFactory.Create(
-            provider,
-            _ => { },
-            Torpor.Sessions.MultiTenancy.MultiTenancy.Column
-        );
+        var factory = SessionFactory.Create(provider, _ => { }, TenantIsolation.Column);
 
         await Assert.That(factory.RequiresTenant).IsTrue();
         await Assert.That(() => factory.OpenSession()).ThrowsExactly<InvalidOperationException>();

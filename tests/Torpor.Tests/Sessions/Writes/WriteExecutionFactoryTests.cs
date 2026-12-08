@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Data.Common;
 using System.Threading.Tasks;
 using Torpor.Sessions.Writes;
 using Torpor.Sql.Binding;
@@ -15,6 +17,33 @@ namespace Torpor.Tests.Sessions.Writes;
 /// </summary>
 public sealed class WriteExecutionFactoryTests
 {
+    [Test]
+    public async Task FailedBatchProbeCanBeRetriedAndOnlySuccessIsMemoized()
+    {
+        var driver = new ScriptedDriver { SupportsBatches = true };
+        using var source = new RecoveringDataSource(driver);
+
+        var provider = new DatabaseProvider(PostgreSqlDialect.Instance, new NoopBinder(), source)
+        {
+            WriteBatching = WriteBatching.Atomic,
+        };
+
+        await Assert
+            .That(() => WriteExecutionFactory.Create(provider))
+            .ThrowsExactly<InvalidOperationException>()
+            .WithMessageContaining("first probe failed");
+
+        var recovered = WriteExecutionFactory.Create(provider);
+        var repeated = WriteExecutionFactory.Create(provider);
+
+        await Assert.That(repeated).IsSameReferenceAs(recovered);
+        await Assert
+            .That(recovered.For(new FlushProfile(true, false, false)))
+            .IsSameReferenceAs(AtomicBatch.Instance);
+        await Assert.That(source.Probes.Count).IsEqualTo(2);
+        await Assert.That(driver.Events).IsEqualTo("");
+    }
+
     [Test]
     [Arguments(2, false)]
     [Arguments(10, false)]
@@ -134,6 +163,25 @@ public sealed class WriteExecutionFactoryTests
         var factory = FactoryOf(WriteBatching.Atomic, canBatch: false);
 
         await Assert.That(factory.NeedsCheckedWriteLookahead).IsFalse();
+    }
+
+    private sealed class RecoveringDataSource(ScriptedDriver driver) : DbDataSource
+    {
+        public List<int> Probes { get; } = [];
+
+        public override string ConnectionString => "recovering";
+
+        protected override DbConnection CreateDbConnection()
+        {
+            Probes.Add(1);
+
+            if (Probes.Count == 1)
+            {
+                throw new InvalidOperationException("first probe failed");
+            }
+
+            return new ScriptedConnection(driver);
+        }
     }
 
     private static WriteExecutionFactory FactoryOf(WriteBatching batching, bool canBatch)
