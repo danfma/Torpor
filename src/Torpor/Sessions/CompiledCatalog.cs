@@ -172,12 +172,17 @@ internal sealed class CompiledCatalog
 
             foreach (var edge in owner.Associations.ManyToOne)
             {
+                // By exact name, as the shape resolves its key, version and tenant columns, and as
+                // the statements quote them. A table cannot declare two columns that differ only in
+                // letter case (EntityShape.Create, TORP0026), so no other spelling of the tenant
+                // column can be one of its columns. Whether an edge names a column of the table at
+                // all is not checked here.
                 if (
                     owner.Shape.IsTenantScoped
                     && string.Equals(
                         edge.Column,
-                        owner.Shape.Columns[owner.Shape.TenantOrdinal],
-                        StringComparison.OrdinalIgnoreCase
+                        owner.Shape.ColumnAt(owner.Shape.TenantOrdinal),
+                        StringComparison.Ordinal
                     )
                 )
                 {
