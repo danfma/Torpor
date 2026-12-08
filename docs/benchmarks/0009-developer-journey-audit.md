@@ -5,6 +5,17 @@ benchmark gate, and of the costs that notes 0005, 0006 and 0007 recorded as unme
 `f0588e9` (`main` before Phase 1); head is `origin/main` at `96a6ec4` plus the harness repair
 `bafa85f` (benchmark code only, below). No production code was changed.
 
+**Integration note (2026-12-08).** The numbers measure `96a6ec4` plus the harness repair. The note
+was merged into `main` after `332d98b`...`aeac2fb` (multi-tenancy by column and by route,
+schema-qualified tables, DTO projections, the tenancy finishing round, the database-generated
+version, batched lazy collections, ADR-0017). Those changed `CollectionCascadePass`,
+`EntityTracker` and `Session`, and none of that was re-measured. The "by reading" attributions in
+finding 1 and recommendations 1 to 4 describe the code of `96a6ec4` (for example, `main` now tests
+`PersistentBag { Modified: false }` in the membership check, close to recommendation 1's fast
+path). Also, the seed of `main` (`SeedChildren`) gives orders 1-200 lines and orders 201-400 a
+customer. The cascade-pass and lookahead benchmarks, which load up to 1000 seeded orders, now
+hydrate non-null customer keys and measure different work from the rows below.
+
 Measured on 2026-12-08. **Development notes, not a public claim.**
 
 **Read this first.**
@@ -308,14 +319,17 @@ What each new benchmark times:
   without a transaction or between `BeginTransaction` (which Npgsql sends with the batch) and
   `Commit`, on a pooled connection opened per operation.
 - `TenantOwnershipScanBenchmarks` (commit `1770851` on branch `perf/tenancy-audit`, which is
-  `origin/feat/multi-tenancy` at `43e362e` plus this harness repair; not in this branch; if that branch is abandoned, those rows cannot be reproduced from this
-  tree): `BeginFlush` and `VerifyOwnership` over a tenant session tracking N new
+  `origin/feat/multi-tenancy` at `43e362e` plus this harness repair; not in this branch; if that
+  branch is abandoned, those rows cannot be reproduced from this tree): `BeginFlush` and `VerifyOwnership` over a tenant session tracking N new
   tenant-owned notes (a benchmark-only mapping) or N new global orders. A flush runs it once; each
   native statement of the autocommit stream runs it again (`VerifyStreamOwnership`).
+  These rows were measured on `perf/tenancy-audit` (`1770851` over `43e362e` of
+  `feat/multi-tenancy`), an implementation from before the squash merge of multi-tenancy into
+  `main`, and were not re-run on `main`.
 
 ## Findings, by impact
 
-1. **The flush of a session with nothing to write costs 3.6 times more (+61.8 ns for one order,
+1. **The flush of a session with nothing to write costs 3.6 times as much (+61.8 ns for one order,
    about 43 ns per tracked order on head).** Cause, from the code and the split above:
    - The cascade pass (ADR-0009, Decision 5): 29.9 ns for one order, about 19 ns per further
      order. It runs whenever a tracked type owns collections, even when no bag was touched. For
@@ -396,7 +410,7 @@ Identity-map hit: `TorporGet` unchanged (30.20 and 30.30 ns P50 medians); `Torpo
 
 ```bash
 git worktree add ~/torpor-base f0588e9
-git worktree add ~/torpor-head bafa85f   # or later: same benchmarks
+git worktree add ~/torpor-head bafa85f   # the measured head; later trees seed children (SeedChildren) and measure other work
 # per round, alternating which side goes first, in each tree:
 scripts/run-benchmarks.sh --filter '*GetById*.Torpor' '*GetById*.DapperAot' \
   '*IdentityMapHit*.Torpor*' '*LoadModifyFlush*.Torpor' '*LoadModifyFlush*.DapperAot' \

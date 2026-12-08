@@ -16,6 +16,8 @@ namespace Torpor.Benchmarks.Hydration;
 /// </summary>
 internal sealed class InMemoryOrderReader : DbDataReader
 {
+    private const int CustomerIdOrdinal = 8;
+
     private static readonly string[] Names =
     [
         "Id",
@@ -41,8 +43,6 @@ internal sealed class InMemoryOrderReader : DbDataReader
         typeof(string),
         typeof(Guid),
     ];
-
-    private const int CustomerId = 8;
 
     private readonly Guid _id = Guid.Parse("00000000-0000-4000-8000-000000000001");
     private readonly DateTimeOffset _placedAt = new(2026, 12, 1, 12, 0, 0, TimeSpan.Zero);
@@ -81,8 +81,8 @@ internal sealed class InMemoryOrderReader : DbDataReader
 
     public override string GetDataTypeName(int ordinal) => Types[ordinal].Name;
 
-    // Only the customer is null, as in the seeded rows: the order belongs to no customer.
-    public override bool IsDBNull(int ordinal) => ordinal == CustomerId;
+    // Only the customer is null: this row belongs to no customer.
+    public override bool IsDBNull(int ordinal) => ordinal == CustomerIdOrdinal;
 
     public override Guid GetGuid(int ordinal) => ordinal == 0 ? _id : throw Mismatch(ordinal);
 
@@ -146,7 +146,7 @@ internal sealed class InMemoryOrderReader : DbDataReader
             4 => _placedAt.UtcDateTime,
             5 => GetInt32(ordinal),
             6 => GetDecimal(ordinal),
-            CustomerId => DBNull.Value,
+            CustomerIdOrdinal => DBNull.Value,
             _ => GetString(ordinal),
         };
 

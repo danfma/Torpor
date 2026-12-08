@@ -8,6 +8,7 @@ using BenchmarkDotNet.Attributes;
 using Ordering.Domain.Orders;
 using Ordering.Persistence.Orders;
 using Torpor.Benchmarks.Hydration;
+using Torpor.Benchmarks.Sessions;
 using Torpor.Sessions;
 using Torpor.Sessions.Associations;
 using Torpor.Sessions.Loading;
@@ -47,7 +48,8 @@ public class CollectionAttachBenchmarks : IDisposable
         _reader.Read();
         _row = _reader;
 
-        // The first wiring creates the session's shared loaders; every later row reuses them.
+        // The loaders object exists already; the first wiring creates its per-edge loaders on first use
+        // and warms the code, so every later row reuses them.
         _ = HydrateAndAttach();
     }
 
@@ -110,53 +112,5 @@ public class CollectionAttachBenchmarks : IDisposable
                 >(new NoOwnership<Order>())
             )
         );
-    }
-
-    /// <summary>A session that never loads: the benchmark never reads a lazy association.</summary>
-    private sealed class NoLoaderSession : ILoaderSession
-    {
-        public bool IsDisposed => false;
-
-        public Torpor.Sessions.MultiTenancy.TenantIdentifier? TenantIdentifier => null;
-
-        public void EnsureChild<TChild>(TChild child)
-            where TChild : class =>
-            throw new NotSupportedException("The benchmark never loads a collection.");
-
-        public TEntity? Get<TEntity, TId>(TId id)
-            where TEntity : class
-            where TId : notnull, IEquatable<TId> =>
-            throw new NotSupportedException("The benchmark never loads a reference.");
-
-        public IList<TChild> ReadChildren<TChild>(
-            string select,
-            ICollectionOwnerKey ownerKey,
-            object owner
-        )
-            where TChild : class =>
-            throw new NotSupportedException("The benchmark never loads a collection.");
-
-        public void ThrowIfCannotLoad() =>
-            throw new NotSupportedException("The benchmark never loads a collection.");
-
-        public List<TChild>[] ReadChildrenBatch<TChild>(CollectionBatchRequest request)
-            where TChild : class =>
-            throw new NotSupportedException("The benchmark never loads a collection.");
-
-        public ValueTask<List<TChild>[]> ReadChildrenBatchAsync<TChild>(
-            CollectionBatchRequest request,
-            CancellationToken cancellationToken
-        )
-            where TChild : class =>
-            throw new NotSupportedException("The benchmark never loads a collection.");
-
-        public ValueTask<IList<TChild>> ReadChildrenAsync<TChild>(
-            string select,
-            ICollectionOwnerKey ownerKey,
-            object owner,
-            CancellationToken cancellationToken
-        )
-            where TChild : class =>
-            throw new NotSupportedException("The benchmark never loads a collection.");
     }
 }

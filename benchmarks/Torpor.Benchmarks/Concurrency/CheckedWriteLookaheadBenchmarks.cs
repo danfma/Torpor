@@ -4,7 +4,7 @@ using Ordering.Benchmarks;
 using Ordering.Domain.Orders;
 using Ordering.Persistence;
 using Torpor.Benchmarks.Database;
-using Torpor.Benchmarks.UnitOfWork;
+using Torpor.Benchmarks.Sessions;
 using Torpor.Npgsql;
 using Torpor.Sessions;
 using Torpor.Sessions.Tracking;

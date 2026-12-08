@@ -3,7 +3,7 @@ using Npgsql;
 using Ordering.Domain.Orders;
 using Ordering.Persistence;
 using Torpor.Benchmarks.Database;
-using Torpor.Benchmarks.UnitOfWork;
+using Torpor.Benchmarks.Sessions;
 using Torpor.Npgsql;
 using Torpor.Sessions;
 using Torpor.Sessions.Collections;
@@ -41,7 +41,7 @@ public class CascadePassBenchmarks
             _ = _session.Get<Order, OrderId>(id);
         }
 
-        // One pass per session, as the session keeps one.
+        // A separate pass over the same trackers, built like the session's own.
         _pass = new CollectionCascadePass(SessionInternals.TrackersOf(_session));
     }
 

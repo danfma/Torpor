@@ -11,6 +11,7 @@ using Ordering.Domain.Orders;
 using Ordering.Domain.Pricing;
 using Ordering.Persistence.Orders;
 using Torpor.Benchmarks.Database;
+using Torpor.Benchmarks.Sessions;
 using Torpor.Sessions;
 using Torpor.Sessions.Associations;
 using Torpor.Sessions.Loading;
@@ -341,53 +342,5 @@ public class NpgsqlRowBenchmarks : IDisposable
                 $"{reader} hydrated an order that differs from seeded row {row}."
             );
         }
-    }
-
-    /// <summary>The session of a tracker that never loads: the benchmark's orders hold no unloaded reference.</summary>
-    private sealed class NoLoaderSession : ILoaderSession
-    {
-        public bool IsDisposed => false;
-
-        public Torpor.Sessions.MultiTenancy.TenantIdentifier? TenantIdentifier => null;
-
-        public void EnsureChild<TChild>(TChild child)
-            where TChild : class =>
-            throw new NotSupportedException("This session loads no collection.");
-
-        public TEntity? Get<TEntity, TId>(TId id)
-            where TEntity : class
-            where TId : notnull, IEquatable<TId> =>
-            throw new NotSupportedException("The benchmark never loads a reference.");
-
-        public IList<TChild> ReadChildren<TChild>(
-            string select,
-            ICollectionOwnerKey ownerKey,
-            object owner
-        )
-            where TChild : class =>
-            throw new NotSupportedException("This session loads no collection.");
-
-        public void ThrowIfCannotLoad() =>
-            throw new NotSupportedException("This session loads no collection.");
-
-        public List<TChild>[] ReadChildrenBatch<TChild>(CollectionBatchRequest request)
-            where TChild : class =>
-            throw new NotSupportedException("This session loads no collection.");
-
-        public ValueTask<List<TChild>[]> ReadChildrenBatchAsync<TChild>(
-            CollectionBatchRequest request,
-            CancellationToken cancellationToken
-        )
-            where TChild : class =>
-            throw new NotSupportedException("This session loads no collection.");
-
-        public ValueTask<IList<TChild>> ReadChildrenAsync<TChild>(
-            string select,
-            ICollectionOwnerKey ownerKey,
-            object owner,
-            CancellationToken cancellationToken
-        )
-            where TChild : class =>
-            throw new NotSupportedException("This session loads no collection.");
     }
 }
