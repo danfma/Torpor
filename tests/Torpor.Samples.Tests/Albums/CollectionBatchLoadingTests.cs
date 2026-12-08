@@ -60,6 +60,7 @@ public sealed class CollectionBatchLoadingTests
         var (scenario, session, albums) = await OpenSeven();
 
         await using var open = session;
+
         scenario.Database.ReturnsRows(
             GuestRow(Id(1), "Coltrane", AlbumOf(1)),
             [Values(Id(2), "Evans", AlbumOf(3))]
@@ -71,9 +72,11 @@ public sealed class CollectionBatchLoadingTests
 
         await Assert.That(commands).Count().IsEqualTo(8);
         await Assert.That(commands[7].Sql).IsEqualTo(SelectGuestsOfAlbums);
+
         await Assert
             .That(commands[7].ParameterText)
             .IsEqualTo($"Guid[]:{AlbumOf(1)},{AlbumOf(2)},{AlbumOf(3)}");
+
         await Assert.That(LazyCollections.IsInitialized(albums[0].Guests)).IsTrue();
         await Assert.That(LazyCollections.IsInitialized(albums[1].Guests)).IsTrue();
         await Assert.That(LazyCollections.IsInitialized(albums[2].Guests)).IsTrue();
@@ -103,9 +106,11 @@ public sealed class CollectionBatchLoadingTests
         await Assert.That(commands).Count().IsEqualTo(10);
         await Assert.That(commands[7].Sql).IsEqualTo(SelectGuestsOfAlbums);
         await Assert.That(commands[8].Sql).IsEqualTo(SelectGuestsOfAlbums);
+
         await Assert
             .That(commands[8].ParameterText)
             .IsEqualTo($"Guid[]:{AlbumOf(4)},{AlbumOf(5)},{AlbumOf(6)}");
+
         await Assert.That(commands[9].Sql).IsEqualTo(SelectGuestsOfAlbum);
         await Assert.That(commands[9].ParameterText).IsEqualTo($"Guid:{AlbumOf(7)}");
     }
@@ -123,6 +128,7 @@ public sealed class CollectionBatchLoadingTests
         await Assert
             .That(scenario.Database.Commands[7].ParameterText)
             .IsEqualTo($"Guid[]:{AlbumOf(5)},{AlbumOf(1)},{AlbumOf(2)}");
+
         await Assert.That(LazyCollections.IsInitialized(albums[0].Guests)).IsTrue();
         await Assert.That(LazyCollections.IsInitialized(albums[1].Guests)).IsTrue();
         await Assert.That(LazyCollections.IsInitialized(albums[2].Guests)).IsFalse();
@@ -143,6 +149,7 @@ public sealed class CollectionBatchLoadingTests
         await Assert
             .That(scenario.Database.Commands[7].ParameterText)
             .IsEqualTo($"Guid[]:{AlbumOf(2)},{AlbumOf(1)},{AlbumOf(3)}");
+
         await Assert.That(scenario.Database.Commands).Count().IsEqualTo(8);
     }
 
@@ -186,6 +193,7 @@ public sealed class CollectionBatchLoadingTests
         await Assert
             .That(scenario.Database.Commands[^1].ParameterText)
             .IsEqualTo($"Guid[]:{AlbumOf(1)},{AlbumOf(2)},{AlbumOf(3)}");
+
         await Assert.That(LazyCollections.IsInitialized(albums[2].Guests)).IsTrue();
     }
 
@@ -216,6 +224,7 @@ public sealed class CollectionBatchLoadingTests
         await Assert
             .That(scenario.Database.Commands[7].ParameterText)
             .IsEqualTo($"Guid[]:{AlbumOf(1)},{AlbumOf(2)},{AlbumOf(3)}");
+
         await Assert.That(added.Guests).IsEmpty();
         await Assert.That(scenario.Database.Commands).Count().IsEqualTo(8);
     }
@@ -268,6 +277,7 @@ public sealed class CollectionBatchLoadingTests
         var (scenario, session, albums) = await OpenSeven();
 
         await using var open = session;
+
         var cast = new InvalidCastException(
             "Writing values of type 'System.Guid[]' is not supported"
         );
