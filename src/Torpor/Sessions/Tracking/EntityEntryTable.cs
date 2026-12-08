@@ -66,6 +66,30 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
     public int AddRemoved(TId id, TEntity entity, in TSnapshot snapshot) =>
         Append(id, entity, snapshot, EntryState.Removed);
 
+    /// <summary>
+    /// Makes room for <paramref name="additional"/> more entries in one step, so a publication of
+    /// many entries grows the arrays and the identity map once to the size it needs, not by doubling
+    /// through every size on the way. A request that fits changes nothing; one that does not grows to
+    /// at least twice the room there is, so many small reservations still grow geometrically.
+    /// </summary>
+    /// <param name="additional">The number of entries about to be added.</param>
+    public void Reserve(int additional)
+    {
+        var needed = _count + additional;
+
+        if (needed > _entities.Length)
+        {
+            Resize(Math.Max(InitialCapacity, Math.Max(needed, _entities.Length * 2)));
+        }
+
+        var mapCapacity = _identityMap.EnsureCapacity(0);
+
+        if (_identityMap.Count + additional > mapCapacity)
+        {
+            _identityMap.EnsureCapacity(Math.Max(_identityMap.Count + additional, mapCapacity * 2));
+        }
+    }
+
     /// <summary>Finds the entry that holds an instance, whatever identifier it now answers to.</summary>
     /// <remarks>
     /// A scan of every entry: it is for the rare miss of an identifier lookup, never for the paths
@@ -221,10 +245,10 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
         }
     }
 
-    private void Grow()
-    {
-        var capacity = Math.Max(InitialCapacity, _entities.Length * 2);
+    private void Grow() => Resize(Math.Max(InitialCapacity, _entities.Length * 2));
 
+    private void Resize(int capacity)
+    {
         Array.Resize(ref _entities, capacity);
         Array.Resize(ref _snapshots, capacity);
         Array.Resize(ref _states, capacity);
