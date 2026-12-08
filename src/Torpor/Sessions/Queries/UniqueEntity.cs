@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Data.Common;
 using Torpor.Conversion;
 using Torpor.Sessions.Tracking;
@@ -12,7 +13,7 @@ namespace Torpor.Sessions.Queries;
 /// </summary>
 /// <typeparam name="TEntity">The entity type.</typeparam>
 /// <typeparam name="TRows">The execution's native or ordered row source.</typeparam>
-internal struct UniqueEntity<TEntity, TRows> : IEntityMaterializer<TEntity?>
+internal struct UniqueEntity<TEntity, TRows> : IFetchingMaterializer<TEntity?>
     where TEntity : class
     where TRows : struct, IEntityRows<TEntity>
 {
@@ -27,6 +28,11 @@ internal struct UniqueEntity<TEntity, TRows> : IEntityMaterializer<TEntity?>
     public readonly TEntity? Result => _entity;
 
     public readonly IEntityStaging Staging => _rows.Staging;
+
+    public void Stage(bool staged) => _rows.Stage(staged);
+
+    public readonly IReadOnlyList<object> ParentsOf(TEntity? result) =>
+        result is null ? [] : [result];
 
     public void Begin(DbDataReader reader) => _rows.Begin(reader);
 

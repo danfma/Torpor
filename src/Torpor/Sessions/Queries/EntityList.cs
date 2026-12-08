@@ -10,7 +10,7 @@ namespace Torpor.Sessions.Queries;
 /// </summary>
 /// <typeparam name="TEntity">The entity type.</typeparam>
 /// <typeparam name="TRows">The execution's native or ordered row source.</typeparam>
-internal struct EntityList<TEntity, TRows> : IEntityMaterializer<IList<TEntity>>
+internal struct EntityList<TEntity, TRows> : IFetchingMaterializer<IList<TEntity>>
     where TEntity : class
     where TRows : struct, IEntityRows<TEntity>
 {
@@ -30,6 +30,10 @@ internal struct EntityList<TEntity, TRows> : IEntityMaterializer<IList<TEntity>>
     public readonly IList<TEntity> Result => _entities;
 
     public readonly IEntityStaging Staging => _rows.Staging;
+
+    public void Stage(bool staged) => _rows.Stage(staged);
+
+    public readonly IReadOnlyList<object> ParentsOf(IList<TEntity> result) => _entities;
 
     public void Begin(DbDataReader reader) => _rows.Begin(reader);
 

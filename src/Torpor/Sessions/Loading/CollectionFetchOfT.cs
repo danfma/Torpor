@@ -102,11 +102,12 @@ internal sealed class CollectionFetch<TChild> : CollectionFetch
     /// <summary>One owner reads with the scalar select, more with the array select; the first owner leads.</summary>
     private CollectionBatchRequest Request() =>
         new(
-            _owners.Count == 1 ? _selects.Single : _selects.Array,
+            _selects.Array,
             _selects.ForeignKeyColumn,
             _selects.OwnerKey,
             _owners[0],
-            _owners.GetRange(1, _owners.Count - 1)
+            _owners.GetRange(1, _owners.Count - 1),
+            _selects.Single
         );
 
     private PersistentBag<TChild> BagOf(object owner) => (PersistentBag<TChild>)_field.Read(owner)!;

@@ -24,9 +24,9 @@ internal struct EntityRows<TEntity> : IEntityRows<TEntity>
     private readonly EntityTracker<TEntity> _tracker;
     private readonly EntityColumnMapCache _columnMaps;
     private readonly string _commandText;
-    private readonly bool _staged;
 
     private ColumnMap _columns;
+    private bool _staged;
 
     /// <summary>Prepares the rows of one command.</summary>
     /// <param name="tracker">The session's tracker of the entity.</param>
@@ -54,6 +54,8 @@ internal struct EntityRows<TEntity> : IEntityRows<TEntity>
 
     /// <summary>Gets the staging protocol of the entity's tracker, which holds the call's set.</summary>
     public readonly IEntityStaging Staging => _tracker;
+
+    public void Stage(bool staged) => _staged = staged;
 
     /// <summary>
     /// The same rows, read by the call that owns the tracker's staging set when

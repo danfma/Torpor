@@ -9,6 +9,8 @@ internal interface IEntityRows<TEntity>
 {
     IEntityStaging Staging { get; }
 
+    void Stage(bool staged);
+
     void Begin(DbDataReader reader);
 
     TEntity Read(DbDataReader reader);

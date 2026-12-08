@@ -51,24 +51,13 @@ internal sealed class SessionCriteria<TEntity>(
     {
         EnsureRunnable();
 
-        if (definition.Fetches.Length > 0)
-        {
-            return QueryRun.Run<
-                IList<TEntity>,
-                FetchingEntityQuery<
-                    TEntity,
-                    IList<TEntity>,
-                    EntityList<TEntity, EntityRows<TEntity, OrderedColumns>>
-                >
-            >(origin, Prepare(definition.Select), FetchingList(), StatementKind.Query);
-        }
+        var fetches = FetchesOfCall();
 
-        var staged = EntityQueryRun.Stages(origin);
-
-        return EntityQueryRun.Run<
+        return FetchingQueryRun.Run<
+            TEntity,
             IList<TEntity>,
             EntityList<TEntity, EntityRows<TEntity, OrderedColumns>>
-        >(origin, Prepare(definition.Select), new(new(tracker, default, staged)), staged);
+        >(origin, Prepare(definition.Select), new(new(tracker, default, false)), fetches);
     }
 
     public ValueTask<IList<TEntity>> ListAsync(CancellationToken cancellationToken = default)
@@ -80,34 +69,17 @@ internal sealed class SessionCriteria<TEntity>(
             return ValueTask.FromCanceled<IList<TEntity>>(cancellationToken);
         }
 
-        if (definition.Fetches.Length > 0)
-        {
-            return QueryRun.RunAsync<
-                IList<TEntity>,
-                FetchingEntityQuery<
-                    TEntity,
-                    IList<TEntity>,
-                    EntityList<TEntity, EntityRows<TEntity, OrderedColumns>>
-                >
-            >(
-                origin,
-                Prepare(definition.Select),
-                FetchingList(),
-                StatementKind.Query,
-                cancellationToken
-            );
-        }
+        var fetches = FetchesOfCall();
 
-        var staged = EntityQueryRun.Stages(origin);
-
-        return EntityQueryRun.RunAsync<
+        return FetchingQueryRun.RunAsync<
+            TEntity,
             IList<TEntity>,
             EntityList<TEntity, EntityRows<TEntity, OrderedColumns>>
         >(
             origin,
             Prepare(definition.Select),
-            new(new(tracker, default, staged)),
-            staged,
+            new(new(tracker, default, false)),
+            fetches,
             cancellationToken
         );
     }
@@ -116,24 +88,13 @@ internal sealed class SessionCriteria<TEntity>(
     {
         EnsureRunnable();
 
-        if (definition.Fetches.Length > 0)
-        {
-            return QueryRun.Run<
-                TEntity?,
-                FetchingEntityQuery<
-                    TEntity,
-                    TEntity?,
-                    UniqueEntity<TEntity, EntityRows<TEntity, OrderedColumns>>
-                >
-            >(origin, Prepare(definition.Select), FetchingUnique(), StatementKind.Query);
-        }
+        var fetches = FetchesOfCall();
 
-        var staged = EntityQueryRun.Stages(origin);
-
-        return EntityQueryRun.Run<
+        return FetchingQueryRun.Run<
+            TEntity,
             TEntity?,
             UniqueEntity<TEntity, EntityRows<TEntity, OrderedColumns>>
-        >(origin, Prepare(definition.Select), new(new(tracker, default, staged)), staged);
+        >(origin, Prepare(definition.Select), new(new(tracker, default, false)), fetches);
     }
 
     public ValueTask<TEntity?> UniqueResultAsync(CancellationToken cancellationToken = default)
@@ -145,34 +106,17 @@ internal sealed class SessionCriteria<TEntity>(
             return ValueTask.FromCanceled<TEntity?>(cancellationToken);
         }
 
-        if (definition.Fetches.Length > 0)
-        {
-            return QueryRun.RunAsync<
-                TEntity?,
-                FetchingEntityQuery<
-                    TEntity,
-                    TEntity?,
-                    UniqueEntity<TEntity, EntityRows<TEntity, OrderedColumns>>
-                >
-            >(
-                origin,
-                Prepare(definition.Select),
-                FetchingUnique(),
-                StatementKind.Query,
-                cancellationToken
-            );
-        }
+        var fetches = FetchesOfCall();
 
-        var staged = EntityQueryRun.Stages(origin);
-
-        return EntityQueryRun.RunAsync<
+        return FetchingQueryRun.RunAsync<
+            TEntity,
             TEntity?,
             UniqueEntity<TEntity, EntityRows<TEntity, OrderedColumns>>
         >(
             origin,
             Prepare(definition.Select),
-            new(new(tracker, default, staged)),
-            staged,
+            new(new(tracker, default, false)),
+            fetches,
             cancellationToken
         );
     }
@@ -210,40 +154,14 @@ internal sealed class SessionCriteria<TEntity>(
     private SessionCriteria<TEntity> Bind(CriteriaDefinition<TEntity> next) =>
         new(origin, tracker, dialect, binder, next);
 
-    /// <summary>The statement of a listing call with fetches (ADR-0017, Decision 5).</summary>
-    private FetchingEntityQuery<
-        TEntity,
-        IList<TEntity>,
-        EntityList<TEntity, EntityRows<TEntity, OrderedColumns>>
-    > FetchingList()
-    {
-        var staging = StagingOfCall();
-
-        return new(new(RowsOf(staging)), staging, FetchesOfCall());
-    }
-
-    /// <summary>The statement of a unique-result call with fetches (ADR-0017, Decision 5).</summary>
-    private FetchingEntityQuery<
-        TEntity,
-        TEntity?,
-        UniqueEntity<TEntity, EntityRows<TEntity, OrderedColumns>>
-    > FetchingUnique()
-    {
-        var staging = StagingOfCall();
-
-        return new(new(RowsOf(staging)), staging, FetchesOfCall());
-    }
-
-    private EntityRows<TEntity, OrderedColumns> RowsOf(CallStaging? staging) =>
-        new(tracker, default, staging is not null);
-
-    /// <summary>A call outside an explicit transaction stages across trackers (ADR-0017, Decision 8).</summary>
-    private CallStaging? StagingOfCall() =>
-        EntityQueryRun.Stages(origin) ? new CallStaging() : null;
-
     /// <summary>The fetches of one call, in call order, each with its own state.</summary>
     private CollectionFetch[] FetchesOfCall()
     {
+        if (definition.Fetches.Length == 0)
+        {
+            return [];
+        }
+
         var fetches = new CollectionFetch[definition.Fetches.Length];
 
         for (var i = 0; i < fetches.Length; i++)

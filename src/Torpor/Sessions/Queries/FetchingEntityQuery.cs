@@ -25,8 +25,9 @@ namespace Torpor.Sessions.Queries;
 internal readonly struct FetchingEntityQuery<TEntity, TResult, TMaterializer>
     : IQueryStatement<TResult>
     where TEntity : class
-    where TMaterializer : struct, IEntityMaterializer<TResult>
+    where TMaterializer : struct, IFetchingMaterializer<TResult>
 {
+    private readonly TMaterializer _materializer;
     private readonly MaterializedRows<TResult, TMaterializer> _rows;
     private readonly IEntityStaging _parents;
     private readonly CallStaging? _staging;
@@ -41,6 +42,7 @@ internal readonly struct FetchingEntityQuery<TEntity, TResult, TMaterializer>
         CollectionFetch[] fetches
     )
     {
+        _materializer = materializer;
         _rows = new MaterializedRows<TResult, TMaterializer>(materializer, CommandBehavior.Default);
         _parents = materializer.Staging;
         _staging = staging;
@@ -56,7 +58,7 @@ internal readonly struct FetchingEntityQuery<TEntity, TResult, TMaterializer>
         try
         {
             var result = _rows.Execute(command);
-            var parents = ParentsOf(result);
+            var parents = _materializer.ParentsOf(result);
 
             foreach (var fetch in _fetches)
             {
@@ -80,7 +82,14 @@ internal readonly struct FetchingEntityQuery<TEntity, TResult, TMaterializer>
     {
         OpenOrAbandon(command);
 
-        return ExecuteOrDropAsync(_rows, command, _staging, _fetches, cancellationToken);
+        return ExecuteOrDropAsync(
+            _rows,
+            _materializer,
+            command,
+            _staging,
+            _fetches,
+            cancellationToken
+        );
     }
 
     public void Complete(TResult result)
@@ -110,6 +119,7 @@ internal readonly struct FetchingEntityQuery<TEntity, TResult, TMaterializer>
 
     private static async ValueTask<TResult> ExecuteOrDropAsync(
         MaterializedRows<TResult, TMaterializer> rows,
+        TMaterializer materializer,
         QueryCommand command,
         CallStaging? staging,
         CollectionFetch[] fetches,
@@ -119,7 +129,7 @@ internal readonly struct FetchingEntityQuery<TEntity, TResult, TMaterializer>
         try
         {
             var result = await rows.ExecuteAsync(command, cancellationToken).ConfigureAwait(false);
-            var parents = ParentsOf(result);
+            var parents = materializer.ParentsOf(result);
 
             foreach (var fetch in fetches)
             {
@@ -135,13 +145,4 @@ internal readonly struct FetchingEntityQuery<TEntity, TResult, TMaterializer>
             throw;
         }
     }
-
-    /// <summary>The returned parents in result order: the list, the one entity, or none.</summary>
-    private static IReadOnlyList<object> ParentsOf(TResult result) =>
-        result switch
-        {
-            IReadOnlyList<TEntity> list => list,
-            TEntity one => [one],
-            _ => [],
-        };
 }

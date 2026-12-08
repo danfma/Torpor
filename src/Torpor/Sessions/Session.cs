@@ -193,14 +193,11 @@ internal sealed class Session
         var collectionFetch = fetch.Accept(new AssociationFetch<TEntity>(tracker.Loaders));
         var command = SelectByIdCommand(tracker, id);
 
-        return QueryRun.Run<
-            TEntity?,
-            FetchingEntityQuery<TEntity, TEntity?, UniqueEntity<TEntity, EntityRows<TEntity>>>
-        >(
+        return FetchingQueryRun.Run<TEntity, TEntity?, UniqueEntity<TEntity, EntityRows<TEntity>>>(
             new UnflushedOrigin(this),
             command,
-            FetchById(tracker, command, collectionFetch),
-            StatementKind.Query
+            new(new(tracker, _trackers.ColumnMapsOf<TEntity>(), command.CommandText)),
+            [collectionFetch]
         );
     }
 
@@ -235,14 +232,15 @@ internal sealed class Session
             var collectionFetch = fetch.Accept(new AssociationFetch<TEntity>(tracker.Loaders));
             var command = SelectByIdCommand(tracker, id);
 
-            return QueryRun.RunAsync<
+            return FetchingQueryRun.RunAsync<
+                TEntity,
                 TEntity?,
-                FetchingEntityQuery<TEntity, TEntity?, UniqueEntity<TEntity, EntityRows<TEntity>>>
+                UniqueEntity<TEntity, EntityRows<TEntity>>
             >(
                 new UnflushedOrigin(this),
                 command,
-                FetchById(tracker, command, collectionFetch),
-                StatementKind.Query,
+                new(new(tracker, _trackers.ColumnMapsOf<TEntity>(), command.CommandText)),
+                [collectionFetch],
                 cancellationToken
             );
         }
@@ -621,33 +619,6 @@ internal sealed class Session
         return tracked;
     }
 
-    /// <summary>
-    /// The statement of a <c>Get</c> miss with a fetch (ADR-0017, Amendment 2): the row by identifier,
-    /// read through the query path so it stages with the children, then the fetch.
-    /// </summary>
-    private FetchingEntityQuery<
-        TEntity,
-        TEntity?,
-        UniqueEntity<TEntity, EntityRows<TEntity>>
-    > FetchById<TEntity, TId>(
-        EntityTracker<TEntity, TId> tracker,
-        DbCommand command,
-        CollectionFetch fetch
-    )
-        where TEntity : class
-        where TId : notnull, IEquatable<TId>
-    {
-        var staging = EntityQueryRun.Stages(this) ? new CallStaging() : null;
-
-        var rows = new EntityRows<TEntity>(
-            tracker,
-            _trackers.ColumnMapsOf<TEntity>(),
-            command.CommandText
-        );
-
-        return new(new(rows.Staged(staging is not null)), staging, [fetch]);
-    }
-
     /// <summary>Prepares the select of one identifier, CPU only; a failure to prepare disposes the command.</summary>
     private DbCommand SelectByIdCommand<TEntity, TId>(EntityTracker<TEntity, TId> tracker, TId id)
         where TEntity : class
@@ -678,20 +649,7 @@ internal sealed class Session
         where TEntity : class
         where TId : notnull, IEquatable<TId>
     {
-        var command = _connection.CreateCommand();
-
-        try
-        {
-            tracker.PrepareSelectById(id, command, _binder);
-        }
-        catch
-        {
-            command.Dispose();
-
-            throw;
-        }
-
-        return new QueryCommand(_connection, command, this);
+        return new QueryCommand(_connection, SelectByIdCommand(tracker, id), this);
     }
 
     /// <summary>
