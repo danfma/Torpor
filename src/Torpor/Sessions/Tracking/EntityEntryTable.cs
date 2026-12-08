@@ -246,7 +246,8 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
         }
     }
 
-    private void Grow() => Resize(Math.Max(InitialCapacity, _entities.Length * 2));
+    private void Grow() =>
+        Resize(Math.Max(InitialCapacity, Math.Max(_count + 1, _entities.Length * 2)));
 
     private void Resize(int capacity)
     {

@@ -10,7 +10,7 @@ namespace Torpor.Allocations.Tests.Reads;
 /// <param name="StageAndPublishAll">The same set published: one call of all the owners, as a fetch does.</param>
 /// <param name="StageAndPublishBatches">The owners in calls of 25, each published before the next, as batched lazy loading does.</param>
 /// <param name="Grouped">Reading every row into the staging set and into one list per owner (<c>GroupedEntityList</c>).</param>
-/// <param name="WithoutRemoved">What the session does to each owner's list after the read: a copy without the deleted children.</param>
+/// <param name="WithoutRemoved">The check the session makes of each owner's list for deleted children: a look at every child, no copy when none was deleted.</param>
 /// <param name="BagFill">Filling each owner's bag from its list: the snapshot of the members and the bag's own list.</param>
 /// <param name="DriverOwners">The driver's share of reading every owner's row.</param>
 /// <param name="StageAndPublishOwners">Reading every owner into a staging set and publishing it.</param>

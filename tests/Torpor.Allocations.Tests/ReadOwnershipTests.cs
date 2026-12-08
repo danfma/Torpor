@@ -33,9 +33,11 @@ public sealed class ReadOwnershipTests
 
         var orders = fetched ? criteria.Fetch(OrderAssociations.Lines).List() : criteria.List();
 
-        foreach (var order in orders)
+        if (!fetched)
         {
-            session.Initialize(order.Lines);
+            // One initialization loads the three collections in one batch (BatchSize 25) and hands each
+            // owner the list of its own rows; the others are never initialized here.
+            session.Initialize(orders[0].Lines);
         }
 
         orders[0].AddLine(new OrderLine(Guid.NewGuid(), "added to the first order only", 1));

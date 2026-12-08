@@ -97,9 +97,9 @@ Bytes **per child** at 100 owners × 100 children (10,000 rows), on `4b13012` (b
 For L after, stage + publish (four calls of 25 owners, each published before the next) is measured as
 one row, 217.8 B, because its four publications reserve four times; F's single publication reserves
 once, 193.3 B. The table's "after" columns are the sums of the rows measured on the final code, except
-the copy without deleted children, which the probe's replica still reports as the old copy (9.0): it is
-0 on the final code (an index loop over the list, no allocation when nothing was deleted), and the
-public totals confirm it.
+the copy without deleted children, which the "before" columns show as 9.0 and the final probe, which
+mirrors the final code, shows as 0 (an index loop over the list, no allocation when nothing was
+deleted); the public totals confirm it.
 
 **By owner (G and L at 10 children, scripted).** Bytes per child at 100 owners: L 650.0 → 405.8, F
 916.4 → 381.3, G 806.3 → 410.6. G is one owner and 10 or 100 children, one statement and no grouping;
@@ -167,7 +167,9 @@ existing test is green and unedited (the stubs of the tests' loaders only change
   2^30 slots, then refuses with an exception instead of overflowing; its capacity check is a division,
   not a product), `Reserve` (`Length * 2` and `Capacity * 2` overflow to a negative number only above 2^30,
   where `Math.Max` with the room needed gives the latter; a table that large is not reachable),
-  `Grow` (`Math.Max(4, Length * 2)`, same).
+  `EntityEntryTable.Grow` (`Math.Max(4, Length * 2)` had no needed-size operand, so above 2^30 slots it
+  would have shrunk the arrays to 4; it now takes `Math.Max(Count + 1, ...)` as `Reserve` does,
+  unreachable in practice).
 - **The identifier index is a type of its own**, `StagedIdentifierIndex<TId>`, over an interface that
   reads the identifier of an entry back (`IStagedIdentifiers<TId>`); `StagedEntities` keeps the chunks
   and the call's life cycle. Fibonacci hashing as it is meant (`hash * 2654435769 >> (32 - log2(size))`,
@@ -179,7 +181,16 @@ existing test is green and unedited (the stubs of the tests' loaders only change
   `StagedIdentifierIndexTests` (9 cases): every identifier with one hash code, negative hash codes, the
   `default` of a struct identifier, an identifier with its own equality, growth across several
   rehashes, a duplicate refused and the index kept, a large set cleared and reopened with fewer or equal
-  rows with lookups of the old identifiers missing, a cleared index of colliding identifiers.
+  rows with lookups of the old identifiers missing, a small colliding set in a large table. **Which
+  branch of `Clear` each takes:** a set that fills a sixteenth of the table or more is zeroed (the
+  10,000-row cases and the five colliding identifiers in eight slots), so those tests did not reach the
+  forgetting branch; `AnIndexClearedWhileMostlyEmptyForgetsEntryByEntryAndStartsAgainFromZero` does
+  (4 colliding identifiers in a table of 16,384 slots, cleared, then new ones indexed from position
+  zero and found, the old ones missing). Mutation: replacing the forgetting loop's `_slots[slot] = 0`
+  fails exactly that test ("ArgumentOutOfRangeException": a stale slot is read back through an entry
+  that no longer exists). The duplicate-identifier exception keeps its type, `ArgumentException`, and
+  its message and `ParamName` changed (they were the dictionary's); nothing observes them through the
+  public API, because the only caller probes with `TryFind` first and a staged key is refused earlier.
   `StagedEntitiesTests` also covers the chunk boundaries 3/4, 11/12, 507/508, 1019/1020 and 1531/1532.
 - **Retention.** A tracker keeps, until its session is disposed, what its largest staged call needed:
   one slot an entry (identifier, entity reference and snapshot: 80 B for an `OrderLine`, 8 to 16 B for
@@ -193,13 +204,15 @@ existing test is green and unedited (the stubs of the tests' loaders only change
   measured.)
 - **List ownership is in the types.** `CollectionLoader.Load` and `LoadAsync`, `ICollectionSource
   .ReadChildren` and `ReadChildrenAsync` return `List<TChild>` with the contract "the caller becomes
-  the owner" (a new materializer, `EntityRowList`, fills a list nothing else keeps), `PersistentBag.Fill`
+  the owner" (a materializer of its own, `EntityRowList`, fills a list nothing else keeps; `EntityList` stays the
+  result of the public `List`, whose `ValueTask<IList<T>>` cannot be made from a `ValueTask<List<T>>`), `PersistentBag.Fill`
   and `FillLoaded` take a `List<T>` and always adopt it, and both `as List<T> ?? new List<T>(...)` are
   gone. `ReadOwnershipTests`: owners with no children get lists of their own, by batched lazy loading
   and by fetch (mutation: giving every group one shared list fails it, "Expected to be 0").
 - **The explicit report mirrors the product.** Its phase for the check of each owner's list for deleted
-  children now mirrors the current code (an index loop, the list kept) and shows 0 B, as the product
-  allocates; the bag fill phase is the same code. Counts of runs and the loads of 10 and 100 children
+  children now mirrors the current code (an index loop, the list kept; only the rare branch where a
+  child was deleted copies with `FindAll` instead of the product's loop, and the probe never takes it)
+  and shows 0 B, as the product allocates; the bag fill phase is the same code. Counts of runs and the loads of 10 and 100 children
   and owners are named once in `ReadMeter`; the probe's column indexes are named in the row sets.
 - **The probe's bytes after the round are those of the table above to within 0.1%** (per child at 100
   owners: L 405.8, F 381.3, G 410.6; the phases of the final code in the table are re-measured): the

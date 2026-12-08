@@ -7,6 +7,9 @@ namespace Torpor.Tests.Sessions;
 
 public sealed class StagedIdentifierIndexTests
 {
+    private const int LargeSet = 10_000;
+    private const int Colliding = 4;
+
     [Test]
     public async Task FindsEveryIdentifierAcrossSeveralGrowths()
     {
@@ -174,6 +177,51 @@ public sealed class StagedIdentifierIndexTests
         {
             await Assert.That(index.Find(new SameHash(id))).IsEqualTo(-1);
         }
+    }
+
+    [Test]
+    public async Task AnIndexClearedWhileMostlyEmptyForgetsEntryByEntryAndStartsAgainFromZero()
+    {
+        var entries = new Entries<SameHash>();
+        var index = new StagedIdentifierIndex<SameHash>(entries);
+
+        // A large first set makes a large table; clearing it fills the table's share, so it is zeroed.
+        for (var id = 0; id < LargeSet; id++)
+        {
+            entries.Add(new SameHash(id), index);
+        }
+
+        index.Clear();
+        entries.Clear();
+
+        // A few identifiers of one hash code in that large table: clearing them is far below the
+        // share of the slots, so the index forgets them one by one, walking their probe path.
+        for (var id = 0; id < Colliding; id++)
+        {
+            entries.Add(new SameHash(LargeSet + id), index);
+        }
+
+        index.Clear();
+        entries.Clear();
+
+        await Assert.That(index.Count).IsEqualTo(0);
+
+        for (var id = 0; id < Colliding; id++)
+        {
+            await Assert.That(index.Find(new SameHash(LargeSet + id))).IsEqualTo(-1);
+        }
+
+        for (var id = 0; id < Colliding; id++)
+        {
+            entries.Add(new SameHash(-1 - id), index);
+        }
+
+        for (var position = 0; position < Colliding; position++)
+        {
+            await Assert.That(index.Find(new SameHash(-1 - position))).IsEqualTo(position);
+        }
+
+        await Assert.That(index.Find(new SameHash(LargeSet))).IsEqualTo(-1);
     }
 
     /// <summary>The entries an index reads its identifiers from: a list in the order they were added.</summary>

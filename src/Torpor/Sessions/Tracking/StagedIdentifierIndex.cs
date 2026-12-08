@@ -28,6 +28,7 @@ namespace Torpor.Sessions.Tracking;
 internal sealed class StagedIdentifierIndex<TId>
     where TId : notnull, IEquatable<TId>
 {
+    private const int HashWidth = 32;
     private const int FirstSlots = 8;
     private const int MaxSlots = 1 << 30;
     private const int MaxLoadNumerator = 3;
@@ -126,7 +127,7 @@ internal sealed class StagedIdentifierIndex<TId>
     /// </summary>
     public void Clear()
     {
-        if (_count * ForgetUnderSlotsPerEntry >= _slots.Length)
+        if (_count >= _slots.Length / ForgetUnderSlotsPerEntry)
         {
             Array.Clear(_slots);
             _count = 0;
@@ -151,8 +152,6 @@ internal sealed class StagedIdentifierIndex<TId>
         _count = 0;
     }
 
-    private static int CapacityOf(int slots) => slots / MaxLoadDenominator * MaxLoadNumerator;
-
     private int HomeOf(TId id) =>
         (int)(
             ((uint)EqualityComparer<TId>.Default.GetHashCode(id) * FibonacciMultiplier) >> _shift
@@ -168,7 +167,7 @@ internal sealed class StagedIdentifierIndex<TId>
         var slots = new int[Math.Max(FirstSlots, _slots.Length * 2)];
 
         _slots = slots;
-        _shift = 32 - BitOperations.Log2((uint)slots.Length);
+        _shift = HashWidth - BitOperations.Log2((uint)slots.Length);
 
         var mask = slots.Length - 1;
 
@@ -184,4 +183,6 @@ internal sealed class StagedIdentifierIndex<TId>
             slots[slot] = entry + 1;
         }
     }
+
+    private static int CapacityOf(int slots) => slots / MaxLoadDenominator * MaxLoadNumerator;
 }

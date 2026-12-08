@@ -279,7 +279,11 @@ internal sealed class ReadProbeSession : IDisposable
         return groups;
     }
 
-    /// <summary>The check <c>CollectionChildrenReader</c> makes of each owner's list, mirrored.</summary>
+    /// <summary>
+    /// The check <c>CollectionChildrenReader</c> makes of each owner's list: the same scan, and the
+    /// list kept when no child was deleted. Where a child was deleted the product copies with a loop
+    /// and this copies with <c>FindAll</c>; the probe deletes none, so that branch is never taken.
+    /// </summary>
     private List<OrderLine> KeptWithoutRemoved(List<OrderLine> children)
     {
         for (var index = 0; index < children.Count; index++)

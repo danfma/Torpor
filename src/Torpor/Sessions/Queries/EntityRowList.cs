@@ -9,6 +9,13 @@ namespace Torpor.Sessions.Queries;
 /// in a <see cref="List{T}"/> the caller then owns (see <see cref="Result"/>). Two rows of one
 /// entity give the same instance twice.
 /// </summary>
+/// <remarks>
+/// It is <see cref="EntityList{TEntity, TRows}"/> with another static result type, kept apart on
+/// purpose: that one is the result of the public <c>List</c> and <c>ListAsync</c>, whose
+/// <c>ValueTask&lt;IList&lt;T&gt;&gt;</c> cannot be made from a <c>ValueTask&lt;List&lt;T&gt;&gt;</c>
+/// (a <c>ValueTask</c> is not covariant), so the pipeline would have to await and convert every
+/// asynchronous listing; here the loaders need the concrete list to hand its ownership on.
+/// </remarks>
 /// <typeparam name="TEntity">The entity type.</typeparam>
 /// <typeparam name="TRows">The execution's row source.</typeparam>
 internal struct EntityRowList<TEntity, TRows> : IEntityMaterializer<List<TEntity>>

@@ -55,7 +55,7 @@ public sealed class ReadAllocationReport
             {
                 var bytes = ReadMeter.Measure(strategy, owners, children);
 
-                Line(
+                Numbers(
                     $"  {strategy, -13} M={owners, 3} N={children, 3}  query {bytes.Query, 9}  loading {bytes.Loading, 9}  total {bytes.Total, 9}"
                 );
             }
@@ -69,7 +69,7 @@ public sealed class ReadAllocationReport
         var ownerAtFew = ReadMeter.PerOwner(strategy, ReadMeter.FewChildren, many);
         var ownerAtMany = ReadMeter.PerOwner(strategy, ReadMeter.ManyChildren, many);
 
-        Line(
+        Numbers(
             $"  {strategy, -13} per child: {few, 7:F1} B (M={ReadMeter.FewOwners}), {many, 7:F1} B (M={ReadMeter.ManyOwners}); per owner at N={ReadMeter.FewChildren} / N={ReadMeter.ManyChildren}: {ownerAtFew, 7:F1} / {ownerAtMany, 7:F1} B"
         );
     }
@@ -81,7 +81,7 @@ public sealed class ReadAllocationReport
         var perChild = (many - few) / (double)(ReadMeter.ManyChildren - ReadMeter.FewChildren);
         var fixedBytes = few - (ReadMeter.FewChildren * perChild);
 
-        Line(
+        Numbers(
             $"  GetWithFetch   N={ReadMeter.FewChildren} {few, 9}  N={ReadMeter.ManyChildren} {many, 9}  per child {perChild, 7:F1} B; fixed {fixedBytes, 7:F0} B"
         );
     }
@@ -91,7 +91,7 @@ public sealed class ReadAllocationReport
         var phases = ReadPhaseProbe.Measure(owners, children);
         var rows = owners * children;
 
-        Line(
+        Numbers(
             $"== phases over {owners} owners x {children} children = {rows} rows (total bytes, then per row)"
         );
 
@@ -115,7 +115,7 @@ public sealed class ReadAllocationReport
             Row(phase, bytes, rows);
         }
 
-        Line(
+        Numbers(
             $"  owners: driver {phases.DriverOwners, 8} B, stage + publish {phases.StageAndPublishOwners, 8} B  = {phases.DriverOwners / (double)owners, 7:F1} / {phases.StageAndPublishOwners / (double)owners, 7:F1} B per owner"
         );
     }
@@ -131,14 +131,17 @@ public sealed class ReadAllocationReport
                 var bytes = HandWrittenRead.Measure(owners, children);
                 var perChild = bytes / (double)(owners * children);
 
-                Line($"  M={owners, 3} N={children, 3}  {bytes, 9}  ({perChild, 7:F1} B/child)");
+                Numbers($"  M={owners, 3} N={children, 3}  {bytes, 9}  ({perChild, 7:F1} B/child)");
             }
         }
     }
 
     private static void Row(string phase, long bytes, int rows) =>
-        Line($"  {phase, -66} {bytes, 10}  {bytes / (double)rows, 8:F1} B/row");
+        Numbers($"  {phase, -66} {bytes, 10}  {bytes / (double)rows, 8:F1} B/row");
 
-    private static void Line(string text) =>
-        Console.Error.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{text}"));
+    private static void Line(string text) => Console.Error.WriteLine(text);
+
+    /// <summary>Prints a line whose numbers are formatted with the invariant culture, not the machine's.</summary>
+    private static void Numbers(FormattableString text) =>
+        Console.Error.WriteLine(text.ToString(CultureInfo.InvariantCulture));
 }
