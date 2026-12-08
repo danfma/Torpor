@@ -17,14 +17,14 @@ internal static class HandWrittenRead
     /// <returns>The bytes allocated, the smallest of several runs after warm-up.</returns>
     public static long Measure(int owners, int children)
     {
-        for (var warmup = 0; warmup < 4; warmup++)
+        for (var warmup = 0; warmup < ReadMeter.Warmups; warmup++)
         {
             Once(owners, children);
         }
 
         var smallest = Once(owners, children);
 
-        for (var repeat = 1; repeat < 3; repeat++)
+        for (var repeat = 1; repeat < ReadMeter.Repeats; repeat++)
         {
             smallest = Math.Min(smallest, Once(owners, children));
         }
@@ -55,14 +55,16 @@ internal static class HandWrittenRead
         {
             orders.Add(
                 new OrderRecord(
-                    parents.GetGuid(0),
-                    parents.GetString(1),
-                    parents.GetString(2),
-                    parents.IsDBNull(3) ? null : parents.GetString(3),
-                    parents.GetInt32(5),
-                    parents.GetDecimal(6),
-                    parents.GetString(7),
-                    parents.GetGuid(8)
+                    parents.GetGuid(OrderRowSet.IdColumn),
+                    parents.GetString(OrderRowSet.NumberColumn),
+                    parents.GetString(OrderRowSet.StatusColumn),
+                    parents.IsDBNull(OrderRowSet.NotesColumn)
+                        ? null
+                        : parents.GetString(OrderRowSet.NotesColumn),
+                    parents.GetInt32(OrderRowSet.VersionColumn),
+                    parents.GetDecimal(OrderRowSet.AmountColumn),
+                    parents.GetString(OrderRowSet.CurrencyColumn),
+                    parents.GetGuid(OrderRowSet.CustomerColumn)
                 )
             );
         }
@@ -71,7 +73,7 @@ internal static class HandWrittenRead
 
         while (lines.Read())
         {
-            var owner = lines.GetGuid(3);
+            var owner = lines.GetGuid(OrderLineRowSet.OrderColumn);
 
             if (!groups.TryGetValue(owner, out var group))
             {
@@ -80,7 +82,12 @@ internal static class HandWrittenRead
             }
 
             group.Add(
-                new LineRecord(lines.GetGuid(0), lines.GetString(1), lines.GetInt32(2), owner)
+                new LineRecord(
+                    lines.GetGuid(OrderLineRowSet.IdColumn),
+                    lines.GetString(OrderLineRowSet.DescriptionColumn),
+                    lines.GetInt32(OrderLineRowSet.QuantityColumn),
+                    owner
+                )
             );
         }
 

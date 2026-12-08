@@ -70,7 +70,8 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
     /// Makes room for <paramref name="additional"/> more entries in one step, so a publication of
     /// many entries grows the arrays and the identity map once to the size it needs, not by doubling
     /// through every size on the way. A request that fits changes nothing; one that does not grows to
-    /// at least twice the room there is, so many small reservations still grow geometrically.
+    /// at least twice the room there is, so many small reservations still grow geometrically. (Twice
+    /// a capacity that overflows is negative, and the larger of it and the room needed is the latter.)
     /// </summary>
     /// <param name="additional">The number of entries about to be added.</param>
     public void Reserve(int additional)
@@ -82,11 +83,11 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
             Resize(Math.Max(InitialCapacity, Math.Max(needed, _entities.Length * 2)));
         }
 
-        var mapCapacity = _identityMap.EnsureCapacity(0);
-
-        if (_identityMap.Count + additional > mapCapacity)
+        if (_identityMap.Count + additional > _identityMap.Capacity)
         {
-            _identityMap.EnsureCapacity(Math.Max(_identityMap.Count + additional, mapCapacity * 2));
+            _identityMap.EnsureCapacity(
+                Math.Max(_identityMap.Count + additional, _identityMap.Capacity * 2)
+            );
         }
     }
 

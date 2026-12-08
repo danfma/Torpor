@@ -27,8 +27,8 @@ internal static class ReadShape
         var keys = ReadWorld.KeysOf(owners);
         var loaded = new List<Order>(owners);
 
-        var query = ReadMeter.BytesAllocatedBy(() => Query(session, strategy, keys, loaded));
-        var loading = ReadMeter.BytesAllocatedBy(() => Initialize(session, loaded));
+        var query = FlushMeter.BytesAllocatedBy(() => Query(session, strategy, keys, loaded));
+        var loading = FlushMeter.BytesAllocatedBy(() => Initialize(session, loaded));
 
         Verify(loaded, owners, children);
 

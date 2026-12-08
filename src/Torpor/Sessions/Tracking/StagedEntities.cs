@@ -17,13 +17,20 @@ namespace Torpor.Sessions.Tracking;
 /// </para>
 /// <para>
 /// The entries live in chunks that are never copied or moved (the first holds 4, each of the next
-/// six twice the one before, then 512 each), and the identifier lookup is a table of entry indexes
-/// kept apart, so a call that stages thousands of rows allocates what it holds, not the doubling
-/// garbage of a growing list and dictionary. A closed set keeps its chunks and table for the next
-/// call, so a session's later calls allocate nothing for storage.
+/// six twice the one before, then 512 each); the lookup by identifier is a
+/// <see cref="StagedIdentifierIndex{TId}"/>. A call that stages thousands of rows therefore
+/// allocates what it holds, not the garbage of a list and a dictionary that double while they grow.
+/// </para>
+/// <para>
+/// <b>Retention.</b> <see cref="Close"/> clears the entries (so a closed set holds no entity) but
+/// keeps the storage, as the list and dictionary this replaced did with <c>Clear</c>: until the
+/// session is disposed, a tracker keeps what its largest call needed, one slot of an entry (its
+/// identifier, entity reference and snapshot, 80 B for a three-column entity) plus 4 to 8 B of table
+/// for every row of that call. What the later calls of the session gain is not new; the gain is on
+/// a session's first call, which no longer pays for growing.
 /// </para>
 /// </remarks>
-internal sealed class StagedEntities<TEntity, TId, TSnapshot>
+internal sealed class StagedEntities<TEntity, TId, TSnapshot> : IStagedIdentifiers<TId>
     where TEntity : class
     where TId : notnull, IEquatable<TId>
     where TSnapshot : struct
@@ -32,13 +39,13 @@ internal sealed class StagedEntities<TEntity, TId, TSnapshot>
     private const int GrowingChunks = 7;
     private const int LargestChunkSize = FirstChunkSize << GrowingChunks;
     private const int SlotsInGrowingChunks = FirstChunkSize * ((1 << GrowingChunks) - 1);
-    private const int FirstTableSize = 8;
 
     private readonly List<Staged[]> _chunks = [];
+    private readonly StagedIdentifierIndex<TId> _index;
 
-    // Each slot holds the index of an entry plus one, zero when empty; the length is a power of two.
-    private int[] _table = [];
     private int _count;
+
+    public StagedEntities() => _index = new StagedIdentifierIndex<TId>(this);
 
     /// <summary>Gets a value indicating whether a call has the set open.</summary>
     public bool IsOpen { get; private set; }
@@ -66,7 +73,7 @@ internal sealed class StagedEntities<TEntity, TId, TSnapshot>
     /// <summary>Tells whether an identifier is staged.</summary>
     /// <param name="id">The identifier.</param>
     /// <returns><see langword="true"/> if a row of this call staged it.</returns>
-    public bool Contains(TId id) => IndexOf(id) >= 0;
+    public bool Contains(TId id) => _index.Find(id) >= 0;
 
     /// <summary>Finds the staged entity of an identifier.</summary>
     /// <param name="id">The identifier.</param>
@@ -74,7 +81,7 @@ internal sealed class StagedEntities<TEntity, TId, TSnapshot>
     /// <returns><see langword="true"/> if a row of this call staged it.</returns>
     public bool TryFind(TId id, [MaybeNullWhen(false)] out TEntity entity)
     {
-        var index = IndexOf(id);
+        var index = _index.Find(id);
 
         if (index >= 0)
         {
@@ -92,32 +99,20 @@ internal sealed class StagedEntities<TEntity, TId, TSnapshot>
     /// <param name="id">Its identifier, which must be neither staged nor tracked.</param>
     /// <param name="entity">The entity.</param>
     /// <param name="snapshot">Its state as read.</param>
-    /// <exception cref="InvalidOperationException">The identifier is staged already.</exception>
+    /// <exception cref="ArgumentException">The identifier is staged already, as a dictionary's <c>Add</c> says.</exception>
     public void Add(TId id, TEntity entity, in TSnapshot snapshot)
     {
-        if (IndexOf(id) >= 0)
-        {
-            throw new InvalidOperationException(
-                $"Identifier '{id}' of '{typeof(TEntity).Name}' is staged already."
-            );
-        }
+        _index.Add(id);
 
-        if ((_count + 1) * 4 > _table.Length * 3)
-        {
-            Rehash(Math.Max(FirstTableSize, _table.Length * 2));
-        }
-
-        var index = _count;
-        var (chunk, offset) = Locate(index);
+        var (chunk, offset) = Locate(_count);
 
         if (chunk == _chunks.Count)
         {
-            _chunks.Add(new Staged[Math.Min(FirstChunkSize << chunk, LargestChunkSize)]);
+            _chunks.Add(new Staged[ChunkSize(chunk)]);
         }
 
         _chunks[chunk][offset] = new Staged(id, entity, snapshot);
         _count++;
-        Insert(_table, id, index);
     }
 
     /// <summary>Gets a staged entity, in row order.</summary>
@@ -130,9 +125,14 @@ internal sealed class StagedEntities<TEntity, TId, TSnapshot>
         return ref _chunks[chunk][offset];
     }
 
+    TId IStagedIdentifiers<TId>.IdentifierAt(int index) => At(index).Id;
+
     /// <summary>Empties and closes the set, so the next call can open it; its storage is kept.</summary>
     public void Close()
     {
+        // The index reads the identifiers back, so it forgets them before the entries are cleared.
+        _index.Clear();
+
         var remaining = _count;
 
         for (var chunk = 0; remaining > 0; chunk++)
@@ -143,63 +143,13 @@ internal sealed class StagedEntities<TEntity, TId, TSnapshot>
             remaining -= used;
         }
 
-        Array.Clear(_table);
         _count = 0;
         IsOpen = false;
     }
 
-    private int IndexOf(TId id)
-    {
-        if (_count == 0)
-        {
-            return -1;
-        }
-
-        var mask = _table.Length - 1;
-        var slot = Spread(id) & mask;
-
-        while (_table[slot] != 0)
-        {
-            var index = _table[slot] - 1;
-
-            if (EqualityComparer<TId>.Default.Equals(At(index).Id, id))
-            {
-                return index;
-            }
-
-            slot = (slot + 1) & mask;
-        }
-
-        return -1;
-    }
-
-    private void Rehash(int size)
-    {
-        var table = new int[size];
-
-        for (var index = 0; index < _count; index++)
-        {
-            Insert(table, At(index).Id, index);
-        }
-
-        _table = table;
-    }
-
-    private static void Insert(int[] table, TId id, int index)
-    {
-        var mask = table.Length - 1;
-        var slot = Spread(id) & mask;
-
-        while (table[slot] != 0)
-        {
-            slot = (slot + 1) & mask;
-        }
-
-        table[slot] = index + 1;
-    }
-
-    private static int Spread(TId id) =>
-        (int)(((uint)EqualityComparer<TId>.Default.GetHashCode(id) * 2654435769u) >> 7);
+    /// <summary>Gets the number of slots of a chunk: doubling while the chunks grow, then the largest.</summary>
+    private static int ChunkSize(int chunk) =>
+        chunk < GrowingChunks ? FirstChunkSize << chunk : LargestChunkSize;
 
     /// <summary>Finds the chunk of an entry and its position in it.</summary>
     private static (int Chunk, int Offset) Locate(int index)

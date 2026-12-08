@@ -10,9 +10,8 @@ namespace Torpor.Allocations.Tests.Reads;
 /// </summary>
 internal static class ReadPhaseProbe
 {
-    private const int Warmups = 4;
-    private const int Repeats = 3;
-    private const int BatchOwners = 25;
+    /// <summary>The owners of one batched lazy load: the sample maps <c>BatchSize(25)</c>.</summary>
+    public const int BatchOwners = 25;
 
     private static readonly ReadWorld World = new();
 
@@ -42,14 +41,14 @@ internal static class ReadPhaseProbe
 
     private static long Phase(int owners, int children, Func<ReadProbeSession, Action> step)
     {
-        for (var warmup = 0; warmup < Warmups; warmup++)
+        for (var warmup = 0; warmup < ReadMeter.Warmups; warmup++)
         {
             Once(owners, children, step);
         }
 
         var smallest = Once(owners, children, step);
 
-        for (var repeat = 1; repeat < Repeats; repeat++)
+        for (var repeat = 1; repeat < ReadMeter.Repeats; repeat++)
         {
             smallest = Math.Min(smallest, Once(owners, children, step));
         }

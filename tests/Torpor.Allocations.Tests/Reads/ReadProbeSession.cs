@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using Ordering.Domain.Orders;
 using Torpor.Sessions;
@@ -20,7 +19,11 @@ namespace Torpor.Allocations.Tests.Reads;
 /// </summary>
 internal sealed class ReadProbeSession : IDisposable
 {
-    private const string Text = "probe";
+    /// <summary>
+    /// The text the probe's column maps are cached under. The probe runs no statement; any text
+    /// that no real statement shares will do.
+    /// </summary>
+    private const string ProbeStatement = "probe";
 
     private readonly ISession _session;
     private readonly EntityTrackers _trackers;
@@ -36,10 +39,13 @@ internal sealed class ReadProbeSession : IDisposable
         _owners = owners;
         _children = children;
         _session = world.OpenSession(owners, children);
-        _trackers = Trackers(
+
+        var session =
             _session as Session
-                ?? throw new ArgumentException("The report needs the session SessionFactory opens.")
-        );
+            ?? throw new ArgumentException("The report needs the session SessionFactory opens.");
+
+        _trackers = Trackers(session);
+
         _lines = _trackers.For<OrderLine>();
         _lineMaps = _trackers.ColumnMapsOf<OrderLine>();
         _orders = _trackers.For<Order>();
@@ -57,14 +63,15 @@ internal sealed class ReadProbeSession : IDisposable
 
             while (reader.Read())
             {
-                reader.GetGuid(0);
-                total += reader.GetString(1).Length + reader.GetString(2).Length;
-                total += reader.GetInt32(5);
-                total += (int)reader.GetDecimal(6);
-                total += reader.GetString(7).Length;
-                reader.IsDBNull(3);
-                reader.IsDBNull(4);
-                reader.GetGuid(8);
+                reader.GetGuid(OrderRowSet.IdColumn);
+                total += reader.GetString(OrderRowSet.NumberColumn).Length;
+                total += reader.GetString(OrderRowSet.StatusColumn).Length;
+                total += reader.GetInt32(OrderRowSet.VersionColumn);
+                total += (int)reader.GetDecimal(OrderRowSet.AmountColumn);
+                total += reader.GetString(OrderRowSet.CurrencyColumn).Length;
+                reader.IsDBNull(OrderRowSet.NotesColumn);
+                reader.IsDBNull(OrderRowSet.PlacedAtColumn);
+                reader.GetGuid(OrderRowSet.CustomerColumn);
             }
 
             GC.KeepAlive(total);
@@ -75,7 +82,7 @@ internal sealed class ReadProbeSession : IDisposable
     public Action StageAndPublishOwners()
     {
         var reader = new RowSetReader(new OrderRowSet(_owners));
-        var columns = _orderMaps.For(Text, reader);
+        var columns = _orderMaps.For(ProbeStatement, reader);
 
         return () =>
         {
@@ -101,10 +108,10 @@ internal sealed class ReadProbeSession : IDisposable
 
             while (reader.Read())
             {
-                reader.GetGuid(0);
-                total += reader.GetString(1).Length;
-                total += reader.GetInt32(2);
-                reader.GetGuid(3);
+                reader.GetGuid(OrderLineRowSet.IdColumn);
+                total += reader.GetString(OrderLineRowSet.DescriptionColumn).Length;
+                total += reader.GetInt32(OrderLineRowSet.QuantityColumn);
+                reader.GetGuid(OrderLineRowSet.OrderColumn);
             }
 
             GC.KeepAlive(total);
@@ -115,7 +122,7 @@ internal sealed class ReadProbeSession : IDisposable
     public Action Materialize()
     {
         var reader = ReaderOf(Keys(0, _owners));
-        var columns = _lineMaps.For(Text, reader);
+        var columns = _lineMaps.For(ProbeStatement, reader);
 
         return () =>
         {
@@ -130,7 +137,7 @@ internal sealed class ReadProbeSession : IDisposable
     public Action StageOnly()
     {
         var reader = ReaderOf(Keys(0, _owners));
-        var columns = _lineMaps.For(Text, reader);
+        var columns = _lineMaps.For(ProbeStatement, reader);
 
         return () =>
         {
@@ -153,7 +160,7 @@ internal sealed class ReadProbeSession : IDisposable
             batches.Add(ReaderOf(Keys(first, Math.Min(batchOwners, _owners - first))));
         }
 
-        var columns = _lineMaps.For(Text, batches[0]);
+        var columns = _lineMaps.For(ProbeStatement, batches[0]);
 
         return () =>
         {
@@ -189,9 +196,9 @@ internal sealed class ReadProbeSession : IDisposable
         return () =>
         {
             var grouped = new GroupedEntityList<OrderLine, EntityRows<OrderLine>>(
-                new EntityRows<OrderLine>(_lines, _lineMaps, Text).Staged(true),
+                new EntityRows<OrderLine>(_lines, _lineMaps, ProbeStatement).Staged(true),
                 keys,
-                "order_id",
+                OrderLineRowSet.Header[OrderLineRowSet.OrderColumn],
                 new ExecutionProgress()
             );
 
@@ -205,7 +212,11 @@ internal sealed class ReadProbeSession : IDisposable
         };
     }
 
-    /// <summary>The copy of each owner's list without the children the session deleted, over lists already read.</summary>
+    /// <summary>
+    /// What the session does to each owner's list after the read, as the product's
+    /// <c>CollectionChildrenReader</c> does today: look at every child's standing and keep the list
+    /// as it is when none was deleted.
+    /// </summary>
     public Action WithoutRemoved()
     {
         var groups = GroupsOfLoadedChildren();
@@ -214,7 +225,7 @@ internal sealed class ReadProbeSession : IDisposable
         {
             for (var index = 0; index < groups.Length; index++)
             {
-                groups[index] = CopyWithoutRemoved(groups[index]);
+                groups[index] = KeptWithoutRemoved(groups[index]);
             }
         };
     }
@@ -251,7 +262,7 @@ internal sealed class ReadProbeSession : IDisposable
     {
         var groups = new List<OrderLine>[_owners];
         var reader = ReaderOf(Keys(0, _owners));
-        var columns = _lineMaps.For(Text, reader);
+        var columns = _lineMaps.For(ProbeStatement, reader);
 
         for (var index = 0; index < groups.Length; index++)
         {
@@ -260,7 +271,7 @@ internal sealed class ReadProbeSession : IDisposable
 
         while (reader.Read())
         {
-            var slot = SlotOf(reader.GetGuid(3));
+            var slot = Owners.PositionOf(reader.GetGuid(OrderLineRowSet.OrderColumn));
 
             groups[slot].Add(_lines.Materialize(reader, columns, out _));
         }
@@ -268,25 +279,20 @@ internal sealed class ReadProbeSession : IDisposable
         return groups;
     }
 
-    /// <summary>The copy <c>CollectionChildrenReader</c> makes of each owner's list, as written there.</summary>
-    [SuppressMessage(
-        "Performance",
-        "CA1859:Use concrete types when possible for improved performance",
-        Justification = "A replica of the product's code, which takes the interface: the enumerator it boxes is part of what is measured."
-    )]
-    private List<OrderLine> CopyWithoutRemoved(IList<OrderLine> children)
+    /// <summary>The check <c>CollectionChildrenReader</c> makes of each owner's list, mirrored.</summary>
+    private List<OrderLine> KeptWithoutRemoved(List<OrderLine> children)
     {
-        var kept = new List<OrderLine>(children.Count);
-
-        foreach (var child in children)
+        for (var index = 0; index < children.Count; index++)
         {
-            if (_lines.StandingOf(child) != EntityStanding.Removed)
+            if (_lines.StandingOf(children[index]) == EntityStanding.Removed)
             {
-                kept.Add(child);
+                return children.FindAll(child =>
+                    _lines.StandingOf(child) != EntityStanding.Removed
+                );
             }
         }
 
-        return kept;
+        return children;
     }
 
     private RowSetReader ReaderOf(Guid[] owners) => new(new OrderLineRowSet(owners, _children));
@@ -301,15 +307,6 @@ internal sealed class ReadProbeSession : IDisposable
         }
 
         return keys;
-    }
-
-    private static int SlotOf(Guid owner)
-    {
-        Span<byte> bytes = stackalloc byte[16];
-
-        owner.TryWriteBytes(bytes);
-
-        return BitConverter.ToInt32(bytes) - 1;
     }
 
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_trackers")]

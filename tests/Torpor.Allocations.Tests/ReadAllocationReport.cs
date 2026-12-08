@@ -15,15 +15,18 @@ namespace Torpor.Allocations.Tests;
 [NotInParallel]
 public sealed class ReadAllocationReport
 {
+    private static readonly int[] OwnerCounts = [ReadMeter.FewOwners, ReadMeter.ManyOwners];
+    private static readonly int[] ChildCounts = [ReadMeter.FewChildren, ReadMeter.ManyChildren];
+
     [Test]
     [Explicit]
     public Task PrintTheAttributionTables()
     {
         PrintTotals();
-        PrintPhases(100, 10);
-        PrintPhases(100, 100);
-        PrintPhases(1, 10);
-        PrintPhases(1, 100);
+        PrintPhases(ReadMeter.ManyOwners, ReadMeter.FewChildren);
+        PrintPhases(ReadMeter.ManyOwners, ReadMeter.ManyChildren);
+        PrintPhases(1, ReadMeter.FewChildren);
+        PrintPhases(1, ReadMeter.ManyChildren);
         PrintHandWritten();
 
         return Task.CompletedTask;
@@ -31,37 +34,55 @@ public sealed class ReadAllocationReport
 
     private static void PrintTotals()
     {
-        Console.Error.WriteLine(
+        Line(
             "== public seams: bytes (query window + loading window) per strategy, M owners x N children"
         );
 
         foreach (var strategy in new[] { ReadStrategy.BatchedLazy, ReadStrategy.Fetch })
         {
-            foreach (var owners in new[] { 10, 100 })
-            {
-                foreach (var children in new[] { 10, 100 })
-                {
-                    var bytes = ReadMeter.Measure(strategy, owners, children);
-
-                    Line(
-                        $"  {strategy, -13} M={owners, 3} N={children, 3}  query {bytes.Query, 9}  loading {bytes.Loading, 9}  total {bytes.Total, 9}"
-                    );
-                }
-            }
-
-            var perChild10 = ReadMeter.PerChild(strategy, 10);
-            var perChild100 = ReadMeter.PerChild(strategy, 100);
-
-            Line(
-                $"  {strategy, -13} per child: {perChild10, 7:F1} B (M=10), {perChild100, 7:F1} B (M=100); per owner at N=10 / N=100: {ReadMeter.PerOwner(strategy, 10, perChild100), 7:F1} / {ReadMeter.PerOwner(strategy, 100, perChild100), 7:F1} B"
-            );
+            PrintLoads(strategy);
+            PrintPerChild(strategy);
         }
 
-        var few = ReadMeter.Measure(ReadStrategy.GetWithFetch, 1, 10).Total;
-        var many = ReadMeter.Measure(ReadStrategy.GetWithFetch, 1, 100).Total;
+        PrintGetWithFetch();
+    }
+
+    private static void PrintLoads(ReadStrategy strategy)
+    {
+        foreach (var owners in OwnerCounts)
+        {
+            foreach (var children in ChildCounts)
+            {
+                var bytes = ReadMeter.Measure(strategy, owners, children);
+
+                Line(
+                    $"  {strategy, -13} M={owners, 3} N={children, 3}  query {bytes.Query, 9}  loading {bytes.Loading, 9}  total {bytes.Total, 9}"
+                );
+            }
+        }
+    }
+
+    private static void PrintPerChild(ReadStrategy strategy)
+    {
+        var few = ReadMeter.PerChild(strategy, ReadMeter.FewOwners);
+        var many = ReadMeter.PerChild(strategy, ReadMeter.ManyOwners);
+        var ownerAtFew = ReadMeter.PerOwner(strategy, ReadMeter.FewChildren, many);
+        var ownerAtMany = ReadMeter.PerOwner(strategy, ReadMeter.ManyChildren, many);
 
         Line(
-            $"  GetWithFetch   N= 10 {few, 9}  N=100 {many, 9}  per child {(many - few) / 90.0, 7:F1} B; fixed {few - 10 * (many - few) / 90.0, 7:F0} B"
+            $"  {strategy, -13} per child: {few, 7:F1} B (M={ReadMeter.FewOwners}), {many, 7:F1} B (M={ReadMeter.ManyOwners}); per owner at N={ReadMeter.FewChildren} / N={ReadMeter.ManyChildren}: {ownerAtFew, 7:F1} / {ownerAtMany, 7:F1} B"
+        );
+    }
+
+    private static void PrintGetWithFetch()
+    {
+        var few = ReadMeter.Measure(ReadStrategy.GetWithFetch, 1, ReadMeter.FewChildren).Total;
+        var many = ReadMeter.Measure(ReadStrategy.GetWithFetch, 1, ReadMeter.ManyChildren).Total;
+        var perChild = (many - few) / (double)(ReadMeter.ManyChildren - ReadMeter.FewChildren);
+        var fixedBytes = few - (ReadMeter.FewChildren * perChild);
+
+        Line(
+            $"  GetWithFetch   N={ReadMeter.FewChildren} {few, 9}  N={ReadMeter.ManyChildren} {many, 9}  per child {perChild, 7:F1} B; fixed {fixedBytes, 7:F0} B"
         );
     }
 
@@ -74,18 +95,26 @@ public sealed class ReadAllocationReport
             $"== phases over {owners} owners x {children} children = {rows} rows (total bytes, then per row)"
         );
 
-        Row("driver: every column of every row, kept nowhere", phases.Driver, rows);
-        Row("materialize: hydrate + snapshot + entry table (no staging)", phases.Materialize, rows);
-        Row("stage into one set, nothing published", phases.StageOnly, rows);
-        Row("stage + publish, one call of all the owners (fetch)", phases.StageAndPublishAll, rows);
-        Row(
-            "stage + publish, calls of 25 owners (batched lazy)",
-            phases.StageAndPublishBatches,
-            rows
-        );
-        Row("stage + group by owner (GroupedEntityList), nothing published", phases.Grouped, rows);
-        Row("copy of each list without the deleted (WithoutRemoved)", phases.WithoutRemoved, rows);
-        Row("fill the bags (snapshot + the bag's own list)", phases.BagFill, rows);
+        (string Phase, long Bytes)[] table =
+        [
+            ("driver: every column of every row, kept nowhere", phases.Driver),
+            ("materialize: hydrate + snapshot + entry table (no staging)", phases.Materialize),
+            ("stage into one set, nothing published", phases.StageOnly),
+            ("stage + publish, one call of all the owners (fetch)", phases.StageAndPublishAll),
+            (
+                $"stage + publish, calls of {ReadPhaseProbe.BatchOwners} owners (batched lazy)",
+                phases.StageAndPublishBatches
+            ),
+            ("stage + group by owner (GroupedEntityList), nothing published", phases.Grouped),
+            ("check of each list for deleted children (WithoutRemoved)", phases.WithoutRemoved),
+            ("fill the bags (snapshot + the bag's own list)", phases.BagFill),
+        ];
+
+        foreach (var (phase, bytes) in table)
+        {
+            Row(phase, bytes, rows);
+        }
+
         Line(
             $"  owners: driver {phases.DriverOwners, 8} B, stage + publish {phases.StageAndPublishOwners, 8} B  = {phases.DriverOwners / (double)owners, 7:F1} / {phases.StageAndPublishOwners / (double)owners, 7:F1} B per owner"
         );
@@ -95,15 +124,14 @@ public sealed class ReadAllocationReport
     {
         Line("== hand-written control over the same rows (records, one dictionary), total bytes");
 
-        foreach (var owners in new[] { 10, 100 })
+        foreach (var owners in OwnerCounts)
         {
-            foreach (var children in new[] { 10, 100 })
+            foreach (var children in ChildCounts)
             {
                 var bytes = HandWrittenRead.Measure(owners, children);
+                var perChild = bytes / (double)(owners * children);
 
-                Line(
-                    $"  M={owners, 3} N={children, 3}  {bytes, 9}  ({bytes / (double)(owners * children), 7:F1} B/child)"
-                );
+                Line($"  M={owners, 3} N={children, 3}  {bytes, 9}  ({perChild, 7:F1} B/child)");
             }
         }
     }

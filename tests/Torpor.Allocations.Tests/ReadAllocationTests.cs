@@ -13,10 +13,11 @@ namespace Torpor.Allocations.Tests;
 /// database, with tiered compilation off (see the project file), and run one at a time.
 /// </summary>
 /// <remarks>
-/// A child's bytes are the difference between a load of 100 and one of 10 children per owner, over
-/// the number of children added, so what a call costs whatever it loads is out of it. They include
-/// what the scripted driver allocates for the rows (a new string per text column, 72 B a child),
-/// which the hand-written code of the benchmarks allocates as well.
+/// A child's bytes are the difference between a load of <see cref="ReadMeter.ManyChildren"/> and one
+/// of <see cref="ReadMeter.FewChildren"/> children per owner, over the number of children added, so
+/// what a call costs whatever it loads is out of it. They include what the scripted driver allocates
+/// for the rows (a new string per text column, 72 B a child), which the hand-written code of the
+/// benchmarks allocates as well.
 /// </remarks>
 [NotInParallel]
 public sealed class ReadAllocationTests
@@ -32,7 +33,7 @@ public sealed class ReadAllocationTests
     [Test]
     public async Task ListingOwnersAndLoadingTheirCollectionsLazilyInBatchesAllocatesThisPerChild()
     {
-        var perChild = ReadMeter.PerChild(ReadStrategy.BatchedLazy, 100);
+        var perChild = ReadMeter.PerChild(ReadStrategy.BatchedLazy, ReadMeter.ManyOwners);
 
         await Assert
             .That(perChild)
@@ -44,7 +45,7 @@ public sealed class ReadAllocationTests
     [Test]
     public async Task ListingOwnersWithTheirCollectionsFetchedAllocatesThisPerChild()
     {
-        var perChild = ReadMeter.PerChild(ReadStrategy.Fetch, 100);
+        var perChild = ReadMeter.PerChild(ReadStrategy.Fetch, ReadMeter.ManyOwners);
 
         await Assert
             .That(perChild)
@@ -56,20 +57,21 @@ public sealed class ReadAllocationTests
     [Test]
     public async Task GettingOneOwnerWithItsCollectionFetchedAllocatesThisPerChild()
     {
-        var few = ReadMeter.Measure(ReadStrategy.GetWithFetch, 1, 10).Total;
-        var many = ReadMeter.Measure(ReadStrategy.GetWithFetch, 1, 100).Total;
+        var few = ReadMeter.Measure(ReadStrategy.GetWithFetch, 1, ReadMeter.FewChildren).Total;
+        var many = ReadMeter.Measure(ReadStrategy.GetWithFetch, 1, ReadMeter.ManyChildren).Total;
+        var perChild = (many - few) / (double)(ReadMeter.ManyChildren - ReadMeter.FewChildren);
 
         await Assert
-            .That((many - few) / 90.0)
+            .That(perChild)
             .IsEqualTo(410.6)
             .Within(ChildTolerance)
             .Because(WhenItFailsForAGoodReason);
     }
 
     [Test]
-    [Arguments(10)]
-    [Arguments(100)]
-    public async Task FetchingTheChildrenAllocatesNoMorePerChildThanLoadingThemLazilyInBatches(
+    [Arguments(ReadMeter.FewOwners)]
+    [Arguments(ReadMeter.ManyOwners)]
+    public async Task FetchingTheChildrenAllocatesAtMostTheMarginMorePerChildThanLoadingThemLazilyInBatches(
         int owners
     )
     {

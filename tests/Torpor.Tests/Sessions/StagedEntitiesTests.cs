@@ -15,6 +15,10 @@ public sealed class StagedEntitiesTests
     [Arguments(508)]
     [Arguments(509)]
     [Arguments(5000)]
+    [Arguments(11772)]
+    [Arguments(11773)]
+    [Arguments(20000)]
+    [Arguments(100000)]
     public async Task KeepsEveryStagedEntityInRowOrderAndFindsItByItsIdentifier(int count)
     {
         var staged = new StagedEntities<Item, int, ItemSnapshot>();
@@ -48,6 +52,29 @@ public sealed class StagedEntitiesTests
     }
 
     [Test]
+    [Arguments(3, 4)]
+    [Arguments(11, 12)]
+    [Arguments(507, 508)]
+    [Arguments(1019, 1020)]
+    [Arguments(1531, 1532)]
+    public async Task KeepsTheEntriesOnBothSidesOfAChunkBoundaryApart(int last, int first)
+    {
+        var staged = new StagedEntities<Item, int, ItemSnapshot>();
+
+        staged.Open();
+
+        for (var id = 0; id <= first; id++)
+        {
+            staged.Add(id, new Item(), new ItemSnapshot(id));
+        }
+
+        await Assert.That(staged.At(last).Snapshot.Value).IsEqualTo(last);
+        await Assert.That(staged.At(first).Snapshot.Value).IsEqualTo(first);
+        await Assert.That(staged.At(last).Id).IsEqualTo(last);
+        await Assert.That(staged.At(first).Id).IsEqualTo(first);
+    }
+
+    [Test]
     public async Task FindsNothingInASetThatHoldsNothing()
     {
         var staged = new StagedEntities<Item, string, ItemSnapshot>();
@@ -75,7 +102,7 @@ public sealed class StagedEntitiesTests
     }
 
     [Test]
-    public async Task RefusesAnIdentifierThatIsStagedAlready()
+    public async Task RefusesAnIdentifierThatIsStagedAlreadyAsADictionaryDoes()
     {
         var staged = new StagedEntities<Item, int, ItemSnapshot>();
 
@@ -84,7 +111,8 @@ public sealed class StagedEntitiesTests
 
         await Assert
             .That(() => staged.Add(1, new Item(), new ItemSnapshot(2)))
-            .Throws<InvalidOperationException>();
+            .Throws<ArgumentException>();
+
         await Assert.That(staged.Count).IsEqualTo(1);
     }
 
