@@ -189,6 +189,7 @@ internal sealed class Session
 
         _connection.Guard.ThrowIfReading();
 
+        var collectionFetch = fetch.Accept(new AssociationFetch<TEntity>(tracker.Loaders));
         var command = SelectByIdCommand(tracker, id);
 
         return QueryRun.Run<
@@ -197,7 +198,7 @@ internal sealed class Session
         >(
             new UnflushedOrigin(this),
             command,
-            FetchById(tracker, command, fetch),
+            FetchById(tracker, command, collectionFetch),
             StatementKind.Query
         );
     }
@@ -228,18 +229,26 @@ internal sealed class Session
 
         _connection.Guard.ThrowIfReading();
 
-        var command = SelectByIdCommand(tracker, id);
+        try
+        {
+            var collectionFetch = fetch.Accept(new AssociationFetch<TEntity>(tracker.Loaders));
+            var command = SelectByIdCommand(tracker, id);
 
-        return QueryRun.RunAsync<
-            TEntity?,
-            FetchingEntityQuery<TEntity, TEntity?, UniqueEntity<TEntity, EntityRows<TEntity>>>
-        >(
-            new UnflushedOrigin(this),
-            command,
-            FetchById(tracker, command, fetch),
-            StatementKind.Query,
-            cancellationToken
-        );
+            return QueryRun.RunAsync<
+                TEntity?,
+                FetchingEntityQuery<TEntity, TEntity?, UniqueEntity<TEntity, EntityRows<TEntity>>>
+            >(
+                new UnflushedOrigin(this),
+                command,
+                FetchById(tracker, command, collectionFetch),
+                StatementKind.Query,
+                cancellationToken
+            );
+        }
+        catch (Exception exception)
+        {
+            return ValueTask.FromException<TEntity?>(exception);
+        }
     }
 
     public void Add<TEntity>(TEntity entity)
@@ -622,7 +631,7 @@ internal sealed class Session
     > FetchById<TEntity, TId>(
         EntityTracker<TEntity, TId> tracker,
         System.Data.Common.DbCommand command,
-        Association<TEntity> fetch
+        CollectionFetch fetch
     )
         where TEntity : class
         where TId : notnull, IEquatable<TId>
@@ -635,11 +644,7 @@ internal sealed class Session
             command.CommandText
         );
 
-        return new(
-            new(rows.Staged(staging is not null)),
-            staging,
-            [fetch.Accept(new AssociationFetch<TEntity>(tracker.Loaders))]
-        );
+        return new(new(rows.Staged(staging is not null)), staging, [fetch]);
     }
 
     /// <summary>Prepares the select of one identifier, CPU only; a failure to prepare disposes the command.</summary>
