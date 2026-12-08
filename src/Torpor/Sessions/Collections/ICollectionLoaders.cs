@@ -9,4 +9,13 @@ internal interface ICollectionLoaders
     /// <returns>The loader.</returns>
     CollectionLoader<TChild> Collection<TChild>(int index)
         where TChild : class;
+
+    /// <summary>
+    /// Tells whether a loader is this session's loader of one collection edge, without creating it
+    /// or casting it: the cascade pass's test for a bag it can skip.
+    /// </summary>
+    /// <param name="index">The position of the collection among the entity's one-to-many edges.</param>
+    /// <param name="loader">The loader a bag holds.</param>
+    /// <returns><see langword="true"/> if it is the loader <see cref="Collection{TChild}"/> returns; <see langword="false"/> when unsure.</returns>
+    bool Holds(int index, object loader) => false;
 }
