@@ -86,6 +86,32 @@ public sealed class NativeSqlProjectionQueryTests
         await Assert.That(digest.Id).IsEqualTo(OrderId.From(First));
     }
 
+    /// <summary>A row that reads as null still counts as a row: a second one makes the result not unique.</summary>
+    [Test]
+    public async Task TwoRowsReadAsNullAreNotUnique()
+    {
+        var scenario = new SessionScenario();
+        await using var session = scenario.Factory.OpenSession();
+
+        scenario.Database.ReturnsRows(
+            [("number", "a")],
+            [
+                ["b"],
+            ]
+        );
+
+        await Assert
+            .That(() =>
+                session
+                    .CreateSQLQuery($"SELECT 1")
+                    .SetResultTransformer(
+                        ResultTransformer<NumberOnly>.Generated<NullReadingProjection>()
+                    )
+                    .UniqueResult()
+            )
+            .Throws<NonUniqueResultException>();
+    }
+
     [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]

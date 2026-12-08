@@ -288,6 +288,25 @@ public sealed class ProjectionEmissionTests
             .WithMessageContaining("no column for 'Queue'");
     }
 
+    /// <summary>A member named like a C# keyword is written with its escape in the generated code.</summary>
+    [Test]
+    public async Task AMemberNamedLikeAKeywordIsEscaped()
+    {
+        const string dto = """
+            public sealed class Keyworded
+            {
+                public int @class { get; set; }
+
+                public required string @event { get; init; }
+            }
+            """;
+
+        var keyworded = (dynamic)Behind(dto, "Keyworded").Read(("class", 4), ("event", "e"));
+
+        await Assert.That((int)keyworded.@class).IsEqualTo(4);
+        await Assert.That((string)keyworded.@event).IsEqualTo("e");
+    }
+
     /// <summary>The default of an optional parameter is written again as a C# literal of its type.</summary>
     [Test]
     public async Task AnOptionalParametersDefaultIsReproducedForEveryLiteralKind()

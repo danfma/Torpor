@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using Microsoft.CodeAnalysis.CSharp;
 using Torpor.Generators.Emission;
 using Torpor.Generators.Mapping.Reading;
 
@@ -168,7 +169,9 @@ internal static class ProjectionEmitter
 
         var initialized = members
             .Where(entry => entry.member.Role.InitializedProperty is not null)
-            .Select(entry => $"{entry.member.Role.InitializedProperty} = {Local(entry.index)}")
+            .Select(entry =>
+                $"{Identifier(entry.member.Role.InitializedProperty!)} = {Local(entry.index)}"
+            )
             .ToArray();
 
         var initializer = initialized.Length == 0 ? "" : $" {{ {string.Join(", ", initialized)} }}";
@@ -184,7 +187,7 @@ internal static class ProjectionEmitter
         {
             code.Line();
             code.Open($"if (columns.Has({index}))");
-            code.Line($"result.{member.Role.AssignedProperty} = {Call(index)};");
+            code.Line($"result.{Identifier(member.Role.AssignedProperty!)} = {Call(index)};");
             code.Close();
         }
 
@@ -275,4 +278,7 @@ internal static class ProjectionEmitter
     private static string Reader(int index) => "ReadMember" + index;
 
     private static string Local(int index) => "member" + index;
+
+    private static string Identifier(string name) =>
+        SyntaxFacts.GetKeywordKind(name) == SyntaxKind.None ? name : "@" + name;
 }
