@@ -117,6 +117,9 @@ public sealed class AssociationLoaders : ICollectionLoaders
         where TChild : class =>
         ((SessionCollectionLoader<TChild>)Collection<TChild>(index)).Fetch();
 
+    bool ICollectionLoaders.Holds(int index, object loader) =>
+        (uint)index < (uint)_collections.Length && ReferenceEquals(_collections[index], loader);
+
     private CollectionLoader<TChild> CreateCollection<TChild>(
         ICollectionSource session,
         CollectionSupport support,

@@ -13,8 +13,8 @@ namespace Torpor.Benchmarks.Database;
 /// orders 101 to 200 own <see cref="LargeLines"/> lines each (a one-to-many). Orders 201 to 300 point
 /// to ten customers (ten orders per customer) and orders 301 to 400 to one hundred customers (a
 /// many-to-one, K distinct parents). The rows the earlier notes write (500, 601 and on) keep a null
-/// customer and no line. The in-memory benchmarks that load the first rows by identifier (the
-/// cascade pass, the checked-write lookahead) read these orders too, never to change them.
+/// customer and no line, and so do the rows the in-memory benchmarks load
+/// (<see cref="SeedOrders.FirstChildlessRow"/>).
 /// </summary>
 public static class SeedChildren
 {
@@ -33,8 +33,14 @@ public static class SeedChildren
     /// <summary>The row number of the first order with a customer of its own (one hundred orders, one hundred customers).</summary>
     public const int FirstOwnCustomerRow = 301;
 
-    /// <summary>The number of seeded customers.</summary>
+    /// <summary>The number of seeded customers the orders point to.</summary>
     public const int Customers = 100;
+
+    /// <summary>
+    /// The number of seeded customers: the first <see cref="Customers"/> are linked to orders, the
+    /// rest only fill the clean-flush benchmark's sessions of customers.
+    /// </summary>
+    public const int SeededCustomers = 1_000;
 
     /// <summary>Gets the identifier of the customer with the given number (1-based).</summary>
     public static CustomerId CustomerIdAt(int number) =>
@@ -80,7 +86,7 @@ public static class SeedChildren
             "COPY customers (id, name) FROM STDIN (FORMAT BINARY)"
         );
 
-        for (var number = 1; number <= Customers; number++)
+        for (var number = 1; number <= SeededCustomers; number++)
         {
             await writer.StartRowAsync();
             await writer.WriteAsync(CustomerIdAt(number).Value, NpgsqlDbType.Uuid);

@@ -25,12 +25,20 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
     private TId[] _ids = [];
     private bool[] _unseen = [];
     private int _count;
+    private int _newCount;
+    private int _removedCount;
 
     /// <summary>
     /// Gets the number of entries, forgotten ones included: an index is never reused, so this is
     /// the bound of every index walk, not the number of tracked entities.
     /// </summary>
     public int Count => _count;
+
+    /// <summary>Gets the number of entries waiting for an insert (<see cref="EntryState.New"/>).</summary>
+    public int NewCount => _newCount;
+
+    /// <summary>Gets the number of entries waiting for a delete (<see cref="EntryState.Removed"/>).</summary>
+    public int RemovedCount => _removedCount;
 
     /// <summary>Finds the entry of an identifier.</summary>
     /// <param name="id">The identifier.</param>
@@ -86,6 +94,7 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
     /// <param name="index">The entry index.</param>
     public void Forget(int index)
     {
+        Leave(_states[index]);
         _identityMap.Remove(_ids[index]);
         _entities[index] = null!;
         _snapshots[index] = default;
@@ -135,7 +144,12 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
     /// <summary>Changes the state of an entry.</summary>
     /// <param name="index">The entry index.</param>
     /// <param name="state">The new state.</param>
-    public void SetState(int index, EntryState state) => _states[index] = state;
+    public void SetState(int index, EntryState state)
+    {
+        Leave(_states[index]);
+        Enter(state);
+        _states[index] = state;
+    }
 
     /// <summary>
     /// Records that an entry matches the database again, which also makes it seen: the session no
@@ -145,6 +159,7 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
     /// <param name="snapshot">Its state as written.</param>
     public void MarkLoaded(int index, in TSnapshot snapshot)
     {
+        Leave(_states[index]);
         _snapshots[index] = snapshot;
         _states[index] = EntryState.Loaded;
         _unseen[index] = false;
@@ -169,8 +184,41 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
         _states[_count] = state;
         _ids[_count] = id;
         _unseen[_count] = false;
+        Enter(state);
 
         return _count++;
+    }
+
+    /// <summary>Counts an entry that takes a state; every state change goes through here and <see cref="Leave"/>.</summary>
+    private void Enter(EntryState state)
+    {
+        switch (state)
+        {
+            case EntryState.New:
+                _newCount++;
+
+                break;
+            case EntryState.Removed:
+                _removedCount++;
+
+                break;
+        }
+    }
+
+    /// <summary>Stops counting an entry in the state it leaves.</summary>
+    private void Leave(EntryState state)
+    {
+        switch (state)
+        {
+            case EntryState.New:
+                _newCount--;
+
+                break;
+            case EntryState.Removed:
+                _removedCount--;
+
+                break;
+        }
     }
 
     private void Grow()

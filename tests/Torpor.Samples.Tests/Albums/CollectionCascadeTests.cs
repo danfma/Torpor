@@ -484,6 +484,78 @@ public sealed class CollectionCascadeTests
     }
 
     [Test]
+    public async Task TheUnreadCollectionOfALoadedParentSharedWithAnotherLoadedParentThrowsAtTheFlush()
+    {
+        var scenario = Open();
+
+        scenario.Database.ReturnsRow(AlbumRow(AlbumId, "Kind"));
+        scenario.Database.ReturnsRow(AlbumRow(OtherAlbumId, "Blue"));
+
+        await using var session = scenario.Factory.OpenSession();
+        var first = session.Get<Album, Guid>(AlbumId)!;
+        var second = session.Get<Album, Guid>(OtherAlbumId)!;
+
+        // The second album's field now holds the first's unmodified, unread bag: a clean bag, but
+        // not its own, so the flush must still refuse it.
+        first.ShareTracksWith(second);
+
+        await Assert
+            .That(() => session.Flush())
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("must not be shared");
+
+        await Assert.That(Written(scenario)).IsEmpty();
+    }
+
+    [Test]
+    public async Task TheUnreadBagOfADisposedSessionPutBackOnALoadedParentIsReboundByTheFlush()
+    {
+        var scenario = Open();
+
+        scenario.Database.ReturnsRow(AlbumRow(AlbumId, "Kind"));
+
+        var first = scenario.Factory.OpenSession();
+        var album = first.Get<Album, Guid>(AlbumId)!;
+        var foreign = album.TrackList;
+
+        first.Dispose();
+
+        await using var session = scenario.Factory.OpenSession();
+
+        session.Add(album);
+        session.Flush();
+
+        // Loaded in this session now; its field gets the bag of the disposed session back: clean and
+        // unread, but not this session's, so the flush must rebind it before anything reads it.
+        album.ReplaceTracks(foreign);
+        session.Flush();
+        scenario.Database.ReturnsRow(TrackRow(Id(1), "So What", AlbumId));
+
+        await Assert.That(album.Tracks.Count()).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task TheUnreadCollectionOfALoadedParentReplacedByAPlainListThrowsAtTheFlush()
+    {
+        var scenario = Open();
+
+        scenario.Database.ReturnsRow(AlbumRow(AlbumId, "Kind"));
+
+        await using var session = scenario.Factory.OpenSession();
+        var album = session.Get<Album, Guid>(AlbumId)!;
+
+        album.ReplaceTracks(new List<Track>());
+
+        await Assert
+            .That(() => session.Flush())
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("_tracks")
+            .And.WithMessageContaining("replaced");
+
+        await Assert.That(Written(scenario)).IsEmpty();
+    }
+
+    [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
     public async Task AFailedFlushKeepsTheCascadedWritesPendingAndTheRetryWritesEachOnce(

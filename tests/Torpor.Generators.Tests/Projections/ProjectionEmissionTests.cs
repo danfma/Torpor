@@ -232,7 +232,7 @@ public sealed class ProjectionEmissionTests
                     decimal fee = 1.5m,
                     OrderId order = default,
                     string? owner = null
-                ) => Text = $"{id} {status} {priority} {grade} {fee} {order.Value} {owner ?? "nobody"}";
+                ) => Text = $"{id} {status} {priority} {grade} {fee.ToString(System.Globalization.CultureInfo.InvariantCulture)} {order.Value} {owner ?? "nobody"}";
 
                 public string Text { get; }
 

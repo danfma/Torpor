@@ -40,7 +40,7 @@ public class CheckedWriteLookaheadBenchmarks
             .Create(NpgsqlProvider.Create(_dataSource), OrderingMappings.AddTo)
             .OpenSession();
 
-        foreach (var id in SeedOrders.FirstIds(Count))
+        foreach (var id in SeedOrders.IdsFrom(SeedOrders.FirstChildlessRow, Count))
         {
             _ = _session.Get<Order, OrderId>(id);
         }

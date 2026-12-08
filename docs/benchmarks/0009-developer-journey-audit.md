@@ -18,6 +18,8 @@ hydrate non-null customer keys and measure different work from the rows below.
 
 Measured on 2026-12-08. **Development notes, not a public claim.**
 
+Finding 1 was re-measured on a later `main` and reduced there: see note 0013.
+
 **Read this first.**
 
 - **One confirmed CPU regression: the flush of a session with nothing to write.** Clean flush of
