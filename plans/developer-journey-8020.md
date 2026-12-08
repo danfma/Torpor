@@ -205,7 +205,7 @@ Status: Complete (2026-12-07)
 
 
 ## Phase 6: Multi-tenancy
-Status: Not started
+Status: In progress (column model merged 2026-12-08; database/schema routing in `feat/tenant-routing`)
 
 - [ ] ADR-0013: two models, both opt-in.
   - **Database or schema per tenant:** a tenant resolver that picks the data source (or sets
@@ -229,7 +229,17 @@ Status: Not started
 - Mutation: removing the filter from one read path makes an isolation test fail.
 
 ### Phase Summary
-_(write when phase completes)_
+Column model (ADR-0013, accepted for this part), merged 2026-12-08:
+- `TenantId(...)` mapping (Guid-backed value; TORP0041–0043); a factory with a tenant-scoped entity requires `OpenSession(tenant)`; `OpenSession(TenantScope.Global)` is the explicit, fail-closed session for global work; `SessionFactory.RequiresTenant`; `TenantIsolation` option.
+- Isolation on every Torpor-generated path: get by id, criteria (list, unique, count) through the render context, lazy many-to-one, collection and cascade loads, orphans, native entity rows; rows are checked before they reach the identity map or staging; UPDATE and DELETE bind the session tenant and require one affected row (`StaleObjectStateException`), with or without a version.
+- Admission: `Add` fills the tenant only when it admits (a refused Add leaves the entity untouched); identity conflicts are reported before ownership; a detached `Delete` accepts an unset tenant; global→tenant associations are rejected, tenant→global lookups allowed.
+- Hosting: a scoped `ITenantResolver` (core port) resolved once per scope; the resolver Torpor uses is the one it validated, and one registered after `AddTorpor` fails closed; the root guard always applies with tenancy.
+- Native SQL scalars/DTOs and `ExecuteUpdate` are not filtered (documented).
+- Open for the owner: a resolver factory on `TorporOptions` (ADR-0013 Open question 8, needed to override the resolver in `WebApplicationFactory` tests); Delete of a just-added child whose parent is not added yet throws; `TenantAssignment`/`TenantOperations` naming and namespace; `AttachLoaders` can leave earlier bags adopted when a later one refuses. Unmeasured ownership scans: `docs/benchmarks/0007`.
+- Verification: csharpier 0; build 0/0; tests 2940 total, 0 failed; pack 0; AOT script exit 0 (217/217, 0 IL warnings); two-tenant PostgreSQL scenarios under JIT and Native AOT; mutation checks per rule. Seven blind-review rounds in total; the last two approved with reservations. Implemented with opencode (GPT-6.1 Sol) and Claude Fable agents (the last round on a cloud sandbox) under Claude supervision.
+
+Routing (database or schema per tenant): pending, slice C2b.
+
 
 ## Phase 7: Hosting
 Status: Complete (2026-12-07)
