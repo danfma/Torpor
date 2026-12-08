@@ -206,12 +206,16 @@ public sealed class SuppliedSessionOpeningTests
 
     /// <summary>The application's own open connection and transaction, as plain ADO.NET.</summary>
     internal static (FakeConnection Connection, FakeTransaction Transaction) Application(
-        FakeDatabase database
+        FakeDatabase database,
+        FakeConnection? sharing = null
     )
     {
-        var connection = new FakeConnection(database);
+        var connection = sharing ?? new FakeConnection(database);
 
-        connection.Open();
+        if (sharing is null)
+        {
+            connection.Open();
+        }
 
         var transaction = (FakeTransaction)connection.BeginTransaction();
 
