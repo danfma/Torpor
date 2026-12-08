@@ -162,8 +162,7 @@ internal sealed class AtomicBatch : WriteExecution
 
     /// <summary>
     /// A batch outside a transaction cannot undo the other writes of a stale one (0 rows is not an
-    /// error), so <c>Session</c> never routes a versioned update or delete here (ADR-0010,
-    /// Decision 3). Reaching this is a bug in the session, caught before anything is sent. A write that
+    /// error), so <c>Session</c> never routes an update or a delete here (ADR-0019, Decision 6). Reaching this is a bug in the session, caught before anything is sent. A write that
     /// only returns a version (an insert) is not checked.
     /// </summary>
     private static void RequireNoCheckedWrite(in BatchWriteChecks checks)

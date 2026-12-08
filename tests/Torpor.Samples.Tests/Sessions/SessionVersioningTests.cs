@@ -462,7 +462,7 @@ public sealed class SessionVersioningTests
     [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
-    public async Task AnUnversionedEntityThatAffectsNoRowStaysSilent(SessionApi api)
+    public async Task AnUnversionedEntityThatAffectsNoRowNowThrows(SessionApi api)
     {
         var scenario = new SessionScenario(register: catalog =>
         {
@@ -478,18 +478,21 @@ public sealed class SessionVersioningTests
         page!.Retitle("Start");
         scenario.Database.AffectsRows(0);
 
-        await session.Flush(api);
+        await Assert.That(async () => await session.Flush(api)).Throws<StaleObjectStateException>();
 
         await Assert.That(scenario.Database.Commands[1].Sql).StartsWith("UPDATE \"pages\"");
         await Assert.That(scenario.Database.Commands[1].Sql).DoesNotContain("version");
 
+        // The update stays pending, so a flush that finds the row sends it again; then the delete.
+        await session.Flush(api);
+
         session.Delete(page);
         scenario.Database.AffectsRows(0);
 
-        await session.Flush(api);
+        await Assert.That(async () => await session.Flush(api)).Throws<StaleObjectStateException>();
 
         await Assert
-            .That(scenario.Database.Commands[2].Sql)
+            .That(scenario.Database.Commands[3].Sql)
             .IsEqualTo("DELETE FROM \"pages\" WHERE \"slug\" = $1");
     }
 

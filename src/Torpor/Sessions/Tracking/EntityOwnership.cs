@@ -9,7 +9,8 @@ namespace Torpor.Sessions.Tracking;
 internal interface IEntityOwnership<TEntity>
     where TEntity : class
 {
-    bool ChecksRows { get; }
+    /// <summary>Gets whether the type carries a tenant predicate, so its writes name the tenant and its members are verified.</summary>
+    bool HasTenantPredicate { get; }
 
     void Ensure(TEntity entity, TenantAssignment assignment, string operation);
 
@@ -27,7 +28,7 @@ internal interface IEntityOwnership<TEntity>
 internal readonly struct NoOwnership<TEntity> : IEntityOwnership<TEntity>
     where TEntity : class
 {
-    public bool ChecksRows => false;
+    public bool HasTenantPredicate => false;
 
     public void Ensure(TEntity entity, TenantAssignment assignment, string operation) { }
 
@@ -48,7 +49,7 @@ internal readonly struct ColumnOwnership<TEntity, TId, TSnapshot, TPersistence>(
     where TSnapshot : struct
     where TPersistence : IEntityPersistence<TEntity, TId, TSnapshot>
 {
-    public bool ChecksRows => true;
+    public bool HasTenantPredicate => true;
 
     public void Ensure(TEntity entity, TenantAssignment assignment, string operation) =>
         TPersistence.EnsureTenant(entity, tenant, assignment, operation);

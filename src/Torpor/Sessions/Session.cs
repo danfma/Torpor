@@ -783,10 +783,7 @@ internal sealed class Session
         var inTransaction = intoImplicitTransaction || _transaction is not null;
 
         var mayHaveCheckedWrite =
-            several
-            && !inTransaction
-            && _writeExecutions.NeedsCheckedWriteLookahead
-            && _trackers.HasCheckedRows;
+            several && !inTransaction && _writeExecutions.NeedsCheckedWriteLookahead;
 
         return new FlushProfile(
             Several: several,
@@ -796,7 +793,7 @@ internal sealed class Session
         );
     }
 
-    /// <summary>Whether the flush has a checked update or delete, the first write included.</summary>
+    /// <summary>Whether the flush has an update or a delete, the first write included (every one is checked, ADR-0019).</summary>
     private static bool HasCheckedWrite(in PendingWriteCursor writes, in PendingWrite first) =>
         first.Tracker.ChecksRows(first.Kind) || writes.HasCheckedWrite();
 

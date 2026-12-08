@@ -37,9 +37,6 @@ internal readonly struct EntityTrackers : ICascadeTrackers
     /// <summary>Gets whether any tracker of the session owns collections, so a flush needs a cascade pass.</summary>
     public bool HasCollectionOwners => _flushOrder.CollectionOwnerCount > 0;
 
-    /// <summary>Gets whether any tracker checks version or tenant ownership, so a flush of several writes must be able to roll back (ADR-0010/0013).</summary>
-    public bool HasCheckedRows => _flushOrder.HasCheckedRows;
-
     /// <summary>Gets whether any tracker has a database-generated version, so a flush reads the versions its writes return (ADR-0016).</summary>
     public bool HasGeneratedVersions => _flushOrder.HasGeneratedVersions;
 

@@ -10,8 +10,8 @@ namespace Torpor.Sessions.Writes;
 /// asked for.
 /// </param>
 /// <param name="HasCheckedWrite">
-/// Whether a write is an update or a delete of a versioned type, whose affected rows are checked
-/// (ADR-0010, Decision 3). Only meaningful, and only worth computing, with several writes outside
+/// Whether a write is an update or a delete, whose affected rows are checked (ADR-0019,
+/// Decision 6, which amends ADR-0010, Decision 3). Only meaningful, and only worth computing, with several writes outside
 /// a transaction and a factory whose <see cref="WriteExecutionFactory.NeedsCheckedWriteLookahead"/>
 /// holds.
 /// </param>

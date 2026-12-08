@@ -67,19 +67,12 @@ internal abstract class EntityTracker
     );
 
     /// <summary>
-    /// Gets whether the entity type has a version (ADR-0010), so its updates and deletes check the rows
-    /// they affect. A flush that may write such a type goes through the implicit transaction, so a
-    /// stale write can be rolled back.
-    /// </summary>
-    public virtual bool HasCheckedRows => false;
-
-    /// <summary>
-    /// Tells whether the execution must look at the rows a write affected: the entity type is
-    /// versioned and the write is an update or a delete (ADR-0010, Decision 3).
+    /// Tells whether the execution must look at the rows a write affected: every update and every
+    /// delete does, whatever the entity (ADR-0019, Decision 6, which amends ADR-0010, Decision 3).
     /// </summary>
     /// <param name="kind">The kind of the write.</param>
     /// <returns><see langword="true"/> if <see cref="VerifyAffected"/> can throw for this kind.</returns>
-    public virtual bool ChecksRows(WriteKind kind) => false;
+    public virtual bool ChecksRows(WriteKind kind) => kind != WriteKind.Insert;
 
     /// <summary>
     /// Throws <see cref="StaleObjectStateException"/> when a write the execution sent affected no row
@@ -383,7 +376,6 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
     private readonly AssociationLoaders _loaders;
     private readonly EntityEntryTable<TEntity, TId, TSnapshot> _entries = new();
     private readonly bool _hasCollections = TPersistence.Associations.HasCollections;
-    private readonly bool _isVersioned = TPersistence.Shape.IsVersioned;
     private readonly bool _isVersionGenerated = TPersistence.Shape.IsVersionGenerated;
 
     private StagedEntities<TEntity, TId, TSnapshot>? _staged;
@@ -408,7 +400,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
             loaders.BindOwners(this);
         }
 
-        if (TPersistence.Shape.IsTenantScoped != ownership.ChecksRows)
+        if (TPersistence.Shape.IsTenantScoped != ownership.HasTenantPredicate)
         {
             throw new InvalidOperationException(
                 "A tenant-scoped shape requires an ownership tracker."
@@ -418,15 +410,11 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
 
     public override bool HasCollections => _hasCollections;
 
-    public override bool HasCheckedRows => _isVersioned || _ownership.ChecksRows;
-
-    public override bool RequiresMembershipVerification => _ownership.ChecksRows;
+    public override bool RequiresMembershipVerification => _ownership.HasTenantPredicate;
 
     public override AssociationLoaders Loaders => _loaders;
 
     public override void BindTenant(ParameterSink sink) => _ownership.Bind(sink);
-
-    public override bool ChecksRows(WriteKind kind) => HasCheckedRows && kind != WriteKind.Insert;
 
     public override void VerifyAffected(in PendingWrite write, int affected)
     {
@@ -438,7 +426,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
         if (affected < 0)
         {
             throw new InvalidOperationException(
-                $"The database provider did not report the rows affected by the write of {typeof(TEntity)}, so its tenant or version cannot be checked. A provider must report affected rows for a checked type (DatabaseProvider)."
+                $"The database provider did not report the rows affected by the write of {typeof(TEntity)}, so the write cannot be checked. A provider must report the affected rows of every update and delete (DatabaseProvider)."
             );
         }
 
@@ -764,7 +752,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
 
     private void VerifyOwnershipThrough(int count)
     {
-        if (!_ownership.ChecksRows)
+        if (!_ownership.HasTenantPredicate)
         {
             return;
         }

@@ -3,8 +3,9 @@ using System;
 namespace Torpor.Sessions;
 
 /// <summary>
-/// A versioned or tenant-scoped <c>UPDATE</c> or <c>DELETE</c> affected no row (ADR-0010/0013):
-/// the row is missing, or its tenant or version no longer matches. No foreign-tenant existence probe runs.
+/// An <c>UPDATE</c> or <c>DELETE</c> affected no row (ADR-0010/0013, generalized by ADR-0019 to every
+/// update and delete): the row is missing, hidden from the session (row-level security), or its
+/// tenant or version no longer matches. No foreign-tenant existence probe runs.
 /// Named as in NHibernate, whose session is also unusable after it. The write was not applied and no
 /// in-memory version changed, but the write stays pending and the entity stays stale. Under
 /// <see cref="FlushMode.Auto"/> every later flush and native statement flushes first and throws again;
@@ -20,7 +21,7 @@ public sealed class StaleObjectStateException : InvalidOperationException
     /// <param name="identifier">The identifier of the entity.</param>
     public StaleObjectStateException(Type entityType, object identifier)
         : base(
-            $"The '{entityType.FullName ?? entityType.Name}' with identifier '{identifier}' was updated or deleted by another session, or no longer exists: its tenant or version no longer matches the row."
+            $"The '{entityType.FullName ?? entityType.Name}' with identifier '{identifier}' was updated or deleted by another session, no longer exists, or is not visible to this session (row-level security): the write affected no row."
         )
     {
         EntityType = entityType;

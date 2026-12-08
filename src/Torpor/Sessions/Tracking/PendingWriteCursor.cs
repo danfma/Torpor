@@ -62,7 +62,7 @@ internal struct PendingWriteCursor
 
     /// <summary>
     /// Tells whether a write is left after the last one found whose affected rows must be checked
-    /// (ADR-0010): an update or a delete of a versioned type. Nothing is marked.
+    /// (ADR-0019, Decision 6): an update or a delete. Nothing is marked.
     /// </summary>
     /// <returns><see langword="true"/> if <see cref="Next"/> would find such a write.</returns>
     public readonly bool HasCheckedWrite() => HasWrite(checkedOnly: true);
