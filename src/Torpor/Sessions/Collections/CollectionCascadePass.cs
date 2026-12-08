@@ -112,6 +112,11 @@ internal sealed class CollectionCascadePass
         where TChild : class
         where TOwnerId : notnull, IEquatable<TOwnerId>
     {
+        if (IsUntouched(visit, index, field))
+        {
+            return;
+        }
+
         var loader = visit.Loaders.Collection<TChild>(index);
 
         EnsureNonPersistingMembership(visit, loader, field);
@@ -495,6 +500,23 @@ internal sealed class CollectionCascadePass
             ? TenantOperations.CascadeMembership
             : TenantOperations.CollectionMembership;
     }
+
+    /// <summary>
+    /// The fast path of a clean flush (benchmark note 0013): the field of a loaded owner still holds
+    /// its own bag, of this session, unmodified and never read, so the cascade has nothing to
+    /// persist, orphan or verify (an unread bag has no member to verify). Anything else, a replaced
+    /// or shared list included, takes the full visit.
+    /// </summary>
+    private static bool IsUntouched<TChild>(
+        in CollectionCascade visit,
+        int index,
+        IList<TChild> field
+    )
+        where TChild : class =>
+        visit.Mode == CascadeMode.Loaded
+        && field is PersistentBag<TChild> { Modified: false, Members: null } bag
+        && ReferenceEquals(bag.Owner, visit.Owner)
+        && visit.Loaders.Holds(index, bag.Loader);
 
     /// <summary>The members a forgotten owner holds in memory: those of its own list or bag, never another owner's.</summary>
     private static IList<TChild>? MembersOf<TChild>(IList<TChild> field, object owner)

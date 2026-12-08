@@ -177,12 +177,16 @@ public sealed class TenantMembershipTests
     {
         public CollectionLoader<TChild> Collection<TChild>(int index)
             where TChild : class => (CollectionLoader<TChild>)(object)loader;
+
+        public bool Holds(int index, object loader) => false;
     }
 
     private sealed class Loaders(Cascade cascade) : ICollectionLoaders
     {
         public CollectionLoader<TChild> Collection<TChild>(int index)
             where TChild : class => new UnreadLoader<TChild>(cascade);
+
+        public bool Holds(int index, object loader) => false;
     }
 
     private sealed class UnreadLoader<TChild>(Cascade cascade)

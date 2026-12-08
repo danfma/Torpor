@@ -791,6 +791,11 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
 
     public override PendingWrite NextWrite(WriteKind kind, int start)
     {
+        if (!MayNeed(kind))
+        {
+            return default;
+        }
+
         for (var index = start; index < _entries.Count; index++)
         {
             if (NeedsWrite(kind, index, out var write))
@@ -811,6 +816,11 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
 
     public override bool HasWrite(WriteKind kind, int start)
     {
+        if (!MayNeed(kind))
+        {
+            return false;
+        }
+
         for (var index = start; index < _entries.Count; index++)
         {
             if (NeedsWrite(kind, index, out _))
@@ -1019,6 +1029,19 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
 
         return entity;
     }
+
+    /// <summary>
+    /// Whether a step of the flush cursor can find a write here: the insert and delete steps skip a
+    /// tracker with no new or removed entry, which the entry table counts on every state change, so
+    /// a clean flush scans the entries once, for the updates (benchmark note 0013).
+    /// </summary>
+    private bool MayNeed(WriteKind kind) =>
+        kind switch
+        {
+            WriteKind.Insert => _entries.NewCount > 0,
+            WriteKind.Delete => _entries.RemovedCount > 0,
+            _ => true,
+        };
 
     /// <summary>
     /// Decides whether an entry needs a write of a kind, without marking it: the one decision behind
