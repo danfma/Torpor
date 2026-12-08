@@ -22,7 +22,9 @@ Written on 2026-12-08. **Development notes, not a public claim.**
     `FlushProfile.ReadsVersions`;
   - one `bool` branch per execution (`_readsVersions`);
   - `BatchWriteChecks.Note` makes one more virtual call per write of a batch, `ReturnsVersion`, only
-    when `readsVersions` is true, which it is not on this path.
+    when `readsVersions` is true, which it is not on this path;
+  - `AtomicBatch` and `BatchInTransaction` call `CaptureAffected` and `Verify` on the checks, which
+    do nothing when no write was recorded. Their async methods are single state machines, as before.
   - A batch with a counter write still allocates the one list it allocated before (the entries are
     larger, a struct of a position, a write and three flags).
   None of this was timed.

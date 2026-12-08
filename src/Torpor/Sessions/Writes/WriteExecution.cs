@@ -94,63 +94,6 @@ internal abstract class WriteExecution
     }
 
     /// <summary>
-    /// Runs a write that returns its version (<c>RETURNING</c>) and reads what it returned: whether a
-    /// row came back, and the version in it. The rows the statement affected are read after the
-    /// reader is disposed, where the driver has them.
-    /// </summary>
-    protected static ReturnedVersion ReadReturned(DbCommand command)
-    {
-        var reader = command.ExecuteReader();
-        var returned = false;
-        var version = 0u;
-
-        try
-        {
-            returned = reader.FieldCount == 1 && reader.Read();
-
-            if (returned)
-            {
-                version = reader.GetFieldValue<uint>(0);
-            }
-        }
-        finally
-        {
-            reader.Dispose();
-        }
-
-        return new ReturnedVersion(reader.RecordsAffected, returned, version);
-    }
-
-    /// <summary>Asynchronous <see cref="ReadReturned"/>.</summary>
-    protected static async ValueTask<ReturnedVersion> ReadReturnedAsync(
-        DbCommand command,
-        CancellationToken cancellationToken
-    )
-    {
-        var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-        var returned = false;
-        var version = 0u;
-
-        try
-        {
-            returned =
-                reader.FieldCount == 1
-                && await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
-
-            if (returned)
-            {
-                version = reader.GetFieldValue<uint>(0);
-            }
-        }
-        finally
-        {
-            await reader.DisposeAsync().ConfigureAwait(false);
-        }
-
-        return new ReturnedVersion(reader.RecordsAffected, returned, version);
-    }
-
-    /// <summary>
     /// Checks a write that returned its version, after its affected rows: a stale write has already
     /// thrown by then, so a missing version is a different failure.
     /// </summary>
@@ -199,9 +142,3 @@ internal abstract class WriteExecution
         }
     }
 }
-
-/// <summary>What a write that returns its version reported: the rows it affected, and the version.</summary>
-/// <param name="Affected">The rows the statement affected.</param>
-/// <param name="Returned">Whether a row came back with exactly one field.</param>
-/// <param name="Version">The version in that row; 0 when none came back.</param>
-internal readonly record struct ReturnedVersion(int Affected, bool Returned, uint Version);

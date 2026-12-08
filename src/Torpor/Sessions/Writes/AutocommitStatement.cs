@@ -49,7 +49,7 @@ internal sealed class AutocommitStatement : WriteExecution
 
             if (returnsVersion)
             {
-                returned = ReadReturned(command);
+                returned = ReturnedVersion.ReadFrom(command);
                 affected = returned.Affected;
             }
             else
@@ -100,7 +100,8 @@ internal sealed class AutocommitStatement : WriteExecution
 
             if (returnsVersion)
             {
-                returned = await ReadReturnedAsync(command, cancellationToken)
+                returned = await ReturnedVersion
+                    .ReadFromAsync(command, cancellationToken)
                     .ConfigureAwait(false);
 
                 affected = returned.Affected;

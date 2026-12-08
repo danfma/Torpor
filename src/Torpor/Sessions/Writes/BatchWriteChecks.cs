@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Data.Common;
-using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Sessions.Tracking;
@@ -51,37 +50,31 @@ internal struct BatchWriteChecks
     /// no more result sets, that write and every later one are recorded as not returned.
     /// </summary>
     /// <param name="reader">The reader of the executed batch.</param>
-    public readonly void ReadVersions(DbDataReader reader)
+    public void ReadVersions(DbDataReader reader)
     {
-        if (_writes is null)
-        {
-            return;
-        }
-
         var reading = false;
-        var exhausted = false;
 
-        foreach (ref var entry in CollectionsMarshal.AsSpan(_writes))
+        for (var index = 0; index < (_writes?.Count ?? 0); index++)
         {
-            if (!entry.ReturnsVersion || exhausted)
+            if (!_writes![index].ReturnsVersion)
             {
                 continue;
             }
 
             if (reading && !reader.NextResult())
             {
-                exhausted = true;
-
-                continue;
+                return;
             }
 
             reading = true;
-            entry.Returned = reader.FieldCount == 1 && reader.Read();
 
-            if (entry.Returned)
+            var returned = reader.FieldCount == 1 && reader.Read();
+
+            _writes[index] = _writes[index] with
             {
-                entry.Version = reader.GetFieldValue<uint>(0);
-            }
+                Returned = returned,
+                Version = returned ? reader.GetFieldValue<uint>(0) : 0,
+            };
         }
     }
 
@@ -89,21 +82,16 @@ internal struct BatchWriteChecks
     /// <param name="reader">The reader of the executed batch.</param>
     /// <param name="cancellationToken">Cancels the operation.</param>
     /// <returns>A task that completes when every returning write is read.</returns>
-    public readonly async ValueTask ReadVersionsAsync(
+    public async ValueTask ReadVersionsAsync(
         DbDataReader reader,
         CancellationToken cancellationToken
     )
     {
-        if (_writes is null)
-        {
-            return;
-        }
-
         var reading = false;
 
-        for (var index = 0; index < _writes.Count; index++)
+        for (var index = 0; index < (_writes?.Count ?? 0); index++)
         {
-            if (!_writes[index].ReturnsVersion)
+            if (!_writes![index].ReturnsVersion)
             {
                 continue;
             }
@@ -129,16 +117,14 @@ internal struct BatchWriteChecks
 
     /// <summary>Copies the rows each remembered command of an executed batch affected.</summary>
     /// <param name="batch">The batch, executed; read before it is disposed.</param>
-    public readonly void CaptureAffected(DbBatch batch)
+    public void CaptureAffected(DbBatch batch)
     {
-        if (_writes is null)
+        for (var index = 0; index < (_writes?.Count ?? 0); index++)
         {
-            return;
-        }
-
-        foreach (ref var entry in CollectionsMarshal.AsSpan(_writes))
-        {
-            entry.Affected = batch.BatchCommands[entry.Position].RecordsAffected;
+            _writes![index] = _writes[index] with
+            {
+                Affected = batch.BatchCommands[_writes[index].Position].RecordsAffected,
+            };
         }
     }
 

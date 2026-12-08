@@ -321,7 +321,10 @@ internal sealed class MappingReader
             Report(MappingDiagnostics.RepeatedSetting, repeated.Call, TorporNames.Generated);
         }
 
-        var generation = generatedCalls.Count == 0 ? 0 : GenerationOf(generatedCalls[0], target);
+        var generation =
+            generatedCalls.Count == 0
+                ? TorporNames.GenerationNever
+                : GenerationOf(generatedCalls[0], target);
         var plainKind = byName ? MemberKind.Field : MemberKind.Property;
         var others = modifiers.Where(modifier => modifier.Method.Name != TorporNames.Generated);
 
@@ -337,7 +340,7 @@ internal sealed class MappingReader
             return;
         }
 
-        if (generation == 1)
+        if (generation == TorporNames.GenerationAlways)
         {
             RequireGeneratedVersion(root, target, member);
 
@@ -363,7 +366,14 @@ internal sealed class MappingReader
             ? default
             : _model.GetConstantValue(argument, _cancellation);
 
-        if (constant is { HasValue: true, Value: int generation and (0 or 1) })
+        if (
+            constant is
+            {
+                HasValue: true,
+                Value: int generation
+                    and (TorporNames.GenerationNever or TorporNames.GenerationAlways)
+            }
+        )
         {
             return generation;
         }

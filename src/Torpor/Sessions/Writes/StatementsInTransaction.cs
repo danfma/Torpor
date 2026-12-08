@@ -46,7 +46,7 @@ internal sealed class StatementsInTransaction : WriteExecution
 
             if (_readsVersions && write.Tracker.ReturnsVersion(write.Kind))
             {
-                VerifyReturned(write, ReadReturned(command));
+                VerifyReturned(write, ReturnedVersion.ReadFrom(command));
             }
             else
             {
@@ -86,7 +86,9 @@ internal sealed class StatementsInTransaction : WriteExecution
                 {
                     VerifyReturned(
                         write,
-                        await ReadReturnedAsync(command, cancellationToken).ConfigureAwait(false)
+                        await ReturnedVersion
+                            .ReadFromAsync(command, cancellationToken)
+                            .ConfigureAwait(false)
                     );
                 }
                 else

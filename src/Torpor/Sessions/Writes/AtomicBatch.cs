@@ -37,36 +37,13 @@ internal sealed class AtomicBatch : WriteExecution
         in PendingWrite first
     )
     {
-        var checks = Send(target, ref writes, first);
-
-        VerifyReturned(target, checks);
-    }
-
-    public override async ValueTask ExecuteAsync(
-        IWriteTarget target,
-        PendingWriteCursor writes,
-        PendingWrite first,
-        CancellationToken cancellationToken
-    )
-    {
-        var checks = await SendAsync(target, writes, first, cancellationToken)
-            .ConfigureAwait(false);
-
-        VerifyReturned(target, checks);
-    }
-
-    private BatchWriteChecks Send(
-        IWriteTarget target,
-        ref PendingWriteCursor writes,
-        in PendingWrite first
-    )
-    {
         var batch = target.Connection.CreateBatch();
         var sent = false;
+        var checks = default(BatchWriteChecks);
 
         try
         {
-            var checks = Fill(batch, target.Binder, ref writes, first, _readsVersions);
+            checks = Fill(batch, target.Binder, ref writes, first, _readsVersions);
 
             RequireNoCheckedWrite(checks);
 
@@ -87,8 +64,6 @@ internal sealed class AtomicBatch : WriteExecution
 
             // Before the finally disposes the batch, which takes its commands' counts with it.
             checks.CaptureAffected(batch);
-
-            return checks;
         }
         catch (Exception failure)
         {
@@ -100,9 +75,11 @@ internal sealed class AtomicBatch : WriteExecution
         {
             DisposeQuietly(batch);
         }
+
+        VerifyReturned(target, checks);
     }
 
-    private async ValueTask<BatchWriteChecks> SendAsync(
+    public override async ValueTask ExecuteAsync(
         IWriteTarget target,
         PendingWriteCursor writes,
         PendingWrite first,
@@ -111,10 +88,11 @@ internal sealed class AtomicBatch : WriteExecution
     {
         var batch = target.Connection.CreateBatch();
         var sent = false;
+        var checks = default(BatchWriteChecks);
 
         try
         {
-            var checks = Fill(batch, target.Binder, ref writes, first, _readsVersions);
+            checks = Fill(batch, target.Binder, ref writes, first, _readsVersions);
 
             RequireNoCheckedWrite(checks);
 
@@ -139,8 +117,6 @@ internal sealed class AtomicBatch : WriteExecution
             }
 
             checks.CaptureAffected(batch);
-
-            return checks;
         }
         catch (Exception failure)
         {
@@ -152,6 +128,8 @@ internal sealed class AtomicBatch : WriteExecution
         {
             await DisposeQuietlyAsync(batch).ConfigureAwait(false);
         }
+
+        VerifyReturned(target, checks);
     }
 
     /// <summary>

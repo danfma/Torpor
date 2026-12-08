@@ -64,6 +64,10 @@ internal sealed class PersistenceEmitter
     private string Contract =>
         $"{TorporRuntime.EntityPersistence}<{_map.EntityType}, {_map.Identity.FieldType}, {_map.SnapshotType}>";
 
+    /// <summary>The named argument that tells the shape its version is set by the database; empty otherwise.</summary>
+    private string GeneratedFlag =>
+        _map.Version is { IsGeneratedVersion: true } ? ", versionGenerated: true" : "";
+
     /// <summary>Every column with its value expression and ordinal, in ordinal order.</summary>
     private IEnumerable<BoundColumn> Columns => _members.SelectMany(member => member.Columns);
 
@@ -208,10 +212,6 @@ internal sealed class PersistenceEmitter
                 : $"        new string[] {{ {key} }});"
         );
     }
-
-    /// <summary>The named argument that tells the shape its version is set by the database; empty otherwise.</summary>
-    private string GeneratedFlag =>
-        _map.Version is { IsGeneratedVersion: true } ? ", versionGenerated: true" : "";
 
     /// <summary>The <c>TableName</c> of the shape: the table, after its schema when the mapping declares one.</summary>
     private string TableNameExpression()
@@ -417,7 +417,8 @@ internal sealed class PersistenceEmitter
     /// <summary>
     /// Binds in the order <c>EntityStatementSyntax.Update</c> numbers placeholders: the changed columns in
     /// ascending ordinal order (the <c>ColumnSet</c> enumerator's order), then, for a versioned entity,
-    /// the next version, then the key, then the current version (ADR-0010).
+    /// the next version, then the key, then the current version (ADR-0010). A generated version
+    /// (ADR-0015) has no next value: the key is followed by the current version, bound as <c>int4</c>.
     /// </summary>
     private void WriteBindUpdate()
     {

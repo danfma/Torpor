@@ -378,7 +378,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
     private StagedEntities<TEntity, TId, TSnapshot>? _staged;
     private int _pendingWrites;
     private int _verifiedEntries;
-    private uint[]? _returnedVersions;
+    private uint?[]? _returnedVersions;
 
     public EntityTracker(
         EntityStatements statements,
@@ -875,18 +875,37 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
     }
 
     /// <summary>
-    /// A generated version moves to the value its accepted write returned, before the snapshot. Every
-    /// accepted insert or update of such a type has one, because a write without it threw before
-    /// the flush was accepted.
+    /// A generated version moves to the value its accepted write returned, before the snapshot, and
+    /// the slot is emptied so a later flush can never take it for its own. Every accepted insert or
+    /// update of such a type has one, because a write without it threw before the flush was accepted;
+    /// a missing one is a defect of the execution, reported here instead of storing an old value.
     /// </summary>
     private void AcceptReturnedVersion(int index)
     {
-        if (_isVersionGenerated)
+        if (!_isVersionGenerated)
         {
-            TPersistence.AcceptGeneratedVersion(
-                _entries.EntityAt(index),
-                _returnedVersions![index]
+            return;
+        }
+
+        var versions = _returnedVersions;
+
+        if (versions is null || index >= versions.Length || versions[index] is not { } version)
+        {
+            throw new InvalidOperationException(
+                $"A write of {typeof(TEntity)} was accepted without the generated version it returned: the execution that sent it did not read versions (ADR-0015)."
             );
+        }
+
+        versions[index] = null;
+        TPersistence.AcceptGeneratedVersion(_entries.EntityAt(index), version);
+    }
+
+    /// <summary>Empties the slot of a write that was returned to pending: its value belongs to a flush that failed.</summary>
+    private void ForgetReturnedVersion(int index)
+    {
+        if (_returnedVersions is { } versions && index < versions.Length)
+        {
+            versions[index] = null;
         }
     }
 
@@ -899,6 +918,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
             if (state is EntryState.Inserting or EntryState.Updating or EntryState.Deleting)
             {
                 _entries.SetState(index, StateBefore(state));
+                ForgetReturnedVersion(index);
                 _pendingWrites--;
             }
         }

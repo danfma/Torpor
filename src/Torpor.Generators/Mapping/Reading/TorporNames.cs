@@ -44,6 +44,12 @@ internal static class TorporNames
     /// <summary>Parameter of <c>Generated</c>.</summary>
     public const string GenerationParameter = "generation";
 
+    /// <summary>The value of <c>VersionGeneration.Never</c>: a counter the session increments.</summary>
+    public const int GenerationNever = 0;
+
+    /// <summary>The value of <c>VersionGeneration.Always</c>: a version the database sets.</summary>
+    public const int GenerationAlways = 1;
+
     /// <summary>Parameter of <c>Schema</c>, <c>Table</c> and <c>Column</c>.</summary>
     public const string NameParameter = "name";
 
