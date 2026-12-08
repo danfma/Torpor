@@ -78,6 +78,9 @@ public static class LoadingVerification
         await Measure(table, counter, name, "Torpor", expected, () =>
             torpor.ChildrenOfOneAsync(id)
         );
+        await Measure(table, counter, name, "TorporFetch", expected, () =>
+            torpor.ChildrenOfOneFetchAsync(id)
+        );
         await Measure(table, counter, name, "NpgsqlJoin", expected, () =>
             hand.ChildrenOfOneJoinAsync(id.Value)
         );
@@ -106,6 +109,9 @@ public static class LoadingVerification
 
         await Measure(table, counter, name, "Torpor", expected, () =>
             torpor.ChildrenOfManyAsync(ids)
+        );
+        await Measure(table, counter, name, "TorporFetch", expected, () =>
+            torpor.ChildrenOfManyFetchAsync(ids)
         );
         await Measure(table, counter, name, "NpgsqlJoin", expected, () =>
             hand.ChildrenOfManyJoinAsync(guids)
