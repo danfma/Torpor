@@ -16,6 +16,11 @@
     />
   </ItemGroup>
 
+  <!-- Design spike: the deliberate errors of the session context, compiled only on request. -->
+  <ItemGroup Condition="'$(SpikeErrors)' != 'true'">
+    <Compile Remove="SpikeErrors\**" />
+  </ItemGroup>
+
   <ItemGroup>
     <EmbeddedResource
       Include="Schema\orders.postgresql.sql"

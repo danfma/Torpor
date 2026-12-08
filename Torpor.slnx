@@ -8,6 +8,7 @@
   </Folder>
   <Folder Name="/samples/">
     <Project Path="samples/Ordering/Ordering.App/Ordering.App.csproj" />
+    <Project Path="samples/Ordering/Ordering.ContextSpike/Ordering.ContextSpike.csproj" />
     <Project Path="samples/Ordering/Ordering.Domain/Ordering.Domain.csproj" />
     <Project Path="samples/Ordering/Ordering.Persistence/Ordering.Persistence.csproj" />
   </Folder>

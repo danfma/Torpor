@@ -62,3 +62,17 @@ TORP0056 | Torpor.Mapping | Error | Invalid generated version
 TORP0057 | Torpor.Mapping | Error | A system column is mapped as a writable column
 TORP0058 | Torpor.Mapping | Error | The version Generated argument is not a constant of VersionGeneration
 TORP0059 | Torpor.Mapping | Error | The OneToMany BatchSize is not a constant of at least 1
+TORP0100 | Torpor.Context | Error | Aggregate is not mapped (session context spike)
+TORP0101 | Torpor.Context | Error | Return type a repository query cannot produce (spike)
+TORP0102 | Torpor.Context | Error | Query reads another entity than the method returns (spike)
+TORP0103 | Torpor.Context | Error | Parameter matches no mapped member (spike)
+TORP0104 | Torpor.Context | Error | Parameter type does not match the member (spike)
+TORP0105 | Torpor.Context | Error | SQL placeholder names no entity (spike)
+TORP0106 | Torpor.Context | Error | Unknown mapped member (spike)
+TORP0107 | Torpor.Context | Error | Query parameter is not a method parameter (spike)
+TORP0108 | Torpor.Context | Error | Method parameter not used by the query (spike)
+TORP0109 | Torpor.Context | Error | HQL syntax error (spike)
+TORP0110 | Torpor.Context | Error | HQL entity is not an aggregate of the context (spike)
+TORP0111 | Torpor.Context | Error | A component is compared as a whole (spike)
+TORP0112 | Torpor.Context | Error | SQL placeholder syntax error (spike)
+TORP0113 | Torpor.Context | Error | Member cannot be queried (spike)

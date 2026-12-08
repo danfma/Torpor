@@ -72,6 +72,9 @@ public sealed class MappingGenerator : IIncrementalGenerator
 
         context.RegisterSourceOutput(results, Produce);
 
+        // Design spike: the session context (docs/design/session-context-spike.md).
+        Contexts.ContextPipeline.Register(context, results);
+
         // Diagnostics need the compilation to find their syntax tree, so only mappings that have
         // some are combined with it; the rest never re-run on an unrelated edit.
         var diagnosed = results.Where(static result => result.Diagnostics.Count > 0);
