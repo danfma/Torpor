@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using Torpor.Sessions.Collections;
 using Torpor.Sessions.Flushing;
 using Torpor.Sessions.Loading;
+using Torpor.Sessions.MultiTenancy;
 using Torpor.Sessions.Queries;
 using Torpor.Sessions.Queries.Criteria;
 using Torpor.Sessions.Tracking;
@@ -52,10 +53,12 @@ internal sealed class Session
     public Session(
         DatabaseProvider provider,
         CompiledCatalog catalog,
-        WriteExecutionFactory writeExecutions
+        WriteExecutionFactory writeExecutions,
+        TenantIdentifier? tenant = null
     )
     {
         var discard = Discard;
+        TenantIdentifier = tenant;
 
         _writeExecutions = writeExecutions;
         _binder = provider.Binder;
@@ -68,6 +71,8 @@ internal sealed class Session
     }
 
     bool IReferenceSource.IsDisposed => _disposed;
+
+    public TenantIdentifier? TenantIdentifier { get; }
 
     bool ICollectionSource.IsDisposed => _disposed;
 
@@ -367,6 +372,12 @@ internal sealed class Session
 
     bool IFlushTarget.HasPendingWrites() => _trackers.PendingWrites().HasNext();
 
+    void IFlushTarget.VerifyStreamOwnership()
+    {
+        _trackers.BeginFlush();
+        _trackers.VerifyOwnership();
+    }
+
     bool IFlushTarget.FlushIntoImplicitTransaction() => WriteAll(intoImplicitTransaction: true);
 
     ValueTask<bool> IFlushTarget.FlushIntoImplicitTransactionAsync(
@@ -497,6 +508,7 @@ internal sealed class Session
     /// <returns>Whether there was anything to write.</returns>
     private bool WriteAll(bool intoImplicitTransaction)
     {
+        _trackers.BeginFlush();
         CascadeCollections();
 
         // The flush is a statement too (ADR-0006, Decision 11): a converter that calls back into
@@ -507,6 +519,8 @@ internal sealed class Session
 
         try
         {
+            _trackers.VerifyOwnership();
+
             var first = writes.Next();
 
             if (!first.Exists)
@@ -546,6 +560,7 @@ internal sealed class Session
         CancellationToken cancellationToken
     )
     {
+        _trackers.BeginFlush();
         await CascadeCollectionsAsync(cancellationToken).ConfigureAwait(false);
 
         _connection.Guard.Enter();
@@ -554,6 +569,8 @@ internal sealed class Session
 
         try
         {
+            _trackers.VerifyOwnership();
+
             var first = writes.Next();
 
             if (!first.Exists)
@@ -593,7 +610,7 @@ internal sealed class Session
 
     /// <summary>
     /// Describes the flush for <see cref="WriteExecutionFactory"/>. The lookahead for a checked write
-    /// runs only when it can matter: several writes, no transaction yet, a versioned tracker and a
+    /// runs only when it can matter: several writes, no transaction yet, a checked tracker and a
     /// provider whose factory would pick an atomic batch.
     /// </summary>
     private FlushProfile ProfileOf(
@@ -609,7 +626,7 @@ internal sealed class Session
             several
             && !inTransaction
             && _writeExecutions.NeedsCheckedWriteLookahead
-            && _trackers.HasVersioned;
+            && _trackers.HasCheckedRows;
 
         return new FlushProfile(
             several,
@@ -618,7 +635,7 @@ internal sealed class Session
         );
     }
 
-    /// <summary>Whether the flush has an update or a delete of a versioned type, the first write included.</summary>
+    /// <summary>Whether the flush has a checked update or delete, the first write included.</summary>
     private static bool HasCheckedWrite(in PendingWriteCursor writes, in PendingWrite first) =>
         first.Tracker.ChecksRows(first.Kind) || writes.HasCheckedWrite();
 
@@ -653,6 +670,9 @@ internal sealed class Session
         ICollectionOwnerKey ownerKey,
         object owner
     ) => Children.ReadChildren<TChild>(select, ownerKey, owner);
+
+    void ICollectionSource.EnsureChild<TChild>(TChild child) =>
+        _trackers.For<TChild>().EnsureMembership(child, TenantOperations.QueuedMembership);
 
     ValueTask<IList<TChild>> ICollectionSource.ReadChildrenAsync<TChild>(
         string select,

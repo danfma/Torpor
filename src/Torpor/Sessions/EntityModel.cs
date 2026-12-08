@@ -121,23 +121,60 @@ internal sealed class EntityModel<TEntity, TId, TSnapshot, TPersistence> : Entit
         EntityStatements statements,
         int flushRank,
         ILoaderSession session
-    ) =>
-        new EntityTracker<TEntity, TId, TSnapshot, TPersistence>(
+    )
+    {
+        if (Shape.IsTenantScoped)
+        {
+            var tenant = session.TenantIdentifier
+                ?? throw new InvalidOperationException(
+                    "An explicit global session cannot access tenant-scoped entities."
+                );
+
+            var ownership = new ColumnOwnership<TEntity, TId, TSnapshot, TPersistence>(
+                tenant.Value
+            );
+
+            return new EntityTracker<
+                TEntity,
+                TId,
+                TSnapshot,
+                TPersistence,
+                ColumnOwnership<TEntity, TId, TSnapshot, TPersistence>
+            >(
+                statements,
+                flushRank,
+                AssociationLoaders.For(
+                    session,
+                    typeof(TEntity),
+                    Associations,
+                    CollectionSupportOf(statements, ownership)
+                ),
+                ownership
+            );
+        }
+
+        return new EntityTracker<TEntity, TId, TSnapshot, TPersistence, NoOwnership<TEntity>>(
             statements,
             flushRank,
             AssociationLoaders.For(
                 session,
                 typeof(TEntity),
                 Associations,
-                CollectionSupportOf(statements)
-            )
+                CollectionSupportOf(statements, new NoOwnership<TEntity>())
+            ),
+            default
         );
+    }
 
-    private CollectionSupport? CollectionSupportOf(EntityStatements statements) =>
+    private CollectionSupport? CollectionSupportOf<TOwnership>(
+        EntityStatements statements,
+        TOwnership ownership
+    )
+        where TOwnership : struct, IEntityOwnership<TEntity> =>
         Associations.HasCollections
             ? new CollectionSupport(
                 statements.CollectionSelects,
-                new CollectionOwnerKey<TEntity, TId, TSnapshot, TPersistence>()
+                new CollectionOwnerKey<TEntity, TId, TSnapshot, TPersistence, TOwnership>(ownership)
             )
             : null;
 }

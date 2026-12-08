@@ -5,10 +5,18 @@ namespace Torpor.Sessions.Collections;
 internal interface ICascadeMembers<in TChild>
     where TChild : class
 {
+    /// <summary>Gets whether this child tracker enforces column tenant ownership.</summary>
+    bool RequiresMembershipVerification { get; }
+
     /// <summary>Tells where an instance stands with the tracker.</summary>
     /// <param name="entity">The instance.</param>
     /// <returns>Untracked, present or removed.</returns>
     EntityStanding StandingOf(TChild entity);
+
+    /// <summary>Verifies an instance's tenant ownership without ever assigning it.</summary>
+    /// <param name="entity">The instance.</param>
+    /// <param name="operation">The membership operation of <see cref="TenantOperations"/> a refusal names.</param>
+    void EnsureMembership(TChild entity, string operation);
 
     /// <summary>Tracks a new instance, to be inserted at the flush.</summary>
     /// <param name="entity">The instance.</param>

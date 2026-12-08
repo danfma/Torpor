@@ -152,6 +152,7 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
     {
         if (_items is null)
         {
+            _loader.EnsurePending(_queued);
             Fill(await _loader.LoadAsync(_owner, cancellationToken).ConfigureAwait(false));
         }
     }
@@ -193,6 +194,7 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
     {
         if (_items is null)
         {
+            _loader.EnsurePending(_queued);
             Fill(_loader.Load(_owner));
         }
     }

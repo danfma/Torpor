@@ -19,6 +19,11 @@ namespace Torpor.Sql.Syntax;
 /// current value); the delete checks it after the key. Select and insert are the same.
 /// </para>
 /// <para>
+/// Tenant metadata adds the ownership predicate after the key and optional current version.
+/// Collection selects bind ownership after their owner key. The core must bind the canonical
+/// tenant value in this trailing slot; generated entity binders do not own that parameter.
+/// </para>
+/// <para>
 /// Every placeholder it builds is assigned to or compared with a column (<c>VALUES</c> of an
 /// <c>INSERT</c>, <c>SET column =</c>, <c>WHERE column =</c>), so the database can infer the type
 /// of a parameter the binder left untyped, such as an untyped NULL.
@@ -52,7 +57,7 @@ internal sealed class EntityStatementSyntax
         SelectStatement.From(
             _shape.Table,
             _columns,
-            Equality.Of(ColumnReference.Named(column), ParameterReference.At(0))
+            WithTenant(Equality.Of(ColumnReference.Named(column), ParameterReference.At(0)), 1)
         );
 
     /// <summary>Builds the statement that inserts one row with every column.</summary>
@@ -102,6 +107,14 @@ internal sealed class EntityStatementSyntax
             {
                 throw new ArgumentException(
                     $"Column ordinal {ordinal} is the version column of table '{_shape.Table}'; the statement sets it itself.",
+                    nameof(changed)
+                );
+            }
+
+            if (ordinal == _shape.TenantOrdinal)
+            {
+                throw new ArgumentException(
+                    $"Column ordinal {ordinal} is the tenant column of table '{_shape.Table}'; ownership is never updated.",
                     nameof(changed)
                 );
             }
@@ -162,7 +175,8 @@ internal sealed class EntityStatementSyntax
     private SqlExpression Condition(int firstParameter, bool withVersion)
     {
         var keys = _shape.KeyOrdinals;
-        var count = keys.Length + (withVersion ? 1 : 0);
+        var versionCount = withVersion ? 1 : 0;
+        var count = keys.Length + versionCount + (_shape.IsTenantScoped ? 1 : 0);
 
         if (count == 1)
         {
@@ -178,11 +192,27 @@ internal sealed class EntityStatementSyntax
 
         if (withVersion)
         {
-            terms[^1] = ColumnEquality(_shape.VersionOrdinal, firstParameter + keys.Length);
+            terms[keys.Length] = ColumnEquality(
+                _shape.VersionOrdinal,
+                firstParameter + keys.Length
+            );
+        }
+
+        if (_shape.IsTenantScoped)
+        {
+            terms[^1] = ColumnEquality(
+                _shape.TenantOrdinal,
+                firstParameter + keys.Length + versionCount
+            );
         }
 
         return Conjunction.Of(terms);
     }
+
+    private SqlExpression WithTenant(SqlExpression condition, int parameter) =>
+        _shape.IsTenantScoped
+            ? Conjunction.Of([condition, ColumnEquality(_shape.TenantOrdinal, parameter)])
+            : condition;
 
     private Equality ColumnEquality(int ordinal, int parameter) =>
         Equality.Of(_columns[ordinal], ParameterReference.At(parameter));

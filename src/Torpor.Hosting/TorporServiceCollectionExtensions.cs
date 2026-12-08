@@ -2,6 +2,7 @@ using System;
 using System.Linq;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Torpor.Hosting.MultiTenancy;
 using Torpor.Sessions;
 using Torpor.Sql.Providers;
 
@@ -11,6 +12,16 @@ namespace Torpor.Hosting;
 public static class TorporServiceCollectionExtensions
 {
     /// <summary>Adds a singleton session factory and a scoped session.</summary>
+    /// <remarks>
+    /// Register ITenantResolver scoped with an explicit AOT-safe factory. Its authorized tenant
+    /// context must be ready before the first ISession in the scope is resolved. Register the resolver
+    /// before AddTorpor, which snapshots its descriptors and owns a private scoped registration
+    /// of the selected resolver. An ITenantResolver registered after AddTorpor cannot change
+    /// Torpor's resolver, and resolving ISession then throws InvalidOperationException.
+    /// Resolver descriptors are validated when the singleton factory is created, without resolving it.
+    /// For global operations resolve SessionFactory and explicitly call OpenSession(TenantScope.Global);
+    /// the caller owns that session's disposal and flush mode.
+    /// </remarks>
     public static IServiceCollection AddTorpor(
         this IServiceCollection services,
         DatabaseProvider provider,
@@ -25,6 +36,16 @@ public static class TorporServiceCollectionExtensions
     }
 
     /// <summary>Adds a singleton session factory and a scoped session.</summary>
+    /// <remarks>
+    /// Register ITenantResolver scoped with an explicit AOT-safe factory. Its authorized tenant
+    /// context must be ready before the first ISession in the scope is resolved. Register the resolver
+    /// before AddTorpor, which owns a private scoped registration of the selected descriptor;
+    /// descriptor validation fails closed if a scoped registration cannot be verified, and so
+    /// does resolving ISession when an ITenantResolver was registered after AddTorpor. A non-tenant
+    /// factory does not require or resolve this port, though AddTorpor still adopts its registration.
+    /// For global operations resolve SessionFactory
+    /// and call OpenSession(TenantScope.Global), disposing that session explicitly.
+    /// </remarks>
     public static IServiceCollection AddTorpor(
         this IServiceCollection services,
         Func<IServiceProvider, DatabaseProvider> provider,
@@ -59,12 +80,29 @@ public static class TorporServiceCollectionExtensions
         var validateMappingsOnStart = options.ValidateMappingsOnStart;
         var validateScopes = options.ValidateScopes;
         var defaultFlushMode = options.DefaultFlushMode;
+        var tenantIsolation = options.TenantIsolation;
+
+        ArgumentNullException.ThrowIfNull(tenantIsolation);
+
+        var tenantResolver = OwnedTenantResolver.AdoptFrom(services);
 
         services.AddSingleton<TorporRegistration>();
         services.AddSingleton<RootServiceProvider>();
         services.AddSingleton(serviceProvider =>
-            SessionFactory.Create(provider(serviceProvider), register)
-        );
+        {
+            var factory = SessionFactory.Create(
+                provider(serviceProvider),
+                register,
+                tenantIsolation
+            );
+
+            if (factory.RequiresTenant)
+            {
+                tenantResolver.EnsureVerifiable();
+            }
+
+            return factory;
+        });
 
         if (validateMappingsOnStart)
         {
@@ -73,8 +111,10 @@ public static class TorporServiceCollectionExtensions
 
         services.AddScoped<ISession>(serviceProvider =>
         {
+            var factory = serviceProvider.GetRequiredService<SessionFactory>();
+
             if (
-                validateScopes
+                (validateScopes || factory.RequiresTenant)
                 && ReferenceEquals(
                     serviceProvider,
                     serviceProvider.GetRequiredService<RootServiceProvider>().ServiceProvider
@@ -86,7 +126,9 @@ public static class TorporServiceCollectionExtensions
                 );
             }
 
-            var session = serviceProvider.GetRequiredService<SessionFactory>().OpenSession();
+            var session = factory.RequiresTenant
+                ? factory.OpenSession(tenantResolver.ResolveTenant(serviceProvider))
+                : factory.OpenSession();
 
             session.FlushMode = defaultFlushMode;
 

@@ -1,5 +1,32 @@
 # Lessons
 
+## 2026-12-07 — Validate the dependency actually resolved, and memoize only success
+
+The third Phase 6 review found that snapshotting resolver descriptors protected validation but not
+resolution: a singleton registered after AddTorpor still won GetService<ITenantResolver>(). The
+per-provider Lazy also retained a failed capability probe indefinitely.
+
+**Rules:** pin the selected validated scoped registration under a Torpor-owned private key and
+resolve that key, not a public last-registration-wins slot; refuse the scope when the public slot
+no longer yields that owned instance (fail closed, never silently ignore). Test a scoped registration before
+AddTorpor followed by a singleton after it, for both factory and implementation-type descriptors.
+Keep validation free of scoped construction. Memoize only successful provider builds; serialize
+first use when the contract promises a single successful concurrent probe. Test fail-then-recover
+with the same provider instance, and retain the concurrent single-probe regression. Document
+fail-closed non-Persist membership and the O(entries), unmeasured stream/flush scans explicitly.
+
+## 2026-12-07 — Tenant membership checks must not become cascade admission
+
+An ownership preflight admitted untracked collection members before checking whether the bag was
+modified and before validating back-references. A second flush then resurrected an explicitly deleted
+child retained in an unchanged bag; removing a child after failed validation still left its insert pending.
+
+**Rules:** keep collection admission exclusively in modified-bag Persist, after every back-reference
+in that bag passes. Verification never fills ownership. Cover successive flushes and remove-after-failure
+in both sync and async fake-database tests, not just first-flush SQL. Specialize membership verification
+away for global child trackers. Keep pending-write lookahead pure and name the stream ownership scan
+explicitly. Snapshot DI descriptors at registration rather than closing over a mutable service collection.
+
 ## 2026-12-03 — Release failed: `gh api` error body parsed as data
 
 **What happened:** the `Create tag` step captured `gh api .../git/ref/tags/vX --jq .object.sha || true`.

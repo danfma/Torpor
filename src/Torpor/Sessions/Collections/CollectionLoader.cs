@@ -53,6 +53,8 @@ public abstract class CollectionLoader<TChild>
     /// <returns>The members, tracked by the session.</returns>
     internal abstract IList<TChild> Load(object owner);
 
+    internal virtual void EnsurePending(IList<TChild>? members) { }
+
     /// <summary>Loads the members of the owner's collection, asynchronously.</summary>
     /// <param name="owner">The entity that owns the collection.</param>
     /// <param name="cancellationToken">Cancels the load.</param>

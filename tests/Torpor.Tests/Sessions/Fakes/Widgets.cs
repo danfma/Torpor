@@ -31,6 +31,15 @@ internal readonly record struct WidgetSnapshot(string Name);
 /// </summary>
 internal sealed class WidgetPersistence : IEntityPersistence<Widget, string, WidgetSnapshot>
 {
+    public static void FillTenant(Widget entity, Guid tenant) { }
+
+    public static void EnsureTenant(
+        Widget entity,
+        Guid tenant,
+        TenantAssignment assignment,
+        string operation
+    ) { }
+
     public static EntityShape Shape { get; } =
         EntityShape.Create("widgets", ["id", "name"], ["id"]);
 
@@ -79,6 +88,15 @@ internal sealed class WidgetPersistence : IEntityPersistence<Widget, string, Wid
 /// </summary>
 internal sealed class HookedWidgetPersistence : IEntityPersistence<Widget, string, WidgetSnapshot>
 {
+    public static void FillTenant(Widget entity, Guid tenant) { }
+
+    public static void EnsureTenant(
+        Widget entity,
+        Guid tenant,
+        TenantAssignment assignment,
+        string operation
+    ) { }
+
     private static readonly AsyncLocal<Action<string>?> Hook = new();
 
     public static EntityShape Shape => WidgetPersistence.Shape;
@@ -142,6 +160,15 @@ internal sealed class Gadget(int id, string name)
 /// <summary>The persistence of <see cref="Gadget"/>: the key column holds the number as text.</summary>
 internal sealed class GadgetPersistence : IEntityPersistence<Gadget, int, WidgetSnapshot>
 {
+    public static void FillTenant(Gadget entity, Guid tenant) { }
+
+    public static void EnsureTenant(
+        Gadget entity,
+        Guid tenant,
+        TenantAssignment assignment,
+        string operation
+    ) { }
+
     public static EntityShape Shape { get; } =
         EntityShape.Create("gadgets", ["id", "name"], ["id"]);
 
@@ -186,24 +213,33 @@ internal sealed class GadgetPersistence : IEntityPersistence<Gadget, int, Widget
 internal static class Widgets
 {
     public static EntityTracker<Widget, string> NewTracker() =>
-        new EntityTracker<Widget, string, WidgetSnapshot, WidgetPersistence>(
+        new EntityTracker<Widget, string, WidgetSnapshot, WidgetPersistence, NoOwnership<Widget>>(
             Statements(WidgetPersistence.Shape),
             flushRank: 0,
-            AssociationLoaders.None
+            AssociationLoaders.None,
+            default
         );
 
     public static EntityTracker<Widget, string> NewHookedTracker() =>
-        new EntityTracker<Widget, string, WidgetSnapshot, HookedWidgetPersistence>(
+        new EntityTracker<
+            Widget,
+            string,
+            WidgetSnapshot,
+            HookedWidgetPersistence,
+            NoOwnership<Widget>
+        >(
             Statements(HookedWidgetPersistence.Shape),
             flushRank: 0,
-            AssociationLoaders.None
+            AssociationLoaders.None,
+            default
         );
 
     public static EntityTracker<Gadget, int> NewGadgetTracker() =>
-        new EntityTracker<Gadget, int, WidgetSnapshot, GadgetPersistence>(
+        new EntityTracker<Gadget, int, WidgetSnapshot, GadgetPersistence, NoOwnership<Gadget>>(
             Statements(GadgetPersistence.Shape),
             flushRank: 0,
-            AssociationLoaders.None
+            AssociationLoaders.None,
+            default
         );
 
     /// <summary>A row whose columns arrive reversed (<c>name</c>, then <c>id</c>), read through a map.</summary>

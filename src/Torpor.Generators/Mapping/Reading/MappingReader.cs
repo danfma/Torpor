@@ -201,6 +201,11 @@ internal sealed class MappingReader
 
                 break;
 
+            case TorporNames.TenantId:
+                AddTenant(root, chain.Modifiers);
+
+                break;
+
             case TorporNames.Component:
                 AddComponent(root);
 
@@ -290,7 +295,8 @@ internal sealed class MappingReader
         AddMember(kind, root, target, modifiers);
     }
 
-    private void AddMember(
+    /// <summary>Maps a single-column member, or reports why it is refused and returns null.</summary>
+    private MemberMap? AddMember(
         MemberKind kind,
         DslCall root,
         FieldTarget target,
@@ -299,7 +305,7 @@ internal sealed class MappingReader
     {
         if (!AcceptsMemberName(root.Call, target.Name, target.NamedAfter))
         {
-            return;
+            return null;
         }
 
         RequireVisible(target.FieldType, root.Call);
@@ -319,20 +325,60 @@ internal sealed class MappingReader
         }
 
         var settings = ReadModifiers(modifiers, read, allowDeclaredOn: true);
-        var columnName = settings.Column ?? ColumnNaming.ColumnName(read.Name);
+        var columnName = settings.Column
+            ?? (kind == MemberKind.Tenant ? "tenant_id" : ColumnNaming.ColumnName(read.Name));
         var column = Column(read, columnName, settings);
 
-        _members.Add(
-            new MemberMap(
-                kind,
-                target.Name,
-                settings.DeclaringType ?? TypeDisplay.Qualified(_entity),
-                target.FieldName,
-                column.FieldType,
-                column.FieldTypeDisplay,
-                EquatableArray.From([column])
-            )
+        var member = new MemberMap(
+            kind,
+            target.Name,
+            settings.DeclaringType ?? TypeDisplay.Qualified(_entity),
+            target.FieldName,
+            column.FieldType,
+            column.FieldTypeDisplay,
+            EquatableArray.From([column])
         );
+
+        _members.Add(member);
+
+        return member;
+    }
+
+    private void AddTenant(DslCall root, IReadOnlyList<DslCall> modifiers)
+    {
+        var byName = root.Method.Parameters[0].Type.SpecialType == SpecialType.System_String;
+
+        if ((byName ? FieldTargetOf(root) : PropertyTargetOf(root, _entity)) is not { } target)
+        {
+            return;
+        }
+
+        if (_members.Any(member => member.IsTenant))
+        {
+            Report(MappingDiagnostics.MultipleTenants, root.Call, target.FieldName);
+        }
+
+        // A member that AddMember refused was reported there and has no column to judge: saying
+        // that its tenant type is invalid too would be a second diagnostic for one mistake.
+        if (AddMember(MemberKind.Tenant, root, target, modifiers) is not { } member)
+        {
+            return;
+        }
+
+        var isGuid = TypeDisplay.Qualified(target.FieldType) == "global::System.Guid";
+        var isValueObject =
+            !ProviderTypes.Contains(target.FieldType)
+            && IsEquatableToItself(target.FieldType)
+            && (target.FieldType is not INamedTypeSymbol { IsValueType: true, IsReadOnly: false });
+
+        if (
+            NonNullableDomainOf(target.FieldType) is not null
+            || member.Columns[0].ProviderType != "global::System.Guid"
+            || (!isGuid && !(isValueObject && member.Columns[0].Conversion is not null))
+        )
+        {
+            Report(MappingDiagnostics.InvalidTenant, root.Call, target.FieldName);
+        }
     }
 
     /// <summary>

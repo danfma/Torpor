@@ -20,12 +20,21 @@ public sealed class EntityShape
     private readonly string[] _columns;
     private readonly int[] _keyOrdinals;
 
-    private EntityShape(string table, string[] columns, int[] keyOrdinals, int versionOrdinal)
+    private EntityShape(
+        string table,
+        string[] columns,
+        int[] keyOrdinals,
+        int versionOrdinal,
+        int tenantOrdinal,
+        Type? tenantProviderType
+    )
     {
         Table = table;
         _columns = columns;
         _keyOrdinals = keyOrdinals;
         VersionOrdinal = versionOrdinal;
+        TenantOrdinal = tenantOrdinal;
+        TenantProviderType = tenantProviderType;
     }
 
     /// <summary>Gets the table name, unquoted.</summary>
@@ -48,6 +57,15 @@ public sealed class EntityShape
 
     /// <summary>Gets a value indicating whether the table has a version column.</summary>
     public bool IsVersioned => VersionOrdinal >= 0;
+
+    /// <summary>Gets the tenant column ordinal, or -1 for a global entity.</summary>
+    public int TenantOrdinal { get; }
+
+    /// <summary>Gets the canonical tenant provider type, or null for a global entity.</summary>
+    public Type? TenantProviderType { get; }
+
+    /// <summary>Gets whether the shape requires column ownership.</summary>
+    public bool IsTenantScoped => TenantOrdinal >= 0;
 
     /// <summary>Gets the name of the column at <paramref name="ordinal"/>.</summary>
     /// <param name="ordinal">The zero-based hydrate ordinal.</param>
@@ -83,6 +101,23 @@ public sealed class EntityShape
         ReadOnlySpan<string> columns,
         ReadOnlySpan<string> keyColumns,
         string? versionColumn
+    ) => Create(table, columns, keyColumns, versionColumn, null, null);
+
+    /// <summary>Creates a validated shape with optional canonical Guid tenant ownership.</summary>
+    /// <param name="table">The unquoted table name.</param>
+    /// <param name="columns">Column names in hydrate ordinal order.</param>
+    /// <param name="keyColumns">The key column names.</param>
+    /// <param name="versionColumn">An optional version column.</param>
+    /// <param name="tenantColumn">An optional tenant column, distinct from key and version.</param>
+    /// <param name="tenantProviderType">Guid when a tenant column is supplied; null otherwise.</param>
+    /// <returns>The immutable shape.</returns>
+    public static EntityShape Create(
+        string table,
+        ReadOnlySpan<string> columns,
+        ReadOnlySpan<string> keyColumns,
+        string? versionColumn,
+        string? tenantColumn,
+        Type? tenantProviderType
     )
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(table);
@@ -151,12 +186,66 @@ public sealed class EntityShape
             keyOrdinals[i] = ordinal;
         }
 
+        var versionOrdinal = VersionOrdinalOf(table, columnCopy, keyOrdinals, versionColumn);
+
         return new EntityShape(
             table,
             columnCopy,
             keyOrdinals,
-            VersionOrdinalOf(table, columnCopy, keyOrdinals, versionColumn)
+            versionOrdinal,
+            TenantOrdinalOf(
+                table,
+                columnCopy,
+                keyOrdinals,
+                versionOrdinal,
+                tenantColumn,
+                tenantProviderType
+            ),
+            tenantProviderType
         );
+    }
+
+    private static int TenantOrdinalOf(
+        string table,
+        string[] columns,
+        int[] keyOrdinals,
+        int versionOrdinal,
+        string? tenantColumn,
+        Type? tenantProviderType
+    )
+    {
+        if (tenantColumn is null)
+        {
+            if (tenantProviderType is not null)
+            {
+                throw new ArgumentException(
+                    "A tenant provider type requires a tenant column.",
+                    nameof(tenantProviderType)
+                );
+            }
+
+            return -1;
+        }
+
+        var ordinal = Array.IndexOf(columns, tenantColumn);
+
+        if (ordinal < 0 || Array.IndexOf(keyOrdinals, ordinal) >= 0 || ordinal == versionOrdinal)
+        {
+            throw new ArgumentException(
+                $"Tenant column '{tenantColumn}' of table '{table}' must be a column distinct from key and version.",
+                nameof(tenantColumn)
+            );
+        }
+
+        if (tenantProviderType != typeof(Guid))
+        {
+            throw new ArgumentException(
+                "The canonical tenant provider type must be Guid.",
+                nameof(tenantProviderType)
+            );
+        }
+
+        return ordinal;
     }
 
     private static int VersionOrdinalOf(

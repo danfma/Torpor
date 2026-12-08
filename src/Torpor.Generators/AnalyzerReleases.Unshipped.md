@@ -43,3 +43,6 @@ TORP0037 | Torpor.Mapping | Error | Two collections name the same child back-ref
 TORP0038 | Torpor.Mapping | Error | The version is not a plain int or long
 TORP0039 | Torpor.Mapping | Error | More than one Version
 TORP0040 | Torpor.Mapping | Error | Generated column member conflicts
+TORP0041 | Torpor.Mapping | Error | Invalid TenantId type or converter
+TORP0042 | Torpor.Mapping | Error | More than one TenantId
+TORP0043 | Torpor.Mapping | Error | Global-to-tenant association

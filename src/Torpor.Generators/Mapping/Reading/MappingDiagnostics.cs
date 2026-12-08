@@ -353,4 +353,31 @@ internal static class MappingDiagnostics
         DiagnosticSeverity.Error,
         isEnabledByDefault: true
     );
+
+    public static readonly DiagnosticDescriptor InvalidTenant = new(
+        "TORP0041",
+        "Invalid TenantId type or converter",
+        "TenantId '{0}' must be non-nullable Guid, or a non-nullable equatable value object explicitly converted to non-nullable Guid",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor MultipleTenants = new(
+        "TORP0042",
+        "More than one TenantId",
+        "An entity has at most one TenantId; '{0}' is the second",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor GlobalToTenantAssociation = new(
+        "TORP0043",
+        "Global-to-tenant association",
+        "Global entity '{0}' cannot associate with tenant-scoped entity '{1}'",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
 }

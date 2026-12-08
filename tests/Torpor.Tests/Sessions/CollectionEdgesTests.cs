@@ -129,6 +129,15 @@ public sealed class CollectionEdgesTests
     private sealed class Persistence<TEntity> : IEntityPersistence<TEntity, int, Snapshot>
         where TEntity : class, new()
     {
+        public static void FillTenant(TEntity entity, Guid tenant) { }
+
+        public static void EnsureTenant(
+            TEntity entity,
+            Guid tenant,
+            TenantAssignment assignment,
+            string operation
+        ) { }
+
         public static EntityShape Shape =>
             EntityShape.Create("entities", Graph<TEntity>.Columns, ["id"]);
 

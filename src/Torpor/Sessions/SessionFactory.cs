@@ -1,4 +1,5 @@
 using System;
+using Torpor.Sessions.MultiTenancy;
 using Torpor.Sessions.Writes;
 using Torpor.Sql.Providers;
 
@@ -6,37 +7,71 @@ namespace Torpor.Sessions;
 
 /// <summary>
 /// Opens sessions over one database provider and one frozen set of mappings. Build it once at
-/// startup and share it: it is immutable after <see cref="Create"/> and thread-safe.
+/// startup and share it: it is immutable after construction and thread-safe.
 /// </summary>
+/// <remarks>
+/// Mapping TenantId on any entity makes tenant-at-open mandatory. Unmarked entities remain global:
+/// applications must mark every tenant-owned entity. Native scalar/DTO SQL and ExecuteUpdate remain
+/// trusted, unfiltered escape hatches. Generated criteria and association loads bind mandatory
+/// tenant predicates; loaded association targets and in-memory cascade members verify ownership.
+/// </remarks>
 public sealed class SessionFactory
 {
     private readonly CompiledCatalog _catalog;
-    private readonly WriteExecutionFactory _writeExecutions;
+    private readonly SessionOpeningPolicy _opening;
 
     private SessionFactory(
         DatabaseProvider provider,
         CompiledCatalog catalog,
-        WriteExecutionFactory writeExecutions
+        WriteExecutionFactory writeExecutions,
+        TenantIsolation tenantIsolation
     )
     {
         Provider = provider;
         _catalog = catalog;
-        _writeExecutions = writeExecutions;
+        _opening = SessionOpeningPolicy.For(
+            tenantIsolation,
+            catalog.HasTenantMappings,
+            provider,
+            writeExecutions
+        );
     }
 
     /// <summary>Gets the provider the factory's sessions talk to.</summary>
     public DatabaseProvider Provider { get; }
 
+    /// <summary>Gets whether opening requires an explicit tenant.</summary>
+    public bool RequiresTenant => _opening.RequiresTenant;
+
     /// <summary>Opens a session. The session opens its connection on first use.</summary>
     /// <returns>The session; dispose it to release its connection.</returns>
-    public ISession OpenSession() => new Session(Provider, _catalog, _writeExecutions);
+    public ISession OpenSession() => Open(_opening.OpenWithoutTenant());
+
+    /// <summary>Opens a session bound to one tenant.</summary>
+    /// <param name="tenant">The immutable tenant scope.</param>
+    /// <returns>The session.</returns>
+    public ISession OpenSession(TenantIdentifier tenant) => Open(_opening.OpenForTenant(tenant));
+
+    /// <summary>Opens an explicit global-only session.</summary>
+    /// <param name="scope">The global scope.</param>
+    /// <returns>The session.</returns>
+    public ISession OpenSession(TenantScope scope)
+    {
+        ArgumentNullException.ThrowIfNull(scope);
+
+        return Open(_opening.OpenGlobal());
+    }
+
+    private Session Open(SessionOpening opening) =>
+        new(opening.Provider, _catalog, opening.WriteExecutions, opening.Tenant);
 
     /// <summary>
     /// Builds a factory: registers the mappings, freezes them, verifies each against its entity and
     /// renders its SQL with the provider's dialect. Unless the provider's
     /// <see cref="DatabaseProvider.WriteBatching"/> is <see cref="WriteBatching.None"/>, it also
     /// calls <see cref="System.Data.Common.DbDataSource.CreateConnection"/> on the provider's data
-    /// source once, to read <see cref="System.Data.Common.DbConnection.CanCreateBatch"/>, and
+    /// source once per provider instance (shared across factories), to read
+    /// <see cref="System.Data.Common.DbConnection.CanCreateBatch"/>, and
     /// disposes that connection without ever opening it, so building a factory sends nothing to
     /// the database.
     /// </summary>
@@ -48,8 +83,23 @@ public sealed class SessionFactory
     /// <returns>The factory.</returns>
     /// <exception cref="InvalidOperationException">An entity is registered more than once.</exception>
     /// <exception cref="AggregateException">One or more mappings do not match their entity.</exception>
-    public static SessionFactory Create(DatabaseProvider provider, Action<MappingCatalog> register)
+    public static SessionFactory Create(
+        DatabaseProvider provider,
+        Action<MappingCatalog> register
+    ) => Create(provider, register, TenantIsolation.None);
+
+    /// <summary>Builds a factory with explicit tenant isolation options.</summary>
+    /// <param name="provider">The database provider.</param>
+    /// <param name="register">Registers the mappings.</param>
+    /// <param name="tenantIsolation">The immutable isolation options.</param>
+    /// <returns>The factory.</returns>
+    public static SessionFactory Create(
+        DatabaseProvider provider,
+        Action<MappingCatalog> register,
+        TenantIsolation tenantIsolation
+    )
     {
+        ArgumentNullException.ThrowIfNull(tenantIsolation);
         ArgumentNullException.ThrowIfNull(provider);
         ArgumentNullException.ThrowIfNull(register);
 
@@ -60,7 +110,8 @@ public sealed class SessionFactory
         return new SessionFactory(
             provider,
             CompiledCatalog.Compile(registrations, provider),
-            WriteExecutionFactory.Create(provider)
+            WriteExecutionFactory.Create(provider),
+            tenantIsolation
         );
     }
 }

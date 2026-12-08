@@ -75,9 +75,5 @@ internal sealed class CriteriaDefinition<TEntity>
     internal string Render(CriteriaRenderContext context, CriteriaCommandShape shape) =>
         shape.Render(context, _predicate);
 
-    internal void Bind(ParameterSink sink, CriteriaCommandShape shape)
-    {
-        _predicate?.Bind(sink);
-        shape.Bind(sink);
-    }
+    internal void BindPredicate(ParameterSink sink) => _predicate?.Bind(sink);
 }

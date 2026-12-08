@@ -1,12 +1,15 @@
+using System;
 using System.Data.Common;
+using System.Runtime.CompilerServices;
+using System.Threading;
 using Torpor.Sql.Providers;
 
 namespace Torpor.Sessions.Writes;
 
 /// <summary>
 /// Picks the <see cref="WriteExecution"/> of each flush from its <see cref="FlushProfile"/> and how
-/// the provider batches. Built once per session factory, so the batch support of the driver is
-/// checked once, not per flush; immutable and thread-safe.
+/// the provider batches. Memoized per provider instance, so batch support is checked once even
+/// when factories or routed sessions share a provider; immutable and thread-safe.
 /// </summary>
 /// <remarks>
 /// A flush that has a write whose affected rows are checked (ADR-0010, Decision 3) must be able to
@@ -44,6 +47,9 @@ namespace Torpor.Sessions.Writes;
 /// </remarks>
 internal sealed class WriteExecutionFactory
 {
+    private static readonly ConditionalWeakTable<DatabaseProvider, ProviderExecutions> Providers =
+        new();
+
     private static readonly WriteExecutionFactory PerCommand = new(
         StatementsInTransaction.Instance,
         StatementsInTransaction.Instance
@@ -99,7 +105,17 @@ internal sealed class WriteExecutionFactory
     /// </summary>
     /// <param name="provider">The provider.</param>
     /// <returns>The factory.</returns>
-    public static WriteExecutionFactory Create(DatabaseProvider provider) =>
+    public static WriteExecutionFactory Create(DatabaseProvider provider)
+    {
+        ArgumentNullException.ThrowIfNull(provider);
+
+        // Routing reuses provider instances across sessions. Retain only successful probes, and
+        // serialize first use so concurrent opens do not duplicate a successful capability probe.
+        // The weak key does not keep disposed route providers alive for the process lifetime.
+        return Providers.GetValue(provider, static _ => new()).For(provider);
+    }
+
+    private static WriteExecutionFactory Build(DatabaseProvider provider) =>
         EffectiveBatching(provider) switch
         {
             WriteBatching.Atomic => AtomicallyBatched,
@@ -123,5 +139,19 @@ internal sealed class WriteExecutionFactory
         using var connection = dataSource.CreateConnection();
 
         return connection.CanCreateBatch;
+    }
+
+    private sealed class ProviderExecutions
+    {
+        private readonly Lock _sync = new();
+        private WriteExecutionFactory? _value;
+
+        public WriteExecutionFactory For(DatabaseProvider provider)
+        {
+            lock (_sync)
+            {
+                return _value ??= Build(provider);
+            }
+        }
     }
 }

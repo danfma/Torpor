@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Data.Common;
 using System.Threading.Tasks;
 using Torpor.Sessions.Writes;
 using Torpor.Sql.Binding;
@@ -15,6 +17,79 @@ namespace Torpor.Tests.Sessions.Writes;
 /// </summary>
 public sealed class WriteExecutionFactoryTests
 {
+    [Test]
+    public async Task FailedBatchProbeCanBeRetriedAndOnlySuccessIsMemoized()
+    {
+        var driver = new ScriptedDriver { SupportsBatches = true };
+        using var source = new RecoveringDataSource(driver);
+
+        var provider = new DatabaseProvider(PostgreSqlDialect.Instance, new NoopBinder(), source)
+        {
+            WriteBatching = WriteBatching.Atomic,
+        };
+
+        await Assert
+            .That(() => WriteExecutionFactory.Create(provider))
+            .ThrowsExactly<InvalidOperationException>()
+            .WithMessageContaining("first probe failed");
+
+        var recovered = WriteExecutionFactory.Create(provider);
+        var repeated = WriteExecutionFactory.Create(provider);
+
+        await Assert.That(repeated).IsSameReferenceAs(recovered);
+        await Assert
+            .That(recovered.For(new FlushProfile(true, false, false)))
+            .IsSameReferenceAs(AtomicBatch.Instance);
+        await Assert.That(source.Probes.Count).IsEqualTo(2);
+        await Assert.That(driver.Events).IsEqualTo("");
+    }
+
+    [Test]
+    [Arguments(2, false)]
+    [Arguments(10, false)]
+    [Arguments(32, true)]
+    public async Task ProbesBatchSupportOncePerProviderInstance(int calls, bool concurrent)
+    {
+        var driver = new ScriptedDriver { SupportsBatches = true };
+        var provider = new DatabaseProvider(
+            PostgreSqlDialect.Instance,
+            new NoopBinder(),
+            new ScriptedDataSource(driver)
+        )
+        {
+            WriteBatching = WriteBatching.Atomic,
+        };
+
+        if (concurrent)
+        {
+            Parallel.For(0, calls, _ => WriteExecutionFactory.Create(provider));
+        }
+        else
+        {
+            for (var index = 0; index < calls; index++)
+            {
+                _ = WriteExecutionFactory.Create(provider);
+            }
+        }
+
+        await Assert.That(driver.ConnectionsCreated).IsEqualTo(1);
+        await Assert.That(driver.Events).IsEqualTo("");
+
+        // Reference identity, not a shared source or equal dialect/binder, defines a route.
+        var anotherProvider = new DatabaseProvider(
+            provider.Dialect,
+            provider.Binder,
+            provider.DataSource
+        )
+        {
+            WriteBatching = WriteBatching.Atomic,
+        };
+
+        _ = WriteExecutionFactory.Create(anotherProvider);
+
+        await Assert.That(driver.ConnectionsCreated).IsEqualTo(2);
+    }
+
     [Test]
     [Arguments(false, false, false, WriteBatching.None, typeof(AutocommitStatement))]
     [Arguments(false, false, true, WriteBatching.None, typeof(AutocommitStatement))]
@@ -88,6 +163,25 @@ public sealed class WriteExecutionFactoryTests
         var factory = FactoryOf(WriteBatching.Atomic, canBatch: false);
 
         await Assert.That(factory.NeedsCheckedWriteLookahead).IsFalse();
+    }
+
+    private sealed class RecoveringDataSource(ScriptedDriver driver) : DbDataSource
+    {
+        public List<int> Probes { get; } = [];
+
+        public override string ConnectionString => "recovering";
+
+        protected override DbConnection CreateDbConnection()
+        {
+            Probes.Add(1);
+
+            if (Probes.Count == 1)
+            {
+                throw new InvalidOperationException("first probe failed");
+            }
+
+            return new ScriptedConnection(driver);
+        }
     }
 
     private static WriteExecutionFactory FactoryOf(WriteBatching batching, bool canBatch)

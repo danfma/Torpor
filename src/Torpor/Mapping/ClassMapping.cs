@@ -55,6 +55,20 @@ public abstract class ClassMapping<TEntity>
     protected ColumnMapping<TMember> Property<TMember>(Func<TEntity, TMember> property) =>
         throw MappingIsCompiled.Error();
 
+    /// <summary>Declares immutable tenant ownership, defaulting to the physical column tenant_id.</summary>
+    /// <typeparam name="TTenant">Guid, or an equatable value object explicitly converted to Guid.</typeparam>
+    /// <param name="field">The private field name.</param>
+    /// <returns>Column-local modifiers.</returns>
+    protected ColumnMapping<TTenant> TenantId<TTenant>(string field) =>
+        throw MappingIsCompiled.Error();
+
+    /// <summary>Declares an auto-property as immutable tenant ownership.</summary>
+    /// <typeparam name="TTenant">Guid, or an equatable value object explicitly converted to Guid.</typeparam>
+    /// <param name="property">A direct property selector.</param>
+    /// <returns>Column-local modifiers.</returns>
+    protected ColumnMapping<TTenant> TenantId<TTenant>(Func<TEntity, TTenant> property) =>
+        throw MappingIsCompiled.Error();
+
     /// <summary>
     /// Declares the private field that holds the optimistic-concurrency version (ADR-0010): an
     /// <c>int</c> or <c>long</c> counter the persistence layer maintains. An update and a delete of

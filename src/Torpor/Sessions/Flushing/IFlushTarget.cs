@@ -10,6 +10,9 @@ namespace Torpor.Sessions.Flushing;
 /// </summary>
 internal interface IFlushTarget
 {
+    /// <summary>Verifies tracked tenant ownership before an autocommit stream, without I/O or admission.</summary>
+    void VerifyStreamOwnership();
+
     /// <summary>Writes the pending changes as <see cref="ISession.Flush"/> does.</summary>
     void Flush();
 

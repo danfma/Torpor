@@ -112,6 +112,12 @@ public sealed class AssociationLoadersTests
 
         public bool IsDisposed { get; set; }
 
+        public Torpor.Sessions.MultiTenancy.TenantIdentifier? TenantIdentifier => null;
+
+        public void EnsureChild<TChild>(TChild child)
+            where TChild : class =>
+            throw new NotSupportedException("This session loads no collection.");
+
         public TEntity? Get<TEntity, TId>(TId id)
             where TEntity : class
             where TId : notnull, IEquatable<TId> =>

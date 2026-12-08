@@ -1,5 +1,11 @@
+using System;
+using Ordering.Domain.Orders;
 using Ordering.Persistence;
+using Torpor.Npgsql.Scenarios.Albums;
+using Torpor.Npgsql.Scenarios.Parcels;
+using Torpor.Npgsql.Scenarios.Topics;
 using Torpor.Sessions;
+using Torpor.Testing.Albums;
 
 namespace Torpor.Npgsql.Scenarios;
 
@@ -11,6 +17,14 @@ public static class ScenarioMappings
     public static void AddTo(MappingCatalog catalog)
     {
         OrderingMappings.AddTo(catalog);
-        TorporMappings.AddTo(catalog);
+        // The original global scenarios must not opt into the separate tenant fixture catalog.
+        catalog.Add<ParcelPersistence, Parcel, Guid, ParcelSnapshot>();
+        catalog.Add<TopicPersistence, Topic, string, TopicSnapshot>();
+        catalog.Add<AlbumPersistence, Album, Guid, AlbumSnapshot>();
+        catalog.Add<TrackPersistence, Track, Guid, TrackSnapshot>();
+        catalog.Add<CreditPersistence, Credit, Guid, CreditSnapshot>();
+        catalog.Add<ReviewPersistence, Review, Guid, ReviewSnapshot>();
+        catalog.Add<GuestPersistence, Guest, Guid, GuestSnapshot>();
+        catalog.AddStructConversion<OrderId, Guid, CountingOrderIdConverter>();
     }
 }

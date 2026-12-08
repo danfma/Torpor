@@ -51,7 +51,7 @@ internal sealed class CollectionChildrenReader
         _origin.ThrowIfUnusable();
         _origin.Connection.Guard.ThrowIfReading();
 
-        var command = SelectOf(select, ownerKey, owner);
+        var command = SelectOf<TChild>(select, ownerKey, owner);
         var staged = EntityQueryRun.Stages(_origin);
 
         var children = EntityQueryRun.Run<IList<TChild>, EntityList<TChild, EntityRows<TChild>>>(
@@ -77,7 +77,7 @@ internal sealed class CollectionChildrenReader
         _origin.Connection.Guard.ThrowIfReading();
         cancellationToken.ThrowIfCancellationRequested();
 
-        var command = SelectOf(select, ownerKey, owner);
+        var command = SelectOf<TChild>(select, ownerKey, owner);
         var staged = EntityQueryRun.Stages(_origin);
 
         var children = await EntityQueryRun
@@ -94,14 +94,18 @@ internal sealed class CollectionChildrenReader
     }
 
     /// <summary>Prepares the select of a collection's children, CPU only; a failure to prepare disposes the command.</summary>
-    private DbCommand SelectOf(string select, ICollectionOwnerKey ownerKey, object owner)
+    private DbCommand SelectOf<TChild>(string select, ICollectionOwnerKey ownerKey, object owner)
+        where TChild : class
     {
         var command = _origin.Connection.CreateCommand();
 
         try
         {
             command.CommandText = select;
-            ownerKey.Bind(owner, new ParameterSink(command.Parameters, _binder));
+            var sink = new ParameterSink(command.Parameters, _binder);
+
+            ownerKey.Bind(owner, sink);
+            _trackers.For<TChild>().BindTenant(sink);
         }
         catch
         {

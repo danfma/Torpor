@@ -21,6 +21,7 @@
     <ProjectReference Include="..\..\samples\Ordering\Ordering.Persistence\Ordering.Persistence.csproj" />
     <ProjectReference Include="..\Torpor.Testing.Albums\Torpor.Testing.Albums.csproj" />
     <!-- In a real application the generator comes with the Torpor package. -->
+    <ProjectReference Include="..\Torpor.Testing.Publishing\Torpor.Testing.Publishing.csproj" />
     <ProjectReference
       Include="..\..\src\Torpor.Generators\Torpor.Generators.csproj"
       OutputItemType="Analyzer"

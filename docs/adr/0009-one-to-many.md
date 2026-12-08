@@ -113,6 +113,15 @@ Shipped styles: `None` (default), `Persist`, `Remove`, `DeleteOrphans`, and thei
 | `DeleteOrphans` | (Also at a removed owner's flush, see `Remove`.) After a successful load or flush the collection keeps a **snapshot** of its members. At the flush, every snapshot member no longer in the collection is `Delete`d (**observed**: `RemovingFromAnInverseCollectionWithOrphanDeleteDeletesTheRow` deletes only the removed row; without the flag the row stays, with its key, **observed**). `Clear()` orphans everything. An uninitialized collection has no snapshot and no orphans. Replacing the field of an owner loaded from the database with another instance throws `InvalidOperationException` (**observed**: NHibernate's `HibernateException`, "no longer referenced"). It is independent of `Persist`/`Remove`. |
 | `None` | Nothing cascades: the user `Add`s and `Delete`s children by hand, and membership alone persists nothing (**observed**: with `cascade="none"` a child only in the collection of an inverse side is not inserted and nothing throws). |
 
+- **Column-tenancy amendment (ADR-0013):** the no-throw `None` behavior above describes global
+  children. A new untracked tenant-scoped child with an empty tenant in a non-Persist collection
+  fails closed with `TenantMismatchException` during membership verification. The message tells the
+  caller to `session.Add(child)` first: only an explicit admission of the child (Add, or Delete of
+  an instance the session never saw) or a valid modified-bag Persist admission may assign
+  ownership. Non-Persist, queued-before-load and removed/forgotten membership traversal verifies
+  without filling/tracking the child. A matching already owned member is not auto-persisted.
+  This stricter ownership contract is intentional; it does not broaden cascade or probe existence.
+
 - **The row a delete cascades for is the one the entity was tracked with.** An entity marked for deletion whose identifier was altered throws at the flush before its collections are read or any child is deleted (the owner's key would otherwise select, and delete, the children of another owner). A loaded entity is checked when it is written, as before. The collections of a removed owner get the checks a flush gives them (a replaced field under `DeleteOrphans`, a list shared by two owners) before they are read.
 - **A deleted child that a modified cascading collection still holds is an error** (**observed**: NHibernate's `ObjectDeletedException`, "deleted object would be re-saved by cascade"): the pass throws `InvalidOperationException` naming the child and the collection, instead of silently undoing the `Delete` (`Add` of a removed instance would cancel it, ADR-0007). Torpor checks only **modified** collections; NHibernate checks every initialized one at every flush, and Torpor does not pay a scan of unmodified collections (Deviations). An unmodified collection holding a deleted child is left alone and the delete stands.
 - **Moving a child between parents** (removed from `A.Lines`, added to `B.Lines`) with `DeleteOrphans` on `A` deletes it as an orphan and then fails on `B` as a re-saved deleted child. Same as NHibernate's documented limit; supporting moves needs the back-reference check of Decision 4 to skip an orphan that now names another parent (Open question 4). **The delete cascade of a removed owner does that check:** a member (or orphan) whose back-reference no longer names the owner being removed is left alone, because the domain moved it to another parent in memory and the load by the old owner's key returns the same tracked instance. The limit stands for a move out of a parent that is not being removed.
@@ -131,6 +140,14 @@ Shipped styles: `None` (default), `Persist`, `Remove`, `DeleteOrphans`, and thei
 
 - **A failed flush keeps the cascaded writes pending** (ADR-0004's failure rules): the entries the pass added or removed live in the trackers, `RejectWrites` returns the written ones to pending, and the pass is **idempotent**, so a retry re-runs it: `Add` of a tracked instance and `Delete` of a removed one do nothing, orphans come out of the same unchanged snapshot, and a user who fixes the membership between attempts (removes or adds members, changes the back-references) gets the new membership, except that a child the failed pass deleted as an orphan and the user puts back must also be re-added with `session.Add` (Decision 5, known limits). The bags' flags and snapshots change only on success.
 - **A failing pass** (a duplicate key from `Add`, the back-reference check, a removed child in the collection, the replacement error) throws before any write; the entries it had already produced stay pending, the session stays usable, and inside an explicit transaction nothing is marked rollback-only because no statement reached the database.
+
+  Back-reference validation precedes **every admission in that modified bag**, including tenant fill
+  (ADR-0013). If it fails, removing the invalid member before retry leaves no child insert behind.
+  Pending entries from other already-validated bags may remain; this is not whole-pass rollback.
+  Persist never scans an unmodified bag to admit children, so an explicit child delete stands across
+  successive flushes even when the domain retains that member. This preserves the intentional
+  modified-only deviation from NHibernate's initialized-collection cascade described in Decision 5;
+  tenant-only membership verification is not a save-update cascade or existence probe.
 - **A failing load** (driver I/O) follows `Get`: inside an explicit transaction it makes the transaction rollback-only (ADR-0006, Decision 10); the collection stays uninitialized and a staged load tracks nothing, so it can be asked again.
 - **After a rollback** the session is discarded (ADR-0004): initialized collections remain readable, uninitialized ones throw the session's discard error. **Mutating a collection from inside a converter while a flush writes** is outside the contract (the guard refuses session calls, not collection writes; the modification would be cleared by the accept).
 

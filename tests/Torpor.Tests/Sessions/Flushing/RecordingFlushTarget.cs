@@ -47,6 +47,8 @@ internal sealed class RecordingFlushTarget : IFlushTarget
         return Pending;
     }
 
+    public void VerifyStreamOwnership() => _calls.Add("verify-stream-ownership");
+
     public bool FlushIntoImplicitTransaction()
     {
         _calls.Add("flush-into-implicit");

@@ -37,8 +37,8 @@ internal readonly struct EntityTrackers : ICascadeTrackers
     /// <summary>Gets whether any tracker of the session owns collections, so a flush needs a cascade pass.</summary>
     public bool HasCollectionOwners => _flushOrder.CollectionOwnerCount > 0;
 
-    /// <summary>Gets whether any tracker of the session is of a versioned entity type, so a flush of several writes must be able to roll back (ADR-0010, Decision 3).</summary>
-    public bool HasVersioned => _flushOrder.HasVersioned;
+    /// <summary>Gets whether any tracker checks version or tenant ownership, so a flush of several writes must be able to roll back (ADR-0010/0013).</summary>
+    public bool HasCheckedRows => _flushOrder.HasCheckedRows;
 
     /// <summary>Finds or creates the tracker of an entity, checking its identifier type.</summary>
     /// <exception cref="InvalidOperationException">The entity is not registered, or is identified by another type.</exception>
@@ -75,6 +75,22 @@ internal readonly struct EntityTrackers : ICascadeTrackers
     /// <summary>Starts walking the pending writes of a flush, in flush order.</summary>
     /// <returns>A cursor before the first pending write.</returns>
     public PendingWriteCursor PendingWrites() => new(_flushOrder);
+
+    public void BeginFlush()
+    {
+        foreach (var tracker in _flushOrder)
+        {
+            tracker.BeginFlush();
+        }
+    }
+
+    public void VerifyOwnership()
+    {
+        foreach (var tracker in _flushOrder)
+        {
+            tracker.VerifyOwnership();
+        }
+    }
 
     ICascadeMembers<TChild> ICascadeTrackers.MembersOf<TChild>() => For<TChild>();
 

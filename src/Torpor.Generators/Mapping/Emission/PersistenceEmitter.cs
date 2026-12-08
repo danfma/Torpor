@@ -136,6 +136,10 @@ internal sealed class PersistenceEmitter
         _code.Line();
         WriteIdOf();
         _code.Line();
+        WriteEnsureTenant();
+        _code.Line();
+        WriteFillTenant();
+        _code.Line();
         WriteChanges();
         _code.Line();
         WriteBindId();
@@ -172,6 +176,19 @@ internal sealed class PersistenceEmitter
         _code.Line($"    {TorporRuntime.EntityShape}.Create(");
         _code.Line($"        {GeneratedSyntax.Literal(_map.Table)},");
         _code.Line($"        new string[] {{ {columns} }},");
+
+        if (_map.Tenant is { } tenant)
+        {
+            var versionColumn = _map.Version is { } mappedVersion
+                ? GeneratedSyntax.Literal(mappedVersion.Columns[0].ColumnName)
+                : "null";
+
+            _code.Line(
+                $"        new string[] {{ {key} }}, {versionColumn}, {GeneratedSyntax.Literal(tenant.Columns[0].ColumnName)}, typeof(global::System.Guid));"
+            );
+
+            return;
+        }
 
         _code.Line(
             _map.Version is { } version
@@ -316,7 +333,9 @@ internal sealed class PersistenceEmitter
         var parameters = $"{_map.EntityType} entity, in {_map.SnapshotType} snapshot";
 
         var compared = _members
-            .Where(member => !member.Map.IsIdentity && !member.Map.IsVersion)
+            .Where(member =>
+                !member.Map.IsIdentity && !member.Map.IsVersion && !member.Map.IsTenant
+            )
             .ToList();
 
         _code.Line(InheritDoc);
@@ -463,7 +482,97 @@ internal sealed class PersistenceEmitter
         );
 
     private bool IsUpdatable(BoundColumn column, BoundColumn key) =>
-        column.Ordinal != key.Ordinal && _versionColumn?.Ordinal != column.Ordinal;
+        column.Ordinal != key.Ordinal
+        && _versionColumn?.Ordinal != column.Ordinal
+        && !(_map.Tenant is { } tenant && column.Map == tenant.Columns[0]);
+
+    private void WriteEnsureTenant()
+    {
+        _code.Line(InheritDoc);
+        _code.Open(
+            $"static void {Contract}.EnsureTenant({_map.EntityType} entity, global::System.Guid tenant, {TorporRuntime.TenantAssignment} assignment, string operation)"
+        );
+
+        if (_map.Tenant is { } member)
+        {
+            WriteOwnTenant(member);
+
+            foreach (
+                var reference in _members
+                    .Select(item => item.Writer)
+                    .OfType<ReferenceMemberWriter>()
+            )
+            {
+                reference.WriteTenantVerification(_code);
+            }
+        }
+
+        _code.Close();
+    }
+
+    /// <summary>
+    /// The entity's own tenant: one that is set must be the session's; an unset one is accepted
+    /// only where the assignment says so, and only if the value a fill would assign reads back as
+    /// the session's tenant. Nothing is assigned here, and no converter receives an unset value.
+    /// </summary>
+    private void WriteOwnTenant(MemberMap member)
+    {
+        var access = TenantAccess(member);
+        var conversion = member.Columns[0].Conversion;
+
+        var mismatch =
+            $"new {TorporRuntime.TenantMismatchException}(typeof({_map.EntityType}), {AccessorsClass}.{_map.Identity.AccessorName}(entity), operation)";
+
+        _code.Open($"if ({UnsetTenant(member, access)})");
+        _code.Open($"if ((assignment & {TorporRuntime.AcceptUnsetTenant}) == 0)");
+        _code.Line($"throw {mismatch};");
+        _code.Close();
+
+        if (conversion is not null)
+        {
+            _code.Line($"var filled = {TenantFromProvider(conversion)}(tenant);");
+            _code.Open(
+                $"if ({UnsetTenant(member, "filled")} || {TenantToProvider(conversion)}(filled) != tenant)"
+            );
+            _code.Line($"throw {mismatch};");
+            _code.Close();
+        }
+
+        _code.Close();
+
+        var provided = conversion is null ? access : $"{TenantToProvider(conversion)}({access})";
+
+        _code.Open($"else if ({provided} != tenant)");
+        _code.Line($"throw {mismatch};");
+        _code.Close();
+    }
+
+    /// <summary>
+    /// The one place that assigns the tenant: an unset member takes the session's, a set one is
+    /// left alone. Empty for an entity that is not tenant-scoped.
+    /// </summary>
+    private void WriteFillTenant()
+    {
+        _code.Line(InheritDoc);
+        _code.Open(
+            $"static void {Contract}.FillTenant({_map.EntityType} entity, global::System.Guid tenant)"
+        );
+
+        if (_map.Tenant is { } member)
+        {
+            var access = TenantAccess(member);
+
+            var filled = member.Columns[0].Conversion is { } conversion
+                ? $"{TenantFromProvider(conversion)}(tenant)"
+                : "tenant";
+
+            _code.Open($"if ({UnsetTenant(member, access)})");
+            _code.Line($"{access} = {filled};");
+            _code.Close();
+        }
+
+        _code.Close();
+    }
 
     /// <summary>
     /// Gives every lazy association the session's loader, in the order of its index. An entity
@@ -571,6 +680,18 @@ internal sealed class PersistenceEmitter
 
         _code.Close();
     }
+
+    private static string TenantAccess(MemberMap member) =>
+        $"{AccessorsClass}.{member.AccessorName}(entity)";
+
+    private static string UnsetTenant(MemberMap member, string value) =>
+        $"{GeneratedSyntax.EqualityComparer}<{member.FieldType}>.Default.Equals({value}, default!)";
+
+    private static string TenantFromProvider(ColumnConversion conversion) =>
+        $"{FromProvider}<{conversion.Converter}, {conversion.Domain}, {conversion.Provider}>";
+
+    private static string TenantToProvider(ColumnConversion conversion) =>
+        $"{ToProvider}<{conversion.Converter}, {conversion.Domain}, {conversion.Provider}>";
 
     public static string HintName(EntityMap map) => $"{map.MappingMetadataName}.g.cs";
 

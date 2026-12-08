@@ -49,7 +49,7 @@ internal sealed class ScriptedConnection : DbConnection
     {
         _driver.Begin();
 
-        return new ScriptedTransaction(this);
+        return new ScriptedTransaction(this, _driver);
     }
 
     protected override DbBatch CreateDbBatch() => new ScriptedBatch(_driver) { Connection = this };

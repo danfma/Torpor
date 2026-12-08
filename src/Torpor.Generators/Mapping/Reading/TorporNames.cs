@@ -17,6 +17,8 @@ internal static class TorporNames
 
     public const string Version = "Version";
 
+    public const string TenantId = "TenantId";
+
     public const string Property = "Property";
 
     public const string Component = "Component";

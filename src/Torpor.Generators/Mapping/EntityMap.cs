@@ -61,6 +61,8 @@ internal sealed record EntityMap(
     /// <summary>The version member (ADR-0010), or <see langword="null"/> for an unversioned entity.</summary>
     public MemberMap? Version => Members.FirstOrDefault(member => member.IsVersion);
 
+    public MemberMap? Tenant => Members.FirstOrDefault(member => member.IsTenant);
+
     /// <summary>What other mappings need to know to reference this entity (ADR-0008, Decision 1).</summary>
     public ReferenceTarget AsTarget =>
         new(
@@ -77,7 +79,9 @@ internal sealed record EntityMap(
                     member.Columns[0].ColumnName,
                     member.Reference.LazyRefType
                 ))
-            )
+            ),
+            Tenant is not null,
+            Tenant
         );
 
     /// <summary>What the per-assembly registry needs to register this mapping.</summary>
@@ -153,6 +157,7 @@ internal enum MemberKind
     Field,
     Property,
     Version,
+    Tenant,
     Component,
     Reference,
 }
@@ -179,6 +184,8 @@ internal sealed record MemberMap(
     public bool IsIdentity => Kind == MemberKind.Id;
 
     public bool IsVersion => Kind == MemberKind.Version;
+
+    public bool IsTenant => Kind == MemberKind.Tenant;
 
     public bool IsComponent => Kind == MemberKind.Component;
 
@@ -241,7 +248,8 @@ internal sealed record ReferenceMap(
     string LazyRefType,
     string LazyRefDefinition,
     SourceSpan? Call,
-    TargetIdAccessor? TargetId = null
+    TargetIdAccessor? TargetId = null,
+    MemberMap? TargetTenant = null
 );
 
 /// <summary>
@@ -262,7 +270,9 @@ internal sealed record ReferenceTarget(
     MappedColumn IdColumn,
     TargetIdAccessor IdAccessor,
     EquatableArray<string> References,
-    EquatableArray<BackReferenceTarget> BackReferences
+    EquatableArray<BackReferenceTarget> BackReferences,
+    bool IsTenantScoped = false,
+    MemberMap? Tenant = null
 );
 
 /// <summary>

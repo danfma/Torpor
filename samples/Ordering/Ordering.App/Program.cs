@@ -8,6 +8,7 @@ using Ordering.Persistence;
 using Ordering.Persistence.Orders;
 using Torpor.Hosting;
 using Torpor.Npgsql;
+using Torpor.Sessions.MultiTenancy;
 
 const string Primary = "TORPOR_ORDERING_PG";
 const string Fallback = "TORPOR_TEST_PG";
@@ -28,9 +29,18 @@ try
     var builder = Host.CreateApplicationBuilder(args);
 
     builder.Services.AddSingleton(dataSource);
+    builder.Services.AddScoped(_ => new ScopedTenant());
+    builder.Services.AddScoped<ITenantResolver>(services =>
+        services.GetRequiredService<ScopedTenant>()
+    );
+
     builder.Services.AddTorpor(
         services => NpgsqlProvider.Create(services.GetRequiredService<NpgsqlDataSource>()),
-        OrderingMappings.AddTo
+        catalog =>
+        {
+            OrderingMappings.AddTo(catalog);
+            Ordering.App.TorporMappings.AddTo(catalog);
+        }
     );
     builder.Services.AddScoped<IDraftOrders, DraftOrders>();
     builder.Services.AddOrderingWalkthrough();

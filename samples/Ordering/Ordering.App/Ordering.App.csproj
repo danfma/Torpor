@@ -17,5 +17,10 @@
     <ProjectReference Include="..\Ordering.Persistence\Ordering.Persistence.csproj" />
     <ProjectReference Include="..\..\..\src\Torpor.Npgsql\Torpor.Npgsql.csproj" />
     <ProjectReference Include="..\..\..\src\Torpor.Hosting\Torpor.Hosting.csproj" />
+    <ProjectReference
+      Include="..\..\..\src\Torpor.Generators\Torpor.Generators.csproj"
+      OutputItemType="Analyzer"
+      ReferenceOutputAssembly="false"
+    />
   </ItemGroup>
 </Project>
