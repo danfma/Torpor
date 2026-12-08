@@ -24,6 +24,12 @@
     <ProjectReference Include="..\..\samples\Ordering\Ordering.Persistence\Ordering.Persistence.csproj" />
     <ProjectReference Include="..\Baselines\Ordering.EntityFrameworkCore\Ordering.EntityFrameworkCore.csproj" />
     <ProjectReference Include="..\Baselines\Ordering.Dapper\Ordering.Dapper.csproj" />
+    <!-- Generates the persistence of the tenant-owned note the ownership benchmarks track. -->
+    <ProjectReference
+      Include="..\..\src\Torpor.Generators\Torpor.Generators.csproj"
+      OutputItemType="Analyzer"
+      ReferenceOutputAssembly="false"
+    />
   </ItemGroup>
 
   <ItemGroup>
