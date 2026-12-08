@@ -364,10 +364,14 @@ public sealed class RefuseAStaleUpdate(ISession seed, IServiceScopeFactory scope
 
     private void AuthorizeScope(IServiceProvider services)
     {
-        if (seed.TenantIdentifier is { } tenant)
-        {
-            services.GetRequiredService<ScopedTenant>().Authorize(tenant);
-        }
+        // The walkthrough authorizes the scope of every step before resolving it, so the seed
+        // session always carries the tenant the two contending scopes must share.
+        var tenant = seed.TenantIdentifier
+            ?? throw new InvalidOperationException(
+                "The seed session has no tenant: the step's scope was not authorized before it ran."
+            );
+
+        services.GetRequiredService<ScopedTenant>().Authorize(tenant);
     }
 }
 
