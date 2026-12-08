@@ -938,6 +938,8 @@ honouring the exclusion, and an older SDK may already do so.
   - a `set` property is left as constructed, as in NHibernate (`if (column present) dto.X = …;`
     after construction).
 - **Open for Phase 6: representing absent members** (note, 2026-12-05, Phase 3 review).
+  - *Decided (2026-12-08, Phase 6):* option 2, `ProjectionColumnMap`, which `Read` now takes
+    instead of `ColumnMap` ([ADR-0015](0015-dto-projection-runtime-shape.md), Decision 1).
   - `ColumnMap` cannot say "absent": its constructor rejects negative and repeated reader
     ordinals, and entity hydration keeps that invariant. Yet `Read(reader, ColumnMap, …)` must
     know which optional parameters and `set` properties have no column.
@@ -981,7 +983,10 @@ honouring the exclusion, and an older SDK may already do so.
   - An oblivious member is a diagnostic, like TORP0020.
 - **Duplicate accepted names.** Two members that accept the same name (`UserId` and `UserID`
   both accept `user_id`) are a diagnostic.
-- The new TORP ids are defined in Phase 6 and recorded here.
+- The new TORP ids are defined in Phase 6 and recorded here: TORP0044 to TORP0053, listed in
+  [ADR-0015](0015-dto-projection-runtime-shape.md), Decision 4, which also records what Phase 6
+  observed about the interceptor (a non-generic interceptor of the generic call works; a call in
+  an expression tree gets a location, so the generator recognizes it) and about packaging.
 
 ## Decision 8: hydration and column matching (amends ADR-0004, Decision 4)
 
