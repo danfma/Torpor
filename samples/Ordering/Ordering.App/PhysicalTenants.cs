@@ -43,27 +43,72 @@ internal sealed class PhysicalTenants : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         // The application owns the route pools: no session is open any more, so dispose them,
-        // and only then drop what they pointed at.
-        foreach (var tenant in All)
+        // and only then drop what they pointed at. Each step runs even when an earlier one fails.
+        try
         {
-            await tenant.Pool.DisposeAsync();
+            foreach (var tenant in All)
+            {
+                await tenant.Pool.DisposeAsync();
+            }
         }
+        finally
+        {
+            try
+            {
+                await DropSchemasAsync();
+            }
+            finally
+            {
+                await DropDatabaseAsync();
+            }
+        }
+    }
 
+    private async Task DropSchemasAsync()
+    {
         var schemas = string.Concat(
             All.Where(tenant => tenant.Schema is not null)
                 .Select(tenant => $"DROP SCHEMA IF EXISTS {tenant.Schema!.Value.Quoted} CASCADE; ")
         );
 
-        await using (var dropSchemas = _primary.CreateCommand($"{schemas}SELECT 1"))
-        {
-            await dropSchemas.ExecuteNonQueryAsync();
-        }
+        await using var dropSchemas = _primary.CreateCommand($"{schemas}SELECT 1");
 
+        await dropSchemas.ExecuteNonQueryAsync();
+    }
+
+    private async Task DropDatabaseAsync()
+    {
         await using var dropDatabase = _primary.CreateCommand(
             $"DROP DATABASE IF EXISTS {_database} WITH (FORCE)"
         );
 
         await dropDatabase.ExecuteNonQueryAsync();
+    }
+
+    /// <summary>Drops what was provisioned; a failure here must not hide the one that led to it.</summary>
+    private async Task DiscardAsync()
+    {
+        try
+        {
+            await DisposeAsync();
+        }
+        catch (Exception cleanup) when (cleanup is NpgsqlException or InvalidOperationException)
+        {
+            Console.Error.WriteLine($"Could not drop the provisioned tenants: {cleanup.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Asks the server: a connection string without <c>Database</c> connects to the database named
+    /// after its user.
+    /// </summary>
+    public async Task<string> PrimaryDatabaseAsync(CancellationToken cancellationToken)
+    {
+        await using var command = _primary.CreateCommand(
+            "SELECT pg_catalog.current_database()::text"
+        );
+
+        return (string)(await command.ExecuteScalarAsync(cancellationToken))!;
     }
 
     private async Task AddDatabaseAsync(
@@ -99,7 +144,7 @@ internal sealed class PhysicalTenants : IAsyncDisposable
     {
         var schema = PostgreSqlSchemaName.From(name);
         var pool = NpgsqlTenantSchema.CreateDataSource(connectionString, schema);
-        var database = new NpgsqlConnectionStringBuilder(connectionString).Database;
+        var database = await PrimaryDatabaseAsync(cancellationToken);
 
         _tenants.Add(new PhysicalTenant($"schema {schema.Quoted}", pool, database, schema));
 
@@ -143,7 +188,7 @@ internal sealed class PhysicalTenants : IAsyncDisposable
         catch
         {
             // Whatever was provisioned before the failure is dropped again.
-            await tenants.DisposeAsync();
+            await tenants.DiscardAsync();
 
             throw;
         }

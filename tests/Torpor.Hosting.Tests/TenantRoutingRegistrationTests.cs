@@ -216,6 +216,7 @@ public sealed class TenantRoutingRegistrationTests
     [Arguments(ScopedCapture.Direct)]
     [Arguments(ScopedCapture.Enumerable)]
     [Arguments(ScopedCapture.ThroughTheServiceProvider)]
+    [Arguments(ScopedCapture.ThroughTheKeyedServiceProvider)]
     [Arguments(ScopedCapture.ThroughAScope)]
     [Arguments(ScopedCapture.Session)]
     public async Task TheConnectionProviderFactoryCannotCaptureScopedTenancy(ScopedCapture capture)
@@ -266,7 +267,9 @@ public sealed class TenantRoutingRegistrationTests
     }
 
     [Test]
-    public async Task AConnectionProviderFactoryAndAnExplicitIsolationAreAmbiguous()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task AConnectionProviderFactoryAndAnExplicitIsolationAreAmbiguous(bool database)
     {
         await using var template = Source();
         var services = new ServiceCollection();
@@ -278,7 +281,10 @@ public sealed class TenantRoutingRegistrationTests
                     _ => { },
                     options =>
                     {
-                        options.TenantIsolation = TenantIsolation.Column;
+                        options.TenantIsolation = database
+                            ? TenantIsolation.Database(new CountingRoutes([]))
+                            : TenantIsolation.Column;
+
                         options.TenantConnectionProvider = _ => new CountingRoutes([]);
                     }
                 )
@@ -291,6 +297,7 @@ public sealed class TenantRoutingRegistrationTests
         Direct,
         Enumerable,
         ThroughTheServiceProvider,
+        ThroughTheKeyedServiceProvider,
         ThroughAScope,
         Session,
     }
@@ -302,6 +309,9 @@ public sealed class TenantRoutingRegistrationTests
             ScopedCapture.Enumerable => root.GetServices<ITenantResolver>(),
             ScopedCapture.ThroughTheServiceProvider => root.GetRequiredService<IServiceProvider>()
                 .GetRequiredService<ITenantResolver>(),
+            ScopedCapture.ThroughTheKeyedServiceProvider =>
+                root.GetRequiredKeyedService<IServiceProvider>(KeyedService.AnyKey)
+                    .GetRequiredService<ITenantResolver>(),
             ScopedCapture.ThroughAScope => root.CreateScope()
                 .ServiceProvider.GetRequiredService<ITenantResolver>(),
             _ => root.GetRequiredService<ISession>(),

@@ -86,6 +86,19 @@ public sealed class NpgsqlTenantSchemaTests
     }
 
     [Test]
+    public async Task AnOptionThatOnlyMentionsTheSearchPathIsAccepted()
+    {
+        await using var dataSource = NpgsqlTenantSchema.CreateDataSource(
+            Server + ";Options=-c application_name=search_path_probe",
+            PostgreSqlSchemaName.From("tenant_a")
+        );
+
+        await Assert
+            .That(new NpgsqlConnectionStringBuilder(dataSource.ConnectionString).SearchPath)
+            .IsEqualTo("pg_catalog, \"tenant_a\", pg_temp");
+    }
+
+    [Test]
     public async Task TheConfigurationCallbackCannotReplaceTheTenantSearchPath()
     {
         var schema = PostgreSqlSchemaName.From("tenant_a");

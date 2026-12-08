@@ -43,14 +43,18 @@ internal sealed class SingletonServices(IServiceProvider root)
     {
         EnsureNotScoped(serviceType);
 
-        return Keyed().GetKeyedService(serviceType, serviceKey);
+        return IsServiceProvider(serviceType)
+            ? this
+            : Keyed().GetKeyedService(serviceType, serviceKey);
     }
 
     public object GetRequiredKeyedService(Type serviceType, object? serviceKey)
     {
         EnsureNotScoped(serviceType);
 
-        return Keyed().GetRequiredKeyedService(serviceType, serviceKey);
+        return IsServiceProvider(serviceType)
+            ? this
+            : Keyed().GetRequiredKeyedService(serviceType, serviceKey);
     }
 
     private IKeyedServiceProvider Keyed() =>

@@ -71,7 +71,7 @@ public sealed class TenantRoutes : IMultiTenancyConnectionProvider
     private static void EnsureRegistrable(
         TenantIdentifier tenant,
         DatabaseProvider? provider,
-        DatabaseProvider? first
+        DatabaseProvider? reference
     )
     {
         if (!tenant.IsValid)
@@ -79,12 +79,12 @@ public sealed class TenantRoutes : IMultiTenancyConnectionProvider
             throw new ArgumentException("A database route needs a valid tenant identifier.");
         }
 
-        if (provider is null || first is null)
+        if (provider is null || reference is null)
         {
             throw new ArgumentException($"The database route of tenant {tenant.Value} is null.");
         }
 
-        if (!provider.ExecutesSqlCompiledFor(first))
+        if (!provider.ExecutesSqlCompiledFor(reference))
         {
             throw new ArgumentException(
                 $"The database route of tenant {tenant.Value} does not share the dialect and binder instances of the other routes."

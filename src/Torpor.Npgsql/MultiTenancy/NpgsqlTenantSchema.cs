@@ -1,4 +1,5 @@
 using System;
+using System.Text.RegularExpressions;
 using Npgsql;
 
 namespace Torpor.Npgsql.MultiTenancy;
@@ -28,10 +29,8 @@ namespace Torpor.Npgsql.MultiTenancy;
 /// session; neither the provider nor Torpor's factory does.
 /// </para>
 /// </remarks>
-public static class NpgsqlTenantSchema
+public static partial class NpgsqlTenantSchema
 {
-    private const string SearchPathSetting = "search_path";
-
     /// <summary>Builds the data source of one tenant schema.</summary>
     /// <param name="connectionString">
     /// The trusted connection string of the tenant's database. Any <c>Search Path</c> in it is
@@ -74,6 +73,9 @@ public static class NpgsqlTenantSchema
         return builder.Build();
     }
 
+    [GeneratedRegex(@"(-c\s*|--)search[_-]path\s*=", RegexOptions.IgnoreCase)]
+    private static partial Regex SearchPathOption();
+
     private static void EnsureResettable(NpgsqlConnectionStringBuilder settings)
     {
         if (settings.NoResetOnClose)
@@ -83,11 +85,10 @@ public static class NpgsqlTenantSchema
             );
         }
 
-        // PostgreSQL also accepts --search-path=...; hyphens stand for underscores there. This only
-        // fails early: the first connection compares the effective search path in any case.
-        var options = settings.Options?.Replace('-', '_') ?? "";
-
-        if (options.Contains(SearchPathSetting, StringComparison.OrdinalIgnoreCase))
+        // The setting's name right after -c or --, where PostgreSQL also reads hyphens as
+        // underscores (--search-path=...). This only fails early: the first connection compares
+        // the effective search path in any case.
+        if (SearchPathOption().IsMatch(settings.Options ?? ""))
         {
             throw new ArgumentException(
                 "A tenant schema route cannot set search_path through Options: the route owns the search path."

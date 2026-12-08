@@ -100,7 +100,12 @@ internal static class TenantRoutingWalkthrough
         await VerifyUnknownTenantAsync(host);
         Report.Write("A tenant without a route was refused when its scope resolved a session");
 
-        await VerifyGlobalSessionAsync(host, primary, cancellationToken);
+        await VerifyGlobalSessionAsync(
+            host,
+            await tenants.PrimaryDatabaseAsync(cancellationToken),
+            cancellationToken
+        );
+
         Report.Write("An explicit global session ran on the template database");
 
         await host.StopAsync(cancellationToken);
@@ -269,7 +274,7 @@ internal static class TenantRoutingWalkthrough
 
     private static async Task VerifyGlobalSessionAsync(
         IHost host,
-        NpgsqlDataSource primary,
+        string primaryDatabase,
         CancellationToken cancellationToken
     )
     {
@@ -281,9 +286,6 @@ internal static class TenantRoutingWalkthrough
             .CreateSQLQuery($"SELECT pg_catalog.current_database()::text")
             .UniqueResultAsync<string>(cancellationToken);
 
-        Expect.That(
-            database == new NpgsqlConnectionStringBuilder(primary.ConnectionString).Database,
-            $"The global session ran on database {database}."
-        );
+        Expect.That(database == primaryDatabase, $"The global session ran on database {database}.");
     }
 }

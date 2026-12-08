@@ -68,13 +68,22 @@ try
     // Ctrl+C cancels it as it stops the first host.
     using var interrupted = new CancellationTokenSource();
 
-    Console.CancelKeyPress += (_, pressed) =>
+    ConsoleCancelEventHandler interrupt = (_, pressed) =>
     {
         pressed.Cancel = true;
         interrupted.Cancel();
     };
 
-    await TenantRoutingWalkthrough.RunAsync(connectionString, dataSource, interrupted.Token);
+    Console.CancelKeyPress += interrupt;
+
+    try
+    {
+        await TenantRoutingWalkthrough.RunAsync(connectionString, dataSource, interrupted.Token);
+    }
+    finally
+    {
+        Console.CancelKeyPress -= interrupt;
+    }
 
     return (int)ExitCode.Success;
 }

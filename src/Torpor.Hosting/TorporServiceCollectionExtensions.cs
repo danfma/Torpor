@@ -91,6 +91,7 @@ public static class TorporServiceCollectionExtensions
 
         services.AddSingleton<TorporRegistration>();
         services.AddSingleton<RootServiceProvider>();
+
         services.AddSingleton(serviceProvider =>
         {
             var factory = SessionFactory.Create(
