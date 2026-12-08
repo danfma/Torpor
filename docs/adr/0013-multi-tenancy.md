@@ -201,6 +201,10 @@ can retry. PublicationOnly was not chosen because it permits duplicate concurren
 The existing WriteExecutionFactory already memoizes the capability by provider instance; routing must preserve it.
 The memo is retained because routing reuses one provider across sessions, rather than building a new
 factory per session. Its weak keys avoid keeping route providers alive; values retain no provider.
+**Carried as debt until the routing slice:** today `SessionFactory.Create` is the only caller and asks
+once per factory, so nothing yet needs the per-provider memo (`WriteExecutionFactory.Providers`); it is
+kept, with its tests, only so that routing does not have to reintroduce it, and should be removed if
+that slice is dropped.
 No tenant database is contacted just to compile the catalog.
 Models, ordinals, association graph, ranks and rendered SQL remain shared; the provider/connection,
 tracker, bound tenant and execution strategy belong to the session.
@@ -333,8 +337,17 @@ Collection members without Cascade.Persist, queued members checked before a load
 forgotten-owner traversal only verify: merely appearing in a collection cannot fill an unset tenant.
 A new untracked child with an empty tenant in a non-Persist collection therefore fails closed with
 `TenantMismatchException`, even where global `Cascade.None` would persist nothing and throw nothing.
-The collection-membership exception explains that the caller must `session.Add(child)` first to assign
-ownership explicitly. This is a deliberate deviation from ADR-0009's global no-cascade behavior, not
+The exception's remedy is specific to the path that raised it, each under its own `TenantOperations`
+name: a collection that does not cascade Persist ("collection membership") tells the caller to
+`session.Add(child)` first, to assign ownership explicitly; members queued on a collection that is
+about to load ("queued collection membership") tell the caller to `session.Add(child)`, or to flush
+when the collection cascades Persist, before loading it; a deleted or forgotten owner ("collection
+membership of a removed owner") tells the caller to take the child out of the collection, because
+adding a child of an owner that is going away cannot help; and a member a Persist cascade only
+verifies ("persist cascade membership": already tracked, or in a collection that did not change)
+carries no remedy, since it was admitted before and its ownership was altered afterwards. The
+message omits the identifier clause when none is known (reader-row admission refuses a row before
+reading its key). This is a deliberate deviation from ADR-0009's global no-cascade behavior, not
 an existence probe or an implicit Persist cascade; it also applies to queued members verified before
 loading and remove/forgotten traversal. Already owned matching children are verified without admission.
 A Persist cascade admits an untracked child through Add **only inside Persist for a modified bag,
@@ -407,6 +420,19 @@ tracked entity's tenant must match its captured ownership and the session; tenan
 an update operation. Include the tenant even for unversioned entities and detached Delete. Before
 in-memory cascade operations, verify each owner/member and any already loaded many-to-one target.
 An id-only foreign reference is not proactively selected at write time; its later load is filtered.
+
+**The order of Add calls does not matter.** A loaded many-to-one target whose tenant is still unset
+is a new entity that was not admitted yet (`item.PlaceIn(basket)` with a new `basket`, then
+`session.Add(item)` before `session.Add(basket)`). Admission with `TenantAssignment.Fill` therefore
+accepts such a target and refuses only a target that carries **another** tenant; it does not fill
+the target, which only its own admission may do. Every `Verify` still refuses an unset target, so
+the rule is closed by the flush ownership scan, which re-verifies each tracked entity and its loaded
+targets before any SQL: by then an admitted parent was filled by its own Add, and a parent that was
+never added still has no tenant and fails the flush with `TenantMismatchException`, with nothing
+written. Delete of a child that points at an unset target stays refused, as Delete only verifies.
+Known limit: a **repeated** Add of a child that is already tracked is not an admission and only
+verifies, so it is still refused while its parent is unadmitted; add the parent first or add the
+child once.
 
 Known mismatches or altered ownership throw a new `Torpor.Sessions.TenantMismatchException`, derived
 from InvalidOperationException, naming entity type/identifier and operation without revealing the
@@ -546,7 +572,12 @@ explicit factory or DI implementation type without custom reflection/activation.
 an alias, so public resolution (unless later shadowed) and Torpor share the scoped instance.
 The captured descriptors, the key, the validation and the resolution live in one internal type,
 `Torpor.Hosting.MultiTenancy.OwnedTenantResolver`; AddTorpor only composes it, and adopts the registration
-even for a catalog that ends up not requiring a tenant (unknown until it compiles). Resolution
+even for a catalog that ends up not requiring a tenant (unknown until it compiles): an application
+whose catalog is entirely global still has its public `ITenantResolver` descriptor replaced by the
+alias to Torpor's keyed copy, which changes nothing observable but is not a no-op. The ownership
+relies on keyed services (`ServiceDescriptor.KeyedScoped`, `GetRequiredKeyedService`), so it needs
+Microsoft.Extensions.DependencyInjection 8 or later, or a container that implements
+`IKeyedServiceProvider`; a third-party container without keyed services is unsupported. Resolution
 uses the private key, never the last public registration; "scoped before, singleton after" cannot
 select an unvalidated singleton. That case also **fails closed**: before asking for the tenant, the
 ISession factory compares the public `ITenantResolver` of the scope with its owned instance and throws
@@ -615,6 +646,7 @@ all FlushModes, explicit/implicit transactions and autocommit; pre-cancelled cal
 | GetCannotReadAnotherTenant / TenantMutationIsRejectedAtFlush | Foreign id returns null; same ids across sessions independent; wrong-row admission guard; tenant-only mutation fails a clean flush, not a hit |
 | GlobalSessionRefusesTenantEntities | Global entities/native scalars work; scoped trackers, criteria and AddEntity refused before I/O |
 | CriteriaFiltersListUniqueAndCount / TenantPredicateSurvivesOrAndPaging | No Where, repeated Where, OR/NOT, empty IN, Count and all paging filter before cardinality; query branches/reuse bind tenant at execution |
+| NewParentWithUnsetTenantIsAdmittedInEitherAddOrder / ReferenceToNeverAddedParentFailsClosedAtFlush | Child-then-parent and parent-then-child Add both flush with both tenants filled; a target that is never added fails the flush before any SQL and is not filled |
 | LazyReferenceCannotLoadAnotherTenant | Foreign id-only FK throws ObjectNotFoundException without exposing target; valid hit/miss and disposed loader semantics preserved |
 | CollectionLoadCannotReadAnotherTenant | FK collisions return only same-tenant children; InitializeAsync, queued adds, removed children, staging failure/duplicate keys |
 | DeleteCascadeCannotLoadOrDeleteAnotherTenant | Uninitialized and unseen parent, grandchildren, initialized bags and orphan snapshots protected; foreign detached owner refused before loads/attachments; no foreign child DELETE |
