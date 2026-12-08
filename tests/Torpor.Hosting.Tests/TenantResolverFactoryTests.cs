@@ -280,6 +280,63 @@ public sealed class TenantResolverFactoryTests
         await Assert.That(routes.Resolved).IsEquivalentTo(new[] { tenant });
     }
 
+    [Test]
+    public async Task ExplicitGlobalSessionNeverCallsTheFactory()
+    {
+        await using var source = Source();
+        var services = new ServiceCollection();
+
+        services.AddTorpor(NpgsqlProvider.Create(source), TorporMappings.AddTo, options =>
+            options.TenantResolver = _ =>
+                throw new InvalidOperationException("global opening must not call the factory")
+        );
+
+        await using var provider = services.BuildServiceProvider(validateScopes: true);
+
+        await using var global = provider
+            .GetRequiredService<SessionFactory>()
+            .OpenSession(TenantScope.Global);
+
+        await Assert.That(global.TenantIdentifier).IsNull();
+    }
+
+    [Test]
+    public async Task OverrideThatClearsTheFactoryFailsClosedWithoutAnyResolver()
+    {
+        await using var source = Source();
+        var services = new ServiceCollection();
+
+        services.AddTorpor(NpgsqlProvider.Create(source), TorporMappings.AddTo, options =>
+            options.TenantResolver = _ => new FixedTenant()
+        );
+        services.PostConfigure<TorporOptions>(options => options.TenantResolver = null);
+
+        await using var provider = services.BuildServiceProvider();
+
+        await Assert
+            .That(() => provider.GetRequiredService<SessionFactory>())
+            .ThrowsExactly<InvalidOperationException>()
+            .WithMessageContaining("TorporOptions.TenantResolver");
+    }
+
+    [Test]
+    public async Task ConfigureBeforeAddTorporSurvivesWhenAddTorporSetsNoFactory()
+    {
+        await using var source = Source();
+        var services = new ServiceCollection();
+        var chosen = new FixedTenant();
+
+        services.Configure<TorporOptions>(options => options.TenantResolver = _ => chosen);
+        services.AddTorpor(NpgsqlProvider.Create(source), TorporMappings.AddTo);
+
+        await using var provider = services.BuildServiceProvider(validateScopes: true);
+        await using var scope = provider.CreateAsyncScope();
+
+        await Assert
+            .That(scope.ServiceProvider.GetRequiredService<ISession>().TenantIdentifier)
+            .IsEqualTo(chosen.Tenant);
+    }
+
     private static NpgsqlDataSource Source() =>
         new NpgsqlSlimDataSourceBuilder("Host=localhost").Build();
 

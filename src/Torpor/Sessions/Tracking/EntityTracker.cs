@@ -957,14 +957,15 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
         _ownership.Fill(entity);
     }
 
+    /// <summary>Whether a Delete of the entry only cancels an Add that was never flushed.</summary>
+    private bool TakesBackPendingAdd(int index) =>
+        _entries.StateAt(index) == EntryState.New && !_entries.IsUnseen(index);
+
     /// <summary>
     /// Takes back the insert of a new entry. An entry that is new only because a delete of an
     /// instance the session never saw was cancelled goes back to that delete: its row may exist.
     /// </summary>
     /// <returns><see langword="true"/> when the entry was forgotten.</returns>
-    private bool TakesBackPendingAdd(int index) =>
-        _entries.StateAt(index) == EntryState.New && !_entries.IsUnseen(index);
-
     private bool ForgetOrReturnToUnseenDelete(int index)
     {
         if (_entries.IsUnseen(index))

@@ -79,6 +79,6 @@ public sealed class TorporOptions
         target.DefaultFlushMode = DefaultFlushMode;
         target.TenantIsolation = TenantIsolation;
         target.TenantConnectionProvider = TenantConnectionProvider;
-        target.TenantResolver = TenantResolver;
+        target.TenantResolver = TenantResolver ?? target.TenantResolver;
     }
 }
