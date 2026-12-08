@@ -24,4 +24,7 @@ internal sealed class RecordingBinder : IParameterBinder
 
     public void AddNull<T>(DbParameterCollection parameters)
         where T : notnull => _calls.Add($"AddNull<{typeof(T).Name}>");
+
+    public void AddArray<T>(DbParameterCollection parameters, T[] values)
+        where T : notnull => _calls.Add($"AddArray<{typeof(T).Name}>({string.Join(",", values)})");
 }

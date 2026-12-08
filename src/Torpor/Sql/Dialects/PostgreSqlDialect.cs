@@ -302,6 +302,17 @@ public sealed class PostgreSqlDialect : ISqlDialect
     }
 
     /// <inheritdoc />
+    public void Write(InArrayPredicate expression, SqlTextWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(expression);
+        ArgumentNullException.ThrowIfNull(writer);
+        WriteOperand(expression.Operand, writer);
+        writer.Write(" = ANY(");
+        expression.Values.Accept(writer);
+        writer.Write(')');
+    }
+
+    /// <inheritdoc />
     public void Write(AscendingOrder order, SqlTextWriter writer)
     {
         ArgumentNullException.ThrowIfNull(order);

@@ -39,4 +39,17 @@ public interface IParameterBinder
     /// </param>
     void AddNull<T>(DbParameterCollection parameters)
         where T : notnull;
+
+    /// <summary>Appends one parameter holding an array of provider values.</summary>
+    /// <remarks>
+    /// The statement compares a column with the array (<see cref="Syntax.InArrayPredicate"/>). The
+    /// binder owns <paramref name="values"/> afterwards: the caller does not change it.
+    /// </remarks>
+    /// <typeparam name="T">The provider type of an element; never nullable.</typeparam>
+    /// <param name="parameters">
+    /// The parameters of the command receiving it, in placeholder order.
+    /// </param>
+    /// <param name="values">The elements; an empty array matches nothing.</param>
+    void AddArray<T>(DbParameterCollection parameters, T[] values)
+        where T : notnull;
 }
