@@ -431,15 +431,23 @@ internal sealed class CollectionCascadePass
         }
 
         var tracker = _trackers.MembersOf<TChild>();
+        var links = loader.OwnedKey is null ? null : _trackers.OwnerLinksOf<TChild>();
 
         for (var position = 0; position < members.Count; position++)
         {
             var member = members[position];
 
-            if (tracker.StandingOf(member) == EntityStanding.New)
+            if (tracker.StandingOf(member) != EntityStanding.New)
             {
-                DeleteMember(tracker, member);
+                continue;
             }
+
+            if (links is not null)
+            {
+                ThrowIfUnseen(loader, links, member, owner, loader.OwnedKey!);
+            }
+
+            DeleteMember(tracker, member);
         }
     }
 
@@ -549,16 +557,9 @@ internal sealed class CollectionCascadePass
                 continue;
             }
 
-            if (standing == EntityStanding.New && links.WasDeletedUnseen(child))
+            if (standing == EntityStanding.New)
             {
-                throw OwnerChangeRefusal.UnseenChild(
-                    typeof(TChild).Name,
-                    links.IdentifierOf(child),
-                    loader.OwnerType.Name,
-                    loader.Collection,
-                    bag.Owner,
-                    key
-                );
+                ThrowIfUnseen(loader, links, child, bag.Owner, key);
             }
 
             var linked = links.OwnerOf(child);
@@ -570,7 +571,14 @@ internal sealed class CollectionCascadePass
                 // load already ran, so its row belongs to another owner.
                 throw bag.IsInitialized
                     ? Refusal(loader, child, bag.Owner, null, key)
-                    : UnknownOwner(loader, links, child, bag.Owner, key);
+                    : OwnerChangeRefusal.UnknownOwner(
+                        typeof(TChild).Name,
+                        links.IdentifierOf(child),
+                        loader.OwnerType.Name,
+                        loader.Collection,
+                        bag.Owner,
+                        key
+                    );
             }
 
             if (linked is not null && !ReferenceEquals(linked, bag.Owner))
@@ -633,17 +641,28 @@ internal sealed class CollectionCascadePass
                 + $"(the {typeof(TChild).Name} writes the key, not the collection)."
         );
 
-    private static InvalidOperationException UnknownOwner<TChild>(
+    /// <summary>Refuses a new member that is an unseen delete: deleting it would send a DELETE by identifier of a row whose owner nobody verified.</summary>
+    private static void ThrowIfUnseen<TChild>(
         CollectionLoader<TChild> loader,
         IOwnerLinks<TChild> links,
         TChild child,
         object owner,
         ICollectionOwnerKey key
     )
-        where TChild : class =>
-        new(
-            $"'{typeof(TChild).Name}' with identifier '{links.IdentifierOf(child)}' was loaded by a query of its own, so the session does not know which {loader.OwnerType.Name} owns its row, and it cannot be added to the collection '{loader.Collection}' of {loader.OwnerType.Name} '{key.Identify(owner)}': a key-owning collection never updates its key. Initialize the collection first (session.Initialize(...)), so it returns the children it holds."
-        );
+        where TChild : class
+    {
+        if (links.WasDeletedUnseen(child))
+        {
+            throw OwnerChangeRefusal.UnseenChild(
+                typeof(TChild).Name,
+                links.IdentifierOf(child),
+                loader.OwnerType.Name,
+                loader.Collection,
+                owner,
+                key
+            );
+        }
+    }
 
     private InvalidOperationException Refusal<TChild>(
         CollectionLoader<TChild> loader,

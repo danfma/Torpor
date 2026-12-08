@@ -97,10 +97,14 @@ public sealed class TenantKeyOwningCollectionTests
         await Assert.That(scenario.Database.Commands).IsEmpty();
     }
 
+    /// <summary>
+    /// A loaded owner whose tenant changed is refused by the flush's own ownership check before any
+    /// write; that check, not the child's <c>INSERT</c> binding, is what keeps its children out.
+    /// </summary>
     [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
-    public async Task AnOwnerOfAnotherTenantIsRefusedByTheFlushBeforeAnyWrite(SessionApi api)
+    public async Task TheFlushRefusesAnOwnerOfAnotherTenantBeforeAnyWrite(SessionApi api)
     {
         var scenario = OpenTenant();
 

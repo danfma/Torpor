@@ -180,11 +180,11 @@ public sealed class CheckedBatchExecutionTests
     {
         public int StaleIndex { get; init; } = -1;
 
-        private WriteKind Kind => checksRows ? WriteKind.Update : WriteKind.Insert;
-
         public Action? DuringVerification { get; set; }
 
         public List<int> Verified { get; } = [];
+
+        private WriteKind Kind => checksRows ? WriteKind.Update : WriteKind.Insert;
 
         public override PendingWrite NextWrite(WriteKind kind, int start) =>
             kind == Kind && start < count ? new PendingWrite(this, start, Kind, default) : default;

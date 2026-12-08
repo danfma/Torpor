@@ -420,7 +420,7 @@ public sealed class VersionReadingTests
 
         public override void VerifyAffected(in PendingWrite write, int affected)
         {
-            if (ChecksRows(write.Kind) && affected == 0)
+            if (write.Kind.ChecksRows() && affected == 0)
             {
                 throw new StaleObjectStateException(typeof(ReturningTracker), write.Index);
             }

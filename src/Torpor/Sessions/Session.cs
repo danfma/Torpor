@@ -795,7 +795,7 @@ internal sealed class Session
 
     /// <summary>Whether the flush has an update or a delete, the first write included (every one is checked, ADR-0019).</summary>
     private static bool HasCheckedWrite(in PendingWriteCursor writes, in PendingWrite first) =>
-        EntityTracker.ChecksRows(first.Kind) || writes.HasCheckedWrite();
+        first.Kind.ChecksRows() || writes.HasCheckedWrite();
 
     /// <summary>
     /// The collection cascade pass of a flush (ADR-0009, Decision 5), before the statement guard is

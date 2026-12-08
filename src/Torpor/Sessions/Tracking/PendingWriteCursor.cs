@@ -80,10 +80,7 @@ internal struct PendingWriteCursor
             {
                 var tracker = _order.TrackerAt(kind, position);
 
-                if (
-                    (!checkedOnly || EntityTracker.ChecksRows(kind))
-                    && tracker.HasWrite(kind, start)
-                )
+                if ((!checkedOnly || kind.ChecksRows()) && tracker.HasWrite(kind, start))
                 {
                     return true;
                 }

@@ -16,11 +16,16 @@ public sealed class OwnerLinksAllocationTests
 {
     private const int Children = 10_000;
 
-    /// <summary>Doubling allocates about twice the final array, 8 B a reference, and its last doubling; four times that is far below one array per child.</summary>
-    private const long MostBytes = 4L * Children * 8;
+    private static readonly long ReferenceBytes = IntPtr.Size;
+
+    /// <summary>The array of references the links end with.</summary>
+    private static readonly long FinalArrayBytes = Children * ReferenceBytes;
+
+    /// <summary>Four times the final array: doubling allocates about twice that with its copies, one array per child would allocate far more.</summary>
+    private static readonly long MostBytes = 4 * FinalArrayBytes;
 
     [Test]
-    public async Task LinkingTenThousandChildrenAllocatesAboutTwiceTheFinalArray()
+    public async Task LinkingTenThousandChildrenAllocatesAtMostFourTimesTheFinalArray()
     {
         var links = default(OwnerLinks);
         var owner = new object();

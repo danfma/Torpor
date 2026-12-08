@@ -83,16 +83,8 @@ internal abstract class EntityTracker
     public virtual void ResetNewOwnerLinks() { }
 
     /// <summary>
-    /// Tells whether the execution must look at the rows a write affected: every update and every
-    /// delete does, whatever the entity (ADR-0019, Decision 6, which amends ADR-0010, Decision 3).
-    /// </summary>
-    /// <param name="kind">The kind of the write.</param>
-    /// <returns><see langword="true"/> if <see cref="VerifyAffected"/> can throw for this kind.</returns>
-    public static bool ChecksRows(WriteKind kind) => kind != WriteKind.Insert;
-
-    /// <summary>
     /// Throws <see cref="StaleObjectStateException"/> when a write the execution sent affected no row
-    /// and <see cref="ChecksRows"/> holds for it, and an <see cref="InvalidOperationException"/> when
+    /// and <see cref="WriteKindExtensions.ChecksRows"/> holds for it, and an <see cref="InvalidOperationException"/> when
     /// the provider reported no row count (a negative one) for such a write; otherwise does nothing.
     /// </summary>
     /// <param name="write">The write that was sent.</param>
@@ -448,10 +440,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
 
     public override bool IsOwnedChild => _statements.OwnerKey is not null;
 
-    /// <summary>
-    /// Gets how many times a pass walked the entries to reset or verify owner links. Read by the test
-    /// that pins a flush with no new entry (benchmark note 0013) to walk none.
-    /// </summary>
+    /// <summary>Gets how many times a pass walked the entries to reset or verify owner links.</summary>
     internal int OwnerLinkWalks => _ownerLinkWalks;
 
     public override bool RequiresMembershipVerification => _ownership.HasTenantPredicate;
@@ -462,7 +451,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
 
     public override void VerifyAffected(in PendingWrite write, int affected)
     {
-        if (!ChecksRows(write.Kind))
+        if (!write.Kind.ChecksRows())
         {
             return;
         }
@@ -813,10 +802,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
         }
 
         // Tracked under the identifier it had: refuse rather than leave it without an owner.
-        if (_entries.TryFindInstance(entity, out var altered))
-        {
-            throw IdentifierAltered(_entries.IdAt(altered), TPersistence.IdOf(entity));
-        }
+        ThrowIfAlteredInstance(entity, TPersistence.IdOf(entity));
 
         return true;
     }

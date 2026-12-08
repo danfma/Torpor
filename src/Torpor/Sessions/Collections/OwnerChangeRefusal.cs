@@ -3,8 +3,7 @@ using System;
 namespace Torpor.Sessions.Collections;
 
 /// <summary>
-/// The refusals of a key-owning collection (ADR-0019, Decision 5): a child never changes its owner,
-/// because the key is written once, by the child's <c>INSERT</c>. One wording for every guard.
+/// The refusals of a key-owning collection (ADR-0019, Decision 5), one wording for every guard.
 /// </summary>
 internal static class OwnerChangeRefusal
 {
@@ -76,6 +75,26 @@ internal static class OwnerChangeRefusal
     ) =>
         new(
             $"'{childType}' with identifier '{childId}' was deleted by its identifier without being loaded, so the session does not know which {ownerType} owns its row, and it cannot be in {Target(ownerType, collection, target, key)}: a key-owning collection never updates its key. Load it through its owner's collection instead."
+        );
+
+    /// <summary>A loaded child no load of a collection returned, added to the unloaded collection of an owner.</summary>
+    /// <param name="childType">The child's type name.</param>
+    /// <param name="childId">The child's identifier.</param>
+    /// <param name="ownerType">The owner's type name.</param>
+    /// <param name="collection">The collection the child was added to.</param>
+    /// <param name="target">The owner of the collection the child was added to.</param>
+    /// <param name="key">Reads the owner's identifier.</param>
+    /// <returns>The exception to throw.</returns>
+    public static InvalidOperationException UnknownOwner(
+        string childType,
+        object childId,
+        string ownerType,
+        string collection,
+        object target,
+        ICollectionOwnerKey key
+    ) =>
+        new(
+            $"'{childType}' with identifier '{childId}' was loaded by a query of its own, so the session does not know which {ownerType} owns its row, and it cannot be added to the collection '{collection}' of {ownerType} '{key.Identify(target)}': a key-owning collection never updates its key. Initialize the collection first (session.Initialize(...)), so it returns the children it holds."
         );
 
     private static string Target(

@@ -876,7 +876,13 @@ public sealed class KeyOwningCollectionTests
         main!.Post(posting);
         session.Delete(main);
 
-        await Assert.That(async () => await session.Flush(api)).Throws<InvalidOperationException>();
+        var failure = await Assert
+            .That(async () => await session.Flush(api))
+            .Throws<InvalidOperationException>();
+
+        await Assert
+            .That(failure!.Message)
+            .Contains("deleted by its identifier without being loaded");
 
         await Assert.That(Written(scenario)).IsEmpty();
     }
@@ -908,6 +914,68 @@ public sealed class KeyOwningCollectionTests
 
         await Assert.That(failure!.Message).Contains("already in the collection");
         await Assert.That(Written(scenario).Contains(InsertPosting)).IsFalse();
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ANewChildInTheBagOfALiveParentAndOfALaterRemovedOneIsRefused(SessionApi api)
+    {
+        var scenario = Open();
+
+        scenario.Database.ReturnsRow(LedgerRow(OtherLedgerId, "Other"));
+        scenario.Database.ReturnsRow(LedgerRow(LedgerId, "Main"));
+        scenario.Database.ReturnsNoRow(["id", "memo", "ledger_id"]);
+
+        await using var session = scenario.Factory.OpenSession();
+        var live = await session.Get<Ledger, Guid>(api, OtherLedgerId);
+        var removed = await session.Get<Ledger, Guid>(api, LedgerId);
+        var posting = new Posting(Id(1), "salary");
+
+        await session.Initialize(api, removed!.Postings);
+        removed.Post(posting);
+        live!.Post(posting);
+        session.Delete(removed);
+
+        var failure = await Assert
+            .That(async () => await session.Flush(api))
+            .Throws<InvalidOperationException>();
+
+        await Assert.That(failure!.Message).Contains("already in the collection");
+        await Assert.That(Written(scenario).Contains(InsertPosting)).IsFalse();
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AnUnseenDeleteReturnedToNewAndPutInAForgottenParentsBagIsNotDeletedByIt(
+        SessionApi api
+    )
+    {
+        var scenario = Open();
+
+        await using var session = scenario.Factory.OpenSession();
+        var parent = new Ledger(LedgerId, "Main");
+        var posting = new Posting(Id(1), "never loaded");
+
+        session.Delete(posting);
+        session.Add(posting);
+        session.Add(parent);
+        parent.Post(posting);
+
+        var failure = await Assert
+            .That(async () =>
+            {
+                session.Delete(parent);
+                await session.Flush(api);
+            })
+            .Throws<InvalidOperationException>();
+
+        await Assert
+            .That(failure!.Message)
+            .Contains("deleted by its identifier without being loaded");
+
+        await Assert.That(Written(scenario)).IsEmpty();
     }
 
     private static List<string> Sent(SessionScenario scenario) =>
