@@ -235,6 +235,7 @@ public sealed class CollectionBatchLoadingTests
         await Assert
             .That(scenario.Database.Commands[7].ParameterText)
             .IsEqualTo($"Guid[]:{AlbumOf(1)},{AlbumOf(3)},{AlbumOf(4)}");
+
         await Assert.That(LazyCollections.IsInitialized(albums[1].Guests)).IsFalse();
         await Assert.That(LazyCollections.IsInitialized(albums[3].Guests)).IsTrue();
     }
@@ -257,6 +258,7 @@ public sealed class CollectionBatchLoadingTests
         await Assert
             .That(scenario.Database.Commands[^1].ParameterText)
             .IsEqualTo($"Guid[]:{AlbumOf(1)},{AlbumOf(3)},{AlbumOf(4)}");
+
         await Assert.That(LazyCollections.IsInitialized(albums[3].Guests)).IsTrue();
     }
 

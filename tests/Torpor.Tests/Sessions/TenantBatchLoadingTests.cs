@@ -28,6 +28,7 @@ public sealed class TenantBatchLoadingTests
     {
         var database = new BasketRows();
         using var session = database.Factory.OpenSession(TenantIdentifier.From(Tenant));
+
         var tracked = Enumerable
             .Range(1, 4)
             .Select(id => session.Get<TenantBasket, int>(id)!)
@@ -38,6 +39,7 @@ public sealed class TenantBatchLoadingTests
         await Assert
             .That(database.Texts[^1])
             .Contains("\"basket_id\" = ANY($1) AND \"tenant_id\" = $2");
+
         await Assert.That(database.Binder.Calls[^2]).IsEqualTo("AddArray<Int32>(1,2,3)");
         await Assert.That(database.Binder.Calls[^1]).IsEqualTo($"Add<Guid>({Tenant})");
         await Assert.That(tracked[0].Items.Single().Id).IsEqualTo(10);
@@ -48,6 +50,7 @@ public sealed class TenantBatchLoadingTests
     {
         var database = new BasketRows();
         using var session = database.Factory.OpenSession(TenantIdentifier.From(Tenant));
+
         var tracked = Enumerable
             .Range(1, 4)
             .Select(id => session.Get<TenantBasket, int>(id)!)
