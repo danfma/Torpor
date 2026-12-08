@@ -288,6 +288,45 @@ public sealed class ProjectionEmissionTests
             .WithMessageContaining("no column for 'Queue'");
     }
 
+    /// <summary>The default of an optional parameter is written again as a C# literal of its type.</summary>
+    [Test]
+    public async Task AnOptionalParametersDefaultIsReproducedForEveryLiteralKind()
+    {
+        const string dto = """
+            public enum Level { Lowest = -2, Normal = 0 }
+
+            public sealed class Defaults
+            {
+                public Defaults(
+                    decimal fee = 1.25m,
+                    double ratio = double.NaN,
+                    double scale = 0.1,
+                    float limit = float.PositiveInfinity,
+                    float step = 2.5f,
+                    Level level = Level.Lowest,
+                    char separator = '\n',
+                    long big = long.MinValue,
+                    bool flag = true,
+                    int? maybe = 7,
+                    string text = "a \"quoted\" word"
+                ) =>
+                    Text = FormattableString.Invariant(
+                        $"{fee} {ratio} {scale} {limit} {step} {level} {(int)separator} {big} {flag} {maybe} {text}"
+                    );
+
+                public string Text { get; }
+            }
+            """;
+
+        var defaults = (dynamic)Behind(dto, "Defaults").Read();
+
+        await Assert
+            .That((string)defaults.Text)
+            .IsEqualTo(
+                "1.25 NaN 0.1 Infinity 2.5 Lowest 10 -9223372036854775808 True 7 a \"quoted\" word"
+            );
+    }
+
     [Test]
     public async Task AnExtraColumnThrows()
     {

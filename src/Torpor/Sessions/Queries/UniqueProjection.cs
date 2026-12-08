@@ -16,6 +16,7 @@ internal struct UniqueProjection<TResult> : IMaterializer<TResult?>
     private readonly RowReader<TResult> _rows;
 
     private TResult? _result;
+    private bool _found;
 
     public UniqueProjection(RowReader<TResult> rows) => _rows = rows;
 
@@ -25,13 +26,14 @@ internal struct UniqueProjection<TResult> : IMaterializer<TResult?>
 
     public bool Take(DbDataReader reader)
     {
-        if (_result is not null)
+        if (_found)
         {
             throw new NonUniqueResultException(
                 $"UniqueResult() expected at most one {TypeNames.Of<TResult>()}, but the query returned more than one row."
             );
         }
 
+        _found = true;
         _result = _rows.Read(reader);
 
         return true;

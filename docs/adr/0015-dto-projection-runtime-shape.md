@@ -48,7 +48,7 @@ static abstract TResult Read(DbDataReader reader, ProjectionColumnMap columns, V
   `ProjectionEmissionTests.AbsentColumnsFollowEachMembersRule`, and the surface test
   `PublicQueryContractTests.TheProjectionPortKeepsWhatGeneratedCodeCalls`.
 
-Two internal shapes differ from ADR-0006's sketch, for the same reason (the reader needs them):
+Three internal points differ from ADR-0006's sketch:
 
 - `ResultTransformer<T>.CreateReader(CompiledCatalog, string commandText)` also receives the
   command's text, the key of the column-map cache.

@@ -14,4 +14,6 @@ that the generator and the package's targets reach every project that calls
 | `OwnInterceptors` | references `Torpor` and sets `InterceptorsNamespaces` without appending |
 | `WithoutSdkAnalyzer` | references `Torpor` with `ExcludeAssets="analyzers"` and removes the analyzer the SDK resolved, as an SDK honouring the exclusion would: the package target must add the generator |
 
-Each prints `intercepted` lines and exits 0; a call the generator did not replace throws.
+Each prints `intercepted` lines and exits 0; a call the generator did not replace throws. The
+script also requires each build to end with 0 warnings, NuGet's included: a warning in a consumer
+is something a user of the packages would see.
