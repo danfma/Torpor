@@ -1,0 +1,20 @@
+5704916 docs(benchmarks): state the 100-update transaction result and the scan cost exactly
+f9c15b4 docs(benchmarks): correct 0008 after review and name the batched seed rows
+3fe2cbe docs(benchmarks): audit the developer-journey phases (0008)
+0ba027c perf(benchmarks): measure the costs notes 0005 and 0006 left unmeasured
+bafa85f fix(benchmarks): run the suite against the sample's customer, lines and version
+96a6ec4 docs(adr): decide and defer compiled LINQ (ADR-0014, Phase 8) (#47)
+fbcd2c2 feat(criteria)!: add typed criteria queries with generated columns (Phase 5) (#46)
+9e2ce58 feat(hosting): add Torpor.Hosting with AddTorpor for the generic host (Phase 7) (#45)
+72ce8ac feat(sessions)!: add optimistic concurrency with a version column (Phase 4) (#44)
+4be3533 feat(sessions)!: add one-to-many collections with cascade (Phase 3) (#43)
+7727ec2 feat(mapping)!: add many-to-one associations with LazyRef (Phase 2) (#42)
+0606c2c feat(sessions)!: add ISession.Delete and order flush writes (Phase 1) (#41)
+f0588e9 docs(plan): plan the 80/20 developer-journey features (#40)
+e9ccb68 feat(sessions)!: add AddEntity with staged entity results and the statement guard (#39)
+24d4fda build(benchmarks): compare a ref with HEAD in one cloud sandbox (#38)
+f9dd6b1 feat(sessions): add the tracker's query path and the column-map resolver (#37)
+a88a65e feat(sessions)!: add native SQL scalars and commands with FlushMode (#36)
+bb28e2e docs(spec): record mapped identifiers in native SQL in the backlog (#35)
+6352cbd feat(conversion): add the value conversion registry and the core's nullable set (#34)
+37715d5 refactor(sessions): split the session connection and add the statement I/O boundary (#33)
