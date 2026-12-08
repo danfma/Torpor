@@ -12,6 +12,7 @@ namespace Ordering.Persistence.SpikeErrors;
 // generator's diagnostics (docs/design/session-context-spike.md, section 2).
 [Aggregate(typeof(Order))]
 [Aggregate(typeof(OrderNote))]
+[SqlFunction("upper", typeof(string), typeof(string))]
 public sealed partial class BrokenSession
 {
     public sealed partial class OrderRepository
@@ -80,6 +81,41 @@ public sealed partial class BrokenSession
         [Query("""from o in Orders where o.Numbr == number select o""")]
         public partial ValueTask<IList<Order>> RawLocation(OrderNumber number);
 
+        // Functions, C# member style: what a user gets for a construct [Query] does not support.
+        [Query("from o in Orders where o.Lines.Any(l => l.Quantity > 1) select o")]
+        public partial ValueTask<IList<Order>> NestedAny();
+
+        [Query("from o in Orders where o.Lines.Select(l => l.Description) == text select o")]
+        public partial ValueTask<IList<Order>> NestedSelect(string text);
+
+        [Query("from o in Orders where o.Notes.Substring(1) == text select o")]
+        public partial ValueTask<IList<Order>> Substring(string text);
+
+        [Query("from o in Orders where o.Notes.Trim().ToLower() == text select o")]
+        public partial ValueTask<IList<Order>> Chained(string text);
+
+        [Query("from o in Orders where string.IsNullOrEmpty(o.Notes) select o")]
+        public partial ValueTask<IList<Order>> StaticCall();
+
+        [Query("from o in Orders where Formats.Normalize(o.Notes) == text select o")]
+        public partial ValueTask<IList<Order>> UserMethod(string text);
+
+        // Functions, decoupled style: an unknown name, a wrong arity, a non-text member.
+        [Query("from o in Orders where unaccent(o.Notes) == text select o")]
+        public partial ValueTask<IList<Order>> UnknownFunction(string text);
+
+        [Query("from o in Orders where lower(o.Notes, text) == text select o")]
+        public partial ValueTask<IList<Order>> WrongArity(string text);
+
+        [Query("from o in Orders where upper(o.Notes, text) == text select o")]
+        public partial ValueTask<IList<Order>> DeclaredArity(string text);
+
+        [Query("from o in Orders where upper(o.Notes) == count select o")]
+        public partial ValueTask<IList<Order>> DeclaredType(int count);
+
+        [Query("from o in Orders where lower(o.Number) == text select o")]
+        public partial ValueTask<IList<Order>> NotText(string text);
+
         // SQL: an unknown entity in a placeholder.
         [Sql("SELECT {Ordr.*} FROM {Ordr}")]
         public partial ValueTask<IList<Order>> UnknownSqlEntity();
@@ -88,6 +124,11 @@ public sealed partial class BrokenSession
         [Sql("SELECT {o.*} FROM {Order o} WHERE {o.PlacedOn} > :since")]
         public partial ValueTask<IList<Order>> UnknownSqlProperty(DateTimeOffset since);
     }
+}
+
+public static class Formats
+{
+    public static string Normalize(string? value) => value ?? "";
 }
 
 public static class WrongIdentifier

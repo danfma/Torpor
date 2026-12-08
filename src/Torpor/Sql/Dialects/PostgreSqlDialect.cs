@@ -238,6 +238,33 @@ public sealed class PostgreSqlDialect : ISqlDialect
         WriteComparison(expression.Left, expression.Right, " LIKE ", writer);
     }
 
+    /// <summary>
+    /// Writes a function call (design spike). The logical names of the spike are PostgreSQL's own
+    /// (<c>lower</c>, <c>coalesce</c>, <c>starts_with</c>), so the name is written as is; another
+    /// dialect would map each name.
+    /// </summary>
+    /// <param name="expression">The call.</param>
+    /// <param name="writer">The writer.</param>
+    public void Write(FunctionCall expression, SqlTextWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(expression);
+        ArgumentNullException.ThrowIfNull(writer);
+        writer.Write(expression.Name);
+        writer.Write('(');
+
+        for (var index = 0; index < expression.Arguments.Count; index++)
+        {
+            if (index > 0)
+            {
+                writer.Write(", ");
+            }
+
+            expression.Arguments[index].Accept(writer);
+        }
+
+        writer.Write(')');
+    }
+
     /// <inheritdoc />
     public void Write(IsNull expression, SqlTextWriter writer)
     {

@@ -56,6 +56,9 @@ public sealed class DecoratingDialectTests
         public void Write(GreaterThanOrEqual expression, SqlTextWriter writer) =>
             Inner.Write(expression, writer);
 
+        public void Write(FunctionCall expression, SqlTextWriter writer) =>
+            Inner.Write(expression, writer);
+
         public void Write(Like expression, SqlTextWriter writer) => Inner.Write(expression, writer);
 
         public void Write(IsNull expression, SqlTextWriter writer) =>

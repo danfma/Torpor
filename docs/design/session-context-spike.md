@@ -12,6 +12,8 @@
 - **Follow-up (2026-12-08):** the owner asked for a "more LINQ" syntax (`from … select …`) instead of
   HQL. The `[Hql]` subset is replaced by `[Query]`, a C# query expression parsed with Roslyn
   (section 4). The HQL code is kept in the history (commit 7df68b0), and its sizing in section 4b.
+- **Second follow-up (2026-12-08):** functions in `[Query]`, both as C# members and as decoupled SQL
+  names, run end to end, and the comparison is in section 4c. The recommendation is both, layered.
 
 ## Summary
 
@@ -251,52 +253,62 @@ a concatenation of literals and a single-line raw string (section 4.2).
 
 ```text
 BrokenSession.cs(14,2): error TORP0100: 'Ordering.Domain.Orders.OrderNote' is listed as an aggregate of 'BrokenSession' but has no ClassMapping in this assembly; the context must live in the assembly of its mappings
-BrokenSession.cs(21,13): error TORP0103: Parameter 'state' of 'FindByState' matches no mapped member of 'Order', so it cannot be an equality filter; the members are: id, number, status, notes, placedAt, version, totalAmount, totalCurrency, customerId
-BrokenSession.cs(27,13): error TORP0104: Parameter 'status' is 'string', but 'Order.Status' compares with 'Ordering.Domain.Orders.OrderStatus'
-BrokenSession.cs(32,42): error TORP0101: 'FindByNumber' returns 'System.Threading.Tasks.Task<System.Collections.Generic.List<Ordering.Domain.Orders.Order>>', which a repository query cannot produce; return ValueTask<IList<Order>>, ValueTask<Order?>, ValueTask<Order>, ValueTask<long> (count) or ValueTask<bool> (exists)
-BrokenSession.cs(36,51): error TORP0102: 'CustomersByStatus' returns 'Ordering.Domain.Customers.Customer' rows, but its query reads 'Ordering.Domain.Orders.Order'
-BrokenSession.cs(39,84): error TORP0109: Query: CS1733: Expected expression
-BrokenSession.cs(43,40): error TORP0106: Query: 'Order' has no mapped member 'Stauts'; the members are: Id, Number, Status, Notes, PlacedAt, Version, Total.Amount, Total.Currency, CustomerId
-BrokenSession.cs(47,40): error TORP0111: Query: 'Total' is a component; compare one of its members: Total.Amount, Total.Currency
-BrokenSession.cs(51,27): error TORP0110: Query: 'Order' is not a repository of 'BrokenSession'; known: Orders
-BrokenSession.cs(55,57): error TORP0115: Query: the literal 100m is not supported yet; pass it as a method parameter
-BrokenSession.cs(59,57): error TORP0104: Parameter 'minimum' is 'int', but 'Order.Total.Amount' compares with 'decimal'
-BrokenSession.cs(59,80): error TORP0114: Query: 'statsu' is neither the range variable 'o' nor a parameter of 'WrongParameters'
-BrokenSession.cs(60,77): error TORP0108: Parameter 'status' of 'WrongParameters' is not used by its query
-BrokenSession.cs(63,34): error TORP0115: Query: 'join' is not supported yet; the criteria runtime has no joins
-BrokenSession.cs(66,41): error TORP0115: Query: the projection 'select new { o.Number }' is not supported yet; select the range variable ('select o')
-BrokenSession.cs(69,40): error TORP0115: Query: the method call 'o.Notes.StartsWith(prefix)' is not supported yet
-BrokenSession.cs(72,34): error TORP0115: Query: 'group' is not supported yet; the criteria runtime has no aggregates
-BrokenSession.cs(76,45): error TORP0106: Query: 'Order' has no mapped member 'PlacedOn'; the members are: Id, Number, Status, Notes, PlacedAt, Version, Total.Amount, Total.Currency, CustomerId
-BrokenSession.cs(80,42): error TORP0106: Query: 'Order' has no mapped member 'Numbr'; the members are: Id, Number, Status, Notes, PlacedAt, Version, Total.Amount, Total.Currency, CustomerId
-BrokenSession.cs(84,22): error TORP0105: SQL placeholder '{Ordr.*}' names no mapped entity or alias; known: Customer, OrderLine, Order
-BrokenSession.cs(88,49): error TORP0106: SQL: 'Order' has no mapped member 'PlacedOn'; the members are: Id, Number, Status, Notes, PlacedAt, Version, Total.Amount, Total.Currency, CustomerId
-BrokenSession.cs(97,33): error CS1503: Argumento 1: não é possível converter de "Ordering.Domain.Customers.CustomerId" para "Ordering.Domain.Orders.OrderId"
+BrokenSession.cs(22,13): error TORP0103: Parameter 'state' of 'FindByState' matches no mapped member of 'Order', so it cannot be an equality filter; the members are: id, number, status, notes, placedAt, version, totalAmount, totalCurrency, customerId
+BrokenSession.cs(28,13): error TORP0104: Parameter 'status' is 'string', but 'Order.Status' compares with 'Ordering.Domain.Orders.OrderStatus'
+BrokenSession.cs(33,42): error TORP0101: 'FindByNumber' returns 'System.Threading.Tasks.Task<System.Collections.Generic.List<Ordering.Domain.Orders.Order>>', which a repository query cannot produce; return ValueTask<IList<Order>>, ValueTask<Order?>, ValueTask<Order>, ValueTask<long> (count) or ValueTask<bool> (exists)
+BrokenSession.cs(37,51): error TORP0102: 'CustomersByStatus' returns 'Ordering.Domain.Customers.Customer' rows, but its query reads 'Ordering.Domain.Orders.Order'
+BrokenSession.cs(40,84): error TORP0109: Query: CS1733: Expected expression
+BrokenSession.cs(44,40): error TORP0106: Query: 'Order' has no mapped member 'Stauts'; the members are: Id, Number, Status, Notes, PlacedAt, Version, Total.Amount, Total.Currency, CustomerId
+BrokenSession.cs(48,40): error TORP0111: Query: 'Total' is a component; compare one of its members: Total.Amount, Total.Currency
+BrokenSession.cs(52,27): error TORP0110: Query: 'Order' is not a repository of 'BrokenSession'; known: Orders
+BrokenSession.cs(56,57): error TORP0115: Query: the literal 100m is not supported yet; pass it as a method parameter
+BrokenSession.cs(60,57): error TORP0104: Parameter 'minimum' is 'int', but 'Order.Total.Amount' compares with 'decimal'
+BrokenSession.cs(60,80): error TORP0114: Query: 'statsu' is neither the range variable 'o' nor a parameter of 'WrongParameters'
+BrokenSession.cs(61,77): error TORP0108: Parameter 'status' of 'WrongParameters' is not used by its query
+BrokenSession.cs(64,34): error TORP0115: Query: 'join' is not supported yet; the criteria runtime has no joins
+BrokenSession.cs(67,41): error TORP0115: Query: the projection 'select new { o.Number }' is not supported yet; select the range variable ('select o')
+BrokenSession.cs(73,34): error TORP0115: Query: 'group' is not supported yet; the criteria runtime has no aggregates
+BrokenSession.cs(77,45): error TORP0106: Query: 'Order' has no mapped member 'PlacedOn'; the members are: Id, Number, Status, Notes, PlacedAt, Version, Total.Amount, Total.Currency, CustomerId
+BrokenSession.cs(81,42): error TORP0106: Query: 'Order' has no mapped member 'Numbr'; the members are: Id, Number, Status, Notes, PlacedAt, Version, Total.Amount, Total.Currency, CustomerId
+BrokenSession.cs(85,40): error TORP0115: Query: the method call 'o.Lines.Any(l => l.Quantity > 1)' is not supported yet; [Query] supports o.Member.ToLower(), o.Member.StartsWith(p), (o.Member ?? p), lower(x), coalesce(x, p), like(x, p), starts_with(x, p) and functions declared with [SqlFunction]; use [Sql] for anything else
+BrokenSession.cs(88,40): error TORP0115: Query: the method call 'o.Lines.Select(l => l.Description)' is not supported yet; [Query] supports o.Member.ToLower(), o.Member.StartsWith(p), (o.Member ?? p), lower(x), coalesce(x, p), like(x, p), starts_with(x, p) and functions declared with [SqlFunction]; use [Sql] for anything else
+BrokenSession.cs(91,40): error TORP0115: Query: the method call 'o.Notes.Substring(1)' is not supported yet; [Query] supports o.Member.ToLower(), o.Member.StartsWith(p), (o.Member ?? p), lower(x), coalesce(x, p), like(x, p), starts_with(x, p) and functions declared with [SqlFunction]; use [Sql] for anything else
+BrokenSession.cs(94,40): error TORP0115: Query: the method call 'o.Notes.Trim()' is not supported yet; [Query] supports o.Member.ToLower(), o.Member.StartsWith(p), (o.Member ?? p), lower(x), coalesce(x, p), like(x, p), starts_with(x, p) and functions declared with [SqlFunction]; use [Sql] for anything else
+BrokenSession.cs(97,40): error TORP0115: Query: the method call 'string.IsNullOrEmpty(o.Notes)' is not supported yet; [Query] supports o.Member.ToLower(), o.Member.StartsWith(p), (o.Member ?? p), lower(x), coalesce(x, p), like(x, p), starts_with(x, p) and functions declared with [SqlFunction]; use [Sql] for anything else
+BrokenSession.cs(100,40): error TORP0115: Query: the method call 'Formats.Normalize(o.Notes)' is not supported yet; [Query] supports o.Member.ToLower(), o.Member.StartsWith(p), (o.Member ?? p), lower(x), coalesce(x, p), like(x, p), starts_with(x, p) and functions declared with [SqlFunction]; use [Sql] for anything else
+BrokenSession.cs(104,40): error TORP0116: Query: 'unaccent' is not a known SQL function; known: lower, coalesce, like, starts_with, upper (declared); declare others with [SqlFunction] on the context, or use [Sql]
+BrokenSession.cs(107,40): error TORP0117: Query: 'lower' takes 1 argument(s) (text), but 2 were given
+BrokenSession.cs(110,40): error TORP0117: Query: 'upper' takes 1 argument(s) (string), but 2 were given
+BrokenSession.cs(113,58): error TORP0104: Parameter 'count' is 'int', but 'the compared value' compares with 'string'
+BrokenSession.cs(116,46): error TORP0115: Query: 'o.Number' (Ordering.Domain.Orders.OrderNumber) as a text function argument is not supported yet; only string members are supported
+BrokenSession.cs(120,22): error TORP0105: SQL placeholder '{Ordr.*}' names no mapped entity or alias; known: Customer, OrderLine, Order
+BrokenSession.cs(124,49): error TORP0106: SQL: 'Order' has no mapped member 'PlacedOn'; the members are: Id, Number, Status, Notes, PlacedAt, Version, Total.Amount, Total.Currency, CustomerId
+BrokenSession.cs(138,33): error CS1503: Argumento 1: não é possível converter de "Ordering.Domain.Customers.CustomerId" para "Ordering.Domain.Orders.OrderId"
 ```
 
 The queries behind these errors:
 
 | Line | Declaration |
 |---|---|
-| 21 | `FindByState(OrderStatus state, …)`, a signature query |
-| 27 | `FindByStatus(string status, …)`, a signature query |
-| 32 | `Task<List<Order>> FindByNumber(OrderNumber number)` |
-| 36 | `[Query("from o in Orders where o.Status == status select o")] ValueTask<IList<Customer>> …` |
-| 39 | `[Query("from o in Orders where o.Status == status orderby o.PlacedAt select")]`: Roslyn's own CS1733 |
-| 43 | `[Query("from o in Orders where o.Stauts == status select o")]` |
-| 47 | `[Query("from o in Orders where o.Total > minimum select o")]`, the brief's example (section 4b.4) |
-| 51 | `[Query("from o in Order where …")]`: the entity type name is not a source |
-| 55 | `[Query("from o in Orders where o.Total.Amount > 100m select o")]` |
-| 59–60 | `[Query("from o in Orders where o.Total.Amount > minimum && o.Status == statsu select o")] …(int minimum, OrderStatus status)` |
-| 63 | `join c in Customers on o.CustomerId equals c.Id` |
-| 66 | `select new { o.Number }` |
-| 69 | `where o.Notes.StartsWith(prefix)` |
-| 72 | `group o by o.Status into g select g` |
-| 76 | `[Query("from o in Orders " + "where o.PlacedOn == since " + "select o")]`: column 45 is `o.PlacedOn`, in the second literal |
-| 80 | `[Query("""from o in Orders where o.Numbr == number select o""")]`: column 42 is `o.Numbr` |
-| 84 | `[Sql("SELECT {Ordr.*} FROM {Ordr}")]` |
-| 88 | `[Sql("SELECT {o.*} FROM {Order o} WHERE {o.PlacedOn} > :since")]` |
-| 97 | `session.Orders.GetAsync(customerId)`: a plain C# error, because the generated `Get` is typed |
+| 22 | `FindByState(OrderStatus state, …)`, a signature query |
+| 28 | `FindByStatus(string status, …)`, a signature query |
+| 33 | `Task<List<Order>> FindByNumber(OrderNumber number)` |
+| 37 | `[Query("from o in Orders where o.Status == status select o")] ValueTask<IList<Customer>> …` |
+| 40 | `[Query("from o in Orders where o.Status == status orderby o.PlacedAt select")]`: Roslyn's own CS1733 |
+| 44 | `[Query("from o in Orders where o.Stauts == status select o")]` |
+| 48 | `[Query("from o in Orders where o.Total > minimum select o")]`, the brief's example (section 4b.4) |
+| 52 | `[Query("from o in Order where …")]`: the entity type name is not a source |
+| 56 | `[Query("from o in Orders where o.Total.Amount > 100m select o")]` |
+| 60–61 | `[Query("from o in Orders where o.Total.Amount > minimum && o.Status == statsu select o")] …(int minimum, OrderStatus status)` |
+| 64 | `join c in Customers on o.CustomerId equals c.Id` |
+| 67 | `select new { o.Number }` |
+| 70 | `where o.Notes.StartsWith(prefix)` |
+| 73 | `group o by o.Status into g select g` |
+| 77 | `[Query("from o in Orders " + "where o.PlacedOn == since " + "select o")]`: column 45 is `o.PlacedOn`, in the second literal |
+| 81 | `[Query("""from o in Orders where o.Numbr == number select o""")]`: column 42 is `o.Numbr` |
+| 120 | `[Sql("SELECT {Ordr.*} FROM {Ordr}")]` |
+| 124 | `[Sql("SELECT {o.*} FROM {Order o} WHERE {o.PlacedOn} > :since")]` |
+| 138 | `session.Orders.GetAsync(customerId)`: a plain C# error, because the generated `Get` is typed |
 
 Design points shown by these errors:
 
@@ -304,7 +316,7 @@ Design points shown by these errors:
   then shows only the Torpor error, not also CS8795 ("partial method must have an implementation").
 - A syntax error, an unsupported clause or an unknown member stops that query's translation.
   Identifier and parameter problems accumulate instead (lines 59–60: three errors, one query).
-- The spike uses ids TORP0100 to TORP0115, a range nothing on the main line uses, to stay clear of
+- The spike uses ids TORP0100 to TORP0117, a range nothing on the main line uses, to stay clear of
   parallel work. Real ids would be assigned at implementation time.
 
 ## 3. Design decisions the prototype had to take
@@ -587,6 +599,201 @@ are unchanged: they belong to criteria, not to the syntax.
   parameters, at the cost of not being type-checked by the compiler itself.
 
 None of these outweighs the gain. **Recommendation:** C# query syntax over HQL-like text, as built.
+
+## 4c. Functions in `[Query]`: C# members, decoupled names, or both (second follow-up)
+
+The owner (2026-12-08) weighed C# members (`o.Name.ToLower()`) against decoupled SQL-style names
+(`lower(o.Name)`) and asked to validate what is most feasible. The spike now runs both, side by
+side, for three cases: lower-casing, null coalescing, and a prefix test. It also prototypes one
+function declared by the user. Everything below was run. The parser facts come from a scratch
+program over Roslyn 4.14 (the generator's version), and the queries ran against PostgreSQL under
+JIT and Native AOT.
+
+### 4c.1 Does Roslyn's parser accept the decoupled style?
+
+| Text inside the query | Roslyn's result | Usable by the binder? |
+|---|---|---|
+| `lower(o.Name) == name` | `InvocationExpression`, callee `IdentifierName 'lower'`, no diagnostic | Yes |
+| `coalesce(o.Notes, fallback) == text` | Same, two arguments | Yes |
+| `my_func(o.Name)` (snake_case) | Same: `my_func` is a valid C# identifier | Yes |
+| `o.PlacedAt < now()` | `InvocationExpression` with an empty argument list | Yes |
+| `date_trunc('day', o.PlacedAt)` | **CS1012 "Too many characters in character literal"** (zero-length span at the literal's end). The tree is still complete: a `CharacterLiteralExpression` whose text is `'day'` | Only if the binder ignores CS1012 and reads the token's text. The generator stops at the first syntax error, so today: no |
+| `date_trunc("day", o.PlacedAt)` | `StringLiteralExpression "day"`, no diagnostic | Yes |
+| `public.unaccent(o.Name)` | **CS1525 "Invalid expression term 'public'"** plus CS1073 and CS0742: `public` is a C# keyword | No |
+| `@public.unaccent(o.Name)` | `SimpleMemberAccessExpression '@public.unaccent'`, no diagnostic | Yes: the binder can read `schema.function` as a member access. Any non-keyword schema (`ext.unaccent`) needs no `@` |
+
+How the double-quoted form reads in the attribute:
+
+- regular string: `[Query("from o in Orders where date_trunc(\"day\", o.PlacedAt) == day select o")]`;
+- verbatim: `[Query(@"from o in Orders where date_trunc(""day"", o.PlacedAt) == day select o")]`;
+- raw: `[Query("""from o in Orders where date_trunc("day", o.PlacedAt) == day select o""")]`.
+
+The raw form reads as written and keeps exact error locations (section 4.2). The two escaped forms
+are reported on the whole literal. A string argument to a function is the case where raw literals
+pay off.
+
+### 4c.2 The end-to-end slice, both styles
+
+The walkthrough runs each pair against PostgreSQL and checks that both styles return the same rows.
+
+| Case | C# member style | Decoupled style | Criteria call generated | SQL, by the dialect's rules (not captured from a log) |
+|---|---|---|---|---|
+| Lower-casing | `c.Name.ToLower() == name` | `lower(c.Name) == name` | `SqlFunctions.Lower(CustomerColumns.Name).Eq(@name)` | `(lower("name")) = $1` |
+| Null coalescing | `(o.Notes ?? fallback) == text` | `coalesce(o.Notes, fallback) == text` | `SqlFunctions.Coalesce(OrderColumns.Notes, @fallback).Eq(@text)` | `(coalesce("notes", $1)) = $2` |
+| Prefix | `c.Name.StartsWith(prefix)` | `like(c.Name, pattern)` (also `starts_with(c.Name, prefix)`) | `SqlFunctions.StartsWith(…)` / `CustomerColumns.Name.Like(@pattern)` | `starts_with("name", $1)` / `"name" LIKE $1` |
+| Declared | none | `upper(c.Name) == name` with `[SqlFunction("upper", typeof(string), typeof(string))]` on the context | `SqlFunctions.Call("upper", CustomerColumns.Name).Eq(@name)` | `(upper("name")) = $1` |
+
+`StartsWith` maps to PostgreSQL's `starts_with`, not to `LIKE prefix || '%'`. A prefix containing
+`%` or `_` therefore needs no escaping, and C#'s meaning is kept. `like(x, pattern)` is SQL's
+meaning: the caller writes the pattern.
+
+**What the runtime needed: the real cost of functions, whichever syntax is chosen.** Code lines,
+without blanks or comments, in the spike only:
+
+| Where | What | Lines |
+|---|---|---|
+| SQL tree | `FunctionCall` (name and argument list), a new `SqlExpression` | 24 |
+| Dialect | `ISqlDialect.Write(FunctionCall)`, abstract like every other member (a contract test requires it, so a default member was tried and dropped); `PostgreSqlDialect` writes `name(arg, …)`; the three test dialects implement it (3 lines each); the public-surface contract test lists the new node | ~30 |
+| Criteria | `SqlFunctions` (`Lower`, `Coalesce`, `StartsWith`, `Call`), `ComputedText<TEntity>.Eq`, an internal `FunctionCriterion` and a delegate numbering parameters | 109 |
+| Context runtime | `SqlFunctionAttribute` | 15 |
+| **Runtime total** | | **~180** |
+
+The comparison writer already parenthesizes any operand that is not a column or a parameter, so
+`(lower("name")) = $1` needed no change. Not done: a per-dialect name table (the spike's logical
+names are PostgreSQL's), a non-text computed type (`date_trunc` returns a timestamp: `ComputedText`
+would need a typed sibling per value type, or a generic `Computed<TEntity, TValue>`), and functions
+of two columns.
+
+**Generator:** 195 lines in `QueryTranslator.Functions.cs` hold both styles plus declared
+functions, about 60 more are spread over the reader, diagnostics and binder (reading
+`[SqlFunction]`), and about 15 in the translator. Each case is a handful of hard-coded lines today:
+
+| Per function added | C# member | Decoupled name |
+|---|---|---|
+| Generator | ~5 lines (receiver, method name, arity) | ~5 lines, or 1 row of a table (name, arity, argument kinds) |
+| Criteria | ~12 lines (one `SqlFunctions` factory) | Same, shared |
+| Dialect | 0–1 line per dialect (a name mapping) | Same |
+| Declared by the user | not applicable | 0: the `[SqlFunction]` declaration is the table row |
+
+A table-driven binder (name, arity, argument kinds, result kind, criteria factory) would bring both
+styles down to about one row per function. The member style keeps a little more code per entry,
+because it must also check that the receiver is a member path.
+
+### 4c.3 The owner's worry, measured: unsupported constructs in the member style
+
+Verbatim, located on the call itself, the innermost unsupported one when chained:
+
+```text
+BrokenSession.cs(85,40): error TORP0115: Query: the method call 'o.Lines.Any(l => l.Quantity > 1)' is not supported yet; [Query] supports o.Member.ToLower(), o.Member.StartsWith(p), (o.Member ?? p), lower(x), coalesce(x, p), like(x, p), starts_with(x, p) and functions declared with [SqlFunction]; use [Sql] for anything else
+BrokenSession.cs(88,40): error TORP0115: Query: the method call 'o.Lines.Select(l => l.Description)' is not supported yet; [Query] supports … (same list)
+BrokenSession.cs(91,40): error TORP0115: Query: the method call 'o.Notes.Substring(1)' is not supported yet; [Query] supports … (same list)
+BrokenSession.cs(94,40): error TORP0115: Query: the method call 'o.Notes.Trim()' is not supported yet; [Query] supports … (same list)
+BrokenSession.cs(97,40): error TORP0115: Query: the method call 'string.IsNullOrEmpty(o.Notes)' is not supported yet; [Query] supports … (same list)
+BrokenSession.cs(100,40): error TORP0115: Query: the method call 'Formats.Normalize(o.Notes)' is not supported yet; [Query] supports … (same list)
+```
+
+- **Discoverable:** yes. Every refusal names the call, lists the whole supported set, and points to
+  `[Sql]`. For `o.Notes.Trim().ToLower()` the error lands on `o.Notes.Trim()`, the part that
+  breaks, so the user sees that `ToLower()` was fine.
+- A user's own method (`Formats.Normalize`) gets the same refusal. The generator has no semantic
+  model of the string, so it cannot say "this is your method". It only sees an unknown call.
+- [Likely] The worry is real but bounded. Each unsupported construct fails at build time, at its
+  location, with the list. Nothing fails at run time and nothing is silently filtered on the
+  client. The cost is the number of refusals a LINQ-fluent user meets, not wrong results.
+
+Decoupled style, verbatim:
+
+```text
+BrokenSession.cs(104,40): error TORP0116: Query: 'unaccent' is not a known SQL function; known: lower, coalesce, like, starts_with, upper (declared); declare others with [SqlFunction] on the context, or use [Sql]
+BrokenSession.cs(107,40): error TORP0117: Query: 'lower' takes 1 argument(s) (text), but 2 were given
+BrokenSession.cs(110,40): error TORP0117: Query: 'upper' takes 1 argument(s) (string), but 2 were given
+BrokenSession.cs(113,58): error TORP0104: Parameter 'count' is 'int', but 'the compared value' compares with 'string'
+BrokenSession.cs(116,46): error TORP0115: Query: 'o.Number' (Ordering.Domain.Orders.OrderNumber) as a text function argument is not supported yet; only string members are supported
+```
+
+The user-declared function binds with compile-time arity and type checks (lines 110 and 113), and
+runs (`upper(c.Name) == name`, both runtimes). The declaration is
+`[SqlFunction("upper", typeof(string), typeof(string))]` on the context: SQL name, return type,
+argument types. The spike runs declared functions only when every type is `string` and the first
+argument is a column, which is the limit `ComputedText` sets (section 4c.2).
+
+### 4c.4 Copy-and-paste to future real LINQ
+
+The scratch program compiled each query text as a real C# query expression in a method over an
+`IQueryable<Order>` stub (Roslyn compilation, net10.0 references):
+
+| Query text | Compiles unchanged? |
+|---|---|
+| `from o in Orders where o.Name.ToLower() == name select o` | Yes |
+| `from o in Orders where (o.Notes ?? fallback) == text select o` | Yes |
+| `from o in Orders where o.Name.StartsWith(prefix) select o` | Yes |
+| `… where lower(o.Name) == name && like(o.Name, pattern) && coalesce(o.Notes, fallback) == text …` | **No**: CS0103 "The name 'lower' does not exist in the current context" (also `like`, `coalesce`) |
+| The same, with `using static Sql;` and a static class of marker methods | Yes |
+
+The marker class is three one-line methods that throw `NotSupportedException("SQL only")`, for
+example `public static string lower(string value)`. Each one costs a line in a Torpor package and
+gives the decoupled style a paste-able, type-checked signature. Two caveats:
+
+- **Naming.** Lower-case snake_case method names trip the .NET naming analyzers (CA1707 and
+  similar) in the package that declares them. They need a suppression, or PascalCase markers
+  (`Sql.Lower`), which would then no longer be the text written in `[Query]`.
+- **Not portable.** A real LINQ provider would have to recognize the markers. EF Core's
+  `EF.Functions.Like` is the precedent: the markers are useful only to Torpor's own future LINQ.
+
+User-declared functions would need the user to write the marker method too. Or the generator
+could emit one per `[SqlFunction]`, about 5 lines each, but generated code is visible only in the
+mapping assembly.
+
+### 4c.5 Recommendation
+
+**(c) Both, layered:**
+- a short closed list of C# members every C# developer expects: `ToLower`/`ToUpper`, `StartsWith`,
+  `EndsWith`, `Contains` on text, `??`, and later `collection.Contains(o.X)` for `IN`;
+- plus decoupled names for database functions, built-in and user-declared.
+
+| Criterion | (a) C# members only | (b) decoupled only | (c) both, layered |
+|---|---|---|---|
+| Generator lines per function | ~5; a table cannot cover receiver shapes uniformly | ~1 table row; 0 for declared ones | ~5 for the few members, ~1 row for the rest |
+| Clarity of errors | Good, with the list; "unknown method" for anything LINQ-like | Good: unknown name, arity, types, all checked against a table | Good; the list grows with two sections |
+| Risk of assuming all of LINQ works | Highest: it looks like LINQ | Lowest: obviously not C# | Bounded: the C# surface stays a short closed list |
+| Portability across dialects | One mapping per dialect per member | One mapping per dialect per name; declared functions are by nature one dialect's | Same as (b), plus the members' mappings |
+| Paste to future LINQ | Works unchanged | Needs marker methods | Members paste; database functions need markers, which is the honest signal that they are not portable C# |
+
+Why (c):
+- The member layer covers the cases where the C# meaning is unambiguous and portable across
+  databases, which is exactly what pastes into LINQ.
+- The decoupled layer covers what is database-specific (`date_trunc`, `unaccent`, `similarity`, the
+  user's own functions). Pretending those are C# methods would be the misleading choice.
+- Both layers translate to the same `FunctionCall` node, so the runtime cost (section 4c.2) is paid
+  once, and it must be paid whichever syntax wins.
+
+**Rules that keep (c) honest:**
+- The member list stays closed and short, and nested LINQ operators (`Any`, `Select`, `SelectMany`,
+  `Where` on collections) are never in it, until joins and subqueries exist in criteria.
+- Every refusal names the list and `[Sql]`.
+
+### 4c.6 EdgeQL and AQL, compared with C#'s query grammar
+
+ArangoDB's AQL is nearly clause-for-clause the same as what `[Query]` covers: `FOR o IN orders
+FILTER o.status == @status SORT o.placed_at DESC RETURN o` lines up with `from o in Orders where
+o.Status == status orderby o.PlacedAt descending select o`. Even its `==`, `&&` and `||` are C#'s.
+Its differences are lexical: `@param` markers, `SORT … DESC`, `RETURN`, `LIMIT`, and `COLLECT` for
+grouping.
+
+EdgeQL is further away. Its shapes (`select Order { number, customer: { name } } filter .status =
+<str>$status`) and path navigation (`.customer.name`) correspond to what `[Query]` would get only
+with projections into nested collections and joins by association path, which criteria does not
+have yet (section 4b.2). Its type casts and set semantics have no C# counterpart.
+
+Adopting either as written means owning a grammar and a parser again, as the removed HQL did:
+section 4.1 measured that at about 355 lines of lexer and parser for a small subset, plus their
+diagnostics and precedence rules, before any binding. For AQL the semantic payoff over C#'s grammar
+is nil, because the clauses map one-to-one. For EdgeQL the payoff is its shapes, but they need the
+same missing runtime features as `select new …` in C# syntax.
+
+So the Roslyn-parsed form gets AQL's readability for free. EdgeQL's expressive part is a runtime
+problem, not a syntax problem. If its shape syntax is wanted later, it could be borrowed as a
+projection notation inside `select`.
 
 ## 4b. HQL sizing, with numbers (first iteration, superseded by section 4)
 

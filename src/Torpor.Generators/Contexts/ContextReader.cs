@@ -19,6 +19,7 @@ internal static class ContextReader
     public const string AggregateAttribute = "Torpor.Contexts.AggregateAttribute";
 
     private const string QueryAttribute = "Torpor.Contexts.QueryAttribute";
+    private const string SqlFunctionAttribute = "Torpor.Contexts.SqlFunctionAttribute";
     private const string SqlAttribute = "Torpor.Contexts.SqlAttribute";
 
     private static readonly SymbolDisplayFormat TypeFormat =
@@ -49,9 +50,31 @@ internal static class ContextReader
             context.Name,
             SyntaxFacts.GetText(context.DeclaredAccessibility),
             SourceSpan.Of(((ClassDeclarationSyntax)source.TargetNode).Identifier),
-            EquatableArray.From(repositories)
+            EquatableArray.From(repositories),
+            EquatableArray.From(FunctionsOf(context))
         );
     }
+
+    /// <summary>The <c>[SqlFunction(name, returns, parameters…)]</c> declarations of the context.</summary>
+    private static IEnumerable<DeclaredFunction> FunctionsOf(INamedTypeSymbol context) =>
+        context
+            .GetAttributes()
+            .Where(attribute =>
+                attribute.AttributeClass?.ToDisplayString() == SqlFunctionAttribute
+                && attribute.ConstructorArguments.Length == 3
+            )
+            .Select(attribute => new DeclaredFunction(
+                attribute.ConstructorArguments[0].Value as string ?? "",
+                TypeName(attribute.ConstructorArguments[1].Value),
+                EquatableArray.From(
+                    attribute.ConstructorArguments[2].Values.Select(value => TypeName(value.Value))
+                )
+            ));
+
+    private static string TypeName(object? type) =>
+        type is ITypeSymbol symbol
+            ? symbol.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)
+            : "?";
 
     private static RepositoryDeclaration? RepositoryOf(
         INamedTypeSymbol context,

@@ -106,6 +106,18 @@ internal static class ContextDiagnostics
         "Query: {0} is not supported yet{1}"
     );
 
+    public static readonly DiagnosticDescriptor QueryUnknownFunction = Error(
+        "TORP0116",
+        "Unknown SQL function",
+        "Query: '{0}' is not a known SQL function; known: {1}; declare others with [SqlFunction] on the context, or use [Sql]"
+    );
+
+    public static readonly DiagnosticDescriptor QueryFunctionArity = Error(
+        "TORP0117",
+        "Wrong number of function arguments",
+        "Query: '{0}' takes {1} argument(s) ({2}), but {3} were given"
+    );
+
     private static DiagnosticDescriptor Error(string id, string title, string message) =>
         new(id, title, message, Category, DiagnosticSeverity.Error, isEnabledByDefault: true);
 }

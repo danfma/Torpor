@@ -12,7 +12,18 @@ internal sealed record ContextDeclaration(
     string Name,
     string Accessibility,
     SourceSpan? Span,
-    EquatableArray<RepositoryDeclaration> Repositories
+    EquatableArray<RepositoryDeclaration> Repositories,
+    EquatableArray<DeclaredFunction> Functions
+);
+
+/// <summary>
+/// A database function declared with <c>[SqlFunction]</c> on the context: its SQL name, return type
+/// and argument types, fully qualified (design spike).
+/// </summary>
+internal sealed record DeclaredFunction(
+    string Name,
+    string Returns,
+    EquatableArray<string> Parameters
 );
 
 /// <summary>

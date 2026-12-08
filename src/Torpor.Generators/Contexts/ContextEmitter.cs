@@ -71,7 +71,14 @@ internal static class ContextEmitter
                 continue;
             }
 
-            var binder = new QueryBinder(context.Name, entity, sources, entities, diagnostics);
+            var binder = new QueryBinder(
+                context.Name,
+                entity,
+                sources,
+                context.Functions,
+                entities,
+                diagnostics
+            );
             EmitRepository(code, repository, entity, binder);
         }
 

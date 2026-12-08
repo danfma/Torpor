@@ -100,7 +100,7 @@ public sealed class PublicSyntaxContractTests
             .That(string.Join(", ", PublicTypes.Select(type => type.Name)))
             .IsEqualTo(
                 "AscendingOrder, Assignment, ColumnReference, Conjunction, CountStatement, DeleteStatement, "
-                    + "DescendingOrder, Disjunction, Equality, FalsePredicate, GreaterThan, GreaterThanOrEqual, "
+                    + "DescendingOrder, Disjunction, Equality, FalsePredicate, FunctionCall, GreaterThan, GreaterThanOrEqual, "
                     + "ISqlDialect, InArrayPredicate, InPredicate, Inequality, InsertStatement, IsNotNull, IsNull, LessThan, "
                     + "LessThanOrEqual, Like, Negation, ParameterReference, SelectStatement, SqlExpression, "
                     + "SqlOrder, SqlStatement, SqlTextWriter, UpdateStatement"
@@ -245,6 +245,7 @@ public sealed class PublicSyntaxContractTests
                 "CountStatement",
                 "Disjunction",
                 "FalsePredicate",
+                "FunctionCall",
                 "InPredicate",
                 "InArrayPredicate",
             ];
@@ -281,6 +282,9 @@ public sealed class PublicSyntaxContractTests
         yield return "Disjunction.ReadOnlySpan<SqlExpression> Terms { get; }";
         yield return "Disjunction.static Disjunction Of(ReadOnlySpan<SqlExpression>)";
         yield return "FalsePredicate.static FalsePredicate Create()";
+        yield return "FunctionCall.IReadOnlyList<SqlExpression> Arguments { get; }";
+        yield return "FunctionCall.String Name { get; }";
+        yield return "FunctionCall.static FunctionCall Of(String, SqlExpression[])";
         yield return "InArrayPredicate.SqlExpression Operand { get; }";
         yield return "InArrayPredicate.ParameterReference Values { get; }";
         yield return "InArrayPredicate.static InArrayPredicate Of(SqlExpression, ParameterReference)";

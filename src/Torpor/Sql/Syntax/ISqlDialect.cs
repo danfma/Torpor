@@ -173,4 +173,9 @@ public interface ISqlDialect
     /// </param>
     /// <exception cref="System.ArgumentNullException"><paramref name="expression"/> or <paramref name="writer"/> is null.</exception>
     void Write(Conjunction expression, SqlTextWriter writer);
+
+    /// <summary>Writes a function call (design spike).</summary>
+    /// <param name="expression">The call.</param>
+    /// <param name="writer">The writer.</param>
+    void Write(FunctionCall expression, SqlTextWriter writer);
 }

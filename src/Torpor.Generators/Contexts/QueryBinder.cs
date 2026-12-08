@@ -17,6 +17,7 @@ internal sealed class QueryBinder(
     string contextName,
     ContextEntity repositoryEntity,
     IReadOnlyDictionary<string, ContextEntity> sources,
+    EquatableArray<DeclaredFunction> functions,
     IReadOnlyList<ContextEntity> mapped,
     List<PipelineDiagnostic> diagnostics
 )
@@ -71,7 +72,7 @@ internal sealed class QueryBinder(
             QueryKind.Signature => CriteriaBody(method, SignaturePlan(method, problems), problems),
             QueryKind.Query => CriteriaBody(
                 method,
-                QueryTranslator.Translate(method, contextName, sources, problems),
+                QueryTranslator.Translate(method, contextName, sources, functions, problems),
                 problems
             ),
             _ => SqlBody(method, SqlTemplate.Expand(method, mapped, problems), problems),

@@ -14,6 +14,7 @@ namespace Ordering.Persistence.Sessions;
 /// </summary>
 [Aggregate(typeof(Order))]
 [Aggregate(typeof(Customer))]
+[SqlFunction("upper", typeof(string), typeof(string))]
 public sealed partial class OrderingSession
 {
     /// <summary>
@@ -75,6 +76,22 @@ public sealed partial class OrderingSession
             CancellationToken cancellationToken = default
         );
 
+        /// <summary>Null coalescing, C# member style.</summary>
+        [Query("from o in Orders where (o.Notes ?? fallback) == text select o")]
+        public partial ValueTask<IList<Order>> NotesOrMember(
+            string fallback,
+            string text,
+            CancellationToken cancellationToken = default
+        );
+
+        /// <summary>Null coalescing, decoupled function style.</summary>
+        [Query("from o in Orders where coalesce(o.Notes, fallback) == text select o")]
+        public partial ValueTask<IList<Order>> NotesOrFunction(
+            string fallback,
+            string text,
+            CancellationToken cancellationToken = default
+        );
+
         /// <summary>Written by hand in the same partial class, over the generated typed columns.</summary>
         public ValueTask<IList<Order>> DraftsOf(
             CustomerId customer,
@@ -90,6 +107,41 @@ public sealed partial class OrderingSession
     /// <summary>The customer repository: a second root, with one query.</summary>
     public sealed partial class CustomerRepository
     {
+        /// <summary>Lower-casing, C# member style.</summary>
+        [Query("from c in Customers where c.Name.ToLower() == name select c")]
+        public partial ValueTask<IList<Customer>> NamedLowerMember(
+            string name,
+            CancellationToken cancellationToken = default
+        );
+
+        /// <summary>Lower-casing, decoupled function style.</summary>
+        [Query("from c in Customers where lower(c.Name) == name select c")]
+        public partial ValueTask<IList<Customer>> NamedLowerFunction(
+            string name,
+            CancellationToken cancellationToken = default
+        );
+
+        /// <summary>Prefix, C# member style (starts_with in SQL: no LIKE escaping).</summary>
+        [Query("from c in Customers where c.Name.StartsWith(prefix) select c")]
+        public partial ValueTask<IList<Customer>> NamedFromMember(
+            string prefix,
+            CancellationToken cancellationToken = default
+        );
+
+        /// <summary>Prefix, decoupled function style: a LIKE pattern.</summary>
+        [Query("from c in Customers where like(c.Name, pattern) select c")]
+        public partial ValueTask<IList<Customer>> NamedLikeFunction(
+            string pattern,
+            CancellationToken cancellationToken = default
+        );
+
+        /// <summary>A function the context declares with [SqlFunction], checked for arity and types.</summary>
+        [Query("from c in Customers where upper(c.Name) == name select c")]
+        public partial ValueTask<IList<Customer>> NamedUpperDeclared(
+            string name,
+            CancellationToken cancellationToken = default
+        );
+
         /// <summary>By signature: the member Name.</summary>
         public partial ValueTask<Customer?> FindByName(
             string name,

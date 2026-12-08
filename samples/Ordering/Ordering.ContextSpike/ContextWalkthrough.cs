@@ -27,6 +27,7 @@ internal static class ContextWalkthrough
             var db = new OrderingSession(session);
             var customer = new Customer(customerId, customerName);
             db.Customers.Add(customer);
+            db.Customers.Add(new Customer(CustomerId.From(Guid.NewGuid()), $"Ana-{run}"));
 
             var placedLarge = NewOrder(large, $"{run}-1", 5000m);
             placedLarge.PlaceFor(customer);
@@ -92,6 +93,8 @@ internal static class ContextWalkthrough
             var customer = await db.Customers.FindByName(customerName);
             Expect(customer?.Id == customerId, "second repository: FindByName");
 
+            await FunctionsAsync(db, run, large);
+
             await using (var transaction = await db.BeginTransactionAsync())
             {
                 var locked = await db.Orders.LockPendingOf(customerName, OrderStatus.Placed);
@@ -112,6 +115,36 @@ internal static class ContextWalkthrough
 
             Expect(await db.Orders.GetAsync(draft) is null, "Delete removed the draft");
         }
+    }
+
+    // The function slice: each case in both styles, which must return the same rows.
+    private static async Task FunctionsAsync(OrderingSession db, string run, OrderId large)
+    {
+        var lowerMember = await db.Customers.NamedLowerMember($"ana-{run}");
+        var lowerFunction = await db.Customers.NamedLowerFunction($"ana-{run}");
+        Expect(
+            lowerMember.Count == 1
+                && lowerFunction.Count == 1
+                && lowerMember[0].Name == $"Ana-{run}",
+            "c.Name.ToLower() == name and lower(c.Name) == name agree"
+        );
+
+        var prefixMember = await db.Customers.NamedFromMember($"Ana-{run}");
+        var prefixFunction = await db.Customers.NamedLikeFunction($"Ana-{run}%");
+        Expect(
+            prefixMember.Count == 1 && prefixFunction.Count == 1,
+            "c.Name.StartsWith(prefix) and like(c.Name, pattern) agree"
+        );
+
+        var upper = await db.Customers.NamedUpperDeclared($"ANA-{run.ToUpperInvariant()}");
+        Expect(upper.Count == 1, "the declared upper(c.Name) == name runs");
+
+        var notesMember = await db.Orders.NotesOrMember($"none-{run}", $"none-{run}");
+        var notesFunction = await db.Orders.NotesOrFunction($"none-{run}", $"none-{run}");
+        Expect(
+            notesMember.Any(order => order.Id == large) && notesMember.Count == notesFunction.Count,
+            "(o.Notes ?? fallback) == text and coalesce(o.Notes, fallback) == text agree"
+        );
     }
 
     // The application sees only the domain port; the generated repository implements it.

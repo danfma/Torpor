@@ -3,6 +3,7 @@ using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using EquatableArrayOfFunctions = Torpor.Generators.Pipeline.EquatableArray<Torpor.Generators.Contexts.DeclaredFunction>;
 
 namespace Torpor.Generators.Contexts.Queries.Expressions;
 
@@ -13,7 +14,7 @@ namespace Torpor.Generators.Contexts.Queries.Expressions;
 /// property of the context, member paths go through the range variable, every other identifier is a
 /// method parameter by its bare name. Whatever criteria cannot run is refused, naming the clause.
 /// </summary>
-internal sealed class QueryTranslator
+internal sealed partial class QueryTranslator
 {
     private const string Restrictions = "global::Torpor.Sessions.Queries.Criteria.Restrictions";
 
@@ -22,18 +23,21 @@ internal sealed class QueryTranslator
     private readonly RepositoryMethod _method;
     private readonly HashSet<string> _used = [];
     private readonly List<QueryProblem> _problems;
+    private readonly EquatableArrayOfFunctions _functions;
 
     private QueryTranslator(
         ContextEntity entity,
         string range,
         RepositoryMethod method,
-        List<QueryProblem> problems
+        List<QueryProblem> problems,
+        EquatableArrayOfFunctions functions
     )
     {
         _entity = entity;
         _range = range;
         _method = method;
         _problems = problems;
+        _functions = functions;
     }
 
     /// <summary>Parses and translates; a syntax error or an unsupported clause stops the translation.</summary>
@@ -41,6 +45,7 @@ internal sealed class QueryTranslator
         RepositoryMethod method,
         string contextName,
         IReadOnlyDictionary<string, ContextEntity> sources,
+        EquatableArrayOfFunctions functions,
         List<QueryProblem> problems
     )
     {
@@ -72,7 +77,8 @@ internal sealed class QueryTranslator
                 entity,
                 from.Identifier.ValueText,
                 method,
-                problems
+                problems,
+                functions
             );
 
             return translator.Body(query.Body);
@@ -197,8 +203,13 @@ internal sealed class QueryTranslator
                 $"{Restrictions}.And({Condition(logical.Left)}, {Condition(logical.Right)})",
             BinaryExpressionSyntax logical when logical.IsKind(SyntaxKind.LogicalOrExpression) =>
                 $"{Restrictions}.Or({Condition(logical.Left)}, {Condition(logical.Right)})",
+            BinaryExpressionSyntax comparison
+                when ComparisonOf(comparison.Kind()) is not null
+                    && (IsComputed(comparison.Left) || IsComputed(comparison.Right)) =>
+                ComputedComparison(comparison),
             BinaryExpressionSyntax comparison when ComparisonOf(comparison.Kind()) is not null =>
                 Comparison(comparison),
+            InvocationExpressionSyntax invocation => Predicate(invocation),
             _ => throw Refused(expression),
         };
 
@@ -382,7 +393,7 @@ internal sealed class QueryTranslator
             InvocationExpressionSyntax => Unsupported(
                 expression,
                 $"the method call '{expression}'",
-                ""
+                $"; [Query] supports {SupportedCalls}; use [Sql] for anything else"
             ),
             LiteralExpressionSyntax => Unsupported(
                 expression,
