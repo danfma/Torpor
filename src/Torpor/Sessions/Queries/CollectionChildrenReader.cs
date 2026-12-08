@@ -356,18 +356,37 @@ internal sealed class CollectionChildrenReader
         where TChild : class =>
         new(_trackers.For<TChild>(), _trackers.ColumnMapsOf<TChild>(), select);
 
-    /// <summary>A collection of loaded children never holds one the session deleted (ADR-0009, Decision 3).</summary>
+    /// <summary>
+    /// A collection of loaded children never holds one the session deleted (ADR-0009, Decision 3).
+    /// The list read is returned as it is when none was deleted, which is nearly always, so no
+    /// second list is built per owner; otherwise a copy without the deleted ones.
+    /// </summary>
     private List<TChild> WithoutRemoved<TChild>(IList<TChild> children)
         where TChild : class
     {
         var tracker = _trackers.For<TChild>();
+
+        for (var i = 0; i < children.Count; i++)
+        {
+            if (tracker.StandingOf(children[i]) == EntityStanding.Removed)
+            {
+                return Kept(tracker, children);
+            }
+        }
+
+        return children as List<TChild> ?? new List<TChild>(children);
+    }
+
+    private static List<TChild> Kept<TChild>(EntityTracker<TChild> tracker, IList<TChild> children)
+        where TChild : class
+    {
         var kept = new List<TChild>(children.Count);
 
-        foreach (var child in children)
+        for (var i = 0; i < children.Count; i++)
         {
-            if (tracker.StandingOf(child) != EntityStanding.Removed)
+            if (tracker.StandingOf(children[i]) != EntityStanding.Removed)
             {
-                kept.Add(child);
+                kept.Add(children[i]);
             }
         }
 
