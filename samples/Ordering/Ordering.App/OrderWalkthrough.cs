@@ -13,8 +13,9 @@ using Torpor.Sessions.MultiTenancy;
 namespace Ordering.App;
 
 /// <summary>
-/// The life of orders through the hosted session API: create, reload, change, delete, refuse a stale
-/// update, roll back, point to customers, and manage lines. Each step checks and reports what it saw.
+/// The life of orders through the hosted session API: create, reload, change, project, delete,
+/// refuse a stale update, roll back, point to customers, and manage lines. Each step checks and
+/// reports what it saw.
 /// </summary>
 public sealed class OrderWalkthrough(
     IServiceScopeFactory scopes,
@@ -32,6 +33,7 @@ public sealed class OrderWalkthrough(
             await RunAsync<LoadOrderTwice>(stoppingToken);
             await RunAsync<AnnotateOrder>(stoppingToken);
             await RunAsync<VerifyAnnotation>(stoppingToken);
+            await RunAsync<SummarizeOrder>(stoppingToken);
             await RunAsync<DeleteOrder>(stoppingToken);
             await RunAsync<VerifyDeletedOrder>(stoppingToken);
             await RunAsync<RefuseAStaleUpdate>(stoppingToken);
@@ -685,6 +687,7 @@ public static class OrderingWalkthroughServiceCollectionExtensions
         services.AddScoped<LoadOrderTwice>();
         services.AddScoped<AnnotateOrder>();
         services.AddScoped<VerifyAnnotation>();
+        services.AddScoped<SummarizeOrder>();
         services.AddScoped<DeleteOrder>();
         services.AddScoped<VerifyDeletedOrder>();
         services.AddScoped<RefuseAStaleUpdate>();

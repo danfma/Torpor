@@ -44,6 +44,12 @@ internal sealed class CompiledCatalog
     /// <summary>Gets the value conversions of the factory: parameters, scalars and projection members.</summary>
     public ValueConversions Conversions { get; }
 
+    /// <summary>
+    /// Gets the column maps of the projections this factory's sessions ran (ADR-0006, Decision 8):
+    /// per factory, because two factories may match the same statement text to different headers.
+    /// </summary>
+    public ProjectionColumnMaps ProjectionColumnMaps { get; } = new();
+
     /// <summary>Creates the tracker of an entity, checking its identifier type.</summary>
     /// <exception cref="InvalidOperationException">The entity is not registered, or is identified by another type.</exception>
     public EntityTracker<TEntity, TId> CreateTracker<TEntity, TId>(ILoaderSession session)

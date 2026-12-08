@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <!-- Set without appending: the package targets still add Torpor.Generated after this. -->
+    <InterceptorsNamespaces>OwnInterceptors.Generated</InterceptorsNamespaces>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Torpor" Version="$(TorporVersion)" />
+  </ItemGroup>
+</Project>

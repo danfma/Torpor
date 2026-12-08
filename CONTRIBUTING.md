@@ -8,6 +8,11 @@
   as Native AOT, fails on any IL diagnostic and runs both against `TORPOR_TEST_PG`, or against a
   throwaway `postgres:18-alpine` container when that variable is unset. CI's `npgsql-aot` job runs
   the same script.
+- A project that references `Torpor` through a `ProjectReference` (not the package) does not get
+  `build/Torpor.targets`. It must add `Torpor.Generated` to `InterceptorsNamespaces` itself, as
+  `samples/Ordering/Ordering.App/Ordering.App.csproj` does:
+  `<InterceptorsNamespaces>$(InterceptorsNamespaces);Torpor.Generated</InterceptorsNamespaces>`.
+  Without it, an `AliasToBean<T>()` call fails with `CS9137`.
 - The Husky.Net hooks install on the first local build:
   - `commit-msg` checks Conventional Commits;
   - `pre-commit` runs `scripts/test-npgsql-aot.sh` when the staged files touch `src/`, `samples/`,
