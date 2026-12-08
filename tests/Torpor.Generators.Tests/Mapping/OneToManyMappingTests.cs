@@ -146,14 +146,39 @@ public sealed class OneToManyMappingTests
         await Assert
             .That(source)
             .Contains(
-                "global::Torpor.Sessions.Collections.CollectionAttachment.Attach(ref Accessors.Books(entity), entity, loaders.Collection<global::Shop.Book>(0), origin);"
+                "global::Torpor.Sessions.Collections.CollectionAttachment.Attach(ref Accessors.Books(entity), entity, collection0, origin);"
             );
 
         await Assert
             .That(source)
             .Contains(
-                "global::Torpor.Sessions.Collections.CollectionAttachment.Attach(ref Accessors.Notes(entity), entity, loaders.Collection<global::Shop.Note>(1), origin);"
+                "global::Torpor.Sessions.Collections.CollectionAttachment.Attach(ref Accessors.Notes(entity), entity, collection1, origin);"
             );
+    }
+
+    [Test]
+    public async Task ChecksEveryCollectionBeforeAttachingAnyOfThem()
+    {
+        var source = Persistence(ShelfMapping, OtherMappings, "ShelfPersistence");
+
+        var lastCheck = source.IndexOf(
+            "EnsureAdoptable(Accessors.Notes(entity), entity, collection1, origin);",
+            StringComparison.Ordinal
+        );
+
+        var firstAttach = source.IndexOf(
+            "CollectionAttachment.Attach(ref Accessors.Books(entity)",
+            StringComparison.Ordinal
+        );
+
+        await Assert
+            .That(source)
+            .Contains("var collection0 = loaders.Collection<global::Shop.Book>(0);");
+        await Assert
+            .That(source)
+            .Contains("EnsureAdoptable(Accessors.Books(entity), entity, collection0, origin);");
+        await Assert.That(lastCheck).IsGreaterThan(0);
+        await Assert.That(firstAttach).IsGreaterThan(lastCheck);
     }
 
     [Test]
