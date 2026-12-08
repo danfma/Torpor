@@ -1,0 +1,4 @@
+2026-12-08 02:57 UTC — A done: schema-qualified tables (TableName value object, Schema(...) DSL, TORP0044, ADR-0002/0006 amended), commit 9995641 pushed; solution tests 3015/0 failed, AOT hook green (0 IL). Next: D (PostgreSQL 18 run + uuidv7 scenario), then E (RLS and self-reference pinning tests), then reviews.
+2026-12-08 03:02 UTC — E done: RLS pinning scenarios and scalar self-reference pinning (generator test + PostgreSQL scenarios, ADR-0008 note), commit 3df714f pushed; solution tests 3049/0 failed, AOT hook 243/243, 0 IL. Next: D (uuidv7 scenario, full run on postgres:18-alpine, switch if green), then reviews.
+2026-12-08 03:06 UTC — D done: postgres:18 switched, uuidv7 scenario JIT+AOT, tests 3053/0, AOT 245/245 0 IL; pushed. Next: reviews, final verification, REPORT.
+2026-12-08 03:10 UTC — all done, reviews fixed, REPORT.md written, pushed.
