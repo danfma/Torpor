@@ -322,7 +322,7 @@ Status: Delivered (2026-12-08, `feat/provided-connection`, [ADR-0018](../docs/ad
 Status: Designed (2026-12-08, `docs/first-user-adrs`); each ADR is Proposed, awaiting the owner on its open questions, with implementable recommended defaults.
 
 - [ ] [ADR-0019](../docs/adr/0019-unidirectional-one-to-many.md): unidirectional one-to-many, `OneToMany<T>(field).Key("parent_id")`; the child's INSERT carries the key (owner-confirmed), removal is an orphan DELETE, moves refused; every UPDATE/DELETE checks its affected rows.
-- [ ] [ADR-0020](../docs/adr/0020-pessimistic-locking.md): pessimistic locking, `LockMode.Upgrade/UpgradeNoWait` on `Get`, `Lock` and `ICriteria.SetLockMode`; a locked `Get` of a tracked entity verifies its row and version with `FOR UPDATE`; refused without a user transaction.
+- [ ] [ADR-0020](../docs/adr/0020-pessimistic-locking.md): pessimistic locking, `LockMode.Upgrade/UpgradeNoWait/UpgradeNoKey` (`FOR UPDATE`, `FOR UPDATE NOWAIT`, `FOR NO KEY UPDATE`) on `Get`, `Lock` and `ICriteria.SetLockMode`; a locked `Get` of a tracked entity verifies its row and version under the mode's lock; refused without a user transaction.
 - [ ] [ADR-0021](../docs/adr/0021-enum-mappings.md): enum storage `AsInteger()` (default), `AsString()` (exact member name) and `AsNativeEnum("type")`, generated `switch` converters, `[Flags]` integer only, unknown values throw.
 
 ## Session context (owner request, 2026-12-08)
