@@ -1,0 +1,8 @@
+2026-12-08 start: read plan/ADRs/code; ValueConversions.Read/EnsureReadable already exist. Next: slice 1 runtime port (IProjection, ProjectionShape, ResultTransformer, SetResultTransformer) tests-first.
+2026-12-08 slice 1 done+pushed (4196284): projection port, SetResultTransformer, caches; 2995 tests green, AOT hook green. Next: slice 2 generator (AliasToBean interceptor, diagnostics).
+2026-12-08 slice 2 done+pushed: ProjectionGenerator (interceptor, emission rules, TORP0044-0053), 47 generator tests + mutation (IsDBNull guard removed -> 4 tests fail). 3044 tests green. Next: slice 3 packaging targets + packed-package test.
+2026-12-08 slice 3 done+pushed: build/buildTransitive Torpor.targets + scripts/test-package-consumers.sh (5 consumers; mutations: wrong hook -> 2 generators detected, no InterceptorsNamespaces -> CS9137). Next: slice 4 PostgreSQL scenarios JIT+AOT and Ordering sample.
+2026-12-08 slice 4 done+pushed: PostgreSQL projection scenarios JIT (15) + AOT (232 total, exit 0, 0 IL warnings), Ordering sample SummarizeOrder step. Next: ADR-0015 (absent members) + ADR-0006 notes, then reviews (backend, architecture, blind) and final verification.
+2026-12-08 slice 5 done+pushed (c74ef2d): ADR-0015. Reviews running (backend, architecture, blind round 1). Next: fix findings, final verification, REPORT.md. Not done: Phase 6 Verification Plan benchmark (DTO projection vs Dapper/EF/NHibernate).
+2026-12-08 takeover: committed 84e7fe7 (review fixes), pushed; build/test(3082, 0 failed)/pack/AOT green. Blind review round running; then REPORT.md.
+2026-12-08 done: reviews finished (blind round 3 approved with reservations), REPORT.md written.

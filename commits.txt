@@ -1,0 +1,20 @@
+fa5f009 docs: align the projection identity comments and ADR-0015 with the nullability variants
+adc958b fix(generators): one projection per nullability reading; a mistyped property is its own member
+b7c0e06 fix(generators): escape keyword-named members of a projected type; test null-reading unique projections
+84e7fe7 fix(queries): unique projections of a null-valued row, default literals, review notes
+77c9cad fix(queries): address the Phase 6 reviews
+c74ef2d docs(adr): record the DTO projection decisions of Phase 6 (ADR-0015)
+c84d296 test(queries): run DTO projections against PostgreSQL under JIT and Native AOT (Phase 6)
+b554a27 build(packaging): ship the targets that enable Torpor's interceptors in every calling project (Phase 6)
+4120abb feat(generators): intercept Transformers.AliasToBean<T>() with a generated projection (Phase 6)
+4196284 feat(queries)!: add the projection port and SetResultTransformer (Phase 6, runtime)
+332d98b feat(tenancy)!: add multi-tenancy by column (Phase 6, column model) (#48)
+96a6ec4 docs(adr): decide and defer compiled LINQ (ADR-0014, Phase 8) (#47)
+fbcd2c2 feat(criteria)!: add typed criteria queries with generated columns (Phase 5) (#46)
+9e2ce58 feat(hosting): add Torpor.Hosting with AddTorpor for the generic host (Phase 7) (#45)
+72ce8ac feat(sessions)!: add optimistic concurrency with a version column (Phase 4) (#44)
+4be3533 feat(sessions)!: add one-to-many collections with cascade (Phase 3) (#43)
+7727ec2 feat(mapping)!: add many-to-one associations with LazyRef (Phase 2) (#42)
+0606c2c feat(sessions)!: add ISession.Delete and order flush writes (Phase 1) (#41)
+f0588e9 docs(plan): plan the 80/20 developer-journey features (#40)
+e9ccb68 feat(sessions)!: add AddEntity with staged entity results and the statement guard (#39)
