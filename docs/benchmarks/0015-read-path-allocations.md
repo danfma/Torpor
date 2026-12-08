@@ -16,12 +16,13 @@ Written on 2026-12-08. **Development notes, not a public claim.**
   the call succeeds (ADR-0017, Decision 8: all or nothing), and the set that held them was a `List` and
   a `Dictionary`, both growing by doubling. 10,000 children cost about 344 B each there (the doubling
   garbage of a list of 80 B entries and of a 32 B dictionary entry growing to 16,384 slots), against
-  about 84 B each for batched lazy loading, which stages four sets of 2,500 and **reuses the same
-  storage** after the first. Everything else on the two paths is the same code, byte for byte
+  about 84 B each for batched lazy loading, which stages four sets of 2,500 and, as `main` always did
+  (its list and dictionary were emptied with `Clear`, which keeps their capacity), **reuses the same
+  storage** after the first call. Everything else on the two paths is the same code, byte for byte
   (grouping, the copy without deleted children, filling the bags, the owners). That is the 260 B per
   child between 916 and 650 at 100 owners. At 10 owners both paths are one statement and cost the same.
 - **The set did not have to double.** It now keeps its rows in chunks that are never copied and finds an
-  identifier through a table of entry indexes, and the publication reserves the identity map and the
+  identifier through a table of entry indexes (a type of its own), and the publication reserves the identity map and the
   entry arrays once (the entry table doubled through every size on the way, about 350 B per child at
   10,000 children, for lazy loading too). Atomicity is untouched: nothing is published before the call
   succeeds, the staging set still holds every child.
@@ -128,7 +129,7 @@ the call (a few bytes per call).
 
 One change per commit, no public API, no change of SQL, statement count, round trips, result order or
 of what a failed call leaves tracked. Each pin failed first, with the message in the commit; every
-existing test is green and unedited (4,055 tests after the last change).
+existing test is green and unedited (the stubs of the tests' loaders only changed their return type, with the ownership types of review round 1).
 
 1. **`1f5d1a2`: the publication reserves its room once.** `EntityEntryTable.Reserve(n)` grows the
    arrays and the identity map to what the set needs (or twice what they hold, whichever is more, so
@@ -137,8 +138,8 @@ existing test is green and unedited (4,055 tests after the last change).
    commit fail without the call ("Expected to be within 8 of 486,1").
 2. **`1394832`: the staging set stores rows in chunks and finds identifiers through an index table.**
    Chunks of 4, 8, ... 256, then 512 rows, never copied; a table of entry indexes (power-of-two,
-   linear probing, grown at 3/4 load) instead of a `Dictionary`; both kept by `Close` for the session's
-   next call. `StagedEntitiesTests` (new, 13 cases): row order and lookup across every chunk boundary
+   linear probing, grown at 3/4 load) instead of a `Dictionary`; both kept by `Close`, as the list and
+   dictionary were (reuse across calls is not new; the gain is on a session's first call). `StagedEntitiesTests` (new, 13 cases): row order and lookup across every chunk boundary
    (1, 4, 5, 507, 508, 509, 5,000 rows), a closed set is empty and reusable, a closed set lets go of its
    entities (a `WeakReference` dies), a duplicate identifier is refused, a second `Open` throws and
    keeps the set. Per child at 100 owners: L 486.1 → 421.8, F 663.1 → 397.3, G 609.5 → 426.6. The test
@@ -152,6 +153,60 @@ existing test is green and unedited (4,055 tests after the last change).
    (a batch gives each owner its own, a fetch too, a single read returns a fresh one), so
    `PersistentBag.Fill` no longer copies it (L 413.8 → 405.8, F 389.3 → 381.3, G 418.6 → 410.6).
 
+### Review round 1 (two commits: the staging set and its index; the ownership of the loaded list with the probe's cleanups and these notes)
+
+- **A regression of commit 2: more than 11,772 staged rows threw `OverflowException`.** The chunk
+  allocation shifted `4 << chunk` without bound, so at chunk 29 (the chunk that starts at row 508 + 22
+  × 512 = 11,772) the size was `int.MinValue`; a plain `List()` outside a transaction stages its rows,
+  so any query of more than 11,772 rows broke. Red first: `KeepsEveryStagedEntityInRowOrder...` with
+  11,773, 20,000 and 100,000 rows ("OverflowException: Arithmetic operation resulted in an overflow";
+  11,772 passed), and `ReadVolumeTests` (a criteria `List` of 12,000 orders over the scripted driver
+  returns and tracks 12,000 entities). Fixed: the size of a chunk is `FirstChunkSize << chunk` only while
+  the chunks grow, the largest after. Same class of mistake checked: `Locate` (index / 4 + 1 and
+  `beyond / 512` stay in range up to `int.MaxValue`), the index table (its length doubles to at most
+  2^30 slots, then refuses with an exception instead of overflowing; its capacity check is a division,
+  not a product), `Reserve` (`Length * 2` and `Capacity * 2` overflow to a negative number only above 2^30,
+  where `Math.Max` with the room needed gives the latter; a table that large is not reachable),
+  `Grow` (`Math.Max(4, Length * 2)`, same).
+- **The identifier index is a type of its own**, `StagedIdentifierIndex<TId>`, over an interface that
+  reads the identifier of an entry back (`IStagedIdentifiers<TId>`); `StagedEntities` keeps the chunks
+  and the call's life cycle. Fibonacci hashing as it is meant (`hash * 2654435769 >> (32 - log2(size))`,
+  the shift kept next to the table, the constant named), the load factor named (3/4), duplicates refused
+  with `ArgumentException` as a dictionary's `Add` does (the same probe that finds the slot checks for
+  the duplicate, so `TryFind` then `Add` is two probes, as on `main`). `Clear` zeroes a table that is
+  mostly full and forgets the entries one by one (newest first, so no probe path is broken) when the
+  table is mostly empty: after one 10,000-row call a later small call no longer clears 64 KB.
+  `StagedIdentifierIndexTests` (9 cases): every identifier with one hash code, negative hash codes, the
+  `default` of a struct identifier, an identifier with its own equality, growth across several
+  rehashes, a duplicate refused and the index kept, a large set cleared and reopened with fewer or equal
+  rows with lookups of the old identifiers missing, a cleared index of colliding identifiers.
+  `StagedEntitiesTests` also covers the chunk boundaries 3/4, 11/12, 507/508, 1019/1020 and 1531/1532.
+- **Retention.** A tracker keeps, until its session is disposed, what its largest staged call needed:
+  one slot an entry (identifier, entity reference and snapshot: 80 B for an `OrderLine`, 8 to 16 B for
+  a small entity) plus the table (4 B a slot, 6.5 B a row at 10,000 rows, 13 B a row on the first
+  call including the table's own growth). `main` retained its list and dictionary the same way. A
+  pin (`StagedEntitiesAllocationTests`) shows a closed set staging the same number of rows again, or
+  fewer, allocates 0 B. What this change gains over `main` is on a session's **first** call: the
+  list and dictionary it replaced cost 344 B a row at 10,000 rows, the chunks and the table 87 B. (A
+  `Dictionary<TId, int>` kept in place of the table would cost about 32 B an entry over primes up to
+  17,519 and the sizes before it, by arithmetic about 110 B a row on a first call; not built or
+  measured.)
+- **List ownership is in the types.** `CollectionLoader.Load` and `LoadAsync`, `ICollectionSource
+  .ReadChildren` and `ReadChildrenAsync` return `List<TChild>` with the contract "the caller becomes
+  the owner" (a new materializer, `EntityRowList`, fills a list nothing else keeps), `PersistentBag.Fill`
+  and `FillLoaded` take a `List<T>` and always adopt it, and both `as List<T> ?? new List<T>(...)` are
+  gone. `ReadOwnershipTests`: owners with no children get lists of their own, by batched lazy loading
+  and by fetch (mutation: giving every group one shared list fails it, "Expected to be 0").
+- **The explicit report mirrors the product.** Its phase for the check of each owner's list for deleted
+  children now mirrors the current code (an index loop, the list kept) and shows 0 B, as the product
+  allocates; the bag fill phase is the same code. Counts of runs and the loads of 10 and 100 children
+  and owners are named once in `ReadMeter`; the probe's column indexes are named in the row sets.
+- **The probe's bytes after the round are those of the table above to within 0.1%** (per child at 100
+  owners: L 405.8, F 381.3, G 410.6; the phases of the final code in the table are re-measured): the
+  index type costs nothing measurable, and its fixed cost per call is 40 B. The time gate was **not**
+  re-run for the round: its changes do not touch a path the gate measured (the chunk size and the
+  ownership types) beyond the index's hashing, which was not measured separately.
+
 ## Step 3: the pins
 
 `tests/Torpor.Allocations.Tests/ReadAllocationTests.cs`, through public seams only (`Query`, `Fetch`,
@@ -163,7 +218,9 @@ less than 1 B here):
 - fetch, bytes per child at 100 owners: 381.3 B;
 - `Get(id, association)`, bytes per child: 410.6 B;
 - a fetch allocates at most 16 B more per child than batched lazy loading, at 10 and at 100 owners
-  (it allocates 24.5 B **less** at 100 and the same at 10).
+  (it allocates 24.5 B **less** at 100 and the same at 10);
+- a staging set that was closed stages the same number of rows again, or fewer, allocating 0 B
+  (`StagedEntitiesAllocationTests`, through the internal type, exact).
 
 When a mapping gains a column the snapshot and the entity grow and the three absolute pins move:
 re-measure with `ReadAllocationReport` and update them, do not widen the tolerance; each message says
@@ -172,7 +229,7 @@ so. Anything that reaches private members (`ReadProbeSession`, the phase table, 
 
 ## The gate
 
-Base `4b13012` (today's `main`), head `ba79433`, each a full `scripts/run-benchmarks.sh` in its own
+Base `4b13012` (today's `main`), head `ba79433` (before review round 1), each a full `scripts/run-benchmarks.sh` in its own
 worktree, rounds alternating base, head, head, base (decided before the first):
 
 ```bash

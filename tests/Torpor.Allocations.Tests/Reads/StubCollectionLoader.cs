@@ -16,9 +16,9 @@ internal sealed class StubCollectionLoader()
 
     internal override void ThrowIfDisconnected(object owner) { }
 
-    internal override IList<OrderLine> Load(object owner) => throw new NotSupportedException();
+    internal override List<OrderLine> Load(object owner) => throw new NotSupportedException();
 
-    internal override ValueTask<IList<OrderLine>> LoadAsync(
+    internal override ValueTask<List<OrderLine>> LoadAsync(
         object owner,
         CancellationToken cancellationToken
     ) => throw new NotSupportedException();

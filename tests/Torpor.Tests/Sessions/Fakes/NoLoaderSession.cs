@@ -30,7 +30,7 @@ internal sealed class NoLoaderSession : ILoaderSession
             "This session loads nothing: the entity under test has no associations."
         );
 
-    public IList<TChild> ReadChildren<TChild>(
+    public List<TChild> ReadChildren<TChild>(
         string select,
         ICollectionOwnerKey ownerKey,
         object owner
@@ -67,7 +67,7 @@ internal sealed class NoLoaderSession : ILoaderSession
         where TChild : class =>
         throw new NotSupportedException("This session loads no collection.");
 
-    public ValueTask<IList<TChild>> ReadChildrenAsync<TChild>(
+    public ValueTask<List<TChild>> ReadChildrenAsync<TChild>(
         string select,
         ICollectionOwnerKey ownerKey,
         object owner,

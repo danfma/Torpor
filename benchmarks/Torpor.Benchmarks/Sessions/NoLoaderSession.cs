@@ -24,7 +24,7 @@ internal sealed class NoLoaderSession : ILoaderSession
         where TEntity : class
         where TId : notnull, IEquatable<TId> => throw new NotSupportedException(Refusal);
 
-    public IList<TChild> ReadChildren<TChild>(
+    public List<TChild> ReadChildren<TChild>(
         string select,
         ICollectionOwnerKey ownerKey,
         object owner
@@ -55,7 +55,7 @@ internal sealed class NoLoaderSession : ILoaderSession
     )
         where TChild : class => throw new NotSupportedException(Refusal);
 
-    public ValueTask<IList<TChild>> ReadChildrenAsync<TChild>(
+    public ValueTask<List<TChild>> ReadChildrenAsync<TChild>(
         string select,
         ICollectionOwnerKey ownerKey,
         object owner,

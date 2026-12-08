@@ -43,7 +43,7 @@ internal sealed class CollectionChildrenReader
     /// <param name="ownerKey">The owner's key, as its persistence binds it.</param>
     /// <param name="owner">The entity that owns the collection.</param>
     /// <returns>The children the session did not delete, tracked by the session.</returns>
-    public IList<TChild> ReadChildren<TChild>(
+    public List<TChild> ReadChildren<TChild>(
         string select,
         ICollectionOwnerKey ownerKey,
         object owner
@@ -56,10 +56,10 @@ internal sealed class CollectionChildrenReader
         var command = SelectOf<TChild>(select, ownerKey, owner);
         var staged = EntityQueryRun.Stages(_origin);
 
-        var children = EntityQueryRun.Run<IList<TChild>, EntityList<TChild, EntityRows<TChild>>>(
+        var children = EntityQueryRun.Run<List<TChild>, EntityRowList<TChild, EntityRows<TChild>>>(
             _origin,
             command,
-            new EntityList<TChild, EntityRows<TChild>>(RowsOf<TChild>(select).Staged(staged)),
+            new EntityRowList<TChild, EntityRows<TChild>>(RowsOf<TChild>(select).Staged(staged)),
             staged
         );
 
@@ -67,7 +67,7 @@ internal sealed class CollectionChildrenReader
     }
 
     /// <summary>Selects the children of one collection asynchronously; see <see cref="ReadChildren{TChild}"/>.</summary>
-    public async ValueTask<IList<TChild>> ReadChildrenAsync<TChild>(
+    public async ValueTask<List<TChild>> ReadChildrenAsync<TChild>(
         string select,
         ICollectionOwnerKey ownerKey,
         object owner,
@@ -83,10 +83,12 @@ internal sealed class CollectionChildrenReader
         var staged = EntityQueryRun.Stages(_origin);
 
         var children = await EntityQueryRun
-            .RunAsync<IList<TChild>, EntityList<TChild, EntityRows<TChild>>>(
+            .RunAsync<List<TChild>, EntityRowList<TChild, EntityRows<TChild>>>(
                 _origin,
                 command,
-                new EntityList<TChild, EntityRows<TChild>>(RowsOf<TChild>(select).Staged(staged)),
+                new EntityRowList<TChild, EntityRows<TChild>>(
+                    RowsOf<TChild>(select).Staged(staged)
+                ),
                 staged,
                 cancellationToken
             )
@@ -172,7 +174,7 @@ internal sealed class CollectionChildrenReader
             var children = QueryOf(
                     SelectOf<TChild>(request.CommandText, request.OwnerKey, request.Touched)
                 )
-                .Read<IList<TChild>, EntityList<TChild, EntityRows<TChild>>>(
+                .Read<List<TChild>, EntityRowList<TChild, EntityRows<TChild>>>(
                     new(RowsOf<TChild>(request.CommandText).Staged(staged)),
                     CommandBehavior.Default
                 );
@@ -209,7 +211,7 @@ internal sealed class CollectionChildrenReader
             var children = await QueryOf(
                     SelectOf<TChild>(request.CommandText, request.OwnerKey, request.Touched)
                 )
-                .ReadAsync<IList<TChild>, EntityList<TChild, EntityRows<TChild>>>(
+                .ReadAsync<List<TChild>, EntityRowList<TChild, EntityRows<TChild>>>(
                     new(RowsOf<TChild>(request.CommandText).Staged(staged)),
                     CommandBehavior.Default,
                     cancellationToken
@@ -358,10 +360,10 @@ internal sealed class CollectionChildrenReader
 
     /// <summary>
     /// A collection of loaded children never holds one the session deleted (ADR-0009, Decision 3).
-    /// The list read is returned as it is when none was deleted, which is nearly always, so no
-    /// second list is built per owner; otherwise a copy without the deleted ones.
+    /// The list read is the caller's to own and is returned as it is when none was deleted, which is
+    /// nearly always, so no second list is built per owner; otherwise a copy without the deleted ones.
     /// </summary>
-    private List<TChild> WithoutRemoved<TChild>(IList<TChild> children)
+    private List<TChild> WithoutRemoved<TChild>(List<TChild> children)
         where TChild : class
     {
         var tracker = _trackers.For<TChild>();
@@ -374,19 +376,19 @@ internal sealed class CollectionChildrenReader
             }
         }
 
-        return children as List<TChild> ?? new List<TChild>(children);
+        return children;
     }
 
-    private static List<TChild> Kept<TChild>(EntityTracker<TChild> tracker, IList<TChild> children)
+    private static List<TChild> Kept<TChild>(EntityTracker<TChild> tracker, List<TChild> children)
         where TChild : class
     {
         var kept = new List<TChild>(children.Count);
 
-        for (var i = 0; i < children.Count; i++)
+        foreach (var child in children)
         {
-            if (tracker.StandingOf(children[i]) != EntityStanding.Removed)
+            if (tracker.StandingOf(child) != EntityStanding.Removed)
             {
-                kept.Add(children[i]);
+                kept.Add(child);
             }
         }
 

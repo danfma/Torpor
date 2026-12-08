@@ -197,10 +197,10 @@ public sealed class TenantMembershipTests
 
         internal override void ThrowIfDisconnected(object owner) { }
 
-        internal override IList<TChild> Load(object owner) =>
+        internal override List<TChild> Load(object owner) =>
             throw new InvalidOperationException("Unexpected collection I/O.");
 
-        internal override ValueTask<IList<TChild>> LoadAsync(
+        internal override ValueTask<List<TChild>> LoadAsync(
             object owner,
             CancellationToken cancellationToken
         ) => throw new InvalidOperationException("Unexpected collection I/O.");

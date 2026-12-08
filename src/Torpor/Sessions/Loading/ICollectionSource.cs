@@ -66,12 +66,12 @@ internal interface ICollectionSource
     /// <param name="select">The rendered select of the collection edge, bound by the owner's key.</param>
     /// <param name="ownerKey">The owner's key, as its persistence binds it.</param>
     /// <param name="owner">The entity that owns the collection.</param>
-    /// <returns>The children, tracked by the session.</returns>
-    IList<TChild> ReadChildren<TChild>(string select, ICollectionOwnerKey ownerKey, object owner)
+    /// <returns>The children, tracked by the session, in a list the caller becomes the owner of: nothing else keeps it.</returns>
+    List<TChild> ReadChildren<TChild>(string select, ICollectionOwnerKey ownerKey, object owner)
         where TChild : class;
 
     /// <summary>Selects the children of one collection asynchronously; see <see cref="ReadChildren{TChild}"/>.</summary>
-    ValueTask<IList<TChild>> ReadChildrenAsync<TChild>(
+    ValueTask<List<TChild>> ReadChildrenAsync<TChild>(
         string select,
         ICollectionOwnerKey ownerKey,
         object owner,
