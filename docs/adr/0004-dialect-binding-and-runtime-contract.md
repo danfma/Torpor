@@ -10,7 +10,7 @@
 - **Amended by ADR-0006, Decision 8 (2026-12-05):** `IEntityPersistence.Hydrate(DbDataReader)`
   was replaced by `ReadId<TColumns>(reader, columns)` and `Hydrate<TColumns>(reader, columns, id)`, with `TColumns : struct, IColumnMap`. The key is read once; `Hydrate` receives it and never reads the
   key column. Where the text below shows `Hydrate(DbDataReader)`, read that pair.
-- **Amended by [ADR-0015](0015-database-generated-version.md), Decisions 3-4 (2026-12-08):**
+- **Amended by [ADR-0016](0016-database-generated-version.md), Decisions 3-4 (2026-12-08):**
   `IEntityPersistence` gains `AcceptGeneratedVersion`; a write of a database-generated version
   returns it through `RETURNING`, so a write execution may read a result (`ExecuteReader`) instead
   of only counting rows; `FlushProfile` gains `ReadsVersions`, and a missing returned version after

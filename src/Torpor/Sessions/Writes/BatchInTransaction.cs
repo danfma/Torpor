@@ -23,7 +23,7 @@ internal sealed class BatchInTransaction : WriteExecution
     /// <summary>Gets the shared, stateless instance.</summary>
     public static BatchInTransaction Instance { get; } = new(readsVersions: false);
 
-    /// <summary>Gets the shared, stateless instance that also reads the versions the writes return (ADR-0015).</summary>
+    /// <summary>Gets the shared, stateless instance that also reads the versions the writes return (ADR-0016).</summary>
     private static BatchInTransaction Reading { get; } = new(readsVersions: true);
 
     public override WriteExecution ReadingVersions => Reading;

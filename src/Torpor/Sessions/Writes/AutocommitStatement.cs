@@ -24,7 +24,7 @@ internal sealed class AutocommitStatement : WriteExecution
     /// <summary>Gets the shared, stateless instance.</summary>
     public static AutocommitStatement Instance { get; } = new(readsVersions: false);
 
-    /// <summary>Gets the shared, stateless instance that also reads the version a write returns (ADR-0015).</summary>
+    /// <summary>Gets the shared, stateless instance that also reads the version a write returns (ADR-0016).</summary>
     private static AutocommitStatement Reading { get; } = new(readsVersions: true);
 
     public override WriteExecution ReadingVersions => Reading;
@@ -134,7 +134,7 @@ internal sealed class AutocommitStatement : WriteExecution
 
     /// <summary>
     /// A write that applied but returned no version has committed already, so returning it to pending
-    /// would let the next flush send it again: the session is discarded (ADR-0015, Decision 4). A
+    /// would let the next flush send it again: the session is discarded (ADR-0016, Decision 4). A
     /// stale write has thrown before this and never reaches it.
     /// </summary>
     private static void VerifyReturnedOrDiscard(

@@ -17,8 +17,21 @@ internal interface ICollectionWriter
     string Edge();
 
     /// <summary>
+    /// Writes the declaration of the collection's loader, inside <c>AttachLoaders</c>, where
+    /// <c>loaders</c> is a parameter. The check and the attachment share it.
+    /// </summary>
+    void WriteLoaderLookup(CodeWriter code);
+
+    /// <summary>
+    /// Writes the statement that refuses the entity when the field cannot be adopted, without
+    /// changing it. Every collection is checked before any is attached, so a refused entity keeps
+    /// all of its fields.
+    /// </summary>
+    void WriteAdoptionCheck(CodeWriter code);
+
+    /// <summary>
     /// Writes the statement that puts the persistent bag in the field, inside <c>AttachLoaders</c>,
-    /// where <c>entity</c>, <c>loaders</c> and <c>origin</c> are its parameters.
+    /// where <c>entity</c> and <c>origin</c> are its parameters, after every check passed.
     /// </summary>
     void WriteLoaderAttachment(CodeWriter code);
 

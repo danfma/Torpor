@@ -1,4 +1,5 @@
 using Torpor.Generators.Emission;
+using Torpor.Generators.Mapping.Reading;
 using static Torpor.Generators.Mapping.GeneratedCodeNames;
 
 namespace Torpor.Generators.Mapping.Emission;
@@ -54,29 +55,11 @@ internal static class ColumnReadExpression
 
     /// <summary>The provider value: a typed getter never boxes, whatever the provider.</summary>
     private static string Provided(MappedColumn column, string ordinal) =>
-        GetterMethod(column.Getter) is { } getter
+        TypedGetters.MethodName(column.Getter) is { } getter
             ? $"{ReaderParameter}.{getter}({ordinal})"
             : $"{ReaderParameter}.GetFieldValue<{column.ProviderType}>({ordinal})";
 
     private static string OrdinalLocal(int shapeOrdinal) => OrdinalLocalPrefix + shapeOrdinal;
-
-    private static string? GetterMethod(TypedGetter getter) =>
-        getter switch
-        {
-            TypedGetter.Boolean => "GetBoolean",
-            TypedGetter.Byte => "GetByte",
-            TypedGetter.Int16 => "GetInt16",
-            TypedGetter.Int32 => "GetInt32",
-            TypedGetter.Int64 => "GetInt64",
-            TypedGetter.Float => "GetFloat",
-            TypedGetter.Double => "GetDouble",
-            TypedGetter.Decimal => "GetDecimal",
-            TypedGetter.Char => "GetChar",
-            TypedGetter.String => "GetString",
-            TypedGetter.Guid => "GetGuid",
-            TypedGetter.DateTime => "GetDateTime",
-            _ => null,
-        };
 
     private static string NullColumnError(MappedColumn column, string table)
     {

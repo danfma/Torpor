@@ -12,7 +12,7 @@ using Torpor.Testing.Sessions;
 namespace Torpor.Npgsql.Scenarios.RowVersions;
 
 /// <summary>
-/// A database-generated version, PostgreSQL's <c>xmin</c> (ADR-0015), against a real PostgreSQL:
+/// A database-generated version, PostgreSQL's <c>xmin</c> (ADR-0016), against a real PostgreSQL:
 /// two sessions racing on one row, a row touched by raw SQL between load and write, and the value
 /// the entity holds after each write. The tables have no version column. A suite inherits them with
 /// <c>[InheritsTests]</c> and supplies the database, so they run under JIT and Native AOT.

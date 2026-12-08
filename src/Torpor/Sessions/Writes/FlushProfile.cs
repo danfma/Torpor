@@ -16,7 +16,7 @@ namespace Torpor.Sessions.Writes;
 /// holds.
 /// </param>
 /// <param name="ReadsVersions">
-/// Whether the session has an entity type with a database-generated version (ADR-0015), so the
+/// Whether the session has an entity type with a database-generated version (ADR-0016), so the
 /// execution must read the versions its writes return.
 /// </param>
 internal readonly record struct FlushProfile(

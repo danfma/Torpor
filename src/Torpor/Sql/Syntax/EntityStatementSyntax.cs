@@ -19,7 +19,7 @@ namespace Torpor.Sql.Syntax;
 /// current value); the delete checks it after the key. Select and insert are the same.
 /// </para>
 /// <para>
-/// A generated version (ADR-0015) is never written: the insert leaves it out of its columns, so the
+/// A generated version (ADR-0016) is never written: the insert leaves it out of its columns, so the
 /// parameters number the other columns from the first; the update has no next-version assignment, so
 /// it binds the changed columns, the key and the current version. Both return the version.
 /// </para>
@@ -67,7 +67,7 @@ internal sealed class EntityStatementSyntax
 
     /// <summary>Builds the statement that inserts one row with every column.</summary>
     /// <returns>
-    /// The insert of every column, in ordinal order; for a generated version (ADR-0015) every column
+    /// The insert of every column, in ordinal order; for a generated version (ADR-0016) every column
     /// but the version, which the statement returns.
     /// </returns>
     public InsertStatement Insert()

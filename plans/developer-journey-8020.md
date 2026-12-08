@@ -3,8 +3,8 @@
 Make Torpor usable end to end in a real PostgreSQL worker, CLI or Native AOT service: deleting
 entities, navigating associations, optimistic concurrency, typed queries with paging, multi-tenancy
 and simple hosting. The breadth comes first and the depth later.
-The rest of `plans/query-apis-sql-and-ast.md` (Phase 5 slice C streams, Phase 6 DTO projections,
-Phase 7) waits until this plan is done.
+The rest of `plans/query-apis-sql-and-ast.md` (Phase 5 slice C streams, Phase 7) waits until this
+plan is done; its Phase 6 (DTO projections) was delivered ahead of it on 2026-12-08.
 
 Out of scope: schema generation or migrations (the owner chose to keep hand-written DDL), other
 databases, the stateless session, JSON columns, second-level cache, N:N associations, eager
@@ -235,7 +235,7 @@ Column model (ADR-0013, accepted for this part), merged 2026-12-08:
 - Admission: `Add` fills the tenant only when it admits (a refused Add leaves the entity untouched); identity conflicts are reported before ownership; a detached `Delete` accepts an unset tenant; global→tenant associations are rejected, tenant→global lookups allowed.
 - Hosting: a scoped `ITenantResolver` (core port) resolved once per scope; the resolver Torpor uses is the one it validated, and one registered after `AddTorpor` fails closed; the root guard always applies with tenancy.
 - Native SQL scalars/DTOs and `ExecuteUpdate` are not filtered (documented).
-- Open for the owner: a resolver factory on `TorporOptions` (ADR-0013 Open question 8, needed to override the resolver in `WebApplicationFactory` tests); Delete of a just-added child whose parent is not added yet throws; `TenantAssignment`/`TenantOperations` naming and namespace; `AttachLoaders` can leave earlier bags adopted when a later one refuses. Unmeasured ownership scans: `docs/benchmarks/0007`.
+- Finishing round (2026-12-08, `feat/tenancy-finishing`): resolver factory `TorporOptions.TenantResolver` (ADR-0013 Open question 8; read late through `IOptions<TorporOptions>`, so a test host's `Configure`/`PostConfigure` after AddTorpor replaces it; refused together with a registered `ITenantResolver`); a Delete that only takes back a pending Add is accepted with no SQL, while a Delete that would write stays verified (ADR-0013 Decision 6); the generated `AttachLoaders` checks every collection before adopting any (ADR-0009). Verified on the merged tree: 3441 tests, 0 failed, 304 skipped; 0 build warnings; AOT script 0 `IL####`. Open for the owner: `TenantAssignment`/`TenantOperations` naming and namespace; only `TenantResolver` is read late, other `TorporOptions` changed after AddTorpor show in `IOptions` but have no effect; the factory's resolver is not the container's `ITenantResolver`. Unmeasured ownership scans: `docs/benchmarks/0007`.
 - Verification: csharpier 0; build 0/0; tests 2940 total, 0 failed; pack 0; AOT script exit 0 (217/217, 0 IL warnings); two-tenant PostgreSQL scenarios under JIT and Native AOT; mutation checks per rule. Seven blind-review rounds in total; the last two approved with reservations. Implemented with opencode (GPT-6.1 Sol) and Claude Fable agents (the last round on a cloud sandbox) under Claude supervision.
 
 Routing (database or schema per tenant), merged 2026-12-08:

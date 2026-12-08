@@ -22,6 +22,25 @@ internal static class TypedGetters
             _ => IsGuid(type) ? TypedGetter.Guid : TypedGetter.None,
         };
 
+    /// <summary>The <c>DbDataReader</c> method of a typed getter, or null when the type has none.</summary>
+    public static string? MethodName(TypedGetter getter) =>
+        getter switch
+        {
+            TypedGetter.Boolean => "GetBoolean",
+            TypedGetter.Byte => "GetByte",
+            TypedGetter.Int16 => "GetInt16",
+            TypedGetter.Int32 => "GetInt32",
+            TypedGetter.Int64 => "GetInt64",
+            TypedGetter.Float => "GetFloat",
+            TypedGetter.Double => "GetDouble",
+            TypedGetter.Decimal => "GetDecimal",
+            TypedGetter.Char => "GetChar",
+            TypedGetter.String => "GetString",
+            TypedGetter.Guid => "GetGuid",
+            TypedGetter.DateTime => "GetDateTime",
+            _ => null,
+        };
+
     private static bool IsGuid(ITypeSymbol type) =>
         type
             is INamedTypeSymbol

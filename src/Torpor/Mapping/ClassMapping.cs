@@ -96,7 +96,7 @@ public abstract class ClassMapping<TEntity>
     /// </remarks>
     /// <typeparam name="TVersion">
     /// Declared type of the field: <c>int</c> or <c>long</c> for a counter; <c>uint</c> for a version the
-    /// database generates (<c>Generated(VersionGeneration.Always)</c> on the column <c>xmin</c>, ADR-0015).
+    /// database generates (<c>Generated(VersionGeneration.Always)</c> on the column <c>xmin</c>, ADR-0016).
     /// </typeparam>
     /// <param name="field">Field name, as a literal or constant.</param>
     /// <returns>Modifiers for the column.</returns>
@@ -109,7 +109,7 @@ public abstract class ClassMapping<TEntity>
     /// </summary>
     /// <typeparam name="TVersion">
     /// Type of the property: <c>int</c> or <c>long</c> for a counter; <c>uint</c> for a version the
-    /// database generates (<c>Generated(VersionGeneration.Always)</c> on the column <c>xmin</c>, ADR-0015).
+    /// database generates (<c>Generated(VersionGeneration.Always)</c> on the column <c>xmin</c>, ADR-0016).
     /// </typeparam>
     /// <param name="property">Direct member access, such as <c>order =&gt; order.Revision</c>.</param>
     /// <returns>Modifiers for the column.</returns>

@@ -16,7 +16,7 @@ namespace Torpor.NHibernateReference.Versions;
 
 /// <summary>
 /// Observes NHibernate mapping PostgreSQL's <c>xmin</c> system column as a database-generated
-/// version (ADR-0015): the statements an insert and an update send, the version of an insert
+/// version (ADR-0016): the statements an insert and an update send, the version of an insert
 /// followed by an update in one transaction, what a stale update and delete throw, and what a
 /// <c>uint</c> version member does. The table is created by hand, with no <c>xmin</c> column of its own.
 /// </summary>

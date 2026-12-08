@@ -94,7 +94,7 @@ internal abstract class EntityTracker
     public virtual void VerifyAffected(in PendingWrite write, int affected) { }
 
     /// <summary>
-    /// Gets whether the entity type has a version the database generates (ADR-0015), so a flush that
+    /// Gets whether the entity type has a version the database generates (ADR-0016), so a flush that
     /// writes it must read the versions its writes return.
     /// </summary>
     public virtual bool HasGeneratedVersion => false;
@@ -445,7 +445,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
         if (!returned)
         {
             throw new InvalidOperationException(
-                $"The write of {typeof(TEntity)} returned no generated version (affected rows: {affected}), so its entity cannot learn the new version. The database or the dialect must return it: a dialect must render the RETURNING list of the statement (ADR-0015)."
+                $"The write of {typeof(TEntity)} returned no generated version (affected rows: {affected}), so its entity cannot learn the new version. The database or the dialect must return it: a dialect must render the RETURNING list of the statement (ADR-0016)."
             );
         }
 
@@ -659,7 +659,16 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
             throw AlreadyTracked(id);
         }
 
-        _ownership.Ensure(entity, TenantAssignment.Verify, TenantOperations.Delete);
+        // A Delete that only takes back a pending Add writes nothing, so a target that still waits
+        // for its own Add does not matter (ADR-0013, Decision 6). One that returns to a DELETE of an
+        // unseen row, or deletes a loaded one, is verified in full.
+        _ownership.Ensure(
+            entity,
+            TakesBackPendingAdd(index)
+                ? TenantAssignment.AcceptPendingTargets
+                : TenantAssignment.Verify,
+            TenantOperations.Delete
+        );
 
         switch (_entries.StateAt(index))
         {
@@ -897,7 +906,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
             )
             {
                 throw new InvalidOperationException(
-                    $"A write of {typeof(TEntity)} was accepted without the generated version it returned: the execution that sent it did not read versions (ADR-0015)."
+                    $"A write of {typeof(TEntity)} was accepted without the generated version it returned: the execution that sent it did not read versions (ADR-0016)."
                 );
             }
         }
@@ -1071,6 +1080,10 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
         TPersistence.AttachLoaders(entity, _loaders, origin);
         _ownership.Fill(entity);
     }
+
+    /// <summary>Whether a Delete of the entry only cancels an Add that was never flushed.</summary>
+    private bool TakesBackPendingAdd(int index) =>
+        _entries.StateAt(index) == EntryState.New && !_entries.IsUnseen(index);
 
     /// <summary>
     /// Takes back the insert of a new entry. An entry that is new only because a delete of an

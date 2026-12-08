@@ -5,7 +5,7 @@ using Torpor.Testing.Publishing.LazyLoading;
 namespace Torpor.Testing.Publishing.RowVersions;
 
 /// <summary>
-/// An entity whose version is the database's row version (<c>xmin</c>, ADR-0015), mapped by field.
+/// An entity whose version is the database's row version (<c>xmin</c>, ADR-0016), mapped by field.
 /// Its table has no version column.
 /// </summary>
 public sealed class Board

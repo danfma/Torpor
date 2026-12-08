@@ -22,7 +22,7 @@ internal sealed class StatementsInTransaction : WriteExecution
     /// <summary>Gets the shared, stateless instance.</summary>
     public static StatementsInTransaction Instance { get; } = new(readsVersions: false);
 
-    /// <summary>Gets the shared, stateless instance that also reads the version a write returns (ADR-0015).</summary>
+    /// <summary>Gets the shared, stateless instance that also reads the version a write returns (ADR-0016).</summary>
     private static StatementsInTransaction Reading { get; } = new(readsVersions: true);
 
     public override WriteExecution ReadingVersions => Reading;

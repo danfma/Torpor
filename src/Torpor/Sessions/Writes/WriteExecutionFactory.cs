@@ -87,7 +87,7 @@ internal sealed class WriteExecutionFactory
 
     /// <summary>
     /// Picks the execution of one flush: the one the table above names, or, for a flush that reads
-    /// the versions its writes return (ADR-0015), its <see cref="WriteExecution.ReadingVersions"/>. The
+    /// the versions its writes return (ADR-0016), its <see cref="WriteExecution.ReadingVersions"/>. The
     /// latter is decided by the session, not by the flush: once the session tracks a type with a
     /// generated version, every flush reads, and a write that returns none still uses <c>ExecuteNonQuery</c>.
     /// </summary>

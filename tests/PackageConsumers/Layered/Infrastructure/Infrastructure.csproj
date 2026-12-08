@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>Layered.Infrastructure</AssemblyName>
+    <RootNamespace>Layered.Infrastructure</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Torpor.Npgsql" Version="$(TorporVersion)" />
+  </ItemGroup>
+</Project>

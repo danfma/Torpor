@@ -26,7 +26,7 @@ internal sealed class AtomicBatch : WriteExecution
     /// <summary>Gets the shared, stateless instance.</summary>
     public static AtomicBatch Instance { get; } = new(readsVersions: false);
 
-    /// <summary>Gets the shared, stateless instance that also reads the versions the writes return (ADR-0015).</summary>
+    /// <summary>Gets the shared, stateless instance that also reads the versions the writes return (ADR-0016).</summary>
     private static AtomicBatch Reading { get; } = new(readsVersions: true);
 
     public override WriteExecution ReadingVersions => Reading;
@@ -125,7 +125,7 @@ internal sealed class AtomicBatch : WriteExecution
 
     /// <summary>
     /// A write that applied but returned no version has committed already, so the session is
-    /// discarded rather than leaving the write pending to be sent again (ADR-0015, Decision 4). Only
+    /// discarded rather than leaving the write pending to be sent again (ADR-0016, Decision 4). Only
     /// a missing version can fail here, because <see cref="RequireNoCheckedWrite"/> admits no write
     /// whose rows are checked.
     /// </summary>

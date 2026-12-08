@@ -1,0 +1,17 @@
+<!--
+  Enables the interceptors the Torpor generator emits (ADR-0006, Decision 7).
+
+  The generator replaces Transformers.AliasToBean<T>() calls with interceptors in namespace
+  Torpor.Generated, which the compiler only accepts from namespaces listed in
+  InterceptorsNamespaces. This is a .targets file, not .props, so it is imported after the project
+  body: a project that sets the property without appending cannot erase Torpor's namespace.
+
+  Who imports it: buildTransitive/Torpor.targets, which is what NuGet imports into every consumer,
+  direct or transitive, when a package has that folder (observed with SDK 11.0.100); and, on its
+  own, a NuGet client that does not know buildTransitive.
+-->
+<Project>
+  <PropertyGroup>
+    <InterceptorsNamespaces>$(InterceptorsNamespaces);Torpor.Generated</InterceptorsNamespaces>
+  </PropertyGroup>
+</Project>

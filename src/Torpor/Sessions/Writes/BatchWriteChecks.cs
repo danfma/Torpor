@@ -10,7 +10,7 @@ namespace Torpor.Sessions.Writes;
 /// <summary>
 /// The writes of one batch that need a look at their outcome, by their position in the batch: those
 /// whose affected rows are checked (ADR-0010, Decision 3) and, when the execution reads versions,
-/// those that return a database-generated version (ADR-0015, Decision 4). A batch with neither
+/// those that return a database-generated version (ADR-0016, Decision 4). A batch with neither
 /// allocates nothing. A mutable struct local to one execution.
 /// </summary>
 internal struct BatchWriteChecks

@@ -50,7 +50,7 @@ internal sealed class FlushOrder
     /// <summary>Gets whether any tracker checks affected rows for version or tenant ownership.</summary>
     public bool HasCheckedRows { get; private set; }
 
-    /// <summary>Gets whether any tracker has a database-generated version (ADR-0015), so a flush reads the versions its writes return.</summary>
+    /// <summary>Gets whether any tracker has a database-generated version (ADR-0016), so a flush reads the versions its writes return.</summary>
     public bool HasGeneratedVersions { get; private set; }
 
     /// <summary>Gets the number of write kinds a flush walks.</summary>

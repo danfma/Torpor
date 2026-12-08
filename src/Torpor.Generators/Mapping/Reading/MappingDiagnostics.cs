@@ -337,7 +337,7 @@ internal static class MappingDiagnostics
     );
 
     public static readonly DiagnosticDescriptor InvalidGeneratedVersion = new(
-        "TORP0045",
+        "TORP0056",
         "Invalid generated version",
         "The generated version '{0}' must be a non-nullable uint mapped to the column \"xmin\" (PostgreSQL's row version); it is '{1}' on column '{2}'",
         Category,
@@ -346,7 +346,7 @@ internal static class MappingDiagnostics
     );
 
     public static readonly DiagnosticDescriptor SystemColumnMapped = new(
-        "TORP0046",
+        "TORP0057",
         "A system column is mapped as a writable column",
         "The column '{0}' of '{1}' is a PostgreSQL system column, which cannot be inserted or updated; map xmin with Version<uint>(…).Column(\"xmin\").Generated(VersionGeneration.Always)",
         Category,
@@ -355,7 +355,7 @@ internal static class MappingDiagnostics
     );
 
     public static readonly DiagnosticDescriptor GenerationNotConstant = new(
-        "TORP0047",
+        "TORP0058",
         "The version Generated argument is not a constant of VersionGeneration",
         "The generation of the version '{0}' must be a compile-time constant of VersionGeneration with a defined value (Never, Always)",
         Category,

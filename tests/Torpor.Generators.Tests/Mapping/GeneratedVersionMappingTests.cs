@@ -6,8 +6,8 @@ using Microsoft.CodeAnalysis;
 namespace Torpor.Generators.Tests.Mapping;
 
 /// <summary>
-/// A database-generated version (ADR-0015): <c>Version&lt;uint&gt;(…).Column("xmin").Generated(…)</c>
-/// and its diagnostics TORP0045 to TORP0047, with the precedence of Decision 6: one diagnostic per
+/// A database-generated version (ADR-0016): <c>Version&lt;uint&gt;(…).Column("xmin").Generated(…)</c>
+/// and its diagnostics TORP0056 to TORP0058, with the precedence of Decision 6: one diagnostic per
 /// <c>Version</c> call.
 /// </summary>
 public sealed class GeneratedVersionMappingTests
@@ -145,13 +145,13 @@ public sealed class GeneratedVersionMappingTests
     [Arguments(
         "Version<uint>(\"_rowVersion\").Column(\"version\").Generated(VersionGeneration.Always)"
     )]
-    public async Task ReportsTorp0045ForAGeneratedVersionThatIsNotANonNullableUintOnXmin(
+    public async Task ReportsTorp0056ForAGeneratedVersionThatIsNotANonNullableUintOnXmin(
         string declaration
     )
     {
         var (run, _) = Run(With(declaration));
 
-        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0045"]);
+        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0056"]);
         await Assert.That(Message(run)).DoesNotContain("not implemented yet");
     }
 
@@ -160,27 +160,27 @@ public sealed class GeneratedVersionMappingTests
     [Arguments("Property(ledger => ledger.Stamp).Column(\"ctid\")")]
     [Arguments("Field<Guid>(\"_owner\").Column(\"tableoid\")")]
     [Arguments("Field<uint>(\"_x\").Column(\"xmax\")")]
-    public async Task ReportsTorp0046ForAnyMemberOnASystemColumn(string declaration)
+    public async Task ReportsTorp0057ForAnyMemberOnASystemColumn(string declaration)
     {
         var (run, _) = Run(With(declaration));
 
-        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0046"]);
+        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0057"]);
     }
 
     [Test]
-    public async Task ReportsTorp0046ForAnIdOnXmin()
+    public async Task ReportsTorp0057ForAnIdOnXmin()
     {
         var (run, _) = Run(WithIdOn("xmin"));
 
-        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0046"]);
+        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0057"]);
     }
 
     [Test]
-    public async Task ReportsTorp0046ForACounterVersionOnXmin()
+    public async Task ReportsTorp0057ForACounterVersionOnXmin()
     {
         var (run, _) = Run(With("Version<int>(\"_counter\").Column(\"xmin\")"));
 
-        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0046"]);
+        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0057"]);
     }
 
     [Test]
@@ -214,23 +214,23 @@ public sealed class GeneratedVersionMappingTests
     }
 
     [Test]
-    public async Task ReportsOnlyTorp0045ForAnIntGeneratedOnXmin()
+    public async Task ReportsOnlyTorp0056ForAnIntGeneratedOnXmin()
     {
         var (run, _) = Run(
             With("Version<int>(\"_counter\").Column(\"xmin\").Generated(VersionGeneration.Always)")
         );
 
-        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0045"]);
+        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0056"]);
     }
 
     [Test]
     [Arguments("Version<uint>(\"_rowVersion\").Column(\"xmin\").Generated((VersionGeneration)7)")]
     [Arguments("Version<uint>(\"_rowVersion\").Column(\"xmin\").Generated(Pick())")]
-    public async Task ReportsOnlyTorp0047ForAGenerationThatIsNotAKnownConstant(string declaration)
+    public async Task ReportsOnlyTorp0058ForAGenerationThatIsNotAKnownConstant(string declaration)
     {
         var (run, _) = Run(With(declaration));
 
-        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0047"]);
+        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0058"]);
     }
 
     [Test]

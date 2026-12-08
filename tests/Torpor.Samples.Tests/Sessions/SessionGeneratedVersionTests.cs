@@ -14,7 +14,7 @@ using Torpor.Testing.Sessions;
 namespace Torpor.Samples.Tests.Sessions;
 
 /// <summary>
-/// A database-generated version (<c>xmin</c>, ADR-0015) over the fake database: the statements it
+/// A database-generated version (<c>xmin</c>, ADR-0016) over the fake database: the statements it
 /// leaves out and returns, how the new value reaches the entity, the checked predicate, a stale
 /// write, and what each failure does to the session. A board has the generated version; the order
 /// of the Ordering sample is the counter that must stay as it was.

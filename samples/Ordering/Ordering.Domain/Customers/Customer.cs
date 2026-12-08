@@ -7,7 +7,7 @@ public sealed class Customer
     private readonly CustomerId _id;
     private string _name;
 
-    // PostgreSQL's xmin, set by the database on every write (ADR-0015). The table has no version column.
+    // PostgreSQL's xmin, set by the database on every write (ADR-0016). The table has no version column.
     private uint _rowVersion;
 
     public Customer(CustomerId id, string name)

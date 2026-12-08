@@ -16,7 +16,7 @@ using Torpor.Tests.Sql.Providers;
 namespace Torpor.Tests.Sessions.Writes;
 
 /// <summary>
-/// How each execution reads the version a write returns (ADR-0015, Decision 4): the result set of
+/// How each execution reads the version a write returns (ADR-0016, Decision 4): the result set of
 /// each returning write, the affected rows that still come from <c>RecordsAffected</c>, the order of
 /// the two checks, and which failures discard the session.
 /// </summary>

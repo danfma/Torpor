@@ -1,6 +1,6 @@
 namespace Torpor.Mapping;
 
-/// <summary>Fluent modifiers of a mapped version (ADR-0010, ADR-0015).</summary>
+/// <summary>Fluent modifiers of a mapped version (ADR-0010, ADR-0016).</summary>
 /// <typeparam name="TVersion">Type of the mapped version member.</typeparam>
 public sealed class VersionMapping<TVersion>
     where TVersion : struct

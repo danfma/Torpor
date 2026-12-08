@@ -5,7 +5,7 @@ using System.Threading.Tasks;
 namespace Torpor.Sessions.Writes;
 
 /// <summary>
-/// What a write that returns its version reported (ADR-0015, Decision 4): the rows it affected,
+/// What a write that returns its version reported (ADR-0016, Decision 4): the rows it affected,
 /// whether a row with exactly one field came back, and the version in it.
 /// </summary>
 /// <param name="Affected">The rows the statement affected.</param>

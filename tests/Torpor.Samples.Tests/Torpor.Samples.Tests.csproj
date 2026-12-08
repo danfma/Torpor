@@ -4,6 +4,8 @@
     <OutputType>Exe</OutputType>
     <!-- Also published and run as Native AOT in CI (ci.yml job aot-spikes): Verify() under AOT. -->
     <PublishAot>true</PublishAot>
+    <!-- In a real application the Torpor package's targets add this (ADR-0006, Decision 7). -->
+    <InterceptorsNamespaces>$(InterceptorsNamespaces);Torpor.Generated</InterceptorsNamespaces>
   </PropertyGroup>
 
   <ItemGroup>
@@ -12,7 +14,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- The row-version mappings of the scenario suite, over the same domain (ADR-0015). -->
+    <!-- The row-version mappings of the scenario suite, over the same domain (ADR-0016). -->
     <Compile
       Include="..\Torpor.Npgsql.Scenarios\RowVersions\RowVersionMappings.cs"
       Link="RowVersions\RowVersionMappings.cs"

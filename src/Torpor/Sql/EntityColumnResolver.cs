@@ -52,7 +52,7 @@ internal static class EntityColumnResolver
 
     /// <summary>
     /// A sentence for the one column a database may keep out of <c>SELECT *</c>: the generated
-    /// version (ADR-0015). Database-neutral, so the shape need not know which database it is.
+    /// version (ADR-0016). Database-neutral, so the shape need not know which database it is.
     /// </summary>
     private static string GeneratedVersionHint(EntityShape shape, List<string> missing) =>
         shape.IsVersionGenerated && missing.Contains(shape.ColumnAt(shape.VersionOrdinal))

@@ -286,15 +286,15 @@ internal sealed class MappingReader
     }
 
     /// <summary>
-    /// A <c>Version</c> (ADR-0010, ADR-0015): a scalar member like a <c>Field</c> or <c>Property</c>,
+    /// A <c>Version</c> (ADR-0010, ADR-0016): a scalar member like a <c>Field</c> or <c>Property</c>,
     /// which dirty checking skips. A counter (no <c>Generated</c>, or <c>Never</c>) is an <c>int</c> or
     /// a <c>long</c> the session increments; a generated one (<c>Always</c>) is a <c>uint</c> on the
     /// column <c>xmin</c> that the database sets. There is at most one.
     /// </summary>
     /// <remarks>
-    /// At most one diagnostic per call, in the order of ADR-0015 (Decision 6): TORP0047, TORP0045,
-    /// TORP0038, then TORP0046 for a counter. A version reported by any of them is mapped as the plain
-    /// member it names, so the generator emits no version code for it, and TORP0046 skips it.
+    /// At most one diagnostic per call, in the order of ADR-0016 (Decision 6): TORP0058, TORP0056,
+    /// TORP0038, then TORP0057 for a counter. A version reported by any of them is mapped as the plain
+    /// member it names, so the generator emits no version code for it, and TORP0057 skips it.
     /// </remarks>
     private void AddVersion(DslCall root, IReadOnlyList<DslCall> modifiers)
     {
@@ -352,7 +352,7 @@ internal sealed class MappingReader
 
     /// <summary>
     /// The <c>VersionGeneration</c> value of a <c>Generated</c> call as an integer; none (reported,
-    /// TORP0047) when it is not a compile-time constant or not a defined value.
+    /// TORP0058) when it is not a compile-time constant or not a defined value.
     /// </summary>
     private int? GenerationOf(DslCall modifier, FieldTarget target)
     {
@@ -1501,7 +1501,7 @@ internal sealed class MappingReader
     }
 
     /// <summary>
-    /// A PostgreSQL system column mapped as anything but a generated version (TORP0046): Torpor would
+    /// A PostgreSQL system column mapped as anything but a generated version (TORP0057): Torpor would
     /// insert or update it, and PostgreSQL refuses. A version already reported is not reported again.
     /// </summary>
     private void ReportSystemColumns(ClassDeclarationSyntax declaration)

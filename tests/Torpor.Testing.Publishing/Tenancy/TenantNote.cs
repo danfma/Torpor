@@ -2,7 +2,7 @@ using System;
 
 namespace Torpor.Testing.Publishing.Tenancy;
 
-/// <summary>A tenant-scoped entity whose version is the database's row version (ADR-0015).</summary>
+/// <summary>A tenant-scoped entity whose version is the database's row version (ADR-0016).</summary>
 public sealed class TenantNote
 {
     private uint _rowVersion;

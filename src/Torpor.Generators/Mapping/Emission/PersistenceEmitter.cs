@@ -198,7 +198,7 @@ internal sealed class PersistenceEmitter
 
         if (_map.Version is { IsGeneratedVersion: true } generated)
         {
-            // Named, never positional: the flag is a bool among nulls (ADR-0015, Decision 6).
+            // Named, never positional: the flag is a bool among nulls (ADR-0016, Decision 6).
             _code.Line(
                 $"        new string[] {{ {key} }}, {GeneratedSyntax.Literal(generated.Columns[0].ColumnName)}, null, null{GeneratedFlag});"
             );
@@ -418,7 +418,7 @@ internal sealed class PersistenceEmitter
     /// Binds in the order <c>EntityStatementSyntax.Update</c> numbers placeholders: the changed columns in
     /// ascending ordinal order (the <c>ColumnSet</c> enumerator's order), then, for a versioned entity,
     /// the next version, then the key, then the current version (ADR-0010). A generated version
-    /// (ADR-0015) has no next value: the key is followed by the current version, bound as <c>int4</c>.
+    /// (ADR-0016) has no next value: the key is followed by the current version, bound as <c>int4</c>.
     /// </summary>
     private void WriteBindUpdate()
     {
@@ -478,7 +478,7 @@ internal sealed class PersistenceEmitter
 
     /// <summary>
     /// Binds the current version for a predicate. A counter goes through its column binding; a
-    /// generated version (ADR-0015, Decision 3) is bound as <c>int4</c>, the bits of its <c>uint</c>,
+    /// generated version (ADR-0016, Decision 3) is bound as <c>int4</c>, the bits of its <c>uint</c>,
     /// because Npgsql cannot bind a bare <c>uint</c> and PostgreSQL compares <c>xid = int4</c>.
     /// </summary>
     private void WriteCurrentVersion()
@@ -533,7 +533,7 @@ internal sealed class PersistenceEmitter
     }
 
     /// <summary>
-    /// Stores the version a database-generated version got from its accepted write (ADR-0015); empty
+    /// Stores the version a database-generated version got from its accepted write (ADR-0016); empty
     /// for every counter or unversioned entity.
     /// </summary>
     private void WriteAcceptGeneratedVersion()
@@ -667,18 +667,53 @@ internal sealed class PersistenceEmitter
         _code.Line(InheritDoc);
         _code.Open($"static void {Contract}.AttachLoaders({parameters})");
 
+        WriteCollectionChecks();
+
         foreach (var association in AssociationWriters())
         {
             association.WriteLoaderAttachment(_code);
+        }
+
+        WriteCollectionAttachments();
+
+        _code.Close();
+        _code.Line();
+    }
+
+    /// <summary>
+    /// Looks every collection's loader up and checks every field before anything is assigned, so an
+    /// entity the session refuses keeps all of its fields. An entity without collections writes
+    /// nothing here.
+    /// </summary>
+    private void WriteCollectionChecks()
+    {
+        foreach (var collection in _collections)
+        {
+            collection.WriteLoaderLookup(_code);
+        }
+
+        foreach (var collection in _collections)
+        {
+            collection.WriteAdoptionCheck(_code);
+        }
+
+        if (_collections.Count > 0)
+        {
+            _code.Line();
+        }
+    }
+
+    private void WriteCollectionAttachments()
+    {
+        if (_collections.Count > 0)
+        {
+            _code.Line();
         }
 
         foreach (var collection in _collections)
         {
             collection.WriteLoaderAttachment(_code);
         }
-
-        _code.Close();
-        _code.Line();
     }
 
     /// <summary>
@@ -814,7 +849,7 @@ internal sealed class PersistenceEmitter
     /// <summary>A column, the expression of its current value and its ordinal.</summary>
     private sealed record BoundColumn(MappedColumn Map, string Value, int Ordinal)
     {
-        /// <summary>Whether this is a version the database generates (ADR-0015), which no statement writes.</summary>
+        /// <summary>Whether this is a version the database generates (ADR-0016), which no statement writes.</summary>
         public bool IsGenerated { get; init; }
 
         public BoundColumn WithGeneration(bool generated) => this with { IsGenerated = generated };

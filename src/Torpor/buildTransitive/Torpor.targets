@@ -1,0 +1,36 @@
+<!--
+  Imported by every project whose restore graph has the Torpor package: one that references it,
+  one that references only Torpor.Npgsql, and an application over an infrastructure project
+  (ADR-0006, Decision 7, "Packaging"; scripts/test-package-consumers.sh builds each layout).
+
+  An interceptor must be emitted in the compilation that contains the call, so the generator has to
+  run in every project that calls Transformers.AliasToBean<T>(), not only where the mappings are.
+-->
+<Project>
+  <Import Project="$(MSBuildThisFileDirectory)../build/Torpor.targets" />
+
+  <!--
+    The SDK hands a package's analyzers to every consumer today, transitive ones included and even
+    under ExcludeAssets="analyzers", although NuGet's declarations exclude them; Torpor does not
+    rely on it. After the SDK resolved the package analyzers, this adds the generator only when
+    none is there, so it never runs twice. The hook point matters: after ResolvePackageAssets the
+    SDK's own item is not there yet and both would reach the compiler, which the consumer test
+    catches.
+
+    It adds the generator back even for a reference that excludes analyzer assets: Torpor does not
+    work without it. A project that really wants none sets TorporEnsureGenerator to false.
+  -->
+  <Target
+    Name="TorporEnsureGenerator"
+    AfterTargets="ResolveLockFileAnalyzers"
+    Condition="'$(TorporEnsureGenerator)' != 'false'"
+  >
+    <ItemGroup>
+      <_TorporGenerator Include="@(Analyzer)" Condition="'%(Filename)' == 'Torpor.Generators'" />
+    </ItemGroup>
+
+    <ItemGroup Condition="'@(_TorporGenerator)' == ''">
+      <Analyzer Include="$(MSBuildThisFileDirectory)../analyzers/dotnet/cs/Torpor.Generators.dll" />
+    </ItemGroup>
+  </Target>
+</Project>

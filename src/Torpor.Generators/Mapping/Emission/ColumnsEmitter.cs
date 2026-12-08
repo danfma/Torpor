@@ -26,7 +26,7 @@ internal static class ColumnsEmitter
         code.Line(GeneratedSyntax.Attribute);
         code.Open($"{visibility} static class {map.CriteriaType}");
 
-        // A generated version is not a criteria column (ADR-0015, Decision 3): it cannot be bound as a
+        // A generated version is not a criteria column (ADR-0016, Decision 3): it cannot be bound as a
         // uint, and the database defines no ordering on it.
         foreach (
             var physical in map.PhysicalColumns.Where(column => !column.Member.IsGeneratedVersion)

@@ -13,7 +13,7 @@ using Torpor.Sql.Dialects;
 namespace Torpor.Tests.Sessions;
 
 /// <summary>
-/// What the tracker does with the version a write returns (ADR-0015, Decision 3), over a
+/// What the tracker does with the version a write returns (ADR-0016, Decision 3), over a
 /// hand-written persistence: it keeps the value until the flush is accepted, hands it to the entity
 /// then, and never lets a value of one flush stand for a write of another.
 /// </summary>

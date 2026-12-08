@@ -1,6 +1,6 @@
-# Benchmark 0009: what a database-generated version costs, not measured yet
+# Benchmark 0010: what a database-generated version costs, not measured yet
 
-ADR-0015 (a database-generated version, PostgreSQL's `xmin`). This is a note, not a report: no
+ADR-0016 (a database-generated version, PostgreSQL's `xmin`). This is a note, not a report: no
 number below was measured. It records what a later run must measure, and why the code shows no
 change for the paths that do not use it.
 
@@ -29,6 +29,6 @@ Written on 2026-12-08. **Development notes, not a public claim.**
     larger, a struct of a position, a write and three flags).
   None of this was timed.
 - **What a generated-version entity costs, by reasoning.** Zero extra round trips in every execution
-  (ADR-0015, Decision 4): the version comes back on the write's own `RETURNING`. A write that returns
+  (ADR-0016, Decision 4): the version comes back on the write's own `RETURNING`. A write that returns
   a version runs with `ExecuteReader` instead of `ExecuteNonQuery`, which allocates a reader per
   returning command (a batch: one). The size of that difference is not measured.

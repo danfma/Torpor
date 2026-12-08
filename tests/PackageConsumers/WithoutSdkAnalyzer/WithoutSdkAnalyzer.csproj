@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Torpor" Version="$(TorporVersion)" ExcludeAssets="analyzers" />
+  </ItemGroup>
+
+  <!--
+    Simulates an SDK that honours the exclusion above (SDK 11.0.100 does not): the analyzer the SDK
+    resolved is removed before the package's TorporEnsureGenerator target runs, which must then add
+    the generator itself. Declared in the project body, so it runs before the package's target.
+  -->
+  <Target Name="HonourAnalyzerExclusion" AfterTargets="ResolveLockFileAnalyzers">
+    <ItemGroup>
+      <Analyzer Remove="@(Analyzer)" Condition="'%(Filename)' == 'Torpor.Generators'" />
+    </ItemGroup>
+  </Target>
+</Project>

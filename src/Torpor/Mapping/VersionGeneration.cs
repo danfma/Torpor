@@ -1,7 +1,7 @@
 namespace Torpor.Mapping;
 
 /// <summary>
-/// Who sets the value of an optimistic-concurrency version (ADR-0010, ADR-0015). The names and the
+/// Who sets the value of an optimistic-concurrency version (ADR-0010, ADR-0016). The names and the
 /// members are NHibernate's <c>VersionGeneration</c>.
 /// </summary>
 public enum VersionGeneration

@@ -22,7 +22,7 @@ internal abstract class WriteExecution
 {
     /// <summary>
     /// Gets the execution that sends the same commands as this one and also reads the versions
-    /// the database generates and the writes return (ADR-0015, Decision 4). The reading instance
+    /// the database generates and the writes return (ADR-0016, Decision 4). The reading instance
     /// returns itself. <see cref="WriteExecutionFactory"/> picks it only for a flush that writes a
     /// generated-version entity, so every other flush runs the plain execution unchanged.
     /// </summary>

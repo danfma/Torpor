@@ -134,7 +134,7 @@ public interface IEntityPersistence<TEntity, TId, TSnapshot>
     static abstract void AdvanceVersion(TEntity entity);
 
     /// <summary>
-    /// Stores the version a database-generated version (ADR-0015) got from its accepted <c>INSERT</c>
+    /// Stores the version a database-generated version (ADR-0016) got from its accepted <c>INSERT</c>
     /// or <c>UPDATE</c>, which returned it. The session calls it once the whole flush succeeded, before
     /// it captures the snapshot. Empty for an entity without a generated version.
     /// </summary>
