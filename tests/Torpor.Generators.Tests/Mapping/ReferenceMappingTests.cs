@@ -489,6 +489,46 @@ public sealed class ReferenceMappingTests
         await Assert.That(Ids(run)).IsEquivalentTo(["TORP0031"]);
     }
 
+    /// <summary>
+    /// The workaround ADR-0008 gives for TORP0031: the self-referencing key as a plain nullable
+    /// field. To the generator it is a scalar column like any other, so nothing is reported.
+    /// </summary>
+    [Test]
+    [Arguments("""Field<Guid?>("_parentId");""")]
+    [Arguments("""Field<Guid?>("_parentId").Column("parent_category_id");""")]
+    public async Task ASelfReferencingKeyMappedAsAPlainFieldReportsNothing(string parent)
+    {
+        var mapping = $$"""
+            using System;
+            using Shop;
+            using Torpor.Mapping;
+
+            namespace Shop.Persistence;
+
+            public sealed class CategoryMapping : ClassMapping<Category>
+            {
+                public CategoryMapping()
+                {
+                    Table("categories");
+                    Id<Guid>("_id");
+                    {{parent}}
+                }
+            }
+            """;
+
+        var (run, output) = Run(mapping);
+
+        await Assert.That(run.Diagnostics).IsEmpty();
+        await Assert.That(Problems(output)).IsEmpty();
+
+        // No association either: the persistence declares no reference edge to order writes by.
+        var persistence = run
+            .GeneratedTrees.Single(tree => tree.FilePath.Contains("CategoryMapping.g.cs"))
+            .ToString();
+
+        await Assert.That(persistence).DoesNotContain("ManyToOneEdge(");
+    }
+
     [Test]
     public async Task CycleBetweenTwoEntitiesIsReportedOnBothReferences()
     {
