@@ -14,7 +14,7 @@ using Torpor.Tests.Sessions.Fakes;
 
 namespace Torpor.Tests.Sessions;
 
-public sealed class DeferredTenantPathsTests
+public sealed class TenantCatalogGuardsTests
 {
     [Test]
     public async Task TenantAssociationCannotReuseOwnershipColumnAtFactoryBuild()
