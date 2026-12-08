@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Npgsql;
@@ -30,6 +31,7 @@ try
 
     builder.Services.AddSingleton(dataSource);
     builder.Services.AddScoped(_ => new ScopedTenant());
+
     builder.Services.AddScoped<ITenantResolver>(services =>
         services.GetRequiredService<ScopedTenant>()
     );
@@ -42,6 +44,7 @@ try
             Ordering.App.TorporMappings.AddTo(catalog);
         }
     );
+
     builder.Services.AddScoped<IDraftOrders, DraftOrders>();
     builder.Services.AddOrderingWalkthrough();
 
@@ -56,7 +59,39 @@ try
 
     await host.RunAsync();
 
-    return (int)exitCode.Value;
+    if (exitCode.Value != ExitCode.Success)
+    {
+        return (int)exitCode.Value;
+    }
+
+    // A second host over the same mappings: a database and a schema per tenant.
+    // Ctrl+C cancels it as it stops the first host.
+    using var interrupted = new CancellationTokenSource();
+
+    ConsoleCancelEventHandler interrupt = (_, pressed) =>
+    {
+        pressed.Cancel = true;
+        interrupted.Cancel();
+    };
+
+    Console.CancelKeyPress += interrupt;
+
+    try
+    {
+        await TenantRoutingWalkthrough.RunAsync(connectionString, dataSource, interrupted.Token);
+    }
+    finally
+    {
+        Console.CancelKeyPress -= interrupt;
+    }
+
+    return (int)ExitCode.Success;
+}
+catch (ExpectationFailedException failure)
+{
+    Console.Error.WriteLine($"FAILED: {failure.Message}");
+
+    return (int)ExitCode.ExpectationFailed;
 }
 catch (OperationCanceledException)
 {
