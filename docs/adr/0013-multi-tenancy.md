@@ -756,6 +756,9 @@ the application's own AddTorpor). Decided:
   public-slot comparison, and its failure message, which now also mentions the factory). The
   factory path reads no descriptor: a resolver registered after AddTorpor is then just an
   unrelated service that Torpor neither asks nor compares.
+  The resolver the factory returns is not registered in the container, so application code that
+  injects `ITenantResolver` may read a different tenant context than Torpor uses; the
+  descriptor-order rule protects only the registration path.
 - **Failures:** a factory returning null, or a resolver yielding an invalid tenant, fails the
   resolution with the existing "must resolve a valid tenant" `InvalidOperationException`. With a
   tenant-requiring catalog and neither a factory nor a registration, the existing "verifiable scoped

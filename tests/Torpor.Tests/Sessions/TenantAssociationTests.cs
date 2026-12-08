@@ -438,6 +438,42 @@ public sealed class TenantAssociationTests
     }
 
     [Test]
+    public async Task DeleteReturningToADeleteOfAnUnseenRowStillVerifiesTheParentTenant()
+    {
+        var database = new TenantRows();
+        using var session = database.Factory.OpenSession(TenantIdentifier.From(Tenant));
+        var basket = TenantBasket.Create(5, Tenant);
+        var item = TenantItem.Create(7, Tenant);
+        item.PlaceIn(basket);
+
+        // Cancelling the delete of an instance the session never saw leaves it new but unseen: its
+        // next Delete returns to a DELETE, so it is verified in full.
+        session.Delete(item);
+        session.Add(item);
+        basket.Tenant = Guid.Empty;
+
+        await Assert.That(() => session.Delete(item)).ThrowsExactly<TenantMismatchException>();
+        await Assert.That(database.Deletes.Count).IsEqualTo(0);
+        await Assert.That(database.Texts.Count).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task DeleteOfAJustAddedChildWithParentOfAnotherTenantStaysRefused()
+    {
+        var database = new TenantRows();
+        using var session = database.Factory.OpenSession(TenantIdentifier.From(Tenant));
+        var basket = TenantBasket.Create(5);
+        var item = TenantItem.Create(7);
+        item.PlaceIn(basket);
+        session.Add(item);
+        basket.Tenant = Foreign;
+
+        await Assert.That(() => session.Delete(item)).ThrowsExactly<TenantMismatchException>();
+        await Assert.That(database.Deletes.Count).IsEqualTo(0);
+        await Assert.That(database.Texts.Count).IsEqualTo(0);
+    }
+
+    [Test]
     public async Task ParentAddedAndFlushedAfterTheChildWasTakenBackInsertsNoChild()
     {
         var database = new TenantRows();

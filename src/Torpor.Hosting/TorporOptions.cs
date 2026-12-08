@@ -67,8 +67,9 @@ public sealed class TorporOptions
     /// read through <c>IOptions&lt;TorporOptions&gt;</c> when the session factory is created, so
     /// <c>services.Configure</c> or <c>PostConfigure</c> applied after AddTorpor (an integration
     /// test host) replaces it; the other options are read at AddTorpor. A catalog without tenant
-    /// scoping ignores it, and it is never called for the root provider or for explicit
-    /// <c>TenantScope.Global</c> sessions.
+    /// scoping never calls it, but setting it together with a registered
+    /// <see cref="ITenantResolver"/> is still refused. It is also never called for the root
+    /// provider or for explicit <c>TenantScope.Global</c> sessions.
     /// </remarks>
     public Func<IServiceProvider, ITenantResolver>? TenantResolver { get; set; }
 

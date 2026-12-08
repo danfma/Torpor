@@ -63,12 +63,14 @@ internal sealed class OwnedTenantResolver
     public TenantIdentifier ResolveTenant(IServiceProvider scope)
     {
         var factory = FactoryIn(scope);
-        var resolver = factory is null ? OwnedIn(scope) : factory(scope);
+        var resolver = factory is null
+            ? OwnedIn(scope)
+            : factory(scope)
+                ?? throw new InvalidOperationException(
+                    "TorporOptions.TenantResolver returned null: ITenantResolver must resolve a valid tenant for this scope."
+                );
 
-        var tenant = resolver?.ResolveTenant()
-            ?? throw new InvalidOperationException(
-                "TorporOptions.TenantResolver returned null: ITenantResolver must resolve a valid tenant for this scope."
-            );
+        var tenant = resolver.ResolveTenant();
 
         if (!tenant.IsValid)
         {
