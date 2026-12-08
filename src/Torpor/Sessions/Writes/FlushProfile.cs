@@ -15,8 +15,13 @@ namespace Torpor.Sessions.Writes;
 /// a transaction and a factory whose <see cref="WriteExecutionFactory.NeedsCheckedWriteLookahead"/>
 /// holds.
 /// </param>
+/// <param name="ReadsVersions">
+/// Whether the session has an entity type with a database-generated version (ADR-0016), so the
+/// execution must read the versions its writes return.
+/// </param>
 internal readonly record struct FlushProfile(
     bool Several,
     bool InTransaction,
-    bool HasCheckedWrite
+    bool HasCheckedWrite,
+    bool ReadsVersions
 );

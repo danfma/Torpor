@@ -12,7 +12,7 @@ namespace Torpor.Sessions.Associations;
 /// <param name="ForeignKeyColumn">The child's column that holds the owner's key.</param>
 /// <param name="Cascade">What the collection cascades at the flush.</param>
 /// <param name="Collection">The name of the collection field, for messages.</param>
-/// <param name="BatchSize">How many owners' lazy collections one load joins (ADR-0016); <see cref="Loading.BatchSize.One"/> for none.</param>
+/// <param name="BatchSize">How many owners' lazy collections one load joins (ADR-0017); <see cref="Loading.BatchSize.One"/> for none.</param>
 /// <param name="Field">Reads the collection field of an owner.</param>
 public readonly record struct OneToManyEdge(
     Type Child,

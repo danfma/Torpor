@@ -11,7 +11,7 @@ namespace Torpor.Sessions.Loading;
 /// The loader of one collection edge in one session (ADR-0009, Decision 3): it selects the children
 /// by foreign key through the session's tracked entity path, so every row joins the identity map
 /// and a child that is already tracked is returned as it is. When the edge has a batch size it also
-/// loads the collections of other tracked owners in the same statement (ADR-0016, Decision 3).
+/// loads the collections of other tracked owners in the same statement (ADR-0017, Decision 3).
 /// </summary>
 /// <typeparam name="TChild">The member entity.</typeparam>
 internal sealed class SessionCollectionLoader<TChild> : CollectionLoader<TChild>

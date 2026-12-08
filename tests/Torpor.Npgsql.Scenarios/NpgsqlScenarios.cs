@@ -39,7 +39,7 @@ public abstract partial class NpgsqlScenarios
     private const string SelectOrderLines =
         "SELECT \"id\", \"description\", \"quantity\", \"order_id\" FROM \"order_lines\" WHERE \"order_id\" = $1";
 
-    // Several tracked orders at once: the lines edge has BatchSize(25) (ADR-0016).
+    // Several tracked orders at once: the lines edge has BatchSize(25) (ADR-0017).
     private const string SelectOrderLinesOfOrders =
         "SELECT \"id\", \"description\", \"quantity\", \"order_id\" FROM \"order_lines\" WHERE \"order_id\" = ANY($1)";
 

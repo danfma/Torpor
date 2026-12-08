@@ -6,7 +6,7 @@ using Torpor.Sql.Binding;
 namespace Torpor.Sessions.Loading;
 
 /// <summary>
-/// Collects the provider values of a list of keys so one array parameter can carry them (ADR-0016,
+/// Collects the provider values of a list of keys so one array parameter can carry them (ADR-0017,
 /// Decision 7). It is the binder generated code writes a key into, through <see cref="Sink"/>: the
 /// generated <c>BindId</c> of an entity, or the owner key of a collection, writes into it unchanged,
 /// so the provider type is the one the key's converter produces, a value-object id included.

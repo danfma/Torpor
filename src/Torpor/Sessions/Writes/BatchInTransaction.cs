@@ -13,10 +13,20 @@ namespace Torpor.Sessions.Writes;
 /// </summary>
 internal sealed class BatchInTransaction : WriteExecution
 {
-    private BatchInTransaction() { }
+    private readonly bool _readsVersions;
+
+    private BatchInTransaction(bool readsVersions)
+    {
+        _readsVersions = readsVersions;
+    }
 
     /// <summary>Gets the shared, stateless instance.</summary>
-    public static BatchInTransaction Instance { get; } = new();
+    public static BatchInTransaction Instance { get; } = new(readsVersions: false);
+
+    /// <summary>Gets the shared, stateless instance that also reads the versions the writes return (ADR-0016).</summary>
+    private static BatchInTransaction Reading { get; } = new(readsVersions: true);
+
+    public override WriteExecution ReadingVersions => Reading;
 
     public override void Execute(
         IWriteTarget target,
@@ -28,11 +38,21 @@ internal sealed class BatchInTransaction : WriteExecution
 
         using var batch = target.Connection.CreateBatch();
 
-        var checks = Fill(batch, target.Binder, ref writes, first);
+        var checks = Fill(batch, target.Binder, ref writes, first, _readsVersions);
 
         target.Connection.OpenFor(batch);
-        batch.ExecuteNonQuery();
-        checks.Verify(batch);
+
+        if (checks.ReadsVersions)
+        {
+            ReadBatchVersions(batch, checks);
+        }
+        else
+        {
+            batch.ExecuteNonQuery();
+        }
+
+        checks.CaptureAffected(batch);
+        checks.Verify();
     }
 
     public override async ValueTask ExecuteAsync(
@@ -50,11 +70,22 @@ internal sealed class BatchInTransaction : WriteExecution
 
         await using (batch.ConfigureAwait(false))
         {
-            var checks = Fill(batch, target.Binder, ref writes, first);
+            var checks = Fill(batch, target.Binder, ref writes, first, _readsVersions);
 
             await target.Connection.OpenForAsync(batch, cancellationToken).ConfigureAwait(false);
-            await batch.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-            checks.Verify(batch);
+
+            if (checks.ReadsVersions)
+            {
+                await ReadBatchVersionsAsync(batch, checks, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            else
+            {
+                await batch.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            checks.CaptureAffected(batch);
+            checks.Verify();
         }
     }
 }

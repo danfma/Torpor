@@ -101,7 +101,7 @@ internal sealed class CollectionChildrenReader
         _origin.Connection.Guard.ThrowIfReading();
     }
 
-    /// <summary>Selects the children of several owners in one statement keyed by an array (ADR-0016, Decision 3).</summary>
+    /// <summary>Selects the children of several owners in one statement keyed by an array (ADR-0017, Decision 3).</summary>
     /// <typeparam name="TChild">The member entity.</typeparam>
     /// <param name="request">The owners and the select.</param>
     /// <returns>One list per owner, the touched owner's first, each without the children the session deleted.</returns>

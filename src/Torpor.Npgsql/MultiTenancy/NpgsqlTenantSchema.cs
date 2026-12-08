@@ -59,7 +59,7 @@ public static partial class NpgsqlTenantSchema
         var searchPath = schema.SearchPath;
         var builder = new NpgsqlSlimDataSourceBuilder(connectionString);
 
-        // Batch and fetch loading bind the keys as one array parameter (ADR-0016, Decision 7).
+        // Batch and fetch loading bind the keys as one array parameter (ADR-0017, Decision 7).
         builder.EnableArrays();
         configure?.Invoke(builder);
 

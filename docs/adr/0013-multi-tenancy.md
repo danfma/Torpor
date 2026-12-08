@@ -382,10 +382,14 @@ tenant is refused before its bags and loaders are adopted. An unset tenant passe
 if the value the fill would assign reads back as the session tenant, so a converter that breaks
 its round trip is refused there too. The loaders are attached next, which can refuse the entity as
 well (a list shared with another owner; a staged identifier is refused even earlier). The fill is
-the last step and refuses nothing. The rule covers tracking and the tenant, not the attachment
-itself: the loaders are attached member by member, so an entity with several collections whose
-later one is refused can keep the bags and loaders its earlier members already received. Splitting
-the attachment into a check and an assignment, as the tenant was split, is left open.
+the last step and refuses nothing. The rule covers the attachment itself since 2026-12-08: the
+generated `AttachLoaders` checks every collection (`CollectionAttachment.EnsureAdoptable`, which
+refuses a list that is the bag of another owner and changes nothing) before it assigns any
+reference loader or bag, so an entity with several collections whose later one is refused keeps the
+domain's own lists and every loader it had. The check costs one type test per collection for an
+added or unseen entity and none for a loaded one; the loader of each collection is looked up once
+and held in a local, so the load path allocates nothing new (reasoned, not measured). An entity
+without collections keeps its inlinable empty body.
 Once an Add admitted the entity, the
 fill is CPU-only, immediately observable and **kept whatever a later flush does**: a failed insert
 does not roll it back in memory, as it rolls back no other in-memory state (ADR-0004). Revalidate
@@ -534,8 +538,20 @@ is already tracked accepts the same pending target, so it does not matter how of
 added before its parent. Every `Verify` still refuses an unset target, so the rule is closed by the
 flush ownership scan, which re-verifies each tracked entity and its loaded targets before any SQL:
 by then an admitted parent was filled by its own Add, and a parent that was never added still has
-no tenant and fails the flush with `TenantMismatchException`, with nothing written. Delete of a
-child that points at an unset target stays refused, tracked or not: a delete waits for no Add.
+no tenant and fails the flush with `TenantMismatchException`, with nothing written.
+
+**A Delete that only takes back a pending Add is accepted** (owner decided 2026-12-08). An
+instance added in this session and never flushed (`session.Add(item)` while its parent is not
+added yet) can be deleted: Delete forgets it, issues no SQL and leaves it untracked exactly as the
+tenantless path does. It writes nothing, so a target that still waits for its own Add is not an
+obstacle, the same rule as for Add (`AcceptPendingTargets`); the instance's own tenant and a target
+of **another** tenant are still refused. Add can follow: the child is admitted again, and the
+parent's Persist cascade admits a child its bag still holds, as for any untracked child.
+**A Delete that would issue a DELETE stays refused** when the child points at an unset target: a
+detached child that was never added (the row is deleted by the session tenant, and a target
+without an owner leaves nothing to check the child against), an instance whose detached Delete
+was followed by an Add and so returns to that DELETE, and a loaded child. "A delete waits for no
+Add" now applies to these; the parent is added, or the reference dropped, first.
 
 Known mismatches or altered ownership throw a new `Torpor.Sessions.TenantMismatchException`, derived
 from InvalidOperationException, naming entity type/identifier and operation without revealing the
@@ -712,6 +728,44 @@ Register the resolver before `AddTorpor` and all services before building the pr
 descriptor mutation cannot change either captured validation or Torpor's owned registration. Tenant context must be ready before the first scoped
 ISession resolution; asynchronous lookup and authorization happen beforehand, not inside this port.
 
+**Resolver factory (`TorporOptions.TenantResolver`, `Func<IServiceProvider, ITenantResolver>?`).**
+The explicit alternative to the descriptor rule, for applications whose resolver must be replaceable
+after AddTorpor (an integration-test host: `WebApplicationFactory.ConfigureTestServices` runs after
+the application's own AddTorpor). Decided:
+
+- **Called once per scope** with the scope's provider, when the scope first resolves `ISession`
+  (the same moment as the registered path); the resolver it returns is asked for the tenant once.
+  Not called for the root provider (refused first), for `TenantScope.Global` sessions, or by a
+  catalog that does not require a tenant. Routing (`TenantIsolation.Database`) receives its tenant
+  exactly like the registered path. The returned resolver is not registered in the container.
+- **Source of the factory:** AddTorpor registers the options as `IOptions<TorporOptions>`
+  (a copy of what `configure` produced) and the factory is read from there when the singleton
+  factory is created and per scope, so `services.Configure`/`PostConfigure<TorporOptions>` applied
+  after AddTorpor replaces it. Only this option is read late; every other option is still captured
+  at AddTorpor, and a later override of them is not applied. Making all of them late-bound was
+  not needed for the test-host case and would move the AddTorpor-time validation of the flush mode
+  and isolation to first use.
+- **Conflicts:** a factory and an unkeyed `ITenantResolver` registration made before AddTorpor are
+  refused with an `InvalidOperationException` naming both, at AddTorpor when `configure` sets the
+  factory and again at factory creation when an override introduces it. The refusal does not
+  depend on whether the catalog ends up requiring a tenant. Picking one silently was rejected: it
+  would leave an application's registered resolver (and its tenant context) unused without a sign.
+  A test host therefore overrides a factory with a factory; to override a registered resolver
+  the application moves to the factory.
+- **Descriptor-order rule:** kept unchanged for the registration path (adoption, owned key, the
+  public-slot comparison, and its failure message, which now also mentions the factory). The
+  factory path reads no descriptor: a resolver registered after AddTorpor is then just an
+  unrelated service that Torpor neither asks nor compares.
+  The resolver the factory returns is not registered in the container, so application code that
+  injects `ITenantResolver` may read a different tenant context than Torpor uses; the
+  descriptor-order rule protects only the registration path.
+- **Failures:** a factory returning null, or a resolver yielding an invalid tenant, fails the
+  resolution with the existing "must resolve a valid tenant" `InvalidOperationException`. With a
+  tenant-requiring catalog and neither a factory nor a registration, the existing "verifiable scoped
+  ITenantResolver registration" failure remains (the message now names the factory too).
+- AOT: no reflection; a delegate and `IOptions<T>`. `Microsoft.Extensions.Options` is now a direct
+  package reference of Torpor.Hosting (already a transitive dependency of the generic host).
+
 Hosted administrative/global work uses the registered factory explicitly; it does not omit a tenant
 when resolving ISession and does not need to resolve the tenant port:
 
@@ -859,8 +913,9 @@ every association, insert or write. Such a blanket parity claim requires executa
 - TenantIsolation replaces the public MultiTenancy option type; Hosting exposes the same immutable
   option and isolates resolver resolution from later public registrations using its owned scoped key.
   An `ITenantResolver` registered after AddTorpor (a test override included) makes every scoped
-  ISession resolution throw; overrides must be registered before AddTorpor. The check costs one extra
-  scoped resolution of the public port per session-opening scope.
+  ISession resolution throw; overrides must be registered before AddTorpor, or replace
+  `TorporOptions.TenantResolver` (Decision 9), which does not use the descriptor. The check costs one
+  extra scoped resolution of the public port per session-opening scope on the registration path.
 - Checked tenant batches add transactions; route-specific pools add operational memory/connection
   budgets. Operators own tenant DDL, registry authorization, least privilege, disposal and rotation.
 - Raw SQL/DTOs, global unmarked mappings and physical-only detached objects remain explicit trust
@@ -891,10 +946,8 @@ every association, insert or write. Such a blanket parity claim requires executa
 7. **Executable NHibernate filter parity:** recommend small probes of Get, lazy references, bags,
    native AddEntity and writes during implementation before making additional parity claims. The
    source/manual facts above are sufficient for this ADR and are labelled as such.
-8. **Replacing the hosted resolver after AddTorpor (test overrides, decorators):** a resolver
-   registered after AddTorpor is refused, and `WebApplicationFactory.ConfigureTestServices` always
-   runs after the application's own AddTorpor, so an integration suite cannot swap the resolver by
-   re-registering it. Until this is decided, make the registered scoped resolver itself configurable
-   (it reads the tenant context the test sets). Recommend an explicit resolver factory on
-   `TorporOptions`, validated at AddTorpor, so the contract no longer depends on descriptor order;
-   that is a public API change and waits for the owner. Not implemented.
+8. **Replacing the hosted resolver after AddTorpor (test overrides, decorators):** decided and
+   implemented 2026-12-08 (owner approved), see "Resolver factory" in Decision 9. A resolver
+   registered after AddTorpor is still refused, and `WebApplicationFactory.ConfigureTestServices`
+   still runs after the application's own AddTorpor, so a suite swaps the resolver with
+   `services.PostConfigure<TorporOptions>` (or `Configure`) setting `TorporOptions.TenantResolver`.

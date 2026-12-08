@@ -6,7 +6,7 @@ namespace Torpor.Sessions.Associations;
 
 /// <summary>
 /// Reads the collection field of an entity, so a batch load finds the other uninitialized
-/// collections of an edge without reflection (ADR-0016, Decision 6). Generated code creates one per
+/// collections of an edge without reflection (ADR-0017, Decision 6). Generated code creates one per
 /// collection edge from a static lambda over its existing accessor.
 /// </summary>
 [EditorBrowsable(EditorBrowsableState.Never)]

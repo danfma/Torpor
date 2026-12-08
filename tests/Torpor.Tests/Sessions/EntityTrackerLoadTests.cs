@@ -85,6 +85,8 @@ public sealed class EntityTrackerLoadTests
 
         public static void AdvanceVersion(Widget entity) { }
 
+        public static void AcceptGeneratedVersion(Widget entity, uint version) { }
+
         public static EntityAssociations Associations => EntityAssociations.None;
 
         public static void AttachLoaders(

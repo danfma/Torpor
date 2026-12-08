@@ -1,4 +1,4 @@
-# Benchmark 0010: loading a parent with its children, before any fetch strategy
+# Benchmark 0011: loading a parent with its children, before any fetch strategy
 
 Phase "fetch strategies", step 1 (baseline, no product change). Today every association is lazy
 and loads one by one: a collection runs one `SELECT` per owner (ADR-0009), a many-to-one one `Get`

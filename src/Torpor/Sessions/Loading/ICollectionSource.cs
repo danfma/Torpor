@@ -20,7 +20,7 @@ internal interface ICollectionSource
     void ThrowIfCannotLoad();
 
     /// <summary>
-    /// Selects the children of several owners in one statement keyed by an array (ADR-0016): one list
+    /// Selects the children of several owners in one statement keyed by an array (ADR-0017): one list
     /// per owner, the touched owner's first, each without the children the session marked for deletion.
     /// </summary>
     /// <typeparam name="TChild">The member entity.</typeparam>

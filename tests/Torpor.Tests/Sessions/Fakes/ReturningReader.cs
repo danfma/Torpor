@@ -1,0 +1,127 @@
+using System;
+using System.Collections;
+using System.Data.Common;
+using System.Diagnostics.CodeAnalysis;
+
+namespace Torpor.Tests.Sessions.Fakes;
+
+/// <summary>
+/// A reader of the result sets a write returns (<c>RETURNING "xmin"</c>), one per returning command,
+/// in order: a set holds one row with the version, or no row when it is <see langword="null"/>. It
+/// has the field count a driver reports and the affected rows it was given, which it keeps after it
+/// is disposed, as Npgsql's does.
+/// </summary>
+internal sealed class ReturningReader(
+    uint?[] sets,
+    int fieldCount,
+    int recordsAffected,
+    ScriptedDriver driver
+) : DbDataReader
+{
+    private int _set;
+    private bool _read;
+
+    private uint? Current => _set < sets.Length ? sets[_set] : null;
+
+    public override int FieldCount => sets.Length == 0 ? 0 : fieldCount;
+
+    public override bool HasRows => Current is not null;
+
+    public override bool IsClosed => false;
+
+    public override int Depth => 0;
+
+    public override int RecordsAffected => recordsAffected;
+
+    public override object this[int ordinal] => GetValue(ordinal);
+
+    public override object this[string name] => throw new NotSupportedException();
+
+    public override bool Read()
+    {
+        if (_read || Current is null)
+        {
+            return false;
+        }
+
+        _read = true;
+
+        return true;
+    }
+
+    public override bool NextResult()
+    {
+        driver.ResultSetsAdvanced++;
+
+        if (_set + 1 >= sets.Length)
+        {
+            return false;
+        }
+
+        _set++;
+        _read = false;
+
+        return true;
+    }
+
+    public override bool IsDBNull(int ordinal) => false;
+
+    public override object GetValue(int ordinal) =>
+        _read ? Current!.Value : throw new InvalidOperationException("No row is read.");
+
+    public override string GetName(int ordinal) => "xmin";
+
+    public override int GetOrdinal(string name) => 0;
+
+    [return: DynamicallyAccessedMembers(
+        DynamicallyAccessedMemberTypes.PublicFields
+            | DynamicallyAccessedMemberTypes.PublicProperties
+    )]
+    public override Type GetFieldType(int ordinal) => typeof(uint);
+
+    public override string GetDataTypeName(int ordinal) => "xid";
+
+    public override int GetValues(object[] values) => throw new NotSupportedException();
+
+    public override bool GetBoolean(int ordinal) => throw new NotSupportedException();
+
+    public override byte GetByte(int ordinal) => throw new NotSupportedException();
+
+    public override long GetBytes(
+        int ordinal,
+        long dataOffset,
+        byte[]? buffer,
+        int bufferOffset,
+        int length
+    ) => throw new NotSupportedException();
+
+    public override char GetChar(int ordinal) => throw new NotSupportedException();
+
+    public override long GetChars(
+        int ordinal,
+        long dataOffset,
+        char[]? buffer,
+        int bufferOffset,
+        int length
+    ) => throw new NotSupportedException();
+
+    public override DateTime GetDateTime(int ordinal) => throw new NotSupportedException();
+
+    public override decimal GetDecimal(int ordinal) => throw new NotSupportedException();
+
+    public override double GetDouble(int ordinal) => throw new NotSupportedException();
+
+    public override float GetFloat(int ordinal) => throw new NotSupportedException();
+
+    public override Guid GetGuid(int ordinal) => throw new NotSupportedException();
+
+    public override short GetInt16(int ordinal) => throw new NotSupportedException();
+
+    public override int GetInt32(int ordinal) => throw new NotSupportedException();
+
+    public override long GetInt64(int ordinal) => throw new NotSupportedException();
+
+    public override string GetString(int ordinal) => throw new NotSupportedException();
+
+    public override IEnumerator GetEnumerator() => throw new NotSupportedException();
+}

@@ -176,6 +176,8 @@ public sealed class CollectionEdgesTests
 
         public static void AdvanceVersion(TEntity entity) { }
 
+        public static void AcceptGeneratedVersion(TEntity entity, uint version) { }
+
         public static EntityAssociations Associations => Graph<TEntity>.Associations;
 
         public static void AttachLoaders(

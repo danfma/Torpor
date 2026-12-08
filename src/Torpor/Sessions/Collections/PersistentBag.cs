@@ -375,6 +375,15 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
         }
     }
 
+    /// <summary>Refuses the field when it holds the bag of another owner; changes nothing.</summary>
+    internal static void EnsureNotShared(IList<T> field, object owner, CollectionLoader<T> loader)
+    {
+        if (field is PersistentBag<T> bag)
+        {
+            ThrowIfSharedWith(bag, owner, loader);
+        }
+    }
+
     private static void ThrowIfSharedWith(
         PersistentBag<T> bag,
         object owner,

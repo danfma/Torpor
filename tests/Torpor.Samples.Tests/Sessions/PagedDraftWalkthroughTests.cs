@@ -71,7 +71,7 @@ public sealed class PagedDraftWalkthroughTests
                     command.Sql.StartsWith("SELECT", StringComparison.Ordinal)
                 )
             )
-            // Two pages and the count, then the lines of the three deleted orders in one batch (ADR-0016).
+            // Two pages and the count, then the lines of the three deleted orders in one batch (ADR-0017).
             .IsEqualTo(4);
 
         await Assert

@@ -58,7 +58,7 @@ internal sealed class SessionScenario
     public const string SelectOrderLines =
         "SELECT \"id\", \"description\", \"quantity\", \"order_id\" FROM \"order_lines\" WHERE \"order_id\" = $1";
 
-    /// <summary>The same select for several tracked orders at once (<c>BatchSize(25)</c> on the lines, ADR-0016).</summary>
+    /// <summary>The same select for several tracked orders at once (<c>BatchSize(25)</c> on the lines, ADR-0017).</summary>
     public const string SelectOrderLinesOfOrders =
         "SELECT \"id\", \"description\", \"quantity\", \"order_id\" FROM \"order_lines\" WHERE \"order_id\" = ANY($1)";
 

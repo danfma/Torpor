@@ -11,7 +11,7 @@ using static Torpor.Samples.Tests.Albums.AlbumScenario;
 namespace Torpor.Samples.Tests.Albums;
 
 /// <summary>
-/// Batch loading of the lazy collection of an edge with <c>BatchSize(3)</c> (ADR-0016, Decision 3):
+/// Batch loading of the lazy collection of an edge with <c>BatchSize(3)</c> (ADR-0017, Decision 3):
 /// the guests of up to three listed albums load in one <c>fk = ANY($1)</c> statement.
 /// </summary>
 public sealed class CollectionBatchLoadingTests

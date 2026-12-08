@@ -330,7 +330,34 @@ internal static class MappingDiagnostics
     public static readonly DiagnosticDescriptor InvalidVersion = new(
         "TORP0038",
         "The version is not a plain int or long",
-        "The version '{0}' is a '{1}'; a version is a non-nullable int or long with no converter, because the session increments it",
+        "The version '{0}' is a '{1}'; a counter version is a non-nullable int or long, because the session increments it; for PostgreSQL's xmin, use Version<uint>(…).Column(\"xmin\").Generated(VersionGeneration.Always)",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor InvalidGeneratedVersion = new(
+        "TORP0056",
+        "Invalid generated version",
+        "The generated version '{0}' must be a non-nullable uint mapped to the column \"xmin\" (PostgreSQL's row version); it is '{1}' on column '{2}'",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor SystemColumnMapped = new(
+        "TORP0057",
+        "A system column is mapped as a writable column",
+        "The column '{0}' of '{1}' is a PostgreSQL system column, which cannot be inserted or updated; map xmin with Version<uint>(…).Column(\"xmin\").Generated(VersionGeneration.Always)",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor GenerationNotConstant = new(
+        "TORP0058",
+        "The version Generated argument is not a constant of VersionGeneration",
+        "The generation of the version '{0}' must be a compile-time constant of VersionGeneration with a defined value (Never, Always)",
         Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true
@@ -382,7 +409,7 @@ internal static class MappingDiagnostics
     );
 
     public static readonly DiagnosticDescriptor BatchSizeNotConstant = new(
-        "TORP0056",
+        "TORP0059",
         "The OneToMany BatchSize is not a constant of at least 1",
         "The batch size of the collection '{0}' must be a compile-time constant int of at least 1",
         Category,

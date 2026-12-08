@@ -63,7 +63,7 @@ internal sealed class EntityStatements
     public string[] CollectionSelects { get; }
 
     /// <summary>
-    /// Gets the select of each collection edge by an array of owner keys (ADR-0016, Decision 3), in
+    /// Gets the select of each collection edge by an array of owner keys (ADR-0017, Decision 3), in
     /// declaration order: the array is the first parameter, the tenant (if any) the second.
     /// </summary>
     public string[] CollectionArraySelects { get; }

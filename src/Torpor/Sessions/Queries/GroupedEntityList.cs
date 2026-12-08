@@ -6,7 +6,7 @@ using Torpor.Sessions.Tracking;
 namespace Torpor.Sessions.Queries;
 
 /// <summary>
-/// The materializer of a batched collection load (ADR-0016, Decision 3): every row's entity goes to
+/// The materializer of a batched collection load (ADR-0017, Decision 3): every row's entity goes to
 /// the list of the owner its row's foreign key names, read from the row as the provider type the keys
 /// were bound with, never from the entity's own back-reference.
 /// </summary>

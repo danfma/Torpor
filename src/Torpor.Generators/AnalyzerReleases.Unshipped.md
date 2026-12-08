@@ -58,4 +58,7 @@ TORP0052 | Torpor.Projections | Error | Projected type has more than one candida
 TORP0053 | Torpor.Projections | Error | Two members accept the same column name
 TORP0054 | Torpor.Projections | Error | Member nullability is unknown
 TORP0055 | Torpor.Projections | Error | Required member is not public
-TORP0056 | Torpor.Mapping | Error | The OneToMany BatchSize is not a constant of at least 1
+TORP0056 | Torpor.Mapping | Error | Invalid generated version
+TORP0057 | Torpor.Mapping | Error | A system column is mapped as a writable column
+TORP0058 | Torpor.Mapping | Error | The version Generated argument is not a constant of VersionGeneration
+TORP0059 | Torpor.Mapping | Error | The OneToMany BatchSize is not a constant of at least 1

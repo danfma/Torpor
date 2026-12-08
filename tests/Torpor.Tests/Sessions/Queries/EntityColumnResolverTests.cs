@@ -28,6 +28,49 @@ public sealed class EntityColumnResolverTests
     }
 
     [Test]
+    public async Task ExplainsThatAGeneratedVersionMustBeSelectedExplicitly()
+    {
+        var shape = EntityShape.Create(
+            TableName.From("boards"),
+            ["id", "xmin", "title"],
+            ["id"],
+            "xmin",
+            tenantColumn: null,
+            tenantProviderType: null,
+            versionGenerated: true
+        );
+
+        await Assert
+            .That(() => EntityColumnResolver.Resolve(shape, Entity, ["id", "title"]))
+            .ThrowsExactly<InvalidOperationException>()
+            .WithMessageContaining("(missing: xmin;")
+            .And.HasMessageContaining(
+                "'xmin' is the entity's generated version; a database may not return it from SELECT *, so select it explicitly."
+            );
+    }
+
+    [Test]
+    public async Task DoesNotMentionAGeneratedVersionWhenAnotherColumnIsMissing()
+    {
+        var shape = EntityShape.Create(
+            TableName.From("boards"),
+            ["id", "xmin", "title"],
+            ["id"],
+            "xmin",
+            tenantColumn: null,
+            tenantProviderType: null,
+            versionGenerated: true
+        );
+
+        var failure = await Assert
+            .That(() => EntityColumnResolver.Resolve(shape, Entity, ["id", "xmin"]))
+            .ThrowsExactly<InvalidOperationException>();
+
+        await Assert.That(failure!.Message).Contains("(missing: title;");
+        await Assert.That(failure.Message).DoesNotContain("generated version");
+    }
+
+    [Test]
     public async Task MatchesNamesIgnoringCase()
     {
         var columns = EntityColumnResolver.Resolve(Shape, Entity, ["ID", "Number", "Placed_At"]);

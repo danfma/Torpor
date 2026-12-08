@@ -16,10 +16,10 @@ namespace Torpor.Samples.Tests.Sessions;
 public sealed class ManyToOneTests
 {
     private const string SelectCustomer =
-        "SELECT \"id\", \"name\" FROM \"customers\" WHERE \"id\" = $1";
+        "SELECT \"id\", \"name\", \"xmin\" FROM \"customers\" WHERE \"id\" = $1";
 
     private const string InsertCustomer =
-        "INSERT INTO \"customers\" (\"id\", \"name\") VALUES ($1, $2)";
+        "INSERT INTO \"customers\" (\"id\", \"name\") VALUES ($1, $2) RETURNING \"xmin\"";
 
     private const string SetCustomer =
         "UPDATE \"orders\" SET \"customer_id\" = $1, \"version\" = $2 WHERE \"id\" = $3 AND \"version\" = $4";
@@ -172,6 +172,7 @@ public sealed class ManyToOneTests
         var order = session.Get<Order, OrderId>(Id)!;
 
         order.Customer!.Rename("Ana Maria");
+        scenario.Database.ReturnsVersions(18);
         session.Flush();
 
         await Assert.That(scenario.Database.Commands).Count().IsEqualTo(3);
@@ -202,6 +203,7 @@ public sealed class ManyToOneTests
             session.Add(order);
         }
 
+        scenario.Database.ReturnsVersions(18);
         session.Flush();
 
         await Assert.That(scenario.Database.Commands).Count().IsEqualTo(2);
@@ -261,6 +263,7 @@ public sealed class ManyToOneTests
 
         order.PlaceFor(replacement);
         session.Add(replacement);
+        scenario.Database.ReturnsVersions(18);
         session.Flush();
 
         await Assert.That(scenario.Database.Commands).Count().IsEqualTo(3);
@@ -375,5 +378,5 @@ public sealed class ManyToOneTests
     }
 
     private static (string Name, object? Value)[] CustomerRow(Guid id) =>
-        [("id", id), ("name", "Ana")];
+        [("id", id), ("name", "Ana"), ("xmin", 17u)];
 }

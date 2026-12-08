@@ -223,9 +223,6 @@ public sealed class VersionMappingTests
     [Arguments("Version<uint>(\"_version\")")]
     [Arguments("Version<byte>(\"_version\")")]
     [Arguments("Version<short>(\"_version\")")]
-    [Arguments(
-        "Version<int>(\"_version\").ConvertedBy<global::Shop.Persistence.NoConverter, int>()"
-    )]
     public async Task ReportsTorp0038ForAVersionThatIsNotAPlainIntOrLong(string declaration)
     {
         var (run, output) = Run(WithVersion(declaration));

@@ -56,7 +56,8 @@ public sealed class PublicSyntaxContractTests
         "InsertStatement.ReadOnlySpan<SqlExpression> Values { get; }",
         "InsertStatement.TableName Table { get; }",
         "InsertStatement.override Void Accept(SqlTextWriter)",
-        "InsertStatement.static InsertStatement Into(TableName, ReadOnlySpan<ColumnReference>, ReadOnlySpan<SqlExpression>)",
+        "InsertStatement.ReadOnlySpan<ColumnReference> Returning { get; }",
+        "InsertStatement.static InsertStatement Into(TableName, ReadOnlySpan<ColumnReference>, ReadOnlySpan<SqlExpression>, ReadOnlySpan<ColumnReference>)",
         "ParameterReference.Int32 Index { get; }",
         "ParameterReference.override Void Accept(SqlTextWriter)",
         "ParameterReference.static ParameterReference At(Int32)",
@@ -88,7 +89,8 @@ public sealed class PublicSyntaxContractTests
         "UpdateStatement.SqlExpression Where { get; }",
         "UpdateStatement.TableName Table { get; }",
         "UpdateStatement.override Void Accept(SqlTextWriter)",
-        "UpdateStatement.static UpdateStatement Of(TableName, ReadOnlySpan<Assignment>, SqlExpression)",
+        "UpdateStatement.ReadOnlySpan<ColumnReference> Returning { get; }",
+        "UpdateStatement.static UpdateStatement Of(TableName, ReadOnlySpan<Assignment>, SqlExpression, ReadOnlySpan<ColumnReference>)",
     ];
 
     [Test]

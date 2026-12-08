@@ -3,7 +3,7 @@ using System.Collections.Generic;
 namespace Torpor.Sessions.Loading;
 
 /// <summary>
-/// What a session needs to load the collections of several owners in one statement (ADR-0016,
+/// What a session needs to load the collections of several owners in one statement (ADR-0017,
 /// Decision 3): the touched owner first, then the candidates, each one slot of the key array.
 /// </summary>
 /// <param name="Select">The select by an array of owner keys.</param>

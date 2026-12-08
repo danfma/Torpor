@@ -12,7 +12,7 @@ using Torpor.Sql.Syntax;
 namespace Torpor.Npgsql.Scenarios.Loading;
 
 /// <summary>
-/// A statement that compares a key column with one array parameter (ADR-0016, Decision 7) against a
+/// A statement that compares a key column with one array parameter (ADR-0017, Decision 7) against a
 /// real PostgreSQL: the rendered text and <see cref="NpgsqlParameterBinder.AddArray{T}"/> together
 /// return exactly the rows of the keys. A suite inherits them with <c>[InheritsTests]</c>, so they
 /// run under JIT and Native AOT, which proves the array parameter of each key type.

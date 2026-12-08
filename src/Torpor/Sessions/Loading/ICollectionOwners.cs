@@ -6,7 +6,7 @@ namespace Torpor.Sessions.Loading;
 
 /// <summary>
 /// The owners of one entity type a session tracks, as a batch load of one of their collection edges
-/// sees them (ADR-0016, Decision 3): it finds the other uninitialized collections of the edge.
+/// sees them (ADR-0017, Decision 3): it finds the other uninitialized collections of the edge.
 /// </summary>
 internal interface ICollectionOwners
 {

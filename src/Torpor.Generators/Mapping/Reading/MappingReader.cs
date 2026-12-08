@@ -17,6 +17,13 @@ internal sealed class MappingReader
 {
     private const string EquatableMetadataName = "System.IEquatable`1";
 
+    private const string GeneratedVersionColumn = "xmin";
+
+    private static readonly HashSet<string> SystemColumns = new(
+        ["xmin", "xmax", "cmin", "cmax", "ctid", "tableoid"],
+        StringComparer.Ordinal
+    );
+
     private readonly SemanticModel _model;
     private readonly INamedTypeSymbol _entity;
     private readonly INamedTypeSymbol? _equatable;
@@ -26,6 +33,7 @@ internal sealed class MappingReader
     private readonly List<MemberMap> _members = [];
     private readonly List<CollectionMap> _collections = [];
     private readonly List<string> _tables = [];
+    private readonly HashSet<string> _diagnosedVersions = [];
 
     private ITypeSymbol? _idType;
     private string? _schema;
@@ -92,6 +100,7 @@ internal sealed class MappingReader
         RequireExactlyOnce(declaration, constructor, TorporNames.Table);
         RequireExactlyOnce(declaration, constructor, TorporNames.Id);
         ReportDuplicateColumns(declaration);
+        ReportSystemColumns(declaration);
         ReportDuplicateMembers(declaration);
         ReportSharedInverses(declaration);
         ReportUnusableComponentAccessors(declaration);
@@ -277,10 +286,16 @@ internal sealed class MappingReader
     }
 
     /// <summary>
-    /// A <c>Version</c> (ADR-0010): a scalar member like a <c>Field</c> or <c>Property</c>, which
-    /// dirty checking skips and the session increments. It must be an <c>int</c> or a <c>long</c>
-    /// with no converter, and there is at most one.
+    /// A <c>Version</c> (ADR-0010, ADR-0016): a scalar member like a <c>Field</c> or <c>Property</c>,
+    /// which dirty checking skips. A counter (no <c>Generated</c>, or <c>Never</c>) is an <c>int</c> or
+    /// a <c>long</c> the session increments; a generated one (<c>Always</c>) is a <c>uint</c> on the
+    /// column <c>xmin</c> that the database sets. There is at most one.
     /// </summary>
+    /// <remarks>
+    /// At most one diagnostic per call, in the order of ADR-0016 (Decision 6): TORP0058, TORP0056,
+    /// TORP0038, then TORP0057 for a counter. A version reported by any of them is mapped as the plain
+    /// member it names, so the generator emits no version code for it, and TORP0057 skips it.
+    /// </remarks>
     private void AddVersion(DslCall root, IReadOnlyList<DslCall> modifiers)
     {
         var byName = root.Method.Parameters[0].Type.SpecialType == SpecialType.System_String;
@@ -295,9 +310,107 @@ internal sealed class MappingReader
             Report(MappingDiagnostics.MultipleVersions, root.Call, target.FieldName);
         }
 
+        // Generated is read here, not by ReadModifiers: it would report it as an unsupported
+        // statement, and it could not see the repetition once the calls are removed.
+        var generatedCalls = modifiers
+            .Where(modifier => modifier.Method.Name == TorporNames.Generated)
+            .ToList();
+
+        foreach (var repeated in generatedCalls.Skip(1))
+        {
+            Report(MappingDiagnostics.RepeatedSetting, repeated.Call, TorporNames.Generated);
+        }
+
+        var generation =
+            generatedCalls.Count == 0
+                ? TorporNames.GenerationNever
+                : GenerationOf(generatedCalls[0], target);
+
+        var plainKind = byName ? MemberKind.Field : MemberKind.Property;
+        var others = modifiers.Where(modifier => modifier.Method.Name != TorporNames.Generated);
+
+        if (AddMember(plainKind, root, target, [.. others]) is not { } member)
+        {
+            return;
+        }
+
+        if (generation is null)
+        {
+            _diagnosedVersions.Add(member.FieldName);
+
+            return;
+        }
+
+        if (generation == TorporNames.GenerationAlways)
+        {
+            RequireGeneratedVersion(root, target, member);
+
+            return;
+        }
+
+        RequireCounterVersion(root, target, member);
+    }
+
+    /// <summary>
+    /// The <c>VersionGeneration</c> value of a <c>Generated</c> call as an integer; none (reported,
+    /// TORP0058) when it is not a compile-time constant or not a defined value.
+    /// </summary>
+    private int? GenerationOf(DslCall modifier, FieldTarget target)
+    {
+        var argument = DslArgument.For(
+            modifier.Call,
+            modifier.Method,
+            TorporNames.GenerationParameter
+        );
+
+        var constant = argument is null
+            ? default
+            : _model.GetConstantValue(argument, _cancellation);
+
+        if (
+            constant is
+            {
+                HasValue: true,
+                Value: int generation
+                    and (TorporNames.GenerationNever or TorporNames.GenerationAlways)
+            }
+        )
+        {
+            return generation;
+        }
+
+        Report(MappingDiagnostics.GenerationNotConstant, modifier.Call, target.FieldName);
+
+        return null;
+    }
+
+    private void RequireGeneratedVersion(DslCall root, FieldTarget target, MemberMap member)
+    {
+        var column = member.Columns[0];
+        var isUint = target.FieldType.SpecialType == SpecialType.System_UInt32;
+
+        if (isUint && column.ColumnName == GeneratedVersionColumn)
+        {
+            _members[_members.IndexOf(member)] = member with { Kind = MemberKind.GeneratedVersion };
+
+            return;
+        }
+
+        Report(
+            MappingDiagnostics.InvalidGeneratedVersion,
+            root.Call,
+            target.FieldName,
+            TypeDisplay.Readable(target.FieldType),
+            column.ColumnName
+        );
+
+        _diagnosedVersions.Add(member.FieldName);
+    }
+
+    private void RequireCounterVersion(DslCall root, FieldTarget target, MemberMap member)
+    {
         var isPlain =
-            target.FieldType.SpecialType is SpecialType.System_Int32 or SpecialType.System_Int64
-            && !modifiers.Any(modifier => modifier.Method.Name == TorporNames.ConvertedBy);
+            target.FieldType.SpecialType is SpecialType.System_Int32 or SpecialType.System_Int64;
 
         if (!isPlain)
         {
@@ -307,16 +420,15 @@ internal sealed class MappingReader
                 target.FieldName,
                 TypeDisplay.Readable(target.FieldType)
             );
+
+            _diagnosedVersions.Add(member.FieldName);
+
+            return;
         }
 
-        // An invalid version is mapped as the plain member it names, so the generator does not emit
-        // version code for a type it cannot increment, which would add compile errors to TORP0038.
-        var kind =
-            isPlain ? MemberKind.Version
-            : byName ? MemberKind.Field
-            : MemberKind.Property;
+        var index = _members.IndexOf(member);
 
-        AddMember(kind, root, target, modifiers);
+        _members[index] = member with { Kind = MemberKind.Version };
     }
 
     /// <summary>Maps a single-column member, or reports why it is refused and returns null.</summary>
@@ -560,7 +672,7 @@ internal sealed class MappingReader
         return null;
     }
 
-    /// <summary>The size of a <c>BatchSize</c> call; none (reported, TORP0056) when it is not a constant of at least 1.</summary>
+    /// <summary>The size of a <c>BatchSize</c> call; none (reported, TORP0059) when it is not a constant of at least 1.</summary>
     private int? BatchSizeOf(DslCall modifier, string collection)
     {
         var argument = DslArgument.For(modifier.Call, modifier.Method, TorporNames.SizeParameter);
@@ -1413,6 +1525,30 @@ internal sealed class MappingReader
         return BoundMethod(call) is { } candidate
             && candidate.Name == method
             && TorporNames.IsClassMapping(candidate.ContainingType);
+    }
+
+    /// <summary>
+    /// A PostgreSQL system column mapped as anything but a generated version (TORP0057): Torpor would
+    /// insert or update it, and PostgreSQL refuses. A version already reported is not reported again.
+    /// </summary>
+    private void ReportSystemColumns(ClassDeclarationSyntax declaration)
+    {
+        var written = _members.Where(member =>
+            !member.IsGeneratedVersion && !_diagnosedVersions.Contains(member.FieldName)
+        );
+
+        foreach (var column in written.SelectMany(member => member.Columns))
+        {
+            if (SystemColumns.Contains(column.ColumnName))
+            {
+                Report(
+                    MappingDiagnostics.SystemColumnMapped,
+                    declaration.Identifier,
+                    column.ColumnName,
+                    _entity.Name
+                );
+            }
+        }
     }
 
     private void ReportDuplicateColumns(ClassDeclarationSyntax declaration)

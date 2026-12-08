@@ -20,6 +20,14 @@ namespace Torpor.Sessions.Writes;
 /// </remarks>
 internal abstract class WriteExecution
 {
+    /// <summary>
+    /// Gets the execution that sends the same commands as this one and also reads the versions
+    /// the database generates and the writes return (ADR-0016, Decision 4). The reading instance
+    /// returns itself. <see cref="WriteExecutionFactory"/> picks it only for a flush that writes a
+    /// generated-version entity, so every other flush runs the plain execution unchanged.
+    /// </summary>
+    public abstract WriteExecution ReadingVersions { get; }
+
     /// <summary>Sends the flush's writes, starting with the one already found.</summary>
     /// <param name="target">The session being flushed.</param>
     /// <param name="writes">
@@ -60,15 +68,16 @@ internal abstract class WriteExecution
     /// Adds one command per write to a new batch, from <paramref name="first"/> to the last write
     /// <paramref name="writes"/> finds. CPU only, so the sync and async executions share it.
     /// </summary>
-    /// <returns>The writes whose affected rows the execution checks once the batch ran.</returns>
-    protected static StaleWriteChecks Fill(
+    /// <returns>The writes whose outcome the execution looks at once the batch ran.</returns>
+    protected static BatchWriteChecks Fill(
         DbBatch batch,
         IParameterBinder binder,
         ref PendingWriteCursor writes,
-        in PendingWrite first
+        in PendingWrite first,
+        bool readsVersions
     )
     {
-        var checks = default(StaleWriteChecks);
+        var checks = default(BatchWriteChecks);
         var write = first;
 
         do
@@ -76,12 +85,74 @@ internal abstract class WriteExecution
             var command = batch.CreateBatchCommand();
 
             command.CommandText = write.Tracker.PrepareWrite(write, command.Parameters, binder);
-            checks.Note(batch.BatchCommands.Count, write);
+            checks.Note(batch.BatchCommands.Count, write, readsVersions);
             batch.BatchCommands.Add(command);
             write = writes.Next();
         } while (write.Exists);
 
         return checks;
+    }
+
+    /// <summary>
+    /// Runs a batch whose writes return versions and reads them. A failed read is the outcome and a
+    /// failed dispose must not replace it; a failed dispose after a good read propagates, as the
+    /// batch's own outcome (the same rule as <see cref="ReturnedVersion.ReadFrom"/>).
+    /// </summary>
+    protected static void ReadBatchVersions(DbBatch batch, BatchWriteChecks checks)
+    {
+        var reader = batch.ExecuteReader();
+
+        try
+        {
+            checks.ReadVersions(reader);
+        }
+        catch
+        {
+            DisposeQuietly(reader);
+
+            throw;
+        }
+
+        reader.Dispose();
+    }
+
+    /// <summary>Asynchronous <see cref="ReadBatchVersions"/>.</summary>
+    protected static async ValueTask ReadBatchVersionsAsync(
+        DbBatch batch,
+        BatchWriteChecks checks,
+        CancellationToken cancellationToken
+    )
+    {
+        var reader = await batch.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+
+        try
+        {
+            await checks.ReadVersionsAsync(reader, cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            await DisposeQuietlyAsync(reader).ConfigureAwait(false);
+
+            throw;
+        }
+
+        await reader.DisposeAsync().ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Checks a write that returned its version, after its affected rows: a stale write has already
+    /// thrown by then, so a missing version is a different failure.
+    /// </summary>
+    protected static void VerifyReturned(in PendingWrite write, in ReturnedVersion outcome)
+    {
+        write.Tracker.VerifyAffected(write, outcome.Affected);
+
+        write.Tracker.VerifyReturnedVersion(
+            write,
+            outcome.Affected,
+            outcome.Returned,
+            outcome.Version
+        );
     }
 
     /// <summary>

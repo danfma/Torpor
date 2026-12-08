@@ -443,7 +443,7 @@ public sealed class SessionDeleteTests
         var sql = scenario.Database.Commands.Skip(2).Select(command => command.Sql).ToArray();
 
         await Assert.That(sql).Count().IsEqualTo(5);
-        // The deleted order's lines load with the other tracked order's (BatchSize(25), ADR-0016).
+        // The deleted order's lines load with the other tracked order's (BatchSize(25), ADR-0017).
         await Assert.That(sql[0]).IsEqualTo(SessionScenario.SelectOrderLinesOfOrders);
         await Assert.That(sql[1]).StartsWith("INSERT INTO \"labels\"");
         await Assert.That(sql[2]).StartsWith("INSERT INTO \"orders\"");

@@ -12,6 +12,38 @@ namespace Torpor.Sessions.Collections;
 public static class CollectionAttachment
 {
     /// <summary>
+    /// Refuses a field that <see cref="Attach"/> would refuse, and changes nothing. Generated
+    /// persistence checks every collection of an entity before it attaches any, so an entity the
+    /// session rejects is not left partly adopted.
+    /// </summary>
+    /// <typeparam name="T">The member entity.</typeparam>
+    /// <param name="field">The collection field of the entity.</param>
+    /// <param name="owner">The entity that owns the field.</param>
+    /// <param name="loader">The session's loader of the collection edge.</param>
+    /// <param name="origin">Whether the entity was loaded, added, or is an instance the session never saw that is being deleted.</param>
+    /// <exception cref="InvalidOperationException">The list is the bag of another owner.</exception>
+    public static void EnsureAdoptable<T>(
+        IList<T> field,
+        object owner,
+        CollectionLoader<T> loader,
+        EntityOrigin origin
+    )
+        where T : class
+    {
+        switch (origin)
+        {
+            case EntityOrigin.Loaded:
+                break;
+            case EntityOrigin.Unseen or EntityOrigin.Added:
+                PersistentBag<T>.EnsureNotShared(field, owner, loader);
+
+                break;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(origin), origin, null);
+        }
+    }
+
+    /// <summary>
     /// Puts a <see cref="PersistentBag{T}"/> in a collection field: an uninitialized one for a loaded
     /// entity, whose domain-built list is discarded; one that wraps the domain's list for an added
     /// entity, so its members are kept and nothing loads; an uninitialized one for an instance the

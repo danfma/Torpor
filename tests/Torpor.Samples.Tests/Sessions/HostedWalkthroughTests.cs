@@ -26,6 +26,8 @@ public sealed class HostedWalkthroughTests
         await Assert.That(scopedSteps).Contains(typeof(VerifyRolledBackOrder));
         await Assert.That(scopedSteps).Contains(typeof(RePointOrder));
         await Assert.That(scopedSteps).Contains(typeof(VerifyRePointedOrder));
+        await Assert.That(scopedSteps).Contains(typeof(RenameCustomer));
+        await Assert.That(scopedSteps).Contains(typeof(VerifyRenamedCustomer));
         await Assert.That(scopedSteps).Contains(typeof(LoadTwoLines));
         await Assert.That(scopedSteps).Contains(typeof(RemoveLine));
         await Assert.That(scopedSteps).Contains(typeof(VerifyRemovedLine));

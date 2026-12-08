@@ -217,6 +217,8 @@ public sealed class MappingCatalogTests
 
         public static void AdvanceVersion(Widget entity) { }
 
+        public static void AcceptGeneratedVersion(Widget entity, uint version) { }
+
         public static EntityAssociations Associations => EntityAssociations.None;
 
         public static void AttachLoaders(
@@ -264,6 +266,8 @@ public sealed class MappingCatalogTests
         public static void BindVersion(Gadget entity, ParameterSink sink) { }
 
         public static void AdvanceVersion(Gadget entity) { }
+
+        public static void AcceptGeneratedVersion(Gadget entity, uint version) { }
 
         public static EntityAssociations Associations => EntityAssociations.None;
 
@@ -314,6 +318,8 @@ public sealed class MappingCatalogTests
 
         public static void AdvanceVersion(Gadget entity) { }
 
+        public static void AcceptGeneratedVersion(Gadget entity, uint version) { }
+
         public static EntityAssociations Associations => EntityAssociations.None;
 
         public static void AttachLoaders(
@@ -363,6 +369,8 @@ public sealed class MappingCatalogTests
 
         public static void AdvanceVersion(Sprocket entity) { }
 
+        public static void AcceptGeneratedVersion(Sprocket entity, uint version) { }
+
         public static EntityAssociations Associations => EntityAssociations.None;
 
         public static void AttachLoaders(
@@ -411,6 +419,8 @@ public sealed class MappingCatalogTests
         public static void BindVersion(Widget entity, ParameterSink sink) { }
 
         public static void AdvanceVersion(Widget entity) { }
+
+        public static void AcceptGeneratedVersion(Widget entity, uint version) { }
 
         public static EntityAssociations Associations => EntityAssociations.None;
 
@@ -465,6 +475,8 @@ public sealed class MappingCatalogTests
         public static void BindVersion(Gizmo entity, ParameterSink sink) { }
 
         public static void AdvanceVersion(Gizmo entity) { }
+
+        public static void AcceptGeneratedVersion(Gizmo entity, uint version) { }
 
         public static EntityAssociations Associations => EntityAssociations.None;
 
