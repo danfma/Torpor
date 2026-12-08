@@ -1,7 +1,6 @@
 using System;
-using Torpor.Mapping;
 
-namespace Torpor.Tests.Sessions.Writes.Allocations;
+namespace Torpor.Allocations.Tests;
 
 /// <summary>
 /// An entity with no version, no collection and no reference, the shape of the unversioned entity
@@ -26,14 +25,4 @@ internal sealed class Tag
     public string Label => _label;
 
     public void Relabel(string label) => _label = label;
-}
-
-internal sealed class TagMapping : ClassMapping<Tag>
-{
-    public TagMapping()
-    {
-        Table("tags");
-        Id<Guid>("_id");
-        Field<string>("_label");
-    }
 }

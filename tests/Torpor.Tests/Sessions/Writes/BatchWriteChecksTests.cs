@@ -44,9 +44,11 @@ public sealed class BatchWriteChecksTests
 
         checks.CaptureAffected(batch);
         checks.Verify();
-        checks.Release();
 
         await Assert.That(checks.HasAffectedRowChecks).IsTrue();
+
+        checks.Release();
+
         await Assert.That(tracker.Verified.Count).IsEqualTo(Writes);
 
         for (var index = 0; index < Writes; index++)
@@ -68,11 +70,37 @@ public sealed class BatchWriteChecksTests
             new PendingWrite(tracker, 0, WriteKind.Insert, default),
             readsVersions: false
         );
+
         checks.Verify();
         checks.Release();
         checks.Release();
 
         await Assert.That(checks.HasAffectedRowChecks).IsFalse();
+        await Assert.That(tracker.Verified.Count).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task ReleasingTwiceDoesNothingAndLeavesTheStructAsEmptyAsADefaultOne()
+    {
+        var tracker = new RecordingTracker();
+        var checks = default(BatchWriteChecks);
+
+        checks.Note(
+            0,
+            new PendingWrite(tracker, 0, WriteKind.Update, default),
+            readsVersions: false
+        );
+
+        await Assert.That(checks.HasAffectedRowChecks).IsTrue();
+
+        checks.Release();
+        checks.Release();
+
+        await Assert.That(checks.HasAffectedRowChecks).IsFalse();
+        await Assert.That(checks.ReadsVersions).IsFalse();
+
+        checks.Verify();
+
         await Assert.That(tracker.Verified.Count).IsEqualTo(0);
     }
 

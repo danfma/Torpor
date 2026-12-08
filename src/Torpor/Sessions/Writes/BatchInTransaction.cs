@@ -40,19 +40,26 @@ internal sealed class BatchInTransaction : WriteExecution
 
         var checks = Fill(batch, target.Binder, ref writes, first, _readsVersions);
 
-        target.Connection.OpenFor(batch);
-
-        if (checks.ReadsVersions)
+        try
         {
-            ReadBatchVersions(batch, checks);
-        }
-        else
-        {
-            batch.ExecuteNonQuery();
-        }
+            target.Connection.OpenFor(batch);
 
-        checks.CaptureAffected(batch);
-        VerifyAndRelease(checks);
+            if (checks.ReadsVersions)
+            {
+                ReadBatchVersions(batch, in checks);
+            }
+            else
+            {
+                batch.ExecuteNonQuery();
+            }
+
+            checks.CaptureAffected(batch);
+            VerifyAndRelease(ref checks);
+        }
+        finally
+        {
+            checks.Release();
+        }
     }
 
     public override async ValueTask ExecuteAsync(
@@ -72,33 +79,29 @@ internal sealed class BatchInTransaction : WriteExecution
         {
             var checks = Fill(batch, target.Binder, ref writes, first, _readsVersions);
 
-            await target.Connection.OpenForAsync(batch, cancellationToken).ConfigureAwait(false);
-
-            if (checks.ReadsVersions)
+            try
             {
-                await ReadBatchVersionsAsync(batch, checks, cancellationToken)
+                await target
+                    .Connection.OpenForAsync(batch, cancellationToken)
                     .ConfigureAwait(false);
+
+                if (checks.ReadsVersions)
+                {
+                    await ReadBatchVersionsAsync(batch, checks, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+                else
+                {
+                    await batch.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                }
+
+                checks.CaptureAffected(batch);
+                VerifyAndRelease(ref checks);
             }
-            else
+            finally
             {
-                await batch.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                checks.Release();
             }
-
-            checks.CaptureAffected(batch);
-            VerifyAndRelease(checks);
-        }
-    }
-
-    /// <summary>Checks every remembered write's outcome, then gives the rented array back, whatever the outcome.</summary>
-    private static void VerifyAndRelease(BatchWriteChecks checks)
-    {
-        try
-        {
-            checks.Verify();
-        }
-        finally
-        {
-            checks.Release();
         }
     }
 }

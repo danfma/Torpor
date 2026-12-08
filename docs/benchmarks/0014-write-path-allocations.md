@@ -93,8 +93,9 @@ trips to the container are about 0.4 ms each, so those rows are dominated by the
 
 ## Step 2: where the bytes are, without a database
 
-`tests/Torpor.Tests/Sessions/Writes/Allocations` measures `GC.GetAllocatedBytesForCurrentThread()`
-around each phase of one flush of N new entities and of N modified entities, over the scripted
+`tests/Torpor.Allocations.Tests` (its own project since review round 1) measures
+`GC.GetAllocatedBytesForCurrentThread()` around each phase of one flush of N new entities and of N
+modified entities, over the scripted
 driver of that project (no Docker, the same number on every run, on both target frameworks). The
 probe calls the session's own private steps (`[UnsafeAccessor]`, no reflection, nothing in the
 product changed), in the order `Flush` does: `BeginFlush` and the cascade pass; the cursor finding
@@ -126,7 +127,8 @@ order (128 B of each the scripted driver's), 184 B and 112 B for a tag. The 336 
 cascade are, by reading, the pass object and its two lists, created with the first flush of a session
 that owns collections; they are per session, not per entity, and were not touched.
 
-Cross-checks: the whole `Flush` equals its write step plus its accept at every N (the residual, the guards and the implicit transaction, is 0);
+Cross-checks: the whole `Flush` equals its write step plus its accept at every N (the residual, the
+guards and the implicit transaction, is 0);
 the same table on `net11.0` has the same bytes (the pins pass on both); the driver-excluded rows
 agree with the benchmarks' allocation differences (below).
 
@@ -142,23 +144,43 @@ what a failed flush restores. Each test failed first, for the reason it states.
    red first with "Expected to be within 8 of 20,7 but found 44,71111111111111". Order insert, own
    bytes per order: 44.7 → 20.7.
 2. **`16e054e`: the checked writes of a batch live in a pooled array.** `BatchWriteChecks` kept a
-   `List<CheckedWrite>` (120 B per write once doubled, so about 50 to 60 B per entry, by arithmetic) for every write whose rows or generated
-   version are checked, which every flush of versioned updates paid. They now live in an array
-   rented from `ArrayPool<CheckedWrite>.Shared`, grown by renting a larger one, and given back (cleared)
-   by the execution once the batch is verified (`VerifyAndRelease`, also on a stale write); a flush that
-   fails leaves the array to the garbage collector. The remembered writes, their order and their
-   verification are unchanged. Pin: `FlushingModifiedOrdersAllocatesNothingPerOrderBecauseTheirWritesAreChecked`,
-   red first with "Expected to be within 8 of 0 but found 120,26666666666667".
-   `BatchWriteChecksTests` (new) checks that 40 checked writes, more than the first array holds, are
-   verified in order, each against its own command's affected rows; with the copy in `Grow` removed
-   it fails ("Expected to be 40"). Order update, own bytes per order: 120.3 → 0.
+   `List<CheckedWrite>` (120 B per write once doubled, so about 50 to 60 B per entry, by arithmetic)
+   for every write whose rows or generated version are checked, which every flush of versioned
+   updates paid. They now live in an array rented from `ArrayPool<CheckedWrite>.Shared`, grown by
+   renting a larger one, and given back (cleared) by the execution once the batch is verified. The
+   remembered writes, their order and their verification are unchanged. Pin:
+   `FlushingModifiedOrdersAllocatesNothingPerOrderBecauseTheirWritesAreChecked`, red first with
+   "Expected to be within 8 of 0 but found 120,26666666666667". `BatchWriteChecksTests` (new) checks
+   that 40 checked writes, more than the first array holds, are verified in order, each against its
+   own command's affected rows; with the copy in `Grow` removed it fails ("Expected to be 40").
+   Order update, own bytes per order: 120.3 → 0.
+   **Review round 1 (the array's ownership).** The struct travels by value, so a copy released after
+   the owner's would return the same array twice and two flushes would share it. Now the owner's
+   local is the one emptied (`VerifyAndRelease(ref checks)`, in `WriteExecution`), `Release` also
+   clears the flags and is idempotent, the members that only write array elements are `readonly`
+   (`Note` and `Release` are the only ones that change which array the struct holds), and
+   `AtomicBatch` and `BatchInTransaction` release in a `finally` that also covers a throw from the
+   driver, from reading the versions, from `RequireNoCheckedWrite` and a cancellation, and `Fill`
+   releases when a converter throws. `CheckedBatchExecutionTests`: a stale write in a batch in a
+   transaction throws `StaleObjectStateException` as before and a later batch verifies its own
+   writes; a driver failure rethrows the original exception in both executions; and a batch run
+   *while another is being verified* does not share its array. Mutation: verifying through a copy
+   (no `ref`) plus the `finally` release returns the array twice, and the last test (and the async
+   stale-write one) fail; a double return is observable only through such a re-entrant run, since
+   the pool is not reachable from a test.
 
-Both are pinned permanently by `WriteAllocationTests`, which asserts, per entity and with a tolerance
+Both are pinned permanently by `WriteAllocationTests`, which measures through `Add` and `Flush` only
+(public seams, over the scripted driver of `Torpor.Tests`, linked rather than copied), runs one test at a
+time, and sets `TieredCompilation` and `TieredPGO` off in the project so that the pins measure fully
+optimized code on every run, whenever the tiering would have promoted a method. It asserts, per
+entity and with a tolerance
 of 8 B, Torpor's own flush bytes (the whole `Flush` minus the scripted driver's commands) for new
 orders (20.7), modified orders (0), new tags (0) and modified tags (0), and the tracking bytes of an
 order (528.2) and a tag (245.2) with 5%. When a mapping gains a column the snapshot grows and the
 tracking pins move: re-measure with `WriteAllocationReport` (an `[Explicit]` test that prints the
-table above) and update them, do not widen the tolerance.
+table above and, unlike the pins, reaches into the session's private steps and into Npgsql, so a
+rename breaks it and not the gate) and update them, do not widen the tolerance; each pin's message
+says so.
 
 After, bytes per entity (the rows that moved; everything else is as in step 2): Order insert `Flush`
 137.4 → 113.4, of which the driver's 92.7 and the cascade's 20.7; Order update `Flush` 213.0 → 92.7,
@@ -168,7 +190,8 @@ all of it the driver's.
 
 `UnversionedUpdateManyBenchmarks` (N = 10, 100) and `UnversionedLoadModifyFlushBenchmarks` write
 `OrderTag`, an entity the benchmark project owns (`Tags/OrderTag.cs`; its own mapping through the
-generator, its own `order_tags` table created and seeded by `BenchmarkDatabase`, 1,000 rows). The
+generator and its own session factory, so that the order rows keep the catalog they were measured
+with, its own `order_tags` table created and seeded by `BenchmarkDatabase`, 1,000 rows). The
 Ordering sample has no unversioned entity that can change (an `OrderLine` has nothing to change), and
 it was not touched. Each benchmark has Torpor, a control in the same run that cannot move with the
 change under test (Torpor's per-command flush, `UnversionedUpdateMany` only; hand-written Npgsql,
@@ -178,6 +201,15 @@ It does not count the `UPDATE`s the way `UpdateAudit` does for orders (the audit
 `orders`). `--job dry` produced results for all eight new rows.
 
 ## Step 5: the gate
+
+**Which code the gate measured.** The four runs are of `4ce64e7` against `16e054e`, before review
+round 1.
+In both, the new `OrderTag` mapping shared the Torpor session factory of the order rows (one more tracker
+slot per session, about 8 B, on both sides, so the comparison is unaffected); since round 1 the tag
+stores have a factory of their own and the order rows are back to the catalog earlier notes measured.
+The round also changed how the checked-writes array is released (on failure paths too, and through the
+owner's local); the gate was not re-run for it, the probe was: its table on the final code has the
+same bytes in every cell as the one above.
 
 P50 per round, base `4ce64e7` against head `16e054e`, rounds in run order (base, head, head, base);
 "head / base" is the sum of the head rounds over the sum of the base rounds. Allocated bytes are the
@@ -209,13 +241,15 @@ BenchmarkDotNet figure of each round.
 The clean-flush rows of note 0013, 0 B allocated on both sides in every round; medians of the two
 rounds per side, base → head: `CleanFlushBenchmarks.TorporFlush` 46.66 → 47.36 ns (+1.5%);
 `CleanFlushMatrix` orders at 1 / 100 / 1000 entities 46.77 ns / 1.353 μs / 16.29 μs → 47.64 ns /
-1.416 μs / 16.61 μs (+1.9%, +4.6%, +2.0%), customers 37.06 ns / 601.4 ns / 4.857 μs → 37.64 ns / 612.4 ns /
+1.416 μs / 16.61 μs (+1.9%, +4.6%, +2.0%), customers 37.06 ns / 601.4 ns / 4.857 μs → 37.64 ns /
+612.4 ns /
 4.884 μs (+1.6%, +1.8%, +0.6%), lines 39.33 ns / 666.9 ns / 6.281 μs → 39.29 ns / 679.4 ns / 6.284 μs
 (−0.1%, +1.9%, 0.0%). A clean flush runs neither changed method (it writes nothing and accepts no
 collection), and the rounds of one side differ by up to 5.8% (orders at 100: 1.456 and 1.376 μs on head),
 so the small positive shift on every row is read as the two builds' processes, not as a code effect.
 
-**Allocation.** The rows the two changes touch moved by what the probe predicted: `InsertMany` −0.23 KB at 10 and
+**Allocation.** The rows the two changes touch moved by what the probe predicted: `InsertMany` −0.23
+KB at 10 and
 −2.3 KB at 100 (24 B per order); `UpdateMany` −1.3 KB at 10 and −12.0 KB at 100 (120 B per order).
 The unversioned rows, the controls, the get by id and the clean flush did not move beyond the
 run-to-run variation of the same side's rounds (for example `EfCoreCompiled` `InsertMany` [10]: 141.24
@@ -239,7 +273,8 @@ probe's bytes for one tag update are identical on both commits (112 B at N = 1, 
 | UnversionedUpdateMany [100] / HandWritten | 0.452 | 0.462 | 0.473 | 0.459 |
 | UnversionedLoadModifyFlush / HandWritten | 1.023 | 1.007 | 0.963 | 0.999 |
 
-Head round 1 was slow for the update rows, controls included (for example `UpdateMany.Torpor` [10]: 5.10 ms
+Head round 1 was slow for the update rows, controls included (for example `UpdateMany.Torpor` [10]:
+5.10 ms
 on head round 1, 4.29 ms on head round 2; its control 5.11 and 4.50 ms), which is why the sums above
 reach +7% for rows whose code did not change. The ratios overlap between the sides on every row, so
 **no row got worse beyond the spread, and no time gain is claimed**: the 120 B per update the change
@@ -275,9 +310,10 @@ removes is a few hundred nanoseconds of a 400 μs round trip. `InsertMany` [100]
 
 ```bash
 # the attribution table, no database (net10.0 and net11.0 give the same bytes)
-dotnet test --project tests/Torpor.Tests -c Release -f net10.0 \
+dotnet test --project tests/Torpor.Allocations.Tests -c Release -f net10.0 \
   --treenode-filter "/*/*/WriteAllocationReport/*" -- --output Detailed   # [Explicit]: print to stderr
-dotnet test --project tests/Torpor.Tests -c Release   # includes WriteAllocationTests and BatchWriteChecksTests
+dotnet test --project tests/Torpor.Allocations.Tests -c Release   # the pins
+dotnet test --project tests/Torpor.Tests -c Release   # BatchWriteChecksTests, CheckedBatchExecutionTests
 
 # the gate: base and head in two worktrees, alternating base, head, head, base
 git worktree add ~/torpor-base 4ce64e7   # base: the benchmark rows and the probe, no production change

@@ -68,10 +68,16 @@ public sealed class OrderStores : IDisposable
             new NpgsqlSlimDataSourceBuilder(_connectionString).EnableArrays().Build(),
             source =>
             {
-                var sessions = SessionFactory.Create(NpgsqlProvider.Create(source), AddMappings);
+                var sessions = SessionFactory.Create(
+                    NpgsqlProvider.Create(source),
+                    OrderingMappings.AddTo
+                );
 
                 TorporLoading = new TorporLoading(sessions);
-                TorporTags = new TorporTagStore(sessions);
+
+                // Its own factory: a catalog with one more entity would add a tracker slot to every
+                // session of the order rows, which earlier notes measured without it.
+                TorporTags = TagStoreOver(NpgsqlProvider.Create(source));
 
                 return new TorporOrderStore(sessions);
             }
@@ -91,10 +97,15 @@ public sealed class OrderStores : IDisposable
                 {
                     WriteBatching = WriteBatching.None,
                 },
-                AddMappings
+                OrderingMappings.AddTo
             );
 
-            TorporPerCommandTags = new TorporTagStore(sessions);
+            TorporPerCommandTags = TagStoreOver(
+                NpgsqlProvider.Create(source) with
+                {
+                    WriteBatching = WriteBatching.None,
+                }
+            );
 
             return new TorporOrderStore(sessions);
         });
@@ -188,12 +199,9 @@ public sealed class OrderStores : IDisposable
         }
     }
 
-    /// <summary>The Ordering mappings and the benchmark's own (<see cref="OrderTag"/>).</summary>
-    private static void AddMappings(MappingCatalog catalog)
-    {
-        OrderingMappings.AddTo(catalog);
-        TorporMappings.AddTo(catalog);
-    }
+    /// <summary>A store of the benchmark's own entity (<see cref="OrderTag"/>), over a factory that maps only it.</summary>
+    private static TorporTagStore TagStoreOver(DatabaseProvider provider) =>
+        new(SessionFactory.Create(provider, TorporMappings.AddTo));
 
     // Recursion through finally: a resource that fails to dispose does not leak the rest.
     private static void DisposeFrom(Stack<IDisposable> resources)

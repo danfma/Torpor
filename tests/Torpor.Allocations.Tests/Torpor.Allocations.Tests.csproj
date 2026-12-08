@@ -1,0 +1,53 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The write-allocation gate (benchmark note 0014): what a many-write flush allocates per entity,
+    pinned over a scripted driver, with no database. A project of its own so that the pins depend
+    on the sample domain and on the session's public seams only, and so that it can be told to run
+    fully optimized code.
+  -->
+  <PropertyGroup>
+    <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>Torpor.Allocations.Tests</RootNamespace>
+    <!--
+      Allocations of Tier-0 and of optimized code differ (enregistered structs, devirtualized
+      enumerators), so the pins must not depend on when the tiering promotes a method.
+    -->
+    <TieredCompilation>false</TieredCompilation>
+    <TieredPGO>false</TieredPGO>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="TUnit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Torpor\Torpor.csproj" />
+    <!-- Its binder and the driver's own command objects, which the explicit report separates from Torpor's. -->
+    <ProjectReference Include="..\..\src\Torpor.Npgsql\Torpor.Npgsql.csproj" />
+    <ProjectReference Include="..\..\samples\Ordering\Ordering.Domain\Ordering.Domain.csproj" />
+    <ProjectReference Include="..\..\samples\Ordering\Ordering.Persistence\Ordering.Persistence.csproj" />
+    <ProjectReference
+      Include="..\..\src\Torpor.Generators\Torpor.Generators.csproj"
+      OutputItemType="Analyzer"
+      ReferenceOutputAssembly="false"
+    />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The scripted ADO.NET driver of Torpor.Tests, shared rather than copied. -->
+    <Compile
+      Include="..\Torpor.Tests\Sessions\Fakes\Scripted*.cs"
+      Link="Fakes\%(Filename)%(Extension)"
+    />
+    <Compile
+      Include="..\Torpor.Tests\Sessions\Fakes\ReturningReader.cs"
+      Link="Fakes\ReturningReader.cs"
+    />
+    <Compile
+      Include="..\Torpor.Tests\Conversion\Fakes\InertParameters.cs"
+      Link="Fakes\InertParameters.cs"
+    />
+    <Compile Include="..\Torpor.Tests\Sql\Providers\NoopBinder.cs" Link="Fakes\NoopBinder.cs" />
+  </ItemGroup>
+</Project>

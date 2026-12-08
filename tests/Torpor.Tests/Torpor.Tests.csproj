@@ -19,11 +19,6 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Torpor\Torpor.csproj" />
-    <!-- Its binder and the driver's own command objects, whose cost the write-allocation probe separates from Torpor's. -->
-    <ProjectReference Include="..\..\src\Torpor.Npgsql\Torpor.Npgsql.csproj" />
-    <!-- The sample domain the write-allocation probe flushes (the benchmarks' orders and lines). -->
-    <ProjectReference Include="..\..\samples\Ordering\Ordering.Domain\Ordering.Domain.csproj" />
-    <ProjectReference Include="..\..\samples\Ordering\Ordering.Persistence\Ordering.Persistence.csproj" />
     <ProjectReference Include="..\Torpor.Testing.Publishing\Torpor.Testing.Publishing.csproj" />
     <ProjectReference
       Include="..\..\src\Torpor.Generators\Torpor.Generators.csproj"

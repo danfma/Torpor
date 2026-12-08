@@ -17,7 +17,9 @@ namespace Torpor.Sessions.Writes;
 /// The remembered writes live in an array rented from the shared pool, which the execution gives
 /// back with <see cref="Release"/> once it has verified them: a batch of versioned updates would
 /// otherwise grow a list of about a hundred bytes per write on every flush (benchmark note 0014).
-/// A failed flush that never releases it only leaves the array to the garbage collector.
+/// The execution that owns the struct releases it in a `finally`; only <see cref="Note"/> and
+/// <see cref="Release"/> change which array the struct holds, so a copy passed to a read-only member
+/// never owns it, and releasing twice does nothing.
 /// </remarks>
 internal struct BatchWriteChecks
 {
@@ -55,7 +57,7 @@ internal struct BatchWriteChecks
 
     /// <summary>
     /// Gives the rented array back to the pool, once the execution is done with the remembered
-    /// writes. The struct is empty afterwards; releasing twice, or a batch that remembered nothing,
+    /// writes. The struct is empty afterwards, flags included; releasing twice, or a batch that remembered nothing,
     /// does nothing.
     /// </summary>
     public void Release()
@@ -69,6 +71,8 @@ internal struct BatchWriteChecks
         ArrayPool<CheckedWrite>.Shared.Return(writes, clearArray: true);
         _writes = null;
         _count = 0;
+        _checksRows = false;
+        _returnsVersions = false;
     }
 
     /// <summary>
@@ -77,7 +81,7 @@ internal struct BatchWriteChecks
     /// no more result sets, that write and every later one are recorded as not returned.
     /// </summary>
     /// <param name="reader">The reader of the executed batch.</param>
-    public void ReadVersions(DbDataReader reader)
+    public readonly void ReadVersions(DbDataReader reader)
     {
         var reading = false;
 
@@ -109,7 +113,7 @@ internal struct BatchWriteChecks
     /// <param name="reader">The reader of the executed batch.</param>
     /// <param name="cancellationToken">Cancels the operation.</param>
     /// <returns>A task that completes when every returning write is read.</returns>
-    public async ValueTask ReadVersionsAsync(
+    public readonly async ValueTask ReadVersionsAsync(
         DbDataReader reader,
         CancellationToken cancellationToken
     )
@@ -144,7 +148,7 @@ internal struct BatchWriteChecks
 
     /// <summary>Copies the rows each remembered command of an executed batch affected.</summary>
     /// <param name="batch">The batch, executed; read before it is disposed.</param>
-    public void CaptureAffected(DbBatch batch)
+    public readonly void CaptureAffected(DbBatch batch)
     {
         for (var index = 0; index < _count; index++)
         {
