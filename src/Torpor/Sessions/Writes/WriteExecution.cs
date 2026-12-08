@@ -146,6 +146,7 @@ internal abstract class WriteExecution
     protected static void VerifyReturned(in PendingWrite write, in ReturnedVersion outcome)
     {
         write.Tracker.VerifyAffected(write, outcome.Affected);
+
         write.Tracker.VerifyReturnedVersion(
             write,
             outcome.Affected,

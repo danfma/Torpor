@@ -325,6 +325,7 @@ internal sealed class MappingReader
             generatedCalls.Count == 0
                 ? TorporNames.GenerationNever
                 : GenerationOf(generatedCalls[0], target);
+
         var plainKind = byName ? MemberKind.Field : MemberKind.Property;
         var others = modifiers.Where(modifier => modifier.Method.Name != TorporNames.Generated);
 

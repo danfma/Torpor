@@ -32,3 +32,10 @@ Written on 2026-12-08. **Development notes, not a public claim.**
   (ADR-0016, Decision 4): the version comes back on the write's own `RETURNING`. A write that returns
   a version runs with `ExecuteReader` instead of `ExecuteNonQuery`, which allocates a reader per
   returning command (a batch: one). The size of that difference is not measured.
+- **The choice is per session, not per flush.** `FlushProfile.ReadsVersions` is true as soon as the
+  session tracks any entity type with a generated version, even one only loaded by `Get`. From then
+  on every flush of that session runs the reading executions, including flushes that write only
+  counter-versioned or unversioned entities; those writes still use `ExecuteNonQuery` inside them.
+  Since the Ordering sample's `Customer` maps `xmin`, most of its sessions take this path. The
+  pending `--compare main` run must include this case: a session that loaded a `Customer` and
+  flushes only an `Order`.

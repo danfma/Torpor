@@ -104,7 +104,7 @@ Both are mapping-generator errors, added to `AnalyzerReleases.Unshipped.md`. `Ve
 
 ## Open questions
 
-1. **A timestamp version** (`DateTimeOffset`, `xmin`). `xmin` is decided in ADR-0016. Recommended: not before a real need; PostgreSQL's `xmin` could give a version column for free, but its type and wraparound need their own decision.
+1. **A timestamp or trigger-maintained version** (`DateTimeOffset`, a trigger-set column). Recommended: not before a real need. PostgreSQL's `xmin` is decided in [ADR-0016](0016-database-generated-version.md) (a database-generated `Version<uint>`, equality only, wraparound-safe).
 2. **Bump the owner on a collection change.** Recommended: add it as `OneToMany(...).OptimisticLock(false)`-style opt-in/out only when a model needs it, with the version-only `UPDATE` shape; do not make it the default.
 3. **The lookahead of Decision 3 recomputes dirty checks** of the versioned trackers' loaded entities in a flush of several writes. Recommended: measure it with `--compare main` (load-modify-flush) before optimising; `docs/benchmarks/` records the result if it matters.
 4. **Enforcing the discard after a stale write.** Recommended: keep it documented, not enforced (Decision 4); revisit if a user reports silent re-staling.

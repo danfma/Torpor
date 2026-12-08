@@ -539,6 +539,7 @@ internal sealed class PersistenceEmitter
     private void WriteAcceptGeneratedVersion()
     {
         _code.Line(InheritDoc);
+
         _code.Open(
             $"static void {Contract}.AcceptGeneratedVersion({_map.EntityType} entity, uint version)"
         );

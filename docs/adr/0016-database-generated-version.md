@@ -262,7 +262,7 @@ Names are binding unless a file's conventions force a different form. Each rule 
 Order rule: the runtime that reads returned versions (slice 4) lands before the generator emits a working generated version (slice 5). That way no pushed state can run a generated-version entity with a pipeline that ignores `RETURNING`.
 
 1. **`test(reference)`: NHibernate generated version.** Adds the reference tests of Decision 7. It changes no product code.
-2. **`feat(mapping)!`: `VersionGeneration`, `VersionMapping<T>`, TORP0056–0047.**
+2. **`feat(mapping)!`: `VersionGeneration`, `VersionMapping<T>`, TORP0056–0058.**
    - DSL types, generator reading and diagnostics with their precedence, the TORP0038 change, and `AnalyzerReleases.Unshipped.md`.
    - Until slice 5, a *valid* generated version is reported as TORP0056 through the same descriptor, whose message is parameterized: its last argument holds the reason, here "generated versions are not implemented yet". A second descriptor with the same id would upset release tracking. So nothing can build an entity with a half-working version, and the build stays green. The generator test that asserts this is replaced in slice 5.
    - Tests: the generator diagnostics of Decision 7.

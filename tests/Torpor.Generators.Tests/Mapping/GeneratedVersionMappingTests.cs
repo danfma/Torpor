@@ -2,6 +2,8 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
+using Torpor.Generators.Mapping.Reading;
+using Torpor.Mapping;
 
 namespace Torpor.Generators.Tests.Mapping;
 
@@ -45,6 +47,16 @@ public sealed class GeneratedVersionMappingTests
 
         await Assert.That(Ids(run)).IsEmpty();
         await Assert.That(Problems(output)).IsEmpty();
+    }
+
+    [Test]
+    public async Task TheGeneratorConstantsMatchTheRuntimeVersionGeneration()
+    {
+        var never = VersionGeneration.Never;
+        var always = VersionGeneration.Always;
+
+        await Assert.That((int)never).IsEqualTo(TorporNames.GenerationNever);
+        await Assert.That((int)always).IsEqualTo(TorporNames.GenerationAlways);
     }
 
     [Test]

@@ -250,9 +250,7 @@ public sealed class VersionReadingTests
     [Test]
     [Arguments(false)]
     [Arguments(true)]
-    public async Task AStaleUpdateInABatchThrowsStaleBeforeTheMissingVersionOfAnEarlierWrite(
-        bool asynchronous
-    )
+    public async Task AStaleUpdateInABatchThrowsStaleBeforeItsOwnMissingVersion(bool asynchronous)
     {
         var scene = new Scene(WriteKind.Update, WriteKind.Update);
 
