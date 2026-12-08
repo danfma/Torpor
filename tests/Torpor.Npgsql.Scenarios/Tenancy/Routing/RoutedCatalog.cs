@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Torpor.Npgsql.Scenarios.Topics;
 using Torpor.Sessions;
 using Torpor.Sessions.MultiTenancy;
@@ -22,15 +23,21 @@ internal static class RoutedCatalog
 
     /// <summary>A factory compiled once against <paramref name="template"/> and routed per tenant.</summary>
     public static SessionFactory Factory(DatabaseProvider template, params TenantRoute[] routes) =>
-        SessionFactory.Create(
+        Factory(
             template,
             AddTo,
-            TenantIsolation.Database(
-                TenantRoutes.From(
-                    Array.ConvertAll(routes, route =>
-                        System.Collections.Generic.KeyValuePair.Create(route.Tenant, route.Provider)
-                    )
-                )
-            )
+            Array.ConvertAll(routes, route => KeyValuePair.Create(route.Tenant, route.Provider))
+        );
+
+    /// <summary>A routed factory over explicit tenant-to-provider registrations.</summary>
+    public static SessionFactory Factory(
+        DatabaseProvider template,
+        Action<MappingCatalog> register,
+        params KeyValuePair<TenantIdentifier, DatabaseProvider>[] routes
+    ) =>
+        SessionFactory.Create(
+            template,
+            register,
+            TenantIsolation.Database(TenantRoutes.From(routes))
         );
 }
