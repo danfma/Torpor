@@ -2,7 +2,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Microsoft.CodeAnalysis.Text;
 using Torpor.Generators.Contexts.Queries;
-using Torpor.Generators.Contexts.Queries.Hql;
+using Torpor.Generators.Contexts.Queries.Expressions;
 using Torpor.Generators.Contexts.Queries.Sql;
 using Torpor.Generators.Pipeline;
 
@@ -16,7 +16,7 @@ namespace Torpor.Generators.Contexts;
 internal sealed class QueryBinder(
     string contextName,
     ContextEntity repositoryEntity,
-    IReadOnlyList<ContextEntity> aggregates,
+    IReadOnlyDictionary<string, ContextEntity> sources,
     IReadOnlyList<ContextEntity> mapped,
     List<PipelineDiagnostic> diagnostics
 )
@@ -69,9 +69,9 @@ internal sealed class QueryBinder(
         method.Kind switch
         {
             QueryKind.Signature => CriteriaBody(method, SignaturePlan(method, problems), problems),
-            QueryKind.Hql => CriteriaBody(
+            QueryKind.Query => CriteriaBody(
                 method,
-                HqlTranslator.Translate(method, contextName, aggregates, problems),
+                QueryTranslator.Translate(method, contextName, sources, problems),
                 problems
             ),
             _ => SqlBody(method, SqlTemplate.Expand(method, mapped, problems), problems),
@@ -304,16 +304,33 @@ internal sealed class QueryBinder(
             return at;
         }
 
-        if (problem.Position < 0 || method.QuerySpan is not { } literal || method.QueryOffset < 0)
+        var piece = method.QueryPieces.FirstOrDefault(candidate =>
+            problem.Position >= candidate.ValueStart
+            && problem.Position <= candidate.ValueStart + candidate.ValueLength
+        );
+
+        if (problem.Position < 0 || method.QuerySpan is not { } argument || piece is null)
         {
             return method.QuerySpan ?? method.MethodSpan;
         }
 
-        var start = literal.Span.Start + method.QueryOffset + problem.Position;
+        // A piece with escapes is reported whole; an exact one at the problem's own characters.
+        var span = piece.IsExact
+            ? new TextSpan(
+                piece.SourceStart + problem.Position - piece.ValueStart,
+                System.Math.Max(
+                    System.Math.Min(
+                        problem.Length,
+                        piece.ValueStart + piece.ValueLength - problem.Position
+                    ),
+                    1
+                )
+            )
+            : new TextSpan(piece.SourceStart, piece.SourceLength);
 
-        return literal with
+        return argument with
         {
-            Span = new TextSpan(start, System.Math.Max(problem.Length, 1)),
+            Span = span,
         };
     }
 

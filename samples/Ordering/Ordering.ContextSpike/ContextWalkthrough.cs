@@ -74,10 +74,10 @@ internal static class ContextWalkthrough
             Expect(
                 largeOrders.Any(order => order.Id == large)
                     && largeOrders.All(order => order.Total.Amount > 1000m),
-                "HQL query LargeOrders filters by status and amount"
+                "[Query] LargeOrders filters by status and amount"
             );
             Console.WriteLine(
-                $"HQL LargeOrders: {largeOrders.Count} order(s), first {largeOrders[0].Number.Value}"
+                $"[Query] LargeOrders: {largeOrders.Count} order(s), first {largeOrders[0].Number.Value}"
             );
 
             var atLeast = await CountThroughPort(db.Orders, 5000m);

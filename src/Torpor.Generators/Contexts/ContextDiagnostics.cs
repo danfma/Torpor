@@ -64,16 +64,16 @@ internal static class ContextDiagnostics
         "Parameter '{0}' of '{1}' is not used by its query"
     );
 
-    public static readonly DiagnosticDescriptor HqlSyntax = Error(
+    public static readonly DiagnosticDescriptor QuerySyntax = Error(
         "TORP0109",
-        "HQL syntax error",
-        "HQL: {0}"
+        "Query syntax error",
+        "Query: {0}"
     );
 
-    public static readonly DiagnosticDescriptor HqlUnknownEntity = Error(
+    public static readonly DiagnosticDescriptor QueryUnknownSource = Error(
         "TORP0110",
-        "HQL entity is not an aggregate of the context",
-        "HQL: '{0}' is not an aggregate of '{1}'; known: {2}"
+        "Query source is not a repository of the context",
+        "Query: '{0}' is not a repository of '{1}'; known: {2}"
     );
 
     public static readonly DiagnosticDescriptor ComponentCompared = Error(
@@ -92,6 +92,18 @@ internal static class ContextDiagnostics
         "TORP0113",
         "Member cannot be queried",
         "{0}: '{1}' is a database-generated version and cannot be compared (ADR-0016)"
+    );
+
+    public static readonly DiagnosticDescriptor QueryUnknownIdentifier = Error(
+        "TORP0114",
+        "Identifier is neither the range variable nor a parameter",
+        "Query: '{0}' is neither the range variable '{1}' nor a parameter of '{2}'"
+    );
+
+    public static readonly DiagnosticDescriptor QueryUnsupported = Error(
+        "TORP0115",
+        "Query construct the criteria runtime cannot run",
+        "Query: {0} is not supported yet{1}"
     );
 
     private static DiagnosticDescriptor Error(string id, string title, string message) =>

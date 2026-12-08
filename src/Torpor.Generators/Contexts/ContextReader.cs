@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using Microsoft.CodeAnalysis;
@@ -17,7 +18,7 @@ internal static class ContextReader
 {
     public const string AggregateAttribute = "Torpor.Contexts.AggregateAttribute";
 
-    private const string HqlAttribute = "Torpor.Contexts.HqlAttribute";
+    private const string QueryAttribute = "Torpor.Contexts.QueryAttribute";
     private const string SqlAttribute = "Torpor.Contexts.SqlAttribute";
 
     private static readonly SymbolDisplayFormat TypeFormat =
@@ -110,13 +111,10 @@ internal static class ContextReader
         var kind = query.Kind ?? QueryKind.Signature;
         var text = query.Attribute?.ConstructorArguments.FirstOrDefault().Value as string;
 
-        var literal =
-            query.Attribute?.ApplicationSyntaxReference?.GetSyntax(cancellationToken)
-                is AttributeSyntax { ArgumentList.Arguments.Count: > 0 } attributeSyntax
-            && attributeSyntax.ArgumentList.Arguments[0].Expression
-                is LiteralExpressionSyntax expression
-                ? expression.Token
-                : (SyntaxToken?)null;
+        var argument = query.Attribute?.ApplicationSyntaxReference?.GetSyntax(cancellationToken)
+            is AttributeSyntax { ArgumentList.Arguments.Count: > 0 } attributeSyntax
+            ? attributeSyntax.ArgumentList.Arguments[0].Expression
+            : null;
 
         var (shape, resultType, resultIdentity) = ResultOf(method.ReturnType);
 
@@ -146,15 +144,15 @@ internal static class ContextReader
             kind,
             text,
             SourceSpan.Of(syntax.Identifier),
-            literal is { } token ? SourceSpan.Of(token) : null,
-            literal is { } exact ? OffsetOf(exact) : -1
+            argument is null ? null : SourceSpan.Of(argument),
+            EquatableArray.From(argument is null ? [] : PiecesOf(argument))
         );
     }
 
     private static QueryKind? KindOf(AttributeData attribute) =>
         attribute.AttributeClass?.ToDisplayString() switch
         {
-            HqlAttribute => QueryKind.Hql,
+            QueryAttribute => QueryKind.Query,
             SqlAttribute => QueryKind.Sql,
             _ => null,
         };
@@ -216,8 +214,44 @@ internal static class ContextReader
     }
 
     /// <summary>
+    /// How the attribute argument's value maps back to the source: one piece per string literal of
+    /// a literal or a <c>+</c> concatenation of literals, in value order.
+    /// </summary>
+    private static List<QueryPiece> PiecesOf(ExpressionSyntax argument)
+    {
+        var pieces = new List<QueryPiece>();
+        var start = 0;
+
+        foreach (var token in LiteralsOf(argument))
+        {
+            var offset = OffsetOf(token);
+            var length = token.ValueText.Length;
+
+            pieces.Add(
+                offset < 0
+                    ? new QueryPiece(start, length, token.SpanStart, token.Span.Length, false)
+                    : new QueryPiece(start, length, token.SpanStart + offset, length, true)
+            );
+
+            start += length;
+        }
+
+        return pieces;
+    }
+
+    private static IEnumerable<SyntaxToken> LiteralsOf(ExpressionSyntax expression) =>
+        expression switch
+        {
+            LiteralExpressionSyntax literal => [literal.Token],
+            BinaryExpressionSyntax binary when binary.IsKind(SyntaxKind.AddExpression) =>
+                LiteralsOf(binary.Left).Concat(LiteralsOf(binary.Right)),
+            ParenthesizedExpressionSyntax parenthesized => LiteralsOf(parenthesized.Expression),
+            _ => [],
+        };
+
+    /// <summary>
     /// Where the value starts in a literal token, when every character of the value is one
-    /// character of the token (no escapes); -1 otherwise.
+    /// character of the token (no escapes, single-line); -1 otherwise.
     /// </summary>
     private static int OffsetOf(SyntaxToken token)
     {
@@ -226,7 +260,10 @@ internal static class ContextReader
 
         if (text.StartsWith("\"\"\"", System.StringComparison.Ordinal))
         {
-            return -1;
+            var quotes = text.TakeWhile(character => character == '"').Count();
+            var singleLine = text.IndexOf('\n') < 0;
+
+            return singleLine && text.Length - (2 * quotes) == value.Length ? quotes : -1;
         }
 
         var opening = text.StartsWith("@", System.StringComparison.Ordinal) ? 2 : 1;

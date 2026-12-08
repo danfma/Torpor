@@ -32,32 +32,53 @@ public sealed partial class BrokenSession
         public partial Task<List<Order>> FindByNumber(OrderNumber number);
 
         // A return type the query cannot produce: it reads orders.
-        [Hql("from Order o where o.Status = :status")]
+        [Query("from o in Orders where o.Status == status select o")]
         public partial ValueTask<IList<Customer>> CustomersByStatus(OrderStatus status);
 
-        // HQL syntax error.
-        [Hql("from Order o where o.Status = :status order o.PlacedAt")]
+        // Query syntax error (Roslyn's own diagnostic).
+        [Query("from o in Orders where o.Status == status orderby o.PlacedAt select")]
         public partial ValueTask<IList<Order>> SyntaxError(OrderStatus status);
 
-        // HQL unknown property.
-        [Hql("from Order o where o.Stauts = :status")]
-        public partial ValueTask<IList<Order>> UnknownHqlProperty(OrderStatus status);
+        // Query: an unknown property.
+        [Query("from o in Orders where o.Stauts == status select o")]
+        public partial ValueTask<IList<Order>> UnknownProperty(OrderStatus status);
 
-        // HQL: a component compared as a whole (the spike's original example, o.Total > :minimum).
-        [Hql("from Order o where o.Total > :minimum")]
+        // Query: a component compared as a whole.
+        [Query("from o in Orders where o.Total > minimum select o")]
         public partial ValueTask<IList<Order>> ComponentCompared(decimal minimum);
 
-        // HQL: an entity that is not an aggregate of the context.
-        [Hql("from OrderLine l where l.Quantity > :minimum")]
-        public partial ValueTask<IList<Order>> NotAnAggregate(int minimum);
+        // Query: a source that is not a repository of the context (the entity type name).
+        [Query("from o in Order where o.Status == status select o")]
+        public partial ValueTask<IList<Order>> NotARepository(OrderStatus status);
 
-        // HQL: a literal, outside the subset.
-        [Hql("from Order o where o.Total.Amount > 100")]
-        public partial ValueTask<IList<Order>> LiteralOutsideSubset();
+        // Query: a literal.
+        [Query("from o in Orders where o.Total.Amount > 100m select o")]
+        public partial ValueTask<IList<Order>> LiteralRefused();
 
-        // HQL: a parameter of the wrong type, a parameter the method does not have, and one it does not use.
-        [Hql("from Order o where o.Total.Amount > :minimum and o.Status = :status")]
-        public partial ValueTask<IList<Order>> WrongHqlParameter(int minimum, string unused);
+        // Query: a wrong parameter type, an identifier that is no parameter, and an unused parameter.
+        [Query("from o in Orders where o.Total.Amount > minimum && o.Status == statsu select o")]
+        public partial ValueTask<IList<Order>> WrongParameters(int minimum, OrderStatus status);
+
+        // Query: clauses criteria cannot run, each named.
+        [Query("from o in Orders join c in Customers on o.CustomerId equals c.Id select o")]
+        public partial ValueTask<IList<Order>> JoinRefused();
+
+        [Query("from o in Orders select new { o.Number }")]
+        public partial ValueTask<IList<Order>> ProjectionRefused();
+
+        [Query("from o in Orders where o.Notes.StartsWith(prefix) select o")]
+        public partial ValueTask<IList<Order>> MethodCallRefused(string prefix);
+
+        [Query("from o in Orders group o by o.Status into g select g")]
+        public partial ValueTask<IList<Order>> GroupRefused();
+
+        // Query: an exact location inside a concatenation of literals.
+        [Query("from o in Orders " + "where o.PlacedOn == since " + "select o")]
+        public partial ValueTask<IList<Order>> ConcatenatedLocation(DateTimeOffset since);
+
+        // Query: a raw string literal, single line, still located exactly.
+        [Query("""from o in Orders where o.Numbr == number select o""")]
+        public partial ValueTask<IList<Order>> RawLocation(OrderNumber number);
 
         // SQL: an unknown entity in a placeholder.
         [Sql("SELECT {Ordr.*} FROM {Ordr}")]

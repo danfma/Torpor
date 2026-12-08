@@ -3,32 +3,38 @@
 - **Status:** Spike, for the owner to decide (2026-12-08). Not an ADR, and not meant to be merged as it is.
 - **Branch:** `spike/session-context` (from `main` 9fae5d7).
 - **Answers:** the owner's idea of 2026-12-08 (a partial context that lists entities through an
-  attribute, a typed repository per root, partial methods with queries, HQL in an attribute) and
+  attribute, a typed repository per root, partial methods with queries, a query language in an
+  attribute) and
   the two owner directions of 2026-12-05 (specification §8, items 7 and 8: typed per-entity
   accessors, and native SQL that names entities and properties).
 - **Run it:** `scripts/test-context-spike.sh` (Native AOT, then JIT, against PostgreSQL in Docker
   or `TORPOR_TEST_PG`). See the errors: `dotnet build samples/Ordering/Ordering.Persistence -p:SpikeErrors=true`.
+- **Follow-up (2026-12-08):** the owner asked for a "more LINQ" syntax (`from … select …`) instead of
+  HQL. The `[Hql]` subset is replaced by `[Query]`, a C# query expression parsed with Roslyn
+  (section 4). The HQL code is kept in the history (commit 7df68b0), and its sizing in section 4b.
 
 ## Summary
 
 [Certain] The prototype compiles and runs end to end against PostgreSQL 18, under the JIT and as
 a Native AOT binary with no IL warning. Every query kind the owner described works: typed `Get`,
-`Add`, `Delete`, a query derived from the method signature, a query in an HQL subset, a query in
+`Add`, `Delete`, a query derived from the method signature, a C# query expression in `[Query]`, a query in
 native SQL with mapped-name placeholders, a method written by hand in the same partial class, and
 a domain port implemented by the generated repository.
 
-[Certain] No new execution path was needed. Signature and HQL queries become criteria queries
+[Certain] No new execution path was needed. Signature and `[Query]` queries become criteria queries
 (ADR-0011) over the generated `<Stem>Columns`. SQL queries become `CreateSQLQuery($"…")` (ADR-0006)
 with holes, and `AddEntity<T>()` for entities. The runtime gained only a base class and three
 attributes (97 lines, `src/Torpor/Contexts`).
 
-[Certain] The HQL subset cost about 450 code lines (lexer, parser, translator). The SQL placeholders
-cost about 210. What they share, reading the context and partial methods, binding and emitting,
-cost about 760. HQL is cheap only while it maps onto criteria. Joins, `select`, aggregates and
-subqueries all need runtime work that criteria does not have today (section 4).
+[Certain] The C# query syntax costs 366 code lines, one translator over Roslyn's tree, against 508
+for the hand-written HQL lexer, parser and translator (both counted after formatting, section 4.1).
+Roslyn removed the lexer and parser entirely (338 lines); binding its richer tree costs more than
+binding HQL's. Any query language here is cheap only while it maps onto criteria: joins, `select`,
+aggregates and subqueries all need runtime work that criteria does not have today (sections 4 and 4b).
 
-**Recommendation:** ship the context with signature queries and SQL placeholders first. Add HQL as
-a second slice, scoped to what criteria can run, and grow it only together with criteria (section 5).
+**Recommendation:** ship the context with signature queries and SQL placeholders first. Add
+`[Query]` (C# query syntax, not HQL) as a second slice, scoped to what criteria can run, and grow
+it only together with criteria (section 5).
 
 ## 1. The API as the user writes it
 
@@ -62,8 +68,11 @@ public sealed partial class OrderingSession
             CancellationToken cancellationToken = default
         );
 
-        // 2. In the HQL subset, translated to a criteria query at compile time.
-        [Hql("from Order o where o.Status = :status and o.Total.Amount > :minimum order by o.PlacedAt desc")]
+        // 2. A C# query expression in a string, parsed by Roslyn, translated to criteria at compile
+        //    time. `status` and `minimum` are the method parameters, by their bare names.
+        [Query(
+            "from o in Orders where o.Status == status && o.Total.Amount > minimum orderby o.PlacedAt descending select o"
+        )]
         public partial ValueTask<IList<Order>> LargeOrders(
             OrderStatus status,
             decimal minimum,
@@ -178,7 +187,7 @@ partial class OrderingSession : Torpor.Contexts.SessionContext
                 .Where(OrderColumns.Status.Eq(@status))
                 .ListAsync(@cancellationToken);
 
-        // HQL query.
+        // [Query] (C# query syntax).
         public partial ValueTask<IList<Order>> LargeOrders(OrderStatus @status, decimal @minimum, CancellationToken @cancellationToken) =>
             Session.Query<Order>()
                 .Where(Restrictions.And(OrderColumns.Status.Eq(@status), OrderColumns.TotalAmount.Gt(@minimum)))
@@ -211,11 +220,13 @@ partial class OrderingSession : Torpor.Contexts.SessionContext
   the root, ignoring case: `status`, `number`, `customerId` (a reference's key) or `totalAmount`
   (a component's member). Each parameter is an equality filter, and the filters are joined by AND.
   The method name is never parsed, so `FindByStatus`, `Placed` or `Whatever` all behave the same.
-- **HQL subset.** The grammar is `from Entity [as] alias [where …] [order by path [asc|desc], …]`.
-  Paths go through the alias (`o.Status`, and `o.Total.Amount` for a component member). The
-  comparisons are `= <> != < <= > >=`, plus `is [not] null`. Conditions combine with
-  `and`/`or`/`not` and parentheses. Values are always named parameters (`:name`), never literals.
-  Keywords ignore case, and the name after `from` or after a dot may be a keyword (`Order`).
+- **`[Query]`, C# query syntax.** The grammar is C#'s own:
+  `from o in Orders [where …]* [orderby path [ascending|descending], …] select o`. The source is a
+  repository property of the context. Paths go through the range variable (`o.Status`, and
+  `o.Total.Amount` for a component member). The comparisons are `== != < <= > >=`, either way
+  round (`minimum < o.Total.Amount` is mirrored), plus `== null` and `!= null`. Conditions combine
+  with `&&`, `||`, `!` and parentheses. Values are method parameters by their bare names. Section 4
+  lists what is refused.
 - **SQL placeholders.** The SQL itself is never parsed: the generator recognizes only placeholders,
   `:name` parameters, string literals and `--` comments.
   - `{Order}` becomes the table, and `{Order o}` the table with the alias `o`.
@@ -225,62 +236,75 @@ partial class OrderingSession : Torpor.Contexts.SessionContext
   - `:name` binds the method parameter `name`, while `::` stays a cast. `{{` and `}}` are literal braces.
   - Any mapped entity of the assembly can be named, not only an aggregate, because SQL joins
     child tables freely.
-- **Parameters.** Every `:name` must be a method parameter (TORP0107), every method parameter must
-  be used (TORP0108), and its type must be the column's domain type (TORP0104). HQL checks the type
-  through the column descriptor. SQL does not check it, because a hole's column is unknown without
+- **Parameters.** In `[Sql]`, every `:name` must be a method parameter (TORP0107). In `[Query]`,
+  every identifier other than the range variable must be one (TORP0114). Every method parameter
+  must be used (TORP0108), and in `[Query]` its type must be the column's domain type (TORP0104).
+  `[Query]` checks the type through the column descriptor. SQL does not check it, because a hole's column is unknown without
   parsing the SQL. The runtime then binds the hole through the registered value conversions.
 
 ## 2. The compile errors, verbatim
 
 They come from `samples/Ordering/Ordering.Persistence/SpikeErrors/BrokenSession.cs`, built with
-`-p:SpikeErrors=true`. Each error is located on the parameter, the method name, or the exact
-offending token inside the query string (line, column). A query string with escapes, or a raw
-string literal, is located on the whole literal (section 6).
+`-p:SpikeErrors=true`, after the `[Query]` follow-up. Each error is located on the parameter, the
+method name, or the exact offending token inside the query string (line, column), including inside
+a concatenation of literals and a single-line raw string (section 4.2).
 
 ```text
 BrokenSession.cs(14,2): error TORP0100: 'Ordering.Domain.Orders.OrderNote' is listed as an aggregate of 'BrokenSession' but has no ClassMapping in this assembly; the context must live in the assembly of its mappings
-BrokenSession.cs(20,60): error TORP0103: Parameter 'state' of 'FindByState' matches no mapped member of 'Order', so it cannot be an equality filter; the members are: id, number, status, notes, placedAt, version, totalAmount, totalCurrency, customerId
-BrokenSession.cs(23,61): error TORP0104: Parameter 'status' is 'string', but 'Order.Status' compares with 'Ordering.Domain.Orders.OrderStatus'
-BrokenSession.cs(26,42): error TORP0101: 'FindByNumber' returns 'System.Threading.Tasks.Task<System.Collections.Generic.List<Ordering.Domain.Orders.Order>>', which a repository query cannot produce; return ValueTask<IList<Order>>, ValueTask<Order?>, ValueTask<Order>, ValueTask<long> (count) or ValueTask<bool> (exists)
-BrokenSession.cs(30,51): error TORP0102: 'CustomersByStatus' returns 'Ordering.Domain.Customers.Customer' rows, but its query reads 'Ordering.Domain.Orders.Order'
-BrokenSession.cs(33,59): error TORP0109: HQL: expected 'by' but found 'o'
-BrokenSession.cs(37,34): error TORP0106: HQL: 'Order' has no mapped member 'Stauts'; the members are: Id, Number, Status, Notes, PlacedAt, Version, Total.Amount, Total.Currency, CustomerId
-BrokenSession.cs(41,34): error TORP0111: HQL: 'Total' is a component; compare one of its members: Total.Amount, Total.Currency
-BrokenSession.cs(45,20): error TORP0110: HQL: 'OrderLine' is not an aggregate of 'BrokenSession'; known: Order
-BrokenSession.cs(49,51): error TORP0109: HQL: the literal 100 is outside the supported subset; bind a parameter (:name) instead
-BrokenSession.cs(53,51): error TORP0104: Parameter 'minimum' is 'int', but 'Order.Total.Amount' compares with 'decimal'
-BrokenSession.cs(53,75): error TORP0107: ':status' is not a parameter of 'WrongHqlParameter'
-BrokenSession.cs(54,79): error TORP0108: Parameter 'unused' of 'WrongHqlParameter' is not used by its query
-BrokenSession.cs(57,22): error TORP0105: SQL placeholder '{Ordr.*}' names no mapped entity or alias; known: Customer, OrderLine, Order
-BrokenSession.cs(61,49): error TORP0106: SQL: 'Order' has no mapped member 'PlacedOn'; the members are: Id, Number, Status, Notes, PlacedAt, Version, Total.Amount, Total.Currency, CustomerId
-BrokenSession.cs(69,107): error CS1503: Argumento 1: não é possível converter de "Ordering.Domain.Customers.CustomerId" para "Ordering.Domain.Orders.OrderId"
+BrokenSession.cs(21,13): error TORP0103: Parameter 'state' of 'FindByState' matches no mapped member of 'Order', so it cannot be an equality filter; the members are: id, number, status, notes, placedAt, version, totalAmount, totalCurrency, customerId
+BrokenSession.cs(27,13): error TORP0104: Parameter 'status' is 'string', but 'Order.Status' compares with 'Ordering.Domain.Orders.OrderStatus'
+BrokenSession.cs(32,42): error TORP0101: 'FindByNumber' returns 'System.Threading.Tasks.Task<System.Collections.Generic.List<Ordering.Domain.Orders.Order>>', which a repository query cannot produce; return ValueTask<IList<Order>>, ValueTask<Order?>, ValueTask<Order>, ValueTask<long> (count) or ValueTask<bool> (exists)
+BrokenSession.cs(36,51): error TORP0102: 'CustomersByStatus' returns 'Ordering.Domain.Customers.Customer' rows, but its query reads 'Ordering.Domain.Orders.Order'
+BrokenSession.cs(39,84): error TORP0109: Query: CS1733: Expected expression
+BrokenSession.cs(43,40): error TORP0106: Query: 'Order' has no mapped member 'Stauts'; the members are: Id, Number, Status, Notes, PlacedAt, Version, Total.Amount, Total.Currency, CustomerId
+BrokenSession.cs(47,40): error TORP0111: Query: 'Total' is a component; compare one of its members: Total.Amount, Total.Currency
+BrokenSession.cs(51,27): error TORP0110: Query: 'Order' is not a repository of 'BrokenSession'; known: Orders
+BrokenSession.cs(55,57): error TORP0115: Query: the literal 100m is not supported yet; pass it as a method parameter
+BrokenSession.cs(59,57): error TORP0104: Parameter 'minimum' is 'int', but 'Order.Total.Amount' compares with 'decimal'
+BrokenSession.cs(59,80): error TORP0114: Query: 'statsu' is neither the range variable 'o' nor a parameter of 'WrongParameters'
+BrokenSession.cs(60,77): error TORP0108: Parameter 'status' of 'WrongParameters' is not used by its query
+BrokenSession.cs(63,34): error TORP0115: Query: 'join' is not supported yet; the criteria runtime has no joins
+BrokenSession.cs(66,41): error TORP0115: Query: the projection 'select new { o.Number }' is not supported yet; select the range variable ('select o')
+BrokenSession.cs(69,40): error TORP0115: Query: the method call 'o.Notes.StartsWith(prefix)' is not supported yet
+BrokenSession.cs(72,34): error TORP0115: Query: 'group' is not supported yet; the criteria runtime has no aggregates
+BrokenSession.cs(76,45): error TORP0106: Query: 'Order' has no mapped member 'PlacedOn'; the members are: Id, Number, Status, Notes, PlacedAt, Version, Total.Amount, Total.Currency, CustomerId
+BrokenSession.cs(80,42): error TORP0106: Query: 'Order' has no mapped member 'Numbr'; the members are: Id, Number, Status, Notes, PlacedAt, Version, Total.Amount, Total.Currency, CustomerId
+BrokenSession.cs(84,22): error TORP0105: SQL placeholder '{Ordr.*}' names no mapped entity or alias; known: Customer, OrderLine, Order
+BrokenSession.cs(88,49): error TORP0106: SQL: 'Order' has no mapped member 'PlacedOn'; the members are: Id, Number, Status, Notes, PlacedAt, Version, Total.Amount, Total.Currency, CustomerId
+BrokenSession.cs(97,33): error CS1503: Argumento 1: não é possível converter de "Ordering.Domain.Customers.CustomerId" para "Ordering.Domain.Orders.OrderId"
 ```
 
 The queries behind these errors:
 
 | Line | Declaration |
 |---|---|
-| 20 | `FindByState(OrderStatus state, …)`, a signature query |
-| 23 | `FindByStatus(string status, …)`, a signature query |
-| 26 | `Task<List<Order>> FindByNumber(OrderNumber number)` |
-| 30 | `[Hql("from Order o where o.Status = :status")] ValueTask<IList<Customer>> …` |
-| 33 | `[Hql("from Order o where o.Status = :status order o.PlacedAt")]` |
-| 37 | `[Hql("from Order o where o.Stauts = :status")]` |
-| 41 | `[Hql("from Order o where o.Total > :minimum")]`, the brief's own example (section 4.4) |
-| 45 | `[Hql("from OrderLine l where l.Quantity > :minimum")]` |
-| 49 | `[Hql("from Order o where o.Total.Amount > 100")]` |
-| 53–54 | `[Hql("from Order o where o.Total.Amount > :minimum and o.Status = :status")] …(int minimum, string unused)` |
-| 57 | `[Sql("SELECT {Ordr.*} FROM {Ordr}")]` |
-| 61 | `[Sql("SELECT {o.*} FROM {Order o} WHERE {o.PlacedOn} > :since")]` |
-| 69 | `session.Orders.GetAsync(customerId)`: a plain C# error, because the generated `Get` is typed |
+| 21 | `FindByState(OrderStatus state, …)`, a signature query |
+| 27 | `FindByStatus(string status, …)`, a signature query |
+| 32 | `Task<List<Order>> FindByNumber(OrderNumber number)` |
+| 36 | `[Query("from o in Orders where o.Status == status select o")] ValueTask<IList<Customer>> …` |
+| 39 | `[Query("from o in Orders where o.Status == status orderby o.PlacedAt select")]`: Roslyn's own CS1733 |
+| 43 | `[Query("from o in Orders where o.Stauts == status select o")]` |
+| 47 | `[Query("from o in Orders where o.Total > minimum select o")]`, the brief's example (section 4b.4) |
+| 51 | `[Query("from o in Order where …")]`: the entity type name is not a source |
+| 55 | `[Query("from o in Orders where o.Total.Amount > 100m select o")]` |
+| 59–60 | `[Query("from o in Orders where o.Total.Amount > minimum && o.Status == statsu select o")] …(int minimum, OrderStatus status)` |
+| 63 | `join c in Customers on o.CustomerId equals c.Id` |
+| 66 | `select new { o.Number }` |
+| 69 | `where o.Notes.StartsWith(prefix)` |
+| 72 | `group o by o.Status into g select g` |
+| 76 | `[Query("from o in Orders " + "where o.PlacedOn == since " + "select o")]`: column 45 is `o.PlacedOn`, in the second literal |
+| 80 | `[Query("""from o in Orders where o.Numbr == number select o""")]`: column 42 is `o.Numbr` |
+| 84 | `[Sql("SELECT {Ordr.*} FROM {Ordr}")]` |
+| 88 | `[Sql("SELECT {o.*} FROM {Order o} WHERE {o.PlacedOn} > :since")]` |
+| 97 | `session.Orders.GetAsync(customerId)`: a plain C# error, because the generated `Get` is typed |
 
 Design points shown by these errors:
 
 - A method with an error gets a generated body that throws `NotSupportedException`. The build
   then shows only the Torpor error, not also CS8795 ("partial method must have an implementation").
-- A syntax or resolution error stops that query's translation at the first problem. Parameter
-  problems accumulate instead (line 53: three errors, one query).
-- The spike uses ids TORP0100 to TORP0113, a range nothing on the main line uses, to stay clear of
+- A syntax error, an unsupported clause or an unknown member stops that query's translation.
+  Identifier and parameter problems accumulate instead (lines 59–60: three errors, one query).
+- The spike uses ids TORP0100 to TORP0115, a range nothing on the main line uses, to stay clear of
   parallel work. Real ids would be assigned at implementation time.
 
 ## 3. Design decisions the prototype had to take
@@ -413,15 +437,160 @@ roughly 20 lines in the binder.
 Choices made:
 - `Get`, `GetAsync`, `Add`, `Delete`, `Query()`, `FlushAsync` and `BeginTransactionAsync` are the
   session's names;
-- `[Hql]` is HQL's own name;
+- `[Query]` is neutral: the text is a C# query expression, so neither `[Hql]` nor `[Linq]` fits (the first iteration's `[Hql]` was HQL's own name);
 - `[Sql]` stands for NHibernate's `<sql-query>` named queries.
 
 New names with no NHibernate analogue: `SessionContext`, `[Aggregate]` and `<Entity>Repository`.
 NHibernate has no generated repositories, so these come from DDD and Spring, as the owner described.
 
-## 4. HQL sizing, with numbers
+## 4. C# query syntax in `[Query]` (follow-up, replaces the HQL subset)
 
-### 4.1 What the subset cost
+The owner asked for a "more LINQ" syntax, `from` first and `select` last. The supervisor's
+hypothesis was to go all the way to C#'s own query-expression grammar: nobody learns a third
+dialect, and the generator writes no lexer or parser. The prototype now does exactly that.
+
+```csharp
+[Query("from o in Orders where o.Status == status && o.Total.Amount > minimum orderby o.PlacedAt descending select o")]
+public partial ValueTask<IList<Order>> LargeOrders(OrderStatus status, decimal minimum, CancellationToken cancellationToken = default);
+```
+
+`QueryTranslator` (`src/Torpor.Generators/Contexts/Queries/Expressions`) calls
+`SyntaxFactory.ParseExpression(text)` and reports the first syntax error Roslyn found (TORP0109,
+carrying Roslyn's id and message, such as `CS1733: Expected expression`). It requires a
+`QueryExpressionSyntax`, then binds the tree by hand against the mapping metadata. There is no
+semantic model: the string is not part of any compilation, so nothing is resolved by Roslyn.
+
+**Decisions taken:**
+
+- **Range source: the repository property (`Orders`), not the entity type (`Order`).** It reads like
+  the LINQ a user would write against the context (`from o in db.Orders`), and it names exactly the
+  roots the context lists, so a non-root (`OrderLine`) is refused by construction. The cost is a
+  dependency on the property's plural (open question 3). `from o in Order` is TORP0110 with the
+  known sources.
+- **Parameters by bare name**, as a lambda would capture them. An identifier that is neither the
+  range variable nor a parameter is TORP0114 on that token. `:name` is gone from `[Query]`; `[Sql]`
+  keeps `:name`, because a bare name cannot be told apart from an SQL identifier without parsing
+  SQL. So the two attributes now bind parameters differently: a small inconsistency, the price of
+  each one looking like its own language.
+- **Several `where` clauses** are ANDed, as in LINQ.
+- **Refused, naming the clause (TORP0115):** `join`, `let`, a second `from`, `group`, `into`, a typed
+  range variable (`from Order o in …`), a projection other than the range variable
+  (`select new …`, `select o.Number`), method calls (`o.Notes.StartsWith(prefix)`), and any other
+  expression kind (arithmetic, conditional, casts, indexers, lambdas).
+- **Literals:** still refused, now that the grammar is C#. `null` is the one exception: `o.Notes == null`
+  and `!= null` translate to `IsNull`/`IsNotNull`, which is C#'s own idiom and needs no typing.
+  `true`/`false`, numbers and strings are refused with "pass it as a method parameter". The
+  mapping has no `bool` column to compare with yet. A numeric or string literal would need the C#
+  literal's type checked against a converted value object (`"placed"` against `OrderStatus`), the
+  same open question as before (question 10).
+
+### 4.1 Lines of code: what Roslyn's parser removed
+
+All counts are after formatting (csharpier), without blank lines or comments, with physical lines in
+parentheses. The HQL figure of section 4b.1 (450) was measured before formatting; formatted, the
+same files count 508.
+
+| Part | HQL subset (commit 7df68b0) | C# query syntax |
+|---|---|---|
+| Lexer and tokens | 104 (133) | 0 |
+| Parser and syntax tree | 251 (348) | 0 (Roslyn) |
+| Translator: binding, type checks, refusals | 153 (183) | 366 (436) |
+| **Total** | **508 (664)** | **366 (436)** |
+
+Roslyn removed the whole lexer and parser, 355 lines, about 70% of the HQL code. The translator
+grew from 153 to 366 lines. Roslyn's tree has more node kinds than a purpose-built AST: every C#
+construct must be classified and either translated or refused with its clause named. Net, the
+query language costs 28% less. Mapping error positions back through concatenations and raw
+strings added about 55 lines to `ContextReader`, which `[Sql]` benefits from too.
+
+### 4.2 Error locations: from the parsed string back to the attribute argument
+
+Roslyn's spans are offsets into the parsed string. The reader keeps a map of the attribute
+argument: one piece per string literal, for a literal or a `+` concatenation of literals
+(parenthesized or not), recording where each piece's value sits in the whole text and where it
+sits in the source.
+
+| Argument | Exact token reachable? |
+|---|---|
+| Regular literal without escapes | Yes (lines 43, 47, 51…) |
+| Concatenation of literals | Yes, in whichever literal the token falls (line 76, second literal) |
+| Verbatim `@"…"` without `""` | Yes |
+| Single-line raw `"""…"""` | Yes (line 80) |
+| Literal with escapes (`\"`, `\t`), verbatim with `""` | That literal's whole span: a per-character unescape map was not built (about 40 more lines) |
+| Multi-line raw string | The whole literal: indentation removal breaks the mapping (a line-by-line map is possible) |
+| `const` field or `nameof` in the argument | The whole argument |
+
+### 4.3 What the syntax tree gives for free, and what it makes awkward
+
+**Free:**
+- Precedence and associativity (`&&` binds tighter than `||`) and parentheses, which the HQL parser
+  implemented by hand.
+- Diagnostics for malformed text, with exact spans and the messages C# users already know.
+- Keyword handling: `Order`, `Orders` or `select` as a member name after a dot work as in C#. The
+  HQL parser needed a special case because `Order` read as `order by`.
+- The grammar is already known: nothing to document or teach, and a user can paste the text into
+  a C# file to see it parse.
+
+**Awkward:**
+- C# allows far more than criteria can run, so every other construct must be refused explicitly.
+  That is where the translator's lines went.
+- A C# keyword as a member or parameter name needs `@` (`o.@event`), as in C#. Contextual
+  keywords (`from`, `select`, `group`) are fine after a dot, but a range variable or parameter
+  named `select` would confuse the parser, as it does in C#.
+- `:param` is not available, so a typo'd parameter is an "unknown identifier", not an "unknown
+  parameter". The message says both possibilities.
+- Messages from Roslyn are in English (`CultureInfo.InvariantCulture`): analyzer rule RS1035 forbids
+  the current culture. On this machine the surrounding compiler output is Portuguese.
+- No semantic model: `o.Status == status` is bound by hand. Real C# rules (implicit conversions,
+  lifted operators, `int` to `decimal`) do not apply. The prototype requires the parameter's type to
+  be exactly the column's (TORP0104 on `int minimum` against `decimal`), which is stricter than C#.
+
+### 4.4 Can the language grow without a redesign?
+
+Yes. The two constructs the runtime lacks today have obvious translations once it has them:
+
+- `select new OrderSummary(o.Number, o.Total.Amount)` (or an object initializer) maps one-to-one onto
+  a DTO projection: the constructor arguments or initializer members are member paths, and the
+  generator knows the DTO type through the method's return type, as ADR-0015's `AliasToBean` does.
+  Positional arguments could be matched to the constructor's parameters. The translator would
+  replace the refusal with a projection list, but needs a criteria projection or an SQL backend.
+- `join c in Customers on o.CustomerId equals c.Id` names both sides and the key equality
+  explicitly, so it maps onto an inner join on `customer_id = customers.id`, with no implicit join
+  semantics to invent. The generator can check that the keys match a mapped reference
+  (`ReferenceMap` knows `CustomerId` points to `Customer`). Criteria needs a join model first.
+- `group … by … into g select new { g.Key, Total = g.Sum(x => x.Total.Amount) }` is where it gets
+  harder: aggregates arrive as method calls with lambdas, which this subset refuses today. They are
+  still a closed set (`Count`, `Sum`, `Min`, `Max`, `Average`) on a known variable.
+
+The HQL-to-C# mapping stays one-to-one for the next 20% of section 4b.2. The runtime estimates there
+are unchanged: they belong to criteria, not to the syntax.
+
+### 4.5 Reasons not to use C#'s grammar here
+
+- **The temptation to paste real LINQ.** Text that looks like LINQ invites `o.Notes.Contains(x)`,
+  `let`, `Take(10)` and `ToLower()`. Each is refused with a clear message, but users will hit the
+  refusals more often than with a visibly different language. [Likely] This is the main cost, and it
+  is a cost of expectations, not of code.
+- **IDE colouring and completion inside a string.** There are none, as for HQL or SQL. A
+  `[StringSyntax]`-style hint has no "C# query" value. An IDE extension or a Roslyn completion
+  provider could add it later, more easily for C# than for HQL because Roslyn already parses it.
+- **`ParseExpression` inside an incremental generator.** [Likely] It is fine. It is a pure,
+  thread-safe function of the string, and the generator calls it only when the emitter runs, which
+  happens only when a context declaration or the entity list changes (both value-compared). It does
+  not run for every keystroke in unrelated files. Parsing a 100-character expression costs
+  microseconds. Not measured.
+- **Roslyn version coupling.** The generator targets the Roslyn the SDK ships, and the tree's shape
+  for query expressions has been stable since C# 3.0. A future C# feature inside the string would
+  parse (with the SDK's language version) and be refused by the translator.
+- **Real LINQ is already an option elsewhere.** ADR-0014 deferred compiled LINQ over lambdas. A
+  string-based C# query is a different feature: it avoids the captured-values problem by naming
+  parameters, at the cost of not being type-checked by the compiler itself.
+
+None of these outweighs the gain. **Recommendation:** C# query syntax over HQL-like text, as built.
+
+## 4b. HQL sizing, with numbers (first iteration, superseded by section 4)
+
+### 4b.1 What the subset cost
 
 The subset implemented is the brief's example and the grammar of section 1.4. Lines are code lines
 (no blank lines or comments), with physical lines in parentheses.
@@ -448,7 +617,7 @@ outside the subset, and path without the alias.
 construct maps one-to-one onto an existing criteria call: `Column.Eq/Ne/Lt/Le/Gt/Ge/IsNull`,
 `Restrictions.And/Or/Not`, and `Order` with `Asc/Desc`.
 
-### 4.2 What the next 20% would add
+### 4b.2 What the next 20% would add
 
 These are estimates. The generator figures are lines of the same density. "Runtime" means `src/Torpor`.
 
@@ -467,7 +636,7 @@ These are estimates. The generator figures are lines of the same density. "Runti
 runtime part is the real cost: HQL stops being "syntax over criteria" and needs either a richer
 criteria model or an HQL-to-SQL-AST backend.
 
-### 4.3 Where HQL cannot go at all
+### 4b.3 Where HQL cannot go at all
 
 HQL has no syntax for these, in NHibernate either, so they need SQL:
 - CTEs (`WITH`, `WITH RECURSIVE`);
@@ -483,7 +652,7 @@ HQL has no syntax for these, in NHibernate either, so they need SQL:
 
 The walkthrough's `LockPendingOf` is a query in this list, and it runs today as SQL with placeholders.
 
-### 4.4 A finding from the brief's own example
+### 4b.4 A finding from the brief's own example
 
 The brief's example, `o.Total > :minimum`, does not translate as written. In this model `Total` is
 a `Money` component of two columns (`total_amount`, `total_currency`), and comparing a component as
@@ -494,8 +663,9 @@ is where a whole-component comparison would be defined, if ever.
 
 ## 5. Recommendation
 
-**SQL with placeholders first, then HQL as a criteria-shaped subset.** Both, in that order. This
-reverses the order of neither the owner's nor the supervisor's position: the owner wants HQL, and
+**SQL with placeholders first, then `[Query]` (C# query syntax) as a criteria-shaped subset.** Both,
+in that order. After the follow-up, C# query syntax replaces HQL (section 4.5). This
+reverses the order of neither the owner's nor the supervisor's position: the owner wants a query language, and
 it is feasible.
 
 1. **First shippable slice:**
@@ -510,16 +680,16 @@ it is feasible.
    check, and no concatenation risk, because an attribute argument is a constant. It also covers
    everything PostgreSQL has, which matters most for the owner's other project (CTEs, `set_config`,
    `SKIP LOCKED`, `jsonb`).
-2. **Second slice:** `[Hql]` as implemented here, plus `in`, `like` and literals. These are cheap,
+2. **Second slice:** `[Query]` as implemented here, plus `in` (`ids.Contains(o.Id)`), `like` (`o.Notes.StartsWith(prefix)`) and literals. These are cheap,
    because each maps onto existing criteria calls.
-3. **Later, only together with the criteria roadmap:** HQL joins by reference path, `select`/DTO
-   projections and aggregates. Each needs runtime support first. Building them in an HQL translator
+3. **Later, only together with the criteria roadmap:** `join`, `select`/DTO
+   projections and aggregates. Each needs runtime support first. Building them in the query translator
    before criteria has them would create a second query model, which is what ADR-0011 avoided.
 
-**Why not HQL only:** HQL alone leaves out the queries that most need compile-time checking,
+**Why not the query language only:** it alone leaves out the queries that most need compile-time checking,
 complex PostgreSQL SQL, and it costs more per feature.
 
-**Why not SQL only:** the owner wants HQL. For simple filters HQL reads better and checks more,
+**Why not SQL only:** the owner wants a query language. For simple filters `[Query]` reads better and checks more,
 including parameter types, which SQL placeholders cannot check without parsing SQL.
 
 ## 6. What the spike did NOT prove
@@ -536,9 +706,9 @@ including parameter types, which SQL placeholders cannot check without parsing S
 - **IDE experience:**
   - Not tested in Rider or VS: partial-method navigation, diagnostics while typing, and how fast
     errors appear.
-  - The query string is plain text: no completion or highlighting inside `[Hql]`/`[Sql]`.
-  - A raw string literal (`"""…"""`), or one with escapes, is located on the whole literal, not on
-    the offending token.
+  - The query string is plain text: no completion or highlighting inside `[Query]`/`[Sql]`.
+  - A multi-line raw string literal, or a literal with escapes, is located on that whole literal,
+    not on the offending token (section 4.2).
 - **Trimming beyond this sample:** one Native AOT binary with no IL warning, nothing more.
 - **Quoting:** placeholders emit names as mapped and unquoted (`orders`, `total_amount`).
   Dialect-quoted identifiers (§8 item 8's `o."total"`) and schema-qualified tables (a FluxoEscolar
@@ -555,7 +725,7 @@ including parameter types, which SQL placeholders cannot check without parsing S
 
 ## 7. Open questions for the owner
 
-1. **The order of the slices: SQL placeholders and signature queries first, HQL second?**
+1. **The order of the slices: SQL placeholders and signature queries first, `[Query]` second, in C# query syntax rather than HQL-like text?**
    *Recommendation:* yes (section 5).
 2. **The attribute's name and shape:** `[Aggregate(typeof(T))]` repeated, a single
    `[SessionContext(typeof(A), typeof(B))]`, or a generic `[Aggregate<T>]`?
@@ -569,12 +739,12 @@ including parameter types, which SQL placeholders cannot check without parsing S
    Data)?** *Recommendation:* sealed partial. Mock through ports (`IOrderReports`), not by
    subclassing repositories.
 5. **Signature queries: equality only, AND only, matched by parameter name?**
-   *Recommendation:* yes. Anything richer goes to `[Hql]`/`[Sql]`, and the method name is never
+   *Recommendation:* yes. Anything richer goes to `[Query]`/`[Sql]`, and the method name is never
    parsed (no `FindByStatusAndTotalGreaterThan`). Derived names are where Spring Data becomes hard
    to read and to diagnose.
 6. **Paging convention for queries:** parameters named `skip`/`take`, a `Page` value object, or
    none? *Recommendation:* a small `Page` value object (`Page.Of(skip, take)`) recognized by type,
-   never by name. Decide before HQL's next slice.
+   never by name. Decide before `[Query]`'s next slice (`Take`/`Skip` would be method calls, refused today).
 7. **Sync twins?** *Recommendation:* async only for generated queries, keeping `Get` in both forms
    as built. Revisit if a synchronous caller appears.
 8. **DI:** generate `services.AddOrderingSession()` when the assembly references `Torpor.Hosting`?
@@ -582,6 +752,6 @@ including parameter types, which SQL placeholders cannot check without parsing S
 9. **Keep the session-level generic `Get<TEntity, TId>`?** *Recommendation:* yes, as the secondary
    path (NHibernate familiarity, §8 item 7). Add the TORP diagnostic for a wrong `TId` at generic
    call sites later, independently.
-10. **Literal typing in HQL** (`o.Status = 'placed'`): compare against the provider value, the
-    domain enum name, or reject? *Recommendation:* reject in the first HQL slice, as built.
+10. **Literal typing in `[Query]`** (`o.Status == "placed"`, `o.Total.Amount > 100m`): compare against the provider value, the
+    domain enum name, or reject? *Recommendation:* reject in the first slice, as built, except `null`.
     Parameters are already typed, and literals invite ambiguity with converted value objects.

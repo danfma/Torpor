@@ -31,9 +31,8 @@ internal sealed record RepositoryDeclaration(
 
 /// <summary>
 /// A partial method the generator implements. <see cref="Modifiers"/> and <see cref="Header"/>
-/// are the declaration as the implementing part repeats it; <see cref="QueryOffset"/> is where the query's text starts inside
-/// <see cref="QuerySpan"/>, or -1 when escapes make positions inexact (the whole literal is then
-/// reported).
+/// are the declaration as the implementing part repeats it; <see cref="QueryPieces"/> map a
+/// position in the query text back to the attribute argument.
 /// </summary>
 internal sealed record RepositoryMethod(
     string Name,
@@ -47,7 +46,20 @@ internal sealed record RepositoryMethod(
     string? Query,
     SourceSpan? MethodSpan,
     SourceSpan? QuerySpan,
-    int QueryOffset
+    EquatableArray<QueryPiece> QueryPieces
+);
+
+/// <summary>
+/// One string literal of a query argument: where its value sits in the whole query text, and
+/// where it sits in the source. <see cref="IsExact"/> is false when escapes or a multi-line raw
+/// string break the one-character-per-character mapping; the whole token is then reported.
+/// </summary>
+internal sealed record QueryPiece(
+    int ValueStart,
+    int ValueLength,
+    int SourceStart,
+    int SourceLength,
+    bool IsExact
 );
 
 /// <summary>A parameter: its name, type (qualified, without nullability) and nullability.</summary>
@@ -88,8 +100,8 @@ internal enum QueryKind
     /// <summary>No attribute: the parameters are equality filters.</summary>
     Signature,
 
-    /// <summary><c>[Hql]</c>.</summary>
-    Hql,
+    /// <summary><c>[Query]</c>: a C# query expression.</summary>
+    Query,
 
     /// <summary><c>[Sql]</c>.</summary>
     Sql,

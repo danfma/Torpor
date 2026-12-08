@@ -40,9 +40,12 @@ public sealed partial class OrderingSession
             CancellationToken cancellationToken = default
         );
 
-        /// <summary>In the HQL subset, translated to a criteria query at compile time.</summary>
-        [Hql(
-            "from Order o where o.Status = :status and o.Total.Amount > :minimum order by o.PlacedAt desc"
+        /// <summary>
+        /// A C# query expression in a string, parsed by Roslyn and translated to a criteria query
+        /// at compile time; <c>status</c> and <c>minimum</c> are the method parameters.
+        /// </summary>
+        [Query(
+            "from o in Orders where o.Status == status && o.Total.Amount > minimum orderby o.PlacedAt descending select o"
         )]
         public partial ValueTask<IList<Order>> LargeOrders(
             OrderStatus status,
