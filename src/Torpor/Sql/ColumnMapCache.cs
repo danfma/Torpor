@@ -40,6 +40,7 @@ internal sealed class ColumnMapCache<TMap>
     public const int MaxEntries = 64;
 
     private readonly Func<string[], TMap> _resolve;
+
     private readonly ConcurrentDictionary<string, ResolvedHeader> _entries = new(
         StringComparer.Ordinal
     );

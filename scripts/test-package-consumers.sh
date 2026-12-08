@@ -93,7 +93,7 @@ consume Direct
 consume AdapterOnly
 consume Layered/App Layered/Infrastructure
 consume OwnInterceptors
-consume WithoutAnalyzerAssets
+consume WithoutSdkAnalyzer
 
 # The layered application intercepts its own call and the one in the mapping project.
 [ "$(dotnet "$work/consumers/Layered/App/bin/Release/net10.0/App.dll" | grep -c "^intercepted ")" = "2" ] \

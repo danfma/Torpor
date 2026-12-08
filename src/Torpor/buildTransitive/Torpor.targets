@@ -16,8 +16,15 @@
     none is there, so it never runs twice. The hook point matters: after ResolvePackageAssets the
     SDK's own item is not there yet and both would reach the compiler, which the consumer test
     catches.
+
+    It adds the generator back even for a reference that excludes analyzer assets: Torpor does not
+    work without it. A project that really wants none sets TorporEnsureGenerator to false.
   -->
-  <Target Name="TorporEnsureGenerator" AfterTargets="ResolveLockFileAnalyzers">
+  <Target
+    Name="TorporEnsureGenerator"
+    AfterTargets="ResolveLockFileAnalyzers"
+    Condition="'$(TorporEnsureGenerator)' != 'false'"
+  >
     <ItemGroup>
       <_TorporGenerator Include="@(Analyzer)" Condition="'%(Filename)' == 'Torpor.Generators'" />
     </ItemGroup>

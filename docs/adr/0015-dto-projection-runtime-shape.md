@@ -12,8 +12,9 @@
 - **Evidence:** the tests named in each decision, all run on SDK 11.0.100 and Roslyn 4.14.0.
 
 ADR-0006 left one decision open for this phase and stated three things as likely or probed. This
-ADR closes the first and records what the implementation observed for the others. Everything else
-in ADR-0006, Decision 7 was implemented as written.
+ADR closes the first and records what the implementation observed for the others. Where the
+implementation departs from ADR-0006, Decision 7, the departure is listed in the decisions below;
+the rest was implemented as written.
 
 ## Decision 1: a projection's own map type says which members are absent
 
@@ -53,10 +54,19 @@ Two internal shapes differ from ADR-0006's sketch, for the same reason (the read
   command's text, the key of the column-map cache.
 - `RowReader<TResult>` has `Validate()`, which the typed query calls with its usage checks, before
   the command is taken, so a member the factory cannot read fails before any flush or I/O.
+- The reader is created by `SetResultTransformer`, not "at execution" as ADR-0006 says: the typed
+  query runs once, so it is still one reader per execution. The consequence is that the
+  projection's `Shape` is read, and its cache created in the factory, for a query that never
+  runs; a hand-written projection whose static initializer throws fails in `SetResultTransformer`.
+  Both happen before any I/O.
 
 The entity cache's rules (key, bound of 64, full-header validation) moved to
 `ColumnMapCache<TMap>`, which `EntityColumnMapCache` and the per-projection caches of
-`ProjectionColumnMaps` both use; a projection finds its cache at `ProjectionCacheSlot<TProjection>.Index`.
+`ProjectionColumnMaps` both use. A projection finds its cache at
+`ProjectionCacheSlot<TResult, TProjection>.Index`: the result type is part of the key (ADR-0006
+says "keyed by `TProjection`"), because one hand-written type may implement `IProjection<>` for
+two result types with two shapes
+(`NativeSqlProjectionQueryTests.OneTypeProjectingTwoResultsKeepsTheirColumnMapsApart`).
 
 ## Decision 2: one generated file per projected type, and a struct projection
 
@@ -84,7 +94,7 @@ parents and reports TORP0046 when the call sits in a lambda or a query clause co
 `Expression<TDelegate>`; it still reports TORP0046 for a `null` location, and never assumes one
 exists (`ProjectionDiagnosticTests`, both TORP0046 rows).
 
-## Decision 4: the diagnostics
+## Decision 4: the diagnostics (TORP0044 to TORP0054)
 
 | Id | Reported when | Blocks |
 |---|---|---|
@@ -98,6 +108,7 @@ exists (`ProjectionDiagnosticTests`, both TORP0046 rows).
 | TORP0051 | more than one candidate constructor, none a record's primary constructor | yes |
 | TORP0052 | two members accept the same column name, ignoring case | yes |
 | TORP0053 | a member's reference type has no nullable annotation (oblivious) | no |
+| TORP0054 | a `required` member is not public with a public setter (possible in an `internal` class) and the constructor lacks `[SetsRequiredMembers]`: the projection fills public members only, and C# would reject the generated initializer (`CS9035`) | yes |
 
 - TORP0044 to TORP0046 name the two ways out, as the run-time `NotSupportedException` does.
 - TORP0053 follows TORP0020: reported as an error that a project may lower or suppress, and the
@@ -105,6 +116,10 @@ exists (`ProjectionDiagnosticTests`, both TORP0046 rows).
 - A blocked call is left as written, so it reaches `Transformers.AliasToBean<T>()`, which throws.
 - Rules ADR-0006 did not spell out:
   - a constructor with a `ref` or `out` parameter is not a candidate;
+  - a record's primary constructor is recognized only for a record declared in the calling
+    compilation (it is found through its declaration syntax; metadata does not mark it). A record
+    from another assembly with a second public constructor reports TORP0051. A record with only
+    its primary constructor, the usual shared DTO, is unaffected;
   - a public `required` field is initialized like a `required` property, because C# demands it
     (`CS9035`); other fields are not members;
   - a top-level `?` on the type argument (`AliasToBean<Tag?>()`, which already warns `CS8634`) is
@@ -122,9 +137,12 @@ exists (`ProjectionDiagnosticTests`, both TORP0046 rows).
     consumer, a direct one included; `build/Torpor.targets` is reached through that import, and
     alone only by a client that does not know `buildTransitive`;
   - the SDK hands the generator to every consumer, transitive ones included, even under
-    `ExcludeAssets="analyzers"`. So the fallback target adds nothing today: removing it leaves the
-    consumer test green. It stays as ADR-0006's guard against an SDK that honours the exclusion,
-    and **no test exercises the path where it adds the analyzer**;
+    `ExcludeAssets="analyzers"`. So on this SDK the fallback target adds nothing in the ordinary
+    layouts. The consumer `WithoutSdkAnalyzer` exercises it: it removes the analyzer the SDK
+    resolved, as an SDK that honoured the exclusion would, and the target adds the generator back
+    (without the target that consumer fails: "received 0 Torpor.Generators analyzers");
+  - the target adds the generator even for a reference that excludes analyzer assets, because
+    Torpor does not work without it; `TorporEnsureGenerator=false` turns it off;
   - hooking it `AfterTargets="ResolvePackageAssets"` gives two generators, which the consumer test
     catches ("received 2 Torpor.Generators analyzers");
   - without the property, a consumer fails to build with `CS9137`, whose message names the fix.

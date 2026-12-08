@@ -792,8 +792,11 @@ public abstract class ResultTransformer<TResult> where TResult : class   // inte
   compiler lowers an interpolated `CreateSQLQuery($"…")` into, which are compiled into user
   assemblies: the `SqlQueryHandler(int, int, ISession)` constructor, `AppendLiteral(string)`, both
   `AppendFormatted` overloads, `ISession.CreateSQLQuery(ref SqlQueryHandler)`, and
-  `PreparedSqlQuery`, which `ISession.PrepareSQLQuery` returns to the handler. A surface test pins
-  them (`PublicQueryContractTests`):
+  `PreparedSqlQuery`, which `ISession.PrepareSQLQuery` returns to the handler. *Amended in
+  Phase 6:* a projection reads through `ProjectionColumnMap` (not `ColumnMap`), and generated code
+  also calls `ProjectionShape.Create`/`NullInMember`, `ProjectionMember.Needed`/`Optional` and
+  `ValueConversions.EnsureReadable` ([ADR-0015](0015-dto-projection-runtime-shape.md)). A surface
+  test pins them (`PublicQueryContractTests`):
   - the generator ships in the `Torpor` package (ADR-0003), so a project's generated code matches
     the Torpor version it compiled against;
   - before 1.0, any release may break these types; the break is recorded as `refactor!:` or
@@ -983,7 +986,7 @@ honouring the exclusion, and an older SDK may already do so.
   - An oblivious member is a diagnostic, like TORP0020.
 - **Duplicate accepted names.** Two members that accept the same name (`UserId` and `UserID`
   both accept `user_id`) are a diagnostic.
-- The new TORP ids are defined in Phase 6 and recorded here: TORP0044 to TORP0053, listed in
+- The new TORP ids are defined in Phase 6 and recorded here: TORP0044 to TORP0054, listed in
   [ADR-0015](0015-dto-projection-runtime-shape.md), Decision 4, which also records what Phase 6
   observed about the interceptor (a non-generic interceptor of the generic call works; a call in
   an expression tree gets a location, so the generator recognizes it) and about packaging.

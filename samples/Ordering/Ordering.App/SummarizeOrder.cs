@@ -31,10 +31,12 @@ public sealed class SummarizeOrder(ISession session, WalkthroughState state) : I
 
         Expect.That(summary.Number.Value == "2026-0001", "The summary's number was not read.");
         Expect.That(summary.Status == OrderStatus.Draft, "The summary's status was not read.");
+
         Expect.That(
             summary.Notes == "Leave at the front desk",
             $"Expected the summary's notes 'Leave at the front desk' but found '{summary.Notes}'."
         );
+
         Expect.That(summary.TotalAmount == 99.90m, "The summary's total was not read.");
 
         Report.Write(

@@ -108,7 +108,7 @@ internal sealed class SqlQuery : ISQLQuery
 
         _command.EnsureRunnable(_origin);
 
-        var rows = _rowReaders.RowReaderOf(transformer, _command.Current.CommandText);
+        var rows = RowReaderOrAbandon(transformer);
 
         return new SqlProjectionQuery<TResult>(_origin, Take(), rows);
     }
@@ -222,6 +222,26 @@ internal sealed class SqlQuery : ISQLQuery
         try
         {
             return _entities.EntityRowsOf<TEntity>(_command.Current.CommandText);
+        }
+        catch
+        {
+            Abandon();
+
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Creates the row reader of this command through <paramref name="transformer"/>; a projection
+    /// that cannot give its shape (a hand-written one whose static initializer throws) spends the
+    /// query and disposes the command.
+    /// </summary>
+    private RowReader<TResult> RowReaderOrAbandon<TResult>(ResultTransformer<TResult> transformer)
+        where TResult : class
+    {
+        try
+        {
+            return _rowReaders.RowReaderOf(transformer, _command.Current.CommandText);
         }
         catch
         {

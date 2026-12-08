@@ -85,7 +85,7 @@ internal static class ProjectionDiagnostics
     public static readonly DiagnosticDescriptor AmbiguousConstructor = new(
         "TORP0051",
         "Projected type has more than one candidate constructor",
-        "Type '{0}' has {1} public constructors and none is a record's primary constructor; leave one public constructor",
+        "Type '{0}' has {1} public constructors and none is the primary constructor of a record declared in this project; leave one public constructor",
         Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true
@@ -95,6 +95,15 @@ internal static class ProjectionDiagnostics
         "TORP0052",
         "Two members accept the same column name",
         "Members '{0}' and '{1}' of '{2}' both accept column '{3}' (names are compared ignoring letter case), so a column could fill either",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor HiddenRequiredMember = new(
+        "TORP0054",
+        "Required member is not public",
+        "Required member '{0}' of '{1}' is not public with a public setter, and the generated projection fills public members only; make it public, or mark the constructor [SetsRequiredMembers]",
         Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true

@@ -1,7 +1,7 @@
 using System;
 using Torpor.Sessions.Queries;
 
-namespace WithoutAnalyzerAssets;
+namespace WithoutSdkAnalyzer;
 
 internal static class Program
 {

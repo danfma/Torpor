@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using Torpor.Generators.Emission;
 using Torpor.Generators.Mapping.Reading;
@@ -17,10 +18,10 @@ internal static class ProjectionEmitter
     /// <summary>The namespace <c>build/Torpor.targets</c> adds to <c>InterceptorsNamespaces</c>.</summary>
     public const string Namespace = "Torpor.Generated";
 
-    private const string Projection = "global::Torpor.Sessions.Queries.IProjection";
+    private const string ProjectionPort = "global::Torpor.Sessions.Queries.IProjection";
     private const string ResultTransformer = "global::Torpor.Sessions.Queries.ResultTransformer";
-    private const string Shape = "global::Torpor.Sql.ProjectionShape";
-    private const string Member = "global::Torpor.Sql.ProjectionMember";
+    private const string ShapeType = "global::Torpor.Sql.ProjectionShape";
+    private const string MemberType = "global::Torpor.Sql.ProjectionMember";
     private const string ColumnMap = "global::Torpor.Sql.ProjectionColumnMap";
     private const string Conversions = "global::Torpor.Conversion.ValueConversions";
 
@@ -69,8 +70,9 @@ internal static class ProjectionEmitter
         code.Line(
             $"/// <summary>Reads a row into <c>{type.ReadableName.Replace("<", "&lt;").Replace(">", "&gt;")}</c>.</summary>"
         );
+
         code.Line(GeneratedSyntax.Attribute);
-        code.Open($"file readonly struct {name} : {Projection}<{type.QualifiedName}>");
+        code.Open($"file readonly struct {name} : {ProjectionPort}<{type.QualifiedName}>");
         EmitShape(code, type);
         code.Line();
         EmitValidate(code, type);
@@ -88,7 +90,7 @@ internal static class ProjectionEmitter
 
     private static void EmitShape(CodeWriter code, ProjectedType type)
     {
-        code.Line($"private static readonly {Shape} Members = {Shape}.Create(");
+        code.Line($"private static readonly {ShapeType} Members = {ShapeType}.Create(");
 
         var arguments = new List<string> { GeneratedSyntax.Literal(type.ReadableName) };
 
@@ -104,7 +106,7 @@ internal static class ProjectionEmitter
                         .Select(GeneratedSyntax.Literal)
                 );
 
-                return $"{Member}.{factory}({names})";
+                return $"{MemberType}.{factory}({names})";
             })
         );
 
@@ -114,9 +116,10 @@ internal static class ProjectionEmitter
 
             code.Line($"    {arguments[argument]}{separator}");
         }
+
         code.Line(");");
         code.Line();
-        code.Line($"public static {Shape} Shape => Members;");
+        code.Line($"public static {ShapeType} Shape => Members;");
     }
 
     /// <summary>
@@ -204,6 +207,7 @@ internal static class ProjectionEmitter
     private static void EmitMemberRead(CodeWriter code, ProjectedMember member, int index)
     {
         var read = Provided(member);
+
         var signature =
             $"({GeneratedSyntax.DataReader} reader, int ordinal, {Conversions} conversions)";
 
@@ -266,7 +270,7 @@ internal static class ProjectionEmitter
     }
 
     private static string Call(int index) =>
-        $"{Reader(index)}({string.Format(System.Globalization.CultureInfo.InvariantCulture, ReadArguments, index)})";
+        $"{Reader(index)}({string.Format(CultureInfo.InvariantCulture, ReadArguments, index)})";
 
     private static string Reader(int index) => "ReadMember" + index;
 

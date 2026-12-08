@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using Microsoft.CodeAnalysis;
 using Torpor.Generators.Mapping.Reading;
@@ -72,6 +73,11 @@ internal sealed class ProjectedTypeReader
 
         var members = ProjectedMembers.Of(candidate, constructor);
 
+        foreach (var hidden in ProjectedMembers.HiddenRequiredOf(candidate, constructor))
+        {
+            Report(ProjectionDiagnostics.HiddenRequiredMember, hidden, name);
+        }
+
         ReportObliviousMembers(members, name);
         ReportSharedNames(members, name);
 
@@ -135,7 +141,7 @@ internal sealed class ProjectedTypeReader
         Report(
             ProjectionDiagnostics.AmbiguousConstructor,
             name,
-            candidates.Length.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            candidates.Length.ToString(CultureInfo.InvariantCulture)
         );
 
         return null;

@@ -52,9 +52,11 @@ public sealed class NativeSqlProjectionQueryTests
             .List(api);
 
         await Assert.That(digests).Count().IsEqualTo(2);
+
         await Assert
             .That(digests[0])
             .IsEqualTo(new OrderDigest(OrderId.From(First), "2026-0001", "kept"));
+
         await Assert.That(digests[1].Notes).IsNull();
         await Assert.That(digests[1].Lines).IsEqualTo(OrderDigest.UnknownLines);
         await Assert.That(scenario.Database.StatementsDisposed).IsEqualTo(1);
@@ -355,6 +357,67 @@ public sealed class NativeSqlProjectionQueryTests
             )
             .Throws<InvalidOperationException>()
             .WithMessageContaining("Column 'NUMBER' is NULL but member 'Number'");
+    }
+
+    /// <summary>
+    /// A projection that cannot give its shape fails in <c>SetResultTransformer</c>, which spends
+    /// the query and disposes its command, as an unmapped type does in <c>AddEntity</c>.
+    /// </summary>
+    [Test]
+    public async Task AProjectionWhoseShapeThrowsSpendsTheQueryAndDisposesTheCommand()
+    {
+        var scenario = new SessionScenario();
+        await using var session = scenario.Factory.OpenSession();
+        var query = session.CreateSQLQuery($"SELECT 1");
+
+        await Assert
+            .That(() =>
+                query.SetResultTransformer(
+                    ResultTransformer<NumberOnly>.Generated<ShapelessProjection>()
+                )
+            )
+            .Throws<NotSupportedException>()
+            .WithMessage("No shape.");
+
+        await Assert.That(scenario.Database.StatementsDisposed).IsEqualTo(1);
+        await Assert.That(scenario.Database.Events).IsEqualTo("");
+
+        await Assert
+            .That(() => query.SetResultTransformer(Digests))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("AddEntity or SetResultTransformer");
+    }
+
+    /// <summary>
+    /// One hand-written type may project two result types, each with its own shape: their column
+    /// maps are cached apart, even for the same statement text.
+    /// </summary>
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task OneTypeProjectingTwoResultsKeepsTheirColumnMapsApart(SessionApi api)
+    {
+        var scenario = new SessionScenario();
+        await using var session = scenario.Factory.OpenSession();
+
+        scenario.Database.ReturnsRow([("number", "n"), ("notes", "kept")]);
+
+        var number = await session
+            .CreateSQLQuery($"SELECT number, notes FROM orders")
+            .SetResultTransformer(
+                ResultTransformer<NumberOnly>.Generated<NumberOrNotesProjection>()
+            )
+            .UniqueResult(api);
+
+        scenario.Database.ReturnsRow([("number", "n"), ("notes", "kept")]);
+
+        var notes = await session
+            .CreateSQLQuery($"SELECT number, notes FROM orders")
+            .SetResultTransformer(ResultTransformer<NotesOnly>.Generated<NumberOrNotesProjection>())
+            .UniqueResult(api);
+
+        await Assert.That(number!.Number).IsEqualTo("n");
+        await Assert.That(notes!.Notes).IsEqualTo("kept");
     }
 
     /// <summary>

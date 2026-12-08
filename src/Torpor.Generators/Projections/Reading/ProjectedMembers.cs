@@ -83,6 +83,48 @@ internal static class ProjectedMembers
         return members;
     }
 
+    /// <summary>
+    /// The <c>required</c> members C# wants in the object initializer that the projection cannot
+    /// set, because it fills public members only: possible in an <c>internal</c> class, whose
+    /// required members may be internal. Without this, the generated code would not compile
+    /// (<c>CS9035</c>).
+    /// </summary>
+    public static IReadOnlyList<string> HiddenRequiredOf(
+        INamedTypeSymbol type,
+        IMethodSymbol constructor
+    )
+    {
+        var hidden = new List<string>();
+
+        if (SetsRequired(constructor))
+        {
+            return hidden;
+        }
+
+        for (var current = type; current is not null; current = current.BaseType)
+        {
+            foreach (var member in current.GetMembers())
+            {
+                var isHidden = member switch
+                {
+                    IPropertySymbol { IsRequired: true } property => property.DeclaredAccessibility
+                        != Accessibility.Public
+                        || !IsSettable(property),
+                    IFieldSymbol { IsRequired: true } field => field.DeclaredAccessibility
+                        != Accessibility.Public,
+                    _ => false,
+                };
+
+                if (isHidden)
+                {
+                    hidden.Add(member.Name);
+                }
+            }
+        }
+
+        return hidden;
+    }
+
     private static ReadMember Member(string name, ITypeSymbol type, MemberRole role)
     {
         var lifted = type
@@ -94,6 +136,7 @@ internal static class ProjectedMembers
             : null;
 
         var value = lifted ?? type.WithNullableAnnotation(NullableAnnotation.NotAnnotated);
+
         var isOblivious =
             type is { IsReferenceType: true, NullableAnnotation: NullableAnnotation.None };
 

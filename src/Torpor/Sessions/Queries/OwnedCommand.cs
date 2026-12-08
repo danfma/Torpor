@@ -96,6 +96,6 @@ internal struct OwnedCommand
     /// <summary>The error of a query already executed, or consumed by <c>AddEntity</c>.</summary>
     private static InvalidOperationException AlreadyUsed() =>
         new(
-            "This query was already used: a query executes once, and AddEntity hands it over to the query it returns. Build a new one with CreateSQLQuery."
+            "This query was already used: a query executes once, and AddEntity or SetResultTransformer hands it over to the query it returns. Build a new one with CreateSQLQuery."
         );
 }

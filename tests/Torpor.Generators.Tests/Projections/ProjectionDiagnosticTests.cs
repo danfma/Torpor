@@ -131,6 +131,42 @@ public sealed class ProjectionDiagnosticTests
         );
     }
 
+    /// <summary>
+    /// TORP0054: C# lets an internal class have required members that are not public, which the
+    /// projection cannot initialize; without the diagnostic the generated code fails with CS9035.
+    /// </summary>
+    [Test]
+    [Arguments("internal sealed class Tag { internal required string Name { get; set; } }")]
+    [Arguments("internal sealed class Tag { public required string Name { get; internal set; } }")]
+    [Arguments("internal sealed class Tag { internal required string Name = \"\"; }")]
+    public async Task ARequiredMemberThatIsNotPublicIsReported(string declaration)
+    {
+        var (run, output) = ProjectionHarness.Run(
+            Application(
+                declaration,
+                "internal static object Use() => Transformers.AliasToBean<Tag>();"
+            )
+        );
+
+        await Assert.That(ProjectionHarness.ReportedIds(run)).IsEqualTo("TORP0054");
+        await Assert.That(run.GeneratedTrees.Length).IsEqualTo(0);
+        await Assert.That(ProjectionHarness.Problems(output)).IsEqualTo("");
+    }
+
+    [Test]
+    public async Task AnInternalClassWithPublicRequiredMembersIsProjected()
+    {
+        var (run, output) = ProjectionHarness.Run(
+            Application(
+                "internal sealed class Tag { public required string Name { get; set; } public required int Size; }",
+                "internal static object Use() => Transformers.AliasToBean<Tag>();"
+            )
+        );
+
+        await Assert.That(ProjectionHarness.ReportedIds(run)).IsEqualTo("");
+        await Assert.That(ProjectionHarness.Problems(output)).IsEqualTo("");
+    }
+
     [Test]
     [MethodDataSource(nameof(Unsupported))]
     public async Task AnUnsupportedUseReportsItsDiagnosticAndIsNotIntercepted(

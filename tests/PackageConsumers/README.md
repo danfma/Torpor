@@ -12,6 +12,6 @@ that the generator and the package's targets reach every project that calls
 | `AdapterOnly` | references only `Torpor.Npgsql` |
 | `Layered` | `App` → `ProjectReference(Infrastructure)` → `PackageReference(Torpor.Npgsql)`; a call site in the mapping project and one in the application |
 | `OwnInterceptors` | references `Torpor` and sets `InterceptorsNamespaces` without appending |
-| `WithoutAnalyzerAssets` | references `Torpor` with `ExcludeAssets="analyzers"` |
+| `WithoutSdkAnalyzer` | references `Torpor` with `ExcludeAssets="analyzers"` and removes the analyzer the SDK resolved, as an SDK honouring the exclusion would: the package target must add the generator |
 
 Each prints `intercepted` lines and exits 0; a call the generator did not replace throws.

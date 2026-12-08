@@ -21,7 +21,7 @@ internal sealed class ProjectionTransformer<TResult, TProjection> : ResultTransf
     ) =>
         new ProjectionRowReader<TResult, TProjection>(
             catalog.ProjectionColumnMaps.Of(
-                ProjectionCacheSlot<TProjection>.Index,
+                ProjectionCacheSlot<TResult, TProjection>.Index,
                 TProjection.Shape
             ),
             catalog.Conversions,

@@ -56,3 +56,4 @@ TORP0050 | Torpor.Projections | Error | Projected type is not a class
 TORP0051 | Torpor.Projections | Error | Projected type has more than one candidate constructor
 TORP0052 | Torpor.Projections | Error | Two members accept the same column name
 TORP0053 | Torpor.Projections | Error | Member nullability is unknown
+TORP0054 | Torpor.Projections | Error | Required member is not public

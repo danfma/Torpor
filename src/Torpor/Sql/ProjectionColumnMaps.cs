@@ -48,6 +48,7 @@ internal sealed class ProjectionColumnMaps
             var grown = new ColumnMapCache<ProjectionColumnMap>?[
                 Math.Max(current.Length, slot + 1)
             ];
+
             var added = new ColumnMapCache<ProjectionColumnMap>(header =>
                 ProjectionColumnResolver.Resolve(shape, header)
             );
