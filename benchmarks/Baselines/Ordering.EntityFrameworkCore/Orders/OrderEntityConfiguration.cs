@@ -42,6 +42,12 @@ public sealed class OrderEntityConfiguration : IEntityTypeConfiguration<Order>
         builder.Property(order => order.PlacedAt).HasColumnName("placed_at");
         builder.Property(order => order.Version).HasColumnName("version");
 
+        // The customer and the lines the sample gained after this baseline was written stay outside
+        // the model: the baseline keeps reading and writing the eight columns it always did.
+        builder.Ignore(order => order.Customer);
+        builder.Ignore(order => order.CustomerId);
+        builder.Ignore(order => order.Lines);
+
         builder.ComplexProperty(
             order => order.Total,
             total =>

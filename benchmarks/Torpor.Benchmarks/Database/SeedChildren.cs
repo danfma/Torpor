@@ -12,8 +12,9 @@ namespace Torpor.Benchmarks.Database;
 /// identifier recomputable in each process. Orders 1 to 100 own <see cref="SmallLines"/> lines each,
 /// orders 101 to 200 own <see cref="LargeLines"/> lines each (a one-to-many). Orders 201 to 300 point
 /// to ten customers (ten orders per customer) and orders 301 to 400 to one hundred customers (a
-/// many-to-one, K distinct parents). No other benchmark reads these orders: the rows the earlier
-/// notes measure (1, 500, 601 and on) keep a null customer and no line the earlier benchmarks touch.
+/// many-to-one, K distinct parents). The rows the earlier notes write (500, 601 and on) keep a null
+/// customer and no line. The in-memory benchmarks that load the first rows by identifier (the
+/// cascade pass, the checked-write lookahead) read these orders too, never to change them.
 /// </summary>
 public static class SeedChildren
 {

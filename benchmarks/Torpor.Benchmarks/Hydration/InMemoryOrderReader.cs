@@ -9,12 +9,15 @@ namespace Torpor.Benchmarks.Hydration;
 /// A <see cref="DbDataReader"/> over one <c>orders</c> row held in typed fields, so the typed
 /// getters and <see cref="GetFieldValue{T}"/> never box: what the microbenchmark measures is the
 /// hydration code, not the driver. <see cref="GetValue"/> boxes, as every reader does. Columns
-/// are in the Torpor shape's order, named like the Dapper row's properties. Like Npgsql for
+/// are in the Torpor shape's order, named like the Dapper row's properties; the last one, the
+/// customer's key, is null and only Torpor's generated code reads it. Like Npgsql for
 /// <c>timestamptz</c>, <c>PlacedAt</c> reports <see cref="DateTime"/> as its field type and value,
 /// and also reads as a <see cref="DateTimeOffset"/> through <see cref="GetFieldValue{T}"/>.
 /// </summary>
 internal sealed class InMemoryOrderReader : DbDataReader
 {
+    private const int CustomerIdOrdinal = 8;
+
     private static readonly string[] Names =
     [
         "Id",
@@ -25,6 +28,7 @@ internal sealed class InMemoryOrderReader : DbDataReader
         "Version",
         "TotalAmount",
         "TotalCurrency",
+        "CustomerId",
     ];
 
     private static readonly Type[] Types =
@@ -37,6 +41,7 @@ internal sealed class InMemoryOrderReader : DbDataReader
         typeof(int),
         typeof(decimal),
         typeof(string),
+        typeof(Guid),
     ];
 
     private readonly Guid _id = Guid.Parse("00000000-0000-4000-8000-000000000001");
@@ -76,7 +81,8 @@ internal sealed class InMemoryOrderReader : DbDataReader
 
     public override string GetDataTypeName(int ordinal) => Types[ordinal].Name;
 
-    public override bool IsDBNull(int ordinal) => false;
+    // Only the customer is null: this row belongs to no customer.
+    public override bool IsDBNull(int ordinal) => ordinal == CustomerIdOrdinal;
 
     public override Guid GetGuid(int ordinal) => ordinal == 0 ? _id : throw Mismatch(ordinal);
 
@@ -140,6 +146,7 @@ internal sealed class InMemoryOrderReader : DbDataReader
             4 => _placedAt.UtcDateTime,
             5 => GetInt32(ordinal),
             6 => GetDecimal(ordinal),
+            CustomerIdOrdinal => DBNull.Value,
             _ => GetString(ordinal),
         };
 
