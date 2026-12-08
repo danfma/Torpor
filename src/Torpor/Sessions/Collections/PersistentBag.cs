@@ -211,7 +211,11 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
     /// <summary>Verifies the tenant ownership of the members queued while the bag was unloaded.</summary>
     internal void EnsureQueuedPending() => _loader.EnsurePending(_queued);
 
-    /// <summary>Takes the loaded rows, then the additions queued while unloaded that the rows do not hold.</summary>
+    /// <summary>
+    /// Takes the loaded rows, then the additions queued while unloaded that the rows do not hold. A
+    /// <see cref="List{T}"/> of rows becomes the bag's own list, not copied: the loaders hand each bag
+    /// a list no other bag or caller keeps.
+    /// </summary>
     private void Fill(IList<T> rows)
     {
         if (_loader.KeepsSnapshot)
@@ -219,7 +223,7 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
             _snapshot = Copy(rows);
         }
 
-        var items = new List<T>(rows);
+        var items = rows as List<T> ?? new List<T>(rows);
 
         if (_queued is { } queued)
         {

@@ -36,7 +36,7 @@ public sealed class ReadAllocationTests
 
         await Assert
             .That(perChild)
-            .IsEqualTo(413.8)
+            .IsEqualTo(405.8)
             .Within(ChildTolerance)
             .Because(WhenItFailsForAGoodReason);
     }
@@ -48,7 +48,7 @@ public sealed class ReadAllocationTests
 
         await Assert
             .That(perChild)
-            .IsEqualTo(389.3)
+            .IsEqualTo(381.3)
             .Within(ChildTolerance)
             .Because(WhenItFailsForAGoodReason);
     }
@@ -61,7 +61,7 @@ public sealed class ReadAllocationTests
 
         await Assert
             .That((many - few) / 90.0)
-            .IsEqualTo(418.6)
+            .IsEqualTo(410.6)
             .Within(ChildTolerance)
             .Because(WhenItFailsForAGoodReason);
     }
