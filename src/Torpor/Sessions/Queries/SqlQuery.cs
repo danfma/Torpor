@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Data;
 using System.Data.Common;
@@ -40,6 +41,7 @@ internal sealed class SqlQuery : ISQLQuery
 {
     private readonly IQueryOrigin _origin;
     private readonly IEntityRowsSource _entities;
+    private readonly IRowReaderSource _rowReaders;
     private readonly ValueConversions _conversions;
     private readonly ParameterSink _parameters;
 
@@ -48,12 +50,14 @@ internal sealed class SqlQuery : ISQLQuery
     /// <summary>Starts a query over a new command of <paramref name="origin"/>.</summary>
     /// <param name="origin">The session that prepared the query.</param>
     /// <param name="entities">Where <see cref="AddEntity{TEntity}"/> finds how rows become entities.</param>
+    /// <param name="rowReaders">Where <see cref="SetResultTransformer{TResult}"/> finds the row reader of its execution.</param>
     /// <param name="command">The command, created and not executed; the query owns it.</param>
     /// <param name="binder">The binder of the session's driver.</param>
     /// <param name="conversions">The value conversions of the session's factory.</param>
     public SqlQuery(
         IQueryOrigin origin,
         IEntityRowsSource entities,
+        IRowReaderSource rowReaders,
         DbCommand command,
         IParameterBinder binder,
         ValueConversions conversions
@@ -61,6 +65,7 @@ internal sealed class SqlQuery : ISQLQuery
     {
         _origin = origin;
         _entities = entities;
+        _rowReaders = rowReaders;
         _conversions = conversions;
         _parameters = new ParameterSink(command.Parameters, binder);
         _command = new OwnedCommand(command);
@@ -94,6 +99,18 @@ internal sealed class SqlQuery : ISQLQuery
         var rows = EntityRowsOrAbandon<TEntity>();
 
         return new SqlEntityQuery<TEntity>(_origin, Take(), rows);
+    }
+
+    public ISQLQuery<TResult> SetResultTransformer<TResult>(ResultTransformer<TResult> transformer)
+        where TResult : class
+    {
+        ArgumentNullException.ThrowIfNull(transformer);
+
+        _command.EnsureRunnable(_origin);
+
+        var rows = _rowReaders.RowReaderOf(transformer, _command.Current.CommandText);
+
+        return new SqlProjectionQuery<TResult>(_origin, Take(), rows);
     }
 
     public T? UniqueResult<T>() =>
