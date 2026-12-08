@@ -8,6 +8,7 @@ using Ordering.EntityFrameworkCore.CompiledModel;
 using Ordering.EntityFrameworkCore.RuntimeBuiltModel;
 using Ordering.Persistence;
 using Torpor.Benchmarks.Contenders.Hibernate;
+using Torpor.Benchmarks.Loading;
 using Torpor.Npgsql;
 using Torpor.Sessions;
 using Torpor.Sql.Providers;
@@ -31,6 +32,12 @@ public sealed class OrderStores : IDisposable
 
     public TorporOrderStore Torpor { get; private set; } = null!;
 
+    /// <summary>Gets the parent-and-children operations over the same session factory as <see cref="Torpor"/>.</summary>
+    public TorporLoading TorporLoading { get; private set; } = null!;
+
+    /// <summary>Gets the hand-written Npgsql loads of a parent with its children (no library).</summary>
+    public HandWrittenLoading Npgsql { get; private set; } = null!;
+
     /// <summary>
     /// Gets Torpor with <see cref="WriteBatching.None"/>: the flush path before batching.
     /// </summary>
@@ -47,11 +54,22 @@ public sealed class OrderStores : IDisposable
     public NHibernateOrderStore NHibernate { get; private set; } = null!;
 
     public void OpenTorpor() =>
-        Torpor = Own(
-            new NpgsqlSlimDataSourceBuilder(_connectionString).Build(),
-            source => new TorporOrderStore(
-                SessionFactory.Create(NpgsqlProvider.Create(source), OrderingMappings.AddTo)
-            )
+        Torpor = Own(new NpgsqlSlimDataSourceBuilder(_connectionString).Build(), source =>
+        {
+            var sessions = SessionFactory.Create(
+                NpgsqlProvider.Create(source),
+                OrderingMappings.AddTo
+            );
+
+            TorporLoading = new TorporLoading(sessions);
+
+            return new TorporOrderStore(sessions);
+        });
+
+    public void OpenNpgsql() =>
+        Npgsql = Own(
+            new NpgsqlSlimDataSourceBuilder(_connectionString).EnableArrays().Build(),
+            source => new HandWrittenLoading(source)
         );
 
     public void OpenTorporPerCommand() =>

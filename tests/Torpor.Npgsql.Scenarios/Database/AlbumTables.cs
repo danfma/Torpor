@@ -52,6 +52,21 @@ internal sealed class AlbumTables
         return (Guid?)await command.ExecuteScalarAsync();
     }
 
+    public async Task<string?> TitleOfAsync(Guid albumId) =>
+        (string?)await ScalarAsync("SELECT title FROM albums WHERE id = $1", albumId);
+
+    public async Task<string?> TitleOfTrackAsync(Guid trackId) =>
+        (string?)await ScalarAsync("SELECT title FROM tracks WHERE id = $1", trackId);
+
+    private async Task<object?> ScalarAsync(string sql, Guid id)
+    {
+        await using var command = _dataSource.CreateCommand(sql);
+
+        command.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = id });
+
+        return await command.ExecuteScalarAsync();
+    }
+
     private async Task ExecuteAsync(string sql, params object[] values)
     {
         await using var command = _dataSource.CreateCommand(sql);

@@ -73,6 +73,96 @@ public abstract class AlbumScenarios
     [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
+    public async Task ManyAlbumsListedInOneSessionEachLoadOnlyTheirOwnTracks(SessionApi api)
+    {
+        await using var scenario = NpgsqlScenario.Open(_database);
+        var (first, second, third) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        var firstTracks = new[] { Guid.NewGuid(), Guid.NewGuid() };
+        var thirdTracks = new[] { Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid() };
+
+        foreach (var (album, title) in new[] { (first, "One"), (second, "Two"), (third, "Three") })
+        {
+            await scenario.Albums.InsertAlbumAsync(album, title);
+        }
+
+        foreach (var track in firstTracks)
+        {
+            await scenario.Albums.InsertTrackAsync(track, "of one", first);
+        }
+
+        foreach (var track in thirdTracks)
+        {
+            await scenario.Albums.InsertTrackAsync(track, "of three", third);
+        }
+
+        await using var session = scenario.Factory.OpenSession();
+
+        var query = session.Query<Album>().Where(AlbumColumns.Id.In(first, second, third));
+        var albums = api == SessionApi.Async ? await query.ListAsync() : query.List();
+
+        foreach (var album in albums)
+        {
+            await session.Initialize(api, album.Tracks);
+        }
+
+        var tracksOf = albums.ToDictionary(
+            album => album.Id,
+            album => album.Tracks.Select(track => track.Id).Order().ToArray()
+        );
+
+        await Assert.That(albums.Count).IsEqualTo(3);
+        await Assert.That(tracksOf[first].SequenceEqual(firstTracks.Order())).IsTrue();
+        await Assert.That(tracksOf[second].Length).IsEqualTo(0);
+        await Assert.That(tracksOf[third].SequenceEqual(thirdTracks.Order())).IsTrue();
+
+        var loaded = albums.Single(album => album.Id == third).Tracks.First();
+
+        await Assert.That(await session.Get<Track, Guid>(api, loaded.Id)).IsSameReferenceAs(loaded);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ACollectionInitializedAfterItsOwnerChangedMergesTheQueuedTrackAndWritesOnlyTheChanges(
+        SessionApi api
+    )
+    {
+        await using var scenario = NpgsqlScenario.Open(_database);
+        var album = Guid.NewGuid();
+        var stored = Guid.NewGuid();
+        var added = new Track(Guid.NewGuid(), "Added before the load");
+
+        await scenario.Albums.InsertAlbumAsync(album, "Before");
+        await scenario.Albums.InsertTrackAsync(stored, "Stored", album);
+
+        await using var session = scenario.Factory.OpenSession();
+        var loaded = (await session.Get<Album, Guid>(api, album))!;
+
+        loaded.Retitle("After");
+        loaded.AddTrack(added);
+
+        await session.Initialize(api, loaded.Tracks);
+
+        await Assert
+            .That(
+                loaded
+                    .Tracks.Select(track => track.Id)
+                    .Order()
+                    .SequenceEqual(new[] { stored, added.Id }.Order())
+            )
+            .IsTrue();
+
+        await session.Flush(api);
+
+        await Assert.That(await scenario.Albums.AlbumOfTrackAsync(stored)).IsEqualTo(album);
+        await Assert.That(await scenario.Albums.AlbumOfTrackAsync(added.Id)).IsEqualTo(album);
+        await Assert.That(await scenario.Albums.TitleOfAsync(album)).IsEqualTo("After");
+        await Assert.That(await scenario.Albums.TitleOfTrackAsync(stored)).IsEqualTo("Stored");
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
     public async Task RemovingATrackDeletesItsRowAndOnlyThatRow(SessionApi api)
     {
         await using var scenario = NpgsqlScenario.Open(_database);
