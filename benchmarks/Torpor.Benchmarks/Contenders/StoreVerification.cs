@@ -6,6 +6,7 @@ using Npgsql;
 using Ordering.Benchmarks;
 using Ordering.Domain.Orders;
 using Torpor.Benchmarks.Database;
+using Torpor.Benchmarks.Tags;
 
 namespace Torpor.Benchmarks.Contenders;
 
@@ -28,6 +29,7 @@ public static class StoreVerification
         await VerifyWritesAsync(stores, connectionString);
         await VerifyFlushesAsync(stores, connectionString);
         await VerifyNativeSqlAsync(stores, connectionString);
+        await VerifyUnversionedWritesAsync(stores);
     }
 
     private static async Task VerifyReadsAsync(OrderStores stores)
@@ -232,6 +234,79 @@ public static class StoreVerification
         {
             await RestoreNotesAsync(dataSource, writtenId, originalNotes);
         }
+    }
+
+    // The unversioned entity has no audit trigger: PostgreSQL's own rows are the judge, read back
+    // through the control's plain SELECT, so a library that skipped a write or wrote it twice shows.
+    private static async Task VerifyUnversionedWritesAsync(OrderStores stores)
+    {
+        const int count = 10;
+
+        var id = SeedTags.IdAt(SeedTags.WrittenRow);
+        var ids = SeedTags.IdsFrom(SeedTags.FirstFlushedRow, count);
+
+        var writers = new List<(
+            string Library,
+            Func<Guid, Task> Relabel,
+            Func<IReadOnlyList<Guid>, Task> RelabelMany
+        )>
+        {
+            ("Torpor", stores.TorporTags.RelabelAsync, stores.TorporTags.RelabelManyAsync),
+            (
+                "Torpor per command (control)",
+                stores.TorporPerCommandTags.RelabelAsync,
+                stores.TorporPerCommandTags.RelabelManyAsync
+            ),
+            (
+                "Hand-written Npgsql (control)",
+                stores.HandWrittenTags.RelabelAsync,
+                stores.HandWrittenTags.RelabelManyAsync
+            ),
+        };
+
+        foreach (var (library, relabel, relabelMany) in writers)
+        {
+            var before = await stores.HandWrittenTags.LabelAsync(id);
+
+            await relabel(id);
+
+            var after = await stores.HandWrittenTags.LabelAsync(id);
+            var manyBefore = await ReadAllLabelsAsync(stores, ids);
+
+            await relabelMany(ids);
+
+            var manyAfter = await ReadAllLabelsAsync(stores, ids);
+
+            var flipped = Enumerable
+                .Range(0, count)
+                .Count(index => manyAfter[index] == TagLabels.Next(manyBefore[index]));
+
+            if (after != TagLabels.Next(before) || flipped != count)
+            {
+                throw new InvalidOperationException(
+                    $"{library} left the label '{before}' -> '{after}' after one change (expected '{TagLabels.Next(before)}') and flipped {flipped} of {count} labels after a flush of {count} changes."
+                );
+            }
+
+            Console.WriteLine(
+                $"// Verified: {library} stores the new label of one tag and of {count} tags changed in one flush"
+            );
+        }
+    }
+
+    private static async Task<string[]> ReadAllLabelsAsync(
+        OrderStores stores,
+        IReadOnlyList<Guid> ids
+    )
+    {
+        var labels = new string[ids.Count];
+
+        for (var index = 0; index < ids.Count; index++)
+        {
+            labels[index] = await stores.HandWrittenTags.LabelAsync(ids[index]);
+        }
+
+        return labels;
     }
 
     private static async Task RestoreNotesAsync(

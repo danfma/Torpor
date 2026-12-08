@@ -24,6 +24,12 @@
     <ProjectReference Include="..\..\samples\Ordering\Ordering.Persistence\Ordering.Persistence.csproj" />
     <ProjectReference Include="..\Baselines\Ordering.EntityFrameworkCore\Ordering.EntityFrameworkCore.csproj" />
     <ProjectReference Include="..\Baselines\Ordering.Dapper\Ordering.Dapper.csproj" />
+    <!-- Maps the benchmark's own unversioned entity (Tags/OrderTag.cs); in a real application the generator comes with the Torpor package. -->
+    <ProjectReference
+      Include="..\..\src\Torpor.Generators\Torpor.Generators.csproj"
+      OutputItemType="Analyzer"
+      ReferenceOutputAssembly="false"
+    />
   </ItemGroup>
 
   <ItemGroup>

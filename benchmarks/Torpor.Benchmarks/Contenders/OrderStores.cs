@@ -9,6 +9,7 @@ using Ordering.EntityFrameworkCore.RuntimeBuiltModel;
 using Ordering.Persistence;
 using Torpor.Benchmarks.Contenders.Hibernate;
 using Torpor.Benchmarks.Loading;
+using Torpor.Benchmarks.Tags;
 using Torpor.Npgsql;
 using Torpor.Sessions;
 using Torpor.Sql.Providers;
@@ -31,6 +32,15 @@ public sealed class OrderStores : IDisposable
     public OrderStores(string connectionString) => _connectionString = connectionString;
 
     public TorporOrderStore Torpor { get; private set; } = null!;
+
+    /// <summary>Gets the unversioned write operations over the same session factory as <see cref="Torpor"/>.</summary>
+    public TorporTagStore TorporTags { get; private set; } = null!;
+
+    /// <summary>Gets the unversioned write operations over the same session factory as <see cref="TorporPerCommand"/>.</summary>
+    public TorporTagStore TorporPerCommandTags { get; private set; } = null!;
+
+    /// <summary>Gets the hand-written Npgsql unversioned writes (the control of their rows).</summary>
+    public HandWrittenTagStore HandWrittenTags { get; private set; } = null!;
 
     /// <summary>Gets the parent-and-children operations over the same session factory as <see cref="Torpor"/>.</summary>
     public TorporLoading TorporLoading { get; private set; } = null!;
@@ -58,12 +68,10 @@ public sealed class OrderStores : IDisposable
             new NpgsqlSlimDataSourceBuilder(_connectionString).EnableArrays().Build(),
             source =>
             {
-                var sessions = SessionFactory.Create(
-                    NpgsqlProvider.Create(source),
-                    OrderingMappings.AddTo
-                );
+                var sessions = SessionFactory.Create(NpgsqlProvider.Create(source), AddMappings);
 
                 TorporLoading = new TorporLoading(sessions);
+                TorporTags = new TorporTagStore(sessions);
 
                 return new TorporOrderStore(sessions);
             }
@@ -76,17 +84,25 @@ public sealed class OrderStores : IDisposable
         );
 
     public void OpenTorporPerCommand() =>
-        TorporPerCommand = Own(
-            new NpgsqlSlimDataSourceBuilder(_connectionString).Build(),
-            source => new TorporOrderStore(
-                SessionFactory.Create(
-                    NpgsqlProvider.Create(source) with
-                    {
-                        WriteBatching = WriteBatching.None,
-                    },
-                    OrderingMappings.AddTo
-                )
-            )
+        TorporPerCommand = Own(new NpgsqlSlimDataSourceBuilder(_connectionString).Build(), source =>
+        {
+            var sessions = SessionFactory.Create(
+                NpgsqlProvider.Create(source) with
+                {
+                    WriteBatching = WriteBatching.None,
+                },
+                AddMappings
+            );
+
+            TorporPerCommandTags = new TorporTagStore(sessions);
+
+            return new TorporOrderStore(sessions);
+        });
+
+    public void OpenHandWrittenTags() =>
+        HandWrittenTags = Own(
+            NpgsqlDataSource.Create(_connectionString),
+            source => new HandWrittenTagStore(source)
         );
 
     public void OpenEfCore() =>
@@ -155,6 +171,7 @@ public sealed class OrderStores : IDisposable
         {
             stores.OpenTorpor();
             stores.OpenTorporPerCommand();
+            stores.OpenHandWrittenTags();
             stores.OpenEfCore();
             stores.OpenEfCoreCompiled();
             stores.OpenDapper();
@@ -169,6 +186,13 @@ public sealed class OrderStores : IDisposable
 
             throw;
         }
+    }
+
+    /// <summary>The Ordering mappings and the benchmark's own (<see cref="OrderTag"/>).</summary>
+    private static void AddMappings(MappingCatalog catalog)
+    {
+        OrderingMappings.AddTo(catalog);
+        TorporMappings.AddTo(catalog);
     }
 
     // Recursion through finally: a resource that fails to dispose does not leak the rest.
