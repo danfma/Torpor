@@ -2,6 +2,7 @@ using System;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Npgsql;
 using Torpor.Hosting;
@@ -127,6 +128,30 @@ public sealed class TenantRegistrationTests
             .WithMessageContaining("before AddTorpor");
         await Assert.That(validated.Calls).IsEqualTo(0);
         await Assert.That(later.Calls).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task ResolverReplacedAfterAddTorporFailsClosed()
+    {
+        // Replace keeps the number of registrations, so only the owned key can tell that the
+        // public slot no longer yields the resolver Torpor validated: the reason AddTorpor adopts
+        // the registration whenever the catalog may require a tenant (ADR-0013, Decision 9).
+        await using var source = Source();
+        var services = new ServiceCollection();
+        var shadow = new ScopeTenant();
+
+        services.AddScoped<ITenantResolver, ScopeTenant>();
+        Register(services, source);
+        services.Replace(ServiceDescriptor.Singleton<ITenantResolver>(shadow));
+
+        await using var provider = services.BuildServiceProvider();
+        await using var scope = provider.CreateAsyncScope();
+
+        await Assert
+            .That(() => scope.ServiceProvider.GetRequiredService<ISession>())
+            .ThrowsExactly<InvalidOperationException>()
+            .WithMessageContaining("before AddTorpor");
+        await Assert.That(shadow.Calls).IsEqualTo(0);
     }
 
     [Test]
