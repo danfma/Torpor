@@ -152,6 +152,8 @@ internal sealed class PersistenceEmitter
         _code.Line();
         WriteAdvanceVersion();
         _code.Line();
+        WriteAcceptGeneratedVersion();
+        _code.Line();
         WriteAttachLoaders();
         WriteCascadeCollections();
         _code.Line();
@@ -507,6 +509,20 @@ internal sealed class PersistenceEmitter
             _code.Line($"unchecked {{ {version.Value}++; }}");
         }
 
+        _code.Close();
+    }
+
+    /// <summary>
+    /// Stores the version a database-generated version got from its accepted write (ADR-0015); empty
+    /// until the reader emits generated versions (slice 5), and for every counter or unversioned
+    /// entity.
+    /// </summary>
+    private void WriteAcceptGeneratedVersion()
+    {
+        _code.Line(InheritDoc);
+        _code.Open(
+            $"static void {Contract}.AcceptGeneratedVersion({_map.EntityType} entity, uint version)"
+        );
         _code.Close();
     }
 

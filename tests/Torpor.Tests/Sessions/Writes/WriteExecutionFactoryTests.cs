@@ -38,7 +38,16 @@ public sealed class WriteExecutionFactoryTests
 
         await Assert.That(repeated).IsSameReferenceAs(recovered);
         await Assert
-            .That(recovered.For(new FlushProfile(true, false, false)))
+            .That(
+                recovered.For(
+                    new FlushProfile(
+                        Several: true,
+                        InTransaction: false,
+                        HasCheckedWrite: false,
+                        ReadsVersions: false
+                    )
+                )
+            )
             .IsSameReferenceAs(AtomicBatch.Instance);
         await Assert.That(source.Probes.Count).IsEqualTo(2);
         await Assert.That(driver.Events).IsEqualTo("");
@@ -125,9 +134,59 @@ public sealed class WriteExecutionFactoryTests
     {
         var factory = FactoryOf(batching, canBatch: true);
 
-        var execution = factory.For(new FlushProfile(several, inTransaction, hasCheckedWrite));
+        var execution = factory.For(
+            new FlushProfile(
+                Several: several,
+                InTransaction: inTransaction,
+                HasCheckedWrite: hasCheckedWrite,
+                ReadsVersions: false
+            )
+        );
 
         await Assert.That(execution.GetType()).IsEqualTo(expected);
+    }
+
+    [Test]
+    [Arguments(false, false, false, WriteBatching.Atomic, typeof(AutocommitStatement))]
+    [Arguments(false, true, false, WriteBatching.Atomic, typeof(StatementsInTransaction))]
+    [Arguments(true, false, false, WriteBatching.Atomic, typeof(AtomicBatch))]
+    [Arguments(true, false, true, WriteBatching.Atomic, typeof(BatchInTransaction))]
+    [Arguments(true, true, false, WriteBatching.Atomic, typeof(BatchInTransaction))]
+    [Arguments(true, false, false, WriteBatching.InTransaction, typeof(BatchInTransaction))]
+    [Arguments(true, false, false, WriteBatching.None, typeof(StatementsInTransaction))]
+    public async Task PicksTheSameKindOfExecutionThatReadsVersionsWhenTheFlushReadsThem(
+        bool several,
+        bool inTransaction,
+        bool hasCheckedWrite,
+        WriteBatching batching,
+        Type kind
+    )
+    {
+        var factory = FactoryOf(batching, canBatch: true);
+
+        var plain = factory.For(
+            new FlushProfile(
+                Several: several,
+                InTransaction: inTransaction,
+                HasCheckedWrite: hasCheckedWrite,
+                ReadsVersions: false
+            )
+        );
+
+        var reading = factory.For(
+            new FlushProfile(
+                Several: several,
+                InTransaction: inTransaction,
+                HasCheckedWrite: hasCheckedWrite,
+                ReadsVersions: true
+            )
+        );
+
+        await Assert.That(plain.GetType()).IsEqualTo(kind);
+        await Assert.That(reading.GetType()).IsEqualTo(kind);
+        await Assert.That(reading).IsNotSameReferenceAs(plain);
+        await Assert.That(reading).IsSameReferenceAs(plain.ReadingVersions);
+        await Assert.That(reading.ReadingVersions).IsSameReferenceAs(reading);
     }
 
     [Test]
@@ -138,7 +197,14 @@ public sealed class WriteExecutionFactoryTests
     {
         var factory = FactoryOf(batching, canBatch: false);
 
-        var execution = factory.For(new FlushProfile(true, false, false));
+        var execution = factory.For(
+            new FlushProfile(
+                Several: true,
+                InTransaction: false,
+                HasCheckedWrite: false,
+                ReadsVersions: false
+            )
+        );
 
         await Assert.That(execution.GetType()).IsEqualTo(typeof(StatementsInTransaction));
     }

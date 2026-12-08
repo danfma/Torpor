@@ -40,6 +40,9 @@ internal readonly struct EntityTrackers : ICascadeTrackers
     /// <summary>Gets whether any tracker checks version or tenant ownership, so a flush of several writes must be able to roll back (ADR-0010/0013).</summary>
     public bool HasCheckedRows => _flushOrder.HasCheckedRows;
 
+    /// <summary>Gets whether any tracker has a database-generated version, so a flush reads the versions its writes return (ADR-0015).</summary>
+    public bool HasGeneratedVersions => _flushOrder.HasGeneratedVersions;
+
     /// <summary>Finds or creates the tracker of an entity, checking its identifier type.</summary>
     /// <exception cref="InvalidOperationException">The entity is not registered, or is identified by another type.</exception>
     public EntityTracker<TEntity, TId> For<TEntity, TId>()

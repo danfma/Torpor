@@ -134,6 +134,15 @@ public interface IEntityPersistence<TEntity, TId, TSnapshot>
     static abstract void AdvanceVersion(TEntity entity);
 
     /// <summary>
+    /// Stores the version a database-generated version (ADR-0015) got from its accepted <c>INSERT</c>
+    /// or <c>UPDATE</c>, which returned it. The session calls it once the whole flush succeeded, before
+    /// it captures the snapshot. Empty for an entity without a generated version.
+    /// </summary>
+    /// <param name="entity">The entity.</param>
+    /// <param name="version">The value the statement returned.</param>
+    static abstract void AcceptGeneratedVersion(TEntity entity, uint version);
+
+    /// <summary>
     /// Wires the lazy associations of an entity to the session's loaders, as it is hydrated and as it
     /// is added (ADR-0008, Decision 3). Generated persistence always implements it, with an empty
     /// body for an entity without associations, which the JIT inlines away: an implementation cannot

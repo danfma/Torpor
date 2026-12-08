@@ -85,10 +85,20 @@ internal sealed class WriteExecutionFactory
     public bool NeedsCheckedWriteLookahead =>
         !ReferenceEquals(_severalOutsideTransaction, _severalInTransaction);
 
-    /// <summary>Picks the execution of one flush.</summary>
+    /// <summary>
+    /// Picks the execution of one flush: the one the table above names, or, for a flush that reads
+    /// the versions its writes return (ADR-0015), its <see cref="WriteExecution.ReadingVersions"/>.
+    /// </summary>
     /// <param name="flush">What the flush looks like.</param>
     /// <returns>The execution.</returns>
-    public WriteExecution For(FlushProfile flush) =>
+    public WriteExecution For(FlushProfile flush)
+    {
+        var pick = Pick(flush);
+
+        return flush.ReadsVersions ? pick.ReadingVersions : pick;
+    }
+
+    private WriteExecution Pick(FlushProfile flush) =>
         (flush.Several, flush.InTransaction) switch
         {
             (false, false) => AutocommitStatement.Instance,

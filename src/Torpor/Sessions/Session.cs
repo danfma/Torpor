@@ -629,9 +629,10 @@ internal sealed class Session
             && _trackers.HasCheckedRows;
 
         return new FlushProfile(
-            several,
-            inTransaction,
-            mayHaveCheckedWrite && HasCheckedWrite(writes, first)
+            Several: several,
+            InTransaction: inTransaction,
+            HasCheckedWrite: mayHaveCheckedWrite && HasCheckedWrite(writes, first),
+            ReadsVersions: _trackers.HasGeneratedVersions
         );
     }
 

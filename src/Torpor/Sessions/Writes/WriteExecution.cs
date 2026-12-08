@@ -20,6 +20,14 @@ namespace Torpor.Sessions.Writes;
 /// </remarks>
 internal abstract class WriteExecution
 {
+    /// <summary>
+    /// Gets the execution that sends the same commands as this one and also reads the versions
+    /// the database generates and the writes return (ADR-0015, Decision 4). The reading instance
+    /// returns itself. <see cref="WriteExecutionFactory"/> picks it only for a flush that writes a
+    /// generated-version entity, so every other flush runs the plain execution unchanged.
+    /// </summary>
+    public abstract WriteExecution ReadingVersions { get; }
+
     /// <summary>Sends the flush's writes, starting with the one already found.</summary>
     /// <param name="target">The session being flushed.</param>
     /// <param name="writes">
@@ -60,15 +68,16 @@ internal abstract class WriteExecution
     /// Adds one command per write to a new batch, from <paramref name="first"/> to the last write
     /// <paramref name="writes"/> finds. CPU only, so the sync and async executions share it.
     /// </summary>
-    /// <returns>The writes whose affected rows the execution checks once the batch ran.</returns>
-    protected static StaleWriteChecks Fill(
+    /// <returns>The writes whose outcome the execution looks at once the batch ran.</returns>
+    protected static BatchWriteChecks Fill(
         DbBatch batch,
         IParameterBinder binder,
         ref PendingWriteCursor writes,
-        in PendingWrite first
+        in PendingWrite first,
+        bool readsVersions
     )
     {
-        var checks = default(StaleWriteChecks);
+        var checks = default(BatchWriteChecks);
         var write = first;
 
         do
@@ -76,12 +85,84 @@ internal abstract class WriteExecution
             var command = batch.CreateBatchCommand();
 
             command.CommandText = write.Tracker.PrepareWrite(write, command.Parameters, binder);
-            checks.Note(batch.BatchCommands.Count, write);
+            checks.Note(batch.BatchCommands.Count, write, readsVersions);
             batch.BatchCommands.Add(command);
             write = writes.Next();
         } while (write.Exists);
 
         return checks;
+    }
+
+    /// <summary>
+    /// Runs a write that returns its version (<c>RETURNING</c>) and reads what it returned: whether a
+    /// row came back, and the version in it. The rows the statement affected are read after the
+    /// reader is disposed, where the driver has them.
+    /// </summary>
+    protected static ReturnedVersion ReadReturned(DbCommand command)
+    {
+        var reader = command.ExecuteReader();
+        var returned = false;
+        var version = 0u;
+
+        try
+        {
+            returned = reader.FieldCount == 1 && reader.Read();
+
+            if (returned)
+            {
+                version = reader.GetFieldValue<uint>(0);
+            }
+        }
+        finally
+        {
+            reader.Dispose();
+        }
+
+        return new ReturnedVersion(reader.RecordsAffected, returned, version);
+    }
+
+    /// <summary>Asynchronous <see cref="ReadReturned"/>.</summary>
+    protected static async ValueTask<ReturnedVersion> ReadReturnedAsync(
+        DbCommand command,
+        CancellationToken cancellationToken
+    )
+    {
+        var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        var returned = false;
+        var version = 0u;
+
+        try
+        {
+            returned =
+                reader.FieldCount == 1
+                && await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
+
+            if (returned)
+            {
+                version = reader.GetFieldValue<uint>(0);
+            }
+        }
+        finally
+        {
+            await reader.DisposeAsync().ConfigureAwait(false);
+        }
+
+        return new ReturnedVersion(reader.RecordsAffected, returned, version);
+    }
+
+    /// <summary>
+    /// Checks a write that returned its version, after its affected rows: a stale write has already
+    /// thrown by then, so a missing version is a different failure.
+    /// </summary>
+    protected static void VerifyReturned(in PendingWrite write, in ReturnedVersion outcome)
+    {
+        write.Tracker.VerifyAffected(write, outcome.Affected);
+        write.Tracker.VerifyReturnedVersion(
+            write,
+            outcome.Affected,
+            outcome.Returned,
+            outcome.Version
+        );
     }
 
     /// <summary>
@@ -118,3 +199,9 @@ internal abstract class WriteExecution
         }
     }
 }
+
+/// <summary>What a write that returns its version reported: the rows it affected, and the version.</summary>
+/// <param name="Affected">The rows the statement affected.</param>
+/// <param name="Returned">Whether a row came back with exactly one field.</param>
+/// <param name="Version">The version in that row; 0 when none came back.</param>
+internal readonly record struct ReturnedVersion(int Affected, bool Returned, uint Version);

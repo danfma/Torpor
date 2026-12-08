@@ -14,10 +14,20 @@ namespace Torpor.Sessions.Writes;
 /// </summary>
 internal sealed class AutocommitStatement : WriteExecution
 {
-    private AutocommitStatement() { }
+    private readonly bool _readsVersions;
+
+    private AutocommitStatement(bool readsVersions)
+    {
+        _readsVersions = readsVersions;
+    }
 
     /// <summary>Gets the shared, stateless instance.</summary>
-    public static AutocommitStatement Instance { get; } = new();
+    public static AutocommitStatement Instance { get; } = new(readsVersions: false);
+
+    /// <summary>Gets the shared, stateless instance that also reads the version a write returns (ADR-0015).</summary>
+    private static AutocommitStatement Reading { get; } = new(readsVersions: true);
+
+    public override WriteExecution ReadingVersions => Reading;
 
     public override void Execute(
         IWriteTarget target,
@@ -26,15 +36,26 @@ internal sealed class AutocommitStatement : WriteExecution
     )
     {
         var command = target.Connection.CreateCommand();
+        var returnsVersion = _readsVersions && first.Tracker.ReturnsVersion(first.Kind);
         var sent = false;
         var affected = 0;
+        var returned = default(ReturnedVersion);
 
         try
         {
             Prepare(command, first, target.Binder);
             target.Connection.OpenFor(command);
             sent = true;
-            affected = command.ExecuteNonQuery();
+
+            if (returnsVersion)
+            {
+                returned = ReadReturned(command);
+                affected = returned.Affected;
+            }
+            else
+            {
+                affected = command.ExecuteNonQuery();
+            }
         }
         catch (Exception failure)
         {
@@ -50,6 +71,11 @@ internal sealed class AutocommitStatement : WriteExecution
         // Outside the try: a stale write is a known outcome (nothing was written), not a failure that
         // leaves the outcome unknown, so it must not discard the session (ADR-0010, Decision 4).
         first.Tracker.VerifyAffected(first, affected);
+
+        if (returnsVersion)
+        {
+            VerifyReturnedOrDiscard(target, first, returned);
+        }
     }
 
     public override async ValueTask ExecuteAsync(
@@ -60,8 +86,10 @@ internal sealed class AutocommitStatement : WriteExecution
     )
     {
         var command = target.Connection.CreateCommand();
+        var returnsVersion = _readsVersions && first.Tracker.ReturnsVersion(first.Kind);
         var sent = false;
         var affected = 0;
+        var returned = default(ReturnedVersion);
 
         try
         {
@@ -69,7 +97,20 @@ internal sealed class AutocommitStatement : WriteExecution
             await target.Connection.OpenForAsync(command, cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
             sent = true;
-            affected = await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+
+            if (returnsVersion)
+            {
+                returned = await ReadReturnedAsync(command, cancellationToken)
+                    .ConfigureAwait(false);
+
+                affected = returned.Affected;
+            }
+            else
+            {
+                affected = await command
+                    .ExecuteNonQueryAsync(cancellationToken)
+                    .ConfigureAwait(false);
+            }
         }
         catch (Exception failure)
         {
@@ -83,5 +124,38 @@ internal sealed class AutocommitStatement : WriteExecution
         }
 
         first.Tracker.VerifyAffected(first, affected);
+
+        if (returnsVersion)
+        {
+            VerifyReturnedOrDiscard(target, first, returned);
+        }
+    }
+
+    /// <summary>
+    /// A write that applied but returned no version has committed already, so returning it to pending
+    /// would let the next flush send it again: the session is discarded (ADR-0015, Decision 4). A
+    /// stale write has thrown before this and never reaches it.
+    /// </summary>
+    private static void VerifyReturnedOrDiscard(
+        IWriteTarget target,
+        in PendingWrite write,
+        in ReturnedVersion outcome
+    )
+    {
+        try
+        {
+            write.Tracker.VerifyReturnedVersion(
+                write,
+                outcome.Affected,
+                outcome.Returned,
+                outcome.Version
+            );
+        }
+        catch (InvalidOperationException failure) when (failure is not StaleObjectStateException)
+        {
+            target.Autocommit.DiscardApplied();
+
+            throw;
+        }
     }
 }
