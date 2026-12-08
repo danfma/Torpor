@@ -630,7 +630,8 @@ internal sealed class MappingReader
                 inverse,
                 cascade,
                 SourceSpan.Of(root.Call),
-                batchSize
+                batchSize,
+                ChildIsPublic: PublicType(child)
             )
         );
     }
@@ -1630,12 +1631,18 @@ internal sealed class MappingReader
         string typeStem
     )
     {
-        var generatedTypes = new[]
+        var generatedTypes = new List<string>
         {
             GeneratedCodeNames.SnapshotTypeOf(typeStem),
             GeneratedCodeNames.PersistenceTypeOf(typeStem),
             GeneratedCodeNames.CriteriaTypeOf(typeStem),
         };
+
+        // The association descriptors exist only for an entity with a collection (ADR-0017, Decision 5).
+        if (_collections.Count > 0)
+        {
+            generatedTypes.Add(GeneratedCodeNames.AssociationsTypeOf(typeStem));
+        }
 
         var conflicts = generatedTypes.Where(type =>
             !mapping.ContainingNamespace.GetTypeMembers(type).IsEmpty

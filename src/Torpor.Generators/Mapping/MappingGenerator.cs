@@ -159,6 +159,14 @@ public sealed class MappingGenerator : IIncrementalGenerator
                 map.MappingMetadataName + ".Columns.g.cs",
                 ColumnsEmitter.Emit(map)
             );
+
+            if (map.HasCollections)
+            {
+                production.AddSource(
+                    map.MappingMetadataName + ".Associations.g.cs",
+                    AssociationsEmitter.Emit(map)
+                );
+            }
         }
     }
 

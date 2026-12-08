@@ -70,6 +70,9 @@ internal static class GeneratedCodeNames
 
     public const string CriteriaSuffix = "Columns";
 
+    /// <summary>Suffix of the association descriptors: <c>Order</c> gives <c>OrderAssociations</c> (ADR-0017).</summary>
+    public const string AssociationsSuffix = "Associations";
+
     /// <summary>The per-assembly class with <c>AddTo(MappingCatalog)</c> and <c>VerifyAll()</c>.</summary>
     public const string Registry = "TorporMappings";
 
@@ -89,6 +92,8 @@ internal static class GeneratedCodeNames
     public static string PersistenceTypeOf(string typeStem) => typeStem + PersistenceSuffix;
 
     public static string CriteriaTypeOf(string typeStem) => typeStem + CriteriaSuffix;
+
+    public static string AssociationsTypeOf(string typeStem) => typeStem + AssociationsSuffix;
 
     public static ImmutableHashSet<string> ReservedCriteriaNames(string typeStem) =>
         ImmutableHashSet.Create(StringComparer.Ordinal, CriteriaTypeOf(typeStem), ToProvider);

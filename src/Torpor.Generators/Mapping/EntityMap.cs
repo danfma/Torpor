@@ -39,6 +39,8 @@ internal sealed record EntityMap(
 
     public string CriteriaType => GeneratedCodeNames.CriteriaTypeOf(TypeStem);
 
+    public string AssociationsType => GeneratedCodeNames.AssociationsTypeOf(TypeStem);
+
     /// <summary>The persistence type with its namespace, as other generated code names it.</summary>
     public string QualifiedPersistenceType => $"global::{NamespacePrefix}{PersistenceType}";
 
@@ -321,7 +323,8 @@ internal sealed record CollectionMap(
     SourceSpan? Call,
     int BatchSize = 1,
     string? InverseColumn = null,
-    string? BackReferenceType = null
+    string? BackReferenceType = null,
+    bool ChildIsPublic = true
 )
 {
     /// <summary>The accessors of a collection: its field, the child's key field and the reader of that key.</summary>
