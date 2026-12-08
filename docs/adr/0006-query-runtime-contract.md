@@ -95,6 +95,16 @@ immutable, sealed, **public** classes in `Torpor.Sql.Syntax`.
   a `ColumnReference` and an `SqlExpression`. It has no `Accept` and no `Write` overload: the
   dialect writes an `UPDATE`'s assignments itself, calling `Accept` on each part.
 - A table is a `string` name, written with `WriteIdentifier`, as `EntityShape` holds it today.
+  *(Amended 2026-12-08, `feat!`: a table is a `Torpor.Sql.TableName`, a value object with an
+  optional schema and the table name, both unquoted and never parsed. It replaces the `string` in
+  `EntityShape.Table`, in `EntityShape.Create`, and in `Table` and the factory of `SelectStatement`,
+  `InsertStatement`, `UpdateStatement`, `DeleteStatement` and `CountStatement`. It is not a node: it
+  has no `Accept` and no `Write` overload, like `Assignment`. A dialect writes each part with
+  `WriteIdentifier` and joins them with its own separator (`"academic"."enrollments"`), so a
+  dialect that writes only `Name` silently drops the schema: this is the one thing a third-party
+  dialect must change besides the type. The factories reject `default(TableName)`, where they
+  rejected a blank string. Decision and mapping DSL: ADR-0002, "Amendment: schema-qualified
+  tables".)*
 - Factories take their lists as `ReadOnlySpan<T>` (an array or a collection expression), copy them
   at construction and expose them as `ReadOnlySpan<T>`, like `EntityShape`. The
   abstract bases are `SqlStatement` and `SqlExpression`. Their constructors are internal, so the
@@ -1654,6 +1664,7 @@ Breaks ship as `refactor!:` or `feat!:`, as ADR-0004 did for the binder.
 | `ISqlDialect` | `Torpor.Sql.Dialects`; `SelectById`, `Insert`, `Update(EntityShape, …)`; implementable anywhere | `Torpor.Sql.Syntax`; `QuoteIdentifier` plus one `Write(node, SqlTextWriter)` per AST node (double dispatch); still implementable anywhere | break (namespace and members) |
 | `Torpor.Sql.Syntax` | n/a | public nodes `SqlStatement`, `SqlExpression`, `SelectStatement`, `InsertStatement`, `UpdateStatement`, `ColumnReference`, `ParameterReference`, `Equality`, `Conjunction`, each created by a validating static factory and with `Accept(SqlTextWriter)`, plus the supporting `Assignment`; no `ORDER BY`/`LIMIT`/`OFFSET` yet | additive; public contract: before 1.0 every node change is a break marked `!` (Decision 1) |
 | `Torpor.Sql.Syntax` (`SqlTextWriter`) | n/a | sealed class: constructor `(ISqlDialect, PlaceholderStyle)`, `Dialect`, `Write(string)`, `Write(char)`, `WriteIdentifier`, `WriteParameter(int)`, `ToString()` | additive; public contract (Decision 1) |
+| `Torpor.Sql.TableName` (2026-12-08) | the table of `EntityShape` and of every statement node is a `string` | `readonly record struct TableName` (`Schema`, `Name`, `From(name)`, `From(schema, name)`); `EntityShape.Table`/`Create` and the `Table`/factory of the five statement nodes take it | break for `ISqlDialect` implementers, callers of the node factories and of `EntityShape.Create` (generated code follows the generator) |
 | `IEntityPersistence` | `Hydrate(DbDataReader)` | `ReadId<TColumns>` and `Hydrate<TColumns>(reader, columns, id)` | break |
 | `ISessionTransaction.Commit` | always flushes first | flushes first unless `FlushMode.Manual` | break (behaviour) |
 | `ISession` | n/a | `FlushMode`, `CreateSQLQuery`, `PrepareSQLQuery` | additive for callers; breaks other implementations |

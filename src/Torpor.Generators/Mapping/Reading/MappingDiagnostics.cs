@@ -380,4 +380,13 @@ internal static class MappingDiagnostics
         DiagnosticSeverity.Error,
         isEnabledByDefault: true
     );
+
+    public static readonly DiagnosticDescriptor MultipleSchemas = new(
+        "TORP0044",
+        "More than one Schema",
+        "A mapping calls Schema at most once; a table belongs to one schema",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
 }

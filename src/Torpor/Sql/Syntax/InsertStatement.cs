@@ -8,15 +8,15 @@ public sealed class InsertStatement : SqlStatement
     private readonly ColumnReference[] _columns;
     private readonly SqlExpression[] _values;
 
-    private InsertStatement(string table, ColumnReference[] columns, SqlExpression[] values)
+    private InsertStatement(TableName table, ColumnReference[] columns, SqlExpression[] values)
     {
         Table = table;
         _columns = columns;
         _values = values;
     }
 
-    /// <summary>Gets the table name, unquoted.</summary>
-    public string Table { get; }
+    /// <summary>Gets the table, with its schema if it has one.</summary>
+    public TableName Table { get; }
 
     /// <summary>Gets the inserted columns, in order; never empty.</summary>
     public ReadOnlySpan<ColumnReference> Columns => _columns;
@@ -33,22 +33,22 @@ public sealed class InsertStatement : SqlStatement
     }
 
     /// <summary>Creates an insert of one row into <paramref name="table"/>.</summary>
-    /// <param name="table">The table name, unquoted.</param>
+    /// <param name="table">The table, with its schema if it has one.</param>
     /// <param name="columns">The inserted columns, in order; they are copied.</param>
     /// <param name="values">One value per column, in column order; they are copied.</param>
     /// <returns>The statement.</returns>
     /// <exception cref="ArgumentException">
-    /// <paramref name="table"/> is null, empty or whitespace; <paramref name="columns"/> or
+    /// <paramref name="table"/> is <c>default</c>; <paramref name="columns"/> or
     /// <paramref name="values"/> is empty or holds a null element; their counts differ; or a column
     /// is repeated.
     /// </exception>
     public static InsertStatement Into(
-        string table,
+        TableName table,
         ReadOnlySpan<ColumnReference> columns,
         ReadOnlySpan<SqlExpression> values
     )
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(table);
+        TableName.ThrowIfDefault(table, nameof(table));
         SyntaxList.ThrowIfEmptyOrHoldsNull(columns, nameof(columns));
         SyntaxList.ThrowIfEmptyOrHoldsNull(values, nameof(values));
 

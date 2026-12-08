@@ -50,7 +50,7 @@ public sealed class PostgreSqlDialect : ISqlDialect
         writer.Write("SELECT ");
         WriteList(statement.Columns, writer);
         writer.Write(" FROM ");
-        writer.WriteIdentifier(statement.Table);
+        WriteTable(statement.Table, writer);
 
         if (statement.Where is { } where)
         {
@@ -90,7 +90,7 @@ public sealed class PostgreSqlDialect : ISqlDialect
         ArgumentNullException.ThrowIfNull(writer);
 
         writer.Write("INSERT INTO ");
-        writer.WriteIdentifier(statement.Table);
+        WriteTable(statement.Table, writer);
         writer.Write(" (");
         WriteList(statement.Columns, writer);
         writer.Write(") VALUES (");
@@ -107,7 +107,7 @@ public sealed class PostgreSqlDialect : ISqlDialect
         var assignments = statement.Assignments;
 
         writer.Write("UPDATE ");
-        writer.WriteIdentifier(statement.Table);
+        WriteTable(statement.Table, writer);
         writer.Write(" SET ");
 
         for (var i = 0; i < assignments.Length; i++)
@@ -128,7 +128,7 @@ public sealed class PostgreSqlDialect : ISqlDialect
         ArgumentNullException.ThrowIfNull(writer);
 
         writer.Write("DELETE FROM ");
-        writer.WriteIdentifier(statement.Table);
+        WriteTable(statement.Table, writer);
         WriteWhere(statement.Where, writer);
     }
 
@@ -325,7 +325,7 @@ public sealed class PostgreSqlDialect : ISqlDialect
         ArgumentNullException.ThrowIfNull(statement);
         ArgumentNullException.ThrowIfNull(writer);
         writer.Write("SELECT COUNT(*) FROM ");
-        writer.WriteIdentifier(statement.Table);
+        WriteTable(statement.Table, writer);
 
         if (statement.Where is { } where)
         {
@@ -363,6 +363,18 @@ public sealed class PostgreSqlDialect : ISqlDialect
         writer.Write('(');
         operand.Accept(writer);
         writer.Write(')');
+    }
+
+    /// <summary>The table, each part quoted on its own: <c>"schema"."table"</c>, or <c>"table"</c>.</summary>
+    private static void WriteTable(TableName table, SqlTextWriter writer)
+    {
+        if (table.Schema is { } schema)
+        {
+            writer.WriteIdentifier(schema);
+            writer.Write('.');
+        }
+
+        writer.WriteIdentifier(table.Name);
     }
 
     private static void WriteWhere(SqlExpression where, SqlTextWriter writer)

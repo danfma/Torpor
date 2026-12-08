@@ -1,4 +1,5 @@
 using System;
+using Torpor.Sql;
 using Torpor.Sql.Syntax;
 
 namespace Torpor.Samples.Tests.Dialects;
@@ -64,7 +65,7 @@ internal sealed class BracketDialect : ISqlDialect
         writer.Write("select ");
         WriteList(statement.Columns, writer);
         writer.Write(" from ");
-        writer.WriteIdentifier(statement.Table);
+        WriteTable(statement.Table, writer);
 
         if (statement.Where is { } where)
         {
@@ -76,7 +77,7 @@ internal sealed class BracketDialect : ISqlDialect
     public void Write(InsertStatement statement, SqlTextWriter writer)
     {
         writer.Write("insert into ");
-        writer.WriteIdentifier(statement.Table);
+        WriteTable(statement.Table, writer);
         writer.Write('(');
         WriteList(statement.Columns, writer);
         writer.Write(") values (");
@@ -89,7 +90,7 @@ internal sealed class BracketDialect : ISqlDialect
         var assignments = statement.Assignments;
 
         writer.Write("update ");
-        writer.WriteIdentifier(statement.Table);
+        WriteTable(statement.Table, writer);
         writer.Write(" set ");
 
         for (var i = 0; i < assignments.Length; i++)
@@ -111,7 +112,7 @@ internal sealed class BracketDialect : ISqlDialect
     public void Write(DeleteStatement statement, SqlTextWriter writer)
     {
         writer.Write("delete from ");
-        writer.WriteIdentifier(statement.Table);
+        WriteTable(statement.Table, writer);
         writer.Write(" where ");
         statement.Where.Accept(writer);
     }
@@ -149,6 +150,17 @@ internal sealed class BracketDialect : ISqlDialect
     }
 
     /// <summary>A column or a parameter as is; any other operand of <c>=</c> in parentheses.</summary>
+    private static void WriteTable(TableName table, SqlTextWriter writer)
+    {
+        if (table.Schema is { } schema)
+        {
+            writer.WriteIdentifier(schema);
+            writer.Write('.');
+        }
+
+        writer.WriteIdentifier(table.Name);
+    }
+
     private static void WriteOperand(SqlExpression operand, SqlTextWriter writer)
     {
         if (operand is ColumnReference or ParameterReference)

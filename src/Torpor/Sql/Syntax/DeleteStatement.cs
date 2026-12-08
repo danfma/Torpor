@@ -8,14 +8,14 @@ namespace Torpor.Sql.Syntax;
 /// </summary>
 public sealed class DeleteStatement : SqlStatement
 {
-    private DeleteStatement(string table, SqlExpression where)
+    private DeleteStatement(TableName table, SqlExpression where)
     {
         Table = table;
         Where = where;
     }
 
-    /// <summary>Gets the table name, unquoted.</summary>
-    public string Table { get; }
+    /// <summary>Gets the table, with its schema if it has one.</summary>
+    public TableName Table { get; }
 
     /// <summary>Gets the <c>WHERE</c> condition.</summary>
     public SqlExpression Where { get; }
@@ -29,14 +29,14 @@ public sealed class DeleteStatement : SqlStatement
     }
 
     /// <summary>Creates a delete of the rows of <paramref name="table"/> that match <paramref name="where"/>.</summary>
-    /// <param name="table">The table name, unquoted.</param>
+    /// <param name="table">The table, with its schema if it has one.</param>
     /// <param name="where">The <c>WHERE</c> condition.</param>
     /// <returns>The statement.</returns>
-    /// <exception cref="ArgumentException"><paramref name="table"/> is null, empty or whitespace.</exception>
+    /// <exception cref="ArgumentException"><paramref name="table"/> is <c>default</c>.</exception>
     /// <exception cref="ArgumentNullException"><paramref name="where"/> is null.</exception>
-    public static DeleteStatement From(string table, SqlExpression where)
+    public static DeleteStatement From(TableName table, SqlExpression where)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(table);
+        TableName.ThrowIfDefault(table, nameof(table));
         ArgumentNullException.ThrowIfNull(where);
 
         return new DeleteStatement(table, where);

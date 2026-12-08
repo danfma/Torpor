@@ -9,6 +9,8 @@ namespace Torpor.Generators.Mapping.Reading;
 /// </summary>
 internal static class TorporNames
 {
+    public const string Schema = "Schema";
+
     public const string Table = "Table";
 
     public const string Id = "Id";
@@ -37,7 +39,7 @@ internal static class TorporNames
 
     public const string DeclaredOn = "DeclaredOn";
 
-    /// <summary>Parameter of <c>Table</c> and <c>Column</c>.</summary>
+    /// <summary>Parameter of <c>Schema</c>, <c>Table</c> and <c>Column</c>.</summary>
     public const string NameParameter = "name";
 
     /// <summary>Parameter of <c>Id</c>, <c>Field</c> and <c>Component</c>.</summary>

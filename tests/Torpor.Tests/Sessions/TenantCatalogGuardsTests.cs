@@ -53,7 +53,7 @@ public sealed class TenantCatalogGuardsTests
         await Assert
             .That(() =>
                 EntityShape.Create(
-                    "tenant_widgets",
+                    TableName.From("tenant_widgets"),
                     ["id", "tenant_id", "name"],
                     ["id"],
                     null,
@@ -87,7 +87,7 @@ public sealed class TenantCatalogGuardsTests
         await Assert
             .That(() =>
                 EntityShape.Create(
-                    "tenant_widgets",
+                    TableName.From("tenant_widgets"),
                     ["id", "tenant_id", "TENANT_ID"],
                     ["id"],
                     null,
