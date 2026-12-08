@@ -52,7 +52,7 @@ internal sealed class BatchInTransaction : WriteExecution
         }
 
         checks.CaptureAffected(batch);
-        checks.Verify();
+        VerifyAndRelease(checks);
     }
 
     public override async ValueTask ExecuteAsync(
@@ -85,7 +85,20 @@ internal sealed class BatchInTransaction : WriteExecution
             }
 
             checks.CaptureAffected(batch);
+            VerifyAndRelease(checks);
+        }
+    }
+
+    /// <summary>Checks every remembered write's outcome, then gives the rented array back, whatever the outcome.</summary>
+    private static void VerifyAndRelease(BatchWriteChecks checks)
+    {
+        try
+        {
             checks.Verify();
+        }
+        finally
+        {
+            checks.Release();
         }
     }
 }

@@ -73,7 +73,7 @@ internal sealed class AtomicBatch : WriteExecution
             DisposeQuietly(batch);
         }
 
-        VerifyReturned(target, checks);
+        VerifyAndRelease(target, checks);
     }
 
     public override async ValueTask ExecuteAsync(
@@ -120,7 +120,7 @@ internal sealed class AtomicBatch : WriteExecution
             await DisposeQuietlyAsync(batch).ConfigureAwait(false);
         }
 
-        VerifyReturned(target, checks);
+        VerifyAndRelease(target, checks);
     }
 
     /// <summary>
@@ -129,7 +129,7 @@ internal sealed class AtomicBatch : WriteExecution
     /// a missing version can fail here, because <see cref="RequireNoCheckedWrite"/> admits no write
     /// whose rows are checked.
     /// </summary>
-    private static void VerifyReturned(IWriteTarget target, BatchWriteChecks checks)
+    private static void VerifyAndRelease(IWriteTarget target, BatchWriteChecks checks)
     {
         try
         {
@@ -140,6 +140,10 @@ internal sealed class AtomicBatch : WriteExecution
             target.Autocommit.DiscardApplied();
 
             throw;
+        }
+        finally
+        {
+            checks.Release();
         }
     }
 

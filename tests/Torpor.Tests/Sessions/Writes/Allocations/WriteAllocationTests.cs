@@ -32,6 +32,14 @@ public sealed class WriteAllocationTests
     }
 
     [Test]
+    public async Task FlushingModifiedOrdersAllocatesNothingPerOrderBecauseTheirWritesAreChecked()
+    {
+        var allocation = PerEntity(WriteShape.Orders, modified: true);
+
+        await Assert.That(allocation.Own).IsEqualTo(0).Within(OwnTolerance);
+    }
+
+    [Test]
     public async Task FlushingNewEntitiesWithNothingAttachedAllocatesNothingPerEntityBeyondTheirTracking()
     {
         var allocation = PerEntity(WriteShape.Tags, modified: false);
