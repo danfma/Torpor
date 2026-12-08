@@ -82,7 +82,7 @@ internal static class ProjectionHarness
         return (driver.GetRunResult(), output);
     }
 
-    /// <summary>The generator's diagnostic ids, sorted and joined: <c>TORP0044, TORP0044</c>.</summary>
+    /// <summary>The generator's diagnostic ids, sorted and joined: <c>TORP0045, TORP0045</c>.</summary>
     public static string ReportedIds(GeneratorDriverRunResult run) =>
         string.Join(", ", run.Diagnostics.Select(diagnostic => diagnostic.Id).Order());
 

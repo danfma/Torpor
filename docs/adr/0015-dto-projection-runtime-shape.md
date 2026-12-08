@@ -90,35 +90,35 @@ two result types with two shapes
 
 ADR-0006 expected `GetInterceptableLocation` to return `null` for a call inside an expression
 tree. With Roslyn 4.14.0 it returns a location. The generator therefore walks the call's operation
-parents and reports TORP0046 when the call sits in a lambda or a query clause converted to
-`Expression<TDelegate>`; it still reports TORP0046 for a `null` location, and never assumes one
-exists (`ProjectionDiagnosticTests`, both TORP0046 rows).
+parents and reports TORP0047 when the call sits in a lambda or a query clause converted to
+`Expression<TDelegate>`; it still reports TORP0047 for a `null` location, and never assumes one
+exists (`ProjectionDiagnosticTests`, both TORP0047 rows).
 
-## Decision 4: the diagnostics (TORP0044 to TORP0054)
+## Decision 4: the diagnostics (TORP0045 to TORP0055)
 
 | Id | Reported when | Blocks |
 |---|---|---|
-| TORP0044 | the type argument is or contains a type parameter (`T`, `Envelope<T>`, `T[]`, `List<T>`) | yes |
-| TORP0045 | `AliasToBean<X>` is referenced without being called (a method group); `nameof` is allowed | yes |
-| TORP0046 | the call cannot be intercepted (an expression tree, or no interceptable location) | yes |
-| TORP0047 | the generated `file` type cannot name the type or a type argument (`private`/`protected` nested, `file`, or not accessible in this assembly) | yes |
-| TORP0048 | the type is abstract | yes |
-| TORP0049 | the type has no public constructor | yes |
-| TORP0050 | the type passes `where TResult : class` and is not a class with members (interface, delegate, array, `string`, `object`) | yes |
-| TORP0051 | more than one candidate constructor, none a record's primary constructor | yes |
-| TORP0052 | two members accept the same column name, ignoring case | yes |
-| TORP0053 | a member's reference type has no nullable annotation (oblivious) | no |
-| TORP0054 | a `required` member is not public with a public setter (possible in an `internal` class) and the constructor lacks `[SetsRequiredMembers]`: the projection fills public members only, and C# would reject the generated initializer (`CS9035`) | yes |
+| TORP0045 | the type argument is or contains a type parameter (`T`, `Envelope<T>`, `T[]`, `List<T>`) | yes |
+| TORP0046 | `AliasToBean<X>` is referenced without being called (a method group); `nameof` is allowed | yes |
+| TORP0047 | the call cannot be intercepted (an expression tree, or no interceptable location) | yes |
+| TORP0048 | the generated `file` type cannot name the type or a type argument (`private`/`protected` nested, `file`, or not accessible in this assembly) | yes |
+| TORP0049 | the type is abstract | yes |
+| TORP0050 | the type has no public constructor | yes |
+| TORP0051 | the type passes `where TResult : class` and is not a class with members (interface, delegate, array, `string`, `object`) | yes |
+| TORP0052 | more than one candidate constructor, none a record's primary constructor | yes |
+| TORP0053 | two members accept the same column name, ignoring case | yes |
+| TORP0054 | a member's reference type has no nullable annotation (oblivious) | no |
+| TORP0055 | a `required` member is not public with a public setter (possible in an `internal` class) and the constructor lacks `[SetsRequiredMembers]`: the projection fills public members only, and C# would reject the generated initializer (`CS9035`) | yes |
 
-- TORP0044 to TORP0046 name the two ways out, as the run-time `NotSupportedException` does.
-- TORP0053 follows TORP0020: reported as an error that a project may lower or suppress, and the
+- TORP0045 to TORP0047 name the two ways out, as the run-time `NotSupportedException` does.
+- TORP0054 follows TORP0020: reported as an error that a project may lower or suppress, and the
   member then reads NULL as null.
 - A blocked call is left as written, so it reaches `Transformers.AliasToBean<T>()`, which throws.
 - Rules ADR-0006 did not spell out:
   - a constructor with a `ref` or `out` parameter is not a candidate;
   - a record's primary constructor is recognized only for a record declared in the calling
     compilation (it is found through its declaration syntax; metadata does not mark it). A record
-    from another assembly with a second public constructor reports TORP0051. A record with only
+    from another assembly with a second public constructor reports TORP0052. A record with only
     its primary constructor, the usual shared DTO, is unaffected;
   - a public `required` field is initialized like a `required` property, because C# demands it
     (`CS9035`); other fields are not members;

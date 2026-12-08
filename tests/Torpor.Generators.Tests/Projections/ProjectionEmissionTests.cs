@@ -309,7 +309,7 @@ public sealed class ProjectionEmissionTests
             ShopDtos.CallOf("Mismatch")
         );
 
-        await Assert.That(ProjectionHarness.ReportedIds(run)).IsEqualTo("TORP0052");
+        await Assert.That(ProjectionHarness.ReportedIds(run)).IsEqualTo("TORP0053");
         await Assert.That(ProjectionHarness.Problems(output)).IsEqualTo("");
     }
 

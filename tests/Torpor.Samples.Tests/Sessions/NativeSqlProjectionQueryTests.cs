@@ -447,7 +447,7 @@ public sealed class NativeSqlProjectionQueryTests
     }
 
     /// <summary>
-    /// A call in generic code cannot be replaced at build time (TORP0044, silenced here to reach
+    /// A call in generic code cannot be replaced at build time (TORP0045, silenced here to reach
     /// the method itself), so it throws, naming the ways out.
     /// </summary>
     [Test]
@@ -489,10 +489,10 @@ public sealed class NativeSqlProjectionQueryTests
             .IsEqualTo(new OrderDigest(OrderId.From(First), "n", null) { Lines = 2 });
     }
 
-#pragma warning disable TORP0044
+#pragma warning disable TORP0045
     private static ResultTransformer<T> NotIntercepted<T>()
         where T : class => Transformers.AliasToBean<T>();
-#pragma warning restore TORP0044
+#pragma warning restore TORP0045
 
     private static string NumbersReadBy(int factory)
     {

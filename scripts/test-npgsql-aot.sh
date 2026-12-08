@@ -13,7 +13,7 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 scenarios_project="$root/tests/Torpor.Npgsql.AotTests"
 app_project="$root/samples/Ordering/Ordering.App"
-image="postgres:17-alpine" # in step with PostgresContainer.Image and the npgsql-aot service in ci.yml
+image="postgres:18-alpine" # in step with PostgresContainer.Image and the npgsql-aot service in ci.yml
 ready_timeout_seconds=60
 work="$(mktemp -d "${TMPDIR:-/tmp}/torpor-npgsql-aot.XXXXXX")"
 container=""

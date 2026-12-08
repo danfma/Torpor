@@ -74,7 +74,11 @@ public sealed class EntityStatementsGoldenTests
             .Select(key => columns[key.GetInt32()])
             .ToArray();
 
-        return EntityShape.Create(shape.GetProperty("table").GetString()!, columns, keys);
+        return EntityShape.Create(
+            TableName.From(shape.GetProperty("table").GetString()!),
+            columns,
+            keys
+        );
     }
 
     private static string Rendered(JsonElement statement, EntityShape[] shapes)

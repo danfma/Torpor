@@ -1,8 +1,8 @@
 # ADR-0013: Multi-tenancy at the session boundary
 
-- **Status:** The column model is **Accepted and implemented** (2026-12-07). Database/schema routing is **Proposed** and not implemented.
+- **Status:** **Accepted and implemented**: the column model (2026-12-07) and database/schema routing (2026-12-08, slice C2b).
 - **Date:** 2026-12-07
-- **Scope:** Phase 6 column isolation and scoped hosting. Database/schema routing below is a future slice, not a shipped capability.
+- **Scope:** Phase 6 column isolation, scoped hosting, and a database or a schema per tenant through per-route pools. Shared-pool schema switching is not part of it.
 - **Builds on:** [ADR-0004](0004-dialect-binding-and-runtime-contract.md) (compiled catalog, typed binding and write outcomes), [ADR-0006](0006-query-runtime-contract.md) (SQL AST, native SQL and staging), [ADR-0007](0007-session-delete.md), [ADR-0008](0008-many-to-one.md), [ADR-0009](0009-one-to-many.md), [ADR-0010](0010-optimistic-concurrency.md), [ADR-0011](0011-criteria-queries.md) and [ADR-0012](0012-hosting.md).
 - **Column-model amendments:** ADR-0004/0007/0010: tenant-qualified UPDATE/DELETE check affected rows even without a version; ADR-0006: tenant validation precedes tracked native-entity materialization; ADR-0011: activate the mandatory-filter render seam; ADR-0012: resolve the core tenant port per scope.
 - **Evidence:** worktree at `fbcd2c2`; both `AnalyzerReleases.Unshipped.md`; current `SessionFactory`, `DatabaseProvider`, `EntityShape`, `IEntityPersistence`, `EntityTracker` and `SessionConnection`. NHibernate 5.7.1 source and its filter manual are cited below. No new executable NHibernate multi-tenancy observation is claimed.
@@ -33,11 +33,126 @@ Native AOT, whose tables use `(tenant_id, id)` primary keys, overlapping identif
 tenant-qualified composite foreign keys (Decision 11). No NHibernate parity execution is claimed;
 the deviations are listed under "Deviations from NHibernate".
 
-**Proposed, not implemented, database/schema routing:** `IMultiTenancyConnectionProvider` and
-`TenantIsolation.Database` (Decision 1), future Decisions 2 and 3, and the routing rows of
-Decision 11: route resolution, route-specific execution policies, Npgsql schema pools with
-search_path validation and reset, physical-route isolation and pool lifecycle proofs. Whatever
-this document marks as future or proposed is not shipped.
+**Accepted and implemented, database/schema routing (slice C2b, 2026-12-08):** the routing part of
+Decision 1, Decisions 2 and 3, the routing part of Decision 9 and the routing rows of Decision 11.
+In short:
+
+- `TenantIsolation.Database(IMultiTenancyConnectionProvider)` resolves each tenant session's
+  `DatabaseProvider` once, at `OpenSession(tenant)`, refuses it unless it shares the template's
+  dialect and binder **instances**, and takes the write executions probed for that provider. The
+  factory's provider is the compilation template and the provider of explicit global sessions,
+  never a fallback (Decisions 1 and 2). `TenantRoutes` is an immutable registry of routes.
+- `Torpor.Npgsql.MultiTenancy`: `PostgreSqlSchemaName` is one validated, quoted identifier and
+  `NpgsqlTenantSchema.CreateDataSource` builds a tenant schema's pool with the search path
+  `pg_catalog, "<schema>", pg_temp`, refuses `No Reset On Close=true`, and verifies the schema on
+  the route's first physical connection (Decision 3).
+- Hosting composes routing through `TorporOptions.TenantIsolation` or
+  `TorporOptions.TenantConnectionProvider` (Decision 9).
+
+What the implementation changed or made precise against the earlier proposal is listed in
+"Implementation checkpoint, slice C2b" below. Shared-pool manual `search_path` switching remains
+**not implemented and not authorized**.
+
+## Implementation checkpoint, slice C2b: routing (2026-12-08)
+
+**Amendments to the proposal, found while implementing it:**
+
+1. **Reserved schema names.** Besides blank, NUL and the 63-byte UTF-8 limit, `PostgreSqlSchemaName`
+   refuses `$user` (a search path expands it to the session user *even when quoted*, as PostgreSQL's
+   own default `"$user", public` shows) and every name starting with `pg_` (reserved for system
+   schemas; `"pg_temp"` would alias the temporary schema). The name is never trimmed or case-folded.
+2. **`Options` cannot carry a search path.** A connection string whose `Options` set it (`-c
+   search_path=...` or `--search-path=...`) is refused early, together with `No Reset On
+   Close=true`; a mere mention of the word is not. The comparison of the effective search path on
+   the first connection covers whatever that early check misses. Both are checked after the
+   application's builder callback ran, and the route's search path is assigned last.
+3. **"Once per route" is "once per route after the first success".** The check runs in Npgsql's
+   physical connection initializer, in the flavour (sync or async) of the open that created the
+   physical connection. Physical connections that open while the first check is still in flight
+   check too (at most the pool size, once); no gate is held across the I/O. A failed check is not
+   remembered: it fails that open, and the next physical connection checks again, so creating the
+   schema or granting USAGE repairs the route without a restart. The check also compares the
+   connection's effective `search_path` with the configured one, which catches a proxy that drops
+   start-up parameters. The initializer slot belongs to the route: one registered by the
+   application's callback is replaced.
+4. **Only the slim builder.** `CreateDataSource` configures an `NpgsqlSlimDataSourceBuilder`, the
+   Native AOT-safe builder; there is no overload for the reflection-capable `NpgsqlDataSourceBuilder`.
+   An application that builds a schema data source by hand bypasses these checks: nothing in
+   `NpgsqlProvider.Create` can tell.
+5. **DDL must name its schema.** With `pg_catalog` first on the search path, an unqualified
+   `CREATE TABLE` on a route connection targets `pg_catalog` and fails. Provisioning runs elsewhere,
+   with qualified names or its own `SET search_path` (the scenarios and the sample do the latter).
+6. **What the port throws.** `ResolveProvider` exceptions reach the caller of `OpenSession`
+   unchanged; they are not wrapped. A null result and an incompatible route throw
+   `InvalidOperationException`, as does `TenantRoutes` for an unknown tenant. Compatibility is
+   reference identity of `Dialect` and `Binder` (the placeholder style belongs to the binder; one
+   internal predicate, `DatabaseProvider.ExecutesSqlCompiledFor`, shared with `TenantRoutes`), checked
+   before the capability probe, so a refused route creates no connection object at all.
+7. **Vocabulary.** `TenantIsolation.Strategy` is a read-only `MultiTenancyStrategy` (`None`,
+   `Column`, `Database`). NHibernate's enum has None and Database; Column is Torpor's name for the
+   shared-table model. The strategy is derived from how the options were created; there is no
+   setter and no strategy/provider combination to get wrong.
+8. **The per-provider execution memo** is no longer debt: every routed opening asks it. Its value is
+   now published for a lock-free read; only the first use of a provider takes the lock.
+9. **Hosting.** A registry that exists before the container is assigned as
+   `TenantIsolation.Database(registry)`, which cannot capture a scoped service by construction.
+   `TorporOptions.TenantConnectionProvider` builds it from the root services instead; those services
+   refuse `ITenantResolver` and `ISession` (alone or as an enumerable, keyed or not) and the scope
+   factory, and hand out themselves when asked for the service provider. That guards against the
+   obvious mistakes, not all: the application's concrete resolver type, or a singleton that itself
+   depends on a scoped service, is the container's to catch (`ValidateScopes`). Setting both options
+   is refused at AddTorpor. The sample assigns its registry directly, the simpler path.
+10. **A native session-level `SET search_path` lasts until the session releases its connection.**
+    The schema is fixed for generated SQL only as long as trusted native SQL leaves it alone
+    (Decision 7); `SET LOCAL` ends with its transaction. The reset on release is what protects the
+    next session.
+
+**Evidence** (test names are the real ones; the reds and mutations are in the slice report):
+
+- Scripted drivers, one per route and one for the template (`TenantRoutingTests`,
+  `TenantRoutesTests`): the route is resolved once per session and never again, also across several
+  transactions and after the registry rotates; routed-only and routed-plus-column catalogs; an
+  unknown, null, other-dialect or other-binder route fails with no connection created and no
+  fallback; the route decides batching and failure classification; 64 concurrent and 100 repeated
+  openings create one unopened probe connection per route; a route provider is collectable once its
+  sessions and registry are gone.
+- Schema names and pool configuration without a server (`PostgreSqlSchemaNameTests`,
+  `NpgsqlTenantSchemaTests`): quotes, commas, dots and injection-shaped names stay one identifier;
+  a connection-string-shaped name cannot set another keyword.
+- Shared PostgreSQL scenarios, JIT (Testcontainers) and Native AOT (`scripts/test-npgsql-aot.sh`):
+  `SchemaRouteScenarios` reuses **one backend** (asserted by pid, `Max Pool Size=1`) that an earlier
+  session left with `SET search_path TO public` after autocommit, commit, rollback, a cancelled
+  statement and a dispose inside a transaction, and proves the tenant search path before an
+  autocommit scalar, a transaction's first statement, a reader, a single write and a batch, sync and
+  async; a missing schema and a schema without USAGE are refused although `public` holds a decoy
+  row; the check runs once for three physical connections; a terminated pooled backend is retired;
+  a unique violation reaches the caller unchanged and its connection is reset afterwards.
+  `TenantRoutingScenarios` seeds two databases and two schemas (one named with quotes, a comma, a
+  dot and SQL-shaped text) with equal identifiers and runs Get, criteria, associations, native SQL,
+  the tenant-bound native query and flushes on one compiled catalog, in and out of an explicit
+  transaction; unknown and incompatible routes send nothing; each route batches as its own provider
+  says; a global session reads the template; rollback and cancellation stay on the route.
+- The Ordering sample runs a second host over a tenant database and two tenant schemas.
+
+**Not proven, stated so nobody assumes it:**
+
+- A reset that fails for a reason other than a dead backend. Npgsql sends the reset with the next
+  statement of the reused connection; the scenario proves that a terminated backend is retired and
+  never runs a statement with the foreign search path, not every possible reset failure.
+- A write whose outcome is unknown (backend lost mid-flush) on a route, combined with the reset.
+  The outcome classification is the route provider's classifier, unchanged from ADR-0004, and the
+  session never reuses a broken connection; no routed scenario kills a backend mid-flush.
+- Multi-host data sources, connection poolers between driver and server (PgBouncer), and drivers
+  other than the pinned Npgsql 11.0.0.
+- A server that changes under a verified route (failover or restore to one without the schema or
+  the grant): the check is not repeated after its first success. With `pg_catalog` first and no
+  `public`, the expected symptom is "relation does not exist", not another tenant's rows.
+- The shared scenario `AFirstOpenTheServerRefusedIsRetriedByTheNextOperation`, which predates this
+  slice, still needs `Database` in `TORPOR_TEST_PG` (the blind review ran the AOT script without
+  it); the routing scenarios do not.
+- Concurrent first opens of one schema route: the "at most the pool size" bound is by construction,
+  not by a timing test.
+- Costs. See [benchmark note 0008](../benchmarks/0008-tenant-routing-unmeasured.md).
 
 ## Context
 
@@ -59,7 +174,7 @@ security, distributed transactions or an ignore-filter administrative session.
 ## Decision 1: immutable tenant-at-open ports in the core
 
 Use NHibernate's tenant-at-session-creation model, with small core ports in
-`Torpor.Sessions.MultiTenancy`. The resolver is implemented; the connection-provider port is a future proposal:
+`Torpor.Sessions.MultiTenancy`. Both are implemented:
 
 ```csharp
 public interface ITenantResolver
@@ -67,7 +182,6 @@ public interface ITenantResolver
     TenantIdentifier ResolveTenant();
 }
 
-// Future routing slice only; not an implemented public API.
 public interface IMultiTenancyConnectionProvider
 {
     DatabaseProvider ResolveProvider(TenantIdentifier tenant);
@@ -102,15 +216,16 @@ The public option is named `TenantIsolation`, not `MultiTenancy`: the latter rep
 (`Torpor.Sessions.MultiTenancy.MultiTenancy`). This rename and the `tenantIsolation` parameter rename
 are pre-release public breaking changes with no compatibility shim.
 
-Future routing would add `TenantIsolation.Database(connectionProvider)`, with the provider's presence
-defining routing instead of a writable enum plus nullable-provider combination. It is not implemented.
+`TenantIsolation.Database(connectionProvider)` selects routing: the provider's presence defines it,
+instead of a writable enum plus nullable-provider combination. `TenantIsolation.Strategy` exposes
+the read-only `MultiTenancyStrategy` (None, Column, Database) the options were created with.
 
 | Factory configuration | Parameterless OpenSession | OpenSession(valid tenant) |
 |---|---|---|
 | None, no TenantId mapping | Existing non-tenant behaviour | Refuse: configuration supplies no isolation mechanism |
 | None, at least one TenantId mapping | Refuse before session/connection creation | Fixed provider, automatic column isolation |
 | Column, with or without TenantId mappings | Refuse before session/connection creation | Fixed provider, column isolation where mapped |
-| Future Database, with or without TenantId mappings | Refuse before session/connection creation | Proposed: resolve route once, plus column isolation where mapped |
+| Database, with or without TenantId mappings | Refuse before session/connection creation | Resolve and validate the route once, plus column isolation where mapped |
 
 Absence, unknown tenant, an invalid resolver result or missing route throws `InvalidOperationException`
 at session opening (invalid explicit arguments throw `ArgumentException`). Never fall back to the
@@ -126,7 +241,7 @@ Decision 6. Opt-in means the application must map every tenant-owned entity.
 **Reason:** this works without hosting, makes a session's identity namespace invariant and prevents
 an absent request/message context from silently becoming an all-tenant operation.
 
-## Future decision 2: resolve a provider, share a compiled catalog, pool by route
+## Decision 2: resolve a provider, share a compiled catalog, pool by route
 
 `SessionFactory.Provider` is the compilation template and explicit global-session provider, not
 the current tenant's provider or a fallback route in Database mode. Register, verify and freeze
@@ -148,10 +263,8 @@ can retry. PublicationOnly was not chosen because it permits duplicate concurren
 The existing WriteExecutionFactory already memoizes the capability by provider instance; routing must preserve it.
 The memo is retained because routing reuses one provider across sessions, rather than building a new
 factory per session. Its weak keys avoid keeping route providers alive; values retain no provider.
-**Carried as debt until the routing slice:** today `SessionFactory.Create` is the only caller and asks
-once per factory, so nothing yet needs the per-provider memo (`WriteExecutionFactory.Providers`); it is
-kept, with its tests, only so that routing does not have to reintroduce it, and should be removed if
-that slice is dropped.
+Routing is that caller: `DatabaseOpening` asks the memo on every tenant opening, and the published
+value is read without the lock (checkpoint C2b, item 8).
 No tenant database is contacted just to compile the catalog.
 Models, ordinals, association graph, ranks and rendered SQL remain shared; the provider/connection,
 tracker, bound tenant and execution strategy belong to the session.
@@ -168,7 +281,7 @@ database/schema configuration. Transactions never span routes; rotation affects 
 whole existing provider preserves driver ownership and capability contracts instead of adding a
 second driver abstraction or assuming all tenants can use the template's batching.
 
-## Future decision 3: schema search_path is an adapter-owned, resettable connection policy
+## Decision 3: schema search_path is an adapter-owned, resettable connection policy
 
 Prefer the Npgsql adapter's schema-specific data-source configuration: set its configured SearchPath
 to `pg_catalog, "<tenant schema>", pg_temp`, built from a **trusted registry's single schema name**.
@@ -180,9 +293,12 @@ bind the fully quoted path as a value to `pg_catalog.set_config('search_path', p
 quoting and trusted lookup still apply because the server parses that value as a search-path list.
 
 Use bare mapped table names, not per-tenant table strings; the same cached SQL resolves in the
-selected schema. Verify existence and USAGE once per route (registry build, first open or physical
-connection initialization), not per checkout/statement. This is a configuration diagnostic, not
-isolation: PostgreSQL silently ignores nonexistent/inaccessible schemas.
+selected schema. (2026-12-08: an entity mapped with `Schema(...)` is written qualified and so is not
+routed: all tenants share that schema's table. See ADR-0002, "Amendment: schema-qualified tables";
+whether routing should refuse it is open.) Verify existence and USAGE once per route (registry
+build, first open or physical connection initialization), not per checkout/statement. This is a
+configuration diagnostic, not isolation: PostgreSQL silently ignores nonexistent/inaccessible
+schemas.
 No public or `$user` fallback. `pg_catalog` is trusted; placing `pg_temp` explicitly last avoids its
 implicit precedence for relations. Tenant schemas must not contain conflicting mapped names from
 pg_catalog, and tenant users must not have CREATE rights on trusted schemas. Application-owned DDL
@@ -536,8 +652,9 @@ is not. Keying text by every tenant would add needless unbounded cardinality.
 
 ## Decision 9: hosting resolves the core tenant once per scope
 
-Column-enabled `Torpor.Hosting` composes the same factory as manual code. Database routing options
-remain future work. Applications register `ITenantResolver` scoped with explicit
+`Torpor.Hosting` composes the same factory as manual code, for column isolation and for database
+routing (`TorporOptions.TenantIsolation`, or `TorporOptions.TenantConnectionProvider` when the
+registry comes from the container; checkpoint C2b, item 9). Applications register `ITenantResolver` scoped with explicit
 AOT-safe factories. When a tenant-enabled scoped ISession is first resolved, resolve ITenantResolver
 from **that scope**, call ResolveTenant once and open from the singleton SessionFactory. Do not capture
 it in the singleton provider/factory callback. Missing resolver/tenant fails before opening; two
@@ -634,13 +751,13 @@ knowledge. Hand-registered catalog/shape validation supplies equivalent runtime 
 
 The table below is the acceptance matrix; its family labels are not claims of exact test names.
 Column paths have scripted-driver and shared PostgreSQL JIT/Native AOT tests. Database/schema rows
-are required future tests, not implemented or observed isolation evidence.
+are implemented by the scenarios the C2b checkpoint names.
 Write each test first and record its actual name/failure, implement only after a meaningful red;
 compiler failures alone are not runtime isolation evidence. Fake ADO.NET first, then shared
 PostgreSQL JIT/Native AOT scenarios. Repeat applicable terminals/lifecycle scenarios sync and async,
 all FlushModes, explicit/implicit transactions and autocommit; pre-cancelled calls must do no I/O.
 
-| Test name/family (routing families remain future) | Required assertion |
+| Test name/family | Required assertion |
 |---|---|
 | TenantIsRequiredAtOpen / InvalidTenantIsRejected / NonTenantFactoryIsUnchanged | Fail closed with no SQL; no implicit system session; existing non-tenant behaviour |
 | TenantCannotChangeWithinSession / TenantResolverRunsOncePerScope | Immutable tenant and route, fresh tenant in a new scope, missing resolver and root resolution refused |
@@ -677,12 +794,15 @@ registry. Original Customer, Order and OrderLine mappings and walkthrough expect
 and unchanged. Resolver-authorized fresh scopes exercise note fill/isolation; composite DDL lives in
 Ordering.Persistence. The shared PostgreSQL scenarios cover value objects, scoped associations,
 orphan and unseen-owner delete cascades. Both scenarios and the walkthrough execute (not just publish)
-through scripts/test-npgsql-aot.sh. Demonstrating database/schema routes is a future slice.
+through scripts/test-npgsql-aot.sh. After that walkthrough the app builds a second host whose
+sessions are routed to one tenant database and two tenant schemas over the same mappings
+(`TenantRoutingWalkthrough`, `PhysicalTenants`); it provisions and drops them itself, which needs
+CREATEDB and CREATE on the database.
 
 Implementation gates: `dotnet csharpier check .` exit 0; Release no-incremental solution build
 0 warnings/0 errors; exact solution test totals; pack exit 0; scripts/test-npgsql-aot.sh exit 0 with
 0 IL warnings. No reflection, suppressions, runtime expression compilation or benchmark authorization
-is implied. The implementation and these review fixes change runtime/tests; routing is not shipped.
+is implied. The implementation and these review fixes change runtime/tests; routing shipped with slice C2b.
 
 ## Deviations from NHibernate
 
@@ -700,15 +820,15 @@ semantics with the manual's XML/class/collection filters; this phase adds neithe
 general Filter DSL. No claim is made here that ordinary NHibernate filters uniformly protect Get,
 every association, insert or write. Such a blanket parity claim requires executable probes.
 
-| Topic | NHibernate 5 | Torpor column model / future routing | Reason |
+| Topic | NHibernate 5 | Torpor | Reason |
 |---|---|---|---|
-| Physical routing (future) | MultiTenancyStrategy.Database and IMultiTenancyConnectionProvider | Proposed port returns existing DatabaseProvider; not implemented | Reuse ADO.NET data-source/dialect/binder ownership and AOT contracts |
+| Physical routing | MultiTenancyStrategy.Database and IMultiTenancyConnectionProvider | The port returns the existing DatabaseProvider, validated against the template at opening | Reuse ADO.NET data-source/dialect/binder ownership and AOT contracts |
 | Tenant value/opening | String/TenantConfiguration, builder Tenant(...) | Validated Guid-backed TenantIdentifier, OpenSession(tenant), read-only session tenant | Bounded canonical uuid, no reflection/builder overhead or mutable context |
 | Missing tenant in Database mode | Required by session creation source | Required for physical and column modes, no system-session bypass | Fail closed |
 | Shared-table model | Named parameterized filters; Discriminator strategy not implemented in the cited enum | TenantId mapping with mandatory generated predicates and insert fill | Isolation cannot depend on remembering EnableFilter |
 | Filter removal/scope | Disabled by default; attached to class/collection; many-to-one behaviour configurable | Non-removable for every tenant-scoped generated path, including Get/cascade/Count | Security invariant, not optional visibility |
 | Updates/deletes | Ordinary filters are not treated here as ownership/version enforcement | Tenant WHERE, mandatory affected counts, existing stale exception | Refuse cross-tenant writes without leaking existence |
-| Schema mode (future) | No dedicated active Schema enum; connection provider can customize access | Proposed database strategy with schema-specific/reset-verified pools; not implemented | Same connection port, PostgreSQL-specific safety in adapter |
+| Schema mode | No dedicated active Schema enum; connection provider can customize access | Database strategy with one schema-configured, reset-verified Npgsql pool per tenant | Same connection port, PostgreSQL-specific safety in adapter |
 | Native SQL | Separate native SQL query-plan path in the cited source | Unchanged literals; tracked-entity tenant admission guard; scalar/DTO escape hatch | Preserve native SQL and identity-map invariants |
 | Caches | Tenant identifier in data CacheKey in cited source | Structural text cache shared; future data caches must include tenant | Separate metadata/text from tenant data |
 | Mixed global/scoped associations | General mappings/filters allow broader models | Scoped-to-global lookups allowed; global-to-scoped edges refused | Avoid global-owner/scoped-child leaks |
@@ -716,7 +836,7 @@ every association, insert or write. Such a blanket parity claim requires executa
 
 ## Consequences
 
-- The column model is implemented; the proposed routing model would compose with it. Existing fully non-tenant factories stay unchanged.
+- The column model and the routing model are implemented and compose. Existing fully non-tenant factories stay unchanged.
   Mapping a TenantId makes tenant-at-open mandatory and changes unversioned zero-row write behaviour.
 - The implementation changes public ISession/generated persistence contracts and metadata. Mark its
   breaking implementation/refactor commits `!`, including the TenantAssignment signature change and
@@ -734,8 +854,7 @@ every association, insert or write. Such a blanket parity claim requires executa
   repeat the preflight; flush rounds share their verification progress. Neither scan admits members.
 - The per-provider execution memo retains only successful builds. The first-use lock preserves one
   successful capability probe across concurrent callers, while a failed probe remains retryable.
-  Every Create takes that lock, also after success; only SessionFactory.Create calls it today, so a
-  lock-free read of the published value is left for the routing slice that opens per session.
+  Only first use takes that lock; routed openings read the published value without it.
   Retained route providers are reused across sessions; the weak-key memo does not own their lifetime.
 - TenantIsolation replaces the public MultiTenancy option type; Hosting exposes the same immutable
   option and isolates resolver resolution from later public registrations using its owned scoped key.
@@ -746,7 +865,10 @@ every association, insert or write. Such a blanket parity claim requires executa
   budgets. Operators own tenant DDL, registry authorization, least privilege, disposal and rotation.
 - Raw SQL/DTOs, global unmarked mappings and physical-only detached objects remain explicit trust
   boundaries, not magically secured by the ORM. Row-level security can strengthen those boundaries
-  but is outside this phase. Cross-tenant data movement uses separately authorized tooling.
+  but is outside this phase. Pinned today (RowSecurityScenarios): a table with an ordinary `tenant_id`
+  column under `FORCE ROW LEVEL SECURITY` works when an explicit Torpor transaction starts with
+  `set_config('app.tenant_id', ..., true)`; outside an explicit transaction the setting ends with its
+  statement and a `Get` sees no row. Cross-tenant data movement uses separately authorized tooling.
 
 ## Open questions with recommendations
 

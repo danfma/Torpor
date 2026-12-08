@@ -131,7 +131,7 @@ internal sealed class TenantWidgetPersistence
 {
     public static EntityShape Shape { get; } =
         EntityShape.Create(
-            "tenant_widgets",
+            TableName.From("tenant_widgets"),
             ["id", "tenant_id", "name"],
             ["id"],
             null,

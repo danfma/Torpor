@@ -14,125 +14,125 @@ public sealed class ProjectionDiagnosticTests
     /// <summary>Each unsupported use with the exact, sorted list of diagnostics it reports.</summary>
     public static IEnumerable<(string Ids, string Declarations, string Members)> Unsupported()
     {
-        // TORP0044: the type argument is, or contains, a type parameter.
-        yield return ("TORP0044", "", Generic("Transformers.AliasToBean<T>()"));
+        // TORP0045: the type argument is, or contains, a type parameter.
+        yield return ("TORP0045", "", Generic("Transformers.AliasToBean<T>()"));
         yield return (
-            "TORP0044",
+            "TORP0045",
             "public sealed class Envelope<T> { public T? Body { get; set; } }",
             Generic("Transformers.AliasToBean<Envelope<T>>()")
         );
-        yield return ("TORP0044", "", Generic("Transformers.AliasToBean<T[]>()"));
+        yield return ("TORP0045", "", Generic("Transformers.AliasToBean<T[]>()"));
         yield return (
-            "TORP0044",
+            "TORP0045",
             "",
             Generic("Transformers.AliasToBean<System.Collections.Generic.List<T>>()")
         );
 
-        // TORP0045: a reference that is not a call.
+        // TORP0046: a reference that is not a call.
         yield return (
-            "TORP0045",
+            "TORP0046",
             "public sealed class Tag { public string Name { get; set; } = \"\"; }",
             "public static Func<ResultTransformer<Tag>> Use() => Transformers.AliasToBean<Tag>;"
         );
 
-        // TORP0046: a call the compiler cannot intercept, inside an expression tree.
+        // TORP0047: a call the compiler cannot intercept, inside an expression tree.
         yield return (
-            "TORP0046",
+            "TORP0047",
             "public sealed class Tag { public string Name { get; set; } = \"\"; }",
             "public static System.Linq.Expressions.Expression<Func<ResultTransformer<Tag>>> Use() => () => Transformers.AliasToBean<Tag>();"
         );
 
         yield return (
-            "TORP0046",
+            "TORP0047",
             "public sealed class Tag { public string Name { get; set; } = \"\"; }",
             "public static object Use(System.Linq.IQueryable<int> numbers) => from number in numbers select Transformers.AliasToBean<Tag>();"
         );
 
-        // TORP0047: the generated code, a file type elsewhere, cannot name the type.
+        // TORP0048: the generated code, a file type elsewhere, cannot name the type.
         yield return (
-            "TORP0047",
+            "TORP0048",
             "",
             "private sealed class Hidden { } public static object Use() => Transformers.AliasToBean<Hidden>();"
         );
         yield return (
-            "TORP0047",
+            "TORP0048",
             "public class Holder { protected sealed class Inner { } public static object Use() => Transformers.AliasToBean<Inner>(); }",
             ""
         );
         yield return (
-            "TORP0047",
+            "TORP0048",
             "file sealed class Local { }",
             "public static object Use() => Transformers.AliasToBean<Local>();"
         );
         yield return (
-            "TORP0047",
+            "TORP0048",
             "public sealed class Page<T> { }",
             "private sealed class Hidden { } public static object Use() => Transformers.AliasToBean<Page<Hidden>>();"
         );
 
-        // TORP0048: an abstract class.
+        // TORP0049: an abstract class.
         yield return (
-            "TORP0048",
+            "TORP0049",
             "public abstract class Shape { }",
             "public static object Use() => Transformers.AliasToBean<Shape>();"
         );
 
-        // TORP0049: no public constructor, as a domain entity with a private one.
+        // TORP0050: no public constructor, as a domain entity with a private one.
         yield return (
-            "TORP0049",
+            "TORP0050",
             "public sealed class Order { private Order() { } internal Order(int id) { } }",
             "public static object Use() => Transformers.AliasToBean<Order>();"
         );
 
-        // TORP0050: a type that passes `where TResult : class` and is not a class.
+        // TORP0051: a type that passes `where TResult : class` and is not a class.
         yield return (
-            "TORP0050",
+            "TORP0051",
             "public interface ITag { }",
             "public static object Use() => Transformers.AliasToBean<ITag>();"
         );
         yield return (
-            "TORP0050",
+            "TORP0051",
             "",
             "public static object Use() => Transformers.AliasToBean<Action>();"
         );
         yield return (
-            "TORP0050",
+            "TORP0051",
             "",
             "public static object Use() => Transformers.AliasToBean<int[]>();"
         );
         yield return (
-            "TORP0050",
+            "TORP0051",
             "",
             "public static object Use() => Transformers.AliasToBean<string>();"
         );
         yield return (
-            "TORP0050",
+            "TORP0051",
             "",
             "public static object Use() => Transformers.AliasToBean<object>();"
         );
 
-        // TORP0051: more than one candidate constructor.
+        // TORP0052: more than one candidate constructor.
         yield return (
-            "TORP0051",
+            "TORP0052",
             "public sealed class Tag { public Tag() { } public Tag(string name) { } }",
             "public static object Use() => Transformers.AliasToBean<Tag>();"
         );
 
-        // TORP0052: two members accept the same column name.
+        // TORP0053: two members accept the same column name.
         yield return (
-            "TORP0052",
+            "TORP0053",
             "public sealed class User { public int UserId { get; set; } public int UserID { get; set; } }",
             "public static object Use() => Transformers.AliasToBean<User>();"
         );
         yield return (
-            "TORP0052",
+            "TORP0053",
             "public sealed class User { public User(int id, int ID) { } }",
             "public static object Use() => Transformers.AliasToBean<User>();"
         );
     }
 
     /// <summary>
-    /// TORP0054: C# lets an internal class have required members that are not public, which the
+    /// TORP0055: C# lets an internal class have required members that are not public, which the
     /// projection cannot initialize; without the diagnostic the generated code fails with CS9035.
     /// </summary>
     [Test]
@@ -148,7 +148,7 @@ public sealed class ProjectionDiagnosticTests
             )
         );
 
-        await Assert.That(ProjectionHarness.ReportedIds(run)).IsEqualTo("TORP0054");
+        await Assert.That(ProjectionHarness.ReportedIds(run)).IsEqualTo("TORP0055");
         await Assert.That(run.GeneratedTrees.Length).IsEqualTo(0);
         await Assert.That(ProjectionHarness.Problems(output)).IsEqualTo("");
     }
@@ -213,7 +213,7 @@ public sealed class ProjectionDiagnosticTests
     }
 
     /// <summary>
-    /// TORP0053 is reported and does not block, like TORP0020: the member reads NULL as null, so a
+    /// TORP0054 is reported and does not block, like TORP0020: the member reads NULL as null, so a
     /// project can lower or suppress it.
     /// </summary>
     [Test]
@@ -233,7 +233,7 @@ public sealed class ProjectionDiagnosticTests
 
         var (run, output) = ProjectionHarness.Run(legacy, ShopDtos.CallOf("Legacy"));
 
-        await Assert.That(ProjectionHarness.ReportedIds(run)).IsEqualTo("TORP0053");
+        await Assert.That(ProjectionHarness.ReportedIds(run)).IsEqualTo("TORP0054");
         await Assert
             .That(run.Diagnostics.Single().GetMessage(null))
             .Contains("'Name' of 'Shop.Legacy'");
