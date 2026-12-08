@@ -25,6 +25,7 @@ internal sealed class SessionCollectionLoader<TChild> : CollectionLoader<TChild>
     private readonly BatchSize _batchSize;
     private readonly CollectionFieldReader _field;
     private readonly ICollectionOwners? _owners;
+    private readonly bool _ownsKey;
 
     private int _mark;
 
@@ -46,6 +47,22 @@ internal sealed class SessionCollectionLoader<TChild> : CollectionLoader<TChild>
         _batchSize = edge.BatchSize;
         _field = edge.Field;
         _owners = owners;
+        _ownsKey = !edge.Inverse;
+    }
+
+    internal override ICollectionOwnerKey? OwnedKey => _ownsKey ? _ownerKey : null;
+
+    internal override void LinkLoaded(IList<TChild> members, object owner)
+    {
+        if (!_ownsKey)
+        {
+            return;
+        }
+
+        foreach (var member in members)
+        {
+            _source.LinkOwner(member, owner, _ownerKey);
+        }
     }
 
     /// <summary>Creates the fetch of this edge for one query call (ADR-0017, Decision 5).</summary>

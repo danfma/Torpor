@@ -150,7 +150,7 @@ public sealed class CollectionEdgesTests
         var keys = CollectionEdges.OwnerKeys(catalog.Models);
 
         await Assert.That(keys.Count(key => key is not null)).IsEqualTo(1);
-        await Assert.That(keys.Single(key => key is not null)).IsEqualTo("silo_id");
+        await Assert.That(keys.Single(key => key is not null)!.Column).IsEqualTo("silo_id");
     }
 
     private static CompiledCatalog CompileCatalog(MappingCatalog catalog) =>

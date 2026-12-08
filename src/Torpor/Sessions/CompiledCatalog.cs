@@ -156,11 +156,12 @@ internal sealed class CompiledCatalog
                     model,
                     new EntityStatements(
                         ownerKeys[index] is { } ownerKey
-                            ? model.Shape.WithOwnerKey(ownerKey)
+                            ? model.Shape.WithOwnerKey(ownerKey.Column)
                             : model.Shape,
                         provider.Dialect,
                         provider.Binder.Placeholders,
-                        collections[index]
+                        collections[index],
+                        ownerKeys[index]
                     ),
                     ranks[index]
                 );

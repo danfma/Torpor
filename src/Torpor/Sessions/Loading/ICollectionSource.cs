@@ -17,6 +17,14 @@ internal interface ICollectionSource
     void EnsureChild<TChild>(TChild child)
         where TChild : class;
 
+    /// <summary>Links a child a load returned to the owner of its key-owning collection (ADR-0019).</summary>
+    /// <typeparam name="TChild">The member entity.</typeparam>
+    /// <param name="child">The loaded child.</param>
+    /// <param name="owner">The entity that owns the collection.</param>
+    /// <param name="ownerKey">Binds the owner's key.</param>
+    void LinkOwner<TChild>(TChild child, object owner, ICollectionOwnerKey ownerKey)
+        where TChild : class;
+
     /// <summary>Throws what a load would throw first: a session that cannot be used, or a statement that is reading.</summary>
     void ThrowIfCannotLoad();
 

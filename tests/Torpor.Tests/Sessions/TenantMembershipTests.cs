@@ -145,6 +145,8 @@ public sealed class TenantMembershipTests
             where TChild : class => (ICascadeMembers<TChild>)(object)tracker;
 
         public void CascadeCollections(CollectionCascadePass pass) { }
+
+        public void VerifyOwnerLinks() { }
     }
 
     private sealed class GlobalMembers : ICascadeTrackers, ICascadeMembers<object>
@@ -156,6 +158,20 @@ public sealed class TenantMembershipTests
             where TChild : class => (ICascadeMembers<TChild>)(object)this;
 
         public void CascadeCollections(CollectionCascadePass pass) { }
+
+        public void VerifyOwnerLinks() { }
+
+        public object? OwnerOf(object entity) =>
+            throw new InvalidOperationException("Unexpected owner probe.");
+
+        public object IdentifierOf(object entity) =>
+            throw new InvalidOperationException("Unexpected identifier probe.");
+
+        public void LinkOwner(
+            object entity,
+            object owner,
+            Torpor.Sessions.Loading.ICollectionOwnerKey key
+        ) => throw new InvalidOperationException("Unexpected owner link.");
 
         public EntityStanding StandingOf(object entity) =>
             throw new InvalidOperationException("Unexpected standing probe.");

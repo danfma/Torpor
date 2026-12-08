@@ -115,6 +115,14 @@ public sealed class AssociationLoadersTests
 
         public Torpor.Sessions.MultiTenancy.TenantIdentifier? TenantIdentifier => null;
 
+        public void LinkOwner<TChild>(
+            TChild child,
+            object owner,
+            Torpor.Sessions.Loading.ICollectionOwnerKey ownerKey
+        )
+            where TChild : class =>
+            throw new NotSupportedException("This session loads no collection.");
+
         public void EnsureChild<TChild>(TChild child)
             where TChild : class =>
             throw new NotSupportedException("This session loads no collection.");

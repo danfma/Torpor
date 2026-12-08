@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Mapping;
+using Torpor.Sessions.Loading;
 
 namespace Torpor.Sessions.Collections;
 
@@ -47,6 +48,8 @@ internal sealed class CollectionCascadePass
                 collection.Initialize();
             }
         }
+
+        _trackers.VerifyOwnerLinks();
     }
 
     /// <summary>Runs the pass asynchronously; see <see cref="Run"/>.</summary>
@@ -62,6 +65,8 @@ internal sealed class CollectionCascadePass
                 await collection.InitializeAsync(cancellationToken).ConfigureAwait(false);
             }
         }
+
+        _trackers.VerifyOwnerLinks();
     }
 
     /// <summary>Settles the collections the pass touched after a successful flush.</summary>
@@ -219,6 +224,7 @@ internal sealed class CollectionCascadePass
 
         Touch(bag);
         CheckBackReferences(bag, loader, ownerId, backReference);
+        CheckOwners(bag, loader);
 
         if ((loader.Cascade & Cascade.Persist) != 0)
         {
@@ -263,6 +269,7 @@ internal sealed class CollectionCascadePass
                     throw DeletedMember(loader);
                 case EntityStanding.Untracked:
                     tracker.Add(child);
+                    Link(tracker, loader, bag, child);
                     _changed = true;
 
                     break;
@@ -271,6 +278,8 @@ internal sealed class CollectionCascadePass
                     {
                         tracker.EnsureMembership(child, TenantOperations.CascadeMembership);
                     }
+
+                    Link(tracker, loader, bag, child);
 
                     break;
             }
@@ -489,6 +498,61 @@ internal sealed class CollectionCascadePass
         }
     }
 
+    /// <summary>Links a member the collection admits to its owner, when the collection owns the key (ADR-0019).</summary>
+    private static void Link<TChild>(
+        ICascadeMembers<TChild> tracker,
+        CollectionLoader<TChild> loader,
+        PersistentBag<TChild> bag,
+        TChild child
+    )
+        where TChild : class
+    {
+        if (loader.OwnedKey is { } key)
+        {
+            tracker.LinkOwner(child, bag.Owner, key);
+        }
+    }
+
+    /// <summary>
+    /// The owner check of a key-owning collection (ADR-0019, Decision 5): a tracked member must be
+    /// linked to this collection's owner. A member of another owner cannot move, and a loaded one
+    /// whose owner the session does not know (it came from a query of its own) is refused until a
+    /// load of the collection has returned it.
+    /// </summary>
+    private void CheckOwners<TChild>(PersistentBag<TChild> bag, CollectionLoader<TChild> loader)
+        where TChild : class
+    {
+        if (loader.OwnedKey is not { } key || bag.Members is not { Count: > 0 } members)
+        {
+            return;
+        }
+
+        var tracker = _trackers.MembersOf<TChild>();
+
+        for (var position = 0; position < members.Count; position++)
+        {
+            var child = members[position];
+            var standing = tracker.StandingOf(child);
+
+            if (standing is EntityStanding.Untracked or EntityStanding.Removed)
+            {
+                continue;
+            }
+
+            var linked = tracker.OwnerOf(child);
+
+            if (linked is null && standing == EntityStanding.Loaded)
+            {
+                throw UnknownOwner(loader, tracker, child, bag.Owner, key);
+            }
+
+            if (linked is not null && !ReferenceEquals(linked, bag.Owner))
+            {
+                throw MovedMember(loader, tracker, child, linked, bag.Owner, key);
+            }
+        }
+    }
+
     /// <summary>Names the verification by what can still be done about a refusal.</summary>
     private static string MembershipOperation(bool ownerStays, bool persists)
     {
@@ -540,6 +604,31 @@ internal sealed class CollectionCascadePass
             $"A {typeof(TChild).Name} in the collection '{loader.Collection}' of {loader.OwnerType.Name} '{ownerId}' does not point back at it: "
                 + $"its reference to the {loader.OwnerType.Name} is {key}. Set both sides of the association before flushing "
                 + $"(the {typeof(TChild).Name} writes the key, not the collection)."
+        );
+
+    private static InvalidOperationException UnknownOwner<TChild>(
+        CollectionLoader<TChild> loader,
+        ICascadeMembers<TChild> tracker,
+        TChild child,
+        object owner,
+        ICollectionOwnerKey key
+    )
+        where TChild : class =>
+        new(
+            $"'{typeof(TChild).Name}' with identifier '{tracker.IdentifierOf(child)}' was loaded by a query of its own, so the session does not know which {loader.OwnerType.Name} owns its row, and it cannot be added to the collection '{loader.Collection}' of {loader.OwnerType.Name} '{key.Identify(owner)}': a key-owning collection never updates its key. Initialize the collection first (session.Initialize(...)), so it returns the children it holds."
+        );
+
+    private static InvalidOperationException MovedMember<TChild>(
+        CollectionLoader<TChild> loader,
+        ICascadeMembers<TChild> tracker,
+        TChild child,
+        object linked,
+        object owner,
+        ICollectionOwnerKey key
+    )
+        where TChild : class =>
+        new(
+            $"'{typeof(TChild).Name}' with identifier '{tracker.IdentifierOf(child)}' belongs to {loader.OwnerType.Name} '{key.Identify(linked)}' (the key of its row) and cannot move to {loader.OwnerType.Name} '{key.Identify(owner)}' (the collection '{loader.Collection}'): a key-owning collection never updates its key. Delete it and add a new child."
         );
 
     private static InvalidOperationException DeletedMember<TChild>(CollectionLoader<TChild> loader)

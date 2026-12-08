@@ -45,14 +45,14 @@ internal static class CollectionEdges
     }
 
     /// <summary>
-    /// The column that holds the owner's key in the table of each registered type that is the child of
-    /// a key-owning edge (ADR-0019), by slot index; <see langword="null"/> for every other type.
+    /// The key-owning collection each registered type is the child of (ADR-0019), by slot index, with
+    /// the column that holds the owner's key; <see langword="null"/> for every other type.
     /// </summary>
     /// <param name="models">The registered models by slot index.</param>
-    /// <returns>The owner key column of each slot.</returns>
-    public static string?[] OwnerKeys(ReadOnlySpan<EntityModel?> models)
+    /// <returns>The owner key edge of each slot.</returns>
+    public static OwnerKeyEdge?[] OwnerKeys(ReadOnlySpan<EntityModel?> models)
     {
-        var keys = new string?[models.Length];
+        var keys = new OwnerKeyEdge?[models.Length];
 
         foreach (var owner in models)
         {
@@ -72,7 +72,11 @@ internal static class CollectionEdges
                 {
                     if (models[slot] is { } child && child.EntityType == edge.Child)
                     {
-                        keys[slot] = edge.ForeignKeyColumn;
+                        keys[slot] = new OwnerKeyEdge(
+                            edge.ForeignKeyColumn,
+                            owner.EntityName,
+                            edge.Collection
+                        );
                     }
                 }
             }

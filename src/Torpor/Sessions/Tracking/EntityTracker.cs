@@ -67,6 +67,16 @@ internal abstract class EntityTracker
     );
 
     /// <summary>
+    /// Gets whether the entity type is the child of a key-owning collection (ADR-0019): its new
+    /// entries must be linked to an owner before the flush writes anything.
+    /// </summary>
+    public virtual bool IsOwnedChild => false;
+
+    /// <summary>Throws when a new entry of a key-owning collection's child is in no owner's collection; does nothing for any other type.</summary>
+    /// <exception cref="InvalidOperationException">A new child has no owner.</exception>
+    public virtual void VerifyOwnerLinks() { }
+
+    /// <summary>
     /// Tells whether the execution must look at the rows a write affected: every update and every
     /// delete does, whatever the entity (ADR-0019, Decision 6, which amends ADR-0010, Decision 3).
     /// </summary>
@@ -207,6 +217,15 @@ internal abstract class EntityTracker<TEntity>
 
     /// <summary>Verifies collection ownership without admitting or filling the member.</summary>
     public abstract void EnsureMembership(TEntity entity, string operation);
+
+    /// <inheritdoc />
+    public abstract object? OwnerOf(TEntity entity);
+
+    /// <inheritdoc />
+    public abstract object IdentifierOf(TEntity entity);
+
+    /// <inheritdoc />
+    public abstract void LinkOwner(TEntity entity, object owner, ICollectionOwnerKey key);
 
     /// <summary>
     /// Turns a query row into an entity (ADR-0006, Decision 8). It reads the key once and probes the
@@ -378,6 +397,8 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
     private readonly bool _hasCollections = TPersistence.Associations.HasCollections;
     private readonly bool _isVersionGenerated = TPersistence.Shape.IsVersionGenerated;
 
+    private object?[] _owners = [];
+    private ICollectionOwnerKey? _ownerKey;
     private StagedEntities<TEntity, TId, TSnapshot>? _staged;
     private int _pendingWrites;
     private int _verifiedEntries;
@@ -746,6 +767,72 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
     public override void EnsureMembership(TEntity entity, string operation) =>
         _ownership.Ensure(entity, TenantAssignment.Verify, operation);
 
+    public override bool IsOwnedChild => _statements.OwnerKey is not null;
+
+    public override object? OwnerOf(TEntity entity) =>
+        TryFindTracked(entity, out var index) && index < _owners.Length ? _owners[index] : null;
+
+    public override object IdentifierOf(TEntity entity) => TPersistence.IdOf(entity);
+
+    public override void LinkOwner(TEntity entity, object owner, ICollectionOwnerKey key)
+    {
+        if (!TryFindTracked(entity, out var index))
+        {
+            return;
+        }
+
+        if (index >= _owners.Length)
+        {
+            Array.Resize(ref _owners, Math.Max(index + 1, _entries.Count));
+        }
+
+        if (_owners[index] is { } linked && !ReferenceEquals(linked, owner))
+        {
+            throw MovedChild(entity, linked, owner, key);
+        }
+
+        _owners[index] = owner;
+        _ownerKey = key;
+    }
+
+    public override void VerifyOwnerLinks()
+    {
+        if (_statements.OwnerKey is not { } edge)
+        {
+            return;
+        }
+
+        for (var index = 0; index < _entries.Count; index++)
+        {
+            if (
+                _entries.StateAt(index) is EntryState.New
+                && (index >= _owners.Length || _owners[index] is null)
+            )
+            {
+                throw UnownedChild(index, edge);
+            }
+        }
+    }
+
+    private InvalidOperationException UnownedChild(int index, OwnerKeyEdge edge) =>
+        new(
+            $"'{typeof(TEntity).Name}' with identifier '{_entries.IdAt(index)}' is a child of the collection {edge.Owner}.{edge.Collection}, which owns its NOT NULL key '{edge.Column}', but it is in no {edge.Owner}'s collection: add it to its owner's collection."
+        );
+
+    private bool TryFindTracked(TEntity entity, out int index) =>
+        _entries.TryFindIndex(TPersistence.IdOf(entity), out index)
+        && ReferenceEquals(_entries.EntityAt(index), entity);
+
+    private InvalidOperationException MovedChild(
+        TEntity entity,
+        object linked,
+        object owner,
+        ICollectionOwnerKey key
+    ) =>
+        new(
+            $"'{typeof(TEntity).Name}' with identifier '{TPersistence.IdOf(entity)}' belongs to {linked.GetType().Name} '{key.Identify(linked)}' (its row's {_statements.OwnerKey?.Column}) and cannot move to {owner.GetType().Name} '{key.Identify(owner)}': a key-owning collection never updates its key. Delete it and add a new child."
+        );
+
     public override void BeginFlush() => _verifiedEntries = 0;
 
     public override void VerifyOwnership() => VerifyOwnershipThrough(_entries.Count);
@@ -866,6 +953,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
         {
             case WriteKind.Insert:
                 TPersistence.BindInsert(entity, sink);
+                BindOwnerKey(write.Index, sink);
 
                 return _statements.Insert;
             case WriteKind.Update:
@@ -888,6 +976,22 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
                     "Unknown write kind."
                 );
         }
+    }
+
+    /// <summary>Appends the owner's key to the insert of a key-owning collection's child (ADR-0019), after every mapped column.</summary>
+    private void BindOwnerKey(int index, ParameterSink sink)
+    {
+        if (_statements.OwnerKey is not { } edge)
+        {
+            return;
+        }
+
+        if (index >= _owners.Length || _owners[index] is not { } owner || _ownerKey is not { } key)
+        {
+            throw UnownedChild(index, edge);
+        }
+
+        key.Bind(owner, sink);
     }
 
     public override void AcceptWrites()

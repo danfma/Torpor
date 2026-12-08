@@ -17,6 +17,13 @@ internal sealed class NoLoaderSession : ILoaderSession
 
     public Torpor.Sessions.MultiTenancy.TenantIdentifier? TenantIdentifier => null;
 
+    public void LinkOwner<TChild>(
+        TChild child,
+        object owner,
+        Torpor.Sessions.Loading.ICollectionOwnerKey ownerKey
+    )
+        where TChild : class => throw new NotSupportedException(Refusal);
+
     public void EnsureChild<TChild>(TChild child)
         where TChild : class => throw new NotSupportedException(Refusal);
 

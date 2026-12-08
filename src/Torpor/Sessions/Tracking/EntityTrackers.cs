@@ -35,7 +35,8 @@ internal readonly struct EntityTrackers : ICascadeTrackers
     public ValueConversions Conversions => _catalog.Conversions;
 
     /// <summary>Gets whether any tracker of the session owns collections, so a flush needs a cascade pass.</summary>
-    public bool HasCollectionOwners => _flushOrder.CollectionOwnerCount > 0;
+    public bool HasCollectionOwners =>
+        _flushOrder.CollectionOwnerCount > 0 || _flushOrder.OwnedChildCount > 0;
 
     /// <summary>Gets whether any tracker has a database-generated version, so a flush reads the versions its writes return (ADR-0016).</summary>
     public bool HasGeneratedVersions => _flushOrder.HasGeneratedVersions;
@@ -93,6 +94,15 @@ internal readonly struct EntityTrackers : ICascadeTrackers
     }
 
     ICascadeMembers<TChild> ICascadeTrackers.MembersOf<TChild>() => For<TChild>();
+
+    /// <summary>Refuses a new child of a key-owning collection that no owner's collection holds, before any write.</summary>
+    public void VerifyOwnerLinks()
+    {
+        for (var position = 0; position < _flushOrder.OwnedChildCount; position++)
+        {
+            _flushOrder.OwnedChildAt(position).VerifyOwnerLinks();
+        }
+    }
 
     /// <summary>Runs one round of the cascade pass over the trackers that own collections.</summary>
     /// <param name="pass">The session's pass.</param>

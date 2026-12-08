@@ -12,6 +12,9 @@ internal interface ICascadeTrackers
     ICascadeMembers<TChild> MembersOf<TChild>()
         where TChild : class;
 
+    /// <summary>Refuses a new child of a key-owning collection that no owner's collection holds (ADR-0019), once the pass has linked every member.</summary>
+    void VerifyOwnerLinks();
+
     /// <summary>Runs one round of the pass: every tracker that owns collections visits its entities.</summary>
     /// <param name="pass">The pass the entities hand their collections to.</param>
     void CascadeCollections(CollectionCascadePass pass);

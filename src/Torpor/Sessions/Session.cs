@@ -850,6 +850,12 @@ internal sealed class Session
         CancellationToken cancellationToken
     ) => Children.FetchChildrenAsync<TChild>(request, staging, cancellationToken);
 
+    void ICollectionSource.LinkOwner<TChild>(
+        TChild child,
+        object owner,
+        ICollectionOwnerKey ownerKey
+    ) => _trackers.For<TChild>().LinkOwner(child, owner, ownerKey);
+
     void ICollectionSource.EnsureChild<TChild>(TChild child) =>
         _trackers.For<TChild>().EnsureMembership(child, TenantOperations.QueuedMembership);
 
