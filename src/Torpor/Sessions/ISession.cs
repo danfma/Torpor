@@ -5,6 +5,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
+using Torpor.Sessions.Associations;
 using Torpor.Sessions.Queries;
 using Torpor.Sessions.Queries.Criteria;
 
@@ -170,11 +171,11 @@ public interface ISession : IDisposable, IAsyncDisposable
         "CA1716:Identifiers should not match keywords",
         Justification = "ADR-0017 Decision 5 names it Get, as the Get it extends; Torpor targets C# consumers."
     )]
-    TEntity? Get<TEntity, TId>(TId id, Associations.Association<TEntity> fetch)
+    TEntity? Get<TEntity, TId>(TId id, Association<TEntity> fetch)
         where TEntity : class
         where TId : notnull, IEquatable<TId>;
 
-    /// <summary>Gets an entity with one association loaded, asynchronously; see <see cref="Get{TEntity, TId}(TId, Associations.Association{TEntity})"/>.</summary>
+    /// <summary>Gets an entity with one association loaded, asynchronously; see <see cref="Get{TEntity, TId}(TId, Association{TEntity})"/>.</summary>
     /// <typeparam name="TEntity">The entity.</typeparam>
     /// <typeparam name="TId">The identifier.</typeparam>
     /// <param name="id">The identifier.</param>
@@ -183,7 +184,7 @@ public interface ISession : IDisposable, IAsyncDisposable
     /// <returns>The entity, or <see langword="null"/>.</returns>
     ValueTask<TEntity?> GetAsync<TEntity, TId>(
         TId id,
-        Associations.Association<TEntity> fetch,
+        Association<TEntity> fetch,
         CancellationToken cancellationToken = default
     )
         where TEntity : class

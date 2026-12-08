@@ -67,10 +67,13 @@ public sealed class CriteriaFetchTests
         await Assert
             .That(albums.All(album => LazyCollections.IsInitialized(album.Tracks)))
             .IsTrue();
+
         await Assert.That(albums[0].Tracks.Single().Title).IsEqualTo("Blue in Green");
+
         await Assert
             .That(string.Join(",", albums[1].Tracks.Select(track => track.Title)))
             .IsEqualTo("So What,Freddie");
+
         await Assert.That(albums[2].Tracks).IsEmpty();
         await Assert.That(albums[1].Tracks.First().AlbumId).IsEqualTo(AlbumOf(1));
         await Assert.That(commands).Count().IsEqualTo(2);
@@ -90,9 +93,11 @@ public sealed class CriteriaFetchTests
         var albums = await List(session.Query<Album>().Fetch(AlbumAssociations.Tracks), api);
 
         await Assert.That(scenario.Database.Commands[1].Sql).IsEqualTo(SelectTracksOfAlbum);
+
         await Assert
             .That(scenario.Database.Commands[1].ParameterText)
             .IsEqualTo($"Guid:{AlbumOf(1)}");
+
         await Assert.That(LazyCollections.IsInitialized(albums[0].Tracks)).IsTrue();
         await Assert.That(albums[0].Tracks).Count().IsEqualTo(1);
     }
@@ -136,12 +141,15 @@ public sealed class CriteriaFetchTests
         await Assert.That(commands).Count().IsEqualTo(3);
         await Assert.That(commands[1].Sql).IsEqualTo(SelectGuestsOfAlbums);
         await Assert.That(commands[2].Sql).IsEqualTo(SelectTracksOfAlbums);
+
         await Assert
             .That(albums.All(album => LazyCollections.IsInitialized(album.Guests)))
             .IsTrue();
+
         await Assert
             .That(albums.All(album => LazyCollections.IsInitialized(album.Tracks)))
             .IsTrue();
+
         await Assert.That(LazyCollections.IsInitialized(albums[0].Reviews)).IsFalse();
     }
 
@@ -370,11 +378,13 @@ public sealed class CriteriaFetchTests
             0,
             "Tracks"
         );
+
         var outOfRange = OneToManyAssociation<Album, Track>.Generated(
             AlbumPersistence.CriteriaShape,
             9,
             "Tracks"
         );
+
         var otherChild = OneToManyAssociation<Album, Review>.Generated(
             AlbumPersistence.CriteriaShape,
             0,
@@ -382,15 +392,19 @@ public sealed class CriteriaFetchTests
         );
 
         await Assert.That(() => session.Query<Album>().Fetch(forged)).Throws<ArgumentException>();
+
         await Assert
             .That(() => session.Query<Album>().Fetch(outOfRange))
             .Throws<ArgumentException>();
+
         await Assert
             .That(() => session.Query<Album>().Fetch(otherChild))
             .Throws<ArgumentException>();
+
         await Assert
             .That(() => session.Query<Album>().Fetch(null!))
             .Throws<ArgumentNullException>();
+
         await Assert.That(scenario.Database.Commands).IsEmpty();
     }
 }

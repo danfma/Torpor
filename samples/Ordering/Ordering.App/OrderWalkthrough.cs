@@ -829,6 +829,7 @@ public sealed class LoadLinesInABatch(ISession session, WalkthroughState state)
             .ListAsync(cancellationToken);
 
         Expect.That(orders.Count == 2, "The criteria did not list the two orders.");
+
         Expect.That(
             orders.All(order => !LazyCollections.IsInitialized(order.Lines)),
             "A listed order's lines must stay lazy until read."
@@ -865,6 +866,7 @@ public sealed class FetchLinesWithTheOrders(ISession session, WalkthroughState s
             .ListAsync(cancellationToken);
 
         Expect.That(orders.Count == 2, "The criteria did not list the two orders.");
+
         Expect.That(
             orders.All(order => LazyCollections.IsInitialized(order.Lines)),
             "A fetched order's lines must be loaded before they are read."

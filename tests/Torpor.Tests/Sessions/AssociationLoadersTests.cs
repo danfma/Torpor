@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using Torpor.Sessions;
 using Torpor.Sessions.Associations;
 using Torpor.Sessions.Loading;
+using Torpor.Sessions.Tracking;
 
 namespace Torpor.Tests.Sessions;
 
@@ -140,14 +141,14 @@ public sealed class AssociationLoadersTests
 
         public List<TChild>[] FetchChildren<TChild>(
             CollectionBatchRequest request,
-            Torpor.Sessions.Tracking.CallStaging? staging
+            CallStaging? staging
         )
             where TChild : class =>
             throw new NotSupportedException("This session loads no collection.");
 
         public ValueTask<List<TChild>[]> FetchChildrenAsync<TChild>(
             CollectionBatchRequest request,
-            Torpor.Sessions.Tracking.CallStaging? staging,
+            CallStaging? staging,
             CancellationToken cancellationToken
         )
             where TChild : class =>

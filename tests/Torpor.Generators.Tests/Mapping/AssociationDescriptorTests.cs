@@ -146,6 +146,7 @@ public sealed class AssociationDescriptorTests
         await Assert
             .That(Associations(run, "ShelfMapping"))
             .Contains("internal static class ShelfAssociations");
+
         await Assert.That(Problems(output)).IsEmpty();
     }
 

@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using Torpor.Sessions.Associations;
 
 namespace Torpor.Sessions.Queries.Criteria;
 
@@ -36,7 +37,7 @@ public interface ICriteria<TEntity>
     /// <param name="association">A generated descriptor of the entity, from <c>&lt;Stem&gt;Associations</c>.</param>
     /// <returns>A new criteria with the fetch.</returns>
     /// <exception cref="System.ArgumentException">The descriptor does not describe this entity as the session compiled it.</exception>
-    ICriteria<TEntity> Fetch(Torpor.Sessions.Associations.Association<TEntity> association);
+    ICriteria<TEntity> Fetch(Association<TEntity> association);
 
     /// <summary>Returns tracked entities in database row order.</summary>
     IList<TEntity> List();

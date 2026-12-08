@@ -4,6 +4,7 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Sessions;
+using Torpor.Sessions.Associations;
 using Torpor.Sessions.Queries;
 
 namespace Torpor.Npgsql.Scenarios.NativeSql;
@@ -39,16 +40,13 @@ internal sealed class RoutingSession(ISession prepares, ISession creates) : ISes
         where TId : notnull, IEquatable<TId> =>
         prepares.GetAsync<TEntity, TId>(id, cancellationToken);
 
-    public TEntity? Get<TEntity, TId>(
-        TId id,
-        Torpor.Sessions.Associations.Association<TEntity> fetch
-    )
+    public TEntity? Get<TEntity, TId>(TId id, Association<TEntity> fetch)
         where TEntity : class
         where TId : notnull, IEquatable<TId> => prepares.Get(id, fetch);
 
     public ValueTask<TEntity?> GetAsync<TEntity, TId>(
         TId id,
-        Torpor.Sessions.Associations.Association<TEntity> fetch,
+        Association<TEntity> fetch,
         CancellationToken cancellationToken = default
     )
         where TEntity : class

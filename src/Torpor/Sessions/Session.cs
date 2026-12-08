@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Data;
+using System.Data.Common;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -630,7 +631,7 @@ internal sealed class Session
         UniqueEntity<TEntity, EntityRows<TEntity>>
     > FetchById<TEntity, TId>(
         EntityTracker<TEntity, TId> tracker,
-        System.Data.Common.DbCommand command,
+        DbCommand command,
         CollectionFetch fetch
     )
         where TEntity : class
@@ -648,10 +649,7 @@ internal sealed class Session
     }
 
     /// <summary>Prepares the select of one identifier, CPU only; a failure to prepare disposes the command.</summary>
-    private System.Data.Common.DbCommand SelectByIdCommand<TEntity, TId>(
-        EntityTracker<TEntity, TId> tracker,
-        TId id
-    )
+    private DbCommand SelectByIdCommand<TEntity, TId>(EntityTracker<TEntity, TId> tracker, TId id)
         where TEntity : class
         where TId : notnull, IEquatable<TId>
     {

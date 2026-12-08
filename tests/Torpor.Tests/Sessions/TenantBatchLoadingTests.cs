@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Data;
+using System.Data.Common;
 using System.Linq;
 using System.Threading.Tasks;
 using Torpor.Sessions;
@@ -117,7 +118,7 @@ public sealed class TenantBatchLoadingTests
 
         public List<string> Texts { get; } = [];
 
-        private DataTableReader Read(System.Data.Common.DbCommand command)
+        private DataTableReader Read(DbCommand command)
         {
             Texts.Add(command.CommandText);
 

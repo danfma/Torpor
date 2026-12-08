@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using Torpor.Sessions.Tracking;
 
 namespace Torpor.Sessions.Loading;
 
@@ -46,16 +47,13 @@ internal interface ICollectionSource
     /// <param name="request">The owners and the select.</param>
     /// <param name="staging">The call's staging; <see langword="null"/> inside an explicit transaction.</param>
     /// <returns>The children of each owner in the order of the request's owners.</returns>
-    List<TChild>[] FetchChildren<TChild>(
-        CollectionBatchRequest request,
-        Tracking.CallStaging? staging
-    )
+    List<TChild>[] FetchChildren<TChild>(CollectionBatchRequest request, CallStaging? staging)
         where TChild : class;
 
     /// <summary>Selects the fetched children asynchronously; see <see cref="FetchChildren{TChild}"/>.</summary>
     ValueTask<List<TChild>[]> FetchChildrenAsync<TChild>(
         CollectionBatchRequest request,
-        Tracking.CallStaging? staging,
+        CallStaging? staging,
         CancellationToken cancellationToken
     )
         where TChild : class;
