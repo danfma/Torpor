@@ -57,6 +57,11 @@ jobs:
       - name: Pack
         run: dotnet pack Torpor.slnx -c Release --no-build -o artifacts
 
+      # Builds throwaway applications against the packed packages, in the layouts of ADR-0006,
+      # Decision 7: the generator must reach each calling project exactly once and intercept.
+      - name: Test package consumers
+        run: scripts/test-package-consumers.sh
+
   # Executable proof for ADR-0001: the member-access spike must keep passing as a Native AOT binary.
   aot-spikes:
     runs-on: ubuntu-latest

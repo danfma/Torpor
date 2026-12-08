@@ -833,9 +833,10 @@ Status: Not started
 _(write when phase completes)_
 
 ## Phase 6: native SQL, DTO projections
-Status: Not started
+Status: Complete (the Verification Plan benchmark against Dapper, Dapper.AOT, EF Core and
+NHibernate was not run; open, see the Phase Summary)
 
-- [ ] Public port `IProjection<TResult>` (`Shape`, `Validate(ValueConversions)`,
+- [x] Public port `IProjection<TResult>` (`Shape`, `Validate(ValueConversions)`,
   `Read(reader, ColumnMap, ValueConversions)`), `ProjectionShape`, `ValueConversions.Read<T>` and
   `EnsureReadable<T>`, `ResultTransformer<T>.Generated<TProjection>()` returning one cached,
   stateless `ProjectionTransformer<TResult, TProjection>` whose internal
@@ -843,7 +844,7 @@ Status: Not started
   execution (ADR-0006 Decision 7). Tests: one transformer in a `static readonly` field used by two
   factories and concurrent sessions; `Validate` rejects a component or ambiguous member (nullable
   included) with 0 rows, on NULL, and before an auto-flush writes anything.
-- [ ] Generator: intercept `Transformers.AliasToBean<T>()` for a concrete class `T`; one `file`
+- [x] Generator: intercept `Transformers.AliasToBean<T>()` for a concrete class `T`; one `file`
   projection type per `T` per compilation and one `file` interceptor method per `T` with one
   `[InterceptsLocation]` per call site (no `CS0433` under `InternalsVisibleTo`, with a test); emit
   the projection (build-time hydration, no reflection, `IsDBNull` check for every non-nullable
@@ -858,7 +859,7 @@ Status: Not started
   the generic call compiles; an un-intercepted `AliasToBean<T>` throws `NotSupportedException`
   naming the escape hatches and the possibility that the generator did not run in the calling
   project.
-- [ ] Package: `build/Torpor.targets` and `buildTransitive/Torpor.targets` append `Torpor.Generated`
+- [x] Package: `build/Torpor.targets` and `buildTransitive/Torpor.targets` append `Torpor.Generated`
   to `InterceptorsNamespaces` (`.targets`, not `.props`); `buildTransitive/Torpor.targets` adds
   `../analyzers/dotnet/cs/Torpor.Generators.dll` as an `Analyzer` item
   `AfterTargets="ResolveLockFileAnalyzers"` only when no `Torpor.Generators` analyzer is present.
@@ -867,7 +868,7 @@ Status: Not started
   PackageReference(Torpor.Npgsql)`. In each, the generator runs exactly once (no duplicate
   generated types) and intercepts, and a consumer that sets `InterceptorsNamespaces` without
   appending still intercepts.
-- [ ] Decide how a projection represents absent members (ADR-0006, Decision 7, "Open for
+- [x] Decide how a projection represents absent members (ADR-0006, Decision 7, "Open for
   Phase 6"). `ColumnMap` cannot say "absent": its constructor rejects negative and repeated
   ordinals, and entity hydration keeps that invariant. Yet optional parameters and `set` properties
   may have no column, and `IProjection.Read` takes the concrete `ColumnMap`.
@@ -876,10 +877,10 @@ Status: Not started
     2. a separate map type for projections, which allows absent members;
     3. an explicit absent marker inside `ColumnMap` that entity resolution can never produce.
   - Decide before the generated `Read` is written. The choice is a break marked `!`.
-- [ ] Projection column-map cache per projection type, `ProjectionCacheSlot<TProjection>.Index`
+- [x] Projection column-map cache per projection type, `ProjectionCacheSlot<TProjection>.Index`
   (array grown under a lock, no `Type` dictionary), same key, bound and validation as entities.
-- [ ] `SetResultTransformer(Transformers.AliasToBean<T>())` with every materializer of Phase 5.
-- [ ] Generator diagnostics (new TORP ids): open generic `AliasToBean<X>` (`X` a type parameter
+- [x] `SetResultTransformer(Transformers.AliasToBean<T>())` with every materializer of Phase 5.
+- [x] Generator diagnostics (new TORP ids): open generic `AliasToBean<X>` (`X` a type parameter
   or containing one: `Envelope<T>`, `T[]`), any non-invocation reference (method group; `nameof`
   allowed), and any call whose `GetInterceptableLocation` is `null` (an expression tree), all naming the escape hatches (pass the transformer
   from a concrete caller, or a hand-written `IProjection<T>` through
@@ -890,7 +891,7 @@ Status: Not started
   diagnostic (`CS0452` already covers it). Recorded in ADR-0006 and tested in
   `Torpor.Generators.Tests`. A component member fails in `Validate`, before any I/O (no
   build-time diagnostic is possible across projects).
-- [ ] Scenarios under JIT and AOT.
+- [x] Scenarios under JIT and AOT.
 
 ### Verification Plan
 - Build 0/0; all tests (including generator tests) pass; `scripts/test-npgsql-aot.sh` exit 0
@@ -898,7 +899,45 @@ Status: Not started
 - Same-run benchmark of DTO projection against Dapper, Dapper.AOT, EF Core and NHibernate.
 
 ### Phase Summary
-_(write when phase completes)_
+
+Delivered on `feat/dto-projections` (one squash-merged pull request), decisions in
+[ADR-0015](../docs/adr/0015-dto-projection-runtime-shape.md), which amends ADR-0006 Decision 7:
+
+- Runtime: `IProjection<TResult>` with `Read(reader, ProjectionColumnMap, ValueConversions)`,
+  `ProjectionShape`/`ProjectionMember`, `ProjectionColumnResolver`, `ResultTransformer<T>` with
+  `Generated<TProjection>()`, `ISQLQuery.SetResultTransformer`, per-projection column-map caches
+  keyed by result and projection type (`ProjectionCacheSlot<TResult, TProjection>`, shared rules
+  in `ColumnMapCache<TMap>`).
+- Absent members (the open point of ADR-0006): option 2, a projection-only map type,
+  `ProjectionColumnMap` with `Has(member)`; `ColumnMap` keeps its invariant.
+- Generator: intercepts `Transformers.AliasToBean<T>()` with one `file` struct projection and one
+  `file` interceptor class per projected type (distinct by nullability); diagnostics TORP0045 to
+  TORP0055 (renumbered at merge from TORP0044 to TORP0054, because main's TORP0044 is "More than
+  one Schema"). Expression trees are found by walking the operation's parents, since Roslyn 4.14
+  returns a location for them.
+- Packaging: `build/Torpor.targets` and `buildTransitive/Torpor.targets`;
+  `scripts/test-package-consumers.sh` (run in CI) covers direct, `Torpor.Npgsql`-only, layered,
+  own-`InterceptorsNamespaces` and without-SDK-analyzer consumers.
+- PostgreSQL scenarios under JIT and Native AOT (`NativeSqlProjectionScenarios`); the Ordering
+  sample's hosted walkthrough gained the `SummarizeOrder` step (no check dropped).
+
+Verification at merge (supervisor run on the branch merged with main `5213274`): csharpier clean
+(867 files); Release build 0 warnings, 0 errors; `dotnet test` 3396 total, 0 failed, 304 skipped
+(AOT scenarios, run by the script); pack ok; `scripts/test-npgsql-aot.sh` exit 0, 308 passed,
+0 IL warnings; package consumers ok. Mutation: dropping the emitted `IsDBNull` guard of a
+non-nullable member fails 4 generator tests.
+
+Open for the owner:
+- The same-run benchmark of DTO projection against Dapper, Dapper.AOT, EF Core and NHibernate
+  was not written or run.
+- `IProjection<T>` reuses the name of `NHibernate.Criterion.IProjection`, which means a Criteria
+  projection there; and NHibernate's `IResultTransformer` is Torpor's generic abstract
+  `ResultTransformer<T>`. Both names come from ADR-0006; keep or rename before a release.
+- `ISQLQuery<T>` has no `AsyncEnumerable()` yet, for entities or projections.
+- Known gaps from the worker's report: `ProjectionList.List()` does not reject a null from a
+  hand-written `IProjection.Read`; an oblivious generic variant gets CS8601 warnings in its
+  generated file; TORP0053 points at the declaration, not the call site; a get-only override of a
+  settable property is dropped; `required` fields are not matched to constructor parameters.
 
 ## Phase 7: Remaining carry-overs
 Status: Not started

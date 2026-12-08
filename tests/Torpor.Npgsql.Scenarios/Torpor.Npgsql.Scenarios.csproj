@@ -7,6 +7,8 @@
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <IsAotCompatible>true</IsAotCompatible>
+    <!-- In a real application the Torpor package's targets add this (ADR-0006, Decision 7). -->
+    <InterceptorsNamespaces>$(InterceptorsNamespaces);Torpor.Generated</InterceptorsNamespaces>
   </PropertyGroup>
 
   <ItemGroup>

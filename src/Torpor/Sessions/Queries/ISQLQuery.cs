@@ -71,6 +71,31 @@ public interface ISQLQuery
         where TEntity : class;
 
     /// <summary>
+    /// Reads each row as a new <typeparamref name="TResult"/> through
+    /// <paramref name="transformer"/>, NHibernate's <c>SetResultTransformer</c>: returns a query
+    /// that takes this one's command over, so this query is consumed and any later call on it
+    /// throws.
+    /// </summary>
+    /// <remarks>
+    /// The usual transformer is <see cref="Transformers.AliasToBean{TResult}"/>. The results are
+    /// plain objects: the session does not track them. Unlike NHibernate's untyped
+    /// <c>SetResultTransformer</c>, the returned query is typed, so <c>List()</c> needs no type
+    /// argument.
+    /// </remarks>
+    /// <typeparam name="TResult">The type each row is read as.</typeparam>
+    /// <param name="transformer">How a row becomes a <typeparamref name="TResult"/>.</param>
+    /// <returns>The typed query, not executed yet.</returns>
+    /// <exception cref="ArgumentNullException">
+    /// <paramref name="transformer"/> is null; the query stays usable.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// The query was already executed or consumed, or the session is discarded.
+    /// </exception>
+    /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
+    ISQLQuery<TResult> SetResultTransformer<TResult>(ResultTransformer<TResult> transformer)
+        where TResult : class;
+
+    /// <summary>
     /// Runs the query and returns its single value, or <see langword="null"/> when it returns no
     /// row or an SQL NULL. It reads at most two rows.
     /// </summary>
