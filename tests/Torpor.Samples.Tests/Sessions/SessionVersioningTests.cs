@@ -5,6 +5,7 @@ using Ordering.Domain.Customers;
 using Ordering.Domain.Orders;
 using Ordering.Persistence.Orders;
 using Torpor.Samples.Tests.Orders;
+using Torpor.Samples.Tests.Pages;
 using Torpor.Samples.Tests.Sessions.Fakes;
 using Torpor.Sessions;
 using Torpor.Sql.Providers;
@@ -463,29 +464,33 @@ public sealed class SessionVersioningTests
     [Arguments(SessionApi.Async)]
     public async Task AnUnversionedEntityThatAffectsNoRowStaysSilent(SessionApi api)
     {
-        var scenario = new SessionScenario();
+        var scenario = new SessionScenario(register: catalog =>
+        {
+            SessionScenario.RegisterOrdersAndLabels(catalog);
+            catalog.Add<PagePersistence, Page, string, PageSnapshot>();
+        });
 
-        scenario.Database.ReturnsRow([("id", Id), ("name", "Ada")]);
+        scenario.Database.ReturnsRow([("slug", "home"), ("title", "Home")]);
 
         await using var session = scenario.Factory.OpenSession();
-        var customer = await session.Get<Customer, CustomerId>(api, CustomerId.From(Id));
+        var page = await session.Get<Page, string>(api, "home");
 
-        customer!.Rename("Grace");
+        page!.Retitle("Start");
         scenario.Database.AffectsRows(0);
 
         await session.Flush(api);
 
-        await Assert.That(scenario.Database.Commands[1].Sql).StartsWith("UPDATE \"customers\"");
+        await Assert.That(scenario.Database.Commands[1].Sql).StartsWith("UPDATE \"pages\"");
         await Assert.That(scenario.Database.Commands[1].Sql).DoesNotContain("version");
 
-        session.Delete(customer);
+        session.Delete(page);
         scenario.Database.AffectsRows(0);
 
         await session.Flush(api);
 
         await Assert
             .That(scenario.Database.Commands[2].Sql)
-            .IsEqualTo("DELETE FROM \"customers\" WHERE \"id\" = $1");
+            .IsEqualTo("DELETE FROM \"pages\" WHERE \"slug\" = $1");
     }
 
     [Test]
