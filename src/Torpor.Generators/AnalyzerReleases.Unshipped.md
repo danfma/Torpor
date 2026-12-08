@@ -46,3 +46,13 @@ TORP0040 | Torpor.Mapping | Error | Generated column member conflicts
 TORP0041 | Torpor.Mapping | Error | Invalid TenantId type or converter
 TORP0042 | Torpor.Mapping | Error | More than one TenantId
 TORP0043 | Torpor.Mapping | Error | Global-to-tenant association
+TORP0044 | Torpor.Projections | Error | AliasToBean type argument is not concrete
+TORP0045 | Torpor.Projections | Error | AliasToBean is referenced without being called
+TORP0046 | Torpor.Projections | Error | AliasToBean call cannot be intercepted
+TORP0047 | Torpor.Projections | Error | Projected type is not accessible to the generated code
+TORP0048 | Torpor.Projections | Error | Projected type is abstract
+TORP0049 | Torpor.Projections | Error | Projected type has no public constructor
+TORP0050 | Torpor.Projections | Error | Projected type is not a class
+TORP0051 | Torpor.Projections | Error | Projected type has more than one candidate constructor
+TORP0052 | Torpor.Projections | Error | Two members accept the same column name
+TORP0053 | Torpor.Projections | Error | Member nullability is unknown

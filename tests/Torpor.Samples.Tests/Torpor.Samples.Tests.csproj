@@ -4,6 +4,8 @@
     <OutputType>Exe</OutputType>
     <!-- Also published and run as Native AOT in CI (ci.yml job aot-spikes): Verify() under AOT. -->
     <PublishAot>true</PublishAot>
+    <!-- In a real application the Torpor package's targets add this (ADR-0006, Decision 7). -->
+    <InterceptorsNamespaces>$(InterceptorsNamespaces);Torpor.Generated</InterceptorsNamespaces>
   </PropertyGroup>
 
   <ItemGroup>

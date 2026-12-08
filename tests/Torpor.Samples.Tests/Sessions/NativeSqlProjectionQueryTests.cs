@@ -357,16 +357,53 @@ public sealed class NativeSqlProjectionQueryTests
             .WithMessageContaining("Column 'NUMBER' is NULL but member 'Number'");
     }
 
+    /// <summary>
+    /// A call in generic code cannot be replaced at build time (TORP0044, silenced here to reach
+    /// the method itself), so it throws, naming the ways out.
+    /// </summary>
     [Test]
     public async Task AnAliasToBeanCallNoGeneratorInterceptedThrowsNamingTheWaysOut()
     {
         await Assert
-            .That(() => Transformers.AliasToBean<OrderDigest>())
+            .That(() => NotIntercepted<OrderDigest>())
             .Throws<NotSupportedException>()
             .WithMessageContaining("OrderDigest")
             .And.WithMessageContaining("ResultTransformer<T>.Generated<TProjection>()")
             .And.WithMessageContaining("generator did not run");
     }
+
+    /// <summary>The same call with a concrete class is replaced by the generated projection.</summary>
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AnAliasToBeanCallOfAConcreteClassReadsThroughTheGeneratedProjection(
+        SessionApi api
+    )
+    {
+        var scenario = new SessionScenario();
+        await using var session = scenario.Factory.OpenSession();
+
+        scenario.Database.ReturnsRow([
+            ("notes", null),
+            ("NUMBER", "n"),
+            ("id", First),
+            ("lines", 2),
+        ]);
+
+        var digest = await session
+            .CreateSQLQuery($"SELECT id, number, notes, lines FROM orders")
+            .SetResultTransformer(Transformers.AliasToBean<OrderDigest>())
+            .UniqueResult(api);
+
+        await Assert
+            .That(digest)
+            .IsEqualTo(new OrderDigest(OrderId.From(First), "n", null) { Lines = 2 });
+    }
+
+#pragma warning disable TORP0044
+    private static ResultTransformer<T> NotIntercepted<T>()
+        where T : class => Transformers.AliasToBean<T>();
+#pragma warning restore TORP0044
 
     private static string NumbersReadBy(int factory)
     {
