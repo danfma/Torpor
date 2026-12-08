@@ -1,4 +1,5 @@
 using System;
+using Torpor.Sessions.Loading;
 using Torpor.Sql;
 
 namespace Torpor.Sessions.Associations;
@@ -30,6 +31,17 @@ public abstract class Association<TEntity>
     internal EntityShape Shape { get; }
 
     internal int Index { get; }
+
+    /// <summary>Checks the descriptor against the session's compiled entity.</summary>
+    /// <param name="shape">The compiled entity's shape.</param>
+    /// <param name="associations">The compiled entity's associations.</param>
+    /// <exception cref="ArgumentException">The descriptor describes another entity or edge.</exception>
+    internal abstract void Validate(EntityShape shape, EntityAssociations associations);
+
+    /// <summary>Creates the fetch of this association for one query call.</summary>
+    /// <param name="loaders">The session's loaders of the entity's associations.</param>
+    /// <returns>The fetch.</returns>
+    internal abstract CollectionFetch FetchIn(AssociationLoaders loaders);
 
     /// <summary>The exception a descriptor that does not describe the compiled entity gives.</summary>
     private protected ArgumentException NotOf(string reason) =>

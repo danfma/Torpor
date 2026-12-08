@@ -35,6 +35,21 @@ internal sealed class NoLoaderSession : ILoaderSession
     public List<TChild>[] ReadChildrenBatch<TChild>(CollectionBatchRequest request)
         where TChild : class => throw new NotSupportedException(Refusal);
 
+    public List<TChild>[] FetchChildren<TChild>(
+        CollectionBatchRequest request,
+        Torpor.Sessions.Tracking.CallStaging? staging
+    )
+        where TChild : class =>
+        throw new NotSupportedException("This session loads no collection.");
+
+    public ValueTask<List<TChild>[]> FetchChildrenAsync<TChild>(
+        CollectionBatchRequest request,
+        Torpor.Sessions.Tracking.CallStaging? staging,
+        CancellationToken cancellationToken
+    )
+        where TChild : class =>
+        throw new NotSupportedException("This session loads no collection.");
+
     public ValueTask<List<TChild>[]> ReadChildrenBatchAsync<TChild>(
         CollectionBatchRequest request,
         CancellationToken cancellationToken

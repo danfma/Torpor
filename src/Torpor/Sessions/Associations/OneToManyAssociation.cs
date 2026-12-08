@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
+using Torpor.Sessions.Loading;
 using Torpor.Sql;
 
 namespace Torpor.Sessions.Associations;
@@ -35,13 +36,10 @@ public sealed class OneToManyAssociation<TEntity, TChild> : Association<TEntity>
     ) => new(shape, index, name);
 
     /// <summary>
-    /// Checks the descriptor against the session's compiled entity: the same cached shape, an index in
-    /// range, and an edge whose child is <typeparamref name="TChild"/>.
+    /// Checks the same cached shape, an index in range, and an edge whose child is
+    /// <typeparamref name="TChild"/>.
     /// </summary>
-    /// <param name="shape">The compiled entity's shape.</param>
-    /// <param name="associations">The compiled entity's associations.</param>
-    /// <exception cref="System.ArgumentException">The descriptor describes another entity or edge.</exception>
-    internal void Validate(EntityShape shape, EntityAssociations associations)
+    internal override void Validate(EntityShape shape, EntityAssociations associations)
     {
         if (!ReferenceEquals(Shape, shape))
         {
@@ -58,4 +56,7 @@ public sealed class OneToManyAssociation<TEntity, TChild> : Association<TEntity>
             throw NotOf($"its collection holds '{associations.OneToMany[Index].Child}'");
         }
     }
+
+    internal override CollectionFetch FetchIn(AssociationLoaders loaders) =>
+        loaders.Fetch<TChild>(Index);
 }

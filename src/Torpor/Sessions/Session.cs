@@ -707,6 +707,17 @@ internal sealed class Session
         CancellationToken cancellationToken
     ) => Children.ReadChildrenBatchAsync<TChild>(request, cancellationToken);
 
+    List<TChild>[] ICollectionSource.FetchChildren<TChild>(
+        CollectionBatchRequest request,
+        CallStaging? staging
+    ) => Children.FetchChildren<TChild>(request, staging);
+
+    ValueTask<List<TChild>[]> ICollectionSource.FetchChildrenAsync<TChild>(
+        CollectionBatchRequest request,
+        CallStaging? staging,
+        CancellationToken cancellationToken
+    ) => Children.FetchChildrenAsync<TChild>(request, staging, cancellationToken);
+
     void ICollectionSource.EnsureChild<TChild>(TChild child) =>
         _trackers.For<TChild>().EnsureMembership(child, TenantOperations.QueuedMembership);
 

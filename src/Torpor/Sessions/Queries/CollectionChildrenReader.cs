@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Data;
 using System.Data.Common;
 using System.Threading;
 using System.Threading.Tasks;
@@ -179,6 +180,112 @@ internal sealed class CollectionChildrenReader
     }
 
     /// <summary>
+    /// Selects the children of the collections a query fetches (ADR-0017, Decision 5) inside that
+    /// query's call, which already ran its flush and owns the transaction: each statement runs through
+    /// its own <see cref="QueryCommand"/> with the same failure reaction, and stages into the call's
+    /// staging, which publishes nothing here.
+    /// </summary>
+    /// <typeparam name="TChild">The member entity.</typeparam>
+    /// <param name="request">The fetched owners and the select: scalar for one owner, array for more.</param>
+    /// <param name="staging">The call's staging; <see langword="null"/> inside an explicit transaction.</param>
+    /// <returns>One list per owner, in the order of the request's owners.</returns>
+    public List<TChild>[] FetchChildren<TChild>(
+        CollectionBatchRequest request,
+        CallStaging? staging
+    )
+        where TChild : class
+    {
+        var staged = Open<TChild>(staging);
+
+        if (request.Candidates.Count == 0)
+        {
+            var children = QueryOf(
+                    SelectOf<TChild>(request.Select, request.OwnerKey, request.Touched)
+                )
+                .Read<IList<TChild>, EntityList<TChild, EntityRows<TChild>>>(
+                    new(RowsOf<TChild>(request.Select).Staged(staged)),
+                    CommandBehavior.Default
+                );
+
+            return [WithoutRemoved(children)];
+        }
+
+        var progress = new ExecutionProgress();
+        var (command, keys) = BatchSelectOf<TChild>(request);
+
+        try
+        {
+            var groups = QueryOf(command)
+                .Read<List<TChild>[], GroupedEntityList<TChild, EntityRows<TChild>>>(
+                    new(
+                        RowsOf<TChild>(request.Select).Staged(staged),
+                        keys,
+                        request.ForeignKeyColumn,
+                        progress
+                    ),
+                    CommandBehavior.Default
+                );
+
+            return WithoutRemoved(groups);
+        }
+        catch (Exception failure) when (IsArrayBinding(failure, progress))
+        {
+            throw ArrayNotBound(failure);
+        }
+    }
+
+    /// <summary>Selects the fetched children asynchronously; see <see cref="FetchChildren{TChild}"/>.</summary>
+    public async ValueTask<List<TChild>[]> FetchChildrenAsync<TChild>(
+        CollectionBatchRequest request,
+        CallStaging? staging,
+        CancellationToken cancellationToken
+    )
+        where TChild : class
+    {
+        var staged = Open<TChild>(staging);
+
+        if (request.Candidates.Count == 0)
+        {
+            var children = await QueryOf(
+                    SelectOf<TChild>(request.Select, request.OwnerKey, request.Touched)
+                )
+                .ReadAsync<IList<TChild>, EntityList<TChild, EntityRows<TChild>>>(
+                    new(RowsOf<TChild>(request.Select).Staged(staged)),
+                    CommandBehavior.Default,
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
+
+            return [WithoutRemoved(children)];
+        }
+
+        var progress = new ExecutionProgress();
+        var (command, keys) = BatchSelectOf<TChild>(request);
+
+        try
+        {
+            var groups = await QueryOf(command)
+                .ReadAsync<List<TChild>[], GroupedEntityList<TChild, EntityRows<TChild>>>(
+                    new(
+                        RowsOf<TChild>(request.Select).Staged(staged),
+                        keys,
+                        request.ForeignKeyColumn,
+                        progress
+                    ),
+                    CommandBehavior.Default,
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
+
+            return WithoutRemoved(groups);
+        }
+        catch (Exception failure) when (IsArrayBinding(failure, progress))
+        {
+            throw ArrayNotBound(failure);
+        }
+    }
+
+    /// <summary>
     /// Prepares the select by the owners' keys, CPU only: the touched owner's key throws its tenant
     /// check as a single load does, then the candidates', then one array parameter and the tenant.
     /// </summary>
@@ -211,6 +318,23 @@ internal sealed class CollectionChildrenReader
             throw;
         }
     }
+
+    /// <summary>Opens the child tracker's set in the call's staging; inside an explicit transaction nothing stages.</summary>
+    private bool Open<TChild>(CallStaging? staging)
+        where TChild : class
+    {
+        if (staging is null)
+        {
+            return false;
+        }
+
+        staging.Open(_trackers.For<TChild>());
+
+        return true;
+    }
+
+    private QueryCommand QueryOf(DbCommand command) =>
+        new(_origin.Connection, command, _origin.Transactions);
 
     private static void Collect(KeyCollector collector, ICollectionOwnerKey ownerKey, object owner)
     {

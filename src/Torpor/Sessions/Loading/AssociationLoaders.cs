@@ -109,6 +109,14 @@ public sealed class AssociationLoaders : ICollectionLoaders
         };
     }
 
+    /// <summary>Gets the edges these loaders serve, against which a fetch descriptor is validated.</summary>
+    internal EntityAssociations Associations => _associations;
+
+    /// <summary>Creates the fetch of the collection at <paramref name="index"/> for one query call (ADR-0017).</summary>
+    internal CollectionFetch Fetch<TChild>(int index)
+        where TChild : class =>
+        ((SessionCollectionLoader<TChild>)Collection<TChild>(index)).Fetch();
+
     private CollectionLoader<TChild> CreateCollection<TChild>(
         ICollectionSource session,
         CollectionSupport support,

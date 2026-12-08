@@ -4,7 +4,9 @@ using System.Data;
 using System.Data.Common;
 using System.Threading;
 using System.Threading.Tasks;
+using Torpor.Sessions.Associations;
 using Torpor.Sessions.Flushing;
+using Torpor.Sessions.Loading;
 using Torpor.Sessions.Tracking;
 using Torpor.Sql;
 using Torpor.Sql.Binding;
@@ -37,9 +39,37 @@ internal sealed class SessionCriteria<TEntity>(
 
     public ICriteria<TEntity> Take(int count) => Bind(definition.Take(count));
 
+    public ICriteria<TEntity> Fetch(Association<TEntity> association)
+    {
+        ArgumentNullException.ThrowIfNull(association);
+        association.Validate(definition.Shape, tracker.Loaders.Associations);
+
+        return Bind(definition.Fetch(association));
+    }
+
     public IList<TEntity> List()
     {
         EnsureRunnable();
+
+        if (definition.Fetches.Length > 0)
+        {
+            var staging = StagingOfCall();
+
+            return QueryRun.Run<
+                IList<TEntity>,
+                FetchingEntityQuery<
+                    TEntity,
+                    IList<TEntity>,
+                    EntityList<TEntity, EntityRows<TEntity, OrderedColumns>>
+                >
+            >(
+                origin,
+                Prepare(definition.Select),
+                new(new(new(tracker, default, staging is not null)), staging, FetchesOfCall()),
+                StatementKind.Query
+            );
+        }
+
         var staged = EntityQueryRun.Stages(origin);
 
         return EntityQueryRun.Run<
@@ -55,6 +85,26 @@ internal sealed class SessionCriteria<TEntity>(
         if (cancellationToken.IsCancellationRequested)
         {
             return ValueTask.FromCanceled<IList<TEntity>>(cancellationToken);
+        }
+
+        if (definition.Fetches.Length > 0)
+        {
+            var staging = StagingOfCall();
+
+            return QueryRun.RunAsync<
+                IList<TEntity>,
+                FetchingEntityQuery<
+                    TEntity,
+                    IList<TEntity>,
+                    EntityList<TEntity, EntityRows<TEntity, OrderedColumns>>
+                >
+            >(
+                origin,
+                Prepare(definition.Select),
+                new(new(new(tracker, default, staging is not null)), staging, FetchesOfCall()),
+                StatementKind.Query,
+                cancellationToken
+            );
         }
 
         var staged = EntityQueryRun.Stages(origin);
@@ -74,6 +124,26 @@ internal sealed class SessionCriteria<TEntity>(
     public TEntity? UniqueResult()
     {
         EnsureRunnable();
+
+        if (definition.Fetches.Length > 0)
+        {
+            var staging = StagingOfCall();
+
+            return QueryRun.Run<
+                TEntity?,
+                FetchingEntityQuery<
+                    TEntity,
+                    TEntity?,
+                    UniqueEntity<TEntity, EntityRows<TEntity, OrderedColumns>>
+                >
+            >(
+                origin,
+                Prepare(definition.Select),
+                new(new(new(tracker, default, staging is not null)), staging, FetchesOfCall()),
+                StatementKind.Query
+            );
+        }
+
         var staged = EntityQueryRun.Stages(origin);
 
         return EntityQueryRun.Run<
@@ -89,6 +159,26 @@ internal sealed class SessionCriteria<TEntity>(
         if (cancellationToken.IsCancellationRequested)
         {
             return ValueTask.FromCanceled<TEntity?>(cancellationToken);
+        }
+
+        if (definition.Fetches.Length > 0)
+        {
+            var staging = StagingOfCall();
+
+            return QueryRun.RunAsync<
+                TEntity?,
+                FetchingEntityQuery<
+                    TEntity,
+                    TEntity?,
+                    UniqueEntity<TEntity, EntityRows<TEntity, OrderedColumns>>
+                >
+            >(
+                origin,
+                Prepare(definition.Select),
+                new(new(new(tracker, default, staging is not null)), staging, FetchesOfCall()),
+                StatementKind.Query,
+                cancellationToken
+            );
         }
 
         var staged = EntityQueryRun.Stages(origin);
@@ -137,6 +227,23 @@ internal sealed class SessionCriteria<TEntity>(
 
     private SessionCriteria<TEntity> Bind(CriteriaDefinition<TEntity> next) =>
         new(origin, tracker, dialect, binder, next);
+
+    /// <summary>A call outside an explicit transaction stages across trackers (ADR-0017, Decision 8).</summary>
+    private CallStaging? StagingOfCall() =>
+        EntityQueryRun.Stages(origin) ? new CallStaging() : null;
+
+    /// <summary>The fetches of one call, in call order, each with its own state.</summary>
+    private CollectionFetch[] FetchesOfCall()
+    {
+        var fetches = new CollectionFetch[definition.Fetches.Length];
+
+        for (var i = 0; i < fetches.Length; i++)
+        {
+            fetches[i] = definition.Fetches[i].FetchIn(tracker.Loaders);
+        }
+
+        return fetches;
+    }
 
     private void EnsureRunnable()
     {

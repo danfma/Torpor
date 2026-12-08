@@ -1,4 +1,5 @@
 using System;
+using Torpor.Sessions.Associations;
 using Torpor.Sql;
 using Torpor.Sql.Binding;
 
@@ -14,14 +15,15 @@ internal sealed class CriteriaDefinition<TEntity>
     private readonly int? _take;
 
     internal CriteriaDefinition(EntityShape shape)
-        : this(shape, null, [], 0, null) { }
+        : this(shape, null, [], 0, null, []) { }
 
     private CriteriaDefinition(
         EntityShape shape,
         Criterion<TEntity>? predicate,
         Order<TEntity>[] orders,
         int skip,
-        int? take
+        int? take,
+        Association<TEntity>[] fetches
     )
     {
         Shape = shape;
@@ -29,6 +31,7 @@ internal sealed class CriteriaDefinition<TEntity>
         _orders = orders;
         _skip = skip;
         _take = take;
+        Fetches = fetches;
         Select = new SelectShape<TEntity>(shape, orders, skip, take);
         Count = new CountShape(shape);
     }
@@ -38,6 +41,9 @@ internal sealed class CriteriaDefinition<TEntity>
     internal CriteriaCommandShape Select { get; }
 
     internal CriteriaCommandShape Count { get; }
+
+    /// <summary>Gets the fetched associations, in call order, each once (ADR-0017, Decision 5).</summary>
+    internal Association<TEntity>[] Fetches { get; }
 
     internal CriteriaDefinition<TEntity> Where(Criterion<TEntity> criterion)
     {
@@ -49,7 +55,8 @@ internal sealed class CriteriaDefinition<TEntity>
             _predicate is null ? criterion : Restrictions.And(_predicate, criterion),
             _orders,
             _skip,
-            _take
+            _take,
+            Fetches
         );
     }
 
@@ -57,19 +64,33 @@ internal sealed class CriteriaDefinition<TEntity>
     {
         ArgumentNullException.ThrowIfNull(order);
         order.Validate(Shape);
-        return new(Shape, _predicate, [.. _orders, order], _skip, _take);
+        return new(Shape, _predicate, [.. _orders, order], _skip, _take, Fetches);
     }
 
     internal CriteriaDefinition<TEntity> Skip(int count)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(count);
-        return new(Shape, _predicate, _orders, count, _take);
+        return new(Shape, _predicate, _orders, count, _take, Fetches);
     }
 
     internal CriteriaDefinition<TEntity> Take(int count)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(count);
-        return new(Shape, _predicate, _orders, _skip, count);
+        return new(Shape, _predicate, _orders, _skip, count, Fetches);
+    }
+
+    /// <summary>Adds a validated fetch; an association fetched already is one fetch.</summary>
+    internal CriteriaDefinition<TEntity> Fetch(Association<TEntity> association)
+    {
+        foreach (var fetched in Fetches)
+        {
+            if (fetched.Index == association.Index && fetched.GetType() == association.GetType())
+            {
+                return this;
+            }
+        }
+
+        return new(Shape, _predicate, _orders, _skip, _take, [.. Fetches, association]);
     }
 
     internal string Render(CriteriaRenderContext context, CriteriaCommandShape shape) =>

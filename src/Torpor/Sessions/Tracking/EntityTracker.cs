@@ -166,6 +166,9 @@ internal abstract class EntityTracker<TEntity>
     /// <summary>Gets whether collection members require tenant ownership verification.</summary>
     public abstract bool RequiresMembershipVerification { get; }
 
+    /// <summary>Gets the session's loaders of this entity type's associations.</summary>
+    public abstract AssociationLoaders Loaders { get; }
+
     /// <summary>Tracks an entity for insert. Adding the instance already tracked does nothing.</summary>
     /// <param name="entity">The entity.</param>
     /// <exception cref="InvalidOperationException">Another instance with the same identifier is tracked.</exception>
@@ -302,6 +305,12 @@ internal abstract class EntityTracker<TEntity>
     /// No set is open, or a staged key is tracked already; then nothing is published.
     /// </exception>
     public abstract void PublishStaged();
+
+    /// <inheritdoc cref="IEntityStaging.ThrowIfUnpublishable"/>
+    public abstract void ThrowIfUnpublishable();
+
+    /// <inheritdoc cref="IEntityStaging.PublishValidated"/>
+    public abstract void PublishValidated();
 }
 
 /// <summary>The per-session state of one entity type, as <c>Get</c> sees it.</summary>
@@ -412,6 +421,8 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
     public override bool HasCheckedRows => _isVersioned || _ownership.ChecksRows;
 
     public override bool RequiresMembershipVerification => _ownership.ChecksRows;
+
+    public override AssociationLoaders Loaders => _loaders;
 
     public override void BindTenant(ParameterSink sink) => _ownership.Bind(sink);
 
@@ -565,28 +576,47 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
 
     public override void PublishStaged()
     {
-        var staged = _staged is { IsOpen: true } open
-            ? open
-            : throw new InvalidOperationException("No staging set is open to publish.");
+        try
+        {
+            ThrowIfUnpublishable();
+        }
+        catch
+        {
+            DropStaged();
+
+            throw;
+        }
+
+        PublishValidated();
+    }
+
+    public override void ThrowIfUnpublishable()
+    {
+        var staged = OpenSet();
+
+        for (var index = 0; index < staged.Count; index++)
+        {
+            var id = staged.At(index).Id;
+
+            _ownership.Ensure(
+                staged.At(index).Entity,
+                TenantAssignment.Verify,
+                TenantOperations.Publish
+            );
+
+            if (_entries.TryFindIndex(id, out _))
+            {
+                throw AlreadyTracked(id);
+            }
+        }
+    }
+
+    public override void PublishValidated()
+    {
+        var staged = OpenSet();
 
         try
         {
-            for (var index = 0; index < staged.Count; index++)
-            {
-                var id = staged.At(index).Id;
-
-                _ownership.Ensure(
-                    staged.At(index).Entity,
-                    TenantAssignment.Verify,
-                    TenantOperations.Publish
-                );
-
-                if (_entries.TryFindIndex(id, out _))
-                {
-                    throw AlreadyTracked(id);
-                }
-            }
-
             for (var index = 0; index < staged.Count; index++)
             {
                 var entry = staged.At(index);
@@ -1215,6 +1245,11 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
 
         return entity;
     }
+
+    private StagedEntities<TEntity, TId, TSnapshot> OpenSet() =>
+        _staged is { IsOpen: true } open
+            ? open
+            : throw new InvalidOperationException("No staging set is open to publish.");
 
     /// <summary>A staged key is reserved while its query call is open (ADR-0006, Decision 9).</summary>
     private void ThrowIfStaged(TId id, string action)
