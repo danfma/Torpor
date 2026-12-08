@@ -192,3 +192,30 @@ See `~/HANDOVER.md` of the run and the commit message: the lazy loaders pass the
 modified-owner, versioned, schema-qualified and tenant-scoped scenarios (10 tests); no bug found in them.
 One bug found in the benchmark host itself: it could not start on `main` (EF Core refused the model once
 `Order` had `Lines` and `Customer`); `OrderEntityConfiguration` now ignores both.
+
+## After: batched lazy collections (step 3, slices 1 and 2; same sandbox, same command plus `*GetByIdBenchmarks*` `*LoadManyByIdBenchmarks*`)
+
+Measured on 2026-12-08, one launch (`--launchCount 1 --warmupCount 5 --iterationCount 12`), the sample's
+`Lines` mapped with `BatchSize(25)`. The `Torpor` contender is unchanged code: it now takes the batched
+lazy path. **Only collections are batched.** Query-level fetch (`TorporFetch`) and reference batching are
+not implemented, so case (c) runs the code it ran before and its differences from the "before" column are
+run-to-run variance (up to about 30% in this single-launch setup), not an effect.
+
+| Case | Before (mean, counted RT) | After (mean, counted RT) | After, allocated | Best hand-written (`NpgsqlAny`) |
+|---|---|---|---|---|
+| b. M=10, N=10 | counted 11 RT | 359 µs, 2 RT | 112 KB | 314 µs, 2 RT |
+| b. M=10, N=100 | counted 11 RT | 821 µs, 2 RT | 739 KB | 684 µs, 2 RT |
+| b. M=100, N=10 | 8.61 ms, 101 RT | 1.65 ms, 5 RT (1 + ⌈100/25⌉) | 748 KB | 0.93 ms, 2 RT |
+| b. M=100, N=100 | 20.83 ms, 101 RT | 7.87 ms, 5 RT | 6,322 KB | 4.65 ms, 2 RT |
+| a. `Get` + N=10 / N=100 | 258 / 302 µs, 2 RT | 188 / 266 µs, 2 RT (a lone owner keeps the scalar statement) | n/a | `NpgsqlBatch` 147 / 213 µs, 1 RT |
+| c. M=100, K=10 / K=100 | 1.42 ms (K=10) / 8.00 ms (K=100) | 0.99 / 6.01 ms, 1 + K RT (unchanged code) | 180 / 251 KB | `NpgsqlJoin` 0.39 / 0.40 ms |
+
+Round trips are the counts `LoadingVerification` writes to `loading-counts.md` (counted, not inferred):
+b with M=100 is 5 for Torpor, 2 for the hand-written `ANY` form, 101 for the lazy control.
+Torpor's batched path is still 1.8 to 1.7 times the hand-written `ANY` form at M=100 and its allocations
+remain several times higher (the per-row allocation target of the ADR, not addressed). Case (a) is still
+two round trips: only `Get` with a fetch (not built) would make it one.
+
+**No-regression gate** (same flags, same sandbox): `GetByIdBenchmarks.Torpor` 117.3 µs ± 9.8 µs, 5.09 KB
+(baseline 117 µs ± 9, 5.0 KB): unchanged. `LoadManyByIdBenchmarks.Torpor` Count=10: 944 µs ± 73 µs,
+25.12 KB (baseline 1.04 ms ± 136 µs, 25.1 KB): unchanged within spread.

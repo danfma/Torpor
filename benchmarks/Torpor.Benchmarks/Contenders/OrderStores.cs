@@ -54,17 +54,20 @@ public sealed class OrderStores : IDisposable
     public NHibernateOrderStore NHibernate { get; private set; } = null!;
 
     public void OpenTorpor() =>
-        Torpor = Own(new NpgsqlSlimDataSourceBuilder(_connectionString).Build(), source =>
-        {
-            var sessions = SessionFactory.Create(
-                NpgsqlProvider.Create(source),
-                OrderingMappings.AddTo
-            );
+        Torpor = Own(
+            new NpgsqlSlimDataSourceBuilder(_connectionString).EnableArrays().Build(),
+            source =>
+            {
+                var sessions = SessionFactory.Create(
+                    NpgsqlProvider.Create(source),
+                    OrderingMappings.AddTo
+                );
 
-            TorporLoading = new TorporLoading(sessions);
+                TorporLoading = new TorporLoading(sessions);
 
-            return new TorporOrderStore(sessions);
-        });
+                return new TorporOrderStore(sessions);
+            }
+        );
 
     public void OpenNpgsql() =>
         Npgsql = Own(

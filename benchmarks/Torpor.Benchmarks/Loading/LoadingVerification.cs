@@ -29,6 +29,7 @@ public static class LoadingVerification
 
         await using var torporSource = new NpgsqlSlimDataSourceBuilder(connectionString)
             .UseLoggerFactory(counter)
+            .EnableArrays()
             .Build();
 
         await using var handSource = new NpgsqlSlimDataSourceBuilder(connectionString)

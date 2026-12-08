@@ -98,23 +98,26 @@ internal sealed class SessionCollectionLoader<TChild> : CollectionLoader<TChild>
         }
     }
 
-    internal override async ValueTask<IList<TChild>> LoadAsync(
+    internal override ValueTask<IList<TChild>> LoadAsync(
         object owner,
         CancellationToken cancellationToken
     )
     {
         if (_source.IsDisposed)
         {
-            throw Disposed(owner);
+            return ValueTask.FromException<IList<TChild>>(Disposed(owner));
         }
 
-        if (!_batchSize.Batches)
-        {
-            return await _source
-                .ReadChildrenAsync<TChild>(_select, _ownerKey, owner, cancellationToken)
-                .ConfigureAwait(false);
-        }
+        return _batchSize.Batches
+            ? LoadBatchedAsync(owner, cancellationToken)
+            : _source.ReadChildrenAsync<TChild>(_select, _ownerKey, owner, cancellationToken);
+    }
 
+    private async ValueTask<IList<TChild>> LoadBatchedAsync(
+        object owner,
+        CancellationToken cancellationToken
+    )
+    {
         _source.ThrowIfCannotLoad();
 
         var batch = Gather(owner);

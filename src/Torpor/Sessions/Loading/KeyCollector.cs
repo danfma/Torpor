@@ -88,10 +88,7 @@ internal sealed class KeyCollector : IParameterBinder
     {
         _valuesOfKey++;
 
-        if (_batch is null)
-        {
-            _batch = new KeyBatch<T>();
-        }
+        _batch ??= new KeyBatch<T>();
 
         (
             _batch as KeyBatch<T>
@@ -105,7 +102,8 @@ internal sealed class KeyCollector : IParameterBinder
 
     /// <inheritdoc />
     public void AddArray<T>(DbParameterCollection parameters, T[] values)
-        where T : notnull => throw SingleColumn();
+        where T : notnull =>
+        throw new InvalidOperationException("A key collector does not bind arrays.");
 
     private static InvalidOperationException SingleColumn() =>
         new("Batch and fetch loading need a single-column key with a value.");

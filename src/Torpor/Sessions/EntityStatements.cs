@@ -45,8 +45,6 @@ internal sealed class EntityStatements
         Delete = _renderer.Render(_syntax.Delete());
         CollectionSelects = RenderCollections(collections, array: false);
         CollectionArraySelects = RenderCollections(collections, array: true);
-        SelectByKeys =
-            shape.KeyOrdinals.Length == 1 ? _renderer.Render(_syntax.SelectByKeys()) : null;
     }
 
     /// <summary>Gets the statement that loads one row by its key.</summary>
@@ -69,9 +67,6 @@ internal sealed class EntityStatements
     /// declaration order: the array is the first parameter, the tenant (if any) the second.
     /// </summary>
     public string[] CollectionArraySelects { get; }
-
-    /// <summary>Gets the statement that loads the rows of several keys at once, or <see langword="null"/> for a composite key.</summary>
-    public string? SelectByKeys { get; }
 
     /// <summary>Gets the <c>UPDATE</c> that sets exactly the changed columns, cached while the cache has room.</summary>
     /// <param name="changes">The changed columns; never empty and never a key column.</param>

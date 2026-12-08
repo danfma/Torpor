@@ -360,7 +360,10 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
         _statements = statements;
         _loaders = loaders;
         _ownership = ownership;
-        loaders.BindOwners(this);
+        if (loaders.HasCollections)
+        {
+            loaders.BindOwners(this);
+        }
 
         if (TPersistence.Shape.IsTenantScoped != ownership.ChecksRows)
         {
