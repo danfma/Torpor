@@ -1031,11 +1031,6 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
     }
 
     /// <summary>
-    /// Decides whether an entry needs a write of a kind, without marking it: the one decision behind
-    /// both <see cref="NextWrite"/> and the lookahead of <see cref="HasWrite"/>, so they cannot
-    /// diverge.
-    /// </summary>
-    /// <summary>
     /// Whether a step of the flush cursor can find a write here: the insert and delete steps skip a
     /// tracker with no new or removed entry, which the entry table counts on every state change, so
     /// a clean flush scans the entries once, for the updates (benchmark note 0013).
@@ -1048,6 +1043,11 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
             _ => true,
         };
 
+    /// <summary>
+    /// Decides whether an entry needs a write of a kind, without marking it: the one decision behind
+    /// both <see cref="NextWrite"/> and the lookahead of <see cref="HasWrite"/>, so they cannot
+    /// diverge.
+    /// </summary>
     private bool NeedsWrite(WriteKind kind, int index, out PendingWrite write)
     {
         var state = _entries.StateAt(index);
