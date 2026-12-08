@@ -355,11 +355,18 @@ internal sealed class MappingReader
             Report(MappingDiagnostics.MultipleTenants, root.Call, target.FieldName);
         }
 
+        var mapped = _members.Count;
+
         AddMember(MemberKind.Tenant, root, target, modifiers);
 
-        var member = _members.LastOrDefault(candidate =>
-            candidate.IsTenant && candidate.FieldName == target.FieldName
-        );
+        // A member that AddMember refused was reported there and has no column to judge: saying
+        // that its tenant type is invalid too would be a second diagnostic for one mistake.
+        if (_members.Count == mapped)
+        {
+            return;
+        }
+
+        var member = _members[_members.Count - 1];
         var isGuid = TypeDisplay.Qualified(target.FieldType) == "global::System.Guid";
         var isValueObject =
             !ProviderTypes.Contains(target.FieldType)
@@ -368,7 +375,7 @@ internal sealed class MappingReader
 
         if (
             NonNullableDomainOf(target.FieldType) is not null
-            || member?.Columns[0].ProviderType != "global::System.Guid"
+            || member.Columns[0].ProviderType != "global::System.Guid"
             || (!isGuid && !(isValueObject && member.Columns[0].Conversion is not null))
         )
         {

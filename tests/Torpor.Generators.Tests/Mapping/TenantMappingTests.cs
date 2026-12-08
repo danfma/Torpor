@@ -72,6 +72,18 @@ public sealed class TenantMappingTests
     }
 
     [Test]
+    public async Task RefusedTenantMemberReportsOnlyItsOwnDiagnostic()
+    {
+        // "_toString" names the accessor ToString, which generated code reserves: the member is
+        // refused before it has a column, so nothing can be said about its tenant type.
+        var (run, _) = Run("TenantId<Guid>(\"_toString\");");
+
+        await Assert
+            .That(run.Diagnostics.Select(problem => problem.Id))
+            .IsEquivalentTo(["TORP0014"]);
+    }
+
+    [Test]
     public async Task MultipleTenantDeclarationsHaveDedicatedDiagnostic()
     {
         var (run, _) = Run(
