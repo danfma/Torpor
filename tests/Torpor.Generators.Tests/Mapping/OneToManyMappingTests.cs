@@ -127,8 +127,8 @@ public sealed class OneToManyMappingTests
             .That(source)
             .Contains(
                 "new global::Torpor.Sessions.Associations.OneToManyEdge[] { "
-                    + "new global::Torpor.Sessions.Associations.OneToManyEdge(typeof(global::Shop.Book), \"shelf_id\", (global::Torpor.Mapping.Cascade)7, \"_books\", global::Torpor.Sessions.Loading.BatchSize.One, global::Torpor.Sessions.Associations.CollectionFieldReader.For<global::Shop.Shelf, global::Shop.Book>(static entity => Accessors.Books(entity))), "
-                    + "new global::Torpor.Sessions.Associations.OneToManyEdge(typeof(global::Shop.Note), \"shelf_ref\", (global::Torpor.Mapping.Cascade)0, \"_notes\", global::Torpor.Sessions.Loading.BatchSize.One, global::Torpor.Sessions.Associations.CollectionFieldReader.For<global::Shop.Shelf, global::Shop.Note>(static entity => Accessors.Notes(entity))) });"
+                    + "new global::Torpor.Sessions.Associations.OneToManyEdge(typeof(global::Shop.Book), \"shelf_id\", (global::Torpor.Mapping.Cascade)7, \"_books\", global::Torpor.Sessions.Associations.BatchSize.One, global::Torpor.Sessions.Associations.CollectionFieldReader.For<global::Shop.Shelf, global::Shop.Book>(static entity => Accessors.Books(entity))), "
+                    + "new global::Torpor.Sessions.Associations.OneToManyEdge(typeof(global::Shop.Note), \"shelf_ref\", (global::Torpor.Mapping.Cascade)0, \"_notes\", global::Torpor.Sessions.Associations.BatchSize.One, global::Torpor.Sessions.Associations.CollectionFieldReader.For<global::Shop.Shelf, global::Shop.Note>(static entity => Accessors.Notes(entity))) });"
             );
     }
 
@@ -358,10 +358,10 @@ public sealed class OneToManyMappingTests
 
         await Assert
             .That(source)
-            .Contains("\"_notes\", global::Torpor.Sessions.Loading.BatchSize.From(25), ");
+            .Contains("\"_notes\", global::Torpor.Sessions.Associations.BatchSize.From(25), ");
         await Assert
             .That(source)
-            .Contains("\"_books\", global::Torpor.Sessions.Loading.BatchSize.One, ");
+            .Contains("\"_books\", global::Torpor.Sessions.Associations.BatchSize.One, ");
     }
 
     [Test]

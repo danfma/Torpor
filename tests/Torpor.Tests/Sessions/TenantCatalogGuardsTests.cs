@@ -205,7 +205,7 @@ public sealed class TenantCatalogGuardsTests
                         "owner_id",
                         Cascade.All,
                         "_children",
-                        Torpor.Sessions.Loading.BatchSize.One,
+                        Torpor.Sessions.Associations.BatchSize.One,
                         Torpor.Sessions.Associations.CollectionFieldReader.For<
                             TenantWidget,
                             Widget

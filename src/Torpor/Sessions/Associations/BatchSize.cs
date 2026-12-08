@@ -1,6 +1,6 @@
 using System;
 
-namespace Torpor.Sessions.Loading;
+namespace Torpor.Sessions.Associations;
 
 /// <summary>
 /// How many lazy loads of one kind a session joins into one statement (ADR-0017, Decision 2): the

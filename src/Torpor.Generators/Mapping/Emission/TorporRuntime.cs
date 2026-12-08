@@ -33,7 +33,7 @@ internal static class TorporRuntime
 
     public const string ManyToOneEdge = "global::Torpor.Sessions.Associations.ManyToOneEdge";
 
-    public const string BatchSize = "global::Torpor.Sessions.Loading.BatchSize";
+    public const string BatchSize = "global::Torpor.Sessions.Associations.BatchSize";
 
     public const string CollectionFieldReader =
         "global::Torpor.Sessions.Associations.CollectionFieldReader";
