@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Npgsql;
@@ -8,6 +9,7 @@ using Ordering.Persistence;
 using Ordering.Persistence.Orders;
 using Torpor.Hosting;
 using Torpor.Npgsql;
+using Torpor.Sessions.MultiTenancy;
 
 const string Primary = "TORPOR_ORDERING_PG";
 const string Fallback = "TORPOR_TEST_PG";
@@ -24,14 +26,27 @@ if (connectionString is null)
 try
 {
     // The slim builder keeps Npgsql trimming and Native AOT friendly.
-    await using var dataSource = new NpgsqlSlimDataSourceBuilder(connectionString).Build();
+    await using var dataSource = new NpgsqlSlimDataSourceBuilder(connectionString)
+        .EnableArrays()
+        .Build();
     var builder = Host.CreateApplicationBuilder(args);
 
     builder.Services.AddSingleton(dataSource);
+    builder.Services.AddScoped(_ => new ScopedTenant());
+
+    builder.Services.AddScoped<ITenantResolver>(services =>
+        services.GetRequiredService<ScopedTenant>()
+    );
+
     builder.Services.AddTorpor(
         services => NpgsqlProvider.Create(services.GetRequiredService<NpgsqlDataSource>()),
-        OrderingMappings.AddTo
+        catalog =>
+        {
+            OrderingMappings.AddTo(catalog);
+            Ordering.App.TorporMappings.AddTo(catalog);
+        }
     );
+
     builder.Services.AddScoped<IDraftOrders, DraftOrders>();
     builder.Services.AddOrderingWalkthrough();
 
@@ -46,7 +61,39 @@ try
 
     await host.RunAsync();
 
-    return (int)exitCode.Value;
+    if (exitCode.Value != ExitCode.Success)
+    {
+        return (int)exitCode.Value;
+    }
+
+    // A second host over the same mappings: a database and a schema per tenant.
+    // Ctrl+C cancels it as it stops the first host.
+    using var interrupted = new CancellationTokenSource();
+
+    ConsoleCancelEventHandler interrupt = (_, pressed) =>
+    {
+        pressed.Cancel = true;
+        interrupted.Cancel();
+    };
+
+    Console.CancelKeyPress += interrupt;
+
+    try
+    {
+        await TenantRoutingWalkthrough.RunAsync(connectionString, dataSource, interrupted.Token);
+    }
+    finally
+    {
+        Console.CancelKeyPress -= interrupt;
+    }
+
+    return (int)ExitCode.Success;
+}
+catch (ExpectationFailedException failure)
+{
+    Console.Error.WriteLine($"FAILED: {failure.Message}");
+
+    return (int)ExitCode.ExpectationFailed;
 }
 catch (OperationCanceledException)
 {

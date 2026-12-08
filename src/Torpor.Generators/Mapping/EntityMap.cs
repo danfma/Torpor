@@ -23,7 +23,7 @@ internal sealed record EntityMap(
     string EntityName,
     string MappingMetadataName,
     string EntityIdentity,
-    string Table,
+    MappedTable Table,
     EquatableArray<MemberMap> Members,
     string IdIdentity,
     EquatableArray<CollectionMap> Collections,
@@ -58,8 +58,10 @@ internal sealed record EntityMap(
     /// <summary>Whether the entity owns collections, whose children and back-references only the other mappings know.</summary>
     public bool HasCollections => Collections.Count > 0;
 
-    /// <summary>The version member (ADR-0010), or <see langword="null"/> for an unversioned entity.</summary>
+    /// <summary>The version member (ADR-0010, ADR-0016), or <see langword="null"/> for an unversioned entity.</summary>
     public MemberMap? Version => Members.FirstOrDefault(member => member.IsVersion);
+
+    public MemberMap? Tenant => Members.FirstOrDefault(member => member.IsTenant);
 
     /// <summary>What other mappings need to know to reference this entity (ADR-0008, Decision 1).</summary>
     public ReferenceTarget AsTarget =>
@@ -77,7 +79,9 @@ internal sealed record EntityMap(
                     member.Columns[0].ColumnName,
                     member.Reference.LazyRefType
                 ))
-            )
+            ),
+            Tenant is not null,
+            Tenant
         );
 
     /// <summary>What the per-assembly registry needs to register this mapping.</summary>
@@ -147,12 +151,24 @@ internal sealed record EntityMap(
             : null;
 }
 
+/// <summary>
+/// The table of a mapping: the name passed to <c>Table</c> and the schema passed to <c>Schema</c>,
+/// if any. Neither is parsed: a dot is a character of the part it is in (ADR-0002).
+/// </summary>
+internal sealed record MappedTable(string? Schema, string Name)
+{
+    /// <summary>How the table is named in the messages of generated code: <c>schema.name</c>, or <c>name</c>.</summary>
+    public string Display => Schema is null ? Name : $"{Schema}.{Name}";
+}
+
 internal enum MemberKind
 {
     Id,
     Field,
     Property,
     Version,
+    GeneratedVersion,
+    Tenant,
     Component,
     Reference,
 }
@@ -178,7 +194,13 @@ internal sealed record MemberMap(
     /// <summary>The identifier is never compared for dirty checking.</summary>
     public bool IsIdentity => Kind == MemberKind.Id;
 
-    public bool IsVersion => Kind == MemberKind.Version;
+    /// <summary>A counter or a database-generated version (ADR-0010, ADR-0016).</summary>
+    public bool IsVersion => Kind is MemberKind.Version or MemberKind.GeneratedVersion;
+
+    /// <summary>A version the database sets and Torpor only checks and reads back (ADR-0016).</summary>
+    public bool IsGeneratedVersion => Kind == MemberKind.GeneratedVersion;
+
+    public bool IsTenant => Kind == MemberKind.Tenant;
 
     public bool IsComponent => Kind == MemberKind.Component;
 
@@ -241,7 +263,8 @@ internal sealed record ReferenceMap(
     string LazyRefType,
     string LazyRefDefinition,
     SourceSpan? Call,
-    TargetIdAccessor? TargetId = null
+    TargetIdAccessor? TargetId = null,
+    MemberMap? TargetTenant = null
 );
 
 /// <summary>
@@ -262,7 +285,9 @@ internal sealed record ReferenceTarget(
     MappedColumn IdColumn,
     TargetIdAccessor IdAccessor,
     EquatableArray<string> References,
-    EquatableArray<BackReferenceTarget> BackReferences
+    EquatableArray<BackReferenceTarget> BackReferences,
+    bool IsTenantScoped = false,
+    MemberMap? Tenant = null
 );
 
 /// <summary>
@@ -294,6 +319,7 @@ internal sealed record CollectionMap(
     string InverseField,
     int Cascade,
     SourceSpan? Call,
+    int BatchSize = 1,
     string? InverseColumn = null,
     string? BackReferenceType = null
 )

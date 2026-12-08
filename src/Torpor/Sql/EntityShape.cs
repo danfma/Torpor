@@ -20,16 +20,27 @@ public sealed class EntityShape
     private readonly string[] _columns;
     private readonly int[] _keyOrdinals;
 
-    private EntityShape(string table, string[] columns, int[] keyOrdinals, int versionOrdinal)
+    private EntityShape(
+        TableName table,
+        string[] columns,
+        int[] keyOrdinals,
+        int versionOrdinal,
+        int tenantOrdinal,
+        Type? tenantProviderType,
+        bool isVersionGenerated
+    )
     {
         Table = table;
         _columns = columns;
         _keyOrdinals = keyOrdinals;
         VersionOrdinal = versionOrdinal;
+        TenantOrdinal = tenantOrdinal;
+        TenantProviderType = tenantProviderType;
+        IsVersionGenerated = isVersionGenerated;
     }
 
-    /// <summary>Gets the table name, unquoted.</summary>
-    public string Table { get; }
+    /// <summary>Gets the table, with its schema if it has one.</summary>
+    public TableName Table { get; }
 
     /// <summary>Gets the number of columns.</summary>
     public int ColumnCount => _columns.Length;
@@ -49,43 +60,107 @@ public sealed class EntityShape
     /// <summary>Gets a value indicating whether the table has a version column.</summary>
     public bool IsVersioned => VersionOrdinal >= 0;
 
+    /// <summary>
+    /// Gets a value indicating whether the database sets the version (ADR-0016): an insert and an
+    /// update leave it out of their column lists and return it, and the version check compares the
+    /// value the entity holds. Always <see langword="false"/> for a shape with no version.
+    /// </summary>
+    public bool IsVersionGenerated { get; }
+
+    /// <summary>Gets the tenant column ordinal, or -1 for a global entity.</summary>
+    public int TenantOrdinal { get; }
+
+    /// <summary>Gets the canonical tenant provider type, or null for a global entity.</summary>
+    public Type? TenantProviderType { get; }
+
+    /// <summary>Gets whether the shape requires column ownership.</summary>
+    public bool IsTenantScoped => TenantOrdinal >= 0;
+
     /// <summary>Gets the name of the column at <paramref name="ordinal"/>.</summary>
     /// <param name="ordinal">The zero-based hydrate ordinal.</param>
     /// <returns>The unquoted column name.</returns>
     public string ColumnAt(int ordinal) => _columns[ordinal];
 
     /// <summary>Creates a validated shape.</summary>
-    /// <param name="table">The table name, unquoted.</param>
+    /// <param name="table">The table, with its schema if it has one.</param>
     /// <param name="columns">The column names in hydrate ordinal order.</param>
     /// <param name="keyColumns">The key column names. Each must be one of <paramref name="columns"/>.</param>
     /// <returns>The shape.</returns>
     /// <exception cref="ArgumentException">
-    /// The table or a column name is blank, a name is duplicated, two names differ only in letter
-    /// case, there is no column or no key, or a key column is not a column.
+    /// The table is <c>default</c>, a column name is blank, a name is duplicated, two names differ
+    /// only in letter case, there is no column or no key, or a key column is not a column.
     /// </exception>
     public static EntityShape Create(
-        string table,
+        TableName table,
         ReadOnlySpan<string> columns,
         ReadOnlySpan<string> keyColumns
     ) => Create(table, columns, keyColumns, versionColumn: null);
 
     /// <summary>Creates a validated shape of a table with an optional version column (ADR-0010).</summary>
-    /// <param name="table">The table name, unquoted.</param>
+    /// <param name="table">The table, with its schema if it has one.</param>
     /// <param name="columns">The column names in hydrate ordinal order.</param>
     /// <param name="keyColumns">The key column names. Each must be one of <paramref name="columns"/>.</param>
     /// <param name="versionColumn">The version column, one of <paramref name="columns"/> and not a key column; <see langword="null"/> for none.</param>
     /// <returns>The shape.</returns>
     /// <exception cref="ArgumentException">
-    /// As <see cref="Create(string, ReadOnlySpan{string}, ReadOnlySpan{string})"/>, or the version column is blank, not a column or a key column.
+    /// As <see cref="Create(TableName, ReadOnlySpan{string}, ReadOnlySpan{string})"/>, or the version column is blank, not a column or a key column.
     /// </exception>
     public static EntityShape Create(
-        string table,
+        TableName table,
         ReadOnlySpan<string> columns,
         ReadOnlySpan<string> keyColumns,
         string? versionColumn
+    ) => Create(table, columns, keyColumns, versionColumn, null, null);
+
+    /// <summary>Creates a validated shape with optional canonical Guid tenant ownership.</summary>
+    /// <param name="table">The table, with its schema if it has one.</param>
+    /// <param name="columns">Column names in hydrate ordinal order.</param>
+    /// <param name="keyColumns">The key column names.</param>
+    /// <param name="versionColumn">An optional version column.</param>
+    /// <param name="tenantColumn">An optional tenant column, distinct from key and version.</param>
+    /// <param name="tenantProviderType">Guid when a tenant column is supplied; null otherwise.</param>
+    /// <returns>The immutable shape.</returns>
+    public static EntityShape Create(
+        TableName table,
+        ReadOnlySpan<string> columns,
+        ReadOnlySpan<string> keyColumns,
+        string? versionColumn,
+        string? tenantColumn,
+        Type? tenantProviderType
+    ) =>
+        Create(
+            table,
+            columns,
+            keyColumns,
+            versionColumn,
+            tenantColumn,
+            tenantProviderType,
+            versionGenerated: false
+        );
+
+    /// <summary>Creates a validated shape whose version may be generated by the database (ADR-0016).</summary>
+    /// <param name="table">The table, with its schema if it has one.</param>
+    /// <param name="columns">Column names in hydrate ordinal order.</param>
+    /// <param name="keyColumns">The key column names.</param>
+    /// <param name="versionColumn">An optional version column.</param>
+    /// <param name="tenantColumn">An optional tenant column, distinct from key and version.</param>
+    /// <param name="tenantProviderType">Guid when a tenant column is supplied; null otherwise.</param>
+    /// <param name="versionGenerated">Whether the database sets the version; it requires a version column.</param>
+    /// <returns>The immutable shape.</returns>
+    /// <exception cref="ArgumentException">
+    /// As the other overloads, or <paramref name="versionGenerated"/> without a version column.
+    /// </exception>
+    public static EntityShape Create(
+        TableName table,
+        ReadOnlySpan<string> columns,
+        ReadOnlySpan<string> keyColumns,
+        string? versionColumn,
+        string? tenantColumn,
+        Type? tenantProviderType,
+        bool versionGenerated
     )
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(table);
+        TableName.ThrowIfDefault(table, nameof(table));
 
         if (columns.IsEmpty)
         {
@@ -151,16 +226,79 @@ public sealed class EntityShape
             keyOrdinals[i] = ordinal;
         }
 
+        if (versionGenerated && versionColumn is null)
+        {
+            throw new ArgumentException(
+                $"Table '{table}' has a generated version but no version column.",
+                nameof(versionGenerated)
+            );
+        }
+
+        var versionOrdinal = VersionOrdinalOf(table, columnCopy, keyOrdinals, versionColumn);
+
         return new EntityShape(
             table,
             columnCopy,
             keyOrdinals,
-            VersionOrdinalOf(table, columnCopy, keyOrdinals, versionColumn)
+            versionOrdinal,
+            TenantOrdinalOf(
+                table,
+                columnCopy,
+                keyOrdinals,
+                versionOrdinal,
+                tenantColumn,
+                tenantProviderType
+            ),
+            tenantProviderType,
+            versionGenerated
         );
     }
 
+    private static int TenantOrdinalOf(
+        TableName table,
+        string[] columns,
+        int[] keyOrdinals,
+        int versionOrdinal,
+        string? tenantColumn,
+        Type? tenantProviderType
+    )
+    {
+        if (tenantColumn is null)
+        {
+            if (tenantProviderType is not null)
+            {
+                throw new ArgumentException(
+                    "A tenant provider type requires a tenant column.",
+                    nameof(tenantProviderType)
+                );
+            }
+
+            return -1;
+        }
+
+        var ordinal = Array.IndexOf(columns, tenantColumn);
+
+        if (ordinal < 0 || Array.IndexOf(keyOrdinals, ordinal) >= 0 || ordinal == versionOrdinal)
+        {
+            throw new ArgumentException(
+                $"Tenant column '{tenantColumn}' of table '{table}' must be a column distinct from key and version.",
+                nameof(tenantColumn)
+            );
+        }
+
+        if (tenantProviderType != typeof(Guid))
+        {
+            throw new ArgumentException(
+                "The canonical tenant provider type must be Guid.",
+                nameof(tenantProviderType)
+            );
+        }
+
+        return ordinal;
+    }
+
     private static int VersionOrdinalOf(
-        string table,
+        TableName table,
         string[] columns,
         int[] keyOrdinals,
         string? versionColumn

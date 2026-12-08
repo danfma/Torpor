@@ -1,4 +1,4 @@
-# Benchmark 0008: what the developer-journey phases cost
+# Benchmark 0009: what the developer-journey phases cost
 
 An audit of Phases 1 to 5 and 7 of `plans/developer-journey-8020.md`, which merged without their
 benchmark gate, and of the costs that notes 0005, 0006 and 0007 recorded as unmeasured. Base is

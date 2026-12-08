@@ -18,7 +18,7 @@ public sealed class EntityColumnMapCacheTests
     private const string Query = "SELECT * FROM orders";
 
     private static readonly EntityShape Shape = EntityShape.Create(
-        "orders",
+        TableName.From("orders"),
         ["id", "number"],
         ["id"]
     );

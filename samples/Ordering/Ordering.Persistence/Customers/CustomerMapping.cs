@@ -10,5 +10,6 @@ public sealed class CustomerMapping : ClassMapping<Customer>
         Table("customers");
         Id<CustomerId>("_id").ConvertedBy<CustomerIdConverter, System.Guid>();
         Field<string>("_name");
+        Version<uint>("_rowVersion").Column("xmin").Generated(VersionGeneration.Always);
     }
 }

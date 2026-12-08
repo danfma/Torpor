@@ -27,7 +27,22 @@ namespace Torpor.Mapping;
 public abstract class ClassMapping<TEntity>
     where TEntity : class
 {
+    /// <summary>
+    /// Sets the schema of the entity's table (NHibernate's mapping-by-code <c>Schema</c>). Optional:
+    /// without it the table name is not qualified and the connection's <c>search_path</c> finds it.
+    /// </summary>
+    /// <remarks>
+    /// The schema and the table are quoted separately (<c>"academic"."enrollments"</c>), so two
+    /// entities may map tables of the same name in two schemas. Called at most once.
+    /// </remarks>
+    /// <param name="name">Schema name, as a literal or constant.</param>
+    protected void Schema(string name) => throw MappingIsCompiled.Error();
+
     /// <summary>Sets the table the entity is stored in.</summary>
+    /// <remarks>
+    /// The name is one identifier and is never parsed: <c>Table("a.b")</c> is a table whose name
+    /// holds a dot. A schema is declared with <see cref="Schema"/>.
+    /// </remarks>
     /// <param name="name">Table name, as a literal or constant.</param>
     protected void Table(string name) => throw MappingIsCompiled.Error();
 
@@ -55,6 +70,20 @@ public abstract class ClassMapping<TEntity>
     protected ColumnMapping<TMember> Property<TMember>(Func<TEntity, TMember> property) =>
         throw MappingIsCompiled.Error();
 
+    /// <summary>Declares immutable tenant ownership, defaulting to the physical column tenant_id.</summary>
+    /// <typeparam name="TTenant">Guid, or an equatable value object explicitly converted to Guid.</typeparam>
+    /// <param name="field">The private field name.</param>
+    /// <returns>Column-local modifiers.</returns>
+    protected ColumnMapping<TTenant> TenantId<TTenant>(string field) =>
+        throw MappingIsCompiled.Error();
+
+    /// <summary>Declares an auto-property as immutable tenant ownership.</summary>
+    /// <typeparam name="TTenant">Guid, or an equatable value object explicitly converted to Guid.</typeparam>
+    /// <param name="property">A direct property selector.</param>
+    /// <returns>Column-local modifiers.</returns>
+    protected ColumnMapping<TTenant> TenantId<TTenant>(Func<TEntity, TTenant> property) =>
+        throw MappingIsCompiled.Error();
+
     /// <summary>
     /// Declares the private field that holds the optimistic-concurrency version (ADR-0010): an
     /// <c>int</c> or <c>long</c> counter the persistence layer maintains. An update and a delete of
@@ -65,20 +94,26 @@ public abstract class ClassMapping<TEntity>
     /// current value (<c>0</c> for a new entity). A write that finds the row with another version
     /// throws <c>StaleObjectStateException</c>.
     /// </remarks>
-    /// <typeparam name="TVersion">Declared type of the field: <c>int</c> or <c>long</c>.</typeparam>
+    /// <typeparam name="TVersion">
+    /// Declared type of the field: <c>int</c> or <c>long</c> for a counter; <c>uint</c> for a version the
+    /// database generates (<c>Generated(VersionGeneration.Always)</c> on the column <c>xmin</c>, ADR-0016).
+    /// </typeparam>
     /// <param name="field">Field name, as a literal or constant.</param>
     /// <returns>Modifiers for the column.</returns>
-    protected ColumnMapping<TVersion> Version<TVersion>(string field)
+    protected VersionMapping<TVersion> Version<TVersion>(string field)
         where TVersion : struct => throw MappingIsCompiled.Error();
 
     /// <summary>
     /// Declares the auto-property that holds the optimistic-concurrency version; its compiler-generated
     /// backing field is written. See <see cref="Version{TVersion}(string)"/>.
     /// </summary>
-    /// <typeparam name="TVersion">Type of the property: <c>int</c> or <c>long</c>.</typeparam>
+    /// <typeparam name="TVersion">
+    /// Type of the property: <c>int</c> or <c>long</c> for a counter; <c>uint</c> for a version the
+    /// database generates (<c>Generated(VersionGeneration.Always)</c> on the column <c>xmin</c>, ADR-0016).
+    /// </typeparam>
     /// <param name="property">Direct member access, such as <c>order =&gt; order.Revision</c>.</param>
     /// <returns>Modifiers for the column.</returns>
-    protected ColumnMapping<TVersion> Version<TVersion>(Func<TEntity, TVersion> property)
+    protected VersionMapping<TVersion> Version<TVersion>(Func<TEntity, TVersion> property)
         where TVersion : struct => throw MappingIsCompiled.Error();
 
     /// <summary>

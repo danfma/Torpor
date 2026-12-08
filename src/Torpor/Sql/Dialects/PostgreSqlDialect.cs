@@ -50,7 +50,7 @@ public sealed class PostgreSqlDialect : ISqlDialect
         writer.Write("SELECT ");
         WriteList(statement.Columns, writer);
         writer.Write(" FROM ");
-        writer.WriteIdentifier(statement.Table);
+        WriteTable(statement.Table, writer);
 
         if (statement.Where is { } where)
         {
@@ -90,12 +90,13 @@ public sealed class PostgreSqlDialect : ISqlDialect
         ArgumentNullException.ThrowIfNull(writer);
 
         writer.Write("INSERT INTO ");
-        writer.WriteIdentifier(statement.Table);
+        WriteTable(statement.Table, writer);
         writer.Write(" (");
         WriteList(statement.Columns, writer);
         writer.Write(") VALUES (");
         WriteList(statement.Values, writer);
         writer.Write(')');
+        WriteReturning(statement.Returning, writer);
     }
 
     /// <inheritdoc />
@@ -107,7 +108,7 @@ public sealed class PostgreSqlDialect : ISqlDialect
         var assignments = statement.Assignments;
 
         writer.Write("UPDATE ");
-        writer.WriteIdentifier(statement.Table);
+        WriteTable(statement.Table, writer);
         writer.Write(" SET ");
 
         for (var i = 0; i < assignments.Length; i++)
@@ -119,6 +120,7 @@ public sealed class PostgreSqlDialect : ISqlDialect
         }
 
         WriteWhere(statement.Where, writer);
+        WriteReturning(statement.Returning, writer);
     }
 
     /// <inheritdoc />
@@ -128,7 +130,7 @@ public sealed class PostgreSqlDialect : ISqlDialect
         ArgumentNullException.ThrowIfNull(writer);
 
         writer.Write("DELETE FROM ");
-        writer.WriteIdentifier(statement.Table);
+        WriteTable(statement.Table, writer);
         WriteWhere(statement.Where, writer);
     }
 
@@ -302,6 +304,17 @@ public sealed class PostgreSqlDialect : ISqlDialect
     }
 
     /// <inheritdoc />
+    public void Write(InArrayPredicate expression, SqlTextWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(expression);
+        ArgumentNullException.ThrowIfNull(writer);
+        WriteOperand(expression.Operand, writer);
+        writer.Write(" = ANY(");
+        expression.Values.Accept(writer);
+        writer.Write(')');
+    }
+
+    /// <inheritdoc />
     public void Write(AscendingOrder order, SqlTextWriter writer)
     {
         ArgumentNullException.ThrowIfNull(order);
@@ -325,7 +338,7 @@ public sealed class PostgreSqlDialect : ISqlDialect
         ArgumentNullException.ThrowIfNull(statement);
         ArgumentNullException.ThrowIfNull(writer);
         writer.Write("SELECT COUNT(*) FROM ");
-        writer.WriteIdentifier(statement.Table);
+        WriteTable(statement.Table, writer);
 
         if (statement.Where is { } where)
         {
@@ -365,10 +378,36 @@ public sealed class PostgreSqlDialect : ISqlDialect
         writer.Write(')');
     }
 
+    /// <summary>The table, each part quoted on its own: <c>"schema"."table"</c>, or <c>"table"</c>.</summary>
+    private static void WriteTable(TableName table, SqlTextWriter writer)
+    {
+        if (table.Schema is { } schema)
+        {
+            writer.WriteIdentifier(schema);
+            writer.Write('.');
+        }
+
+        writer.WriteIdentifier(table.Name);
+    }
+
     private static void WriteWhere(SqlExpression where, SqlTextWriter writer)
     {
         writer.Write(" WHERE ");
         where.Accept(writer);
+    }
+
+    private static void WriteReturning(
+        ReadOnlySpan<ColumnReference> returning,
+        SqlTextWriter writer
+    )
+    {
+        if (returning.IsEmpty)
+        {
+            return;
+        }
+
+        writer.Write(" RETURNING ");
+        WriteList(returning, writer);
     }
 
     private static void WriteList<TExpression>(

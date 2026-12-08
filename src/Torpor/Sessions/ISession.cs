@@ -50,6 +50,9 @@ namespace Torpor.Sessions;
 /// </remarks>
 public interface ISession : IDisposable, IAsyncDisposable
 {
+    /// <summary>Gets the fixed tenant, or null for a global-only session.</summary>
+    MultiTenancy.TenantIdentifier? TenantIdentifier { get; }
+
     /// <summary>
     /// Gets or sets when the session flushes on its own: before native queries and commands, and
     /// before a commit (<see cref="Sessions.FlushMode"/>). <see cref="FlushMode.Auto"/> by default.
@@ -142,6 +145,14 @@ public interface ISession : IDisposable, IAsyncDisposable
     /// Tracks a new entity so the next flush inserts it. Performs no I/O. Adding the instance the
     /// session already tracks does nothing.
     /// </summary>
+    /// <remarks>
+    /// A tenant-scoped entity whose tenant is unset is filled with the session's tenant when the
+    /// <c>Add</c> admits it; one that carries another tenant is refused with
+    /// <see cref="TenantMismatchException"/>. A refused <c>Add</c> tracks nothing and leaves the
+    /// entity's tenant as it was (ADR-0013, Decision 4). Adding a tracked instance again fills
+    /// nothing: it throws <see cref="TenantMismatchException"/> when the instance's tenant was
+    /// cleared or changed since, or when a loaded many-to-one target carries another tenant.
+    /// </remarks>
     /// <typeparam name="TEntity">The entity type.</typeparam>
     /// <param name="entity">The entity.</param>
     /// <exception cref="InvalidOperationException">
@@ -164,9 +175,27 @@ public interface ISession : IDisposable, IAsyncDisposable
     /// insert and sends no SQL. Deleting twice does nothing the second time.
     /// </para>
     /// <para>
+    /// A tracked tenant-scoped entity is verified first, also when the delete only cancels an
+    /// insert: its tenant must be set and be the session's, and so must the tenant of every loaded
+    /// many-to-one target, or <see cref="TenantMismatchException"/> is thrown. A new entity that
+    /// points at a parent that was not added yet is therefore deleted after that parent is added,
+    /// or after the reference is dropped (ADR-0013, Decision 6).
+    /// </para>
+    /// <para>
     /// An instance the session does not track is deleted by its identifier, without loading the row;
-    /// a row that does not exist is not an error. See ADR-0007 for the rules and their deviations
-    /// from NHibernate.
+    /// an unchecked, unversioned delete tolerates a missing row. Tenant-scoped or versioned deletes
+    /// require one affected row: a missing or foreign-tenant row throws
+    /// <see cref="StaleObjectStateException"/> at flush. See ADR-0007 and ADR-0013 for the
+    /// deviations from NHibernate.
+    /// </para>
+    /// <para>
+    /// Such an instance of a tenant-scoped entity needs only its identifier. A tenant that is unset
+    /// is taken from the session: the instance is filled with it, as <see cref="Add{TEntity}"/>
+    /// fills a new entity. The <c>DELETE</c> is qualified by the session's tenant whatever the
+    /// instance holds, so an identifier that belongs to another tenant affects no row, throws
+    /// <see cref="StaleObjectStateException"/> at flush and deletes nothing. An instance that
+    /// carries another tenant is refused with <see cref="TenantMismatchException"/> before any SQL,
+    /// and left as it was.
     /// </para>
     /// <para>
     /// The flush writes every insert, then every update, then every delete, within one entity type

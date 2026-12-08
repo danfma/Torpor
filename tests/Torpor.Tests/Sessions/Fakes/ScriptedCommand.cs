@@ -34,8 +34,9 @@ internal sealed class ScriptedCommand(ScriptedDriver driver) : DbCommand
     public override int ExecuteNonQuery()
     {
         driver.Execute(DbTransaction is not null);
+        driver.CountNonQuery();
 
-        return 1;
+        return driver.AffectedFor?.Invoke(this) ?? 1;
     }
 
     public override object ExecuteScalar() => throw new NotSupportedException();
@@ -47,8 +48,23 @@ internal sealed class ScriptedCommand(ScriptedDriver driver) : DbCommand
     protected override DbDataReader ExecuteDbDataReader(CommandBehavior behavior)
     {
         driver.Execute(DbTransaction is not null);
+        driver.CountReader();
 
-        return new ScriptedReader(driver);
+        if (driver.ReaderFor is null && driver.Returned.Count > 0)
+        {
+            var version = driver.Returned[0];
+
+            driver.Returned.RemoveAt(0);
+
+            return new ReturningReader(
+                [version],
+                driver.ReturnedFieldCount,
+                driver.AffectedFor?.Invoke(this) ?? (version is null ? 0 : 1),
+                driver
+            );
+        }
+
+        return driver.ReaderFor?.Invoke(this) ?? new ScriptedReader(driver);
     }
 
     protected override void Dispose(bool disposing)

@@ -45,7 +45,8 @@ public sealed class OrderMapping : ClassMapping<Order>
 
 | DSL | Meaning | Checked at |
 |---|---|---|
-| `Table(name)` | table name | build |
+| `Schema(name)` | the schema of the table; optional, at most once (amended 2026-12-08, below) | build |
+| `Table(name)` | table name: one identifier, never parsed | build |
 | `Id<T>(field)` / `Field<T>(field)` | private field by **name and declared type** | startup (`Verify()`) |
 | `Property(e => e.P)` | auto-property; writes `<P>k__BackingField` | build (property exists, is declared on the entity, its type is accessible) + startup (backing field) |
 | `Component<T>(field, c => …)` | value-object struct implementing `IEquatable<T>`, flattened into columns (`c.Property`, `c.Field`) | build: each `c.Field`/`c.Property` must exist on the struct with that type (TORP0015), and every instance field of the struct must be mapped (TORP0016); struct fields survive in reference assemblies |
@@ -59,7 +60,7 @@ public sealed class OrderMapping : ClassMapping<Order>
 | Id | Rule |
 |---|---|
 | TORP0001 | Only DSL calls are allowed: no locals, conditionals, loops or other calls |
-| TORP0002 | Names are string literals or constants |
+| TORP0002 | Names (schema, table, column, field) are string literals or constants |
 | TORP0003 | A property selector is a direct member access of the lambda parameter |
 | TORP0004 | `Table` and `Id` are called exactly once |
 | TORP0005 | Exactly one parameterless instance constructor |
@@ -84,6 +85,11 @@ public sealed class OrderMapping : ClassMapping<Order>
 | TORP0024 | A scalar `Field`/`Property` of a struct type implements `IEquatable<T>`, because the generated `Changes` compares it with `EqualityComparer<T>.Default`, which boxes a struct without it (zero-boxing, ADR-0004). Enums (the comparer is specialised for them), primitives (they implement it) and `Nullable<T>` of a qualifying struct pass. Components are covered by TORP0009 |
 | TORP0025 | A converter's provider type is not a `Nullable<T>`: converters never receive or return NULL (ADR-0004, Decision 2), and the binder never receives a `Nullable<T>` (ADR-0006, Decision 4). `notnull` on `TProvider` only warns (CS8714), and not at all in a nullable-disabled mapping. The field's nullability decides NULL |
 | TORP0026 | No two mapped columns of one entity differ only in letter case (`status` and `Status`): query results are matched to columns ignoring case (ADR-0006, Decision 8), so both would claim the same result column. `EntityShape.Create` rejects the same at run time. Names that are identical are TORP0006's; a mapping with `x`, `x` and `X` reports both |
+| TORP0044 | `Schema` is called at most once: a table belongs to one schema. An unreadable `Schema(...)` still counts as the call, so a mapping with two reports TORP0044 on the second whatever the first one was (amended 2026-12-08) |
+| TORP0056 | A generated version (`Generated(VersionGeneration.Always)`) is a non-nullable `uint` on the column `xmin` (added 2026-12-08, [ADR-0016](0016-database-generated-version.md)) |
+| TORP0057 | A PostgreSQL system column (`xmin`, `xmax`, `cmin`, `cmax`, `ctid`, `tableoid`) is mapped only as a generated version, never as a column Torpor writes (added 2026-12-08, [ADR-0016](0016-database-generated-version.md)) |
+| TORP0058 | The argument of `Generated` is a compile-time constant of `VersionGeneration` with a defined value (added 2026-12-08, [ADR-0016](0016-database-generated-version.md)) |
+| TORP0059 | The argument of `OneToMany(...).BatchSize` is a compile-time constant `int` of at least 1 (added 2026-12-08, [ADR-0017](0017-fetch-strategies.md)) |
 
 TORP0020 is the only non-blocking rule of a mapping. Every other per-mapping diagnostic rejects the
 mapping it belongs to and nothing is generated. TORP0023 is different: it belongs to the registry
@@ -102,6 +108,50 @@ Diagnostics store a file path and a span instead of a `SyntaxTree`, so the pipel
 cacheable. When the diagnostic is reported, the location is rebuilt on the compilation's own tree
 (found by a unique, non-empty path, with the span inside it); the external-file location
 (`Location.Create(path, span, lineSpan)`) is only the fallback, and pragmas cannot reach it.
+
+**Amendment: schema-qualified tables (2026-12-08, first-user requirement).** A modular monolith
+with one PostgreSQL schema per module maps tables of the same name in different schemas, which one
+quoted identifier cannot say.
+
+```csharp
+public sealed class EnrollmentMapping : ClassMapping<Enrollment>
+{
+    public EnrollmentMapping()
+    {
+        Schema("academic");      // NHibernate's mapping-by-code name; optional
+        Table("enrollments");
+        Id<Guid>("_id");
+    }
+}
+```
+
+- `Schema(name)` is optional and independent of `Table(name)`, in either order. Without it nothing
+  changes: the table is written unqualified and the connection's `search_path` finds it.
+- **`Table("a.b")` stays one identifier.** Neither name is ever parsed: a dot is a legal character
+  of a quoted PostgreSQL identifier, so `Table("people.students")` is the table `"people.students"`,
+  as before this amendment. Splitting on the dot would break such a table, and would need its own
+  escaping rules for a name that really holds one. The schema has its own call instead.
+- The generator emits both parts into the shape as a `Torpor.Sql.TableName` value object (schema
+  optional, table required), which replaces the `string` table of `EntityShape` and of every
+  statement node (ADR-0006, Decision 1, amended the same day). A dialect quotes each part on its
+  own: `"academic"."enrollments"`. Every statement Torpor generates for the entity is qualified:
+  get by id, criteria, lazy many-to-one loads, collection selects, tenant-filtered and versioned
+  writes. Native SQL is the user's own text, schema included.
+- Diagnostics: a schema is a name, so a non-constant one is TORP0002 and an empty or whitespace one
+  is TORP0019, the rules `Table` and `Column` already use, reported at the `Schema(...)` call; no
+  rule was duplicated for them. A second `Schema(...)` is the new TORP0044.
+- The messages of generated code name the table as `schema.table` (unquoted), so two tables of one
+  name can be told apart.
+- Not decided here: a default schema for a whole assembly or session factory (NHibernate's
+  `default_schema`), and a schema chosen per tenant at run time (ADR-0013's routing slice).
+- With the schema-per-tenant routing of ADR-0013 (merged before this amendment), a table
+  qualified with `Schema(...)` bypasses the `search_path` the route sets: every tenant reads and
+  writes that one schema. This is Hibernate's behaviour for an explicitly qualified table under
+  its schema strategy, and the way to map a table shared by all tenants; for a per-tenant table it
+  breaks isolation silently. Nothing refuses it today: a route is a data source the application
+  builds, and the session factory cannot tell it is schema-routed. Open for the owner: refuse a
+  qualified shape under schema routing, or keep it as the shared-table mechanism and pin it with a
+  scenario.
 
 A `DiagnosticAnalyzer` reporting these rules is the canonical future evolution: it would bring
 native pragma and `.editorconfig` handling and keep the work out of the generator pipeline.

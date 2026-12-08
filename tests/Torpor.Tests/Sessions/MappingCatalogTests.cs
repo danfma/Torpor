@@ -28,7 +28,7 @@ public sealed class MappingCatalogTests
         await Assert
             .That(model)
             .IsTypeOf<EntityModel<Widget, int, WidgetSnapshot, WidgetPersistence>>();
-        await Assert.That(model!.Shape.Table).IsEqualTo("widgets");
+        await Assert.That(model!.Shape.Table).IsEqualTo(TableName.From("widgets"));
         await Assert.That(model.EntityName).Contains(nameof(Widget));
         await Assert
             .That(Compile(catalog).CreateTracker<Widget, int>(Fakes.NoLoaderSession.Instance))
@@ -184,6 +184,15 @@ public sealed class MappingCatalogTests
     private sealed class UnreachableShapePersistence
         : IEntityPersistence<Widget, int, WidgetSnapshot>
     {
+        public static void FillTenant(Widget entity, Guid tenant) { }
+
+        public static void EnsureTenant(
+            Widget entity,
+            Guid tenant,
+            TenantAssignment assignment,
+            string operation
+        ) { }
+
         public static EntityShape Shape => throw new InvalidOperationException("shape built");
 
         public static int ReadId<TColumns>(DbDataReader reader, TColumns columns)
@@ -208,6 +217,8 @@ public sealed class MappingCatalogTests
 
         public static void AdvanceVersion(Widget entity) { }
 
+        public static void AcceptGeneratedVersion(Widget entity, uint version) { }
+
         public static EntityAssociations Associations => EntityAssociations.None;
 
         public static void AttachLoaders(
@@ -223,6 +234,15 @@ public sealed class MappingCatalogTests
 
     private sealed class NullShapePersistence : IEntityPersistence<Gadget, int, WidgetSnapshot>
     {
+        public static void FillTenant(Gadget entity, Guid tenant) { }
+
+        public static void EnsureTenant(
+            Gadget entity,
+            Guid tenant,
+            TenantAssignment assignment,
+            string operation
+        ) { }
+
         public static EntityShape Shape => null!;
 
         public static int ReadId<TColumns>(DbDataReader reader, TColumns columns)
@@ -247,6 +267,8 @@ public sealed class MappingCatalogTests
 
         public static void AdvanceVersion(Gadget entity) { }
 
+        public static void AcceptGeneratedVersion(Gadget entity, uint version) { }
+
         public static EntityAssociations Associations => EntityAssociations.None;
 
         public static void AttachLoaders(
@@ -262,7 +284,17 @@ public sealed class MappingCatalogTests
 
     private sealed class GadgetPersistence : IEntityPersistence<Gadget, int, WidgetSnapshot>
     {
-        public static EntityShape Shape { get; } = EntityShape.Create("gadgets", ["id"], ["id"]);
+        public static void FillTenant(Gadget entity, Guid tenant) { }
+
+        public static void EnsureTenant(
+            Gadget entity,
+            Guid tenant,
+            TenantAssignment assignment,
+            string operation
+        ) { }
+
+        public static EntityShape Shape { get; } =
+            EntityShape.Create(TableName.From("gadgets"), ["id"], ["id"]);
 
         public static int ReadId<TColumns>(DbDataReader reader, TColumns columns)
             where TColumns : struct, IColumnMap => 0;
@@ -286,6 +318,8 @@ public sealed class MappingCatalogTests
 
         public static void AdvanceVersion(Gadget entity) { }
 
+        public static void AcceptGeneratedVersion(Gadget entity, uint version) { }
+
         public static EntityAssociations Associations => EntityAssociations.None;
 
         public static void AttachLoaders(
@@ -301,7 +335,17 @@ public sealed class MappingCatalogTests
 
     private sealed class SprocketPersistence : IEntityPersistence<Sprocket, int, WidgetSnapshot>
     {
-        public static EntityShape Shape { get; } = EntityShape.Create("sprockets", ["id"], ["id"]);
+        public static void FillTenant(Sprocket entity, Guid tenant) { }
+
+        public static void EnsureTenant(
+            Sprocket entity,
+            Guid tenant,
+            TenantAssignment assignment,
+            string operation
+        ) { }
+
+        public static EntityShape Shape { get; } =
+            EntityShape.Create(TableName.From("sprockets"), ["id"], ["id"]);
 
         public static int ReadId<TColumns>(DbDataReader reader, TColumns columns)
             where TColumns : struct, IColumnMap => 0;
@@ -325,6 +369,8 @@ public sealed class MappingCatalogTests
 
         public static void AdvanceVersion(Sprocket entity) { }
 
+        public static void AcceptGeneratedVersion(Sprocket entity, uint version) { }
+
         public static EntityAssociations Associations => EntityAssociations.None;
 
         public static void AttachLoaders(
@@ -340,7 +386,17 @@ public sealed class MappingCatalogTests
 
     private sealed class WidgetPersistence : IEntityPersistence<Widget, int, WidgetSnapshot>
     {
-        public static EntityShape Shape { get; } = EntityShape.Create("widgets", ["id"], ["id"]);
+        public static void FillTenant(Widget entity, Guid tenant) { }
+
+        public static void EnsureTenant(
+            Widget entity,
+            Guid tenant,
+            TenantAssignment assignment,
+            string operation
+        ) { }
+
+        public static EntityShape Shape { get; } =
+            EntityShape.Create(TableName.From("widgets"), ["id"], ["id"]);
 
         public static int ReadId<TColumns>(DbDataReader reader, TColumns columns)
             where TColumns : struct, IColumnMap => 0;
@@ -364,6 +420,8 @@ public sealed class MappingCatalogTests
 
         public static void AdvanceVersion(Widget entity) { }
 
+        public static void AcceptGeneratedVersion(Widget entity, uint version) { }
+
         public static EntityAssociations Associations => EntityAssociations.None;
 
         public static void AttachLoaders(
@@ -380,11 +438,21 @@ public sealed class MappingCatalogTests
     /// <summary>Counts its verifications; only <see cref="VerifiesThroughTheClosedPersistence"/> compiles it.</summary>
     private sealed class GizmoPersistence : IEntityPersistence<Gizmo, int, WidgetSnapshot>
     {
+        public static void FillTenant(Gizmo entity, Guid tenant) { }
+
+        public static void EnsureTenant(
+            Gizmo entity,
+            Guid tenant,
+            TenantAssignment assignment,
+            string operation
+        ) { }
+
         private static int _verifyCalls;
 
         public static int VerifyCalls => Volatile.Read(ref _verifyCalls);
 
-        public static EntityShape Shape { get; } = EntityShape.Create("gizmos", ["id"], ["id"]);
+        public static EntityShape Shape { get; } =
+            EntityShape.Create(TableName.From("gizmos"), ["id"], ["id"]);
 
         public static int ReadId<TColumns>(DbDataReader reader, TColumns columns)
             where TColumns : struct, IColumnMap => 0;
@@ -407,6 +475,8 @@ public sealed class MappingCatalogTests
         public static void BindVersion(Gizmo entity, ParameterSink sink) { }
 
         public static void AdvanceVersion(Gizmo entity) { }
+
+        public static void AcceptGeneratedVersion(Gizmo entity, uint version) { }
 
         public static EntityAssociations Associations => EntityAssociations.None;
 

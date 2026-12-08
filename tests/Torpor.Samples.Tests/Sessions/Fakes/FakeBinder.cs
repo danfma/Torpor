@@ -28,6 +28,21 @@ internal sealed class FakeBinder : IParameterBinder
     public void AddNull<T>(DbParameterCollection parameters)
         where T : notnull => FakeParametersOf(parameters).Bind(new BoundParameter(typeof(T), null));
 
+    public void AddArray<T>(DbParameterCollection parameters, T[] values)
+        where T : notnull =>
+        FakeParametersOf(parameters)
+            .Bind(
+                new BoundParameter(
+                    typeof(T[]),
+                    string.Join(
+                        ",",
+                        System.Linq.Enumerable.Select(values, value =>
+                            string.Create(CultureInfo.InvariantCulture, $"{value}")
+                        )
+                    )
+                )
+            );
+
     private static FakeParameters FakeParametersOf(DbParameterCollection parameters) =>
         parameters as FakeParameters
         ?? throw new ArgumentException("FakeBinder only binds FakeParameters.", nameof(parameters));

@@ -24,6 +24,33 @@ public interface IEntityPersistence<TEntity, TId, TSnapshot>
     static abstract EntityShape Shape { get; }
 
     /// <summary>
+    /// Verifies the canonical ownership of an entity and of the targets it holds, without changing
+    /// anything. A tenant that is set must equal <paramref name="tenant"/>;
+    /// <paramref name="assignment"/> says whether one that is still unset is accepted.
+    /// </summary>
+    /// <param name="entity">The entity to admit or write.</param>
+    /// <param name="tenant">The fixed session uuid.</param>
+    /// <param name="assignment">Whether an unset tenant is accepted, on the entity and on its held targets.</param>
+    /// <param name="operation">The operation for ownership diagnostics.</param>
+    /// <exception cref="TenantMismatchException">The ownership is not what <paramref name="assignment"/> accepts.</exception>
+    static abstract void EnsureTenant(
+        TEntity entity,
+        Guid tenant,
+        TenantAssignment assignment,
+        string operation
+    );
+
+    /// <summary>
+    /// Assigns the session's tenant to an entity whose tenant member is unset, and does nothing to
+    /// one that is set. The session calls it as the last step of an admission, after
+    /// <see cref="EnsureTenant"/> accepted the entity with <see cref="TenantAssignment.AcceptUnset"/>,
+    /// so it has nothing left to refuse. An entity that is not tenant-scoped does nothing.
+    /// </summary>
+    /// <param name="entity">The admitted entity.</param>
+    /// <param name="tenant">The fixed session uuid.</param>
+    static abstract void FillTenant(TEntity entity, Guid tenant);
+
+    /// <summary>
     /// Gets the associations of the entity: the many-to-one edges the session ranks flushes by and
     /// sizes its loaders from (ADR-0008). <see cref="EntityAssociations.None"/> for an entity that
     /// references nothing.
@@ -80,6 +107,7 @@ public interface IEntityPersistence<TEntity, TId, TSnapshot>
     /// Binds the changed columns in ascending ordinal order, then the key. For a versioned shape
     /// (ADR-0010) it binds the next version after the changed columns and the current version after the
     /// key, in the order <c>EntityStatementSyntax.Update</c> numbers them.
+    /// Tenant ownership is never updatable; the tracker appends its canonical tenant after this method.
     /// </summary>
     /// <param name="entity">The entity.</param>
     /// <param name="changes">The columns to bind; must not be empty and never holds a key column.</param>
@@ -104,6 +132,15 @@ public interface IEntityPersistence<TEntity, TId, TSnapshot>
     /// </summary>
     /// <param name="entity">The entity.</param>
     static abstract void AdvanceVersion(TEntity entity);
+
+    /// <summary>
+    /// Stores the version a database-generated version (ADR-0016) got from its accepted <c>INSERT</c>
+    /// or <c>UPDATE</c>, which returned it. The session calls it once the whole flush succeeded, before
+    /// it captures the snapshot. Empty for an entity without a generated version.
+    /// </summary>
+    /// <param name="entity">The entity.</param>
+    /// <param name="version">The value the statement returned.</param>
+    static abstract void AcceptGeneratedVersion(TEntity entity, uint version);
 
     /// <summary>
     /// Wires the lazy associations of an entity to the session's loaders, as it is hydrated and as it

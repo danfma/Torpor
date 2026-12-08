@@ -10,7 +10,7 @@ namespace Torpor.Tests.Sessions.Queries;
 public sealed class CriteriaDefinitionTests
 {
     private static readonly EntityShape Shape = EntityShape.Create(
-        "widgets",
+        TableName.From("widgets"),
         ["id", "name"],
         ["id"]
     );
@@ -58,7 +58,7 @@ public sealed class CriteriaDefinitionTests
 
         var query = new CriteriaDefinition<object>(Shape).Where(predicate);
         var binder = new Conversion.Fakes.RecordingBinder();
-        query.Bind(binder.Sink(), query.Select);
+        query.BindForTest(binder.Sink(), query.Select);
 
         var expected = operation switch
         {
@@ -87,8 +87,8 @@ public sealed class CriteriaDefinitionTests
         var query = new CriteriaDefinition<object>(Shape).Where(column.Eq(value));
         value[0] = 88;
         var sink = new Conversion.Fakes.RecordingBinder().Sink();
-        query.Bind(sink, query.Select);
-        query.Bind(sink, query.Select);
+        query.BindForTest(sink, query.Select);
+        query.BindForTest(sink, query.Select);
         await Assert.That(seen).IsEqualTo("1,2;1,2;");
     }
 
@@ -98,7 +98,7 @@ public sealed class CriteriaDefinitionTests
         var root = new CriteriaDefinition<object>(Shape).Where(Id.Eq(7));
         var page = root.OrderBy(Id.Asc()).OrderBy(Name.Desc()).Take(10).Take(2).Skip(9).Skip(3);
         var binder = new Conversion.Fakes.RecordingBinder();
-        page.Bind(binder.Sink(), page.Select);
+        page.BindForTest(binder.Sink(), page.Select);
 
         await Assert
             .That(string.Join(",", binder.Calls))
@@ -187,7 +187,10 @@ public sealed class CriteriaDefinitionTests
 
         values[0] = 99;
         var binder = new Conversion.Fakes.RecordingBinder();
-        query.Bind(new ParameterSink(new Conversion.Fakes.InertParameters(), binder), query.Count);
+        query.BindForTest(
+            new ParameterSink(new Conversion.Fakes.InertParameters(), binder),
+            query.Count
+        );
 
         await Assert
             .That(query.RenderCount())
@@ -205,7 +208,7 @@ public sealed class CriteriaDefinitionTests
     [Test]
     public async Task RejectsOtherShapeAndInvalidPagingAndNullValues()
     {
-        var other = EntityShape.Create("widgets", ["id", "name"], ["id"]);
+        var other = EntityShape.Create(TableName.From("widgets"), ["id", "name"], ["id"]);
         var query = new CriteriaDefinition<object>(other);
         await Assert.That(() => query.Where(Id.Eq(1))).Throws<InvalidOperationException>();
         await Assert.That(() => query.OrderBy(Id.Asc())).Throws<InvalidOperationException>();
@@ -254,6 +257,17 @@ public sealed class CriteriaDefinitionTests
 
 internal static class CriteriaTestRendering
 {
+    internal static void BindForTest<TEntity>(
+        this CriteriaDefinition<TEntity> query,
+        ParameterSink sink,
+        CriteriaCommandShape shape
+    )
+        where TEntity : class
+    {
+        query.BindPredicate(sink);
+        shape.Bind(sink);
+    }
+
     internal static string RenderSelect<TEntity>(this CriteriaDefinition<TEntity> query)
         where TEntity : class =>
         query.Render(new(PostgreSqlDialect.Instance, PlaceholderStyle.Positional), query.Select);

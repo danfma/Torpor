@@ -17,6 +17,8 @@ public sealed class PostgreSqlDialectTests
 
     private static readonly ColumnReference Notes = ColumnReference.Named("notes");
 
+    private static readonly TableName Enrollments = TableName.From("academic", "enrollments");
+
     [Test]
     public async Task QuotesIdentifiers()
     {
@@ -140,7 +142,7 @@ public sealed class PostgreSqlDialectTests
     {
         // A VALUES item is delimited by commas, so it takes any expression unparenthesized.
         var insert = InsertStatement.Into(
-            "orders",
+            TableName.From("orders"),
             [Id, Notes],
             [ParameterReference.At(0), Equality.Of(Total, ParameterReference.At(1))]
         );
@@ -155,7 +157,7 @@ public sealed class PostgreSqlDialectTests
     {
         // SET column = takes a whole expression, so neither = nor AND needs parentheses there.
         var update = UpdateStatement.Of(
-            "orders",
+            TableName.From("orders"),
             [
                 Assignment.Of(
                     Notes,
@@ -179,7 +181,7 @@ public sealed class PostgreSqlDialectTests
     public async Task RendersASelectWithAWhere()
     {
         var select = SelectStatement.From(
-            "orders",
+            TableName.From("orders"),
             [Id, Total, Notes],
             Equality.Of(Id, ParameterReference.At(0))
         );
@@ -195,7 +197,7 @@ public sealed class PostgreSqlDialectTests
     [Test]
     public async Task RendersASelectWithoutAWhere()
     {
-        var select = SelectStatement.From("orders", [Id], where: null);
+        var select = SelectStatement.From(TableName.From("orders"), [Id], where: null);
 
         await Assert.That(Rendered(select)).IsEqualTo("SELECT \"id\" FROM \"orders\"");
     }
@@ -204,7 +206,7 @@ public sealed class PostgreSqlDialectTests
     public async Task RendersAnInsert()
     {
         var insert = InsertStatement.Into(
-            "orders",
+            TableName.From("orders"),
             [Id, Total, Notes],
             [ParameterReference.At(0), ParameterReference.At(1), ParameterReference.At(2)]
         );
@@ -223,7 +225,7 @@ public sealed class PostgreSqlDialectTests
     public async Task RendersAnUpdateWithItsAssignmentsInOrder()
     {
         var update = UpdateStatement.Of(
-            "orders",
+            TableName.From("orders"),
             [
                 Assignment.Of(Total, ParameterReference.At(0)),
                 Assignment.Of(Notes, ParameterReference.At(1)),
@@ -242,7 +244,10 @@ public sealed class PostgreSqlDialectTests
     [Test]
     public async Task RendersADeleteByItsCondition()
     {
-        var delete = DeleteStatement.From("orders", Equality.Of(Id, ParameterReference.At(0)));
+        var delete = DeleteStatement.From(
+            TableName.From("orders"),
+            Equality.Of(Id, ParameterReference.At(0))
+        );
 
         await Assert.That(Rendered(delete)).IsEqualTo("DELETE FROM \"orders\" WHERE \"id\" = $1");
         await Assert
@@ -256,18 +261,26 @@ public sealed class PostgreSqlDialectTests
         var where = Equality.Of(Id, ParameterReference.At(0));
 
         await Assert
-            .That(Rendered(SelectStatement.From("or\"ders", [Id], where)))
+            .That(Rendered(SelectStatement.From(TableName.From("or\"ders"), [Id], where)))
             .IsEqualTo("SELECT \"id\" FROM \"or\"\"ders\" WHERE \"id\" = $1");
 
         await Assert
-            .That(Rendered(InsertStatement.Into("or\"ders", [Id], [ParameterReference.At(0)])))
+            .That(
+                Rendered(
+                    InsertStatement.Into(
+                        TableName.From("or\"ders"),
+                        [Id],
+                        [ParameterReference.At(0)]
+                    )
+                )
+            )
             .IsEqualTo("INSERT INTO \"or\"\"ders\" (\"id\") VALUES ($1)");
 
         await Assert
             .That(
                 Rendered(
                     UpdateStatement.Of(
-                        "or\"ders",
+                        TableName.From("or\"ders"),
                         [Assignment.Of(Notes, ParameterReference.At(0))],
                         where
                     )
@@ -282,12 +295,18 @@ public sealed class PostgreSqlDialectTests
         var where = Equality.Of(Id, ParameterReference.At(0));
 
         await Assert
-            .That(() => Rendered(SelectStatement.From("ord\0ers", [Id], where)))
+            .That(() => Rendered(SelectStatement.From(TableName.From("ord\0ers"), [Id], where)))
             .Throws<ArgumentException>();
 
         await Assert
             .That(() =>
-                Rendered(InsertStatement.Into("ord\0ers", [Id], [ParameterReference.At(0)]))
+                Rendered(
+                    InsertStatement.Into(
+                        TableName.From("ord\0ers"),
+                        [Id],
+                        [ParameterReference.At(0)]
+                    )
+                )
             )
             .Throws<ArgumentException>();
 
@@ -295,7 +314,7 @@ public sealed class PostgreSqlDialectTests
             .That(() =>
                 Rendered(
                     UpdateStatement.Of(
-                        "ord\0ers",
+                        TableName.From("ord\0ers"),
                         [Assignment.Of(Notes, ParameterReference.At(0))],
                         where
                     )
@@ -338,12 +357,18 @@ public sealed class PostgreSqlDialectTests
         var where = Equality.Of(Id, ParameterReference.At(0));
 
         await Assert
-            .That(() => Dialect.Write(SelectStatement.From("orders", [Id], where), null!))
+            .That(() =>
+                Dialect.Write(SelectStatement.From(TableName.From("orders"), [Id], where), null!)
+            )
             .Throws<ArgumentNullException>();
         await Assert
             .That(() =>
                 Dialect.Write(
-                    InsertStatement.Into("orders", [Id], [ParameterReference.At(0)]),
+                    InsertStatement.Into(
+                        TableName.From("orders"),
+                        [Id],
+                        [ParameterReference.At(0)]
+                    ),
                     null!
                 )
             )
@@ -352,7 +377,7 @@ public sealed class PostgreSqlDialectTests
             .That(() =>
                 Dialect.Write(
                     UpdateStatement.Of(
-                        "orders",
+                        TableName.From("orders"),
                         [Assignment.Of(Notes, ParameterReference.At(0))],
                         where
                     ),
@@ -368,6 +393,84 @@ public sealed class PostgreSqlDialectTests
         await Assert
             .That(() => Dialect.Write(Conjunction.Of([where, where]), null!))
             .Throws<ArgumentNullException>();
+    }
+
+    [Test]
+    public async Task RendersASelectFromASchemaQualifiedTableWithEachPartQuoted()
+    {
+        var select = SelectStatement.From(
+            Enrollments,
+            [Id],
+            Equality.Of(Id, ParameterReference.At(0))
+        );
+
+        await Assert
+            .That(Rendered(select))
+            .IsEqualTo("SELECT \"id\" FROM \"academic\".\"enrollments\" WHERE \"id\" = $1");
+    }
+
+    [Test]
+    public async Task RendersAnInsertIntoASchemaQualifiedTable()
+    {
+        var insert = InsertStatement.Into(Enrollments, [Id], [ParameterReference.At(0)]);
+
+        await Assert
+            .That(Rendered(insert))
+            .IsEqualTo("INSERT INTO \"academic\".\"enrollments\" (\"id\") VALUES ($1)");
+    }
+
+    [Test]
+    public async Task RendersAnUpdateOfASchemaQualifiedTable()
+    {
+        var update = UpdateStatement.Of(
+            Enrollments,
+            [Assignment.Of(Notes, ParameterReference.At(0))],
+            Equality.Of(Id, ParameterReference.At(1))
+        );
+
+        await Assert
+            .That(Rendered(update))
+            .IsEqualTo("UPDATE \"academic\".\"enrollments\" SET \"notes\" = $1 WHERE \"id\" = $2");
+    }
+
+    [Test]
+    public async Task RendersADeleteFromASchemaQualifiedTable()
+    {
+        var delete = DeleteStatement.From(Enrollments, Equality.Of(Id, ParameterReference.At(0)));
+
+        await Assert
+            .That(Rendered(delete))
+            .IsEqualTo("DELETE FROM \"academic\".\"enrollments\" WHERE \"id\" = $1");
+    }
+
+    [Test]
+    public async Task RendersACountOfASchemaQualifiedTable()
+    {
+        await Assert
+            .That(Rendered(CountStatement.From(Enrollments, null)))
+            .IsEqualTo("SELECT COUNT(*) FROM \"academic\".\"enrollments\"");
+    }
+
+    [Test]
+    public async Task EscapesAQuoteInEachPartOfASchemaQualifiedTable()
+    {
+        var select = SelectStatement.From(
+            TableName.From("aca\"demic", "enroll\"ments"),
+            [Id],
+            null
+        );
+
+        await Assert
+            .That(Rendered(select))
+            .IsEqualTo("SELECT \"id\" FROM \"aca\"\"demic\".\"enroll\"\"ments\"");
+    }
+
+    [Test]
+    public async Task ADotInATableNameStaysInsideOneQuotedIdentifier()
+    {
+        var select = SelectStatement.From(TableName.From("people.students"), [Id], null);
+
+        await Assert.That(Rendered(select)).IsEqualTo("SELECT \"id\" FROM \"people.students\"");
     }
 
     private static string Rendered(

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Data.Common;
+using Torpor.Sessions.Associations;
 using Torpor.Sessions.Collections;
 using Torpor.Sessions.Loading;
 using Torpor.Sql;
@@ -70,7 +71,7 @@ internal abstract class EntityTracker
     /// they affect. A flush that may write such a type goes through the implicit transaction, so a
     /// stale write can be rolled back.
     /// </summary>
-    public virtual bool IsVersioned => false;
+    public virtual bool HasCheckedRows => false;
 
     /// <summary>
     /// Tells whether the execution must look at the rows a write affected: the entity type is
@@ -87,17 +88,54 @@ internal abstract class EntityTracker
     /// </summary>
     /// <param name="write">The write that was sent.</param>
     /// <param name="affected">The rows the statement affected.</param>
-    /// <exception cref="StaleObjectStateException">The versioned write found no row.</exception>
+    /// <exception cref="StaleObjectStateException">The checked write found no row.</exception>
     /// <exception cref="InvalidOperationException">
-    /// The provider did not report affected rows for the versioned write (a contract violation).
+    /// The provider did not report affected rows for the checked write (a contract violation).
     /// </exception>
     public virtual void VerifyAffected(in PendingWrite write, int affected) { }
+
+    /// <summary>
+    /// Gets whether the entity type has a version the database generates (ADR-0016), so a flush that
+    /// writes it must read the versions its writes return.
+    /// </summary>
+    public virtual bool HasGeneratedVersion => false;
+
+    /// <summary>
+    /// Tells whether a write returns the generated version it stored (<c>RETURNING</c>): an insert or
+    /// an update of a type with a generated version. A delete returns nothing.
+    /// </summary>
+    /// <param name="kind">The kind of the write.</param>
+    /// <returns><see langword="true"/> if the execution must read a version for this kind.</returns>
+    public virtual bool ReturnsVersion(WriteKind kind) => false;
+
+    /// <summary>
+    /// Takes the outcome of a write for which <see cref="ReturnsVersion"/> holds, after
+    /// <see cref="VerifyAffected"/> for the same write, so a stale update has already thrown. It keeps the
+    /// returned version until the flush is accepted.
+    /// </summary>
+    /// <param name="write">The write that was sent.</param>
+    /// <param name="affected">The rows the statement affected.</param>
+    /// <param name="returned">Whether the statement returned a row with exactly one field.</param>
+    /// <param name="version">The version in that row.</param>
+    /// <exception cref="InvalidOperationException">The write returned no version (a contract violation).</exception>
+    public virtual void VerifyReturnedVersion(
+        in PendingWrite write,
+        int affected,
+        bool returned,
+        uint version
+    ) { }
 
     /// <summary>
     /// Gets whether the entity type owns collections, so a flush's cascade pass visits its entities
     /// (ADR-0009, Decision 5). A type without collections is never visited and pays nothing.
     /// </summary>
     public virtual bool HasCollections => false;
+
+    /// <summary>Starts a fresh ownership scan for this flush, including cascade rounds.</summary>
+    public virtual void BeginFlush() { }
+
+    /// <summary>Verifies every live entry once, including entries a cascade admitted.</summary>
+    public virtual void VerifyOwnership() { }
 
     /// <summary>
     /// Visits every entity of the type that is new, loaded or marked for deletion, handing each
@@ -125,10 +163,16 @@ internal abstract class EntityTracker<TEntity>
     protected EntityTracker(int flushRank)
         : base(flushRank) { }
 
+    /// <summary>Gets whether collection members require tenant ownership verification.</summary>
+    public abstract bool RequiresMembershipVerification { get; }
+
     /// <summary>Tracks an entity for insert. Adding the instance already tracked does nothing.</summary>
     /// <param name="entity">The entity.</param>
     /// <exception cref="InvalidOperationException">Another instance with the same identifier is tracked.</exception>
     public abstract void Add(TEntity entity);
+
+    /// <summary>Binds this session's mandatory ownership parameter, if mapped.</summary>
+    public abstract void BindTenant(ParameterSink sink);
 
     /// <summary>
     /// Marks an entity for deletion (ADR-0007, Decision 2): a loaded one is deleted by the next
@@ -164,6 +208,9 @@ internal abstract class EntityTracker<TEntity>
     /// instance holds its key (then <c>Add</c> reports the conflict); otherwise present or removed.
     /// </returns>
     public abstract EntityStanding StandingOf(TEntity entity);
+
+    /// <summary>Verifies collection ownership without admitting or filling the member.</summary>
+    public abstract void EnsureMembership(TEntity entity, string operation);
 
     /// <summary>
     /// Turns a query row into an entity (ADR-0006, Decision 8). It reads the key once and probes the
@@ -313,34 +360,62 @@ internal abstract class EntityTracker<TEntity, TId> : EntityTracker<TEntity>
 /// The tracker closed over the generated persistence: every call through
 /// <typeparamref name="TPersistence"/> is static, so its loops are monomorphic.
 /// </summary>
-internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
-    : EntityTracker<TEntity, TId>
+internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwnership>
+    : EntityTracker<TEntity, TId>,
+        ICollectionOwners
     where TEntity : class
     where TId : notnull, IEquatable<TId>
     where TSnapshot : struct
     where TPersistence : IEntityPersistence<TEntity, TId, TSnapshot>
+    where TOwnership : struct, IEntityOwnership<TEntity>
 {
+    private readonly TOwnership _ownership;
     private readonly EntityStatements _statements;
     private readonly AssociationLoaders _loaders;
     private readonly EntityEntryTable<TEntity, TId, TSnapshot> _entries = new();
     private readonly bool _hasCollections = TPersistence.Associations.HasCollections;
     private readonly bool _isVersioned = TPersistence.Shape.IsVersioned;
+    private readonly bool _isVersionGenerated = TPersistence.Shape.IsVersionGenerated;
 
     private StagedEntities<TEntity, TId, TSnapshot>? _staged;
     private int _pendingWrites;
+    private int _verifiedEntries;
+    private uint?[]? _returnedVersions;
 
-    public EntityTracker(EntityStatements statements, int flushRank, AssociationLoaders loaders)
+    public EntityTracker(
+        EntityStatements statements,
+        int flushRank,
+        AssociationLoaders loaders,
+        TOwnership ownership
+    )
         : base(flushRank)
     {
         _statements = statements;
         _loaders = loaders;
+        _ownership = ownership;
+
+        if (loaders.HasCollections)
+        {
+            loaders.BindOwners(this);
+        }
+
+        if (TPersistence.Shape.IsTenantScoped != ownership.ChecksRows)
+        {
+            throw new InvalidOperationException(
+                "A tenant-scoped shape requires an ownership tracker."
+            );
+        }
     }
 
     public override bool HasCollections => _hasCollections;
 
-    public override bool IsVersioned => _isVersioned;
+    public override bool HasCheckedRows => _isVersioned || _ownership.ChecksRows;
 
-    public override bool ChecksRows(WriteKind kind) => _isVersioned && kind != WriteKind.Insert;
+    public override bool RequiresMembershipVerification => _ownership.ChecksRows;
+
+    public override void BindTenant(ParameterSink sink) => _ownership.Bind(sink);
+
+    public override bool ChecksRows(WriteKind kind) => HasCheckedRows && kind != WriteKind.Insert;
 
     public override void VerifyAffected(in PendingWrite write, int affected)
     {
@@ -352,7 +427,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
         if (affected < 0)
         {
             throw new InvalidOperationException(
-                $"The database provider did not report the rows affected by the write of {typeof(TEntity)}, so its version cannot be checked. A provider must report affected rows for a versioned type (DatabaseProvider)."
+                $"The database provider did not report the rows affected by the write of {typeof(TEntity)}, so its tenant or version cannot be checked. A provider must report affected rows for a checked type (DatabaseProvider)."
             );
         }
 
@@ -360,6 +435,36 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
         {
             throw new StaleObjectStateException(typeof(TEntity), _entries.IdAt(write.Index));
         }
+    }
+
+    public override bool HasGeneratedVersion => _isVersionGenerated;
+
+    public override bool ReturnsVersion(WriteKind kind) =>
+        _isVersionGenerated && kind != WriteKind.Delete;
+
+    public override void VerifyReturnedVersion(
+        in PendingWrite write,
+        int affected,
+        bool returned,
+        uint version
+    )
+    {
+        if (!returned)
+        {
+            throw new InvalidOperationException(
+                $"The write of {typeof(TEntity)} returned no generated version (affected rows: {affected}), so its entity cannot learn the new version. The database or the dialect must return it: a dialect must render the RETURNING list of the statement (ADR-0016)."
+            );
+        }
+
+        var versions = _returnedVersions;
+
+        if (versions is null || write.Index >= versions.Length)
+        {
+            Array.Resize(ref versions, Math.Max(write.Index + 1, _entries.Count));
+            _returnedVersions = versions;
+        }
+
+        versions[write.Index] = version;
     }
 
     public override bool TryFind(TId id, out TEntity? entity)
@@ -379,12 +484,16 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
     public override void PrepareSelectById(TId id, DbCommand command, IParameterBinder binder)
     {
         command.CommandText = _statements.SelectById;
-        TPersistence.BindId(id, new ParameterSink(command.Parameters, binder));
+        var sink = new ParameterSink(command.Parameters, binder);
+
+        TPersistence.BindId(id, sink);
+        _ownership.Bind(sink);
     }
 
     public override TEntity? Load(DbDataReader reader, TId requestedId)
     {
         var columns = default(OrderedColumns);
+        _ownership.VerifyRow(reader, columns);
         var id = TPersistence.ReadId(reader, columns) ?? throw NullKey();
 
         // Get already probed requestedId, so only a different key needs a second probe.
@@ -409,6 +518,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
         out bool added
     )
     {
+        _ownership.VerifyRow(reader, columns);
         var id = TPersistence.ReadId(reader, columns) ?? throw NullKey();
 
         if (_entries.TryFindIndex(id, out var index))
@@ -436,6 +546,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
             ? open
             : throw new InvalidOperationException("No staging set is open for this query.");
 
+        _ownership.VerifyRow(reader, columns);
         var id = TPersistence.ReadId(reader, columns) ?? throw NullKey();
 
         if (_entries.TryFindIndex(id, out var index))
@@ -463,6 +574,12 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
             for (var index = 0; index < staged.Count; index++)
             {
                 var id = staged.At(index).Id;
+
+                _ownership.Ensure(
+                    staged.At(index).Entity,
+                    TenantAssignment.Verify,
+                    TenantOperations.Publish
+                );
 
                 if (_entries.TryFindIndex(id, out _))
                 {
@@ -493,18 +610,30 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
         {
             ThrowIfStaged(id, "add");
 
-            // Attached before the entry exists: attaching can refuse the entity (a list shared with
-            // another owner), and a refused Add must leave nothing tracked.
-            TPersistence.AttachLoaders(entity, _loaders, EntityOrigin.Added);
+            // The targets it holds may be new entities that wait for their own Add (ADR-0013,
+            // Decision 6); the flush ownership scan verifies them.
+            Admit(
+                entity,
+                EntityOrigin.Added,
+                TenantAssignment.AcceptUnset | TenantAssignment.AcceptPendingTargets,
+                TenantOperations.Add
+            );
+
             _entries.AddNew(id, entity);
 
             return;
         }
 
+        // The identity conflict first: another instance is not the tracked entity, so its
+        // ownership, set or not, is not what is wrong with this call.
         if (!ReferenceEquals(_entries.EntityAt(index), entity))
         {
             throw IsRemoved(_entries.StateAt(index)) ? MarkedForDeletion(id) : AlreadyTracked(id);
         }
+
+        // The tracked instance was admitted before, so nothing is filled again and a tenant that
+        // was cleared since is refused. The targets it holds may still wait for their own Add.
+        _ownership.Ensure(entity, TenantAssignment.AcceptPendingTargets, TenantOperations.Add);
 
         switch (_entries.StateAt(index))
         {
@@ -536,6 +665,17 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
         {
             throw AlreadyTracked(id);
         }
+
+        // A Delete that only takes back a pending Add writes nothing, so a target that still waits
+        // for its own Add does not matter (ADR-0013, Decision 6). One that returns to a DELETE of an
+        // unseen row, or deletes a loaded one, is verified in full.
+        _ownership.Ensure(
+            entity,
+            TakesBackPendingAdd(index)
+                ? TenantAssignment.AcceptPendingTargets
+                : TenantAssignment.Verify,
+            TenantOperations.Delete
+        );
 
         switch (_entries.StateAt(index))
         {
@@ -583,6 +723,38 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
         };
     }
 
+    public override void EnsureMembership(TEntity entity, string operation) =>
+        _ownership.Ensure(entity, TenantAssignment.Verify, operation);
+
+    public override void BeginFlush() => _verifiedEntries = 0;
+
+    public override void VerifyOwnership() => VerifyOwnershipThrough(_entries.Count);
+
+    private void VerifyOwnershipThrough(int count)
+    {
+        if (!_ownership.ChecksRows)
+        {
+            return;
+        }
+
+        for (; _verifiedEntries < count; _verifiedEntries++)
+        {
+            if (
+                _entries.StateAt(_verifiedEntries)
+                is EntryState.New
+                    or EntryState.Loaded
+                    or EntryState.Removed
+            )
+            {
+                _ownership.Ensure(
+                    _entries.EntityAt(_verifiedEntries),
+                    TenantAssignment.Verify,
+                    TenantOperations.Flush
+                );
+            }
+        }
+    }
+
     public override void CascadeCollections(CollectionCascadePass pass)
     {
         for (var index = 0; index < _entries.Count; index++)
@@ -612,6 +784,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
                 _ => CascadeMode.Loaded,
             };
 
+            VerifyOwnershipThrough(index + 1);
             TPersistence.CascadeCollections(entity, pass.Enter(entity, mode, _loaders));
         }
     }
@@ -656,6 +829,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
     )
     {
         var entity = _entries.EntityAt(write.Index);
+        _ownership.Ensure(entity, TenantAssignment.Verify, TenantOperations.WriteBinding);
         var sink = new ParameterSink(parameters, binder);
 
         switch (write.Kind)
@@ -666,6 +840,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
                 return _statements.Insert;
             case WriteKind.Update:
                 TPersistence.BindUpdate(entity, write.Changes, sink);
+                _ownership.Bind(sink);
 
                 return _statements.Update(write.Changes);
             case WriteKind.Delete:
@@ -673,6 +848,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
                 // and Forget clears the entity, which is why the table stores the id.
                 TPersistence.BindId(_entries.IdAt(write.Index), sink);
                 TPersistence.BindVersion(entity, sink);
+                _ownership.Bind(sink);
 
                 return _statements.Delete;
             default:
@@ -686,11 +862,14 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
 
     public override void AcceptWrites()
     {
+        RequireReturnedVersions();
+
         for (var index = 0; _pendingWrites > 0 && index < _entries.Count; index++)
         {
             switch (_entries.StateAt(index))
             {
                 case EntryState.Inserting:
+                    AcceptReturnedVersion(index);
                     _entries.MarkLoaded(index, TPersistence.Capture(_entries.EntityAt(index)));
                     _pendingWrites--;
 
@@ -699,6 +878,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
                     // The row now holds the next version: the entity moves to it before the
                     // snapshot, so the next update checks the value the database has (ADR-0010).
                     TPersistence.AdvanceVersion(_entries.EntityAt(index));
+                    AcceptReturnedVersion(index);
                     _entries.MarkLoaded(index, TPersistence.Capture(_entries.EntityAt(index)));
                     _pendingWrites--;
 
@@ -712,6 +892,105 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
         }
     }
 
+    bool ICollectionOwners.Tracks(object owner) =>
+        owner is TEntity entity
+        && _entries.TryFindIndex(TPersistence.IdOf(entity), out var index)
+        && ReferenceEquals(_entries.EntityAt(index), entity);
+
+    int ICollectionOwners.Collect<TChild>(
+        CollectionFieldReader field,
+        CollectionLoader<TChild> loader,
+        object touched,
+        int mark,
+        int limit,
+        List<object> owners
+    )
+    {
+        var index = mark;
+
+        for (; index < _entries.Count && owners.Count < limit; index++)
+        {
+            if (_entries.StateAt(index) == EntryState.Gone)
+            {
+                continue;
+            }
+
+            var entity = _entries.EntityAt(index);
+
+            if (
+                ReferenceEquals(entity, touched)
+                || !_entries.IdAt(index).Equals(TPersistence.IdOf(entity))
+                || field.Read(entity) is not PersistentBag<TChild> { IsInitialized: false } bag
+                || !ReferenceEquals(bag.Loader, loader)
+                || !ReferenceEquals(bag.Owner, entity)
+                || !_ownership.IsOwned(entity)
+            )
+            {
+                continue;
+            }
+
+            owners.Add(entity);
+        }
+
+        return index;
+    }
+
+    /// <summary>
+    /// Checks, before any entry of this type is settled, that every insert and update about to be
+    /// accepted has the version its write returned: a write without it threw before the flush was
+    /// accepted, so a missing one is a defect of the execution. Reporting it first keeps this type's
+    /// entries as they were, instead of half of them loaded and half pending after the commit.
+    /// </summary>
+    private void RequireReturnedVersions()
+    {
+        if (!_isVersionGenerated)
+        {
+            return;
+        }
+
+        for (var index = 0; _pendingWrites > 0 && index < _entries.Count; index++)
+        {
+            if (
+                _entries.StateAt(index) is EntryState.Inserting or EntryState.Updating
+                && !HasReturnedVersion(index)
+            )
+            {
+                throw new InvalidOperationException(
+                    $"A write of {typeof(TEntity)} was accepted without the generated version it returned: the execution that sent it did not read versions (ADR-0016)."
+                );
+            }
+        }
+    }
+
+    private bool HasReturnedVersion(int index) =>
+        _returnedVersions is { } versions && index < versions.Length && versions[index] is not null;
+
+    /// <summary>
+    /// A generated version moves to the value its accepted write returned, before the snapshot, and
+    /// the slot is emptied so a later flush can never take it for its own.
+    /// </summary>
+    private void AcceptReturnedVersion(int index)
+    {
+        if (!_isVersionGenerated)
+        {
+            return;
+        }
+
+        var versions = _returnedVersions!;
+
+        TPersistence.AcceptGeneratedVersion(_entries.EntityAt(index), versions[index]!.Value);
+        versions[index] = null;
+    }
+
+    /// <summary>Empties the slot of a write that was returned to pending: its value belongs to a flush that failed.</summary>
+    private void ForgetReturnedVersion(int index)
+    {
+        if (_returnedVersions is { } versions && index < versions.Length)
+        {
+            versions[index] = null;
+        }
+    }
+
     public override void RejectWrites()
     {
         for (var index = 0; _pendingWrites > 0 && index < _entries.Count; index++)
@@ -721,6 +1000,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
             if (state is EntryState.Inserting or EntryState.Updating or EntryState.Deleting)
             {
                 _entries.SetState(index, StateBefore(state));
+                ForgetReturnedVersion(index);
                 _pendingWrites--;
             }
         }
@@ -814,15 +1094,46 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence>
         // The delete cascade reads the collections of an instance this session did not hydrate: they
         // are uninitialized, so it loads the children the database holds by the owner's key whatever
         // the domain's list held, and a bag of another session is replaced by one of this session, so
-        // the cascade never loads through, or mutates, a session that is not this one. Attached
-        // before the entry exists, because attaching can refuse the entity (a list shared with
-        // another owner), and a refused Delete must leave nothing tracked.
-        TPersistence.AttachLoaders(entity, _loaders, EntityOrigin.Unseen);
+        // the cascade never loads through, or mutates, a session that is not this one.
+        //
+        // The caller may know only the identifier, so an unset tenant is accepted and becomes the
+        // session's: the DELETE binds the session's tenant and checks the row it affected, so the
+        // row of another tenant is never deleted (ADR-0013, Decision 6). A target it holds must
+        // already be owned: a delete waits for no Add.
+        Admit(entity, EntityOrigin.Unseen, TenantAssignment.AcceptUnset, TenantOperations.Delete);
 
         var index = _entries.AddRemoved(id, entity, default);
 
         _entries.MarkUnseen(index);
     }
+
+    /// <summary>
+    /// Admits an instance the session does not track, before its entry exists, in the one order
+    /// that keeps a refusal harmless (ADR-0013, Decision 4): ownership is checked, which writes
+    /// nothing, so an entity of another tenant is refused before its bags are adopted; the loaders
+    /// are attached, which can refuse the entity too (a list shared with another owner); and only
+    /// then is an unset tenant filled, which refuses nothing. A refused Add or Delete therefore
+    /// tracks nothing and fills nothing.
+    /// </summary>
+    /// <param name="entity">The instance.</param>
+    /// <param name="origin">How the instance reaches the session: added, or deleted unseen.</param>
+    /// <param name="accepted">What the check accepts as not owned yet; it includes an unset tenant on the instance.</param>
+    /// <param name="operation">The operation, for ownership diagnostics.</param>
+    private void Admit(
+        TEntity entity,
+        EntityOrigin origin,
+        TenantAssignment accepted,
+        string operation
+    )
+    {
+        _ownership.Ensure(entity, accepted, operation);
+        TPersistence.AttachLoaders(entity, _loaders, origin);
+        _ownership.Fill(entity);
+    }
+
+    /// <summary>Whether a Delete of the entry only cancels an Add that was never flushed.</summary>
+    private bool TakesBackPendingAdd(int index) =>
+        _entries.StateAt(index) == EntryState.New && !_entries.IsUnseen(index);
 
     /// <summary>
     /// Takes back the insert of a new entry. An entry that is new only because a delete of an

@@ -30,7 +30,7 @@ public sealed class OrderPersistenceTests
         var shape = OrderContract.Shape;
 
         // String comparison instead of IsEquivalentTo, which is not AOT-compatible.
-        await Assert.That(shape.Table).IsEqualTo("orders");
+        await Assert.That(shape.Table == TableName.From("orders")).IsTrue();
 
         await Assert
             .That(string.Join(",", shape.Columns.ToArray()))

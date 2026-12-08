@@ -19,6 +19,15 @@ namespace Torpor.Samples.Tests.Sessions.Fakes;
 /// </summary>
 internal sealed class HookedOrderPersistence : IEntityPersistence<Order, OrderId, OrderSnapshot>
 {
+    public static void FillTenant(Order entity, Guid tenant) { }
+
+    public static void EnsureTenant(
+        Order entity,
+        Guid tenant,
+        TenantAssignment assignment,
+        string operation
+    ) { }
+
     private static readonly AsyncLocal<Action?> Hook = new();
     private static readonly AsyncLocal<Action?> BindHook = new();
     private static readonly AsyncLocal<Action?> UpdateHook = new();
@@ -105,6 +114,9 @@ internal sealed class HookedOrderPersistence : IEntityPersistence<Order, OrderId
     public static void AdvanceVersion(Order entity) =>
         Generated<OrderPersistence>.AdvanceVersion(entity);
 
+    public static void AcceptGeneratedVersion(Order entity, uint version) =>
+        Generated<OrderPersistence>.AcceptGeneratedVersion(entity, version);
+
     public static void AttachLoaders(
         Order entity,
         AssociationLoaders loaders,
@@ -149,6 +161,9 @@ internal sealed class HookedOrderPersistence : IEntityPersistence<Order, OrderId
             TPersistence.BindVersion(entity, sink);
 
         public static void AdvanceVersion(Order entity) => TPersistence.AdvanceVersion(entity);
+
+        public static void AcceptGeneratedVersion(Order entity, uint version) =>
+            TPersistence.AcceptGeneratedVersion(entity, version);
 
         public static void AttachLoaders(
             Order entity,

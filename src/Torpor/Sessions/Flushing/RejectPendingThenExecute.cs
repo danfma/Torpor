@@ -42,6 +42,8 @@ internal sealed class RejectPendingThenExecute : QueryExecution
 
     private static void ThrowIfPending(IFlushTarget target)
     {
+        target.VerifyStreamOwnership();
+
         if (target.HasPendingWrites())
         {
             throw new InvalidOperationException(

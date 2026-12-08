@@ -15,10 +15,10 @@ namespace Torpor.Sql.Providers;
 /// </summary>
 /// <remarks>
 /// A driver must report the rows a statement affected (<c>ExecuteNonQuery</c>, and
-/// <c>DbBatchCommand.RecordsAffected</c> in a batch) for the update and delete of a versioned
-/// entity type, whose version is checked against that count (ADR-0010, Decision 3). A driver that
+/// <c>DbBatchCommand.RecordsAffected</c> in a batch) for the update and delete of a versioned or
+/// tenant-scoped entity type (ADR-0010/0013). A driver that
 /// reports -1 breaks the contract and the write throws <see cref="InvalidOperationException"/>
-/// rather than skip the check. Unversioned entities never look at the count.
+/// rather than skip the check. Only unversioned global entities ignore the count.
 /// </remarks>
 public sealed record DatabaseProvider
 {
@@ -85,6 +85,14 @@ public sealed record DatabaseProvider
         get => _failureClassifier;
         init => _failureClassifier = Required(value);
     }
+
+    /// <summary>
+    /// Tells whether this provider can execute the SQL compiled for <paramref name="template"/>:
+    /// the same dialect and binder instances (the placeholder style belongs to the binder), not
+    /// merely equal types. The one definition of route compatibility (ADR-0013, Decision 2).
+    /// </summary>
+    internal bool ExecutesSqlCompiledFor(DatabaseProvider template) =>
+        ReferenceEquals(Dialect, template.Dialect) && ReferenceEquals(Binder, template.Binder);
 
     private static T Required<T>(
         T value,

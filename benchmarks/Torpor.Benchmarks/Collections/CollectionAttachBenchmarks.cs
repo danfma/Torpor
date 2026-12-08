@@ -11,6 +11,7 @@ using Torpor.Benchmarks.Hydration;
 using Torpor.Sessions;
 using Torpor.Sessions.Associations;
 using Torpor.Sessions.Loading;
+using Torpor.Sessions.Tracking;
 using Torpor.Sql;
 using Torpor.Sql.Dialects;
 using Torpor.Sql.Syntax;
@@ -99,7 +100,14 @@ public class CollectionAttachBenchmarks : IDisposable
             order.Associations,
             new CollectionSupport(
                 statements.CollectionSelects,
-                new CollectionOwnerKey<Order, OrderId, OrderSnapshot, OrderPersistence>()
+                statements.CollectionArraySelects,
+                new CollectionOwnerKey<
+                    Order,
+                    OrderId,
+                    OrderSnapshot,
+                    OrderPersistence,
+                    NoOwnership<Order>
+                >(new NoOwnership<Order>())
             )
         );
     }
@@ -108,6 +116,12 @@ public class CollectionAttachBenchmarks : IDisposable
     private sealed class NoLoaderSession : ILoaderSession
     {
         public bool IsDisposed => false;
+
+        public Torpor.Sessions.MultiTenancy.TenantIdentifier? TenantIdentifier => null;
+
+        public void EnsureChild<TChild>(TChild child)
+            where TChild : class =>
+            throw new NotSupportedException("The benchmark never loads a collection.");
 
         public TEntity? Get<TEntity, TId>(TId id)
             where TEntity : class
@@ -118,6 +132,20 @@ public class CollectionAttachBenchmarks : IDisposable
             string select,
             ICollectionOwnerKey ownerKey,
             object owner
+        )
+            where TChild : class =>
+            throw new NotSupportedException("The benchmark never loads a collection.");
+
+        public void ThrowIfCannotLoad() =>
+            throw new NotSupportedException("The benchmark never loads a collection.");
+
+        public List<TChild>[] ReadChildrenBatch<TChild>(CollectionBatchRequest request)
+            where TChild : class =>
+            throw new NotSupportedException("The benchmark never loads a collection.");
+
+        public ValueTask<List<TChild>[]> ReadChildrenBatchAsync<TChild>(
+            CollectionBatchRequest request,
+            CancellationToken cancellationToken
         )
             where TChild : class =>
             throw new NotSupportedException("The benchmark never loads a collection.");

@@ -43,3 +43,22 @@ TORP0037 | Torpor.Mapping | Error | Two collections name the same child back-ref
 TORP0038 | Torpor.Mapping | Error | The version is not a plain int or long
 TORP0039 | Torpor.Mapping | Error | More than one Version
 TORP0040 | Torpor.Mapping | Error | Generated column member conflicts
+TORP0041 | Torpor.Mapping | Error | Invalid TenantId type or converter
+TORP0042 | Torpor.Mapping | Error | More than one TenantId
+TORP0043 | Torpor.Mapping | Error | Global-to-tenant association
+TORP0044 | Torpor.Mapping | Error | More than one Schema
+TORP0045 | Torpor.Projections | Error | AliasToBean type argument is not concrete
+TORP0046 | Torpor.Projections | Error | AliasToBean is referenced without being called
+TORP0047 | Torpor.Projections | Error | AliasToBean call cannot be intercepted
+TORP0048 | Torpor.Projections | Error | Projected type is not accessible to the generated code
+TORP0049 | Torpor.Projections | Error | Projected type is abstract
+TORP0050 | Torpor.Projections | Error | Projected type has no public constructor
+TORP0051 | Torpor.Projections | Error | Projected type is not a class
+TORP0052 | Torpor.Projections | Error | Projected type has more than one candidate constructor
+TORP0053 | Torpor.Projections | Error | Two members accept the same column name
+TORP0054 | Torpor.Projections | Error | Member nullability is unknown
+TORP0055 | Torpor.Projections | Error | Required member is not public
+TORP0056 | Torpor.Mapping | Error | Invalid generated version
+TORP0057 | Torpor.Mapping | Error | A system column is mapped as a writable column
+TORP0058 | Torpor.Mapping | Error | The version Generated argument is not a constant of VersionGeneration
+TORP0059 | Torpor.Mapping | Error | The OneToMany BatchSize is not a constant of at least 1

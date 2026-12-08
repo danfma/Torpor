@@ -348,6 +348,12 @@ public class NpgsqlRowBenchmarks : IDisposable
     {
         public bool IsDisposed => false;
 
+        public Torpor.Sessions.MultiTenancy.TenantIdentifier? TenantIdentifier => null;
+
+        public void EnsureChild<TChild>(TChild child)
+            where TChild : class =>
+            throw new NotSupportedException("This session loads no collection.");
+
         public TEntity? Get<TEntity, TId>(TId id)
             where TEntity : class
             where TId : notnull, IEquatable<TId> =>
@@ -357,6 +363,20 @@ public class NpgsqlRowBenchmarks : IDisposable
             string select,
             ICollectionOwnerKey ownerKey,
             object owner
+        )
+            where TChild : class =>
+            throw new NotSupportedException("This session loads no collection.");
+
+        public void ThrowIfCannotLoad() =>
+            throw new NotSupportedException("This session loads no collection.");
+
+        public List<TChild>[] ReadChildrenBatch<TChild>(CollectionBatchRequest request)
+            where TChild : class =>
+            throw new NotSupportedException("This session loads no collection.");
+
+        public ValueTask<List<TChild>[]> ReadChildrenBatchAsync<TChild>(
+            CollectionBatchRequest request,
+            CancellationToken cancellationToken
         )
             where TChild : class =>
             throw new NotSupportedException("This session loads no collection.");

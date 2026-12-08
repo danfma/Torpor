@@ -97,6 +97,17 @@ internal sealed class ReferenceMemberWriter(MemberMap member) : IMemberWriter, I
             $"{ProbeField}(problems, {targetId}, static () => {{ _ = {Accessor(ReferenceTargetId)}(null!); }});"
         );
 
+        if (Reference.TargetTenant is { } tenant)
+        {
+            var targetTenant = GeneratedSyntax.Literal(
+                $"field {tenant.FieldName} ({tenant.FieldType}) of {Reference.TargetDisplay}, the tenant of {member.Description}"
+            );
+
+            code.Line(
+                $"{ProbeField}(problems, {targetTenant}, static () => {{ _ = {Accessor("TargetTenant")}(null!); }});"
+            );
+        }
+
         // The struct's private layout: one probe per field, so a mismatch names the field.
         foreach (var layoutField in LayoutFields)
         {
@@ -135,6 +146,54 @@ internal sealed class ReferenceMemberWriter(MemberMap member) : IMemberWriter, I
         code.Line(
             $"public static extern ref {TargetId.FieldType} {Name}{ReferenceTargetId}({TargetId.DeclaringType} target);"
         );
+
+        if (Reference.TargetTenant is { } tenant)
+        {
+            code.Line();
+            code.Line(GeneratedSyntax.FieldAccessorAttribute(tenant.FieldName));
+            code.Line(
+                $"public static extern ref {tenant.FieldType} {Name}TargetTenant({tenant.DeclaringType} target);"
+            );
+        }
+    }
+
+    /// <summary>
+    /// Checks a held target without forcing an id-only reference to load. A target whose tenant is
+    /// still unset is a new entity that was not admitted yet: an Add accepts it
+    /// (<c>AcceptPendingTargets</c>), so the order of the Add calls does not matter, and every
+    /// other check refuses it, so the flush ownership scan fails closed when the target was never
+    /// admitted (ADR-0013, Decision 6).
+    /// </summary>
+    public void WriteTenantVerification(CodeWriter code)
+    {
+        if (Reference.TargetTenant is not { } tenant)
+        {
+            return;
+        }
+
+        var access = $"{Accessor("TargetTenant")}(target)";
+
+        var provider = tenant.Columns[0].Conversion is { } conversion
+            ? $"{ToProvider}<{conversion.Converter}, {conversion.Domain}, {conversion.Provider}>({access})"
+            : access;
+
+        var unset =
+            $"{GeneratedSyntax.EqualityComparer}<{tenant.FieldType}>.Default.Equals({access}, default!)";
+
+        code.Open("");
+        code.Line($"ref var reference = ref {Accessor()}(entity);");
+        code.Open(
+            $"if (reference.{LazyRefLayout.IsLoadedProperty} && reference.{LazyRefLayout.ValueProperty} is {{ }} target)"
+        );
+        code.Open(
+            $"if ({unset} ? (assignment & {TorporRuntime.AcceptPendingTargets}) == 0 : {provider} != tenant)"
+        );
+        code.Line(
+            $"throw new {TorporRuntime.TenantMismatchException}(typeof({Reference.TargetType}), {Accessor(ReferenceTargetId)}(target), operation);"
+        );
+        code.Close();
+        code.Close();
+        code.Close();
     }
 
     /// <summary>

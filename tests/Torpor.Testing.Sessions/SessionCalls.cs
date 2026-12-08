@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Sessions;
@@ -19,6 +20,24 @@ public static class SessionCalls
         api == SessionApi.Sync
             ? session.Get<TEntity, TId>(id)
             : await session.GetAsync<TEntity, TId>(id, cancellationToken);
+
+    public static async ValueTask Initialize<TElement>(
+        this ISession session,
+        SessionApi api,
+        IEnumerable<TElement> collection,
+        CancellationToken cancellationToken = default
+    )
+        where TElement : class
+    {
+        if (api == SessionApi.Sync)
+        {
+            session.Initialize(collection);
+
+            return;
+        }
+
+        await session.InitializeAsync(collection, cancellationToken);
+    }
 
     public static async ValueTask Flush(
         this ISession session,

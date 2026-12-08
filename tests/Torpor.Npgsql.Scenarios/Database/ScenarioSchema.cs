@@ -72,6 +72,16 @@ internal static class ScenarioSchema
                 + TopicsDdl
                 + "\n"
                 + AlbumsDdl
+                + "\n"
+                + Tenancy.TenantScenarios.Ddl
+                + "\n"
+                + Modules.SchemaScenarios.Ddl
+                + "\n"
+                + RowSecurity.RowSecurityScenarios.Ddl
+                + "\n"
+                + Trees.SelfReferenceScenarios.Ddl
+                + "\n"
+                + RowVersions.RowVersionScenarios.Ddl
         );
 
         await command.ExecuteNonQueryAsync();

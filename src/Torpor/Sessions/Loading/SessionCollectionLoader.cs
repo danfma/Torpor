@@ -10,7 +10,8 @@ namespace Torpor.Sessions.Loading;
 /// <summary>
 /// The loader of one collection edge in one session (ADR-0009, Decision 3): it selects the children
 /// by foreign key through the session's tracked entity path, so every row joins the identity map
-/// and a child that is already tracked is returned as it is.
+/// and a child that is already tracked is returned as it is. When the edge has a batch size it also
+/// loads the collections of other tracked owners in the same statement (ADR-0017, Decision 3).
 /// </summary>
 /// <typeparam name="TChild">The member entity.</typeparam>
 internal sealed class SessionCollectionLoader<TChild> : CollectionLoader<TChild>
@@ -19,19 +20,32 @@ internal sealed class SessionCollectionLoader<TChild> : CollectionLoader<TChild>
     private readonly ICollectionSource _source;
     private readonly ICollectionOwnerKey _ownerKey;
     private readonly string _select;
+    private readonly string _arraySelect;
+    private readonly string _foreignKeyColumn;
+    private readonly BatchSize _batchSize;
+    private readonly CollectionFieldReader _field;
+    private readonly ICollectionOwners? _owners;
+
+    private int _mark;
 
     public SessionCollectionLoader(
         ICollectionSource source,
         Type ownerType,
         OneToManyEdge edge,
-        string select,
-        ICollectionOwnerKey ownerKey
+        CollectionSupport support,
+        int index,
+        ICollectionOwners? owners
     )
         : base(ownerType, edge.Collection, edge.Cascade)
     {
         _source = source;
-        _select = select;
-        _ownerKey = ownerKey;
+        _select = support.Selects[index];
+        _arraySelect = support.ArraySelects[index];
+        _ownerKey = support.OwnerKey;
+        _foreignKeyColumn = edge.ForeignKeyColumn;
+        _batchSize = edge.BatchSize;
+        _field = edge.Field;
+        _owners = owners;
     }
 
     internal override bool IsLoadedBy(object session) => ReferenceEquals(_source, session);
@@ -48,7 +62,40 @@ internal sealed class SessionCollectionLoader<TChild> : CollectionLoader<TChild>
     {
         ThrowIfDisconnected(owner);
 
-        return _source.ReadChildren<TChild>(_select, _ownerKey, owner);
+        if (!_batchSize.Batches)
+        {
+            return _source.ReadChildren<TChild>(_select, _ownerKey, owner);
+        }
+
+        _source.ThrowIfCannotLoad();
+
+        var batch = Gather(owner);
+
+        if (batch.Owners.Count == 0)
+        {
+            var alone = _source.ReadChildren<TChild>(_select, _ownerKey, owner);
+
+            _mark = batch.NextMark;
+
+            return alone;
+        }
+
+        var rows = _source.ReadChildrenBatch<TChild>(Request(owner, batch));
+
+        return Distribute(rows, batch);
+    }
+
+    internal override void EnsurePending(IList<TChild>? members)
+    {
+        if (members is null)
+        {
+            return;
+        }
+
+        foreach (var member in members)
+        {
+            _source.EnsureChild(member);
+        }
     }
 
     internal override ValueTask<IList<TChild>> LoadAsync(
@@ -61,9 +108,87 @@ internal sealed class SessionCollectionLoader<TChild> : CollectionLoader<TChild>
             return ValueTask.FromException<IList<TChild>>(Disposed(owner));
         }
 
-        return _source.ReadChildrenAsync<TChild>(_select, _ownerKey, owner, cancellationToken);
+        return _batchSize.Batches
+            ? LoadBatchedAsync(owner, cancellationToken)
+            : _source.ReadChildrenAsync<TChild>(_select, _ownerKey, owner, cancellationToken);
     }
+
+    private async ValueTask<IList<TChild>> LoadBatchedAsync(
+        object owner,
+        CancellationToken cancellationToken
+    )
+    {
+        _source.ThrowIfCannotLoad();
+
+        var batch = Gather(owner);
+
+        if (batch.Owners.Count == 0)
+        {
+            var alone = await _source
+                .ReadChildrenAsync<TChild>(_select, _ownerKey, owner, cancellationToken)
+                .ConfigureAwait(false);
+
+            _mark = batch.NextMark;
+
+            return alone;
+        }
+
+        var rows = await _source
+            .ReadChildrenBatchAsync<TChild>(Request(owner, batch), cancellationToken)
+            .ConfigureAwait(false);
+
+        return Distribute(rows, batch);
+    }
+
+    /// <summary>Finds the other collections to load with the touched one, from the edge's mark.</summary>
+    private Batch Gather(object touched)
+    {
+        var owners = new List<object>();
+
+        // A touched owner the session does not track as itself loads alone, through the unchanged path.
+        if (_owners is null || !_owners.Tracks(touched))
+        {
+            return new Batch(owners, _mark);
+        }
+
+        var next = _owners.Collect(_field, this, touched, _mark, _batchSize.Value - 1, owners);
+
+        // A candidate whose queued members fail the ownership check is left out, never an error.
+        for (var i = owners.Count - 1; i >= 0; i--)
+        {
+            try
+            {
+                BagOf(owners[i]).EnsureQueuedPending();
+            }
+            catch (TenantMismatchException)
+            {
+                owners.RemoveAt(i);
+            }
+        }
+
+        return new Batch(owners, next);
+    }
+
+    private CollectionBatchRequest Request(object touched, Batch batch) =>
+        new(_arraySelect, _foreignKeyColumn, _ownerKey, touched, batch.Owners);
+
+    /// <summary>Gives each other owner's bag its rows, empty when it has none, then the touched owner its own.</summary>
+    private List<TChild> Distribute(List<TChild>[] rows, Batch batch)
+    {
+        for (var i = 0; i < batch.Owners.Count; i++)
+        {
+            BagOf(batch.Owners[i]).FillLoaded(rows[i + 1]);
+        }
+
+        _mark = batch.NextMark;
+
+        return rows[0];
+    }
+
+    private PersistentBag<TChild> BagOf(object owner) => (PersistentBag<TChild>)_field.Read(owner)!;
 
     private LazyInitializationException Disposed(object owner) =>
         new(typeof(TChild), Collection, _ownerKey.Identify(owner), OwnerType);
+
+    private readonly record struct Batch(List<object> Owners, int NextMark);
 }

@@ -18,10 +18,25 @@ internal static class TorporRuntime
 
     public const string EntityShape = "global::Torpor.Sql.EntityShape";
 
+    public const string TableName = "global::Torpor.Sql.TableName";
+
+    public const string TenantAssignment = "global::Torpor.Sessions.TenantAssignment";
+
+    public const string AcceptUnsetTenant = TenantAssignment + ".AcceptUnset";
+
+    public const string AcceptPendingTargets = TenantAssignment + ".AcceptPendingTargets";
+
+    public const string TenantMismatchException = "global::Torpor.Sessions.TenantMismatchException";
+
     public const string EntityAssociations =
         "global::Torpor.Sessions.Associations.EntityAssociations";
 
     public const string ManyToOneEdge = "global::Torpor.Sessions.Associations.ManyToOneEdge";
+
+    public const string BatchSize = "global::Torpor.Sessions.Associations.BatchSize";
+
+    public const string CollectionFieldReader =
+        "global::Torpor.Sessions.Associations.CollectionFieldReader";
 
     public const string OneToManyEdge = "global::Torpor.Sessions.Associations.OneToManyEdge";
 

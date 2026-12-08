@@ -6,6 +6,8 @@
     <!-- Published and run as Native AOT in CI (ci.yml job npgsql-aot, through scripts/test-npgsql-aot.sh). -->
     <PublishAot>true</PublishAot>
     <IsPackable>false</IsPackable>
+    <!-- In a real application the Torpor package's targets add this (ADR-0006, Decision 7). -->
+    <InterceptorsNamespaces>$(InterceptorsNamespaces);Torpor.Generated</InterceptorsNamespaces>
   </PropertyGroup>
 
   <ItemGroup>
@@ -17,5 +19,10 @@
     <ProjectReference Include="..\Ordering.Persistence\Ordering.Persistence.csproj" />
     <ProjectReference Include="..\..\..\src\Torpor.Npgsql\Torpor.Npgsql.csproj" />
     <ProjectReference Include="..\..\..\src\Torpor.Hosting\Torpor.Hosting.csproj" />
+    <ProjectReference
+      Include="..\..\..\src\Torpor.Generators\Torpor.Generators.csproj"
+      OutputItemType="Analyzer"
+      ReferenceOutputAssembly="false"
+    />
   </ItemGroup>
 </Project>

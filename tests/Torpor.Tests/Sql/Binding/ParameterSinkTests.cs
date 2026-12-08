@@ -51,6 +51,9 @@ public sealed class ParameterSinkTests
         public void AddNull<T>(DbParameterCollection parameters)
             where T : notnull => Record("AddNull", typeof(T));
 
+        public void AddArray<T>(DbParameterCollection parameters, T[] values)
+            where T : notnull => Record("AddArray", typeof(T));
+
         private void Record(string call, Type type) =>
             _calls += (_calls.Length == 0 ? "" : ",") + call + ":" + type.Name;
     }

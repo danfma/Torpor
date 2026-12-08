@@ -14,4 +14,7 @@ internal sealed class NoopBinder : IParameterBinder
 
     public void AddNull<T>(DbParameterCollection parameters)
         where T : notnull { }
+
+    public void AddArray<T>(DbParameterCollection parameters, T[] values)
+        where T : notnull { }
 }

@@ -32,6 +32,8 @@ public sealed class AssociationLoaders : ICollectionLoaders
     private readonly EntityAssociations _associations;
     private readonly CollectionSupport? _support;
 
+    private ICollectionOwners? _owners;
+
     private AssociationLoaders(
         ILoaderSession? session,
         Type owner,
@@ -47,6 +49,9 @@ public sealed class AssociationLoaders : ICollectionLoaders
         _collections =
             associations.OneToMany.Length == 0 ? [] : new object?[associations.OneToMany.Length];
     }
+
+    /// <summary>Tells the loaders which tracker holds the owners they batch over; the tracker calls it as it is created.</summary>
+    internal void BindOwners(ICollectionOwners owners) => _owners = owners;
 
     /// <summary>Gets whether the entity type has collection edges: the session's pass over its entities is needed.</summary>
     internal bool HasCollections => _collections.Length > 0;
@@ -122,8 +127,9 @@ public sealed class AssociationLoaders : ICollectionLoaders
             session,
             _owner,
             edge,
-            support.Selects[index],
-            support.OwnerKey
+            support,
+            index,
+            _owners
         );
 
         _collections[index] = loader;

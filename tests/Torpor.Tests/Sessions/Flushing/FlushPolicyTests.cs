@@ -164,7 +164,7 @@ public sealed class FlushPolicyTests
                 "The session has pending changes and no transaction: call Flush() or open a transaction before streaming."
             );
 
-        await Assert.That(target.Calls).IsEqualTo("has-pending");
+        await Assert.That(target.Calls).IsEqualTo("verify-stream-ownership,has-pending");
     }
 
     [Test]
@@ -177,7 +177,7 @@ public sealed class FlushPolicyTests
         var scoped = await Before(RejectPendingThenExecute.Instance, target, asynchronous);
 
         await Assert.That(scoped).IsFalse();
-        await Assert.That(target.Calls).IsEqualTo("has-pending");
+        await Assert.That(target.Calls).IsEqualTo("verify-stream-ownership,has-pending");
     }
 
     private static async ValueTask<bool> Before(

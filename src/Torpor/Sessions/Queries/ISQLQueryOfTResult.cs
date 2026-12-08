@@ -7,7 +7,8 @@ namespace Torpor.Sessions.Queries;
 
 /// <summary>
 /// A native SQL query whose rows are read as <typeparamref name="TResult"/>, returned by
-/// <see cref="ISQLQuery.AddEntity{TEntity}"/>. It runs once, like <see cref="ISQLQuery"/>, under the
+/// <see cref="ISQLQuery.AddEntity{TEntity}"/> or
+/// <see cref="ISQLQuery.SetResultTransformer{TResult}"/>. It runs once, like <see cref="ISQLQuery"/>, under the
 /// same flushing and failure rules.
 /// </summary>
 /// <remarks>
@@ -18,6 +19,14 @@ namespace Torpor.Sessions.Queries;
 /// call succeeded (every row read and, when writes were flushed with it, the implicit transaction
 /// committed): a call that fails tracks none of them. While the call reads, adding another
 /// instance with the key of a row it read throws.
+/// </para>
+/// <para>
+/// <b>Transformed results.</b> Each row gives a new instance the session does not track. The
+/// result's columns are matched to the type's members before the first row: a column no member
+/// accepts, two columns of one member, and a needed member without a column throw
+/// <see cref="InvalidOperationException"/>, and so does an SQL NULL read into a non-nullable
+/// member. A member the factory cannot read (a component, or a type two converters claim) throws
+/// from the call, before any flush or I/O.
 /// </para>
 /// <para>
 /// The usage errors (a second execution, an unusable session) throw from the call itself, also
@@ -58,7 +67,9 @@ public interface ISQLQuery<TResult>
     /// <c>UniqueResult</c> does; it reads until a different instance or the end.
     /// </remarks>
     /// <returns>The result, or <see langword="null"/>.</returns>
-    /// <exception cref="NonUniqueResultException">Two rows gave different results.</exception>
+    /// <exception cref="NonUniqueResultException">
+    /// Two rows gave different results; for a transformed query, any second row.
+    /// </exception>
     /// <exception cref="InvalidOperationException">See <see cref="List"/>.</exception>
     /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
     TResult? UniqueResult();

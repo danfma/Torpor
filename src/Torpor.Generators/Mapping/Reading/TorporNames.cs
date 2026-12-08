@@ -9,6 +9,8 @@ namespace Torpor.Generators.Mapping.Reading;
 /// </summary>
 internal static class TorporNames
 {
+    public const string Schema = "Schema";
+
     public const string Table = "Table";
 
     public const string Id = "Id";
@@ -16,6 +18,8 @@ internal static class TorporNames
     public const string Field = "Field";
 
     public const string Version = "Version";
+
+    public const string TenantId = "TenantId";
 
     public const string Property = "Property";
 
@@ -29,13 +33,26 @@ internal static class TorporNames
 
     public const string Cascade = "Cascade";
 
+    public const string BatchSize = "BatchSize";
+
     public const string Column = "Column";
 
     public const string ConvertedBy = "ConvertedBy";
 
     public const string DeclaredOn = "DeclaredOn";
 
-    /// <summary>Parameter of <c>Table</c> and <c>Column</c>.</summary>
+    public const string Generated = "Generated";
+
+    /// <summary>Parameter of <c>Generated</c>.</summary>
+    public const string GenerationParameter = "generation";
+
+    /// <summary>The value of <c>VersionGeneration.Never</c>: a counter the session increments.</summary>
+    public const int GenerationNever = 0;
+
+    /// <summary>The value of <c>VersionGeneration.Always</c>: a version the database sets.</summary>
+    public const int GenerationAlways = 1;
+
+    /// <summary>Parameter of <c>Schema</c>, <c>Table</c> and <c>Column</c>.</summary>
     public const string NameParameter = "name";
 
     /// <summary>Parameter of <c>Id</c>, <c>Field</c> and <c>Component</c>.</summary>
@@ -43,6 +60,9 @@ internal static class TorporNames
 
     /// <summary>Parameter of <c>Inverse</c>.</summary>
     public const string ChildFieldParameter = "childField";
+
+    /// <summary>Parameter of <c>BatchSize</c>.</summary>
+    public const string SizeParameter = "size";
 
     /// <summary>Parameter of <c>Cascade</c>.</summary>
     public const string StylesParameter = "styles";
@@ -67,6 +87,9 @@ internal static class TorporNames
         type.MetadataName == "NullableColumnConversion"
         && IsMappingNamespace(type.ContainingNamespace);
 
+    public static bool IsVersionMapping(INamedTypeSymbol type) =>
+        IsMappingType(type, "VersionMapping`1");
+
     public static bool IsReferenceMapping(INamedTypeSymbol type) =>
         IsMappingType(type, "ReferenceMapping`2");
 
@@ -76,6 +99,7 @@ internal static class TorporNames
     /// <summary>Whether a method is one the chain of a column, a reference or a collection can continue with.</summary>
     public static bool IsColumnModifier(INamedTypeSymbol type) =>
         IsColumnMapping(type)
+        || IsVersionMapping(type)
         || IsNullableColumnConversion(type)
         || IsReferenceMapping(type)
         || IsOneToManyMapping(type);

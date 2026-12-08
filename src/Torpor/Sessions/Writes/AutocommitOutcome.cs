@@ -55,6 +55,13 @@ internal readonly struct AutocommitOutcome
         _discardSession();
     }
 
+    /// <summary>
+    /// Discards the session after a write with no transaction around it that applied but whose
+    /// outcome the session cannot use (ADR-0016, Decision 4): it returned no version. Returning the
+    /// write to pending would let the next flush send it again.
+    /// </summary>
+    public void DiscardApplied() => _discardSession();
+
     private bool IsServerError(Exception failure)
     {
         try

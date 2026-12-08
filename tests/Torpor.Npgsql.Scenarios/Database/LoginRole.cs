@@ -5,9 +5,9 @@ using Npgsql;
 namespace Torpor.Npgsql.Scenarios.Database;
 
 /// <summary>
-/// A login role of one scenario's own, with plain access to the <c>orders</c> table, whose permission
-/// to log in a test can take away and give back: the server then refuses or accepts a connection
-/// deterministically. Dropped on dispose.
+/// A login role of one scenario's own, by default with plain access to the <c>orders</c> table,
+/// whose permission to log in a test can take away and give back: the server then refuses or
+/// accepts a connection deterministically. Dropped on dispose.
 /// </summary>
 internal sealed class LoginRole : IAsyncDisposable
 {
@@ -29,7 +29,22 @@ internal sealed class LoginRole : IAsyncDisposable
     /// <summary>Creates the role, allowed to log in, through a superuser data source.</summary>
     /// <param name="dataSource">A data source whose user may create roles.</param>
     /// <returns>The role.</returns>
-    public static async Task<LoginRole> CreateAsync(NpgsqlDataSource dataSource)
+    public static Task<LoginRole> CreateAsync(NpgsqlDataSource dataSource) =>
+        CreateAsync(dataSource, static role =>
+            $"GRANT SELECT, INSERT, UPDATE, DELETE ON orders TO {role}"
+        );
+
+    /// <summary>
+    /// Creates the role with the grants of one scenario. It is not a superuser, owns nothing and
+    /// cannot bypass row-level security (stated, although these are PostgreSQL's defaults).
+    /// </summary>
+    /// <param name="dataSource">A data source whose user may create roles.</param>
+    /// <param name="grants">The <c>GRANT</c> statements, given the role's name.</param>
+    /// <returns>The role.</returns>
+    public static async Task<LoginRole> CreateAsync(
+        NpgsqlDataSource dataSource,
+        Func<string, string> grants
+    )
     {
         var role = new LoginRole(
             dataSource,
@@ -38,8 +53,8 @@ internal sealed class LoginRole : IAsyncDisposable
         );
 
         await role.ExecuteAsync(
-            $"CREATE ROLE {role.Name} LOGIN PASSWORD '{role.Password}'; "
-                + $"GRANT SELECT, INSERT, UPDATE, DELETE ON orders TO {role.Name}"
+            $"CREATE ROLE {role.Name} LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '{role.Password}'; "
+                + grants(role.Name)
         );
 
         return role;

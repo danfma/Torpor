@@ -220,6 +220,12 @@ through the AST ([ADR-0006](adr/0006-query-runtime-contract.md), Decisions 1 and
   memory through `IdentityMap<TEntity, TId>`, so `Take`/`Skip` pagination stays exact in the
   database.
 
+> Superseded by [ADR-0017](adr/0017-fetch-strategies.md): a lazy collection with
+> `OneToMany(...).BatchSize(n)` loads up to n bags with one `fk = ANY($1)` statement (shipped);
+> query-level `Fetch` loads collections and references with a second statement keyed by the
+> returned ids, never a `JOIN` and never a `DbBatch` repeating the parents' predicate (designed,
+> not built yet).
+
 ---
 
 ## 6. Package layout
@@ -391,7 +397,9 @@ corresponding feature is implemented.
 2. **Optimistic concurrency and transactions.** `Version` / `RowVersion` mapping without polluting
    the domain; soft delete and static global filters; transaction integration. *The `int`/`long`
    version and `StaleObjectStateException` are in [ADR-0010](adr/0010-optimistic-concurrency.md);
-   timestamp versions, soft delete and global filters remain open.*
+   a version the database generates, PostgreSQL's `xmin`, is in
+   [ADR-0016](adr/0016-database-generated-version.md); timestamp versions, soft delete and global
+   filters remain open.*
 3. **Mapping DSL in the infrastructure.** A static fluent syntax (`ClassMapping<T>` style) that
    Roslyn can extract without executing code (see risk 2). *First version in
    [ADR-0002](adr/0002-mapping-dsl.md)* (`Table`, `Id`, `Field`, `Property`, `Component`,

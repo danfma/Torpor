@@ -66,6 +66,9 @@ public interface ISqlDialect
     /// <summary>Writes an IN predicate.</summary>
     void Write(InPredicate expression, SqlTextWriter writer);
 
+    /// <summary>Writes a membership test against one array parameter.</summary>
+    void Write(InArrayPredicate expression, SqlTextWriter writer);
+
     /// <summary>Writes an ascending key.</summary>
     void Write(AscendingOrder order, SqlTextWriter writer);
 

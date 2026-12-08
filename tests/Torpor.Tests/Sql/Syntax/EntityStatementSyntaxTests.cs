@@ -10,21 +10,21 @@ namespace Torpor.Tests.Sql.Syntax;
 public sealed class EntityStatementSyntaxTests
 {
     private static readonly EntityShape Orders = EntityShape.Create(
-        "orders",
+        TableName.From("orders"),
         ["id", "customer_id", "total", "notes"],
         ["id"]
     );
 
     /// <summary>A composite key whose key order (order_id, line) is not its ordinal order.</summary>
     private static readonly EntityShape OrderLines = EntityShape.Create(
-        "order_lines",
+        TableName.From("order_lines"),
         ["line", "qty", "order_id"],
         ["order_id", "line"]
     );
 
     /// <summary>A versioned table whose version column is not last.</summary>
     private static readonly EntityShape Ledgers = EntityShape.Create(
-        "ledgers",
+        TableName.From("ledgers"),
         ["id", "version", "name", "note"],
         ["id"],
         "version"
@@ -32,11 +32,22 @@ public sealed class EntityStatementSyntaxTests
 
     /// <summary>A versioned table with a composite key.</summary>
     private static readonly EntityShape Lines = EntityShape.Create(
-        "lines",
+        TableName.From("lines"),
         ["line", "revision", "order_id"],
         ["order_id", "line"],
         "revision"
     );
+
+    private static EntityShape Generated(string[] columns, string[] key, string? tenant = null) =>
+        EntityShape.Create(
+            TableName.From("ledgers"),
+            columns,
+            key,
+            "xmin",
+            tenant,
+            tenant is null ? null : typeof(Guid),
+            versionGenerated: true
+        );
 
     private static readonly SqlRenderer Renderer = new(
         PostgreSqlDialect.Instance,
@@ -51,6 +62,28 @@ public sealed class EntityStatementSyntaxTests
             .IsEqualTo(
                 "SELECT \"id\", \"customer_id\", \"total\", \"notes\" FROM \"orders\" WHERE \"id\" = $1"
             );
+    }
+
+    [Test]
+    public async Task SelectsEveryColumnByAnArrayOfColumnValues()
+    {
+        await Assert
+            .That(
+                Renderer.Render(new EntityStatementSyntax(OrderLines).SelectByColumnIn("order_id"))
+            )
+            .IsEqualTo(
+                "SELECT \"line\", \"qty\", \"order_id\" FROM \"order_lines\" WHERE \"order_id\" = ANY($1)"
+            );
+    }
+
+    [Test]
+    public async Task SelectsEveryColumnByAnArrayOfKeysOfASchemaQualifiedTable()
+    {
+        var shape = EntityShape.Create(TableName.From("sales", "orders"), ["id", "total"], ["id"]);
+
+        await Assert
+            .That(Renderer.Render(new EntityStatementSyntax(shape).SelectByKeys()))
+            .IsEqualTo("SELECT \"id\", \"total\" FROM \"sales\".\"orders\" WHERE \"id\" = ANY($1)");
     }
 
     [Test]
@@ -114,7 +147,11 @@ public sealed class EntityStatementSyntaxTests
     [Test]
     public async Task RejectsANonZeroKeyOrdinal()
     {
-        var invoices = EntityShape.Create("invoices", ["number", "id", "total"], ["id"]);
+        var invoices = EntityShape.Create(
+            TableName.From("invoices"),
+            ["number", "id", "total"],
+            ["id"]
+        );
 
         await Assert
             .That(() => new EntityStatementSyntax(invoices).Update(new ColumnSet().With(1)))
@@ -156,7 +193,7 @@ public sealed class EntityStatementSyntaxTests
     public async Task UpdatesColumnsBeyondTheInlineMask()
     {
         var names = Enumerable.Range(0, 70).Select(index => $"c{index}").ToArray();
-        var shape = EntityShape.Create("wide", names, ["c0"]);
+        var shape = EntityShape.Create(TableName.From("wide"), names, ["c0"]);
         var changed = new ColumnSet().With(65).With(2);
 
         await Assert
@@ -276,5 +313,97 @@ public sealed class EntityStatementSyntaxTests
                 )
             )
             .IsEqualTo("UPDATE \"orders\" SET \"total\" = $1 WHERE \"id\" = $2");
+    }
+
+    [Test]
+    public async Task InsertsAGeneratedVersionOutOfTheColumnListAndReturnsIt()
+    {
+        var shape = Generated(["id", "xmin", "name", "note"], ["id"]);
+
+        await Assert
+            .That(Renderer.Render(new EntityStatementSyntax(shape).Insert()))
+            .IsEqualTo(
+                "INSERT INTO \"ledgers\" (\"id\", \"name\", \"note\") VALUES ($1, $2, $3) RETURNING \"xmin\""
+            );
+    }
+
+    [Test]
+    [Arguments(0, "INSERT INTO \"ledgers\" (\"id\", \"name\") VALUES ($1, $2) RETURNING \"xmin\"")]
+    [Arguments(2, "INSERT INTO \"ledgers\" (\"id\", \"name\") VALUES ($1, $2) RETURNING \"xmin\"")]
+    public async Task InsertsAGeneratedVersionFirstOrLast(int position, string expected)
+    {
+        var shape =
+            position == 0
+                ? Generated(["xmin", "id", "name"], ["id"])
+                : Generated(["id", "name", "xmin"], ["id"]);
+
+        await Assert
+            .That(Renderer.Render(new EntityStatementSyntax(shape).Insert()))
+            .IsEqualTo(expected);
+    }
+
+    [Test]
+    public async Task UpdatesAGeneratedVersionByCheckingItAndReturningTheNewOne()
+    {
+        var shape = Generated(["id", "xmin", "name", "note"], ["id"]);
+
+        // Parameters: the changed columns, the key, the current version. Nothing sets the version.
+        await Assert
+            .That(
+                Renderer.Render(
+                    new EntityStatementSyntax(shape).Update(default(ColumnSet).With(2).With(3))
+                )
+            )
+            .IsEqualTo(
+                "UPDATE \"ledgers\" SET \"name\" = $1, \"note\" = $2 WHERE \"id\" = $3 AND \"xmin\" = $4 RETURNING \"xmin\""
+            );
+    }
+
+    [Test]
+    public async Task UpdatesAGeneratedVersionWithACompositeKeyAndATenant()
+    {
+        var shape = Generated(
+            ["line", "xmin", "order_id", "tenant", "name"],
+            ["order_id", "line"],
+            "tenant"
+        );
+
+        await Assert
+            .That(
+                Renderer.Render(new EntityStatementSyntax(shape).Update(default(ColumnSet).With(4)))
+            )
+            .IsEqualTo(
+                "UPDATE \"ledgers\" SET \"name\" = $1 WHERE \"order_id\" = $2 AND \"line\" = $3 AND \"xmin\" = $4 AND \"tenant\" = $5 RETURNING \"xmin\""
+            );
+    }
+
+    [Test]
+    public async Task DeletesAGeneratedVersionByTheKeyAndTheVersionWithNothingReturned()
+    {
+        var shape = Generated(["id", "xmin", "name"], ["id"]);
+
+        await Assert
+            .That(Renderer.Render(new EntityStatementSyntax(shape).Delete()))
+            .IsEqualTo("DELETE FROM \"ledgers\" WHERE \"id\" = $1 AND \"xmin\" = $2");
+    }
+
+    [Test]
+    public async Task SelectsAGeneratedVersionLikeAnyColumn()
+    {
+        var shape = Generated(["id", "xmin", "name"], ["id"]);
+
+        await Assert
+            .That(Renderer.Render(new EntityStatementSyntax(shape).SelectById()))
+            .IsEqualTo("SELECT \"id\", \"xmin\", \"name\" FROM \"ledgers\" WHERE \"id\" = $1");
+    }
+
+    [Test]
+    public async Task RejectsTheGeneratedVersionOrdinalAmongTheChangedColumns()
+    {
+        var syntax = new EntityStatementSyntax(Generated(["id", "xmin", "name"], ["id"]));
+
+        await Assert
+            .That(() => syntax.Update(default(ColumnSet).With(1).With(2)))
+            .Throws<ArgumentException>();
     }
 }

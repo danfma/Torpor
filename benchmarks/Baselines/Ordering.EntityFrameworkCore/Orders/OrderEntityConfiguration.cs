@@ -16,6 +16,12 @@ public sealed class OrderEntityConfiguration : IEntityTypeConfiguration<Order>
         builder.ToTable("orders");
         builder.HasKey(order => order.Id);
 
+        // Phases 2 and 3 gave Order a customer and lines; the baselines measure the order alone, and
+        // EF Core would otherwise discover OrderLine and Customer as entities and refuse the model.
+        builder.Ignore(order => order.Customer);
+        builder.Ignore(order => order.CustomerId);
+        builder.Ignore(order => order.Lines);
+
         builder
             .Property(order => order.Id)
             .HasColumnName("id")

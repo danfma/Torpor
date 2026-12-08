@@ -28,6 +28,7 @@ internal sealed class ScriptedBatch(ScriptedDriver driver) : DbBatch
     public override int ExecuteNonQuery()
     {
         driver.Execute(DbTransaction is not null);
+        driver.CountNonQuery();
 
         return _commands.Count;
     }
@@ -48,24 +49,33 @@ internal sealed class ScriptedBatch(ScriptedDriver driver) : DbBatch
 
     public override void Cancel() { }
 
-    protected override DbBatchCommand CreateDbBatchCommand() => new ScriptedBatchCommand();
+    protected override DbBatchCommand CreateDbBatchCommand() => new ScriptedBatchCommand(driver);
 
-    protected override DbDataReader ExecuteDbDataReader(CommandBehavior behavior) =>
-        throw new NotSupportedException();
+    protected override DbDataReader ExecuteDbDataReader(CommandBehavior behavior)
+    {
+        driver.Execute(DbTransaction is not null);
+        driver.CountReader();
+
+        var sets = driver.Returned.ToArray();
+
+        driver.Returned.Clear();
+
+        return new ReturningReader(sets, driver.ReturnedFieldCount, _commands.Count, driver);
+    }
 
     protected override Task<DbDataReader> ExecuteDbDataReaderAsync(
         CommandBehavior behavior,
         CancellationToken cancellationToken
-    ) => throw new NotSupportedException();
+    ) => Task.FromResult(ExecuteDbDataReader(behavior));
 
-    private sealed class ScriptedBatchCommand : DbBatchCommand
+    private sealed class ScriptedBatchCommand(ScriptedDriver driver) : DbBatchCommand
     {
         [AllowNull]
         public override string CommandText { get; set; } = "";
 
         public override CommandType CommandType { get; set; }
 
-        public override int RecordsAffected => 1;
+        public override int RecordsAffected => driver.BatchAffectedFor?.Invoke(this) ?? 1;
 
         protected override DbParameterCollection DbParameterCollection { get; } =
             new Conversion.Fakes.InertParameters();

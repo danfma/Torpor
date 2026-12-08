@@ -21,6 +21,7 @@ internal sealed class FakeDatabase(bool supportsBatches = false)
     private readonly List<ExecutedCommand> _uncommitted = [];
     private readonly List<string> _events = [];
     private readonly Queue<int> _affectedRows = new();
+    private readonly Queue<uint?> _returnedVersions = new();
 
     private int _commandsBeforeFailure = -1;
     private Exception? _failure;
@@ -92,6 +93,86 @@ internal sealed class FakeDatabase(bool supportsBatches = false)
                 cancelsAfterFirstRow: cancelsAfterFirstRow
             )
         );
+
+    /// <summary>
+    /// Scripts the versions the next returning writes (<c>RETURNING "xmin"</c>) return, one per
+    /// command in execution order, whether it runs alone or in a batch; <see langword="null"/> is a
+    /// result set with no row. A returning command with none scripted gets no result set at all.
+    /// </summary>
+    /// <param name="versions">The returned versions.</param>
+    public void ReturnsVersions(params uint?[] versions)
+    {
+        foreach (var version in versions)
+        {
+            _returnedVersions.Enqueue(version);
+        }
+    }
+
+    /// <summary>Forgets the versions no command took, and restores the field count to one.</summary>
+    public void ResetReturnedVersions()
+    {
+        _returnedVersions.Clear();
+        ReturnedFieldCount = 1;
+    }
+
+    /// <summary>Gets or sets the field count a returning write's reader reports; 1 unless a test says otherwise.</summary>
+    public int ReturnedFieldCount { get; set; } = 1;
+
+    /// <summary>Gets the number of write commands (<c>INSERT</c>, <c>UPDATE</c>, <c>DELETE</c>) run with <c>ExecuteNonQuery</c>.</summary>
+    public int WriteNonQueries { get; private set; }
+
+    /// <summary>Gets the number of write commands run with <c>ExecuteReader</c>.</summary>
+    public int WriteReaders { get; private set; }
+
+    public void CountWrite(string sql, bool withReader)
+    {
+        if (!IsWrite(sql))
+        {
+            return;
+        }
+
+        if (withReader)
+        {
+            WriteReaders++;
+        }
+        else
+        {
+            WriteNonQueries++;
+        }
+    }
+
+    /// <summary>The reader of a returning write: the next scripted version, or no result set.</summary>
+    public WriteReturningReader ReturnedBy(int affected)
+    {
+        uint?[] sets = _returnedVersions.TryDequeue(out var version) ? [version] : [];
+
+        return new WriteReturningReader(sets, ReturnedFieldCount, affected);
+    }
+
+    /// <summary>The reader of a batch: one result set for each returning command that has a scripted version.</summary>
+    public WriteReturningReader ReturnedByBatch(int returningCommands, int affected)
+    {
+        var sets = new List<uint?>();
+
+        for (var index = 0; index < returningCommands; index++)
+        {
+            if (_returnedVersions.TryDequeue(out var version))
+            {
+                sets.Add(version);
+            }
+        }
+
+        return new WriteReturningReader([.. sets], ReturnedFieldCount, affected);
+    }
+
+    /// <summary>Whether a statement returns the generated version, which is what the fake reader serves.</summary>
+    public static bool IsReturning(string sql) =>
+        sql.EndsWith(" RETURNING \"xmin\"", StringComparison.Ordinal);
+
+    private static bool IsWrite(string sql) =>
+        sql.StartsWith("INSERT", StringComparison.Ordinal)
+        || sql.StartsWith("UPDATE", StringComparison.Ordinal)
+        || sql.StartsWith("DELETE", StringComparison.Ordinal);
 
     /// <summary>Scripts the next query to return no row, and no column.</summary>
     public void ReturnsNoRow() => _results.Enqueue(new RowReader([], hasRow: false));

@@ -2,6 +2,7 @@ using System;
 using System.Linq;
 using System.Reflection;
 using System.Threading.Tasks;
+using Torpor.Sql;
 using Torpor.Sql.Dialects;
 using Torpor.Sql.Syntax;
 
@@ -35,9 +36,9 @@ public sealed class PublicSyntaxContractTests
         "Conjunction.override Void Accept(SqlTextWriter)",
         "Conjunction.static Conjunction Of(ReadOnlySpan<SqlExpression>)",
         "DeleteStatement.SqlExpression Where { get; }",
-        "DeleteStatement.String Table { get; }",
+        "DeleteStatement.TableName Table { get; }",
         "DeleteStatement.override Void Accept(SqlTextWriter)",
-        "DeleteStatement.static DeleteStatement From(String, SqlExpression)",
+        "DeleteStatement.static DeleteStatement From(TableName, SqlExpression)",
         "Equality.SqlExpression Left { get; }",
         "Equality.SqlExpression Right { get; }",
         "Equality.override Void Accept(SqlTextWriter)",
@@ -53,9 +54,10 @@ public sealed class PublicSyntaxContractTests
         "ISqlDialect.abstract Void Write(UpdateStatement, SqlTextWriter)",
         "InsertStatement.ReadOnlySpan<ColumnReference> Columns { get; }",
         "InsertStatement.ReadOnlySpan<SqlExpression> Values { get; }",
-        "InsertStatement.String Table { get; }",
+        "InsertStatement.TableName Table { get; }",
         "InsertStatement.override Void Accept(SqlTextWriter)",
-        "InsertStatement.static InsertStatement Into(String, ReadOnlySpan<ColumnReference>, ReadOnlySpan<SqlExpression>)",
+        "InsertStatement.ReadOnlySpan<ColumnReference> Returning { get; }",
+        "InsertStatement.static InsertStatement Into(TableName, ReadOnlySpan<ColumnReference>, ReadOnlySpan<SqlExpression>, ReadOnlySpan<ColumnReference>)",
         "ParameterReference.Int32 Index { get; }",
         "ParameterReference.override Void Accept(SqlTextWriter)",
         "ParameterReference.static ParameterReference At(Int32)",
@@ -71,9 +73,9 @@ public sealed class PublicSyntaxContractTests
         "PostgreSqlDialect.static PostgreSqlDialect Instance { get; }",
         "SelectStatement.ReadOnlySpan<ColumnReference> Columns { get; }",
         "SelectStatement.SqlExpression? Where { get; }",
-        "SelectStatement.String Table { get; }",
+        "SelectStatement.TableName Table { get; }",
         "SelectStatement.override Void Accept(SqlTextWriter)",
-        "SelectStatement.static SelectStatement From(String, ReadOnlySpan<ColumnReference>, SqlExpression?)",
+        "SelectStatement.static SelectStatement From(TableName, ReadOnlySpan<ColumnReference>, SqlExpression?)",
         "SqlExpression.abstract Void Accept(SqlTextWriter)",
         "SqlStatement.abstract Void Accept(SqlTextWriter)",
         "SqlTextWriter..ctor(ISqlDialect, PlaceholderStyle)",
@@ -85,9 +87,10 @@ public sealed class PublicSyntaxContractTests
         "SqlTextWriter.override String ToString()",
         "UpdateStatement.ReadOnlySpan<Assignment> Assignments { get; }",
         "UpdateStatement.SqlExpression Where { get; }",
-        "UpdateStatement.String Table { get; }",
+        "UpdateStatement.TableName Table { get; }",
         "UpdateStatement.override Void Accept(SqlTextWriter)",
-        "UpdateStatement.static UpdateStatement Of(String, ReadOnlySpan<Assignment>, SqlExpression)",
+        "UpdateStatement.ReadOnlySpan<ColumnReference> Returning { get; }",
+        "UpdateStatement.static UpdateStatement Of(TableName, ReadOnlySpan<Assignment>, SqlExpression, ReadOnlySpan<ColumnReference>)",
     ];
 
     [Test]
@@ -98,7 +101,7 @@ public sealed class PublicSyntaxContractTests
             .IsEqualTo(
                 "AscendingOrder, Assignment, ColumnReference, Conjunction, CountStatement, DeleteStatement, "
                     + "DescendingOrder, Disjunction, Equality, FalsePredicate, GreaterThan, GreaterThanOrEqual, "
-                    + "ISqlDialect, InPredicate, Inequality, InsertStatement, IsNotNull, IsNull, LessThan, "
+                    + "ISqlDialect, InArrayPredicate, InPredicate, Inequality, InsertStatement, IsNotNull, IsNull, LessThan, "
                     + "LessThanOrEqual, Like, Negation, ParameterReference, SelectStatement, SqlExpression, "
                     + "SqlOrder, SqlStatement, SqlTextWriter, UpdateStatement"
             );
@@ -198,6 +201,27 @@ public sealed class PublicSyntaxContractTests
             .IsEqualTo(string.Join("\n", expected));
     }
 
+    /// <summary>
+    /// The table of every statement node is a <see cref="TableName"/>, so its members are part of
+    /// the same contract although it lives beside <see cref="EntityShape"/>, which holds one too.
+    /// </summary>
+    [Test]
+    public async Task KeepsThePublicMembersOfTheTableName()
+    {
+        await Assert
+            .That(string.Join(" | ", PublicSurface.Of(typeof(TableName))))
+            .IsEqualTo(
+                "TableName.Boolean Equals(TableName) | "
+                    + "TableName.String Name { get; } | "
+                    + "TableName.String? Schema { get; } | "
+                    + "TableName.override Boolean Equals(Object) | "
+                    + "TableName.override Int32 GetHashCode() | "
+                    + "TableName.override String ToString() | "
+                    + "TableName.static TableName From(String) | "
+                    + "TableName.static TableName From(String, String)"
+            );
+    }
+
     private static System.Collections.Generic.IEnumerable<string> CriteriaMembers()
     {
         var binary = (string[])
@@ -222,6 +246,7 @@ public sealed class PublicSyntaxContractTests
                 "Disjunction",
                 "FalsePredicate",
                 "InPredicate",
+                "InArrayPredicate",
             ];
 
         foreach (var node in nodes)
@@ -251,18 +276,21 @@ public sealed class PublicSyntaxContractTests
         }
 
         yield return "CountStatement.SqlExpression? Where { get; }";
-        yield return "CountStatement.String Table { get; }";
-        yield return "CountStatement.static CountStatement From(String, SqlExpression?)";
+        yield return "CountStatement.TableName Table { get; }";
+        yield return "CountStatement.static CountStatement From(TableName, SqlExpression?)";
         yield return "Disjunction.ReadOnlySpan<SqlExpression> Terms { get; }";
         yield return "Disjunction.static Disjunction Of(ReadOnlySpan<SqlExpression>)";
         yield return "FalsePredicate.static FalsePredicate Create()";
+        yield return "InArrayPredicate.SqlExpression Operand { get; }";
+        yield return "InArrayPredicate.ParameterReference Values { get; }";
+        yield return "InArrayPredicate.static InArrayPredicate Of(SqlExpression, ParameterReference)";
         yield return "InPredicate.SqlExpression Operand { get; }";
         yield return "InPredicate.ReadOnlySpan<SqlExpression> Values { get; }";
         yield return "InPredicate.static InPredicate Of(SqlExpression, ReadOnlySpan<SqlExpression>)";
         yield return "SelectStatement.ReadOnlySpan<SqlOrder> OrderBy { get; }";
         yield return "SelectStatement.ParameterReference? Limit { get; }";
         yield return "SelectStatement.ParameterReference? Offset { get; }";
-        yield return "SelectStatement.static SelectStatement From(String, ReadOnlySpan<ColumnReference>, SqlExpression?, ReadOnlySpan<SqlOrder>, ParameterReference?, ParameterReference?)";
+        yield return "SelectStatement.static SelectStatement From(TableName, ReadOnlySpan<ColumnReference>, SqlExpression?, ReadOnlySpan<SqlOrder>, ParameterReference?, ParameterReference?)";
         yield return "SqlOrder.abstract Void Accept(SqlTextWriter)";
     }
 }

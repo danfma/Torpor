@@ -23,7 +23,11 @@ public sealed class BracketDialectTests
     [Test]
     public async Task RendersASelect()
     {
-        var select = SelectStatement.From("order]lines", [OrderId, Line, Quantity], ByKey);
+        var select = SelectStatement.From(
+            TableName.From("order]lines"),
+            [OrderId, Line, Quantity],
+            ByKey
+        );
 
         await Assert
             .That(Rendered(select))
@@ -33,10 +37,24 @@ public sealed class BracketDialectTests
     }
 
     [Test]
+    public async Task RendersASchemaQualifiedTableWithEachPartQuoted()
+    {
+        var select = SelectStatement.From(
+            TableName.From("sales", "order_lines"),
+            [OrderId],
+            Equality.Of(OrderId, ParameterReference.At(1))
+        );
+
+        await Assert
+            .That(Rendered(select))
+            .IsEqualTo("select [order_id] from [sales].[order_lines] where [order_id]=@p1");
+    }
+
+    [Test]
     public async Task RendersAnInsert()
     {
         var insert = InsertStatement.Into(
-            "order_lines",
+            TableName.From("order_lines"),
             [OrderId, Line],
             [ParameterReference.At(0), ParameterReference.At(1)]
         );
@@ -50,7 +68,7 @@ public sealed class BracketDialectTests
     public async Task RendersAnUpdateWithThePositionalStyle()
     {
         var update = UpdateStatement.Of(
-            "order_lines",
+            TableName.From("order_lines"),
             [Assignment.Of(Quantity, ParameterReference.At(0))],
             ByKey
         );
@@ -68,7 +86,7 @@ public sealed class BracketDialectTests
     public async Task ParenthesizesACompoundEqualityOperand()
     {
         var select = SelectStatement.From(
-            "order_lines",
+            TableName.From("order_lines"),
             [Line],
             Equality.Of(Equality.Of(OrderId, ParameterReference.At(0)), ParameterReference.At(1))
         );

@@ -47,8 +47,11 @@ internal sealed class FlushOrder
     /// <summary>Gets the number of trackers whose entity type owns collections (ADR-0009, Decision 5).</summary>
     public int CollectionOwnerCount => _collectionOwners?.Count ?? 0;
 
-    /// <summary>Gets whether any tracker of the session is of a versioned entity type (ADR-0010).</summary>
-    public bool HasVersioned { get; private set; }
+    /// <summary>Gets whether any tracker checks affected rows for version or tenant ownership.</summary>
+    public bool HasCheckedRows { get; private set; }
+
+    /// <summary>Gets whether any tracker has a database-generated version (ADR-0016), so a flush reads the versions its writes return.</summary>
+    public bool HasGeneratedVersions { get; private set; }
 
     /// <summary>Gets the number of write kinds a flush walks.</summary>
     public static int KindCount => Kinds.Length;
@@ -65,7 +68,8 @@ internal sealed class FlushOrder
         }
 
         _trackers.Insert(position, tracker);
-        HasVersioned |= tracker.IsVersioned;
+        HasCheckedRows |= tracker.HasCheckedRows;
+        HasGeneratedVersions |= tracker.HasGeneratedVersion;
 
         if (tracker.HasCollections)
         {

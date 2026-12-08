@@ -1,4 +1,5 @@
 using System;
+using Torpor.Sql;
 using Torpor.Sql.Syntax;
 
 namespace Torpor.Samples.Tests.Dialects;
@@ -47,6 +48,9 @@ internal sealed class BracketDialect : ISqlDialect
     public void Write(InPredicate expression, SqlTextWriter writer) =>
         Torpor.Sql.Dialects.PostgreSqlDialect.Instance.Write(expression, writer);
 
+    public void Write(InArrayPredicate expression, SqlTextWriter writer) =>
+        Torpor.Sql.Dialects.PostgreSqlDialect.Instance.Write(expression, writer);
+
     public void Write(AscendingOrder expression, SqlTextWriter writer) =>
         Torpor.Sql.Dialects.PostgreSqlDialect.Instance.Write(expression, writer);
 
@@ -64,7 +68,7 @@ internal sealed class BracketDialect : ISqlDialect
         writer.Write("select ");
         WriteList(statement.Columns, writer);
         writer.Write(" from ");
-        writer.WriteIdentifier(statement.Table);
+        WriteTable(statement.Table, writer);
 
         if (statement.Where is { } where)
         {
@@ -76,7 +80,7 @@ internal sealed class BracketDialect : ISqlDialect
     public void Write(InsertStatement statement, SqlTextWriter writer)
     {
         writer.Write("insert into ");
-        writer.WriteIdentifier(statement.Table);
+        WriteTable(statement.Table, writer);
         writer.Write('(');
         WriteList(statement.Columns, writer);
         writer.Write(") values (");
@@ -89,7 +93,7 @@ internal sealed class BracketDialect : ISqlDialect
         var assignments = statement.Assignments;
 
         writer.Write("update ");
-        writer.WriteIdentifier(statement.Table);
+        WriteTable(statement.Table, writer);
         writer.Write(" set ");
 
         for (var i = 0; i < assignments.Length; i++)
@@ -111,7 +115,7 @@ internal sealed class BracketDialect : ISqlDialect
     public void Write(DeleteStatement statement, SqlTextWriter writer)
     {
         writer.Write("delete from ");
-        writer.WriteIdentifier(statement.Table);
+        WriteTable(statement.Table, writer);
         writer.Write(" where ");
         statement.Where.Accept(writer);
     }
@@ -146,6 +150,18 @@ internal sealed class BracketDialect : ISqlDialect
         }
 
         writer.Write(')');
+    }
+
+    /// <summary>The table, its schema first when it has one, each part quoted on its own.</summary>
+    private static void WriteTable(TableName table, SqlTextWriter writer)
+    {
+        if (table.Schema is { } schema)
+        {
+            writer.WriteIdentifier(schema);
+            writer.Write('.');
+        }
+
+        writer.WriteIdentifier(table.Name);
     }
 
     /// <summary>A column or a parameter as is; any other operand of <c>=</c> in parentheses.</summary>

@@ -43,7 +43,8 @@ internal sealed class EntityStatements
         SelectById = _renderer.Render(_syntax.SelectById());
         Insert = _renderer.Render(_syntax.Insert());
         Delete = _renderer.Render(_syntax.Delete());
-        CollectionSelects = RenderCollections(collections);
+        CollectionSelects = RenderCollections(collections, array: false);
+        CollectionArraySelects = RenderCollections(collections, array: true);
     }
 
     /// <summary>Gets the statement that loads one row by its key.</summary>
@@ -60,6 +61,12 @@ internal sealed class EntityStatements
     /// columns by the child's foreign key column, bound by the owner's key (ADR-0009, Decision 3).
     /// </summary>
     public string[] CollectionSelects { get; }
+
+    /// <summary>
+    /// Gets the select of each collection edge by an array of owner keys (ADR-0017, Decision 3), in
+    /// declaration order: the array is the first parameter, the tenant (if any) the second.
+    /// </summary>
+    public string[] CollectionArraySelects { get; }
 
     /// <summary>Gets the <c>UPDATE</c> that sets exactly the changed columns, cached while the cache has room.</summary>
     /// <param name="changes">The changed columns; never empty and never a key column.</param>
@@ -83,7 +90,7 @@ internal sealed class EntityStatements
         );
     }
 
-    private string[] RenderCollections(ReadOnlySpan<ChildSelection> collections)
+    private string[] RenderCollections(ReadOnlySpan<ChildSelection> collections, bool array)
     {
         var selects = new string[collections.Length];
 
@@ -91,8 +98,10 @@ internal sealed class EntityStatements
         {
             var child = new EntityStatementSyntax(collections[index].Shape);
 
+            var column = collections[index].ForeignKeyColumn;
+
             selects[index] = _renderer.Render(
-                child.SelectByColumn(collections[index].ForeignKeyColumn)
+                array ? child.SelectByColumnIn(column) : child.SelectByColumn(column)
             );
         }
 

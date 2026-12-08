@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Data.Common;
 using System.Threading;
@@ -51,7 +52,7 @@ internal sealed class CollectionChildrenReader
         _origin.ThrowIfUnusable();
         _origin.Connection.Guard.ThrowIfReading();
 
-        var command = SelectOf(select, ownerKey, owner);
+        var command = SelectOf<TChild>(select, ownerKey, owner);
         var staged = EntityQueryRun.Stages(_origin);
 
         var children = EntityQueryRun.Run<IList<TChild>, EntityList<TChild, EntityRows<TChild>>>(
@@ -77,7 +78,7 @@ internal sealed class CollectionChildrenReader
         _origin.Connection.Guard.ThrowIfReading();
         cancellationToken.ThrowIfCancellationRequested();
 
-        var command = SelectOf(select, ownerKey, owner);
+        var command = SelectOf<TChild>(select, ownerKey, owner);
         var staged = EntityQueryRun.Stages(_origin);
 
         var children = await EntityQueryRun
@@ -93,15 +94,164 @@ internal sealed class CollectionChildrenReader
         return WithoutRemoved(children);
     }
 
+    /// <summary>Throws what any load throws first: an unusable session, or a statement that is reading.</summary>
+    public void ThrowIfCannotLoad()
+    {
+        _origin.ThrowIfUnusable();
+        _origin.Connection.Guard.ThrowIfReading();
+    }
+
+    /// <summary>Selects the children of several owners in one statement keyed by an array (ADR-0017, Decision 3).</summary>
+    /// <typeparam name="TChild">The member entity.</typeparam>
+    /// <param name="request">The owners and the select.</param>
+    /// <returns>One list per owner, the touched owner's first, each without the children the session deleted.</returns>
+    public List<TChild>[] ReadChildrenBatch<TChild>(CollectionBatchRequest request)
+        where TChild : class
+    {
+        ThrowIfCannotLoad();
+
+        var progress = new ExecutionProgress();
+        var (command, keys) = BatchSelectOf<TChild>(request);
+        var staged = EntityQueryRun.Stages(_origin);
+
+        try
+        {
+            var groups = EntityQueryRun.Run<
+                List<TChild>[],
+                GroupedEntityList<TChild, EntityRows<TChild>>
+            >(
+                _origin,
+                command,
+                new GroupedEntityList<TChild, EntityRows<TChild>>(
+                    RowsOf<TChild>(request.Select).Staged(staged),
+                    keys,
+                    request.ForeignKeyColumn,
+                    progress
+                ),
+                staged
+            );
+
+            return WithoutRemoved(groups);
+        }
+        catch (Exception failure) when (IsArrayBinding(failure, progress))
+        {
+            throw ArrayNotBound(failure);
+        }
+    }
+
+    /// <summary>Selects the children of several owners asynchronously; see <see cref="ReadChildrenBatch{TChild}"/>.</summary>
+    public async ValueTask<List<TChild>[]> ReadChildrenBatchAsync<TChild>(
+        CollectionBatchRequest request,
+        CancellationToken cancellationToken
+    )
+        where TChild : class
+    {
+        ThrowIfCannotLoad();
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var progress = new ExecutionProgress();
+        var (command, keys) = BatchSelectOf<TChild>(request);
+        var staged = EntityQueryRun.Stages(_origin);
+
+        try
+        {
+            var groups = await EntityQueryRun
+                .RunAsync<List<TChild>[], GroupedEntityList<TChild, EntityRows<TChild>>>(
+                    _origin,
+                    command,
+                    new GroupedEntityList<TChild, EntityRows<TChild>>(
+                        RowsOf<TChild>(request.Select).Staged(staged),
+                        keys,
+                        request.ForeignKeyColumn,
+                        progress
+                    ),
+                    staged,
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
+
+            return WithoutRemoved(groups);
+        }
+        catch (Exception failure) when (IsArrayBinding(failure, progress))
+        {
+            throw ArrayNotBound(failure);
+        }
+    }
+
+    /// <summary>
+    /// Prepares the select by the owners' keys, CPU only: the touched owner's key throws its tenant
+    /// check as a single load does, then the candidates', then one array parameter and the tenant.
+    /// </summary>
+    private (DbCommand Command, KeyBatch Keys) BatchSelectOf<TChild>(CollectionBatchRequest request)
+        where TChild : class
+    {
+        var collector = new KeyCollector(_binder);
+        var command = _origin.Connection.CreateCommand();
+
+        try
+        {
+            command.CommandText = request.Select;
+
+            Collect(collector, request.OwnerKey, request.Touched);
+
+            foreach (var candidate in request.Candidates)
+            {
+                Collect(collector, request.OwnerKey, candidate);
+            }
+
+            collector.BindArray(command.Parameters);
+            _trackers.For<TChild>().BindTenant(new ParameterSink(command.Parameters, _binder));
+
+            return (command, collector.Keys);
+        }
+        catch
+        {
+            command.Dispose();
+
+            throw;
+        }
+    }
+
+    private static void Collect(KeyCollector collector, ICollectionOwnerKey ownerKey, object owner)
+    {
+        ownerKey.Bind(owner, collector.Sink());
+        collector.EndKey();
+    }
+
+    /// <summary>An <see cref="InvalidCastException"/> or <see cref="NotSupportedException"/> before the first row: the driver could not write the array.</summary>
+    private static bool IsArrayBinding(Exception failure, ExecutionProgress progress) =>
+        !progress.Reading && failure is InvalidCastException or NotSupportedException;
+
+    private static InvalidOperationException ArrayNotBound(Exception failure) =>
+        new(
+            "Binding the keys of a batch or fetch load as one array parameter failed: the data source must bind array parameters; see the database provider's documentation.",
+            failure
+        );
+
+    private List<TChild>[] WithoutRemoved<TChild>(List<TChild>[] groups)
+        where TChild : class
+    {
+        for (var i = 0; i < groups.Length; i++)
+        {
+            groups[i] = WithoutRemoved<TChild>(groups[i]);
+        }
+
+        return groups;
+    }
+
     /// <summary>Prepares the select of a collection's children, CPU only; a failure to prepare disposes the command.</summary>
-    private DbCommand SelectOf(string select, ICollectionOwnerKey ownerKey, object owner)
+    private DbCommand SelectOf<TChild>(string select, ICollectionOwnerKey ownerKey, object owner)
+        where TChild : class
     {
         var command = _origin.Connection.CreateCommand();
 
         try
         {
             command.CommandText = select;
-            ownerKey.Bind(owner, new ParameterSink(command.Parameters, _binder));
+            var sink = new ParameterSink(command.Parameters, _binder);
+
+            ownerKey.Bind(owner, sink);
+            _trackers.For<TChild>().BindTenant(sink);
         }
         catch
         {

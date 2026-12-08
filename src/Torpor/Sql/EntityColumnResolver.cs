@@ -43,11 +43,21 @@ internal static class EntityColumnResolver
             throw new InvalidOperationException(
                 $"The result does not have every column of '{entityName}' (missing: {string.Join(", ", missing)}; "
                     + $"returned: {string.Join(", ", header)}). Select every mapped column, or alias it to its column name."
+                    + GeneratedVersionHint(shape, missing)
             );
         }
 
         return Validated(shape, readerOrdinals, header.Length);
     }
+
+    /// <summary>
+    /// A sentence for the one column a database may keep out of <c>SELECT *</c>: the generated
+    /// version (ADR-0016). Database-neutral, so the shape need not know which database it is.
+    /// </summary>
+    private static string GeneratedVersionHint(EntityShape shape, List<string> missing) =>
+        shape.IsVersionGenerated && missing.Contains(shape.ColumnAt(shape.VersionOrdinal))
+            ? $" '{shape.ColumnAt(shape.VersionOrdinal)}' is the entity's generated version; a database may not return it from SELECT *, so select it explicitly."
+            : "";
 
     /// <summary>
     /// Creates the map of resolved ordinals, checking what the map's constructor cannot see: one

@@ -1,12 +1,15 @@
+using System;
 using System.Data.Common;
+using System.Runtime.CompilerServices;
+using System.Threading;
 using Torpor.Sql.Providers;
 
 namespace Torpor.Sessions.Writes;
 
 /// <summary>
 /// Picks the <see cref="WriteExecution"/> of each flush from its <see cref="FlushProfile"/> and how
-/// the provider batches. Built once per session factory, so the batch support of the driver is
-/// checked once, not per flush; immutable and thread-safe.
+/// the provider batches. Memoized per provider instance, so batch support is checked once even
+/// when factories or routed sessions share a provider; immutable and thread-safe.
 /// </summary>
 /// <remarks>
 /// A flush that has a write whose affected rows are checked (ADR-0010, Decision 3) must be able to
@@ -44,6 +47,9 @@ namespace Torpor.Sessions.Writes;
 /// </remarks>
 internal sealed class WriteExecutionFactory
 {
+    private static readonly ConditionalWeakTable<DatabaseProvider, ProviderExecutions> Providers =
+        new();
+
     private static readonly WriteExecutionFactory PerCommand = new(
         StatementsInTransaction.Instance,
         StatementsInTransaction.Instance
@@ -79,10 +85,22 @@ internal sealed class WriteExecutionFactory
     public bool NeedsCheckedWriteLookahead =>
         !ReferenceEquals(_severalOutsideTransaction, _severalInTransaction);
 
-    /// <summary>Picks the execution of one flush.</summary>
+    /// <summary>
+    /// Picks the execution of one flush: the one the table above names, or, for a flush that reads
+    /// the versions its writes return (ADR-0016), its <see cref="WriteExecution.ReadingVersions"/>. The
+    /// latter is decided by the session, not by the flush: once the session tracks a type with a
+    /// generated version, every flush reads, and a write that returns none still uses <c>ExecuteNonQuery</c>.
+    /// </summary>
     /// <param name="flush">What the flush looks like.</param>
     /// <returns>The execution.</returns>
-    public WriteExecution For(FlushProfile flush) =>
+    public WriteExecution For(FlushProfile flush)
+    {
+        var pick = Pick(flush);
+
+        return flush.ReadsVersions ? pick.ReadingVersions : pick;
+    }
+
+    private WriteExecution Pick(FlushProfile flush) =>
         (flush.Several, flush.InTransaction) switch
         {
             (false, false) => AutocommitStatement.Instance,
@@ -99,7 +117,18 @@ internal sealed class WriteExecutionFactory
     /// </summary>
     /// <param name="provider">The provider.</param>
     /// <returns>The factory.</returns>
-    public static WriteExecutionFactory Create(DatabaseProvider provider) =>
+    public static WriteExecutionFactory Create(DatabaseProvider provider)
+    {
+        ArgumentNullException.ThrowIfNull(provider);
+
+        // Routing reuses provider instances across sessions and asks on every routed opening.
+        // Retain only successful probes, and serialize first use so concurrent opens do not
+        // duplicate a successful capability probe; later calls read the published value without
+        // the lock. The weak key does not keep an evicted route's provider alive.
+        return Providers.GetValue(provider, static _ => new()).For(provider);
+    }
+
+    private static WriteExecutionFactory Build(DatabaseProvider provider) =>
         EffectiveBatching(provider) switch
         {
             WriteBatching.Atomic => AtomicallyBatched,
@@ -123,5 +152,33 @@ internal sealed class WriteExecutionFactory
         using var connection = dataSource.CreateConnection();
 
         return connection.CanCreateBatch;
+    }
+
+    private sealed class ProviderExecutions
+    {
+        private readonly Lock _sync = new();
+        private WriteExecutionFactory? _value;
+
+        /// <summary>
+        /// Reads the published build without the lock, which only first use takes: routed
+        /// sessions ask on every opening.
+        /// </summary>
+        public WriteExecutionFactory For(DatabaseProvider provider) =>
+            Volatile.Read(ref _value) ?? BuildOnce(provider);
+
+        private WriteExecutionFactory BuildOnce(DatabaseProvider provider)
+        {
+            lock (_sync)
+            {
+                return _value ?? Publish(Build(provider));
+            }
+        }
+
+        private WriteExecutionFactory Publish(WriteExecutionFactory built)
+        {
+            Volatile.Write(ref _value, built);
+
+            return built;
+        }
     }
 }

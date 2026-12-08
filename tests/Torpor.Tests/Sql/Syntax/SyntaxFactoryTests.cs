@@ -1,5 +1,6 @@
 using System;
 using System.Threading.Tasks;
+using Torpor.Sql;
 using Torpor.Sql.Syntax;
 
 namespace Torpor.Tests.Sql.Syntax;
@@ -23,35 +24,26 @@ public sealed class SyntaxFactoryTests
     }
 
     [Test]
-    [Arguments(null)]
-    [Arguments("")]
-    [Arguments(" ")]
-    public async Task RejectsAnEmptyTableOnFrom(string? table)
+    public async Task RejectsTheDefaultTableOnFrom()
     {
         await Assert
-            .That(() => SelectStatement.From(table!, [Id], ById))
+            .That(() => SelectStatement.From(default, [Id], ById))
             .Throws<ArgumentException>();
     }
 
     [Test]
-    [Arguments(null)]
-    [Arguments("")]
-    [Arguments(" ")]
-    public async Task RejectsAnEmptyTableOnInto(string? table)
+    public async Task RejectsTheDefaultTableOnInto()
     {
         await Assert
-            .That(() => InsertStatement.Into(table!, [Id], [First]))
+            .That(() => InsertStatement.Into(default, [Id], [First]))
             .Throws<ArgumentException>();
     }
 
     [Test]
-    [Arguments(null)]
-    [Arguments("")]
-    [Arguments(" ")]
-    public async Task RejectsAnEmptyTableOnOf(string? table)
+    public async Task RejectsTheDefaultTableOnOf()
     {
         await Assert
-            .That(() => UpdateStatement.Of(table!, [Assignment.Of(Id, First)], ById))
+            .That(() => UpdateStatement.Of(default, [Assignment.Of(Id, First)], ById))
             .Throws<ArgumentException>();
     }
 
@@ -59,7 +51,7 @@ public sealed class SyntaxFactoryTests
     public async Task RejectsAnEmptyColumnListOnFrom()
     {
         await Assert
-            .That(() => SelectStatement.From("orders", [], ById))
+            .That(() => SelectStatement.From(TableName.From("orders"), [], ById))
             .Throws<ArgumentException>();
     }
 
@@ -67,7 +59,7 @@ public sealed class SyntaxFactoryTests
     public async Task RejectsANullColumnOnFrom()
     {
         await Assert
-            .That(() => SelectStatement.From("orders", [Id, null!], ById))
+            .That(() => SelectStatement.From(TableName.From("orders"), [Id, null!], ById))
             .Throws<ArgumentException>();
     }
 
@@ -75,7 +67,7 @@ public sealed class SyntaxFactoryTests
     public async Task RejectsAnEmptyColumnListOnInto()
     {
         await Assert
-            .That(() => InsertStatement.Into("orders", [], [First]))
+            .That(() => InsertStatement.Into(TableName.From("orders"), [], [First]))
             .Throws<ArgumentException>();
     }
 
@@ -83,7 +75,7 @@ public sealed class SyntaxFactoryTests
     public async Task RejectsANullColumnOnInto()
     {
         await Assert
-            .That(() => InsertStatement.Into("orders", [null!], [First]))
+            .That(() => InsertStatement.Into(TableName.From("orders"), [null!], [First]))
             .Throws<ArgumentException>();
     }
 
@@ -91,7 +83,7 @@ public sealed class SyntaxFactoryTests
     public async Task RejectsAnEmptyValueListOnInto()
     {
         await Assert
-            .That(() => InsertStatement.Into("orders", [Id], []))
+            .That(() => InsertStatement.Into(TableName.From("orders"), [Id], []))
             .Throws<ArgumentException>();
     }
 
@@ -99,7 +91,7 @@ public sealed class SyntaxFactoryTests
     public async Task RejectsANullValueOnInto()
     {
         await Assert
-            .That(() => InsertStatement.Into("orders", [Id], [null!]))
+            .That(() => InsertStatement.Into(TableName.From("orders"), [Id], [null!]))
             .Throws<ArgumentException>();
     }
 
@@ -108,10 +100,83 @@ public sealed class SyntaxFactoryTests
     {
         await Assert
             .That(() =>
-                InsertStatement.Into("orders", [Id, ColumnReference.Named("total")], [null!])
+                InsertStatement.Into(
+                    TableName.From("orders"),
+                    [Id, ColumnReference.Named("total")],
+                    [null!]
+                )
             )
             .Throws<ArgumentException>()
             .WithMessageContaining("null element");
+    }
+
+    [Test]
+    public async Task CopiesTheReturningListAndDefaultsToNone()
+    {
+        var returning = new[] { ColumnReference.Named("xmin") };
+        var plain = InsertStatement.Into(TableName.From("orders"), [Id], [First]);
+        var returned = InsertStatement.Into(TableName.From("orders"), [Id], [First], returning);
+
+        returning[0] = ColumnReference.Named("changed");
+
+        await Assert.That(plain.Returning.Length).IsEqualTo(0);
+        await Assert.That(returned.Returning.Length).IsEqualTo(1);
+        await Assert.That(returned.Returning[0].Name).IsEqualTo("xmin");
+    }
+
+    [Test]
+    public async Task RejectsANullOrRepeatedColumnInAnInsertReturningList()
+    {
+        await Assert
+            .That(() => InsertStatement.Into(TableName.From("orders"), [Id], [First], [null!]))
+            .Throws<ArgumentException>()
+            .WithMessageContaining("null element");
+
+        await Assert
+            .That(() =>
+                InsertStatement.Into(
+                    TableName.From("orders"),
+                    [Id],
+                    [First],
+                    [ColumnReference.Named("xmin"), ColumnReference.Named("xmin")]
+                )
+            )
+            .Throws<ArgumentException>()
+            .WithMessageContaining("'xmin'");
+    }
+
+    [Test]
+    public async Task CopiesTheReturningListOfAnUpdateAndRejectsABadOne()
+    {
+        var assignment = Assignment.Of(ColumnReference.Named("name"), First);
+        var plain = UpdateStatement.Of(TableName.From("orders"), [assignment], ById);
+
+        var returned = UpdateStatement.Of(
+            TableName.From("orders"),
+            [assignment],
+            ById,
+            [ColumnReference.Named("xmin")]
+        );
+
+        await Assert.That(plain.Returning.Length).IsEqualTo(0);
+        await Assert.That(returned.Returning[0].Name).IsEqualTo("xmin");
+
+        await Assert
+            .That(() => UpdateStatement.Of(TableName.From("orders"), [assignment], ById, [null!]))
+            .Throws<ArgumentException>()
+            .WithMessageContaining("null element");
+
+        await Assert
+            .That(() =>
+                UpdateStatement.Of(
+                    TableName.From("orders"),
+                    [assignment],
+                    ById,
+                    [ColumnReference.Named("xmin"), ColumnReference.Named("xmin")]
+                )
+            )
+            .Throws<ArgumentException>()
+            .WithMessageContaining("'xmin'");
     }
 
     [Test]
@@ -129,7 +194,7 @@ public sealed class SyntaxFactoryTests
         columns[70] = ColumnReference.Named("c3");
 
         await Assert
-            .That(() => InsertStatement.Into("sprawls", columns, values))
+            .That(() => InsertStatement.Into(TableName.From("sprawls"), columns, values))
             .Throws<ArgumentException>()
             .WithMessageContaining("'c3'");
     }
@@ -138,7 +203,13 @@ public sealed class SyntaxFactoryTests
     public async Task RejectsAnInsertWhoseValueAndColumnCountsDiffer()
     {
         await Assert
-            .That(() => InsertStatement.Into("orders", [Id], [First, ParameterReference.At(1)]))
+            .That(() =>
+                InsertStatement.Into(
+                    TableName.From("orders"),
+                    [Id],
+                    [First, ParameterReference.At(1)]
+                )
+            )
             .Throws<ArgumentException>()
             .WithMessageContaining("one value per column");
     }
@@ -146,14 +217,16 @@ public sealed class SyntaxFactoryTests
     [Test]
     public async Task RejectsAnEmptyAssignmentList()
     {
-        await Assert.That(() => UpdateStatement.Of("orders", [], ById)).Throws<ArgumentException>();
+        await Assert
+            .That(() => UpdateStatement.Of(TableName.From("orders"), [], ById))
+            .Throws<ArgumentException>();
     }
 
     [Test]
     public async Task RejectsANullAssignment()
     {
         await Assert
-            .That(() => UpdateStatement.Of("orders", [null!], ById))
+            .That(() => UpdateStatement.Of(TableName.From("orders"), [null!], ById))
             .Throws<ArgumentException>();
     }
 
@@ -161,24 +234,23 @@ public sealed class SyntaxFactoryTests
     public async Task RejectsAnUpdateWithoutWhere()
     {
         await Assert
-            .That(() => UpdateStatement.Of("orders", [Assignment.Of(Id, First)], null!))
+            .That(() =>
+                UpdateStatement.Of(TableName.From("orders"), [Assignment.Of(Id, First)], null!)
+            )
             .Throws<ArgumentNullException>();
     }
 
     [Test]
-    [Arguments(null)]
-    [Arguments("")]
-    [Arguments(" ")]
-    public async Task RejectsAnEmptyTableOnFromOfADelete(string? table)
+    public async Task RejectsTheDefaultTableOnFromOfADelete()
     {
-        await Assert.That(() => DeleteStatement.From(table!, ById)).Throws<ArgumentException>();
+        await Assert.That(() => DeleteStatement.From(default, ById)).Throws<ArgumentException>();
     }
 
     [Test]
     public async Task RejectsADeleteWithoutWhere()
     {
         await Assert
-            .That(() => DeleteStatement.From("orders", null!))
+            .That(() => DeleteStatement.From(TableName.From("orders"), null!))
             .Throws<ArgumentNullException>();
     }
 
@@ -202,7 +274,7 @@ public sealed class SyntaxFactoryTests
         await Assert
             .That(() =>
                 InsertStatement.Into(
-                    "orders",
+                    TableName.From("orders"),
                     [Id, ColumnReference.Named("id")],
                     [First, ParameterReference.At(1)]
                 )
@@ -217,7 +289,7 @@ public sealed class SyntaxFactoryTests
         await Assert
             .That(() =>
                 UpdateStatement.Of(
-                    "orders",
+                    TableName.From("orders"),
                     [Assignment.Of(Id, First), Assignment.Of(ColumnReference.Named("id"), First)],
                     ById
                 )
@@ -231,7 +303,7 @@ public sealed class SyntaxFactoryTests
     {
         // Quoted identifiers are case-sensitive in PostgreSQL, so "id" and "Id" are two columns.
         var insert = InsertStatement.Into(
-            "orders",
+            TableName.From("orders"),
             [Id, ColumnReference.Named("Id")],
             [First, ParameterReference.At(1)]
         );
@@ -269,7 +341,7 @@ public sealed class SyntaxFactoryTests
     [Test]
     public async Task AcceptsASelectWithoutWhere()
     {
-        var select = SelectStatement.From("orders", [Id], where: null);
+        var select = SelectStatement.From(TableName.From("orders"), [Id], where: null);
 
         await Assert.That(select.Where).IsNull();
     }
@@ -278,7 +350,7 @@ public sealed class SyntaxFactoryTests
     public async Task CopiesTheSelectColumns()
     {
         var columns = new[] { Id };
-        var select = SelectStatement.From("orders", columns, ById);
+        var select = SelectStatement.From(TableName.From("orders"), columns, ById);
 
         columns[0] = ColumnReference.Named("other");
 
@@ -290,7 +362,7 @@ public sealed class SyntaxFactoryTests
     {
         var columns = new[] { Id };
         var values = new SqlExpression[] { First };
-        var insert = InsertStatement.Into("orders", columns, values);
+        var insert = InsertStatement.Into(TableName.From("orders"), columns, values);
 
         columns[0] = ColumnReference.Named("other");
         values[0] = ParameterReference.At(7);
@@ -304,7 +376,7 @@ public sealed class SyntaxFactoryTests
     {
         var assignment = Assignment.Of(Id, First);
         var assignments = new[] { assignment };
-        var update = UpdateStatement.Of("orders", assignments, ById);
+        var update = UpdateStatement.Of(TableName.From("orders"), assignments, ById);
 
         assignments[0] = Assignment.Of(ColumnReference.Named("other"), First);
 
@@ -327,9 +399,9 @@ public sealed class SyntaxFactoryTests
     {
         SqlStatement[] statements =
         [
-            SelectStatement.From("orders", [Id], ById),
-            InsertStatement.Into("orders", [Id], [First]),
-            UpdateStatement.Of("orders", [Assignment.Of(Id, First)], ById),
+            SelectStatement.From(TableName.From("orders"), [Id], ById),
+            InsertStatement.Into(TableName.From("orders"), [Id], [First]),
+            UpdateStatement.Of(TableName.From("orders"), [Assignment.Of(Id, First)], ById),
         ];
 
         SqlExpression[] expressions = [Id, First, ById, Conjunction.Of([ById, ById])];

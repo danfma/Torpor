@@ -152,6 +152,7 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
     {
         if (_items is null)
         {
+            _loader.EnsurePending(_queued);
             Fill(await _loader.LoadAsync(_owner, cancellationToken).ConfigureAwait(false));
         }
     }
@@ -193,9 +194,22 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
     {
         if (_items is null)
         {
+            _loader.EnsurePending(_queued);
             Fill(_loader.Load(_owner));
         }
     }
+
+    /// <summary>Fills a bag a batch loaded for it; a bag that is initialized already is left as it is.</summary>
+    internal void FillLoaded(IList<T> rows)
+    {
+        if (_items is null)
+        {
+            Fill(rows);
+        }
+    }
+
+    /// <summary>Verifies the tenant ownership of the members queued while the bag was unloaded.</summary>
+    internal void EnsureQueuedPending() => _loader.EnsurePending(_queued);
 
     /// <summary>Takes the loaded rows, then the additions queued while unloaded that the rows do not hold.</summary>
     private void Fill(IList<T> rows)
@@ -358,6 +372,15 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
                 return rebound;
             default:
                 return null;
+        }
+    }
+
+    /// <summary>Refuses the field when it holds the bag of another owner; changes nothing.</summary>
+    internal static void EnsureNotShared(IList<T> field, object owner, CollectionLoader<T> loader)
+    {
+        if (field is PersistentBag<T> bag)
+        {
+            ThrowIfSharedWith(bag, owner, loader);
         }
     }
 

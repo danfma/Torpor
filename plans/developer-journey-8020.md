@@ -3,8 +3,8 @@
 Make Torpor usable end to end in a real PostgreSQL worker, CLI or Native AOT service: deleting
 entities, navigating associations, optimistic concurrency, typed queries with paging, multi-tenancy
 and simple hosting. The breadth comes first and the depth later.
-The rest of `plans/query-apis-sql-and-ast.md` (Phase 5 slice C streams, Phase 6 DTO projections,
-Phase 7) waits until this plan is done.
+The rest of `plans/query-apis-sql-and-ast.md` (Phase 5 slice C streams, Phase 7) waits until this
+plan is done; its Phase 6 (DTO projections) was delivered ahead of it on 2026-12-08.
 
 Out of scope: schema generation or migrations (the owner chose to keep hand-written DDL), other
 databases, the stateless session, JSON columns, second-level cache, N:N associations, eager
@@ -164,6 +164,7 @@ Status: Complete (2026-12-07)
 - A multi-write flush with a versioned update or delete runs in the implicit transaction instead of an atomic batch (the decision table lives in `WriteExecutionFactory.For(FlushProfile)`); the lookahead runs only where an atomic batch is possible. Costs unmeasured (`docs/benchmarks/0006`).
 - Deviation: a collection membership change does not bump the owner's version (NHibernate does). Amends ADR-0004 and ADR-0007.
 - Verification: build 0/0; tests 2373 total, 0 failed; AOT script exit 0, 0 IL warnings; mutation: dropping the version predicate fails 72 tests incl. PostgreSQL two-session scenarios. Reviews: backend, architecture, two blind rounds; reservations addressed.
+- Pilot step 2 (2026-12-08, `feat/xmin-concurrency`, [ADR-0016](../docs/adr/0016-database-generated-version.md), amends ADR-0010/0004/0006): a database-generated version, `Version<uint>("_rowVersion").Column("xmin").Generated(VersionGeneration.Always)` (NHibernate's `generated="always"`). INSERT omits `xmin`; UPDATE/DELETE check `"xmin" = $n` bound as `int4` (`xid = int4`); INSERT/UPDATE end with `RETURNING "xmin"`, read in the write pipeline (0 extra round trips; chosen over NHibernate's re-read, which races in autocommit), and the value reaches the entity only after the flush is accepted. TORP0056-0058; the sample's `Customer` maps `xmin`. Counter path: same SQL and `ExecuteNonQuery`. Verified on the merged tree: 3692 tests, 0 failed, 3364 passed, 328 skipped (AOT-only); build 0/0; AOT script exit 0, 0 `IL####`; mutations (no `RETURNING`: 10 failures; returned version not applied: 16). Open: the `--compare main` benchmark (`docs/benchmarks/0010`, the reading executions are chosen per session); no scenario combines `xmin` with schema-qualified tables or schema routing (correct by reading).
 
 
 ## Phase 5: Typed queries (generated criteria)
@@ -205,9 +206,9 @@ Status: Complete (2026-12-07)
 
 
 ## Phase 6: Multi-tenancy
-Status: Not started
+Status: Complete (2026-12-08; column model and routing)
 
-- [ ] ADR-0013: two models, both opt-in.
+- [x] ADR-0013: two models, both opt-in.
   - **Database or schema per tenant:** a tenant resolver that picks the data source (or sets
     `search_path`) when a session opens; one compiled catalog shared by every tenant.
   - **`tenant_id` column:**
@@ -219,9 +220,9 @@ Status: Not started
     - Native SQL is not filtered; the user's SQL is their own. It is documented, with an
       optional way to bind the tenant as a parameter.
     - It decides the session API for setting the tenant, and what happens without one.
-- [ ] Session, statements and criteria changes; the generated column metadata exposes the tenant
+- [x] Session, statements and criteria changes; the generated column metadata exposes the tenant
   column.
-- [ ] Tests: isolation for each read path; insert fills; cross-tenant update refused; database per
+- [x] Tests: isolation for each read path; insert fills; cross-tenant update refused; database per
   tenant uses the right data source; no tenant set behaves as decided.
 
 ### Verification Plan
@@ -229,7 +230,24 @@ Status: Not started
 - Mutation: removing the filter from one read path makes an isolation test fail.
 
 ### Phase Summary
-_(write when phase completes)_
+Column model (ADR-0013, accepted for this part), merged 2026-12-08:
+- `TenantId(...)` mapping (Guid-backed value; TORP0041–0043); a factory with a tenant-scoped entity requires `OpenSession(tenant)`; `OpenSession(TenantScope.Global)` is the explicit, fail-closed session for global work; `SessionFactory.RequiresTenant`; `TenantIsolation` option.
+- Isolation on every Torpor-generated path: get by id, criteria (list, unique, count) through the render context, lazy many-to-one, collection and cascade loads, orphans, native entity rows; rows are checked before they reach the identity map or staging; UPDATE and DELETE bind the session tenant and require one affected row (`StaleObjectStateException`), with or without a version.
+- Admission: `Add` fills the tenant only when it admits (a refused Add leaves the entity untouched); identity conflicts are reported before ownership; a detached `Delete` accepts an unset tenant; global→tenant associations are rejected, tenant→global lookups allowed.
+- Hosting: a scoped `ITenantResolver` (core port) resolved once per scope; the resolver Torpor uses is the one it validated, and one registered after `AddTorpor` fails closed; the root guard always applies with tenancy.
+- Native SQL scalars/DTOs and `ExecuteUpdate` are not filtered (documented).
+- Finishing round (2026-12-08, `feat/tenancy-finishing`): resolver factory `TorporOptions.TenantResolver` (ADR-0013 Open question 8; read late through `IOptions<TorporOptions>`, so a test host's `Configure`/`PostConfigure` after AddTorpor replaces it; refused together with a registered `ITenantResolver`); a Delete that only takes back a pending Add is accepted with no SQL, while a Delete that would write stays verified (ADR-0013 Decision 6); the generated `AttachLoaders` checks every collection before adopting any (ADR-0009). Verified on the merged tree: 3441 tests, 0 failed, 304 skipped; 0 build warnings; AOT script 0 `IL####`. Open for the owner: `TenantAssignment`/`TenantOperations` naming and namespace; only `TenantResolver` is read late, other `TorporOptions` changed after AddTorpor show in `IOptions` but have no effect; the factory's resolver is not the container's `ITenantResolver`. Unmeasured ownership scans: `docs/benchmarks/0007`.
+- Verification: csharpier 0; build 0/0; tests 2940 total, 0 failed; pack 0; AOT script exit 0 (217/217, 0 IL warnings); two-tenant PostgreSQL scenarios under JIT and Native AOT; mutation checks per rule. Seven blind-review rounds in total; the last two approved with reservations. Implemented with opencode (GPT-6.1 Sol) and Claude Fable agents (the last round on a cloud sandbox) under Claude supervision.
+
+Routing (database or schema per tenant), merged 2026-12-08:
+- `TenantIsolation.Database(routes)` with `IMultiTenancyConnectionProvider.ResolveProvider(tenant)` (NHibernate's name) and the immutable `TenantRoutes` registry; one catalog compiled against the template provider and shared by every route; the route is resolved once at `OpenSession(tenant)`; unknown, null or incompatible routes (another dialect or binder) fail before any connection exists; a global session uses the template.
+- Npgsql schema per tenant: `NpgsqlTenantSchema.CreateDataSource(connectionString, schema)` sets `pg_catalog, "<schema>", pg_temp` (validated and quoted `PostgreSqlSchemaName`, no `public`/`$user` fallback), refuses `No Reset On Close=true`, and verifies existence and USAGE once per route.
+- Hosting: `TorporOptions.TenantIsolation` or `TenantConnectionProvider` (built from the root services, which refuse scoped tenancy).
+- Proof: two databases and two schemas with equal ids under JIT and Native AOT; pooled connection state reset after autocommit, commit, rollback, cancellation and dispose; the hosted sample routes one database tenant and two schema tenants (its role needs CREATEDB and CREATE).
+- Not proven (ADR-0013): reset failures other than a terminated backend; an unknown write outcome on a route; concurrent first opens; PgBouncer and multi-host data sources. Unmeasured costs: `docs/benchmarks/0008`.
+- Open for the owner: two hosting options for one concept; `SessionFactory.Provider` is the template under routing.
+- Verification: csharpier 0; build 0/0; tests 3133 total, 0 failed; pack 0; AOT script exit 0 (263/263, 0 IL warnings). Mutation: sessions routed to the template fail 18 of 24 routing scenarios and all 22 schema scenarios. Implemented by a Claude Fable agent on a cloud sandbox, with backend, architecture and three blind review rounds there.
+
 
 ## Phase 7: Hosting
 Status: Complete (2026-12-07)
@@ -271,6 +289,17 @@ Status: Deferred (2026-12-07, owner decision)
 - ADR-0014 written and reviewed, then deferred by the owner: the stable C# interceptor API replaces only the call target, so a `Where(o => o.Status == status)` lambda reaches generated code as a delegate and its captured values cannot be read without expression trees, closure reflection or compiler-internal names (all ruled out for Native AOT and stability).
 - Alternatives not chosen: explicit state (`Where(status, static (o, s) => o.Status == s)`), EF Core-style `[UnsafeAccessor]` into compiler closures, an explicit code fix. The criteria API of Phase 5 stays the supported surface; revisit when C# offers argument/body interception.
 
+
+## Fetch strategies (owner request, 2026-12-08)
+Status: Partially delivered (2026-12-08): measured, decided (ADR-0017), batched lazy collections shipped; reference batching and query-level fetch open.
+
+### Phase Summary
+- Baseline `docs/benchmarks/0011-loading-parents-and-children.md` (same sandbox, round trips and statements counted): listing M parents and touching their children cost 1 + M round trips; hand-written `fk = ANY($1)` and JOIN/`DbBatch` contenders measured.
+- ADR-0017 (Accepted, partially implemented): batch fetching with NHibernate's `BatchSize(n)` on collections and on the target class, query-level `ICriteria<T>.Fetch(...)` and `Get(id, association)` as a second statement keyed by the returned ids (never a JOIN, never a `DbBatch` re-evaluating the parents' predicate, so paging stays exact); mapping-level `Lazy(NoLazy)`/`Fetch(Join|Subselect)`, many-to-one JOIN fetch and nested fetch stay out.
+- Shipped: `OneToMany(...).BatchSize(n)` (TORP0059 for a non-constant or < 1 size), public AST node `InArrayPredicate` with `ISqlDialect.Write` (`x = ANY($n)`), `IParameterBinder.AddArray<T>`, `BatchSize` value object in `Torpor.Sessions.Associations`; a touched bag loads with up to n - 1 pending bags of the same edge in tracking order from a per-edge mark (advanced only on success), rows stitched by the row's FK; candidates exclude forgotten, added, altered-identifier, foreign-tenant and shared/replaced-field owners. Npgsql slim data sources must call `EnableArrays()` (tenant schema data sources and the sample do).
+- Measured after: M = 100, N = 100: 20.83 ms / 101 round trips -> 7.87 ms / 5 (hand-written `ANY` 4.65 ms / 2); M = 100, N = 10: 8.61 -> 1.65 ms. `Get` without fetch unchanged (117 us / 5.09 KB vs 117 us / 5.0 KB). Allocations remain several times the hand-written code's.
+- Open (designed in ADR-0017, not built): `ClassMapping<T>.BatchSize` and reference batching (case (c) still 1 + K), `ICriteria<T>.Fetch`, `Get` with a fetch, `CallStaging`, `QueryBatch`, TORP0060, PostgreSQL two-tenant and schema-route batch scenarios. Owner questions: ADR-0017 "Open questions" 1-11 (notably `Fetch` without `SelectMode`, `Get(id, association)`, a reference readable after dispose under Decision 4).
+- Verification: see the integration PR (build 0/0, full suite 0 failed, AOT script exit 0 / 0 IL warnings); mutations (drop candidates, altered-id, forgotten, `IsOwned`, added owner, mark advanced early, slot 0) each fail tests. Reviews: backend (rejected once for layout, fixed), architecture and blind approved with reservations.
 
 ## Final Recap
 _(write when all phases complete)_

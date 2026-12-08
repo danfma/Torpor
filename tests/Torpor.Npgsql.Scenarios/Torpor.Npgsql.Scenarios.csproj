@@ -7,6 +7,8 @@
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <IsAotCompatible>true</IsAotCompatible>
+    <!-- In a real application the Torpor package's targets add this (ADR-0006, Decision 7). -->
+    <InterceptorsNamespaces>$(InterceptorsNamespaces);Torpor.Generated</InterceptorsNamespaces>
   </PropertyGroup>
 
   <ItemGroup>
@@ -21,6 +23,7 @@
     <ProjectReference Include="..\..\samples\Ordering\Ordering.Persistence\Ordering.Persistence.csproj" />
     <ProjectReference Include="..\Torpor.Testing.Albums\Torpor.Testing.Albums.csproj" />
     <!-- In a real application the generator comes with the Torpor package. -->
+    <ProjectReference Include="..\Torpor.Testing.Publishing\Torpor.Testing.Publishing.csproj" />
     <ProjectReference
       Include="..\..\src\Torpor.Generators\Torpor.Generators.csproj"
       OutputItemType="Analyzer"

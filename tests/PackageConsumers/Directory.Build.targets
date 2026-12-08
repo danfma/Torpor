@@ -1,0 +1,20 @@
+<Project>
+  <!--
+    Records the Torpor generators the compiler is about to receive, one per line, so the script can
+    assert that each project gets exactly one.
+  -->
+  <Target Name="RecordTorporGenerators" BeforeTargets="CoreCompile">
+    <ItemGroup>
+      <_RecordedTorporGenerator
+        Include="@(Analyzer)"
+        Condition="'%(Filename)' == 'Torpor.Generators'"
+      />
+    </ItemGroup>
+
+    <WriteLinesToFile
+      File="$(MSBuildProjectDirectory)/torpor-generators.txt"
+      Lines="@(_RecordedTorporGenerator)"
+      Overwrite="true"
+    />
+  </Target>
+</Project>
