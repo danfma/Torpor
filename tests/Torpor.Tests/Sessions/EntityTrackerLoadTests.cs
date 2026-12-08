@@ -50,6 +50,8 @@ public sealed class EntityTrackerLoadTests
     /// <summary>A hand-written persistence whose key reads as null, as a broken converter could.</summary>
     private sealed class NullKeyPersistence : IEntityPersistence<Widget, string, WidgetSnapshot>
     {
+        public static void FillTenant(Widget entity, Guid tenant) { }
+
         public static void EnsureTenant(
             Widget entity,
             Guid tenant,

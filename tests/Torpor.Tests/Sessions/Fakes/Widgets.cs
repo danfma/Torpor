@@ -31,6 +31,8 @@ internal readonly record struct WidgetSnapshot(string Name);
 /// </summary>
 internal sealed class WidgetPersistence : IEntityPersistence<Widget, string, WidgetSnapshot>
 {
+    public static void FillTenant(Widget entity, Guid tenant) { }
+
     public static void EnsureTenant(
         Widget entity,
         Guid tenant,
@@ -86,6 +88,8 @@ internal sealed class WidgetPersistence : IEntityPersistence<Widget, string, Wid
 /// </summary>
 internal sealed class HookedWidgetPersistence : IEntityPersistence<Widget, string, WidgetSnapshot>
 {
+    public static void FillTenant(Widget entity, Guid tenant) { }
+
     public static void EnsureTenant(
         Widget entity,
         Guid tenant,
@@ -156,6 +160,8 @@ internal sealed class Gadget(int id, string name)
 /// <summary>The persistence of <see cref="Gadget"/>: the key column holds the number as text.</summary>
 internal sealed class GadgetPersistence : IEntityPersistence<Gadget, int, WidgetSnapshot>
 {
+    public static void FillTenant(Gadget entity, Guid tenant) { }
+
     public static void EnsureTenant(
         Gadget entity,
         Guid tenant,

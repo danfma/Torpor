@@ -138,6 +138,8 @@ internal sealed class PersistenceEmitter
         _code.Line();
         WriteEnsureTenant();
         _code.Line();
+        WriteFillTenant();
+        _code.Line();
         WriteChanges();
         _code.Line();
         WriteBindId();
@@ -488,33 +490,12 @@ internal sealed class PersistenceEmitter
     {
         _code.Line(InheritDoc);
         _code.Open(
-            $"static void {Contract}.EnsureTenant({_map.EntityType} entity, global::System.Guid tenant, global::Torpor.Sessions.TenantAssignment assignment, string operation)"
+            $"static void {Contract}.EnsureTenant({_map.EntityType} entity, global::System.Guid tenant, {TorporRuntime.TenantAssignment} assignment, string operation)"
         );
 
         if (_map.Tenant is { } member)
         {
-            var column = member.Columns[0];
-            var access = $"{AccessorsClass}.{member.AccessorName}(entity)";
-            var unset =
-                $"global::System.Collections.Generic.EqualityComparer<{member.FieldType}>.Default.Equals({access}, default!)";
-            var mismatch =
-                $"new global::Torpor.Sessions.TenantMismatchException(typeof({_map.EntityType}), {AccessorsClass}.{_map.Identity.AccessorName}(entity), operation)";
-            var filled = column.Conversion is { } conversion
-                ? $"{FromProvider}<{conversion.Converter}, {conversion.Domain}, {conversion.Provider}>(tenant)"
-                : "tenant";
-            var provided = column.Conversion is { } converted
-                ? $"{ToProvider}<{converted.Converter}, {converted.Domain}, {converted.Provider}>({access})"
-                : access;
-
-            _code.Open($"if ({unset})");
-            _code.Open("if (assignment != global::Torpor.Sessions.TenantAssignment.Fill)");
-            _code.Line($"throw {mismatch};");
-            _code.Close();
-            _code.Line($"{access} = {filled};");
-            _code.Close();
-            _code.Open($"if ({unset} || {provided} != tenant)");
-            _code.Line($"throw {mismatch};");
-            _code.Close();
+            WriteOwnTenant(member);
 
             foreach (
                 var reference in _members
@@ -524,6 +505,70 @@ internal sealed class PersistenceEmitter
             {
                 reference.WriteTenantVerification(_code);
             }
+        }
+
+        _code.Close();
+    }
+
+    /// <summary>
+    /// The entity's own tenant: one that is set must be the session's; an unset one is accepted
+    /// only where the assignment says so, and only if the value a fill would assign reads back as
+    /// the session's tenant. Nothing is assigned here, and no converter receives an unset value.
+    /// </summary>
+    private void WriteOwnTenant(MemberMap member)
+    {
+        var access = TenantAccess(member);
+        var conversion = member.Columns[0].Conversion;
+
+        var mismatch =
+            $"new {TorporRuntime.TenantMismatchException}(typeof({_map.EntityType}), {AccessorsClass}.{_map.Identity.AccessorName}(entity), operation)";
+
+        _code.Open($"if ({UnsetTenant(member, access)})");
+        _code.Open($"if ((assignment & {TorporRuntime.AcceptUnsetTenant}) == 0)");
+        _code.Line($"throw {mismatch};");
+        _code.Close();
+
+        if (conversion is not null)
+        {
+            _code.Line($"var filled = {TenantFromProvider(conversion)}(tenant);");
+            _code.Open(
+                $"if ({UnsetTenant(member, "filled")} || {TenantToProvider(conversion)}(filled) != tenant)"
+            );
+            _code.Line($"throw {mismatch};");
+            _code.Close();
+        }
+
+        _code.Close();
+
+        var provided = conversion is null ? access : $"{TenantToProvider(conversion)}({access})";
+
+        _code.Open($"else if ({provided} != tenant)");
+        _code.Line($"throw {mismatch};");
+        _code.Close();
+    }
+
+    /// <summary>
+    /// The one place that assigns the tenant: an unset member takes the session's, a set one is
+    /// left alone. Empty for an entity that is not tenant-scoped.
+    /// </summary>
+    private void WriteFillTenant()
+    {
+        _code.Line(InheritDoc);
+        _code.Open(
+            $"static void {Contract}.FillTenant({_map.EntityType} entity, global::System.Guid tenant)"
+        );
+
+        if (_map.Tenant is { } member)
+        {
+            var access = TenantAccess(member);
+
+            var filled = member.Columns[0].Conversion is { } conversion
+                ? $"{TenantFromProvider(conversion)}(tenant)"
+                : "tenant";
+
+            _code.Open($"if ({UnsetTenant(member, access)})");
+            _code.Line($"{access} = {filled};");
+            _code.Close();
         }
 
         _code.Close();
@@ -635,6 +680,18 @@ internal sealed class PersistenceEmitter
 
         _code.Close();
     }
+
+    private static string TenantAccess(MemberMap member) =>
+        $"{AccessorsClass}.{member.AccessorName}(entity)";
+
+    private static string UnsetTenant(MemberMap member, string value) =>
+        $"{GeneratedSyntax.EqualityComparer}<{member.FieldType}>.Default.Equals({value}, default!)";
+
+    private static string TenantFromProvider(ColumnConversion conversion) =>
+        $"{FromProvider}<{conversion.Converter}, {conversion.Domain}, {conversion.Provider}>";
+
+    private static string TenantToProvider(ColumnConversion conversion) =>
+        $"{ToProvider}<{conversion.Converter}, {conversion.Domain}, {conversion.Provider}>";
 
     public static string HintName(EntityMap map) => $"{map.MappingMetadataName}.g.cs";
 

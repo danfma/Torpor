@@ -23,17 +23,32 @@ public interface IEntityPersistence<TEntity, TId, TSnapshot>
     /// <summary>Gets the table, columns and key of the entity.</summary>
     static abstract EntityShape Shape { get; }
 
-    /// <summary>Fills an unassigned new tenant member, or verifies its canonical ownership.</summary>
+    /// <summary>
+    /// Verifies the canonical ownership of an entity and of the targets it holds, without changing
+    /// anything. A tenant that is set must equal <paramref name="tenant"/>;
+    /// <paramref name="assignment"/> says whether one that is still unset is accepted.
+    /// </summary>
     /// <param name="entity">The entity to admit or write.</param>
     /// <param name="tenant">The fixed session uuid.</param>
-    /// <param name="assignment">Whether an unassigned new member may be filled.</param>
+    /// <param name="assignment">Whether an unset tenant is accepted, on the entity and on its held targets.</param>
     /// <param name="operation">The operation for ownership diagnostics.</param>
+    /// <exception cref="TenantMismatchException">The ownership is not what <paramref name="assignment"/> accepts.</exception>
     static abstract void EnsureTenant(
         TEntity entity,
         Guid tenant,
         TenantAssignment assignment,
         string operation
     );
+
+    /// <summary>
+    /// Assigns the session's tenant to an entity whose tenant member is unset, and does nothing to
+    /// one that is set. The session calls it as the last step of an admission, after
+    /// <see cref="EnsureTenant"/> accepted the entity with <see cref="TenantAssignment.AcceptUnset"/>,
+    /// so it has nothing left to refuse. An entity that is not tenant-scoped does nothing.
+    /// </summary>
+    /// <param name="entity">The admitted entity.</param>
+    /// <param name="tenant">The fixed session uuid.</param>
+    static abstract void FillTenant(TEntity entity, Guid tenant);
 
     /// <summary>
     /// Gets the associations of the entity: the many-to-one edges the session ranks flushes by and

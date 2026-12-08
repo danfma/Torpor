@@ -295,7 +295,8 @@ internal sealed class MappingReader
         AddMember(kind, root, target, modifiers);
     }
 
-    private void AddMember(
+    /// <summary>Maps a single-column member, or reports why it is refused and returns null.</summary>
+    private MemberMap? AddMember(
         MemberKind kind,
         DslCall root,
         FieldTarget target,
@@ -304,7 +305,7 @@ internal sealed class MappingReader
     {
         if (!AcceptsMemberName(root.Call, target.Name, target.NamedAfter))
         {
-            return;
+            return null;
         }
 
         RequireVisible(target.FieldType, root.Call);
@@ -328,17 +329,19 @@ internal sealed class MappingReader
             ?? (kind == MemberKind.Tenant ? "tenant_id" : ColumnNaming.ColumnName(read.Name));
         var column = Column(read, columnName, settings);
 
-        _members.Add(
-            new MemberMap(
-                kind,
-                target.Name,
-                settings.DeclaringType ?? TypeDisplay.Qualified(_entity),
-                target.FieldName,
-                column.FieldType,
-                column.FieldTypeDisplay,
-                EquatableArray.From([column])
-            )
+        var member = new MemberMap(
+            kind,
+            target.Name,
+            settings.DeclaringType ?? TypeDisplay.Qualified(_entity),
+            target.FieldName,
+            column.FieldType,
+            column.FieldTypeDisplay,
+            EquatableArray.From([column])
         );
+
+        _members.Add(member);
+
+        return member;
     }
 
     private void AddTenant(DslCall root, IReadOnlyList<DslCall> modifiers)
@@ -355,11 +358,13 @@ internal sealed class MappingReader
             Report(MappingDiagnostics.MultipleTenants, root.Call, target.FieldName);
         }
 
-        AddMember(MemberKind.Tenant, root, target, modifiers);
+        // A member that AddMember refused was reported there and has no column to judge: saying
+        // that its tenant type is invalid too would be a second diagnostic for one mistake.
+        if (AddMember(MemberKind.Tenant, root, target, modifiers) is not { } member)
+        {
+            return;
+        }
 
-        var member = _members.LastOrDefault(candidate =>
-            candidate.IsTenant && candidate.FieldName == target.FieldName
-        );
         var isGuid = TypeDisplay.Qualified(target.FieldType) == "global::System.Guid";
         var isValueObject =
             !ProviderTypes.Contains(target.FieldType)
@@ -368,7 +373,7 @@ internal sealed class MappingReader
 
         if (
             NonNullableDomainOf(target.FieldType) is not null
-            || member?.Columns[0].ProviderType != "global::System.Guid"
+            || member.Columns[0].ProviderType != "global::System.Guid"
             || (!isGuid && !(isValueObject && member.Columns[0].Conversion is not null))
         )
         {

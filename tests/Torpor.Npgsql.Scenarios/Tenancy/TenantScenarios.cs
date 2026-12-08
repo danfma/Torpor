@@ -145,6 +145,70 @@ public abstract class TenantScenarios(ScenarioDatabase database)
     [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
+    public async Task DetachedDeletesWithoutATenantStayInTheOpeningTenant(SessionApi api)
+    {
+        var fixture = await SeedAsync();
+        var foreignOnly = Guid.NewGuid();
+
+        await ExecuteAsync(
+            "INSERT INTO tenant_documents VALUES ($1, $2, $3, $4)",
+            foreignOnly,
+            fixture.B,
+            "B only",
+            fixture.Folder
+        );
+
+        await using (var session = Factory().OpenSession(TenantIdentifier.From(fixture.A)))
+        {
+            // The tenant has a private setter: the caller knows only the identifier.
+            session.Delete(new TenantDocument(fixture.Document, "deleted by id"));
+            await session.Flush(api);
+        }
+
+        await Assert
+            .That(await CountAsync("tenant_documents", fixture.Document, fixture.A))
+            .IsEqualTo(0L);
+
+        await Assert
+            .That(await TitleAsync("tenant_documents", fixture.Document, fixture.B))
+            .IsEqualTo("B child");
+
+        await using (var session = Factory().OpenSession(TenantIdentifier.From(fixture.A)))
+        {
+            session.Delete(new TenantDocument(foreignOnly, "another tenant's id"));
+
+            await Assert
+                .That(async () => await session.Flush(api))
+                .ThrowsExactly<StaleObjectStateException>();
+        }
+
+        await Assert
+            .That(await TitleAsync("tenant_documents", foreignOnly, fixture.B))
+            .IsEqualTo("B only");
+
+        await using (var session = Factory().OpenSession(TenantIdentifier.From(fixture.A)))
+        {
+            // An unseen owner: its delete cascade loads and deletes only this tenant's children.
+            session.Delete(new TenantFolder(fixture.Folder, "deleted by id"));
+            await session.Flush(api);
+        }
+
+        await Assert
+            .That(await CountAsync("tenant_folders", fixture.Folder, fixture.A))
+            .IsEqualTo(0L);
+
+        await Assert
+            .That(await CountAsync("tenant_folders", fixture.Folder, fixture.B))
+            .IsEqualTo(1L);
+
+        await Assert
+            .That(await CountAsync("tenant_documents", fixture.Document, fixture.B))
+            .IsEqualTo(1L);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
     public async Task AForeignOnlyIdentifierCannotSatisfyGetOrDetachedDelete(SessionApi api)
     {
         var fixture = await SeedAsync();

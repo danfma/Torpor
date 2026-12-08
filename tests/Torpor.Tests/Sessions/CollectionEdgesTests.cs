@@ -129,6 +129,8 @@ public sealed class CollectionEdgesTests
     private sealed class Persistence<TEntity> : IEntityPersistence<TEntity, int, Snapshot>
         where TEntity : class, new()
     {
+        public static void FillTenant(TEntity entity, Guid tenant) { }
+
         public static void EnsureTenant(
             TEntity entity,
             Guid tenant,

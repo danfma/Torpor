@@ -13,6 +13,8 @@ internal interface IEntityOwnership<TEntity>
 
     void Ensure(TEntity entity, TenantAssignment assignment, string operation);
 
+    void Fill(TEntity entity);
+
     void VerifyRow<TColumns>(DbDataReader reader, TColumns columns)
         where TColumns : struct, IColumnMap;
 
@@ -25,6 +27,8 @@ internal readonly struct NoOwnership<TEntity> : IEntityOwnership<TEntity>
     public bool ChecksRows => false;
 
     public void Ensure(TEntity entity, TenantAssignment assignment, string operation) { }
+
+    public void Fill(TEntity entity) { }
 
     public void VerifyRow<TColumns>(DbDataReader reader, TColumns columns)
         where TColumns : struct, IColumnMap { }
@@ -43,6 +47,8 @@ internal readonly struct ColumnOwnership<TEntity, TId, TSnapshot, TPersistence>(
 
     public void Ensure(TEntity entity, TenantAssignment assignment, string operation) =>
         TPersistence.EnsureTenant(entity, tenant, assignment, operation);
+
+    public void Fill(TEntity entity) => TPersistence.FillTenant(entity, tenant);
 
     public void VerifyRow<TColumns>(DbDataReader reader, TColumns columns)
         where TColumns : struct, IColumnMap

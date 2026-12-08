@@ -305,12 +305,126 @@ public sealed class TenantAssociationTests
     }
 
     [Test]
+    public async Task RepeatedAddOfATrackedChildWaitsForItsParentAdmission()
+    {
+        var database = new TenantRows();
+        using var session = database.Factory.OpenSession(TenantIdentifier.From(Tenant));
+        var basket = TenantBasket.Create(5);
+        var item = TenantItem.Create(7);
+        item.PlaceIn(basket);
+
+        session.Add(item);
+        session.Add(item);
+        session.Add(basket);
+        session.Flush();
+
+        await Assert.That(item.Tenant).IsEqualTo(Tenant);
+        await Assert.That(basket.Tenant).IsEqualTo(Tenant);
+        await Assert.That(database.Deletes.Count).IsEqualTo(2);
+    }
+
+    [Test]
+    public async Task RepeatedAddOfATrackedChildStillRefusesAParentOfAnotherTenant()
+    {
+        var database = new TenantRows();
+        using var session = database.Factory.OpenSession(TenantIdentifier.From(Tenant));
+        var basket = TenantBasket.Create(5);
+        var item = TenantItem.Create(7);
+        item.PlaceIn(basket);
+        session.Add(item);
+        basket.Tenant = Foreign;
+
+        await Assert.That(() => session.Add(item)).ThrowsExactly<TenantMismatchException>();
+        await Assert.That(database.Texts.Count).IsEqualTo(0);
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task RefusedAdmissionLeavesTheTenantUnset(bool delete)
+    {
+        var database = new TenantRows();
+        using var session = database.Factory.OpenSession(TenantIdentifier.From(Tenant));
+        var owner = TenantBasket.Create(5);
+        var intruder = TenantBasket.Create(6);
+
+        session.Add(owner);
+
+        // The owner's list is now its bag in this session: sharing it makes attachment refuse.
+        intruder.ReplaceItems((IList<TenantItem>)owner.Items);
+
+        await Assert
+            .That(() =>
+            {
+                if (delete)
+                {
+                    session.Delete(intruder);
+                }
+                else
+                {
+                    session.Add(intruder);
+                }
+            })
+            .ThrowsExactly<InvalidOperationException>()
+            .WithMessageContaining("must not be shared by two owners");
+
+        await Assert.That(intruder.Tenant).IsEqualTo(Guid.Empty);
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task UnseenOwnerWithUnsetTenantCascadesInsideTheSessionTenant(bool asynchronous)
+    {
+        var database = new TenantRows();
+        using var session = database.Factory.OpenSession(TenantIdentifier.From(Tenant));
+        var basket = TenantBasket.Create(1);
+
+        session.Delete(basket);
+
+        if (asynchronous)
+        {
+            await session.FlushAsync();
+        }
+        else
+        {
+            session.Flush();
+        }
+
+        await Assert.That(basket.Tenant).IsEqualTo(Tenant);
+        await Assert.That(database.Deletes.Count).IsEqualTo(2);
+        await Assert
+            .That(
+                database.Deletes.All(value =>
+                    value.EndsWith(Tenant.ToString(), StringComparison.Ordinal)
+                )
+            )
+            .IsTrue();
+        await Assert.That(database.Items.Any(row => row.Tenant == Foreign && row.Id == 1)).IsTrue();
+    }
+
+    [Test]
     public async Task DeleteOfChildWithUnsetParentTenantStaysRefused()
     {
         var database = new TenantRows();
         using var session = database.Factory.OpenSession(TenantIdentifier.From(Tenant));
         var item = TenantItem.Create(7, Tenant);
         item.PlaceIn(TenantBasket.Create(5));
+
+        await Assert.That(() => session.Delete(item)).ThrowsExactly<TenantMismatchException>();
+        await Assert.That(database.Texts.Count).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task DeleteOfATrackedChildWithUnsetParentTenantStaysRefused()
+    {
+        // Add waits for the parent's own Add; Delete does not, even when it would only take the
+        // Add back (ADR-0013, Decision 6): the parent is added, or the reference dropped, first.
+        var database = new TenantRows();
+        using var session = database.Factory.OpenSession(TenantIdentifier.From(Tenant));
+        var item = TenantItem.Create(7);
+        item.PlaceIn(TenantBasket.Create(5));
+        session.Add(item);
 
         await Assert.That(() => session.Delete(item)).ThrowsExactly<TenantMismatchException>();
         await Assert.That(database.Texts.Count).IsEqualTo(0);

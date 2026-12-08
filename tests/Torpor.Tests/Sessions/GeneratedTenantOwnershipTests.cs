@@ -13,7 +13,7 @@ namespace Torpor.Tests.Sessions;
 public sealed class GeneratedTenantOwnershipTests
 {
     [Test]
-    public async Task GeneratedValueObjectOwnershipRejectsForeignAndUnsetDeletes()
+    public async Task GeneratedValueObjectOwnershipRejectsForeignAndAdmitsUnsetDeletes()
     {
         var tenant = TenantIdentifier.From(Guid.NewGuid());
         var provider = new DatabaseProvider(
@@ -32,9 +32,68 @@ public sealed class GeneratedTenantOwnershipTests
 
         await Assert.That(() => session.Add(foreign)).ThrowsExactly<TenantMismatchException>();
         await Assert.That(() => session.Delete(foreign)).ThrowsExactly<TenantMismatchException>();
+
+        var byIdentifier = OwnedRecord.Create(2);
+
+        session.Delete(byIdentifier);
+
+        // Deleted by identifier: the unset value object takes the session's tenant through its
+        // converter, which never receives the unset value.
+        await Assert.That(byIdentifier.Organization.Value).IsEqualTo(tenant.Value);
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task FillThatDoesNotReadBackAsTheSessionTenantIsRefusedAndAssignsNothing(
+        bool delete
+    )
+    {
+        var provider = new DatabaseProvider(
+            PostgreSqlDialect.Instance,
+            new RecordingBinder(),
+            new ScriptedDataSource(new())
+        );
+
+        var factory = SessionFactory.Create(provider, catalog =>
+            catalog.Add<DriftingRecordPersistence, DriftingRecord, int, DriftingRecordSnapshot>()
+        );
+
+        using var session = factory.OpenSession(TenantIdentifier.From(Guid.NewGuid()));
+        var entity = DriftingRecord.Create(1);
+
         await Assert
-            .That(() => session.Delete(OwnedRecord.Create(2)))
+            .That(() =>
+            {
+                if (delete)
+                {
+                    session.Delete(entity);
+                }
+                else
+                {
+                    session.Add(entity);
+                }
+            })
             .ThrowsExactly<TenantMismatchException>();
+        await Assert.That(entity.Organization).IsEqualTo(default(DriftingOrganizationId));
+    }
+
+    [Test]
+    public async Task UnsetTenantIsAcceptedOnlyIfItsFillWouldReadBackAsTheSessionTenant()
+    {
+        // The check that precedes the attachment already refuses, so the fill refuses nothing.
+        var entity = DriftingRecord.Create(1);
+
+        await Assert
+            .That(() =>
+                Ensure<DriftingRecordPersistence, DriftingRecord, DriftingRecordSnapshot>(
+                    entity,
+                    Guid.NewGuid(),
+                    TenantAssignment.AcceptUnset
+                )
+            )
+            .ThrowsExactly<TenantMismatchException>();
+        await Assert.That(entity.Organization).IsEqualTo(default(DriftingOrganizationId));
     }
 
     [Test]
@@ -62,4 +121,14 @@ public sealed class GeneratedTenantOwnershipTests
         await Assert.That(entity.Organization.Value).IsEqualTo(tenant.Value);
         await Assert.That(binder.Calls[1]).IsEqualTo($"Add<Guid>({tenant.Value})");
     }
+
+    private static void Ensure<TPersistence, TEntity, TSnapshot>(
+        TEntity entity,
+        Guid tenant,
+        TenantAssignment assignment
+    )
+        where TPersistence : IEntityPersistence<TEntity, int, TSnapshot>
+        where TEntity : class
+        where TSnapshot : struct =>
+        TPersistence.EnsureTenant(entity, tenant, assignment, TenantOperations.Add);
 }

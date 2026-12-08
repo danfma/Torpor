@@ -116,9 +116,10 @@ Shipped styles: `None` (default), `Persist`, `Remove`, `DeleteOrphans`, and thei
 - **Column-tenancy amendment (ADR-0013):** the no-throw `None` behavior above describes global
   children. A new untracked tenant-scoped child with an empty tenant in a non-Persist collection
   fails closed with `TenantMismatchException` during membership verification. The message tells the
-  caller to `session.Add(child)` first: only explicit Add or a valid modified-bag Persist admission
-  may assign ownership. Non-Persist, queued-before-load and removed/forgotten membership traversal
-  verifies without filling/tracking the child. A matching already owned member is not auto-persisted.
+  caller to `session.Add(child)` first: only an explicit admission of the child (Add, or Delete of
+  an instance the session never saw) or a valid modified-bag Persist admission may assign
+  ownership. Non-Persist, queued-before-load and removed/forgotten membership traversal verifies
+  without filling/tracking the child. A matching already owned member is not auto-persisted.
   This stricter ownership contract is intentional; it does not broaden cascade or probe existence.
 
 - **The row a delete cascades for is the one the entity was tracked with.** An entity marked for deletion whose identifier was altered throws at the flush before its collections are read or any child is deleted (the owner's key would otherwise select, and delete, the children of another owner). A loaded entity is checked when it is written, as before. The collections of a removed owner get the checks a flush gives them (a replaced field under `DeleteOrphans`, a list shared by two owners) before they are read.

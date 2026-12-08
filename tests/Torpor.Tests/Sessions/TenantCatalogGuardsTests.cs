@@ -41,7 +41,7 @@ public sealed class TenantCatalogGuardsTests
     }
 
     [Test]
-    public async Task TenantAssociationCannotReuseOwnershipColumnIgnoringCase()
+    public async Task OwnershipColumnIsMatchedByExactNameAsTheShapeResolvesIt()
     {
         var provider = new DatabaseProvider(
             PostgreSqlDialect.Instance,
@@ -49,19 +49,54 @@ public sealed class TenantCatalogGuardsTests
             new ScriptedDataSource(new())
         );
 
+        // The shape resolves its tenant column by exact name: "TENANT_ID" is not "tenant_id".
         await Assert
-            .That(() => SessionFactory.Create(provider, catalog =>
-                {
-                    catalog.Add<
-                        DeferredPersistence<UpperTenantColumnAssociation>,
-                        TenantWidget,
-                        int,
-                        TenantWidgetSnapshot
-                    >();
-                    catalog.Add<WidgetPersistence, Widget, string, WidgetSnapshot>();
-                }))
-            .ThrowsExactly<InvalidOperationException>()
-            .WithMessageContaining("both tenant ownership and foreign key");
+            .That(() =>
+                EntityShape.Create(
+                    "tenant_widgets",
+                    ["id", "tenant_id", "name"],
+                    ["id"],
+                    null,
+                    "TENANT_ID",
+                    typeof(Guid)
+                )
+            )
+            .ThrowsExactly<ArgumentException>()
+            .WithMessageContaining("Tenant column 'TENANT_ID'");
+
+        // The catalog follows the same rule, so it does not take that name for the tenant column.
+        var factory = SessionFactory.Create(provider, catalog =>
+        {
+            catalog.Add<
+                DeferredPersistence<UpperTenantColumnAssociation>,
+                TenantWidget,
+                int,
+                TenantWidgetSnapshot
+            >();
+            catalog.Add<WidgetPersistence, Widget, string, WidgetSnapshot>();
+        });
+
+        await Assert.That(factory.RequiresTenant).IsTrue();
+    }
+
+    [Test]
+    public async Task CaseOnlyVariantOfTheOwnershipColumnCannotBeAnotherColumnOfTheShape()
+    {
+        // What makes the exact comparison complete: a table cannot declare a foreign key column
+        // that differs from its tenant column only in letter case.
+        await Assert
+            .That(() =>
+                EntityShape.Create(
+                    "tenant_widgets",
+                    ["id", "tenant_id", "TENANT_ID"],
+                    ["id"],
+                    null,
+                    "tenant_id",
+                    typeof(Guid)
+                )
+            )
+            .ThrowsExactly<ArgumentException>()
+            .WithMessageContaining("'tenant_id' and 'TENANT_ID', which differ only in letter case");
     }
 
     [Test]
@@ -174,6 +209,9 @@ public sealed class TenantCatalogGuardsTests
     {
         public static EntityShape Shape => TenantWidgetPersistence.Shape;
         public static EntityAssociations Associations => TAssociation.Edges;
+
+        public static void FillTenant(TenantWidget entity, Guid tenant) =>
+            TenantWidgetPersistence.FillTenant(entity, tenant);
 
         public static void EnsureTenant(
             TenantWidget entity,
