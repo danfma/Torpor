@@ -176,7 +176,10 @@ public abstract class SchemaRouteScenarios(ScenarioDatabase database)
 
         await SeedPublicDecoyAsync(code);
 
-        await using var role = await LoginRole.CreateAsync(database.DataSource);
+        // A role of this scenario alone, with no grant at all: LoginRole grants on the shared orders
+        // table, and two concurrent GRANTs on one table fail with "tuple concurrently updated".
+        var role = $"torpor_{Guid.NewGuid():N}";
+        var password = Guid.NewGuid().ToString("N");
 
         // The schema and its tables exist, but the route's role was never granted USAGE on it.
         await using var route = await TenantRoute.InSchemaAsync(
@@ -184,20 +187,24 @@ public abstract class SchemaRouteScenarios(ScenarioDatabase database)
             UniqueSchema(),
             settings =>
             {
-                settings.Username = role.Name;
-                settings.Password = role.Password;
+                settings.Username = role;
+                settings.Password = password;
             }
         );
 
+        await route.ExecuteAsync($"CREATE ROLE {role} LOGIN PASSWORD '{password}'");
         await route.SeedTopicAsync(code, "tenant");
 
-        await using var session = Factory(route).OpenSession(route.Tenant);
+        var session = Factory(route).OpenSession(route.Tenant);
 
         var failure = await Assert
             .That(async () => await session.Get<Topic, string>(api, code))
             .Throws<Exception>();
 
         await Assert.That(Describe(failure!)).Contains("USAGE");
+        await session.Close(api);
+        await route.Pool.DisposeAsync();
+        await route.ExecuteAsync($"DROP ROLE {role}");
     }
 
     [Test]
