@@ -61,8 +61,10 @@ What the implementation changed or made precise against the earlier proposal is 
    refuses `$user` (a search path expands it to the session user *even when quoted*, as PostgreSQL's
    own default `"$user", public` shows) and every name starting with `pg_` (reserved for system
    schemas; `"pg_temp"` would alias the temporary schema). The name is never trimmed or case-folded.
-2. **`Options` cannot carry a search path.** A connection string whose `Options` mention
-   `search_path` is refused together with `No Reset On Close=true`; both are checked after the
+2. **`Options` cannot carry a search path.** A connection string whose `Options` set it (`-c
+   search_path=...` or `--search-path=...`) is refused early, together with `No Reset On
+   Close=true`; a mere mention of the word is not. The comparison of the effective search path on
+   the first connection covers whatever that early check misses. Both are checked after the
    application's builder callback ran, and the route's search path is assigned last.
 3. **"Once per route" is "once per route after the first success".** The check runs in Npgsql's
    physical connection initializer, in the flavour (sync or async) of the open that created the
@@ -145,6 +147,9 @@ What the implementation changed or made precise against the earlier proposal is 
 - A server that changes under a verified route (failover or restore to one without the schema or
   the grant): the check is not repeated after its first success. With `pg_catalog` first and no
   `public`, the expected symptom is "relation does not exist", not another tenant's rows.
+- The shared scenario `AFirstOpenTheServerRefusedIsRetriedByTheNextOperation`, which predates this
+  slice, still needs `Database` in `TORPOR_TEST_PG` (the blind review ran the AOT script without
+  it); the routing scenarios do not.
 - Concurrent first opens of one schema route: the "at most the pool size" bound is by construction,
   not by a timing test.
 - Costs. See [benchmark note 0008](../benchmarks/0008-tenant-routing-unmeasured.md).

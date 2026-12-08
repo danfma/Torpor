@@ -182,6 +182,9 @@ public abstract class SchemaRouteScenarios(ScenarioDatabase database)
         var role = $"torpor_{Guid.NewGuid():N}";
         var password = Guid.NewGuid().ToString("N");
 
+        // Without an explicit database the server would look for one named after the new role.
+        var current = await CurrentDatabaseAsync();
+
         // The schema and its tables exist, but the route's role was never granted USAGE on it.
         await using var route = await TenantRoute.InSchemaAsync(
             database,
@@ -190,22 +193,30 @@ public abstract class SchemaRouteScenarios(ScenarioDatabase database)
             {
                 settings.Username = role;
                 settings.Password = password;
+                settings.Database = current;
             }
         );
 
         await route.ExecuteAsync($"CREATE ROLE {role} LOGIN PASSWORD '{password}'");
-        await route.SeedTopicAsync(code, "tenant");
 
-        var session = Factory(route).OpenSession(route.Tenant);
+        try
+        {
+            await route.SeedTopicAsync(code, "tenant");
 
-        var failure = await Assert
-            .That(async () => await session.Get<Topic, string>(api, code))
-            .Throws<Exception>();
+            var session = Factory(route).OpenSession(route.Tenant);
 
-        await Assert.That(Describe(failure!)).Contains("USAGE");
-        await session.Close(api);
-        await route.Pool.DisposeAsync();
-        await route.ExecuteAsync($"DROP ROLE {role}");
+            var failure = await Assert
+                .That(async () => await session.Get<Topic, string>(api, code))
+                .Throws<Exception>();
+
+            await Assert.That(Describe(failure!)).Contains("USAGE");
+            await session.Close(api);
+        }
+        finally
+        {
+            await route.Pool.DisposeAsync();
+            await route.ExecuteAsync($"DROP ROLE {role}");
+        }
     }
 
     [Test]
@@ -397,6 +408,15 @@ public abstract class SchemaRouteScenarios(ScenarioDatabase database)
     /// <summary>A schema route whose pool holds one connection, so every session reuses one backend.</summary>
     private Task<TenantRoute> SingleBackendRouteAsync() =>
         TenantRoute.InSchemaAsync(database, UniqueSchema(), settings => settings.MaxPoolSize = 1);
+
+    private async Task<string> CurrentDatabaseAsync()
+    {
+        await using var command = database.DataSource.CreateCommand(
+            "SELECT pg_catalog.current_database()::text"
+        );
+
+        return (string)(await command.ExecuteScalarAsync())!;
+    }
 
     private async Task SeedPublicDecoyAsync(string code)
     {

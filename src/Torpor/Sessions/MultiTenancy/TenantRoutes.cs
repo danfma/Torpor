@@ -36,7 +36,10 @@ public sealed class TenantRoutes : IMultiTenancyConnectionProvider
     /// One provider per tenant. All of them must share the same dialect and binder instances, as
     /// they execute one compiled catalog.
     /// </param>
-    /// <returns>The registry; later changes to <paramref name="routes"/> do not reach it.</returns>
+    /// <returns>
+    /// The registry; later changes to <paramref name="routes"/> do not reach it. An empty registry
+    /// is allowed (an application without tenants yet) and refuses every tenant.
+    /// </returns>
     /// <exception cref="ArgumentException">
     /// A tenant is invalid or repeated, a provider is null, or two providers differ in dialect or
     /// binder instance.

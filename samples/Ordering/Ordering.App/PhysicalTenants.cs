@@ -40,7 +40,23 @@ internal sealed class PhysicalTenants : IAsyncDisposable
             All.Select(tenant => KeyValuePair.Create(tenant.Identifier, tenant.Provider))
         );
 
+    /// <summary>
+    /// Disposes the pools and drops the database and schemas. A failure here is reported and not
+    /// thrown, so it never replaces the failure, or the failed expectation, that ended the run.
+    /// </summary>
     public async ValueTask DisposeAsync()
+    {
+        try
+        {
+            await DropEverythingAsync();
+        }
+        catch (Exception cleanup)
+        {
+            Console.Error.WriteLine($"Could not drop the provisioned tenants: {cleanup.Message}");
+        }
+    }
+
+    private async Task DropEverythingAsync()
     {
         // The application owns the route pools: no session is open any more, so dispose them,
         // and only then drop what they pointed at. Each step runs even when an earlier one fails.
@@ -83,19 +99,6 @@ internal sealed class PhysicalTenants : IAsyncDisposable
         );
 
         await dropDatabase.ExecuteNonQueryAsync();
-    }
-
-    /// <summary>Drops what was provisioned; a failure here must not hide the one that led to it.</summary>
-    private async Task DiscardAsync()
-    {
-        try
-        {
-            await DisposeAsync();
-        }
-        catch (Exception cleanup) when (cleanup is NpgsqlException or InvalidOperationException)
-        {
-            Console.Error.WriteLine($"Could not drop the provisioned tenants: {cleanup.Message}");
-        }
     }
 
     /// <summary>
@@ -148,7 +151,9 @@ internal sealed class PhysicalTenants : IAsyncDisposable
 
         _tenants.Add(new PhysicalTenant($"schema {schema.Quoted}", pool, database, schema));
 
-        // The route's own search path starts with pg_catalog, so DDL names its schema explicitly.
+        // The route's own search path starts with pg_catalog, where nothing can be created, so the
+        // DDL runs on the primary pool with a search path of its own. Npgsql resets that pooled
+        // connection before its next use even when the batch fails before RESET.
         await using var create = _primary.CreateCommand(
             $"CREATE SCHEMA {schema.Quoted}; SET search_path TO {schema.Quoted}; "
                 + $"{OrderingSchema.ReadPostgreSql()}; RESET search_path"
@@ -188,7 +193,7 @@ internal sealed class PhysicalTenants : IAsyncDisposable
         catch
         {
             // Whatever was provisioned before the failure is dropped again.
-            await tenants.DiscardAsync();
+            await tenants.DisposeAsync();
 
             throw;
         }
