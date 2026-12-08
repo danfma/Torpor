@@ -26,7 +26,7 @@ public sealed class CollectionBatchLoadingTests
         SessionScenario Scenario,
         ISession Session,
         Album[] Albums
-    )> OpenSeven()
+    )> OpenSeven(Album? addedFirst = null)
     {
         var scenario = Open();
 
@@ -36,6 +36,12 @@ public sealed class CollectionBatchLoadingTests
         }
 
         var session = scenario.Factory.OpenSession();
+
+        if (addedFirst is not null)
+        {
+            session.Add(addedFirst);
+        }
+
         var albums = Enumerable
             .Range(1, 7)
             .Select(number => session.Get<Album, Guid>(AlbumOf(number))!)
@@ -197,21 +203,61 @@ public sealed class CollectionBatchLoadingTests
     [Test]
     public async Task AnAddedOwnersCollectionIsNeverInABatch()
     {
+        var added = new Album(Id(99), "Added");
+        var (scenario, session, albums) = await OpenSeven(added);
+
+        await using var open = session;
+
+        scenario.Database.ReturnsNoRow(AlbumScenario.GuestColumns);
+
+        _ = albums[0].Guests.Count();
+
+        // The added album is the first the scan meets, inside the window of the three keys.
+        await Assert
+            .That(scenario.Database.Commands[7].ParameterText)
+            .IsEqualTo($"Guid[]:{AlbumOf(1)},{AlbumOf(2)},{AlbumOf(3)}");
+        await Assert.That(added.Guests).IsEmpty();
+        await Assert.That(scenario.Database.Commands).Count().IsEqualTo(8);
+    }
+
+    [Test]
+    public async Task AnOwnerWhoseIdentifierWasAlteredInMemoryIsNotInABatch()
+    {
         var (scenario, session, albums) = await OpenSeven();
 
         await using var open = session;
-        var added = new Album(Id(99), "Added");
 
-        session.Add(added);
+        albums[1].ChangeIdTo(Id(98));
         scenario.Database.ReturnsNoRow(AlbumScenario.GuestColumns);
 
         _ = albums[0].Guests.Count();
 
         await Assert
             .That(scenario.Database.Commands[7].ParameterText)
-            .IsEqualTo($"Guid[]:{AlbumOf(1)},{AlbumOf(2)},{AlbumOf(3)}");
-        await Assert.That(added.Guests).IsEmpty();
-        await Assert.That(scenario.Database.Commands).Count().IsEqualTo(8);
+            .IsEqualTo($"Guid[]:{AlbumOf(1)},{AlbumOf(3)},{AlbumOf(4)}");
+        await Assert.That(LazyCollections.IsInitialized(albums[1].Guests)).IsFalse();
+        await Assert.That(LazyCollections.IsInitialized(albums[3].Guests)).IsTrue();
+    }
+
+    [Test]
+    public async Task AnOwnerTheSessionForgotAfterItsDeleteIsNotInABatch()
+    {
+        var (scenario, session, albums) = await OpenSeven();
+
+        await using var open = session;
+
+        scenario.Database.ReturnsNoRow(AlbumScenario.TrackColumns);
+        scenario.Database.ReturnsNoRow(AlbumScenario.ReviewColumns);
+        session.Delete(albums[1]);
+        session.Flush();
+        scenario.Database.ReturnsNoRow(AlbumScenario.GuestColumns);
+
+        _ = albums[0].Guests.Count();
+
+        await Assert
+            .That(scenario.Database.Commands[^1].ParameterText)
+            .IsEqualTo($"Guid[]:{AlbumOf(1)},{AlbumOf(3)},{AlbumOf(4)}");
+        await Assert.That(LazyCollections.IsInitialized(albums[3].Guests)).IsTrue();
     }
 
     [Test]
