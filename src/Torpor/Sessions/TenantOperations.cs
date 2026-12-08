@@ -12,8 +12,17 @@ public static class TenantOperations
     /// <summary>Publication of staged results.</summary>
     public const string Publish = "publish";
 
-    /// <summary>Collection membership verification.</summary>
+    /// <summary>Membership verification of a collection that does not cascade Persist, for an owner that stays.</summary>
     public const string CollectionMembership = "collection membership";
+
+    /// <summary>Membership verification of the members queued on a collection, before it loads.</summary>
+    public const string QueuedMembership = "queued collection membership";
+
+    /// <summary>Membership verification of a collection whose owner is being deleted or forgotten.</summary>
+    public const string RemovedOwnerMembership = "collection membership of a removed owner";
+
+    /// <summary>Membership verification of the members a Persist cascade does not admit: they are already tracked, or the collection did not change.</summary>
+    public const string CascadeMembership = "persist cascade membership";
 
     /// <summary>Collection owner verification.</summary>
     public const string CollectionLoad = "collection load";

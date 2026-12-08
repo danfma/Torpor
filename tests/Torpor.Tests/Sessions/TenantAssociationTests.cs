@@ -316,6 +316,80 @@ public sealed class TenantAssociationTests
         await Assert.That(database.Texts.Count).IsEqualTo(0);
     }
 
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task UnsetQueuedMemberNamesAddOrFlushBeforeLoad(bool asynchronous)
+    {
+        var database = new TenantRows();
+        using var session = database.Factory.OpenSession(TenantIdentifier.From(Tenant));
+        var basket = session.Get<TenantBasket, int>(1)!;
+        basket.Add(TenantItem.Create(7));
+        var reads = database.Texts.Count;
+
+        await Assert
+            .That(async () =>
+            {
+                if (asynchronous)
+                {
+                    await session.InitializeAsync(basket.Items);
+                }
+                else
+                {
+                    session.Initialize(basket.Items);
+                }
+            })
+            .ThrowsExactly<TenantMismatchException>()
+            .WithMessageContaining(
+                "during queued collection membership. For a new untracked child with an empty tenant, call session.Add(child), or flush when the collection cascades Persist, before loading the collection"
+            );
+
+        await Assert.That(database.Texts.Count).IsEqualTo(reads);
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task UnsetQueuedMemberLoadsAfterAddOrFlush(bool flushes)
+    {
+        var database = new TenantRows();
+        using var session = database.Factory.OpenSession(TenantIdentifier.From(Tenant));
+        var basket = session.Get<TenantBasket, int>(1)!;
+        var queued = TenantItem.Create(7);
+        basket.Add(queued);
+
+        if (flushes)
+        {
+            session.Flush();
+        }
+        else
+        {
+            session.Add(queued);
+        }
+
+        session.Initialize(basket.Items);
+
+        await Assert.That(queued.Tenant).IsEqualTo(Tenant);
+    }
+
+    [Test]
+    public async Task TrackedMemberOfPersistCollectionGetsNoAddAdvice()
+    {
+        var database = new TenantRows();
+        using var session = database.Factory.OpenSession(TenantIdentifier.From(Tenant));
+        var basket = session.Get<TenantBasket, int>(1)!;
+        var member = TenantItem.Create(7);
+        basket.Add(member);
+        session.Add(member);
+        member.Tenant = Foreign;
+
+        var exception = await Assert.That(session.Flush).ThrowsExactly<TenantMismatchException>();
+
+        await Assert.That(exception!.Message).Contains("during persist cascade membership.");
+        await Assert.That(exception.Message).DoesNotContain("session.Add");
+        await Assert.That(database.Deletes.Count).IsEqualTo(0);
+    }
+
     private sealed class TenantRows
     {
         public TenantRows()
@@ -460,7 +534,10 @@ public sealed class TenantAssociationTests
                 else
                     query.List();
             })
-            .ThrowsExactly<TenantMismatchException>();
+            .ThrowsExactly<TenantMismatchException>()
+            .WithMessage(
+                "Tenant ownership of 'Torpor.Testing.Publishing.Tenancy.TenantItem' does not match the session during row admission."
+            );
 
         database.Override = null;
         var reads = database.Texts.Count;

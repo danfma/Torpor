@@ -672,7 +672,7 @@ internal sealed class Session
     ) => Children.ReadChildren<TChild>(select, ownerKey, owner);
 
     void ICollectionSource.EnsureChild<TChild>(TChild child) =>
-        _trackers.For<TChild>().EnsureMembership(child);
+        _trackers.For<TChild>().EnsureMembership(child, TenantOperations.QueuedMembership);
 
     ValueTask<IList<TChild>> ICollectionSource.ReadChildrenAsync<TChild>(
         string select,

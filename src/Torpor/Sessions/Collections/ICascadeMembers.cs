@@ -13,7 +13,10 @@ internal interface ICascadeMembers<in TChild>
     /// <returns>Untracked, present or removed.</returns>
     EntityStanding StandingOf(TChild entity);
 
-    void EnsureMembership(TChild entity);
+    /// <summary>Verifies an instance's tenant ownership without ever assigning it.</summary>
+    /// <param name="entity">The instance.</param>
+    /// <param name="operation">The membership operation of <see cref="TenantOperations"/> a refusal names.</param>
+    void EnsureMembership(TChild entity, string operation);
 
     /// <summary>Tracks a new instance, to be inserted at the flush.</summary>
     /// <param name="entity">The instance.</param>

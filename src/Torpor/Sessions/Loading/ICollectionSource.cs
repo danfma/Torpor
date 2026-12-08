@@ -10,6 +10,9 @@ internal interface ICollectionSource
     /// <summary>Gets whether the session was disposed.</summary>
     bool IsDisposed { get; }
 
+    /// <summary>Verifies the tenant ownership of a member queued on a collection that is about to load.</summary>
+    /// <typeparam name="TChild">The member entity.</typeparam>
+    /// <param name="child">The queued member.</param>
     void EnsureChild<TChild>(TChild child)
         where TChild : class;
 

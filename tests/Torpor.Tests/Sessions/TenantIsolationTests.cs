@@ -116,7 +116,7 @@ public sealed class TenantIsolationTests
         var entity = new TenantWidget(7, default, "not admitted");
 
         await Assert
-            .That(() => tracker.EnsureMembership(entity))
+            .That(() => tracker.EnsureMembership(entity, TenantOperations.CollectionMembership))
             .ThrowsExactly<TenantMismatchException>();
         await Assert.That(entity.Tenant).IsEqualTo(Guid.Empty);
         await Assert.That(tracker.TryFind(7, out _)).IsFalse();

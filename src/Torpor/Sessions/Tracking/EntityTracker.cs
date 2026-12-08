@@ -178,7 +178,7 @@ internal abstract class EntityTracker<TEntity>
     public abstract EntityStanding StandingOf(TEntity entity);
 
     /// <summary>Verifies collection ownership without admitting or filling the member.</summary>
-    public abstract void EnsureMembership(TEntity entity);
+    public abstract void EnsureMembership(TEntity entity, string operation);
 
     /// <summary>
     /// Turns a query row into an entity (ADR-0006, Decision 8). It reads the key once and probes the
@@ -633,8 +633,8 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
         };
     }
 
-    public override void EnsureMembership(TEntity entity) =>
-        _ownership.Ensure(entity, TenantAssignment.Verify, TenantOperations.CollectionMembership);
+    public override void EnsureMembership(TEntity entity, string operation) =>
+        _ownership.Ensure(entity, TenantAssignment.Verify, operation);
 
     public override void BeginFlush() => _verifiedEntries = 0;
 

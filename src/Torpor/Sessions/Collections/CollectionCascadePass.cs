@@ -147,11 +147,10 @@ internal sealed class CollectionCascadePass
     )
         where TChild : class
     {
-        if (
-            visit.Mode is CascadeMode.Added or CascadeMode.Loaded
-            && (loader.Cascade & Cascade.Persist) != 0
-            && field is not PersistentBag<TChild> { Modified: false }
-        )
+        var ownerStays = visit.Mode is CascadeMode.Added or CascadeMode.Loaded;
+        var persists = (loader.Cascade & Cascade.Persist) != 0;
+
+        if (ownerStays && persists && field is not PersistentBag<TChild> { Modified: false })
         {
             // Persist verifies existing members and admits new ones only after back-references.
             return;
@@ -161,9 +160,11 @@ internal sealed class CollectionCascadePass
 
         if (tracker.RequiresMembershipVerification && MembersOf(field, visit.Owner) is { } members)
         {
+            var operation = MembershipOperation(ownerStays, persists);
+
             foreach (var member in members)
             {
-                tracker.EnsureMembership(member);
+                tracker.EnsureMembership(member, operation);
             }
         }
     }
@@ -263,7 +264,7 @@ internal sealed class CollectionCascadePass
                 default:
                     if (tracker.RequiresMembershipVerification)
                     {
-                        tracker.EnsureMembership(child);
+                        tracker.EnsureMembership(child, TenantOperations.CascadeMembership);
                     }
 
                     break;
@@ -480,6 +481,19 @@ internal sealed class CollectionCascadePass
                 throw BackReferenceMissing(loader, child, ownerId, key);
             }
         }
+    }
+
+    /// <summary>Names the verification by what can still be done about a refusal.</summary>
+    private static string MembershipOperation(bool ownerStays, bool persists)
+    {
+        if (!ownerStays)
+        {
+            return TenantOperations.RemovedOwnerMembership;
+        }
+
+        return persists
+            ? TenantOperations.CascadeMembership
+            : TenantOperations.CollectionMembership;
     }
 
     /// <summary>The members a forgotten owner holds in memory: those of its own list or bag, never another owner's.</summary>
