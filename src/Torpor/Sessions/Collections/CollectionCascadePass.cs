@@ -501,7 +501,6 @@ internal sealed class CollectionCascadePass
             : TenantOperations.CollectionMembership;
     }
 
-    /// <summary>The members a forgotten owner holds in memory: those of its own list or bag, never another owner's.</summary>
     /// <summary>
     /// The fast path of a clean flush (benchmark note 0013): the field of a loaded owner still holds
     /// its own bag, of this session, unmodified and never read, so the cascade has nothing to
@@ -519,6 +518,7 @@ internal sealed class CollectionCascadePass
         && ReferenceEquals(bag.Owner, visit.Owner)
         && visit.Loaders.Holds(index, bag.Loader);
 
+    /// <summary>The members a forgotten owner holds in memory: those of its own list or bag, never another owner's.</summary>
     private static IList<TChild>? MembersOf<TChild>(IList<TChild> field, object owner)
         where TChild : class =>
         field switch
