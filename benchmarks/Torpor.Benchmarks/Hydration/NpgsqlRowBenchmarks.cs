@@ -12,6 +12,7 @@ using Ordering.Domain.Pricing;
 using Ordering.Persistence.Orders;
 using Torpor.Benchmarks.Database;
 using Torpor.Sessions;
+using Torpor.Sessions.Associations;
 using Torpor.Sessions.Loading;
 using Torpor.Sessions.Tracking;
 using Torpor.Sql;
@@ -35,7 +36,7 @@ namespace Torpor.Benchmarks.Hydration;
 public class NpgsqlRowBenchmarks : IDisposable
 {
     private const string Query =
-        "SELECT id, number, status, notes, placed_at, version, total_amount, total_currency FROM orders WHERE id = $1";
+        "SELECT id, number, status, notes, placed_at, version, total_amount, total_currency, customer_id FROM orders WHERE id = $1";
 
     // The number of other orders the tracker replica's identity map holds, so the query path's
     // probe hashes and misses as in a session that has loaded rows.
@@ -64,7 +65,7 @@ public class NpgsqlRowBenchmarks : IDisposable
     private readonly Dictionary<OrderId, Order> _identityMap = IdentityMapOf(OtherOrders);
 
     // A resolved map of the query's columns, which are in shape order.
-    private readonly ColumnMap _columnMap = NewColumnMap([0, 1, 2, 3, 4, 5, 6, 7]);
+    private readonly ColumnMap _columnMap = NewColumnMap([0, 1, 2, 3, 4, 5, 6, 7, 8]);
 
     // The identifier the tracker replica was asked for, as Get passes it.
     private readonly OrderId _requestedId = SeedOrders.IdAt(SeedOrders.ReadRow);
@@ -284,11 +285,16 @@ public class NpgsqlRowBenchmarks : IDisposable
     private static EntityTracker<Order> TrackerOf(Order[] orders)
     {
         var model = new EntityModel<Order, OrderId, OrderSnapshot, OrderPersistence>();
+        var lines = new EntityModel<OrderLine, Guid, OrderLineSnapshot, OrderLinePersistence>();
+
+        // The select of the order's lines, as the compiled catalog renders it: attaching an order to
+        // the tracker asks for the loader of its collection, which never loads here.
         var tracker = model.CreateTracker(
             new EntityStatements(
                 model.Shape,
                 PostgreSqlDialect.Instance,
-                PlaceholderStyle.Positional
+                PlaceholderStyle.Positional,
+                [new ChildSelection(lines.Shape, model.Associations.OneToMany[0].ForeignKeyColumn)]
             ),
             flushRank: 0,
             new NoLoaderSession()

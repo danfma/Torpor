@@ -56,7 +56,9 @@ public static class BenchmarkDatabase
         await using var connection = await dataSource.OpenConnectionAsync();
         await using var transaction = await connection.BeginTransactionAsync();
 
-        await using (var truncate = new NpgsqlCommand("TRUNCATE orders", connection, transaction))
+        await using (
+            var truncate = new NpgsqlCommand("TRUNCATE orders CASCADE", connection, transaction)
+        )
         {
             await truncate.ExecuteNonQueryAsync();
         }
