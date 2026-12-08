@@ -31,7 +31,7 @@ Measured on 2026-12-08. **Development notes, not a public claim.**
 - **The unmeasured costs, now measured (JIT, head):** the `PersistentBag` of a hydrated `Order`,
   14.4 ns and 64 B; the cascade pass, 29.9 ns for one order and about 19 ns per further order;
   the checked-write lookahead, about 19 ns per clean versioned entity when the flush's first
-  write is an insert; the implicit transaction, +51 µs at 10 updates (+13%) and nothing measurable
+  write is an insert; the implicit transaction, +51 µs at 10 updates (+13%) and no cost found
   at 100; the tenant ownership scan (`feat/multi-tenancy`), about 2.4 ns per tenant-owned entry,
   4.4 ns flat when the session holds only global entities.
 - **Not done:** Native AOT (skipped on budget; JIT showed one CPU regression worth confirming
@@ -286,7 +286,9 @@ Derived from the table (means): the bag is 69.25 − 54.81 = 14.4 ns and 248 −
 The cascade pass is (18,907 − 29.9) / 999 ≈ 18.9 ns per further order, the whole clean flush
 (42,753 − 87.0) / 999 ≈ 42.7 ns. The lookahead adds 179.5 ns at 10 orders, 1,788 ns at 100 and
 19,016 ns at 1000, about 19 ns per clean order. The implicit transaction adds 51.1 µs at 10 updates
-and −112 µs at 100 (within the error of the 100-row batch). The tenant scan is 27.2 ns at 10
+and −112 µs at 100: the transaction row was faster, by more than the atomic row's error
+(±82.06 µs) but within the two errors combined (±82.06 and ±33.75 µs). One run cannot tell that
+from noise, so it reads as no cost at 100, not as a gain. The tenant scan is 27.2 ns at 10
 entries, 2,388 ns at 1000 (about 2.4 ns per entry), and 4.4 ns at any size when only global
 entities are tracked.
 
@@ -306,7 +308,8 @@ What each new benchmark times:
   without a transaction or between `BeginTransaction` (which Npgsql sends with the batch) and
   `Commit`, on a pooled connection opened per operation.
 - `TenantOwnershipScanBenchmarks` (commit `1770851` on branch `perf/tenancy-audit`, which is
-  `origin/feat/multi-tenancy` at `43e362e` plus this harness repair; not in this branch): `BeginFlush` and `VerifyOwnership` over a tenant session tracking N new
+  `origin/feat/multi-tenancy` at `43e362e` plus this harness repair; not in this branch; if that branch is abandoned, those rows cannot be reproduced from this
+  tree): `BeginFlush` and `VerifyOwnership` over a tenant session tracking N new
   tenant-owned notes (a benchmark-only mapping) or N new global orders. A flush runs it once; each
   native statement of the autocommit stream runs it again (`VerifyStreamOwnership`).
 
@@ -335,7 +338,8 @@ What each new benchmark times:
    more per inserted order and 813 B more per loaded and updated order than on base, in every round,
    against 40 to 80 B for EF Core, whose allocation varies between rounds. The implicit
    transaction is not the cause at 100 writes (finding 6). The CPU costs measured here (bag,
-   cascade pass, lookahead not run because the first write is a versioned update) add well under
+   cascade pass; the lookahead, which `UpdateMany` skips because its first write is a versioned
+   update, and which `InsertMany` runs over a session holding no loaded entity) add well under
    1 µs per order, far less than the gaps above, so the rest is in code this
    audit did not time. Candidates from the code: the two version parameters and the version
    predicate of each `UPDATE`; `StaleWriteChecks`, a `List` of every versioned write of the batch;
@@ -362,7 +366,7 @@ What each new benchmark times:
    hand-written rows pay too. In the Npgsql row benchmarks the staged path, the only one that wires
    the bag, rose 60.3 ns against 22.9 ns for `TorporMaterialize`, consistent with the bag plus the
    ninth column.
-6. **The implicit transaction: +51 µs at 10 updates (+13%), nothing measurable at 100.** Npgsql
+6. **The implicit transaction: +51 µs at 10 updates (+13%), no cost found at 100.** Npgsql
    sends `BEGIN` with the batch, so the cost is the `COMMIT` round trip, which a large batch hides.
 7. **The tenant ownership scan: about 2.4 ns per tenant-owned entry**, per flush and again per
    native statement of the autocommit stream; 4.4 ns flat when every tracked type is global. A
@@ -381,7 +385,7 @@ Identity-map hit: `TorporGet` unchanged (30.20 and 30.30 ns P50 medians); `Torpo
 | # | Change | Expected gain | Contract cost |
 |---|---|---|---|
 | 1 | Generate a fast path in `CascadeCollections`: when the field already holds this owner's `PersistentBag` and it is not `Modified`, return before calling `CollectionCascade.Visit` (finding 1). | Most of the 19 ns per loaded owner; an estimate, not measured. | None for users: the generated code's binary contract changes, which is allowed before 1.0. A replaced list still reaches `Visit` and is refused as today. |
-| 2 | Count new and removed entries per tracker (kept on each state change), so the insert and delete steps of the cursor skip a tracker with none (finding 1). | Two of the three state scans of a clean flush; at most the unexplained 33 ns for one order, a few ns per entry. | None: internal. |
+| 2 | Count new and removed entries per tracker (kept on each state change), so the insert and delete steps of the cursor skip a tracker with none (finding 1). | Two of the three state scans of a clean flush. One scan is measured: `FirstWrite` in `CheckedWriteLookaheadBenchmarks` walks the insert step over N loaded orders before it reaches the new ones, 72 ns at 10 and 6,274 ns at 1000, about 6 ns per entry. For one order, at most the unexplained 33 ns. | None: internal. |
 | 3 | Keep the `ColumnSet`s the lookahead computes, in a per-entry array that the flush's `NextWrite` reuses (finding 3). | About 19 ns per clean versioned entity in the flushes that run the lookahead. | Internal, but a converter that changes another entity while the batch is filled would no longer be seen by that flush (it is today); document it or keep the recomputation for entries a converter touched. |
 | 4 | Cache `CollectionSupport` (and its `CollectionOwnerKey`) in `CompiledEntity` instead of building it per tracker (finding 4). | Two small objects per session per collection-owning type; no measurable time. | None: internal, immutable. |
 | 5 | Before fixing finding 2, profile `InsertMany` and `UpdateMany` at 100 on head (allocation and CPU sampling) and add a load-modify-flush and update-many of an unversioned entity, the gate ADR-0010 asked for. | Locates the 0.2 to 3.7 ms per 100 writes. | None. |
