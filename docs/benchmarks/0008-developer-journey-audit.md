@@ -20,7 +20,8 @@ Measured on 2026-12-08. **Development notes, not a public claim.**
   fell (−6.66%). In-run, EF Core's ratio to Torpor at 100 updates fell from 1.37 to 1.53 on
   base to 1.10 to 1.30 on head (no overlap); at 100 inserts the ranges overlap (1.51 to 1.72
   against 1.39 to 1.52), so the insert case is the weaker of the two. Torpor allocates 48 KB more per
-  100 inserts and 79 KB more per 100 updates; EF Core allocates 8 KB and 4 KB more. The implicit
+  100 inserts and 79 KB more per 100 updates, in every round; EF Core allocates 4 to 8 KB more
+  in either scenario (its allocation varies between rounds). The implicit
   transaction does not explain the updates: measured alone it costs nothing at 100 writes.
 - **Every round-trip-bound row is within noise.** Get by id, load-modify-flush, load-many-by-id,
   unchanged flush, unique result and native `UPDATE` moved by −5% to +25% between sides, but the
@@ -76,7 +77,7 @@ the same work. The harness repair `bafa85f` changed only what head's API and sch
 |---|---|---|
 | Identity-map hit | Yes | — |
 | Clean flush | No | Head's `Order` owns a collection, so the flush runs the cascade pass; measured apart below. |
-| Hydration (in memory) | No | Head hydrates nine columns (the null customer key) and its `Order` object is larger: hand-written code allocates 184 B instead of 104 B on head, too. Compare Torpor against hand-written in the same run. |
+| Hydration (in memory) | No | Head hydrates nine columns (the null customer key) and its `Order` object is larger: hand-written code allocates 184 B instead of 104 B on head, too. Compare Torpor against hand-written in the same run, minding that Torpor also reads the ninth column there and hand-written code does not. |
 | Hydration (Npgsql row) | No | Torpor's generated code reads the ninth column on head; the hand-written rows still read eight. The staged row also wires the bag. |
 | Get by id, load many, unchanged flush | No | Head hydrates the customer key and wires the bag and the loaders per order. |
 | Load-modify-flush | No | Head's `UPDATE` sets and checks the version (two more parameters, `StaleObjectStateException` on 0 rows). |
@@ -299,13 +300,13 @@ What each new benchmark times:
   `UnsafeAccessor`), `Flush` the whole clean flush of the same session.
 - `CheckedWriteLookaheadBenchmarks`: N loaded, unchanged orders and two new ones, so the first write
   is an insert (the worst case: nothing is checked, every loaded order's changes are computed).
-  `FirstWrite` is the cursor's first `Next`, `FirstWriteAndLookahead` adds what `Session.ProfileOf`
-  asks; both put the write back with `RejectWrites`.
+  `FirstWrite` is the cursor's first `Next`, `FirstWriteAndLookahead` adds the checked-write
+  question of `Session.ProfileOf` (not its `HasNext`, which stops at the second insert); both put the write back with `RejectWrites`.
 - `ImplicitTransactionBenchmarks`: Npgsql alone, N `UPDATE`s of the notes in one `NpgsqlBatch`,
   without a transaction or between `BeginTransaction` (which Npgsql sends with the batch) and
   `Commit`, on a pooled connection opened per operation.
-- `TenantOwnershipScanBenchmarks` (branch `perf/tenancy-audit`, from `origin/feat/multi-tenancy`
-  at `43e362e`): `BeginFlush` and `VerifyOwnership` over a tenant session tracking N new
+- `TenantOwnershipScanBenchmarks` (commit `1770851` on branch `perf/tenancy-audit`, which is
+  `origin/feat/multi-tenancy` at `43e362e` plus this harness repair; not in this branch): `BeginFlush` and `VerifyOwnership` over a tenant session tracking N new
   tenant-owned notes (a benchmark-only mapping) or N new global orders. A flush runs it once; each
   native statement of the autocommit stream runs it again (`VerifyStreamOwnership`).
 
@@ -331,8 +332,8 @@ What each new benchmark times:
 2. **Many-write flushes at 100 writes, probably slower; cause not isolated.** P50: inserts +10.88%
    and +13.80% (about 0.23 and 0.29 ms per 100) against +4.74% for EF Core; updates +32.53% and
    +8.93% (about 3.7 and 1.0 ms per 100) against −6.66% for EF Core. Torpor allocates about 494 B
-   more per inserted order and 813 B more per loaded and updated order than on base, against 80 B
-   and 40 B for EF Core (the larger `Order`). The implicit
+   more per inserted order and 813 B more per loaded and updated order than on base, in every round,
+   against 40 to 80 B for EF Core, whose allocation varies between rounds. The implicit
    transaction is not the cause at 100 writes (finding 6). The CPU costs measured here (bag,
    cascade pass, lookahead not run because the first write is a versioned update) add well under
    1 µs per order, far less than the gaps above, so the rest is in code this

@@ -71,7 +71,10 @@ public class CheckedWriteLookaheadBenchmarks
         return first.Exists;
     }
 
-    /// <summary>What <c>Session.ProfileOf</c> asks when the lookahead can matter.</summary>
+    /// <summary>
+    /// The checked-write question <c>Session.ProfileOf</c> asks when the lookahead can matter; its
+    /// <c>HasNext</c>, which stops at the second insert here, is left out.
+    /// </summary>
     [Benchmark]
     public bool FirstWriteAndLookahead()
     {

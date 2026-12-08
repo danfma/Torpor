@@ -16,13 +16,12 @@ namespace Torpor.Benchmarks.Concurrency;
 /// without a transaction (<see cref="AtomicBatch"/>, which PostgreSQL runs as one implicit
 /// transaction) or after <c>BeginTransaction</c> and followed by <c>Commit</c>
 /// (<see cref="BatchInTransaction"/>), as Torpor now sends a flush that updates a versioned type.
-/// Each operation opens a pooled connection, as a session does. The rows are apart from those every
-/// other benchmark writes.
+/// Each operation opens a pooled connection, as a session does. It writes the rows from
+/// <see cref="SeedOrders.FirstBatchedRow"/> on.
 /// </summary>
 [MemoryDiagnoser]
 public class ImplicitTransactionBenchmarks
 {
-    private const int FirstRow = 801;
     private const string Update = "UPDATE orders SET notes = $1 WHERE id = $2";
 
     private NpgsqlDataSource _dataSource = null!;
@@ -36,7 +35,7 @@ public class ImplicitTransactionBenchmarks
     public void Open()
     {
         _dataSource = new NpgsqlSlimDataSourceBuilder(BenchmarkDatabase.ConnectionString).Build();
-        _ids = SeedOrders.IdsFrom(FirstRow, Count);
+        _ids = SeedOrders.IdsFrom(SeedOrders.FirstBatchedRow, Count);
     }
 
     [GlobalCleanup]
