@@ -19,6 +19,11 @@ namespace Torpor.Sql.Syntax;
 /// current value); the delete checks it after the key. Select and insert are the same.
 /// </para>
 /// <para>
+/// A generated version (ADR-0015) is never written: the insert leaves it out of its columns, so the
+/// parameters number the other columns from the first; the update has no next-version assignment, so
+/// it binds the changed columns, the key and the current version. Both return the version.
+/// </para>
+/// <para>
 /// Tenant metadata adds the ownership predicate after the key and optional current version.
 /// Collection selects bind ownership after their owner key. The core must bind the canonical
 /// tenant value in this trailing slot; generated entity binders do not own that parameter.
@@ -61,17 +66,21 @@ internal sealed class EntityStatementSyntax
         );
 
     /// <summary>Builds the statement that inserts one row with every column.</summary>
-    /// <returns>The insert of every column, in ordinal order.</returns>
+    /// <returns>
+    /// The insert of every column, in ordinal order; for a generated version (ADR-0015) every column
+    /// but the version, which the statement returns.
+    /// </returns>
     public InsertStatement Insert()
     {
-        var values = new SqlExpression[_columns.Length];
+        var columns = _shape.IsVersionGenerated ? ColumnsWithoutVersion() : _columns;
+        var values = new SqlExpression[columns.Length];
 
         for (var i = 0; i < values.Length; i++)
         {
             values[i] = ParameterReference.At(i);
         }
 
-        return InsertStatement.Into(_shape.Table, _columns, values);
+        return InsertStatement.Into(_shape.Table, columns, values, VersionReturned());
     }
 
     /// <summary>Builds the statement that updates only the changed columns of one row by its key.</summary>
@@ -140,8 +149,15 @@ internal sealed class EntityStatementSyntax
 
         return UpdateStatement.Of(
             _shape.Table,
-            versioned ? WithNextVersion(assignments, nextVersion) : assignments,
-            RowCondition(firstParameter: versioned ? nextVersion + 1 : nextVersion)
+            versioned && !_shape.IsVersionGenerated
+                ? WithNextVersion(assignments, nextVersion)
+                : assignments,
+            RowCondition(
+                firstParameter: versioned && !_shape.IsVersionGenerated
+                    ? nextVersion + 1
+                    : nextVersion
+            ),
+            VersionReturned()
         );
     }
 
@@ -149,6 +165,27 @@ internal sealed class EntityStatementSyntax
     /// <returns>The delete by the key, which binds the key columns in key order.</returns>
     public DeleteStatement Delete() =>
         DeleteStatement.From(_shape.Table, RowCondition(firstParameter: 0));
+
+    /// <summary>Every column but the generated version, in ordinal order.</summary>
+    private ColumnReference[] ColumnsWithoutVersion()
+    {
+        var columns = new ColumnReference[_columns.Length - 1];
+        var next = 0;
+
+        for (var ordinal = 0; ordinal < _columns.Length; ordinal++)
+        {
+            if (ordinal != _shape.VersionOrdinal)
+            {
+                columns[next++] = _columns[ordinal];
+            }
+        }
+
+        return columns;
+    }
+
+    /// <summary>The columns an insert or update returns: the generated version, or none.</summary>
+    private ColumnReference[] VersionReturned() =>
+        _shape.IsVersionGenerated ? [_columns[_shape.VersionOrdinal]] : [];
 
     /// <summary>The assignments followed by the version set to the parameter holding its next value.</summary>
     private Assignment[] WithNextVersion(Assignment[] assignments, int parameter)

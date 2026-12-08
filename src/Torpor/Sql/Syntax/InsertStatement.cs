@@ -7,12 +7,19 @@ public sealed class InsertStatement : SqlStatement
 {
     private readonly ColumnReference[] _columns;
     private readonly SqlExpression[] _values;
+    private readonly ColumnReference[] _returning;
 
-    private InsertStatement(TableName table, ColumnReference[] columns, SqlExpression[] values)
+    private InsertStatement(
+        TableName table,
+        ColumnReference[] columns,
+        SqlExpression[] values,
+        ColumnReference[] returning
+    )
     {
         Table = table;
         _columns = columns;
         _values = values;
+        _returning = returning;
     }
 
     /// <summary>Gets the table, with its schema if it has one.</summary>
@@ -23,6 +30,9 @@ public sealed class InsertStatement : SqlStatement
 
     /// <summary>Gets the values, one per column, in column order.</summary>
     public ReadOnlySpan<SqlExpression> Values => _values;
+
+    /// <summary>Gets the columns the statement returns (<c>RETURNING</c>); empty when it returns none.</summary>
+    public ReadOnlySpan<ColumnReference> Returning => _returning;
 
     /// <inheritdoc />
     public override void Accept(SqlTextWriter writer)
@@ -36,16 +46,18 @@ public sealed class InsertStatement : SqlStatement
     /// <param name="table">The table, with its schema if it has one.</param>
     /// <param name="columns">The inserted columns, in order; they are copied.</param>
     /// <param name="values">One value per column, in column order; they are copied.</param>
+    /// <param name="returning">The columns to return, copied; none by default.</param>
     /// <returns>The statement.</returns>
     /// <exception cref="ArgumentException">
     /// <paramref name="table"/> is <c>default</c>; <paramref name="columns"/> or
     /// <paramref name="values"/> is empty or holds a null element; their counts differ; or a column
-    /// is repeated.
+    /// is repeated; or <paramref name="returning"/> holds a null element or repeats a column.
     /// </exception>
     public static InsertStatement Into(
         TableName table,
         ReadOnlySpan<ColumnReference> columns,
-        ReadOnlySpan<SqlExpression> values
+        ReadOnlySpan<SqlExpression> values,
+        ReadOnlySpan<ColumnReference> returning = default
     )
     {
         TableName.ThrowIfDefault(table, nameof(table));
@@ -61,7 +73,9 @@ public sealed class InsertStatement : SqlStatement
         }
 
         SyntaxList.ThrowIfColumnRepeated(columns, static column => column, nameof(columns));
+        SyntaxList.ThrowIfHoldsNull(returning, nameof(returning));
+        SyntaxList.ThrowIfColumnRepeated(returning, static column => column, nameof(returning));
 
-        return new InsertStatement(table, columns.ToArray(), values.ToArray());
+        return new InsertStatement(table, columns.ToArray(), values.ToArray(), returning.ToArray());
     }
 }

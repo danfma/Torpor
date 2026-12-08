@@ -111,6 +111,75 @@ public sealed class SyntaxFactoryTests
     }
 
     [Test]
+    public async Task CopiesTheReturningListAndDefaultsToNone()
+    {
+        var returning = new[] { ColumnReference.Named("xmin") };
+        var plain = InsertStatement.Into(TableName.From("orders"), [Id], [First]);
+        var returned = InsertStatement.Into(TableName.From("orders"), [Id], [First], returning);
+
+        returning[0] = ColumnReference.Named("changed");
+
+        await Assert.That(plain.Returning.Length).IsEqualTo(0);
+        await Assert.That(returned.Returning.Length).IsEqualTo(1);
+        await Assert.That(returned.Returning[0].Name).IsEqualTo("xmin");
+    }
+
+    [Test]
+    public async Task RejectsANullOrRepeatedColumnInAnInsertReturningList()
+    {
+        await Assert
+            .That(() => InsertStatement.Into(TableName.From("orders"), [Id], [First], [null!]))
+            .Throws<ArgumentException>()
+            .WithMessageContaining("null element");
+
+        await Assert
+            .That(() =>
+                InsertStatement.Into(
+                    TableName.From("orders"),
+                    [Id],
+                    [First],
+                    [ColumnReference.Named("xmin"), ColumnReference.Named("xmin")]
+                )
+            )
+            .Throws<ArgumentException>()
+            .WithMessageContaining("'xmin'");
+    }
+
+    [Test]
+    public async Task CopiesTheReturningListOfAnUpdateAndRejectsABadOne()
+    {
+        var assignment = Assignment.Of(ColumnReference.Named("name"), First);
+        var plain = UpdateStatement.Of(TableName.From("orders"), [assignment], ById);
+
+        var returned = UpdateStatement.Of(
+            TableName.From("orders"),
+            [assignment],
+            ById,
+            [ColumnReference.Named("xmin")]
+        );
+
+        await Assert.That(plain.Returning.Length).IsEqualTo(0);
+        await Assert.That(returned.Returning[0].Name).IsEqualTo("xmin");
+
+        await Assert
+            .That(() => UpdateStatement.Of(TableName.From("orders"), [assignment], ById, [null!]))
+            .Throws<ArgumentException>()
+            .WithMessageContaining("null element");
+
+        await Assert
+            .That(() =>
+                UpdateStatement.Of(
+                    TableName.From("orders"),
+                    [assignment],
+                    ById,
+                    [ColumnReference.Named("xmin"), ColumnReference.Named("xmin")]
+                )
+            )
+            .Throws<ArgumentException>()
+            .WithMessageContaining("'xmin'");
+    }
+
+    [Test]
     public async Task RejectsARepeatedColumnAmongManyColumns()
     {
         var columns = new ColumnReference[71];
