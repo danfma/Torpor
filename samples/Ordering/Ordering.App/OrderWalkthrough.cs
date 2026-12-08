@@ -56,6 +56,7 @@ public sealed class OrderWalkthrough(
             await RunAsync<VerifyDeletedOrderWithLines>(stoppingToken);
             await RunAsync<CreateOrdersForABatch>(stoppingToken);
             await RunAsync<LoadLinesInABatch>(stoppingToken);
+            await RunAsync<FetchLinesWithTheOrders>(stoppingToken);
             await RunAsync<DeleteOrdersOfABatch>(stoppingToken);
             await RunAsync<SeedDraftOrders>(stoppingToken);
             await RunAsync<PagedDraftOrders>(stoppingToken);
@@ -768,6 +769,7 @@ public static class OrderingWalkthroughServiceCollectionExtensions
         services.AddScoped<LoadTwoLines>();
         services.AddScoped<CreateOrdersForABatch>();
         services.AddScoped<LoadLinesInABatch>();
+        services.AddScoped<FetchLinesWithTheOrders>();
         services.AddScoped<DeleteOrdersOfABatch>();
         services.AddScoped<RemoveLine>();
         services.AddScoped<VerifyRemovedLine>();
@@ -846,6 +848,34 @@ public sealed class LoadLinesInABatch(ISession session, WalkthroughState state)
 
         Report.Write(
             "Read the lines of one listed order: the other order's lines came in the same statement"
+        );
+    }
+}
+
+public sealed class FetchLinesWithTheOrders(ISession session, WalkthroughState state)
+    : IOrderWalkthroughStep
+{
+    public async Task RunAsync(CancellationToken cancellationToken)
+    {
+        // Fetch: the lines of every listed order load with the list, in one more statement.
+        var orders = await session
+            .Query<Order>()
+            .Where(OrderColumns.Id.In(state.FirstBatchedOrderId, state.SecondBatchedOrderId))
+            .Fetch(OrderAssociations.Lines)
+            .ListAsync(cancellationToken);
+
+        Expect.That(orders.Count == 2, "The criteria did not list the two orders.");
+        Expect.That(
+            orders.All(order => LazyCollections.IsInitialized(order.Lines)),
+            "A fetched order's lines must be loaded before they are read."
+        );
+
+        var total = orders.Sum(order => order.Lines.Count());
+
+        Expect.That(total == 3, $"The fetch loaded {total} lines, not 3.");
+
+        Report.Write(
+            "Listed the two orders with their lines fetched: every bag was loaded before any read"
         );
     }
 }
