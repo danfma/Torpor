@@ -46,3 +46,4 @@ TORP0040 | Torpor.Mapping | Error | Generated column member conflicts
 TORP0041 | Torpor.Mapping | Error | Invalid TenantId type or converter
 TORP0042 | Torpor.Mapping | Error | More than one TenantId
 TORP0043 | Torpor.Mapping | Error | Global-to-tenant association
+TORP0044 | Torpor.Mapping | Error | More than one Schema

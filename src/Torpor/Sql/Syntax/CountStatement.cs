@@ -5,14 +5,14 @@ namespace Torpor.Sql.Syntax;
 /// <summary>A row count, with no ordering or paging.</summary>
 public sealed class CountStatement : SqlStatement
 {
-    private CountStatement(string table, SqlExpression? where)
+    private CountStatement(TableName table, SqlExpression? where)
     {
         Table = table;
         Where = where;
     }
 
-    /// <summary>Gets the table, unquoted.</summary>
-    public string Table { get; }
+    /// <summary>Gets the table, with its schema if it has one.</summary>
+    public TableName Table { get; }
 
     /// <summary>Gets the optional predicate.</summary>
     public SqlExpression? Where { get; }
@@ -25,9 +25,10 @@ public sealed class CountStatement : SqlStatement
     }
 
     /// <summary>Creates a row count.</summary>
-    public static CountStatement From(string table, SqlExpression? where)
+    public static CountStatement From(TableName table, SqlExpression? where)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(table);
+        TableName.ThrowIfDefault(table, nameof(table));
+
         return new(table, where);
     }
 }

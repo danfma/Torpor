@@ -12,7 +12,7 @@ public sealed class EntityColumnResolverTests
     private const string Entity = "Shop.Orders.Order";
 
     private static readonly EntityShape Shape = EntityShape.Create(
-        "orders",
+        TableName.From("orders"),
         ["id", "number", "placed_at"],
         ["id"]
     );
@@ -40,7 +40,7 @@ public sealed class EntityColumnResolverTests
     [Test]
     public async Task MatchesNamesOrdinallySoTheCultureNeverChangesAMatch()
     {
-        var shape = EntityShape.Create("items", ["id", "title"], ["id"]);
+        var shape = EntityShape.Create(TableName.From("items"), ["id", "title"], ["id"]);
         var culture = CultureInfo.CurrentCulture;
 
         // Under Turkish casing, "I" lower-cases to a dotless "ı": a culture-aware comparison would

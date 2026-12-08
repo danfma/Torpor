@@ -71,7 +71,7 @@ public sealed class TenantStatementSyntaxTests
     private static EntityStatementSyntax Syntax(bool versioned = true) =>
         new(
             EntityShape.Create(
-                "orders",
+                TableName.From("orders"),
                 ["id", "line", "tenant", "version", "name"],
                 ["id", "line"],
                 versioned ? "version" : null,

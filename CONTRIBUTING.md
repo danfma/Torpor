@@ -6,7 +6,7 @@
   (Testcontainers, so Docker must be running).
 - `scripts/test-npgsql-aot.sh` publishes the PostgreSQL scenarios and `samples/Ordering/Ordering.App`
   as Native AOT, fails on any IL diagnostic and runs both against `TORPOR_TEST_PG`, or against a
-  throwaway `postgres:17-alpine` container when that variable is unset. CI's `npgsql-aot` job runs
+  throwaway `postgres:18-alpine` container when that variable is unset. CI's `npgsql-aot` job runs
   the same script.
 - The Husky.Net hooks install on the first local build:
   - `commit-msg` checks Conventional Commits;
@@ -30,7 +30,7 @@ container below has both); without them the app ends with exit code 3 after the 
 
 ```sh
 docker run --rm -d --name torpor-sample --publish 127.0.0.1::5432 -e POSTGRES_USER=torpor \
-  -e POSTGRES_PASSWORD=torpor -e POSTGRES_DB=torpor postgres:17-alpine
+  -e POSTGRES_PASSWORD=torpor -e POSTGRES_DB=torpor postgres:18-alpine
 until docker exec torpor-sample pg_isready --host 127.0.0.1 --username torpor; do sleep 1; done
 port="$(docker port torpor-sample 5432/tcp | head -n 1 | sed 's/.*://')"
 TORPOR_ORDERING_PG="Host=127.0.0.1;Port=$port;Username=torpor;Password=torpor;Database=torpor" \

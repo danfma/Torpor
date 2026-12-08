@@ -11,7 +11,7 @@ public sealed class PostgresContainer : ScenarioDatabase
     /// The image, kept in step with the postgres service of the CI aot job and with the copy in
     /// <c>tests/Torpor.Reference.NHibernate</c> (<c>ReferenceDatabase.Image</c>).
     /// </summary>
-    public const string Image = "postgres:17-alpine";
+    public const string Image = "postgres:18-alpine";
 
     private readonly PostgreSqlContainer _container = new PostgreSqlBuilder(Image).Build();
 

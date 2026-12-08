@@ -41,7 +41,7 @@ internal sealed class WidgetPersistence : IEntityPersistence<Widget, string, Wid
     ) { }
 
     public static EntityShape Shape { get; } =
-        EntityShape.Create("widgets", ["id", "name"], ["id"]);
+        EntityShape.Create(TableName.From("widgets"), ["id", "name"], ["id"]);
 
     public static string ReadId<TColumns>(DbDataReader reader, TColumns columns)
         where TColumns : struct, IColumnMap =>
@@ -170,7 +170,7 @@ internal sealed class GadgetPersistence : IEntityPersistence<Gadget, int, Widget
     ) { }
 
     public static EntityShape Shape { get; } =
-        EntityShape.Create("gadgets", ["id", "name"], ["id"]);
+        EntityShape.Create(TableName.From("gadgets"), ["id", "name"], ["id"]);
 
     public static int ReadId<TColumns>(DbDataReader reader, TColumns columns)
         where TColumns : struct, IColumnMap =>

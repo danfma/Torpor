@@ -18,7 +18,7 @@ public sealed class DecoratingDialectTests
         var writer = new SqlTextWriter(dialect, PlaceholderStyle.Positional);
 
         var update = UpdateStatement.Of(
-            "order_lines",
+            TableName.From("order_lines"),
             [Assignment.Of(ColumnReference.Named("qty"), ParameterReference.At(0))],
             Conjunction.Of([
                 Equality.Of(ColumnReference.Named("order_id"), ParameterReference.At(1)),

@@ -27,7 +27,22 @@ namespace Torpor.Mapping;
 public abstract class ClassMapping<TEntity>
     where TEntity : class
 {
+    /// <summary>
+    /// Sets the schema of the entity's table (NHibernate's mapping-by-code <c>Schema</c>). Optional:
+    /// without it the table name is not qualified and the connection's <c>search_path</c> finds it.
+    /// </summary>
+    /// <remarks>
+    /// The schema and the table are quoted separately (<c>"academic"."enrollments"</c>), so two
+    /// entities may map tables of the same name in two schemas. Called at most once.
+    /// </remarks>
+    /// <param name="name">Schema name, as a literal or constant.</param>
+    protected void Schema(string name) => throw MappingIsCompiled.Error();
+
     /// <summary>Sets the table the entity is stored in.</summary>
+    /// <remarks>
+    /// The name is one identifier and is never parsed: <c>Table("a.b")</c> is a table whose name
+    /// holds a dot. A schema is declared with <see cref="Schema"/>.
+    /// </remarks>
     /// <param name="name">Table name, as a literal or constant.</param>
     protected void Table(string name) => throw MappingIsCompiled.Error();
 

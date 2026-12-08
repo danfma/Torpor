@@ -23,7 +23,7 @@ internal sealed record EntityMap(
     string EntityName,
     string MappingMetadataName,
     string EntityIdentity,
-    string Table,
+    MappedTable Table,
     EquatableArray<MemberMap> Members,
     string IdIdentity,
     EquatableArray<CollectionMap> Collections,
@@ -149,6 +149,16 @@ internal sealed record EntityMap(
         && mappingName.EndsWith(MappingSuffix, StringComparison.Ordinal)
             ? mappingName.Substring(0, mappingName.Length - MappingSuffix.Length)
             : null;
+}
+
+/// <summary>
+/// The table of a mapping: the name passed to <c>Table</c> and the schema passed to <c>Schema</c>,
+/// if any. Neither is parsed: a dot is a character of the part it is in (ADR-0002).
+/// </summary>
+internal sealed record MappedTable(string? Schema, string Name)
+{
+    /// <summary>How the table is named in the messages of generated code: <c>schema.name</c>, or <c>name</c>.</summary>
+    public string Display => Schema is null ? Name : $"{Schema}.{Name}";
 }
 
 internal enum MemberKind

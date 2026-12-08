@@ -272,6 +272,24 @@ public void PlaceFor(Customer customer) => _customer.Set(customer, customer.Id);
   Nothing is written wrongly or silently: the mapping does not build.
   - **Workaround:** map the key as a plain `Field<CategoryId?>("_parentId")`, which today orders
     nothing, so a parent and its child need a flush between them (ADR-0007's documented limit).
+    *Pinned on 2026-12-08 (first-user requirement; no behaviour changed), under a real
+    `FOREIGN KEY` to the same table, by `SelfReferenceScenarios` (JIT and Native AOT) and by the
+    generator test `ASelfReferencingKeyMappedAsAPlainFieldReportsNothing` (no TORP0031, no
+    diagnostic, no reference edge):*
+    - A flush between the parent and its child always works.
+    - **One flush works when the parent is tracked first.** Writes of one type go to the database
+      in the order the session came to track them (ADR-0007, Decision 4), so `Add(parent)`,
+      `Add(child)`, `Add(grandchild)` and one `Flush` insert in that order and the constraint holds.
+    - **The reverse `Add` order fails.** `Add(child)` then `Add(parent)` sends the child's insert
+      first: PostgreSQL answers `23503` (`foreign_key_violation`), which surfaces as the provider's
+      `PostgresException`, and neither row is written. Nothing reorders them: Torpor does not know
+      the column is a foreign key.
+    - **Deletes follow the same rule, which is the wrong way round for a tree.** Two deletes of one
+      flush run in tracking order, whatever the order of the `Delete` calls: a parent loaded before
+      its child is deleted first and fails with `23503`, and both rows stay. Load the child first,
+      or delete the children, flush, then delete the parent.
+    - So with the scalar key the application orders the writes itself: add parents before children,
+      and for deletes flush the children first. Per-entity ordering (below) removes this.
   - **Deferred, with a recommendation:** per-entity ordering of one type's pending inserts and
     deletes by FK for self-references (a topological sort inside the tracker, an exception for a
     cycle of instances), as the next step once a tree is needed. A cycle between types needs the

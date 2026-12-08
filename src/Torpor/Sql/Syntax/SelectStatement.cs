@@ -9,7 +9,7 @@ public sealed class SelectStatement : SqlStatement
     private readonly SqlOrder[] _orderBy;
 
     private SelectStatement(
-        string table,
+        TableName table,
         ColumnReference[] columns,
         SqlExpression? where,
         SqlOrder[] orderBy,
@@ -25,8 +25,8 @@ public sealed class SelectStatement : SqlStatement
         Offset = offset;
     }
 
-    /// <summary>Gets the table name, unquoted.</summary>
-    public string Table { get; }
+    /// <summary>Gets the table, with its schema if it has one.</summary>
+    public TableName Table { get; }
 
     /// <summary>Gets the selected columns, in order; never empty.</summary>
     public ReadOnlySpan<ColumnReference> Columns => _columns;
@@ -52,21 +52,21 @@ public sealed class SelectStatement : SqlStatement
     }
 
     /// <summary>Creates a select of <paramref name="columns"/> from <paramref name="table"/>.</summary>
-    /// <param name="table">The table name, unquoted.</param>
+    /// <param name="table">The table, with its schema if it has one.</param>
     /// <param name="columns">The selected columns, in order; they are copied.</param>
     /// <param name="where">The <c>WHERE</c> condition, or <see langword="null"/> for none.</param>
     /// <returns>The statement.</returns>
     /// <exception cref="ArgumentException">
-    /// <paramref name="table"/> is null, empty or whitespace, or <paramref name="columns"/> is empty
+    /// <paramref name="table"/> is <c>default</c>, or <paramref name="columns"/> is empty
     /// or holds a null element.
     /// </exception>
     public static SelectStatement From(
-        string table,
+        TableName table,
         ReadOnlySpan<ColumnReference> columns,
         SqlExpression? where
     )
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(table);
+        TableName.ThrowIfDefault(table, nameof(table));
 
         SyntaxList.ThrowIfEmptyOrHoldsNull(columns, nameof(columns));
 
@@ -75,7 +75,7 @@ public sealed class SelectStatement : SqlStatement
 
     /// <summary>Creates a select with statement-owned ordering and parameterized paging.</summary>
     public static SelectStatement From(
-        string table,
+        TableName table,
         ReadOnlySpan<ColumnReference> columns,
         SqlExpression? where,
         ReadOnlySpan<SqlOrder> orderBy,
@@ -83,7 +83,7 @@ public sealed class SelectStatement : SqlStatement
         ParameterReference? offset
     )
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(table);
+        TableName.ThrowIfDefault(table, nameof(table));
         SyntaxList.ThrowIfEmptyOrHoldsNull(columns, nameof(columns));
 
         foreach (var order in orderBy)

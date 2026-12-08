@@ -8,7 +8,7 @@ namespace Torpor.Tests.Sessions;
 public sealed class EntityStatementsTests
 {
     private static readonly EntityShape Shape = EntityShape.Create(
-        "widgets",
+        TableName.From("widgets"),
         ["id", "a", "b", "c", "d", "e", "f", "g"],
         ["id"]
     );
@@ -20,6 +20,32 @@ public sealed class EntityStatementsTests
 
         await Assert.That(statements.SelectById).StartsWith("SELECT \"id\", \"a\"");
         await Assert.That(statements.Insert).StartsWith("INSERT INTO \"widgets\"");
+    }
+
+    [Test]
+    public async Task QualifiesEveryStatementOfAShapeWhoseTableHasASchema()
+    {
+        var statements = new EntityStatements(
+            EntityShape.Create(TableName.From("academic", "enrollments"), ["id", "a"], ["id"]),
+            PostgreSqlDialect.Instance,
+            PlaceholderStyle.Positional
+        );
+
+        const string Table = "\"academic\".\"enrollments\"";
+
+        await Assert
+            .That(statements.SelectById)
+            .IsEqualTo($"SELECT \"id\", \"a\" FROM {Table} WHERE \"id\" = $1");
+
+        await Assert
+            .That(statements.Insert)
+            .IsEqualTo($"INSERT INTO {Table} (\"id\", \"a\") VALUES ($1, $2)");
+
+        await Assert
+            .That(statements.Update(default(ColumnSet).With(1)))
+            .IsEqualTo($"UPDATE {Table} SET \"a\" = $1 WHERE \"id\" = $2");
+
+        await Assert.That(statements.Delete).IsEqualTo($"DELETE FROM {Table} WHERE \"id\" = $1");
     }
 
     [Test]

@@ -24,7 +24,7 @@ public sealed class ReferenceDatabase : IAsyncInitializer, IAsyncDisposable
     /// The image. A copy of <c>PostgresContainer.Image</c> (tests/Torpor.Npgsql.IntegrationTests),
     /// which ci.yml mirrors: this project references no Torpor test project, so keep the three in step.
     /// </summary>
-    public const string Image = "postgres:17-alpine";
+    public const string Image = "postgres:18-alpine";
 
     private readonly PostgreSqlContainer _container = new PostgreSqlBuilder(Image).Build();
     private NpgsqlDataSource? _dataSource;
