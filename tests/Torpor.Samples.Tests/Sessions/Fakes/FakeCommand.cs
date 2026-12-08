@@ -46,6 +46,7 @@ internal sealed class FakeCommand(FakeDatabase database) : DbCommand
     public override int ExecuteNonQuery()
     {
         Record();
+        database.CountWrite(CommandText, withReader: false);
 
         return database.NextAffectedRows();
     }
@@ -74,8 +75,11 @@ internal sealed class FakeCommand(FakeDatabase database) : DbCommand
     protected override DbDataReader ExecuteDbDataReader(CommandBehavior behavior)
     {
         Record();
+        database.CountWrite(CommandText, withReader: true);
 
-        return database.NextResult();
+        return FakeDatabase.IsReturning(CommandText)
+            ? database.ReturnedBy(database.NextAffectedRows())
+            : database.NextResult();
     }
 
     private void Record() =>

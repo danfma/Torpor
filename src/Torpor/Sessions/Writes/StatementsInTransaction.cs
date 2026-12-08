@@ -12,10 +12,20 @@ namespace Torpor.Sessions.Writes;
 /// </summary>
 internal sealed class StatementsInTransaction : WriteExecution
 {
-    private StatementsInTransaction() { }
+    private readonly bool _readsVersions;
+
+    private StatementsInTransaction(bool readsVersions)
+    {
+        _readsVersions = readsVersions;
+    }
 
     /// <summary>Gets the shared, stateless instance.</summary>
-    public static StatementsInTransaction Instance { get; } = new();
+    public static StatementsInTransaction Instance { get; } = new(readsVersions: false);
+
+    /// <summary>Gets the shared, stateless instance that also reads the version a write returns (ADR-0016).</summary>
+    private static StatementsInTransaction Reading { get; } = new(readsVersions: true);
+
+    public override WriteExecution ReadingVersions => Reading;
 
     public override void Execute(
         IWriteTarget target,
@@ -33,7 +43,16 @@ internal sealed class StatementsInTransaction : WriteExecution
 
             Prepare(command, write, target.Binder);
             target.Connection.OpenFor(command);
-            write.Tracker.VerifyAffected(write, command.ExecuteNonQuery());
+
+            if (_readsVersions && write.Tracker.ReturnsVersion(write.Kind))
+            {
+                VerifyReturned(write, ReturnedVersion.ReadFrom(command));
+            }
+            else
+            {
+                write.Tracker.VerifyAffected(write, command.ExecuteNonQuery());
+            }
+
             write = writes.Next();
         } while (write.Exists);
     }
@@ -63,11 +82,23 @@ internal sealed class StatementsInTransaction : WriteExecution
                     .Connection.OpenForAsync(command, cancellationToken)
                     .ConfigureAwait(false);
 
-                var affected = await command
-                    .ExecuteNonQueryAsync(cancellationToken)
-                    .ConfigureAwait(false);
+                if (_readsVersions && write.Tracker.ReturnsVersion(write.Kind))
+                {
+                    VerifyReturned(
+                        write,
+                        await ReturnedVersion
+                            .ReadFromAsync(command, cancellationToken)
+                            .ConfigureAwait(false)
+                    );
+                }
+                else
+                {
+                    var affected = await command
+                        .ExecuteNonQueryAsync(cancellationToken)
+                        .ConfigureAwait(false);
 
-                write.Tracker.VerifyAffected(write, affected);
+                    write.Tracker.VerifyAffected(write, affected);
+                }
             }
 
             write = writes.Next();

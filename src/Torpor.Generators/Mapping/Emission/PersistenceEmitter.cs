@@ -64,6 +64,10 @@ internal sealed class PersistenceEmitter
     private string Contract =>
         $"{TorporRuntime.EntityPersistence}<{_map.EntityType}, {_map.Identity.FieldType}, {_map.SnapshotType}>";
 
+    /// <summary>The named argument that tells the shape its version is set by the database; empty otherwise.</summary>
+    private string GeneratedFlag =>
+        _map.Version is { IsGeneratedVersion: true } ? ", versionGenerated: true" : "";
+
     /// <summary>Every column with its value expression and ordinal, in ordinal order.</summary>
     private IEnumerable<BoundColumn> Columns => _members.SelectMany(member => member.Columns);
 
@@ -152,6 +156,8 @@ internal sealed class PersistenceEmitter
         _code.Line();
         WriteAdvanceVersion();
         _code.Line();
+        WriteAcceptGeneratedVersion();
+        _code.Line();
         WriteAttachLoaders();
         WriteCascadeCollections();
         _code.Line();
@@ -184,7 +190,17 @@ internal sealed class PersistenceEmitter
                 : "null";
 
             _code.Line(
-                $"        new string[] {{ {key} }}, {versionColumn}, {GeneratedSyntax.Literal(tenant.Columns[0].ColumnName)}, typeof(global::System.Guid));"
+                $"        new string[] {{ {key} }}, {versionColumn}, {GeneratedSyntax.Literal(tenant.Columns[0].ColumnName)}, typeof(global::System.Guid){GeneratedFlag});"
+            );
+
+            return;
+        }
+
+        if (_map.Version is { IsGeneratedVersion: true } generated)
+        {
+            // Named, never positional: the flag is a bool among nulls (ADR-0016, Decision 6).
+            _code.Line(
+                $"        new string[] {{ {key} }}, {GeneratedSyntax.Literal(generated.Columns[0].ColumnName)}, null, null{GeneratedFlag});"
             );
 
             return;
@@ -384,7 +400,7 @@ internal sealed class PersistenceEmitter
         _code.Line(InheritDoc);
         _code.Open($"static void {Contract}.BindInsert({_map.EntityType} entity, {Sink})");
 
-        foreach (var column in Columns)
+        foreach (var column in Columns.Where(column => !IsGeneratedVersion(column)))
         {
             ColumnBinding.Write(
                 _code,
@@ -401,7 +417,8 @@ internal sealed class PersistenceEmitter
     /// <summary>
     /// Binds in the order <c>EntityStatementSyntax.Update</c> numbers placeholders: the changed columns in
     /// ascending ordinal order (the <c>ColumnSet</c> enumerator's order), then, for a versioned entity,
-    /// the next version, then the key, then the current version (ADR-0010).
+    /// the next version, then the key, then the current version (ADR-0010). A generated version
+    /// (ADR-0016) has no next value: the key is followed by the current version, bound as <c>int4</c>.
     /// </summary>
     private void WriteBindUpdate()
     {
@@ -443,7 +460,7 @@ internal sealed class PersistenceEmitter
         _code.Close();
         _code.Line();
 
-        if (_versionColumn is { } version)
+        if (_versionColumn is { IsGenerated: false } version)
         {
             ColumnBinding.Write(
                 _code,
@@ -455,19 +472,35 @@ internal sealed class PersistenceEmitter
         }
 
         ColumnBinding.Write(_code, key.Map, key.Value, key.Ordinal, _map.Table.Display);
-
-        if (_versionColumn is { } current)
-        {
-            ColumnBinding.Write(
-                _code,
-                current.Map,
-                current.Value,
-                current.Ordinal,
-                _map.Table.Display
-            );
-        }
-
+        WriteCurrentVersion();
         _code.Close();
+    }
+
+    /// <summary>
+    /// Binds the current version for a predicate. A counter goes through its column binding; a
+    /// generated version (ADR-0016, Decision 3) is bound as <c>int4</c>, the bits of its <c>uint</c>,
+    /// because Npgsql cannot bind a bare <c>uint</c> and PostgreSQL compares <c>xid = int4</c>.
+    /// </summary>
+    private void WriteCurrentVersion()
+    {
+        switch (_versionColumn)
+        {
+            case { IsGenerated: true } generated:
+                _code.Line($"sink.Add<int>(unchecked((int){generated.Value}));");
+
+                break;
+
+            case { } counter:
+                ColumnBinding.Write(
+                    _code,
+                    counter.Map,
+                    counter.Value,
+                    counter.Ordinal,
+                    _map.Table.Display
+                );
+
+                break;
+        }
     }
 
     /// <summary>
@@ -478,18 +511,7 @@ internal sealed class PersistenceEmitter
     {
         _code.Line(InheritDoc);
         _code.Open($"static void {Contract}.BindVersion({_map.EntityType} entity, {Sink})");
-
-        if (_versionColumn is { } version)
-        {
-            ColumnBinding.Write(
-                _code,
-                version.Map,
-                version.Value,
-                version.Ordinal,
-                _map.Table.Display
-            );
-        }
-
+        WriteCurrentVersion();
         _code.Close();
     }
 
@@ -502,7 +524,7 @@ internal sealed class PersistenceEmitter
         _code.Line(InheritDoc);
         _code.Open($"static void {Contract}.AdvanceVersion({_map.EntityType} entity)");
 
-        if (_versionColumn is { } version)
+        if (_versionColumn is { IsGenerated: false } version)
         {
             _code.Line($"unchecked {{ {version.Value}++; }}");
         }
@@ -510,10 +532,35 @@ internal sealed class PersistenceEmitter
         _code.Close();
     }
 
-    private BoundColumn? VersionColumnOf(EntityMap map) =>
-        Columns.FirstOrDefault(column =>
-            map.Version is { } version && column.Map == version.Columns[0]
+    /// <summary>
+    /// Stores the version a database-generated version got from its accepted write (ADR-0016); empty
+    /// for every counter or unversioned entity.
+    /// </summary>
+    private void WriteAcceptGeneratedVersion()
+    {
+        _code.Line(InheritDoc);
+
+        _code.Open(
+            $"static void {Contract}.AcceptGeneratedVersion({_map.EntityType} entity, uint version)"
         );
+
+        if (_versionColumn is { IsGenerated: true } generated)
+        {
+            _code.Line($"{generated.Value} = version;");
+        }
+
+        _code.Close();
+    }
+
+    private BoundColumn? VersionColumnOf(EntityMap map) =>
+        Columns
+            .FirstOrDefault(column =>
+                map.Version is { } version && column.Map == version.Columns[0]
+            )
+            ?.WithGeneration(map.Version!.IsGeneratedVersion);
+
+    private bool IsGeneratedVersion(BoundColumn column) =>
+        _versionColumn is { IsGenerated: true } generated && generated.Ordinal == column.Ordinal;
 
     private bool IsUpdatable(BoundColumn column, BoundColumn key) =>
         column.Ordinal != key.Ordinal
@@ -801,5 +848,11 @@ internal sealed class PersistenceEmitter
     }
 
     /// <summary>A column, the expression of its current value and its ordinal.</summary>
-    private sealed record BoundColumn(MappedColumn Map, string Value, int Ordinal);
+    private sealed record BoundColumn(MappedColumn Map, string Value, int Ordinal)
+    {
+        /// <summary>Whether this is a version the database generates (ADR-0016), which no statement writes.</summary>
+        public bool IsGenerated { get; init; }
+
+        public BoundColumn WithGeneration(bool generated) => this with { IsGenerated = generated };
+    }
 }

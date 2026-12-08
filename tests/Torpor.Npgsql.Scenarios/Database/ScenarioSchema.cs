@@ -80,6 +80,8 @@ internal static class ScenarioSchema
                 + RowSecurity.RowSecurityScenarios.Ddl
                 + "\n"
                 + Trees.SelfReferenceScenarios.Ddl
+                + "\n"
+                + RowVersions.RowVersionScenarios.Ddl
         );
 
         await command.ExecuteNonQueryAsync();

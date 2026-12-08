@@ -94,6 +94,37 @@ internal abstract class EntityTracker
     public virtual void VerifyAffected(in PendingWrite write, int affected) { }
 
     /// <summary>
+    /// Gets whether the entity type has a version the database generates (ADR-0016), so a flush that
+    /// writes it must read the versions its writes return.
+    /// </summary>
+    public virtual bool HasGeneratedVersion => false;
+
+    /// <summary>
+    /// Tells whether a write returns the generated version it stored (<c>RETURNING</c>): an insert or
+    /// an update of a type with a generated version. A delete returns nothing.
+    /// </summary>
+    /// <param name="kind">The kind of the write.</param>
+    /// <returns><see langword="true"/> if the execution must read a version for this kind.</returns>
+    public virtual bool ReturnsVersion(WriteKind kind) => false;
+
+    /// <summary>
+    /// Takes the outcome of a write for which <see cref="ReturnsVersion"/> holds, after
+    /// <see cref="VerifyAffected"/> for the same write, so a stale update has already thrown. It keeps the
+    /// returned version until the flush is accepted.
+    /// </summary>
+    /// <param name="write">The write that was sent.</param>
+    /// <param name="affected">The rows the statement affected.</param>
+    /// <param name="returned">Whether the statement returned a row with exactly one field.</param>
+    /// <param name="version">The version in that row.</param>
+    /// <exception cref="InvalidOperationException">The write returned no version (a contract violation).</exception>
+    public virtual void VerifyReturnedVersion(
+        in PendingWrite write,
+        int affected,
+        bool returned,
+        uint version
+    ) { }
+
+    /// <summary>
     /// Gets whether the entity type owns collections, so a flush's cascade pass visits its entities
     /// (ADR-0009, Decision 5). A type without collections is never visited and pays nothing.
     /// </summary>
@@ -342,10 +373,12 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
     private readonly EntityEntryTable<TEntity, TId, TSnapshot> _entries = new();
     private readonly bool _hasCollections = TPersistence.Associations.HasCollections;
     private readonly bool _isVersioned = TPersistence.Shape.IsVersioned;
+    private readonly bool _isVersionGenerated = TPersistence.Shape.IsVersionGenerated;
 
     private StagedEntities<TEntity, TId, TSnapshot>? _staged;
     private int _pendingWrites;
     private int _verifiedEntries;
+    private uint?[]? _returnedVersions;
 
     public EntityTracker(
         EntityStatements statements,
@@ -395,6 +428,36 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
         {
             throw new StaleObjectStateException(typeof(TEntity), _entries.IdAt(write.Index));
         }
+    }
+
+    public override bool HasGeneratedVersion => _isVersionGenerated;
+
+    public override bool ReturnsVersion(WriteKind kind) =>
+        _isVersionGenerated && kind != WriteKind.Delete;
+
+    public override void VerifyReturnedVersion(
+        in PendingWrite write,
+        int affected,
+        bool returned,
+        uint version
+    )
+    {
+        if (!returned)
+        {
+            throw new InvalidOperationException(
+                $"The write of {typeof(TEntity)} returned no generated version (affected rows: {affected}), so its entity cannot learn the new version. The database or the dialect must return it: a dialect must render the RETURNING list of the statement (ADR-0016)."
+            );
+        }
+
+        var versions = _returnedVersions;
+
+        if (versions is null || write.Index >= versions.Length)
+        {
+            Array.Resize(ref versions, Math.Max(write.Index + 1, _entries.Count));
+            _returnedVersions = versions;
+        }
+
+        versions[write.Index] = version;
     }
 
     public override bool TryFind(TId id, out TEntity? entity)
@@ -792,11 +855,14 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
 
     public override void AcceptWrites()
     {
+        RequireReturnedVersions();
+
         for (var index = 0; _pendingWrites > 0 && index < _entries.Count; index++)
         {
             switch (_entries.StateAt(index))
             {
                 case EntryState.Inserting:
+                    AcceptReturnedVersion(index);
                     _entries.MarkLoaded(index, TPersistence.Capture(_entries.EntityAt(index)));
                     _pendingWrites--;
 
@@ -805,6 +871,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
                     // The row now holds the next version: the entity moves to it before the
                     // snapshot, so the next update checks the value the database has (ADR-0010).
                     TPersistence.AdvanceVersion(_entries.EntityAt(index));
+                    AcceptReturnedVersion(index);
                     _entries.MarkLoaded(index, TPersistence.Capture(_entries.EntityAt(index)));
                     _pendingWrites--;
 
@@ -818,6 +885,62 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
         }
     }
 
+    /// <summary>
+    /// Checks, before any entry of this type is settled, that every insert and update about to be
+    /// accepted has the version its write returned: a write without it threw before the flush was
+    /// accepted, so a missing one is a defect of the execution. Reporting it first keeps this type's
+    /// entries as they were, instead of half of them loaded and half pending after the commit.
+    /// </summary>
+    private void RequireReturnedVersions()
+    {
+        if (!_isVersionGenerated)
+        {
+            return;
+        }
+
+        for (var index = 0; _pendingWrites > 0 && index < _entries.Count; index++)
+        {
+            if (
+                _entries.StateAt(index) is EntryState.Inserting or EntryState.Updating
+                && !HasReturnedVersion(index)
+            )
+            {
+                throw new InvalidOperationException(
+                    $"A write of {typeof(TEntity)} was accepted without the generated version it returned: the execution that sent it did not read versions (ADR-0016)."
+                );
+            }
+        }
+    }
+
+    private bool HasReturnedVersion(int index) =>
+        _returnedVersions is { } versions && index < versions.Length && versions[index] is not null;
+
+    /// <summary>
+    /// A generated version moves to the value its accepted write returned, before the snapshot, and
+    /// the slot is emptied so a later flush can never take it for its own.
+    /// </summary>
+    private void AcceptReturnedVersion(int index)
+    {
+        if (!_isVersionGenerated)
+        {
+            return;
+        }
+
+        var versions = _returnedVersions!;
+
+        TPersistence.AcceptGeneratedVersion(_entries.EntityAt(index), versions[index]!.Value);
+        versions[index] = null;
+    }
+
+    /// <summary>Empties the slot of a write that was returned to pending: its value belongs to a flush that failed.</summary>
+    private void ForgetReturnedVersion(int index)
+    {
+        if (_returnedVersions is { } versions && index < versions.Length)
+        {
+            versions[index] = null;
+        }
+    }
+
     public override void RejectWrites()
     {
         for (var index = 0; _pendingWrites > 0 && index < _entries.Count; index++)
@@ -827,6 +950,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
             if (state is EntryState.Inserting or EntryState.Updating or EntryState.Deleting)
             {
                 _entries.SetState(index, StateBefore(state));
+                ForgetReturnedVersion(index);
                 _pendingWrites--;
             }
         }

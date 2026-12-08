@@ -86,6 +86,9 @@ public sealed class OrderMapping : ClassMapping<Order>
 | TORP0025 | A converter's provider type is not a `Nullable<T>`: converters never receive or return NULL (ADR-0004, Decision 2), and the binder never receives a `Nullable<T>` (ADR-0006, Decision 4). `notnull` on `TProvider` only warns (CS8714), and not at all in a nullable-disabled mapping. The field's nullability decides NULL |
 | TORP0026 | No two mapped columns of one entity differ only in letter case (`status` and `Status`): query results are matched to columns ignoring case (ADR-0006, Decision 8), so both would claim the same result column. `EntityShape.Create` rejects the same at run time. Names that are identical are TORP0006's; a mapping with `x`, `x` and `X` reports both |
 | TORP0044 | `Schema` is called at most once: a table belongs to one schema. An unreadable `Schema(...)` still counts as the call, so a mapping with two reports TORP0044 on the second whatever the first one was (amended 2026-12-08) |
+| TORP0056 | A generated version (`Generated(VersionGeneration.Always)`) is a non-nullable `uint` on the column `xmin` (added 2026-12-08, [ADR-0016](0016-database-generated-version.md)) |
+| TORP0057 | A PostgreSQL system column (`xmin`, `xmax`, `cmin`, `cmax`, `ctid`, `tableoid`) is mapped only as a generated version, never as a column Torpor writes (added 2026-12-08, [ADR-0016](0016-database-generated-version.md)) |
+| TORP0058 | The argument of `Generated` is a compile-time constant of `VersionGeneration` with a defined value (added 2026-12-08, [ADR-0016](0016-database-generated-version.md)) |
 
 TORP0020 is the only non-blocking rule of a mapping. Every other per-mapping diagnostic rejects the
 mapping it belongs to and nothing is generated. TORP0023 is different: it belongs to the registry

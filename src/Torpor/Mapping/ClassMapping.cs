@@ -94,20 +94,26 @@ public abstract class ClassMapping<TEntity>
     /// current value (<c>0</c> for a new entity). A write that finds the row with another version
     /// throws <c>StaleObjectStateException</c>.
     /// </remarks>
-    /// <typeparam name="TVersion">Declared type of the field: <c>int</c> or <c>long</c>.</typeparam>
+    /// <typeparam name="TVersion">
+    /// Declared type of the field: <c>int</c> or <c>long</c> for a counter; <c>uint</c> for a version the
+    /// database generates (<c>Generated(VersionGeneration.Always)</c> on the column <c>xmin</c>, ADR-0016).
+    /// </typeparam>
     /// <param name="field">Field name, as a literal or constant.</param>
     /// <returns>Modifiers for the column.</returns>
-    protected ColumnMapping<TVersion> Version<TVersion>(string field)
+    protected VersionMapping<TVersion> Version<TVersion>(string field)
         where TVersion : struct => throw MappingIsCompiled.Error();
 
     /// <summary>
     /// Declares the auto-property that holds the optimistic-concurrency version; its compiler-generated
     /// backing field is written. See <see cref="Version{TVersion}(string)"/>.
     /// </summary>
-    /// <typeparam name="TVersion">Type of the property: <c>int</c> or <c>long</c>.</typeparam>
+    /// <typeparam name="TVersion">
+    /// Type of the property: <c>int</c> or <c>long</c> for a counter; <c>uint</c> for a version the
+    /// database generates (<c>Generated(VersionGeneration.Always)</c> on the column <c>xmin</c>, ADR-0016).
+    /// </typeparam>
     /// <param name="property">Direct member access, such as <c>order =&gt; order.Revision</c>.</param>
     /// <returns>Modifiers for the column.</returns>
-    protected ColumnMapping<TVersion> Version<TVersion>(Func<TEntity, TVersion> property)
+    protected VersionMapping<TVersion> Version<TVersion>(Func<TEntity, TVersion> property)
         where TVersion : struct => throw MappingIsCompiled.Error();
 
     /// <summary>

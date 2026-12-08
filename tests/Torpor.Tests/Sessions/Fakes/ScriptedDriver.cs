@@ -42,6 +42,29 @@ internal sealed class ScriptedDriver
 
     public Func<DbCommand, int>? AffectedFor { get; set; }
 
+    /// <summary>
+    /// The versions the writes of a returning flush return, one result set per returning command, in
+    /// order; <see langword="null"/> is a set with no row. A single command takes the first; a batch
+    /// takes them all.
+    /// </summary>
+    public List<uint?> Returned { get; } = [];
+
+    /// <summary>Gets or sets the field count a returning reader reports.</summary>
+    public int ReturnedFieldCount { get; set; } = 1;
+
+    /// <summary>Gets the number of commands and batches executed with <c>ExecuteNonQuery</c>.</summary>
+    public int NonQueryCalls { get; private set; }
+
+    /// <summary>Gets the number of commands and batches executed with <c>ExecuteReader</c>.</summary>
+    public int ReaderCalls { get; private set; }
+
+    /// <summary>Gets the number of times a returning reader moved to the next result set.</summary>
+    public int ResultSetsAdvanced { get; set; }
+
+    public void CountNonQuery() => NonQueryCalls++;
+
+    public void CountReader() => ReaderCalls++;
+
     public Func<DbBatchCommand, int>? BatchAffectedFor { get; set; }
 
     public int Commits { get; private set; }

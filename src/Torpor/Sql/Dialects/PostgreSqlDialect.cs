@@ -96,6 +96,7 @@ public sealed class PostgreSqlDialect : ISqlDialect
         writer.Write(") VALUES (");
         WriteList(statement.Values, writer);
         writer.Write(')');
+        WriteReturning(statement.Returning, writer);
     }
 
     /// <inheritdoc />
@@ -119,6 +120,7 @@ public sealed class PostgreSqlDialect : ISqlDialect
         }
 
         WriteWhere(statement.Where, writer);
+        WriteReturning(statement.Returning, writer);
     }
 
     /// <inheritdoc />
@@ -381,6 +383,20 @@ public sealed class PostgreSqlDialect : ISqlDialect
     {
         writer.Write(" WHERE ");
         where.Accept(writer);
+    }
+
+    private static void WriteReturning(
+        ReadOnlySpan<ColumnReference> returning,
+        SqlTextWriter writer
+    )
+    {
+        if (returning.IsEmpty)
+        {
+            return;
+        }
+
+        writer.Write(" RETURNING ");
+        WriteList(returning, writer);
     }
 
     private static void WriteList<TExpression>(
