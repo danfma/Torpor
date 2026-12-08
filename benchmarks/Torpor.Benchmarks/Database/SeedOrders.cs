@@ -24,9 +24,16 @@ public static class SeedOrders
 
     /// <summary>
     /// The row number of the first order the flush-many benchmarks change; they change at most 100
-    /// rows from there, apart from the rows every other benchmark reads or writes.
+    /// rows from there, apart from the rows every other benchmark writes. Benchmarks that only
+    /// track orders in memory (the cascade pass, the checked-write lookahead) load up to every row.
     /// </summary>
     public const int FirstFlushedRow = 601;
+
+    /// <summary>
+    /// The row number of the first order the implicit-transaction benchmarks change; they change
+    /// at most 100 rows from there, apart from the rows every other benchmark writes.
+    /// </summary>
+    public const int FirstBatchedRow = 801;
 
     /// <summary>The notes of every seeded row.</summary>
     public const string Notes = "Seeded order";
