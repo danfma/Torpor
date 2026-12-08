@@ -56,6 +56,10 @@ internal sealed class KeyCollector : IParameterBinder
         }
     }
 
+    /// <summary>Gets the collected keys, whatever their provider type.</summary>
+    /// <exception cref="InvalidOperationException">No key was collected.</exception>
+    public KeyBatch Keys => _batch ?? throw new InvalidOperationException("No key was collected.");
+
     /// <summary>Gets the typed collection of the keys.</summary>
     /// <typeparam name="T">The provider type the keys bound.</typeparam>
     /// <exception cref="InvalidOperationException">No key was collected, or they bound another type.</exception>

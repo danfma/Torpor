@@ -13,7 +13,7 @@ public sealed class AlbumMapping : ClassMapping<Album>
         Field<string>("_title");
         OneToMany<Track>("_tracks").Inverse("_album").Cascade(Cascade.All | Cascade.DeleteOrphans);
         OneToMany<Review>("_reviews").Inverse("_album").Cascade(Cascade.All);
-        OneToMany<Guest>("_guests").Inverse("_album");
+        OneToMany<Guest>("_guests").Inverse("_album").BatchSize(3);
     }
 }
 

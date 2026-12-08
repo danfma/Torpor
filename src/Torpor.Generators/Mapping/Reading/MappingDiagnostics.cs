@@ -381,6 +381,15 @@ internal static class MappingDiagnostics
         isEnabledByDefault: true
     );
 
+    public static readonly DiagnosticDescriptor BatchSizeNotConstant = new(
+        "TORP0056",
+        "The OneToMany BatchSize is not a constant of at least 1",
+        "The batch size of the collection '{0}' must be a compile-time constant int of at least 1",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
     public static readonly DiagnosticDescriptor MultipleSchemas = new(
         "TORP0044",
         "More than one Schema",

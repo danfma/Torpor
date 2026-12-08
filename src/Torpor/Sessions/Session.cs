@@ -684,6 +684,16 @@ internal sealed class Session
         object owner
     ) => Children.ReadChildren<TChild>(select, ownerKey, owner);
 
+    void ICollectionSource.ThrowIfCannotLoad() => Children.ThrowIfCannotLoad();
+
+    List<TChild>[] ICollectionSource.ReadChildrenBatch<TChild>(CollectionBatchRequest request) =>
+        Children.ReadChildrenBatch<TChild>(request);
+
+    ValueTask<List<TChild>[]> ICollectionSource.ReadChildrenBatchAsync<TChild>(
+        CollectionBatchRequest request,
+        CancellationToken cancellationToken
+    ) => Children.ReadChildrenBatchAsync<TChild>(request, cancellationToken);
+
     void ICollectionSource.EnsureChild<TChild>(TChild child) =>
         _trackers.For<TChild>().EnsureMembership(child, TenantOperations.QueuedMembership);
 

@@ -37,6 +37,20 @@ internal sealed class NoLoaderSession : ILoaderSession
         where TChild : class =>
         throw new NotSupportedException("This session loads no collection.");
 
+    public void ThrowIfCannotLoad() =>
+        throw new NotSupportedException("This session loads no collection.");
+
+    public List<TChild>[] ReadChildrenBatch<TChild>(CollectionBatchRequest request)
+        where TChild : class =>
+        throw new NotSupportedException("This session loads no collection.");
+
+    public ValueTask<List<TChild>[]> ReadChildrenBatchAsync<TChild>(
+        CollectionBatchRequest request,
+        CancellationToken cancellationToken
+    )
+        where TChild : class =>
+        throw new NotSupportedException("This session loads no collection.");
+
     public ValueTask<IList<TChild>> ReadChildrenAsync<TChild>(
         string select,
         ICollectionOwnerKey ownerKey,

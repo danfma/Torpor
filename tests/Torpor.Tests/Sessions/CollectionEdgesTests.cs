@@ -24,7 +24,7 @@ public sealed class CollectionEdgesTests
     [Test]
     public async Task ACollectionThatLoadsByTheColumnOfTheChildsReferenceToTheOwnerIsAccepted()
     {
-        Graph<Shelf>.Associations = Owning(Collection(typeof(Volume), "shelf_id", "_volumes"));
+        Graph<Shelf>.Associations = Owning(Collection<Shelf, Volume>("shelf_id", "_volumes"));
         Graph<Volume>.Associations = References(typeof(Shelf), "shelf_id");
         Graph<Volume>.Columns = ["id", "shelf_id"];
 
@@ -34,7 +34,9 @@ public sealed class CollectionEdgesTests
     [Test]
     public async Task ACollectionThatLoadsByAColumnThatIsNotTheChildsReferenceToTheOwnerFails()
     {
-        Graph<Cabinet>.Associations = Owning(Collection(typeof(Folder), "archived_by", "_folders"));
+        Graph<Cabinet>.Associations = Owning(
+            Collection<Cabinet, Folder>("archived_by", "_folders")
+        );
         Graph<Folder>.Associations = References(typeof(Cabinet), "cabinet_id");
         Graph<Folder>.Columns = ["id", "cabinet_id", "archived_by"];
 
@@ -49,7 +51,7 @@ public sealed class CollectionEdgesTests
     [Test]
     public async Task ACollectionNamesWhichOfSeveralReferencesToTheOwnerItLoadsBy()
     {
-        Graph<Depot>.Associations = Owning(Collection(typeof(Crate), "sender_id", "_sent"));
+        Graph<Depot>.Associations = Owning(Collection<Depot, Crate>("sender_id", "_sent"));
         Graph<Crate>.Associations = EntityAssociations.Create([
             new ManyToOneEdge(typeof(Depot), "receiver_id"),
             new ManyToOneEdge(typeof(Depot), "sender_id"),
@@ -63,8 +65,8 @@ public sealed class CollectionEdgesTests
     public async Task TwoCollectionsOfOneOwnerOnTheSameBackReferenceFail()
     {
         Graph<Ledger>.Associations = Owning(
-            Collection(typeof(Entry), "ledger_id", "_all"),
-            Collection(typeof(Entry), "ledger_id", "_again")
+            Collection<Ledger, Entry>("ledger_id", "_all"),
+            Collection<Ledger, Entry>("ledger_id", "_again")
         );
         Graph<Entry>.Associations = References(typeof(Ledger), "ledger_id");
         Graph<Entry>.Columns = ["id", "ledger_id"];
@@ -82,8 +84,19 @@ public sealed class CollectionEdgesTests
     private static EntityAssociations References(Type target, string column) =>
         EntityAssociations.Create([new ManyToOneEdge(target, column)]);
 
-    private static OneToManyEdge Collection(Type child, string column, string name) =>
-        new(child, column, Cascade.None, name);
+    private static OneToManyEdge Collection<TOwner, TChild>(string column, string name)
+        where TOwner : class
+        where TChild : class =>
+        new(
+            typeof(TChild),
+            column,
+            Cascade.None,
+            name,
+            BatchSize.One,
+            CollectionFieldReader.For<TOwner, TChild>(
+                static _ => new System.Collections.Generic.List<TChild>()
+            )
+        );
 
     private static CompiledCatalog Compile<TOwner, TChild>()
         where TOwner : class, new()

@@ -98,6 +98,7 @@ internal sealed class NpgsqlScenario : IAsyncDisposable
         // The slim builder is the AOT-safe setup NpgsqlProvider documents.
         var dataSource = new NpgsqlSlimDataSourceBuilder(connectionString)
             .UseLoggerFactory(log)
+            .EnableArrays()
             .Build();
 
         return new NpgsqlScenario(database, dataSource, log, batching, applicationName);

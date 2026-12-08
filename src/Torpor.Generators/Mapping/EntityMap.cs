@@ -314,6 +314,7 @@ internal sealed record CollectionMap(
     string InverseField,
     int Cascade,
     SourceSpan? Call,
+    int BatchSize = 1,
     string? InverseColumn = null,
     string? BackReferenceType = null
 )

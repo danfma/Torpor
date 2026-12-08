@@ -1,0 +1,75 @@
+using System.Collections.Generic;
+using System.Data.Common;
+using Torpor.Sessions.Loading;
+using Torpor.Sessions.Tracking;
+
+namespace Torpor.Sessions.Queries;
+
+/// <summary>
+/// The materializer of a batched collection load (ADR-0016, Decision 3): every row's entity goes to
+/// the list of the owner its row's foreign key names, read from the row as the provider type the keys
+/// were bound with, never from the entity's own back-reference.
+/// </summary>
+/// <typeparam name="TEntity">The child entity type.</typeparam>
+/// <typeparam name="TRows">The execution's row source.</typeparam>
+internal struct GroupedEntityList<TEntity, TRows> : IEntityMaterializer<List<TEntity>[]>
+    where TEntity : class
+    where TRows : struct, IEntityRows<TEntity>
+{
+    private readonly List<TEntity>[] _groups;
+    private readonly KeyBatch _keys;
+    private readonly string _foreignKeyColumn;
+    private readonly ExecutionProgress _progress;
+
+    // Begin mutates the constrained row source; readonly would prepare a discarded copy.
+#pragma warning disable IDE0044
+    private TRows _rows;
+#pragma warning restore IDE0044
+
+    private int _foreignKeyOrdinal;
+
+    public GroupedEntityList(
+        TRows rows,
+        KeyBatch keys,
+        string foreignKeyColumn,
+        ExecutionProgress progress
+    )
+    {
+        _rows = rows;
+        _keys = keys;
+        _foreignKeyColumn = foreignKeyColumn;
+        _progress = progress;
+        _groups = new List<TEntity>[keys.Count];
+
+        for (var i = 0; i < _groups.Length; i++)
+        {
+            _groups[i] = [];
+        }
+    }
+
+    public readonly List<TEntity>[] Result => _groups;
+
+    public readonly IEntityStaging Staging => _rows.Staging;
+
+    public void Begin(DbDataReader reader)
+    {
+        _progress.Reading = true;
+        _rows.Begin(reader);
+        _foreignKeyOrdinal = reader.GetOrdinal(_foreignKeyColumn);
+    }
+
+    public bool Take(DbDataReader reader)
+    {
+        var slot = _keys.SlotOf(reader, _foreignKeyOrdinal);
+
+        _groups[slot].Add(_rows.Read(reader));
+
+        return true;
+    }
+}
+
+/// <summary>Whether the result of a command started to be read, so a failure before it is the driver binding the parameters.</summary>
+internal sealed class ExecutionProgress
+{
+    public bool Reading { get; set; }
+}

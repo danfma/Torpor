@@ -32,6 +32,8 @@ public sealed class OrderMapping : ClassMapping<Order>
         // The lines belong to the order: saved with it, deleted with it, and deleted when removed from it.
         OneToMany<OrderLine>("_lines")
             .Inverse("_order")
-            .Cascade(Cascade.All | Cascade.DeleteOrphans);
+            .Cascade(Cascade.All | Cascade.DeleteOrphans)
+            // Reading the lines of one listed order loads those of up to 24 others in the same statement.
+            .BatchSize(25);
     }
 }

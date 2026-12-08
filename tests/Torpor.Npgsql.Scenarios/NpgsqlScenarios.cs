@@ -39,6 +39,10 @@ public abstract partial class NpgsqlScenarios
     private const string SelectOrderLines =
         "SELECT \"id\", \"description\", \"quantity\", \"order_id\" FROM \"order_lines\" WHERE \"order_id\" = $1";
 
+    // Several tracked orders at once: the lines edge has BatchSize(25) (ADR-0016).
+    private const string SelectOrderLinesOfOrders =
+        "SELECT \"id\", \"description\", \"quantity\", \"order_id\" FROM \"order_lines\" WHERE \"order_id\" = ANY($1)";
+
     private const string DeleteOrder =
         "DELETE FROM \"orders\" WHERE \"id\" = $1 AND \"version\" = $2";
 
@@ -1156,7 +1160,7 @@ public abstract partial class NpgsqlScenarios
         await Assert
             .That(scenario.Statements)
             .IsEqualTo(
-                $"{SelectOrder}\n{SelectOrder}\n{SelectOrderLines}\nBEGIN\nBATCH {InsertOrder}; {update}; {DeleteOrder}\nCOMMIT"
+                $"{SelectOrder}\n{SelectOrder}\n{SelectOrderLinesOfOrders}\nBEGIN\nBATCH {InsertOrder}; {update}; {DeleteOrder}\nCOMMIT"
             );
 
         await Assert.That(await scenario.Orders.FindAsync(added)).IsNotNull();

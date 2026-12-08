@@ -23,6 +23,9 @@ internal static class AlbumScenario
     public const string SelectGuestsOfAlbum =
         "SELECT \"id\", \"name\", \"album_id\" FROM \"guests\" WHERE \"album_id\" = $1";
 
+    public const string SelectGuestsOfAlbums =
+        "SELECT \"id\", \"name\", \"album_id\" FROM \"guests\" WHERE \"album_id\" = ANY($1)";
+
     public const string SelectCreditsOfTrack =
         "SELECT \"id\", \"name\", \"track_id\" FROM \"credits\" WHERE \"track_id\" = $1";
 
@@ -94,6 +97,9 @@ internal static class AlbumScenario
 
     public static (string Name, object? Value)[] TrackRow(Guid id, string title, Guid albumId) =>
         [("id", id), ("title", title), ("album_id", albumId)];
+
+    public static (string Name, object? Value)[] GuestRow(Guid id, string name, Guid albumId) =>
+        [("id", id), ("name", name), ("album_id", albumId)];
 
     public static (string Name, object? Value)[] ReviewRow(Guid id, string text, Guid albumId) =>
         [("id", id), ("text", text), ("album_id", albumId)];

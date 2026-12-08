@@ -123,6 +123,62 @@ public abstract class AlbumScenarios
     [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
+    public async Task FourAlbumsListedInOneSessionLoadTheirGuestsInABatchOfThreeAndALoneOwner(
+        SessionApi api
+    )
+    {
+        await using var scenario = NpgsqlScenario.Open(_database);
+        var ids = Enumerable.Range(0, 4).Select(_ => Guid.NewGuid()).ToArray();
+        var guestsOf = new[] { 2, 0, 1, 3 };
+
+        for (var i = 0; i < ids.Length; i++)
+        {
+            await scenario.Albums.InsertAlbumAsync(ids[i], $"Album {i}");
+
+            for (var guest = 0; guest < guestsOf[i]; guest++)
+            {
+                await scenario.Albums.InsertGuestAsync(
+                    Guid.NewGuid(),
+                    $"Guest {i}.{guest}",
+                    ids[i]
+                );
+            }
+        }
+
+        await using var session = scenario.Factory.OpenSession();
+
+        var query = session
+            .Query<Album>()
+            .Where(AlbumColumns.Id.In(ids[0], ids[1], ids[2], ids[3]));
+        var albums = api == SessionApi.Async ? await query.ListAsync() : query.List();
+
+        foreach (var album in albums)
+        {
+            await session.Initialize(api, album.Guests);
+        }
+
+        var counts = albums.ToDictionary(album => album.Id, album => album.Guests.Count());
+
+        await Assert.That(counts.Count).IsEqualTo(4);
+
+        for (var i = 0; i < ids.Length; i++)
+        {
+            await Assert.That(counts[ids[i]]).IsEqualTo(guestsOf[i]);
+        }
+
+        var guestStatements = scenario
+            .Statements.Split('\n')
+            .Where(statement => statement.Contains("FROM \"guests\""))
+            .ToArray();
+
+        await Assert.That(guestStatements.Length).IsEqualTo(2);
+        await Assert.That(guestStatements.Count(s => s.Contains("= ANY($1)"))).IsEqualTo(1);
+        await Assert.That(guestStatements.Count(s => s.Contains("\"album_id\" = $1"))).IsEqualTo(1);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
     public async Task ACollectionInitializedAfterItsOwnerChangedMergesTheQueuedTrackAndWritesOnlyTheChanges(
         SessionApi api
     )

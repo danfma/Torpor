@@ -26,7 +26,9 @@ if (connectionString is null)
 try
 {
     // The slim builder keeps Npgsql trimming and Native AOT friendly.
-    await using var dataSource = new NpgsqlSlimDataSourceBuilder(connectionString).Build();
+    await using var dataSource = new NpgsqlSlimDataSourceBuilder(connectionString)
+        .EnableArrays()
+        .Build();
     var builder = Host.CreateApplicationBuilder(args);
 
     builder.Services.AddSingleton(dataSource);

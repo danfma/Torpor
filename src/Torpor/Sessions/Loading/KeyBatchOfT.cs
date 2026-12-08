@@ -39,6 +39,9 @@ internal sealed class KeyBatch<T> : KeyBatch
         _values.Add(value);
     }
 
+    public override int SlotOf(DbDataReader reader, int ordinal) =>
+        SlotOf(reader.GetFieldValue<T>(ordinal));
+
     public override void Bind(IParameterBinder binder, DbParameterCollection parameters) =>
         binder.AddArray(parameters, _values.ToArray());
 }

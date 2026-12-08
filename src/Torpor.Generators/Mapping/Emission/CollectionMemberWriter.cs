@@ -35,7 +35,13 @@ internal sealed class CollectionMemberWriter(CollectionMap collection, EntityMap
         $"new {TorporRuntime.OneToManyEdge}(typeof({Child}), "
         + $"{GeneratedSyntax.Literal(collection.InverseColumn!)}, "
         + $"({TorporRuntime.Cascade}){collection.Cascade}, "
-        + $"{GeneratedSyntax.Literal(collection.FieldName)})";
+        + $"{GeneratedSyntax.Literal(collection.FieldName)}, "
+        + (
+            collection.BatchSize > 1
+                ? $"{TorporRuntime.BatchSize}.From({collection.BatchSize}), "
+                : $"{TorporRuntime.BatchSize}.One, "
+        )
+        + $"{TorporRuntime.CollectionFieldReader}.For<{owner.EntityType}, {Child}>(static entity => {Accessor()}(entity)))";
 
     public void WriteLoaderAttachment(CodeWriter code) =>
         code.Line(

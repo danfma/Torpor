@@ -199,6 +199,18 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
         }
     }
 
+    /// <summary>Fills a bag a batch loaded for it; a bag that is initialized already is left as it is.</summary>
+    internal void FillLoaded(IList<T> rows)
+    {
+        if (_items is null)
+        {
+            Fill(rows);
+        }
+    }
+
+    /// <summary>Verifies the tenant ownership of the members queued while the bag was unloaded.</summary>
+    internal void EnsureQueuedPending() => _loader.EnsurePending(_queued);
+
     /// <summary>Takes the loaded rows, then the additions queued while unloaded that the rows do not hold.</summary>
     private void Fill(IList<T> rows)
     {

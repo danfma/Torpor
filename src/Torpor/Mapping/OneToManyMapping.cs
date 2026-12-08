@@ -20,4 +20,13 @@ public sealed class OneToManyMapping<TChild>
     /// <param name="styles">The styles, as a compile-time constant.</param>
     /// <returns>The same collection, for further modifiers.</returns>
     public OneToManyMapping<TChild> Cascade(Cascade styles) => throw MappingIsCompiled.Error();
+
+    /// <summary>
+    /// Loads the lazy collections of up to <paramref name="size"/> owners the session tracks in one
+    /// statement when one of them is read (NHibernate's <c>BatchSize</c>; ADR-0016). By default 1: no
+    /// batching. A data source that binds arrays is required once a batch holds more than one owner.
+    /// </summary>
+    /// <param name="size">The batch size, a compile-time constant of at least 1.</param>
+    /// <returns>The same collection, for further modifiers.</returns>
+    public OneToManyMapping<TChild> BatchSize(int size) => throw MappingIsCompiled.Error();
 }

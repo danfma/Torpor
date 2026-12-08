@@ -14,6 +14,14 @@ internal sealed class AlbumTables
     public Task InsertAlbumAsync(Guid id, string title) =>
         ExecuteAsync("INSERT INTO albums (id, title) VALUES ($1, $2)", id, title);
 
+    public Task InsertGuestAsync(Guid id, string name, Guid albumId) =>
+        ExecuteAsync(
+            "INSERT INTO guests (id, name, album_id) VALUES ($1, $2, $3)",
+            id,
+            name,
+            albumId
+        );
+
     public Task InsertTrackAsync(Guid id, string title, Guid albumId) =>
         ExecuteAsync(
             "INSERT INTO tracks (id, title, album_id) VALUES ($1, $2, $3)",
