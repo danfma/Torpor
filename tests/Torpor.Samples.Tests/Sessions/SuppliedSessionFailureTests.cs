@@ -117,6 +117,29 @@ public sealed class SuppliedSessionFailureTests
     [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
+    public async Task ANativeStatementWhoseDriverCallFailsDiscardsTheSession(SessionApi api)
+    {
+        var scenario = new SessionScenario();
+        var (session, _, transaction) = Open(scenario);
+
+        await using var disposable = session;
+
+        scenario.Database.FailsCommand();
+
+        await Assert
+            .That(async () =>
+                await session.CreateSQLQuery($"UPDATE orders SET notes = NULL").ExecuteUpdate(api)
+            )
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("Injected failure");
+
+        await AssertDiscarded(session, api);
+        await Assert.That(transaction.Rollbacks).IsEqualTo(0);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
     public async Task AClientSideFailureOfAReadLeavesTheSessionUsable(SessionApi api)
     {
         var scenario = new SessionScenario(binder: new FailingBinder());

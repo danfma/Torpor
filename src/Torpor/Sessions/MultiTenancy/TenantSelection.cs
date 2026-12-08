@@ -1,4 +1,4 @@
-using System;
+using System.Diagnostics;
 
 namespace Torpor.Sessions.MultiTenancy;
 
@@ -45,6 +45,6 @@ internal readonly record struct TenantSelection
             Kind.Tenant => policy.OpenForTenant(_tenant!.Value),
             Kind.Global => policy.OpenGlobal(),
             Kind.None => policy.OpenWithoutTenant(),
-            _ => throw new ArgumentOutOfRangeException(nameof(policy), _kind, "Unknown selection."),
+            _ => throw new UnreachableException("Unknown tenant selection."),
         };
 }

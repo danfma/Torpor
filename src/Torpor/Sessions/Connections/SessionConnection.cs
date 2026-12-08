@@ -12,19 +12,20 @@ namespace Torpor.Sessions.Connections;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Creating the connection is split from opening it (ADR-0006, Decision 3). The first command or
-/// batch creates the <see cref="DbConnection"/>, which performs no I/O; the first execution opens
-/// it (<see cref="OpenFor(DbCommand)"/>), and each execution enlists its statement in the
-/// transaction active at that moment, not at creation. A first open that failed or was cancelled
-/// leaves the connection created and not opened, and the next execution opens the same object
-/// again. A connection that opened and is no longer open is never reopened: the session keeps one
-/// connection from its first use to its dispose, so the operation throws instead. After dispose,
-/// every member that needs the connection throws <see cref="ObjectDisposedException"/>.
+/// Creating the connection is split from opening it (ADR-0006, Decision 3). Each execution
+/// enlists its statement in the transaction active at that moment, not at creation. A connection
+/// that opened and is no longer open is never reopened: the session keeps one connection from its
+/// first use to its dispose, so the operation throws instead. After dispose, every member that
+/// needs the connection throws <see cref="ObjectDisposedException"/>.
 /// </para>
 /// <para>
-/// The caller that begins a transaction owns it: it ends it, detaches it and disposes it. As a
-/// safeguard, a transaction still attached when the connection is disposed is disposed with it,
-/// before the connection, so an owner that failed to end it cannot leak it.
+/// The strategy decides who owns what (ADR-0018). <see cref="OwnedConnection"/> creates the
+/// connection on first use (no I/O), opens it on the first execution, and disposes the connection,
+/// and any transaction still attached, with the session; a first open that failed or was cancelled
+/// leaves it created and not opened, and the next execution opens the same object again.
+/// <see cref="SuppliedConnection"/> starts opened and inside the application's transaction, and
+/// disposing it only drops the references. Where the session began a transaction, the caller that
+/// began it owns it: it ends it, detaches it and disposes it.
 /// </para>
 /// </remarks>
 internal abstract class SessionConnection : IDisposable, IAsyncDisposable

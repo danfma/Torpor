@@ -17,9 +17,12 @@ namespace Torpor.Sessions;
 /// not flush at dispose; call <see cref="ISession.Flush"/> before committing, in every flush mode.
 /// </para>
 /// <para>
-/// After any Torpor failure the session must be discarded and the application must roll back:
-/// PostgreSQL has aborted the transaction, and a later <c>Commit()</c> through Npgsql reports
-/// success while committing nothing. Torpor cannot prevent it.
+/// After a failed flush or a failed driver call the session must be discarded and the application
+/// must roll back. Depending on the failure, PostgreSQL has aborted the transaction (a later
+/// <c>Commit()</c> through Npgsql reports success while committing nothing), or the transaction is
+/// intact with part of a flush already applied (a commit would keep that partial state). Torpor
+/// cannot tell which, and cannot prevent either. A usage error, or a failure before anything was
+/// sent, leaves the session usable.
 /// </para>
 /// <para>
 /// Torpor does not detect two sessions on one connection (NHibernate documents the same warning):

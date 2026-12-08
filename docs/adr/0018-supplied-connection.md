@@ -214,7 +214,7 @@ A new abstract class in `tests/Torpor.Npgsql.Scenarios` (for example `Sessions/S
 | D2 | Under `Auto`, no flush before queries in a transaction NHibernate did not begin (N8) | Flushes before Torpor statements, inside the supplied transaction | A supplied transaction is a user's transaction (Decision 4); ADR-0006 already flushes inside one. |
 | D3 | A closed supplied connection is accepted and fails at first use (N12) | Refused at `OpenSession()` | Earlier, clearer failure; Torpor never opens what it did not create. |
 | D4 | A connection without a transaction is accepted | Refused | Open question 1. |
-| D5 | The session stays callable after a failed flush (N11) | Discarded | The standing rule; PostgreSQL has aborted the transaction anyway (P6). |
+| D5 | The session stays callable after a failed flush (N11) | Discarded | The standing rule; after a server error PostgreSQL has aborted the transaction anyway (P6), and after a client-side failure the flush may have applied only part of its writes. |
 | D6 | `ISessionBuilder` interface with eight members | `SessionBuilder` sealed class with five members | Only what has a Torpor meaning. |
 | D7 | Tenancy and a supplied connection combine freely | Routing refused | Decision 7. |
 

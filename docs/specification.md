@@ -189,9 +189,11 @@ await transaction.CommitAsync(ct); // the application ends what it began
   transaction.
 - Dispose never writes: call `Flush()` before committing, in every flush mode (`Commit` behaves like
   `Manual` there). Under `Auto`, Torpor's own statements flush first, inside the transaction.
-- **After any Torpor failure the session must be discarded and the application must roll back.**
-  PostgreSQL has aborted the transaction, and Npgsql's `Commit()` of an aborted transaction reports
-  success while committing nothing.
+- **After a failed flush or a failed driver call the session must be discarded and the application
+  must roll back.** Either PostgreSQL has aborted the transaction, and Npgsql's `Commit()` of an
+  aborted transaction reports success while committing nothing, or the transaction is intact with
+  part of a flush applied (a stale version, a converter that threw), and a commit would keep that
+  partial state. A usage error, or a failure before anything was sent, leaves the session usable.
 - The connection must be open, of the factory's provider type (a wrapped connection is refused) and
   own the transaction; both must be supplied. A factory with `TenantIsolation.Database` refuses a
   supplied connection; the column model works, and keeping `app.tenant_id` equal to the session's

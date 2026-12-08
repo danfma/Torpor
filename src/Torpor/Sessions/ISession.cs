@@ -36,8 +36,9 @@ namespace Torpor.Sessions;
 /// transaction the application supplied (ADR-0018) lives at most as long as that transaction.
 /// Torpor never opens, closes, commits, rolls back or disposes either, and
 /// <see cref="BeginTransaction"/> throws. Disposing the session never writes: call
-/// <see cref="Flush"/> before the application commits. After any Torpor failure inside it, the
-/// session must be discarded and the application must roll back.
+/// <see cref="Flush"/> before the application commits. After a failed flush or a failed driver call
+/// inside it, the session must be discarded and the application must roll back (a usage error, or
+/// a failure before anything was sent, leaves it usable).
 /// </para>
 /// <para>
 /// The session never reopens its connection. Once the connection that opened is no longer open

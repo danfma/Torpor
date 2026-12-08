@@ -22,7 +22,7 @@ internal static class SuppliedConnectionRules
         if (!provider.IsConnectionOf(connection))
         {
             throw new InvalidOperationException(
-                "The supplied connection is not a connection of the factory's provider: its type differs from the connections the provider's data source creates."
+                "The supplied connection is not a connection of the factory's provider: its type differs from the connections the provider's data source creates (a wrapped connection, such as a profiler's, is refused)."
             );
         }
 
