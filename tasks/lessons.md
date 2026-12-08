@@ -7,7 +7,8 @@ resolution: a singleton registered after AddTorpor still won GetService<ITenantR
 per-provider Lazy also retained a failed capability probe indefinitely.
 
 **Rules:** pin the selected validated scoped registration under a Torpor-owned private key and
-resolve that key, not a public last-registration-wins slot. Test a scoped registration before
+resolve that key, not a public last-registration-wins slot; refuse the scope when the public slot
+no longer yields that owned instance (fail closed, never silently ignore). Test a scoped registration before
 AddTorpor followed by a singleton after it, for both factory and implementation-type descriptors.
 Keep validation free of scoped construction. Memoize only successful provider builds; serialize
 first use when the contract promises a single successful concurrent probe. Test fail-then-recover

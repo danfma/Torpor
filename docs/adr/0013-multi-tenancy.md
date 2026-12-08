@@ -51,7 +51,8 @@ application-owned: register with an explicit AOT-safe factory and authorize the 
 Register that resolver **before `AddTorpor`**: it snapshots unkeyed resolver descriptors at the call
 and owns a private keyed scoped copy of the last captured scoped descriptor (factory or implementation
 type). The original public slot forwards to that instance; Torpor resolves only its private key.
-Later public registrations, including a singleton, cannot shadow the validated resolver used by Torpor.
+A later public registration, including a singleton, cannot become the resolver Torpor uses, and it is
+not ignored either: resolving `ISession` in such a container throws `InvalidOperationException`.
 Startup checks only the snapshot; it does not require `IServiceProviderIsService` or resolve the scoped port.
 Non-tenant hosting does not consult the resolver. The singleton factory never retains one.
 
@@ -542,9 +543,18 @@ missing, singleton and transient registrations are refused, without constructing
 No `IServiceProviderIsService` probe is required: the captured descriptors establish this contract.
 AddTorpor copies the last scoped descriptor to a private keyed scoped registration, supporting its
 explicit factory or DI implementation type without custom reflection/activation. The public slot is
-an alias, so public resolution (unless later shadowed) and Torpor share the scoped instance. Resolution
-uses the private key, never GetService<ITenantResolver>(); "scoped before, singleton after" cannot
-select an unvalidated singleton. The singleton retains descriptors/key only, never a resolver instance.
+an alias, so public resolution (unless later shadowed) and Torpor share the scoped instance.
+The captured descriptors, the key, the validation and the resolution live in one internal type,
+`Torpor.Hosting.MultiTenancy.OwnedTenantResolver`; AddTorpor only composes it, and adopts the registration
+even for a catalog that ends up not requiring a tenant (unknown until it compiles). Resolution
+uses the private key, never the last public registration; "scoped before, singleton after" cannot
+select an unvalidated singleton. That case also **fails closed**: before asking for the tenant, the
+ISession factory compares the public `ITenantResolver` of the scope with its owned instance and throws
+`InvalidOperationException` when they differ (a singleton, transient or another scoped registration
+added after AddTorpor). Opening with the validated resolver while the application reads another one
+would leave two tenant contexts in one scope, so the registration is refused instead of being silently
+ignored; the later resolver is constructed by the container for the comparison but never asked for a
+tenant. The singleton retains descriptors/key only, never a resolver instance.
 Register the resolver before `AddTorpor` and all services before building the provider; later public
 descriptor mutation cannot change either captured validation or Torpor's owned registration. Tenant context must be ready before the first scoped
 ISession resolution; asynchronous lookup and authorization happen beforehand, not inside this port.
@@ -684,9 +694,14 @@ every association, insert or write. Such a blanket parity claim requires executa
   repeat the preflight; flush rounds share their verification progress. Neither scan admits members.
 - The per-provider execution memo retains only successful builds. The first-use lock preserves one
   successful capability probe across concurrent callers, while a failed probe remains retryable.
+  Every Create takes that lock, also after success; only SessionFactory.Create calls it today, so a
+  lock-free read of the published value is left for the routing slice that opens per session.
   Retained route providers are reused across sessions; the weak-key memo does not own their lifetime.
 - TenantIsolation replaces the public MultiTenancy option type; Hosting exposes the same immutable
   option and isolates resolver resolution from later public registrations using its owned scoped key.
+  An `ITenantResolver` registered after AddTorpor (a test override included) makes every scoped
+  ISession resolution throw; overrides must be registered before AddTorpor. The check costs one extra
+  scoped resolution of the public port per session-opening scope.
 - Checked tenant batches add transactions; route-specific pools add operational memory/connection
   budgets. Operators own tenant DDL, registry authorization, least privilege, disposal and rotation.
 - Raw SQL/DTOs, global unmarked mappings and physical-only detached objects remain explicit trust
@@ -714,3 +729,10 @@ every association, insert or write. Such a blanket parity claim requires executa
 7. **Executable NHibernate filter parity:** recommend small probes of Get, lazy references, bags,
    native AddEntity and writes during implementation before making additional parity claims. The
    source/manual facts above are sufficient for this ADR and are labelled as such.
+8. **Replacing the hosted resolver after AddTorpor (test overrides, decorators):** a resolver
+   registered after AddTorpor is refused, and `WebApplicationFactory.ConfigureTestServices` always
+   runs after the application's own AddTorpor, so an integration suite cannot swap the resolver by
+   re-registering it. Until this is decided, make the registered scoped resolver itself configurable
+   (it reads the tenant context the test sets). Recommend an explicit resolver factory on
+   `TorporOptions`, validated at AddTorpor, so the contract no longer depends on descriptor order;
+   that is a public API change and waits for the owner. Not implemented.

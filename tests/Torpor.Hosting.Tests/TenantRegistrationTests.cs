@@ -63,7 +63,7 @@ public sealed class TenantRegistrationTests
     }
 
     [Test]
-    public async Task ScopedResolverBeforeAddTorporCannotBeShadowedBySingletonAfter()
+    public async Task ScopedResolverBeforeAddTorporAndSingletonAfterFailsClosed()
     {
         await using var source = Source();
         var services = new ServiceCollection();
@@ -76,15 +76,17 @@ public sealed class TenantRegistrationTests
 
         await using var provider = services.BuildServiceProvider();
         await using var scope = provider.CreateAsyncScope();
-        var session = scope.ServiceProvider.GetRequiredService<ISession>();
 
-        await Assert.That(session.TenantIdentifier).IsEqualTo(validated.Tenant);
-        await Assert.That(validated.Calls).IsEqualTo(1);
+        await Assert
+            .That(() => scope.ServiceProvider.GetRequiredService<ISession>())
+            .ThrowsExactly<InvalidOperationException>()
+            .WithMessageContaining("before AddTorpor");
+        await Assert.That(validated.Calls).IsEqualTo(0);
         await Assert.That(shadow.Calls).IsEqualTo(0);
     }
 
     [Test]
-    public async Task ScopedResolverTypeBeforeAddTorporCannotBeShadowedBySingletonAfter()
+    public async Task ScopedResolverTypeBeforeAddTorporAndSingletonAfterFailsClosed()
     {
         await using var source = Source();
         var services = new ServiceCollection();
@@ -96,10 +98,56 @@ public sealed class TenantRegistrationTests
 
         await using var provider = services.BuildServiceProvider();
         await using var scope = provider.CreateAsyncScope();
+
+        await Assert
+            .That(() => scope.ServiceProvider.GetRequiredService<ISession>())
+            .ThrowsExactly<InvalidOperationException>()
+            .WithMessageContaining("before AddTorpor");
+        await Assert.That(shadow.Calls).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task ScopedResolverBeforeAddTorporAndScopedAfterFailsClosed()
+    {
+        await using var source = Source();
+        var services = new ServiceCollection();
+        var validated = new ScopeTenant();
+        var later = new ScopeTenant();
+
+        services.AddScoped<ITenantResolver>(_ => validated);
+        Register(services, source);
+        services.AddScoped<ITenantResolver>(_ => later);
+
+        await using var provider = services.BuildServiceProvider();
+        await using var scope = provider.CreateAsyncScope();
+
+        await Assert
+            .That(() => scope.ServiceProvider.GetRequiredService<ISession>())
+            .ThrowsExactly<InvalidOperationException>()
+            .WithMessageContaining("before AddTorpor");
+        await Assert.That(validated.Calls).IsEqualTo(0);
+        await Assert.That(later.Calls).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task TorporResolvesItsOwnedResolverNotThePublicSlot()
+    {
+        await using var source = Source();
+        var services = new ServiceCollection();
+        var validated = new ScopeTenant();
+
+        services.AddScoped<ITenantResolver>(_ => validated);
+        Register(services, source);
+
+        await using var provider = services.BuildServiceProvider();
+        await using var scope = provider.CreateAsyncScope();
         var session = scope.ServiceProvider.GetRequiredService<ISession>();
 
-        await Assert.That(session.TenantIdentifier).IsNotEqualTo(shadow.Tenant);
-        await Assert.That(shadow.Calls).IsEqualTo(0);
+        await Assert
+            .That(scope.ServiceProvider.GetRequiredService<ITenantResolver>())
+            .IsSameReferenceAs(validated);
+        await Assert.That(session.TenantIdentifier).IsEqualTo(validated.Tenant);
+        await Assert.That(validated.Calls).IsEqualTo(1);
     }
 
     [Test]

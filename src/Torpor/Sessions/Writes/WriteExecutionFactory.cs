@@ -1,6 +1,7 @@
 using System;
 using System.Data.Common;
 using System.Runtime.CompilerServices;
+using System.Threading;
 using Torpor.Sql.Providers;
 
 namespace Torpor.Sessions.Writes;
@@ -114,20 +115,6 @@ internal sealed class WriteExecutionFactory
         return Providers.GetValue(provider, static _ => new()).For(provider);
     }
 
-    private sealed class ProviderExecutions
-    {
-        private readonly object _sync = new();
-        private WriteExecutionFactory? _value;
-
-        public WriteExecutionFactory For(DatabaseProvider provider)
-        {
-            lock (_sync)
-            {
-                return _value ??= Build(provider);
-            }
-        }
-    }
-
     private static WriteExecutionFactory Build(DatabaseProvider provider) =>
         EffectiveBatching(provider) switch
         {
@@ -152,5 +139,19 @@ internal sealed class WriteExecutionFactory
         using var connection = dataSource.CreateConnection();
 
         return connection.CanCreateBatch;
+    }
+
+    private sealed class ProviderExecutions
+    {
+        private readonly Lock _sync = new();
+        private WriteExecutionFactory? _value;
+
+        public WriteExecutionFactory For(DatabaseProvider provider)
+        {
+            lock (_sync)
+            {
+                return _value ??= Build(provider);
+            }
+        }
     }
 }

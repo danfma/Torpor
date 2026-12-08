@@ -2,8 +2,8 @@ using System;
 using System.Linq;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Torpor.Hosting.MultiTenancy;
 using Torpor.Sessions;
-using Torpor.Sessions.MultiTenancy;
 using Torpor.Sql.Providers;
 
 namespace Torpor.Hosting;
@@ -16,7 +16,8 @@ public static class TorporServiceCollectionExtensions
     /// Register ITenantResolver scoped with an explicit AOT-safe factory. Its authorized tenant
     /// context must be ready before the first ISession in the scope is resolved. Register the resolver
     /// before AddTorpor, which snapshots its descriptors and owns a private scoped registration
-    /// of the selected resolver. Later public registrations cannot change Torpor's resolver.
+    /// of the selected resolver. An ITenantResolver registered after AddTorpor cannot change
+    /// Torpor's resolver, and resolving ISession then throws InvalidOperationException.
     /// Resolver descriptors are validated when the singleton factory is created, without resolving it.
     /// For global operations resolve SessionFactory and explicitly call OpenSession(TenantScope.Global);
     /// the caller owns that session's disposal and flush mode.
@@ -39,8 +40,10 @@ public static class TorporServiceCollectionExtensions
     /// Register ITenantResolver scoped with an explicit AOT-safe factory. Its authorized tenant
     /// context must be ready before the first ISession in the scope is resolved. Register the resolver
     /// before AddTorpor, which owns a private scoped registration of the selected descriptor;
-    /// descriptor validation fails closed if a scoped registration cannot be verified. A non-tenant
-    /// factory does not require or resolve this port. For global operations resolve SessionFactory
+    /// descriptor validation fails closed if a scoped registration cannot be verified, and so
+    /// does resolving ISession when an ITenantResolver was registered after AddTorpor. A non-tenant
+    /// factory does not require or resolve this port, though AddTorpor still adopts its registration.
+    /// For global operations resolve SessionFactory
     /// and call OpenSession(TenantScope.Global), disposing that session explicitly.
     /// </remarks>
     public static IServiceCollection AddTorpor(
@@ -81,15 +84,7 @@ public static class TorporServiceCollectionExtensions
 
         ArgumentNullException.ThrowIfNull(tenantIsolation);
 
-        var resolvers = services
-            .Where(descriptor =>
-                descriptor.ServiceType == typeof(ITenantResolver) && !descriptor.IsKeyedService
-            )
-            .ToArray();
-
-        var resolverKey = new object();
-
-        RegisterOwnedTenantResolver(services, resolvers, resolverKey);
+        var tenantResolver = OwnedTenantResolver.AdoptFrom(services);
 
         services.AddSingleton<TorporRegistration>();
         services.AddSingleton<RootServiceProvider>();
@@ -103,7 +98,7 @@ public static class TorporServiceCollectionExtensions
 
             if (factory.RequiresTenant)
             {
-                EnsureScopedTenantResolver(resolvers);
+                tenantResolver.EnsureVerifiable();
             }
 
             return factory;
@@ -132,7 +127,7 @@ public static class TorporServiceCollectionExtensions
             }
 
             var session = factory.RequiresTenant
-                ? factory.OpenSession(ResolveTenant(serviceProvider, resolverKey))
+                ? factory.OpenSession(tenantResolver.ResolveTenant(serviceProvider))
                 : factory.OpenSession();
 
             session.FlushMode = defaultFlushMode;
@@ -141,82 +136,6 @@ public static class TorporServiceCollectionExtensions
         });
 
         return services;
-    }
-
-    private static void RegisterOwnedTenantResolver(
-        IServiceCollection services,
-        ServiceDescriptor[] resolvers,
-        object resolverKey
-    )
-    {
-        if (resolvers.Length == 0 || resolvers[^1].Lifetime != ServiceLifetime.Scoped)
-        {
-            return;
-        }
-
-        var selected = resolvers[^1];
-
-        if (selected.ImplementationFactory is { } factory)
-        {
-            services.AddKeyedScoped<ITenantResolver>(resolverKey, (scope, _) =>
-                (ITenantResolver)factory(scope)
-            );
-        }
-        else if (selected.ImplementationType is { } implementationType)
-        {
-            services.Add(
-                ServiceDescriptor.DescribeKeyed(
-                    typeof(ITenantResolver),
-                    resolverKey,
-                    implementationType,
-                    ServiceLifetime.Scoped
-                )
-            );
-        }
-        else
-        {
-            return;
-        }
-
-        // Keep the original public slot as an alias of the owned scoped instance. Torpor itself
-        // only resolves the private key, even when another public registration shadows this slot.
-        services[services.IndexOf(selected)] = ServiceDescriptor.Scoped<ITenantResolver>(scope =>
-            scope.GetRequiredKeyedService<ITenantResolver>(resolverKey)
-        );
-    }
-
-    private static TenantIdentifier ResolveTenant(
-        IServiceProvider serviceProvider,
-        object resolverKey
-    )
-    {
-        var resolver = serviceProvider.GetKeyedService<ITenantResolver>(resolverKey)
-            ?? throw new InvalidOperationException(
-                "Tenant-enabled AddTorpor requires a scoped ITenantResolver registration."
-            );
-        var tenant = resolver.ResolveTenant();
-
-        if (!tenant.IsValid)
-        {
-            throw new InvalidOperationException(
-                "ITenantResolver must resolve a valid tenant for this scope."
-            );
-        }
-
-        return tenant;
-    }
-
-    private static void EnsureScopedTenantResolver(ServiceDescriptor[] resolvers)
-    {
-        if (
-            resolvers.Length == 0
-            || resolvers.Any(descriptor => descriptor.Lifetime != ServiceLifetime.Scoped)
-        )
-        {
-            throw new InvalidOperationException(
-                "Tenant-enabled AddTorpor requires a verifiable scoped ITenantResolver registration."
-            );
-        }
     }
 
     private sealed class RootServiceProvider(IServiceProvider serviceProvider)
