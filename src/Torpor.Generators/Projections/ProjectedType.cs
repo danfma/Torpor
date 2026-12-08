@@ -6,7 +6,7 @@ namespace Torpor.Generators.Projections;
 /// <summary>
 /// A class a result is projected into, as the emitter needs it: no Roslyn symbol, so it compares
 /// by value in the cached pipeline. Its identity is <see cref="QualifiedName"/>, which carries the
-/// nullable annotations of its type arguments (ADR-0006, Decision 7).
+/// nullable annotations of its type arguments, together with how its members read NULL (ADR-0006, Decision 7).
 /// </summary>
 /// <param name="QualifiedName">The name in generated code: <c>global::Shop.PageItem&lt;string?&gt;</c>.</param>
 /// <param name="ReadableName">The name in messages: <c>Shop.PageItem&lt;string?&gt;</c>.</param>

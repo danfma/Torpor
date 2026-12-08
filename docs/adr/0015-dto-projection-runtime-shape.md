@@ -77,8 +77,8 @@ two result types with two shapes
   - A `file` attribute is visible only in its file, so one shared declaration is not possible; one
     per file lets a projection's source stay cached when another type's call sites change
     (`ProjectionInterceptionTests.AnEditElsewhereLeavesAProjectionsSourceUnchanged`).
-  - The hash is FNV-1a of the type's fully qualified name, so `PageItem<string>` and
-    `PageItem<string?>` get two files, and names do not depend on traversal order.
+  - The hash is FNV-1a of the type's fully qualified name plus how each member reads NULL, so
+    `PageItem<string>` and `PageItem<string?>`, or one type written with and without annotations, get two files, and names do not depend on traversal order.
 - The projection is a struct: the runtime specializes `ProjectionRowReader<TResult, TProjection>`
   for it, so the static abstract calls are direct, which a class projection would not give
   (ADR-0006, Decision 8, on shared canonical code). Not measured in this phase.
