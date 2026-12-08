@@ -22,6 +22,7 @@ namespace Torpor.Allocations.Tests;
 public sealed class ReadAllocationTests
 {
     private const double ChildTolerance = 8;
+    private const double FetchMargin = 16;
 
     private const string WhenItFailsForAGoodReason =
         "If the change is legitimate (a new column grows the snapshot, say), run the explicit test "
@@ -35,7 +36,7 @@ public sealed class ReadAllocationTests
 
         await Assert
             .That(perChild)
-            .IsEqualTo(486.1)
+            .IsEqualTo(421.8)
             .Within(ChildTolerance)
             .Because(WhenItFailsForAGoodReason);
     }
@@ -47,7 +48,7 @@ public sealed class ReadAllocationTests
 
         await Assert
             .That(perChild)
-            .IsEqualTo(663.1)
+            .IsEqualTo(397.3)
             .Within(ChildTolerance)
             .Because(WhenItFailsForAGoodReason);
     }
@@ -60,8 +61,27 @@ public sealed class ReadAllocationTests
 
         await Assert
             .That((many - few) / 90.0)
-            .IsEqualTo(609.5)
+            .IsEqualTo(426.6)
             .Within(ChildTolerance)
             .Because(WhenItFailsForAGoodReason);
+    }
+
+    [Test]
+    [Arguments(10)]
+    [Arguments(100)]
+    public async Task FetchingTheChildrenAllocatesNoMorePerChildThanLoadingThemLazilyInBatches(
+        int owners
+    )
+    {
+        var lazy = ReadMeter.PerChild(ReadStrategy.BatchedLazy, owners);
+        var fetched = ReadMeter.PerChild(ReadStrategy.Fetch, owners);
+
+        await Assert
+            .That(fetched)
+            .IsLessThanOrEqualTo(lazy + FetchMargin)
+            .Because(
+                $"a fetch allocated {fetched:F1} B per child against {lazy:F1} B for batched lazy loading of {owners} owners: "
+                    + WhenItFailsForAGoodReason
+            );
     }
 }
