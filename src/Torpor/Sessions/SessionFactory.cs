@@ -37,7 +37,12 @@ public sealed class SessionFactory
         );
     }
 
-    /// <summary>Gets the provider the factory's sessions talk to.</summary>
+    /// <summary>
+    /// Gets the provider the mappings were compiled for. Sessions talk to it, except under
+    /// <see cref="TenantIsolation.Database"/>: there it is only the compilation template and the
+    /// provider of explicit <see cref="TenantScope.Global"/> sessions, and each tenant session
+    /// talks to the provider of its route. It is never a fallback for a tenant without a route.
+    /// </summary>
     public DatabaseProvider Provider { get; }
 
     /// <summary>Gets whether opening requires an explicit tenant.</summary>
@@ -48,8 +53,18 @@ public sealed class SessionFactory
     public ISession OpenSession() => Open(_opening.OpenWithoutTenant());
 
     /// <summary>Opens a session bound to one tenant.</summary>
+    /// <remarks>
+    /// Under <see cref="TenantIsolation.Database"/> the tenant's route is resolved here, once, and
+    /// validated before the session exists; the session keeps that provider until it is disposed.
+    /// Opening sends nothing to the database.
+    /// </remarks>
     /// <param name="tenant">The immutable tenant scope.</param>
     /// <returns>The session.</returns>
+    /// <exception cref="ArgumentException">The tenant identifier is invalid.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The factory has no isolation mechanism, or the tenant has no route, or its route does not
+    /// share the dialect and binder instances of <see cref="Provider"/>.
+    /// </exception>
     public ISession OpenSession(TenantIdentifier tenant) => Open(_opening.OpenForTenant(tenant));
 
     /// <summary>Opens an explicit global-only session.</summary>
@@ -89,6 +104,11 @@ public sealed class SessionFactory
     ) => Create(provider, register, TenantIsolation.None);
 
     /// <summary>Builds a factory with explicit tenant isolation options.</summary>
+    /// <remarks>
+    /// With <see cref="TenantIsolation.Database"/> the mappings are still registered, verified and
+    /// rendered once, against <paramref name="provider"/>; no route is resolved and no tenant
+    /// database is contacted here.
+    /// </remarks>
     /// <param name="provider">The database provider.</param>
     /// <param name="register">Registers the mappings.</param>
     /// <param name="tenantIsolation">The immutable isolation options.</param>

@@ -31,9 +31,17 @@ internal abstract class SessionOpeningPolicy
         DatabaseProvider provider,
         WriteExecutionFactory writeExecutions
     ) =>
-        options.UsesColumn || hasTenantMappings
-            ? new ColumnOpening(provider, writeExecutions)
-            : new GlobalOpening(provider, writeExecutions);
+        options switch
+        {
+            { ConnectionProvider: { } routes } => new DatabaseOpening(
+                provider,
+                writeExecutions,
+                routes
+            ),
+            _ when options.Strategy == MultiTenancyStrategy.Column || hasTenantMappings =>
+                new ColumnOpening(provider, writeExecutions),
+            _ => new GlobalOpening(provider, writeExecutions),
+        };
 
     protected static void EnsureValid(TenantIdentifier tenant)
     {
