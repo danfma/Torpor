@@ -84,7 +84,7 @@ internal sealed class CriteriaDefinition<TEntity>
     {
         foreach (var fetched in Fetches)
         {
-            if (fetched.Index == association.Index && fetched.GetType() == association.GetType())
+            if (fetched.SameEdge(association))
             {
                 return this;
             }

@@ -175,7 +175,13 @@ internal sealed class Session
         {
             if (tracked is not null)
             {
-                fetch.LoadOf(tracked, this, tracker.Loaders);
+                fetch.Accept(
+                    new AssociationInitialization<TEntity>(
+                        tracked,
+                        this,
+                        tracker.Loaders.Associations
+                    )
+                );
             }
 
             return tracked;
@@ -592,7 +598,14 @@ internal sealed class Session
         where TId : notnull, IEquatable<TId>
     {
         await fetch
-            .LoadOfAsync(tracked, this, tracker.Loaders, cancellationToken)
+            .Accept(
+                new AsyncAssociationInitialization<TEntity>(
+                    tracked,
+                    this,
+                    tracker.Loaders.Associations,
+                    cancellationToken
+                )
+            )
             .ConfigureAwait(false);
 
         return tracked;
@@ -625,7 +638,7 @@ internal sealed class Session
         return new(
             new(rows.Staged(staging is not null)),
             staging,
-            [fetch.FetchIn(tracker.Loaders)]
+            [fetch.Accept(new AssociationFetch<TEntity>(tracker.Loaders))]
         );
     }
 

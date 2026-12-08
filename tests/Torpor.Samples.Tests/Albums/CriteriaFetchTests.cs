@@ -160,6 +160,27 @@ public sealed class CriteriaFetchTests
     }
 
     [Test]
+    public async Task SeparateDescriptorsOfTheSameEdgeFetchOnce()
+    {
+        var scenario = Open();
+        await using var session = scenario.Factory.OpenSession();
+
+        var sameEdge = OneToManyAssociation<Album, Track>.Generated(
+            AlbumPersistence.CriteriaShape,
+            0,
+            "Tracks"
+        );
+
+        ReturnsAlbums(scenario, 1);
+        scenario.Database.ReturnsNoRow(AlbumScenario.TrackColumns);
+
+        var albums = session.Query<Album>().Fetch(AlbumAssociations.Tracks).Fetch(sameEdge).List();
+
+        await Assert.That(albums).Count().IsEqualTo(1);
+        await Assert.That(scenario.Database.Commands).Count().IsEqualTo(2);
+    }
+
+    [Test]
     public async Task ATrackedParentWithAnInitializedCollectionIsNotFetchedAgain()
     {
         var scenario = Open();

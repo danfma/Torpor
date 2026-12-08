@@ -1,9 +1,6 @@
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
-using System.Threading;
-using System.Threading.Tasks;
-using Torpor.Sessions.Loading;
 using Torpor.Sql;
 
 namespace Torpor.Sessions.Associations;
@@ -40,22 +37,11 @@ public sealed class OneToManyAssociation<TEntity, TChild> : Association<TEntity>
         }
     }
 
-    internal override CollectionFetch FetchIn(AssociationLoaders loaders) =>
-        loaders.Fetch<TChild>(Index);
+    internal override TResult Accept<TResult>(IAssociationVisitor<TEntity, TResult> visitor) =>
+        visitor.OneToMany(this);
 
-    /// <summary>Initializes the collection exactly as <see cref="ISession.Initialize{TElement}"/> does, its batch included.</summary>
-    internal override void LoadOf(TEntity entity, ISession session, AssociationLoaders loaders) =>
-        session.Initialize(CollectionOf(entity, loaders));
-
-    internal override ValueTask LoadOfAsync(
-        TEntity entity,
-        ISession session,
-        AssociationLoaders loaders,
-        CancellationToken cancellationToken
-    ) => session.InitializeAsync(CollectionOf(entity, loaders), cancellationToken);
-
-    private IEnumerable<TChild> CollectionOf(TEntity entity, AssociationLoaders loaders) =>
-        (IEnumerable<TChild>)loaders.Associations.OneToMany[Index].Field.Read(entity)!;
+    internal IEnumerable<TChild> CollectionOf(TEntity entity, EntityAssociations associations) =>
+        (IEnumerable<TChild>)associations.OneToMany[Index].Field.Read(entity)!;
 
     /// <summary>
     /// Creates the descriptor for generated code; not an application extension point. It is public

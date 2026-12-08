@@ -248,7 +248,9 @@ internal sealed class SessionCriteria<TEntity>(
 
         for (var i = 0; i < fetches.Length; i++)
         {
-            fetches[i] = definition.Fetches[i].FetchIn(tracker.Loaders);
+            fetches[i] = definition
+                .Fetches[i]
+                .Accept(new AssociationFetch<TEntity>(tracker.Loaders));
         }
 
         return fetches;
