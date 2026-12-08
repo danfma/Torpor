@@ -275,13 +275,6 @@ internal abstract class SessionConnection : IDisposable, IAsyncDisposable
         batch.Transaction = _transaction;
     }
 
-    /// <summary>The refusal to begin while a transaction of the session is active.</summary>
-    /// <returns>The exception to throw.</returns>
-    public static InvalidOperationException TransactionStillActive() =>
-        new(
-            "A transaction of this session is still active; commit, roll back or dispose it first."
-        );
-
     private void ThrowIfInTransaction()
     {
         if (_transaction is not null)
@@ -289,6 +282,13 @@ internal abstract class SessionConnection : IDisposable, IAsyncDisposable
             throw TransactionStillActive();
         }
     }
+
+    /// <summary>The refusal to begin while a transaction of the session is active.</summary>
+    /// <returns>The exception to throw.</returns>
+    public static InvalidOperationException TransactionStillActive() =>
+        new(
+            "A transaction of this session is still active; commit, roll back or dispose it first."
+        );
 
     private static void ThrowIfNoLongerOpen(DbConnection connection)
     {

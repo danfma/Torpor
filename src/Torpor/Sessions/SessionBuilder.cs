@@ -21,6 +21,10 @@ namespace Torpor.Sessions;
 /// PostgreSQL has aborted the transaction, and a later <c>Commit()</c> through Npgsql reports
 /// success while committing nothing. Torpor cannot prevent it.
 /// </para>
+/// <para>
+/// Torpor does not detect two sessions on one connection (NHibernate documents the same warning):
+/// a connection serves one session at a time.
+/// </para>
 /// </remarks>
 public sealed class SessionBuilder
 {
@@ -86,7 +90,13 @@ public sealed class SessionBuilder
     /// <exception cref="InvalidOperationException">
     /// Only one of the connection and the transaction was supplied; the factory routes tenants to
     /// databases; the connection is not of the factory's provider, is not open, or the transaction
-    /// does not belong to it; or the tenant rules of <see cref="SessionFactory.OpenSession()"/> fail.
+    /// does not belong to it (or already completed); or the tenant rules of
+    /// <see cref="SessionFactory.OpenSession()"/> fail.
+    /// </exception>
+    /// <exception cref="ArgumentException">The tenant identifier is invalid.</exception>
+    /// <exception cref="ObjectDisposedException">
+    /// The provider's data source was disposed: checking the connection's type creates one unopened
+    /// connection of the provider.
     /// </exception>
     public ISession OpenSession() => _factory.Open(_connection, _transaction, _tenant);
 }

@@ -103,6 +103,48 @@ public sealed class SuppliedSessionOwnershipTests
     }
 
     [Test]
+    public async Task DisposeAfterACancellationDuringTheFlushTouchesNeitherTheConnectionNorTheTransaction()
+    {
+        var scenario = new SessionScenario();
+        var (session, connection, transaction) = Open(scenario);
+
+        session.Add(SessionScenario.NewOrder(Id));
+        scenario.Database.FailsCommand(
+            failure: new OperationCanceledException("canceling statement")
+        );
+
+        await Assert
+            .That(async () => await session.FlushAsync())
+            .Throws<OperationCanceledException>();
+
+        await Assert
+            .That(async () => await session.GetAsync<Order, OrderId>(OrderId.From(Id)))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("must be discarded");
+
+        await session.DisposeAsync();
+
+        AssertUntouched(connection, transaction);
+    }
+
+    [Test]
+    public async Task AnOwnedSessionRefusesASecondBeginBeforeItLooksAtTheCancellationToken()
+    {
+        var scenario = new SessionScenario();
+        await using var session = scenario.Factory.OpenSession();
+        using var cancelled = new CancellationTokenSource();
+
+        await using var first = await session.BeginTransactionAsync();
+
+        await cancelled.CancelAsync();
+
+        await Assert
+            .That(async () => await session.BeginTransactionAsync(cancelled.Token))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("is still active");
+    }
+
+    [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
     public async Task DisposeWithPendingChangesWritesNothing(SessionApi api)

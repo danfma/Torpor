@@ -249,14 +249,22 @@ public abstract class SuppliedConnectionScenarios(ScenarioDatabase database)
 
         var session = Supplied(RowSecurityFixture.Factory(dataSource), connection, transaction);
 
+        var own = (await session.Get<LedgerEntry, Guid>(api, world.Own))!;
+
         session.Add(new LedgerEntry(world.Added, world.Mine, "never written"));
 
         await transaction.CommitAsApplication(api);
 
         await Assert
-            .That(async () => await session.Get<LedgerEntry, Guid>(api, world.Own))
+            .That(async () => await session.Get<LedgerEntry, Guid>(api, world.Doomed))
             .Throws<InvalidOperationException>()
             .WithMessageContaining("Transaction is already completed");
+
+        // The refusal came before the driver call, so the session is not discarded yet: an
+        // identity-map hit still works.
+        await Assert
+            .That(await session.Get<LedgerEntry, Guid>(api, world.Own))
+            .IsSameReferenceAs(own);
 
         await Assert
             .That(async () => await session.Flush(api))
