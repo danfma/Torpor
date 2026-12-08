@@ -19,6 +19,8 @@ hydrate non-null customer keys and measure different work from the rows below.
 Measured on 2026-12-08. **Development notes, not a public claim.**
 
 Finding 1 was re-measured on a later `main` and reduced there: see note 0013.
+Finding 2 was re-measured by allocated bytes on a later `main`, with the cause of the allocation searched
+phase by phase: see note 0014.
 
 **Read this first.**
 
@@ -362,6 +364,7 @@ What each new benchmark times:
    `AdvanceVersion` and a second `Capture` per updated order in `AcceptWrites`; for inserts, the
    ninth parameter (a typed null) and, per new order, the cascade pass in `Added` mode (`Touch`,
    the back-reference check, the orphan snapshot), which `CascadePassBenchmarks` does not cover.
+   Re-measured on a later `main`, phase by phase: note 0014.
 3. **The checked-write lookahead costs about 19 ns per clean versioned entity**, in the flushes it
    runs in: several writes, no transaction, a versioned tracker, and a first write that is not
    itself checked (an insert). It computes `Changes` for every loaded entity of each versioned
