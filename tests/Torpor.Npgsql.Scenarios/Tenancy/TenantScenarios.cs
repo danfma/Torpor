@@ -149,6 +149,7 @@ public abstract class TenantScenarios(ScenarioDatabase database)
     {
         var fixture = await SeedAsync();
         var foreignOnly = Guid.NewGuid();
+
         await ExecuteAsync(
             "INSERT INTO tenant_documents VALUES ($1, $2, $3, $4)",
             foreignOnly,
@@ -167,6 +168,7 @@ public abstract class TenantScenarios(ScenarioDatabase database)
         await Assert
             .That(await CountAsync("tenant_documents", fixture.Document, fixture.A))
             .IsEqualTo(0L);
+
         await Assert
             .That(await TitleAsync("tenant_documents", fixture.Document, fixture.B))
             .IsEqualTo("B child");
@@ -174,6 +176,7 @@ public abstract class TenantScenarios(ScenarioDatabase database)
         await using (var session = Factory().OpenSession(TenantIdentifier.From(fixture.A)))
         {
             session.Delete(new TenantDocument(foreignOnly, "another tenant's id"));
+
             await Assert
                 .That(async () => await session.Flush(api))
                 .ThrowsExactly<StaleObjectStateException>();
@@ -193,9 +196,11 @@ public abstract class TenantScenarios(ScenarioDatabase database)
         await Assert
             .That(await CountAsync("tenant_folders", fixture.Folder, fixture.A))
             .IsEqualTo(0L);
+
         await Assert
             .That(await CountAsync("tenant_folders", fixture.Folder, fixture.B))
             .IsEqualTo(1L);
+
         await Assert
             .That(await CountAsync("tenant_documents", fixture.Document, fixture.B))
             .IsEqualTo(1L);

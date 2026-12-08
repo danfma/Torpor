@@ -54,9 +54,11 @@ public sealed class GeneratedTenantOwnershipTests
             new RecordingBinder(),
             new ScriptedDataSource(new())
         );
+
         var factory = SessionFactory.Create(provider, catalog =>
             catalog.Add<DriftingRecordPersistence, DriftingRecord, int, DriftingRecordSnapshot>()
         );
+
         using var session = factory.OpenSession(TenantIdentifier.From(Guid.NewGuid()));
         var entity = DriftingRecord.Create(1);
 

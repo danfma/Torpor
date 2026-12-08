@@ -184,10 +184,10 @@ internal sealed class ReferenceMemberWriter(MemberMap member) : IMemberWriter, I
             $"if (reference.{LazyRefLayout.IsLoadedProperty} && reference.{LazyRefLayout.ValueProperty} is {{ }} target)"
         );
         code.Open(
-            $"if ({unset} ? (assignment & {TorporRuntime.TenantAssignment}.AcceptPendingTargets) == 0 : {provider} != tenant)"
+            $"if ({unset} ? (assignment & {TorporRuntime.AcceptPendingTargets}) == 0 : {provider} != tenant)"
         );
         code.Line(
-            $"throw new global::Torpor.Sessions.TenantMismatchException(typeof({Reference.TargetType}), {Accessor(ReferenceTargetId)}(target), operation);"
+            $"throw new {TorporRuntime.TenantMismatchException}(typeof({Reference.TargetType}), {Accessor(ReferenceTargetId)}(target), operation);"
         );
         code.Close();
         code.Close();

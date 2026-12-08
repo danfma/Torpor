@@ -521,10 +521,10 @@ internal sealed class PersistenceEmitter
         var conversion = member.Columns[0].Conversion;
 
         var mismatch =
-            $"new global::Torpor.Sessions.TenantMismatchException(typeof({_map.EntityType}), {AccessorsClass}.{_map.Identity.AccessorName}(entity), operation)";
+            $"new {TorporRuntime.TenantMismatchException}(typeof({_map.EntityType}), {AccessorsClass}.{_map.Identity.AccessorName}(entity), operation)";
 
         _code.Open($"if ({UnsetTenant(member, access)})");
-        _code.Open($"if ((assignment & {TorporRuntime.TenantAssignment}.AcceptUnset) == 0)");
+        _code.Open($"if ((assignment & {TorporRuntime.AcceptUnsetTenant}) == 0)");
         _code.Line($"throw {mismatch};");
         _code.Close();
 

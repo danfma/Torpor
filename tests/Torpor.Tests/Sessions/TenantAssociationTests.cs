@@ -349,6 +349,7 @@ public sealed class TenantAssociationTests
         var intruder = TenantBasket.Create(6);
 
         session.Add(owner);
+
         // The owner's list is now its bag in this session: sharing it makes attachment refuse.
         intruder.ReplaceItems((IList<TenantItem>)owner.Items);
 
@@ -366,6 +367,7 @@ public sealed class TenantAssociationTests
             })
             .ThrowsExactly<InvalidOperationException>()
             .WithMessageContaining("must not be shared by two owners");
+
         await Assert.That(intruder.Tenant).IsEqualTo(Guid.Empty);
     }
 
@@ -408,6 +410,21 @@ public sealed class TenantAssociationTests
         using var session = database.Factory.OpenSession(TenantIdentifier.From(Tenant));
         var item = TenantItem.Create(7, Tenant);
         item.PlaceIn(TenantBasket.Create(5));
+
+        await Assert.That(() => session.Delete(item)).ThrowsExactly<TenantMismatchException>();
+        await Assert.That(database.Texts.Count).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task DeleteOfATrackedChildWithUnsetParentTenantStaysRefused()
+    {
+        // Add waits for the parent's own Add; Delete does not, even when it would only take the
+        // Add back (ADR-0013, Decision 6): the parent is added, or the reference dropped, first.
+        var database = new TenantRows();
+        using var session = database.Factory.OpenSession(TenantIdentifier.From(Tenant));
+        var item = TenantItem.Create(7);
+        item.PlaceIn(TenantBasket.Create(5));
+        session.Add(item);
 
         await Assert.That(() => session.Delete(item)).ThrowsExactly<TenantMismatchException>();
         await Assert.That(database.Texts.Count).IsEqualTo(0);

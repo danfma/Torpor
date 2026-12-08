@@ -296,6 +296,7 @@ public sealed class TenantIsolationTests
             .That(() => session.Add(other))
             .ThrowsExactly<InvalidOperationException>()
             .WithMessageContaining(removed ? "is marked for deletion" : "is already tracked");
+
         await Assert.That(other.Tenant).IsEqualTo(held);
     }
 
@@ -313,6 +314,7 @@ public sealed class TenantIsolationTests
             .That(() => session.Delete(other))
             .ThrowsExactly<InvalidOperationException>()
             .WithMessageContaining("is already tracked");
+
         await Assert.That(other.Tenant).IsEqualTo(held);
     }
 
@@ -365,6 +367,7 @@ public sealed class TenantIsolationTests
                 }
             })
             .ThrowsExactly<StaleObjectStateException>();
+
         await Assert.That(table.Rows).IsEquivalentTo([(1, Tenant), (2, Foreign)]);
     }
 

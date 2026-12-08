@@ -149,7 +149,9 @@ public interface ISession : IDisposable, IAsyncDisposable
     /// A tenant-scoped entity whose tenant is unset is filled with the session's tenant when the
     /// <c>Add</c> admits it; one that carries another tenant is refused with
     /// <see cref="TenantMismatchException"/>. A refused <c>Add</c> tracks nothing and leaves the
-    /// entity's tenant as it was (ADR-0013, Decision 4).
+    /// entity's tenant as it was (ADR-0013, Decision 4). Adding a tracked instance again fills
+    /// nothing: it throws <see cref="TenantMismatchException"/> when the instance's tenant was
+    /// cleared or changed since, or when a loaded many-to-one target carries another tenant.
     /// </remarks>
     /// <typeparam name="TEntity">The entity type.</typeparam>
     /// <param name="entity">The entity.</param>
