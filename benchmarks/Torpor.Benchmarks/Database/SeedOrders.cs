@@ -18,7 +18,7 @@ public static class SeedOrders
     /// then the 1,000 rows from <see cref="FirstChildlessRow"/> on, which the in-memory benchmarks
     /// load.
     /// </summary>
-    public const int Count = 1_400;
+    public const int Count = FirstChildlessRow - 1 + 1_000;
 
     /// <summary>The row number of the order every get-by-id reads.</summary>
     public const int ReadRow = 1;
@@ -44,7 +44,7 @@ public static class SeedOrders
     /// checked-write lookahead) load: a null customer key, as when note 0009 measured them. Other
     /// benchmarks write some of these rows, which changes nothing the in-memory ones read.
     /// </summary>
-    public const int FirstChildlessRow = 401;
+    public const int FirstChildlessRow = SeedChildren.FirstOwnCustomerRow + SeedChildren.Customers;
 
     /// <summary>The notes of every seeded row.</summary>
     public const string Notes = "Seeded order";

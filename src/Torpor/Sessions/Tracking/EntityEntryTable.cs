@@ -179,12 +179,12 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
             Grow();
         }
 
-        Enter(state);
         _entities[_count] = entity;
         _snapshots[_count] = snapshot;
         _states[_count] = state;
         _ids[_count] = id;
         _unseen[_count] = false;
+        Enter(state);
 
         return _count++;
     }
