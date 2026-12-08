@@ -266,7 +266,11 @@ tenant is refused before its bags and loaders are adopted. An unset tenant passe
 if the value the fill would assign reads back as the session tenant, so a converter that breaks
 its round trip is refused there too. The loaders are attached next, which can refuse the entity as
 well (a list shared with another owner; a staged identifier is refused even earlier). The fill is
-the last step and refuses nothing. Once an Add admitted the entity, the
+the last step and refuses nothing. The rule covers tracking and the tenant, not the attachment
+itself: the loaders are attached member by member, so an entity with several collections whose
+later one is refused can keep the bags and loaders its earlier members already received. Splitting
+the attachment into a check and an assignment, as the tenant was split, is left open.
+Once an Add admitted the entity, the
 fill is CPU-only, immediately observable and **kept whatever a later flush does**: a failed insert
 does not roll it back in memory, as it rolls back no other in-memory state (ADR-0004). Revalidate
 at insert binding, so domain mutation after Add cannot sneak into SQL.
