@@ -151,6 +151,117 @@ public sealed class EntityEntryTableTests
         await Assert.That(table.SnapshotAt(0).Value).IsEqualTo(5);
     }
 
+    [Test]
+    public async Task CountsTheNewAndRemovedEntriesItIsGiven()
+    {
+        var table = new EntityEntryTable<Item, int, ItemSnapshot>();
+
+        table.AddLoaded(1, new Item(), new ItemSnapshot(1));
+
+        await Assert.That((table.NewCount, table.RemovedCount)).IsEqualTo((0, 0));
+
+        table.AddNew(2, new Item());
+        table.AddNew(3, new Item());
+        table.AddRemoved(4, new Item(), new ItemSnapshot(4));
+
+        await Assert.That((table.NewCount, table.RemovedCount)).IsEqualTo((2, 1));
+    }
+
+    [Test]
+    public async Task KeepsTheCountsThroughAnInsertThatFailsThenSucceeds()
+    {
+        var table = new EntityEntryTable<Item, int, ItemSnapshot>();
+
+        table.AddNew(1, new Item());
+        table.SetState(0, EntryState.Inserting);
+
+        await Assert.That(table.NewCount).IsEqualTo(0);
+
+        // The flush failed: the write is pending again.
+        table.SetState(0, EntryState.New);
+
+        await Assert.That(table.NewCount).IsEqualTo(1);
+
+        table.SetState(0, EntryState.Inserting);
+        table.MarkLoaded(0, new ItemSnapshot(1));
+
+        await Assert.That((table.NewCount, table.RemovedCount)).IsEqualTo((0, 0));
+    }
+
+    [Test]
+    public async Task KeepsTheCountsThroughADeleteThatFailsThenSucceeds()
+    {
+        var table = new EntityEntryTable<Item, int, ItemSnapshot>();
+
+        table.AddLoaded(1, new Item(), new ItemSnapshot(1));
+        table.SetState(0, EntryState.Removed);
+
+        await Assert.That(table.RemovedCount).IsEqualTo(1);
+
+        table.SetState(0, EntryState.Deleting);
+
+        await Assert.That(table.RemovedCount).IsEqualTo(0);
+
+        table.SetState(0, EntryState.Removed);
+
+        await Assert.That(table.RemovedCount).IsEqualTo(1);
+
+        table.SetState(0, EntryState.Deleting);
+        table.Forget(0);
+
+        await Assert.That((table.NewCount, table.RemovedCount)).IsEqualTo((0, 0));
+    }
+
+    [Test]
+    public async Task KeepsTheCountsWhenADeleteIsCancelledOrAnAddTakenBack()
+    {
+        var table = new EntityEntryTable<Item, int, ItemSnapshot>();
+
+        table.AddLoaded(1, new Item(), new ItemSnapshot(1));
+        table.AddNew(2, new Item());
+        table.AddRemoved(3, new Item(), default);
+
+        // Cancel the delete of a loaded entry; take back the pending Add; cancel an unseen delete,
+        // which makes the entry new, then take that Add back to the unseen delete.
+        table.SetState(0, EntryState.Removed);
+        table.SetState(0, EntryState.Loaded);
+        table.Forget(1);
+
+        await Assert.That((table.NewCount, table.RemovedCount)).IsEqualTo((0, 1));
+
+        table.SetState(2, EntryState.New);
+
+        await Assert.That((table.NewCount, table.RemovedCount)).IsEqualTo((1, 0));
+
+        table.SetState(2, EntryState.Removed);
+
+        await Assert.That((table.NewCount, table.RemovedCount)).IsEqualTo((0, 1));
+    }
+
+    [Test]
+    public async Task AnEntryMarkedLoadedIsNoLongerCountedAsNew()
+    {
+        var table = new EntityEntryTable<Item, int, ItemSnapshot>();
+
+        table.AddNew(1, new Item());
+        table.MarkLoaded(0, new ItemSnapshot(1));
+
+        await Assert.That(table.NewCount).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task ForgettingAnEntryTwiceCountsItOnce()
+    {
+        var table = new EntityEntryTable<Item, int, ItemSnapshot>();
+
+        table.AddNew(1, new Item());
+        table.AddNew(2, new Item());
+        table.Forget(0);
+        table.Forget(0);
+
+        await Assert.That(table.NewCount).IsEqualTo(1);
+    }
+
     private sealed class Item;
 
     private readonly record struct ItemSnapshot(int Value);
