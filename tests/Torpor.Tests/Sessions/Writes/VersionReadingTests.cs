@@ -394,8 +394,6 @@ public sealed class VersionReadingTests
 
         public override bool HasGeneratedVersion => returnsVersions;
 
-        public override bool ChecksRows(WriteKind kind) => kind != WriteKind.Insert;
-
         public override bool ReturnsVersion(WriteKind kind) =>
             returnsVersions && kind != WriteKind.Delete;
 

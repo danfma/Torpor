@@ -62,7 +62,7 @@ public sealed class BatchWriteChecksTests
     [Test]
     public async Task AWriteThatNeedsNoCheckIsNotKeptAndReleasingNothingIsHarmless()
     {
-        var tracker = new RecordingTracker { ChecksEveryWrite = false };
+        var tracker = new RecordingTracker();
         var checks = default(BatchWriteChecks);
 
         checks.Note(
@@ -104,14 +104,10 @@ public sealed class BatchWriteChecksTests
         await Assert.That(tracker.Verified.Count).IsEqualTo(0);
     }
 
-    /// <summary>A tracker whose updates are checked, and which records what it was asked to verify.</summary>
+    /// <summary>A tracker whose updates and deletes are checked, and which records what it was asked to verify.</summary>
     private sealed class RecordingTracker() : EntityTracker(0)
     {
-        public bool ChecksEveryWrite { get; init; } = true;
-
         public List<(int Index, int Affected)> Verified { get; } = [];
-
-        public override bool ChecksRows(WriteKind kind) => ChecksEveryWrite;
 
         public override void VerifyAffected(in PendingWrite write, int affected) =>
             Verified.Add((write.Index, affected));

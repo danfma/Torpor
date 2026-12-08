@@ -80,7 +80,7 @@ public class CheckedWriteLookaheadBenchmarks
     {
         var writes = _trackers.PendingWrites();
         var first = writes.Next();
-        var hasCheckedWrite = first.Tracker.ChecksRows(first.Kind) || writes.HasCheckedWrite();
+        var hasCheckedWrite = EntityTracker.ChecksRows(first.Kind) || writes.HasCheckedWrite();
 
         _trackers.RejectWrites();
 

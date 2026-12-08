@@ -7,6 +7,7 @@ using Torpor.Sessions;
 using Torpor.Sessions.Associations;
 using Torpor.Sessions.Collections;
 using Torpor.Sessions.Loading;
+using Torpor.Sessions.Tracking;
 using Torpor.Sql;
 using Torpor.Sql.Binding;
 using Torpor.Sql.Dialects;
@@ -191,14 +192,14 @@ public sealed class CollectionEdgesTests
         catalog.Add<Persistence<Gem>, Gem, int, Snapshot>();
 
         var compiled = CompileCatalog(catalog);
-        var gems = compiled.CreateTracker<Gem, int>(Fakes.NoLoaderSession.Instance);
-        var chests = compiled.CreateTracker<Chest, int>(Fakes.NoLoaderSession.Instance);
+        var gems = Concrete(compiled.CreateTracker<Gem, int>(Fakes.NoLoaderSession.Instance));
+        var chests = Concrete(compiled.CreateTracker<Chest, int>(Fakes.NoLoaderSession.Instance));
 
         // Nothing new: a flush with nothing to write walks no entry (benchmark note 0013).
         gems.VerifyOwnerLinks();
         gems.ResetNewOwnerLinks();
 
-        await Assert.That(gems.OwnerLinkScans).IsEqualTo(0);
+        await Assert.That(gems.OwnerLinkWalks).IsEqualTo(0);
 
         gems.Add(new Gem());
 
@@ -207,14 +208,24 @@ public sealed class CollectionEdgesTests
             .Throws<InvalidOperationException>()
             .WithMessageContaining("add it to its owner's collection");
 
-        await Assert.That(gems.OwnerLinkScans).IsEqualTo(1);
+        await Assert.That(gems.OwnerLinkWalks).IsEqualTo(1);
 
         chests.VerifyOwnerLinks();
         chests.ResetNewOwnerLinks();
 
         await Assert.That(chests.IsOwnedChild).IsFalse();
-        await Assert.That(chests.OwnerLinkScans).IsEqualTo(0);
+        await Assert.That(chests.OwnerLinkWalks).IsEqualTo(0);
     }
+
+    private static EntityTracker<
+        TEntity,
+        int,
+        Snapshot,
+        Persistence<TEntity>,
+        NoOwnership<TEntity>
+    > Concrete<TEntity>(EntityTracker<TEntity, int> tracker)
+        where TEntity : class, new() =>
+        (EntityTracker<TEntity, int, Snapshot, Persistence<TEntity>, NoOwnership<TEntity>>)tracker;
 
     private static CompiledCatalog CompileCatalog(MappingCatalog catalog) =>
         CompiledCatalog.Compile(

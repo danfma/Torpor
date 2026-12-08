@@ -462,7 +462,7 @@ public sealed class SessionVersioningTests
     [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
-    public async Task AnUnversionedEntityThatAffectsNoRowNowThrows(SessionApi api)
+    public async Task AnUnversionedEntityThatAffectsNoRowThrows(SessionApi api)
     {
         var scenario = new SessionScenario(register: catalog =>
         {

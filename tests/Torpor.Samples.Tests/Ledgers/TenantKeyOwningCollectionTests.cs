@@ -96,4 +96,26 @@ public sealed class TenantKeyOwningCollectionTests
 
         await Assert.That(scenario.Database.Commands).IsEmpty();
     }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AnOwnerOfAnotherTenantIsRefusedByTheFlushBeforeAnyWrite(SessionApi api)
+    {
+        var scenario = OpenTenant();
+
+        scenario.Database.ReturnsRow([("id", LedgerId), ("tenant_id", Tenant)]);
+
+        await using var session = scenario.Factory.OpenSession(TenantIdentifier.From(Tenant));
+        var ledger = (await session.Get<TenantLedger, Guid>(api, LedgerId))!;
+
+        ledger.BelongTo(Foreign);
+        ledger.PostingList.Add(new TenantPosting(Id(1)));
+
+        var commands = scenario.Database.Commands.Count;
+
+        await Assert.That(async () => await session.Flush(api)).Throws<TenantMismatchException>();
+
+        await Assert.That(scenario.Database.Commands.Count).IsEqualTo(commands);
+    }
 }

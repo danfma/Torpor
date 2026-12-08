@@ -20,6 +20,11 @@ internal interface IOwnerLinks<in TChild>
     /// <returns>The identifier.</returns>
     object IdentifierOf(TChild entity);
 
+    /// <summary>Tells whether a tracked instance was deleted by identifier without being loaded, and added again: its row may exist, with an owner nobody verified.</summary>
+    /// <param name="entity">The instance.</param>
+    /// <returns><see langword="true"/> when the instance is tracked and was an unseen delete.</returns>
+    bool WasDeletedUnseen(TChild entity);
+
     /// <summary>
     /// Links a tracked instance to the owner of the collection it belongs to: its <c>INSERT</c> binds
     /// the owner's key through <paramref name="key"/>. An instance the tracker does not hold is ignored.

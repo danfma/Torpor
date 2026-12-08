@@ -4,7 +4,6 @@ using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Sessions.Associations;
 using Torpor.Sessions.Collections;
-using Torpor.Sessions.Tracking;
 
 namespace Torpor.Sessions.Loading;
 
@@ -66,10 +65,9 @@ internal sealed class SessionCollectionLoader<TChild> : CollectionLoader<TChild>
         {
             if (!links.TryLinkOwner(member, owner, _ownerKey, out var linked))
             {
-                throw OwnerLinks.CannotChangeOwner(
+                throw OwnerChangeRefusal.BelongsToAnotherOwner(
                     typeof(TChild).Name,
                     links.IdentifierOf(member),
-                    false,
                     OwnerType.Name,
                     Collection,
                     linked,

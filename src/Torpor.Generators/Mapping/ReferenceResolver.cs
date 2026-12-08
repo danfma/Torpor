@@ -252,6 +252,8 @@ internal static class ReferenceResolver
     {
         var key = collection.KeyColumn!;
 
+        // Ignoring case, unlike the neighbouring comparisons: a key that differs from a column only in
+        // case is TORP0026's, because query results are matched ignoring case.
         if (
             child.ColumnNames.FirstOrDefault(name =>
                 string.Equals(name, key, StringComparison.OrdinalIgnoreCase)

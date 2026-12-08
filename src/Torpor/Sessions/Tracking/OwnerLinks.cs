@@ -13,12 +13,16 @@ namespace Torpor.Sessions.Tracking;
 internal struct OwnerLinks
 {
     private const int InitialCapacity = 4;
+    private const int GrowthFactor = 2;
 
     private object?[]? _owners;
+
+    // One key serves every entry: a child type has one key-owning collection, hence one owner type
+    // (VerifyKeyOwningChildren in CollectionEdges, TORP0063), and every owner type has one key binder.
     private ICollectionOwnerKey? _key;
 
-    /// <summary>Gets how many times the array grew, for tests that pin its growth.</summary>
-    public int Growths { get; private set; }
+    /// <summary>Gets the number of entries the links can hold before the array grows.</summary>
+    public readonly int Capacity => _owners?.Length ?? 0;
 
     /// <summary>Gets the owner an entry is linked to.</summary>
     /// <param name="index">The entry's index.</param>
@@ -75,42 +79,6 @@ internal struct OwnerLinks
         return true;
     }
 
-    /// <summary>The refusal of a child that would change its owner (ADR-0019, Decision 5): one wording for every guard.</summary>
-    /// <param name="childType">The child's type name.</param>
-    /// <param name="childId">The child's identifier.</param>
-    /// <param name="childIsNew">Whether the child has no row yet.</param>
-    /// <param name="ownerType">The owner's type name.</param>
-    /// <param name="collection">The collection the child was added to.</param>
-    /// <param name="linked">The owner the child belongs to, or <see langword="null"/> when it is known to belong to another one only.</param>
-    /// <param name="owner">The owner of the collection the child was added to.</param>
-    /// <param name="key">Reads the owners' identifiers.</param>
-    /// <returns>The exception to throw.</returns>
-    public static InvalidOperationException CannotChangeOwner(
-        string childType,
-        object childId,
-        bool childIsNew,
-        string ownerType,
-        string collection,
-        object? linked,
-        object owner,
-        ICollectionOwnerKey key
-    )
-    {
-        var target = $"{ownerType} '{key.Identify(owner)}' (the collection '{collection}')";
-
-        var text = linked switch
-        {
-            null =>
-                $"'{childType}' with identifier '{childId}' belongs to another {ownerType} (the key of its row) and cannot move to {target}: a key-owning collection never updates its key. Delete it and add a new child.",
-            _ when childIsNew =>
-                $"'{childType}' with identifier '{childId}' is already in the collection of {ownerType} '{key.Identify(linked)}' and cannot also be in {target}: a child has one owner. Remove it from the first collection.",
-            _ =>
-                $"'{childType}' with identifier '{childId}' belongs to {ownerType} '{key.Identify(linked)}' (the key of its row) and cannot move to {target}: a key-owning collection never updates its key. Delete it and add a new child.",
-        };
-
-        return new InvalidOperationException(text);
-    }
-
     private void EnsureCapacity(int index)
     {
         if (_owners is { } owners && index < owners.Length)
@@ -119,9 +87,8 @@ internal struct OwnerLinks
         }
 
         // Doubling, in a long so a large table cannot overflow, as the entry table grows.
-        var doubled = Math.Min((long)(_owners?.Length ?? 0) * 2, Array.MaxLength);
+        var doubled = Math.Min((long)Capacity * GrowthFactor, Array.MaxLength);
 
         Array.Resize(ref _owners, (int)Math.Max(Math.Max(InitialCapacity, doubled), index + 1L));
-        Growths++;
     }
 }

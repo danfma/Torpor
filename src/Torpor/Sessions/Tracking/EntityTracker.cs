@@ -82,16 +82,13 @@ internal abstract class EntityTracker
     /// </summary>
     public virtual void ResetNewOwnerLinks() { }
 
-    /// <summary>Gets how many times a pass walked the entries of this type to reset or verify owner links, for tests that pin the clean flush's cost (benchmark note 0013).</summary>
-    public virtual int OwnerLinkScans => 0;
-
     /// <summary>
     /// Tells whether the execution must look at the rows a write affected: every update and every
     /// delete does, whatever the entity (ADR-0019, Decision 6, which amends ADR-0010, Decision 3).
     /// </summary>
     /// <param name="kind">The kind of the write.</param>
     /// <returns><see langword="true"/> if <see cref="VerifyAffected"/> can throw for this kind.</returns>
-    public virtual bool ChecksRows(WriteKind kind) => kind != WriteKind.Insert;
+    public static bool ChecksRows(WriteKind kind) => kind != WriteKind.Insert;
 
     /// <summary>
     /// Throws <see cref="StaleObjectStateException"/> when a write the execution sent affected no row
@@ -233,6 +230,9 @@ internal abstract class EntityTracker<TEntity>
 
     /// <inheritdoc />
     public abstract object IdentifierOf(TEntity entity);
+
+    /// <inheritdoc />
+    public abstract bool WasDeletedUnseen(TEntity entity);
 
     /// <inheritdoc />
     public abstract bool TryLinkOwner(
@@ -413,7 +413,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
     private readonly bool _isVersionGenerated = TPersistence.Shape.IsVersionGenerated;
 
     private OwnerLinks _links;
-    private int _ownerLinkScans;
+    private int _ownerLinkWalks;
     private StagedEntities<TEntity, TId, TSnapshot>? _staged;
     private int _pendingWrites;
     private int _verifiedEntries;
@@ -447,6 +447,12 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
     public override bool HasCollections => _hasCollections;
 
     public override bool IsOwnedChild => _statements.OwnerKey is not null;
+
+    /// <summary>
+    /// Gets how many times a pass walked the entries to reset or verify owner links. Read by the test
+    /// that pins a flush with no new entry (benchmark note 0013) to walk none.
+    /// </summary>
+    internal int OwnerLinkWalks => _ownerLinkWalks;
 
     public override bool RequiresMembershipVerification => _ownership.HasTenantPredicate;
 
@@ -789,6 +795,9 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
 
     public override object IdentifierOf(TEntity entity) => TPersistence.IdOf(entity);
 
+    public override bool WasDeletedUnseen(TEntity entity) =>
+        TryFindTracked(entity, out var index) && _entries.IsUnseen(index);
+
     public override bool TryLinkOwner(
         TEntity entity,
         object owner,
@@ -798,11 +807,19 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
     {
         linked = null;
 
-        return !TryFindTracked(entity, out var index)
-            || _links.TryLink(index, owner, key, out linked);
-    }
+        if (TryFindTracked(entity, out var index))
+        {
+            return _links.TryLink(index, owner, key, out linked);
+        }
 
-    public override int OwnerLinkScans => _ownerLinkScans;
+        // Tracked under the identifier it had: refuse rather than leave it without an owner.
+        if (_entries.TryFindInstance(entity, out var altered))
+        {
+            throw IdentifierAltered(_entries.IdAt(altered), TPersistence.IdOf(entity));
+        }
+
+        return true;
+    }
 
     public override void ResetNewOwnerLinks()
     {
@@ -811,7 +828,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
             return;
         }
 
-        _ownerLinkScans++;
+        _ownerLinkWalks++;
 
         for (var index = 0; index < _entries.Count; index++)
         {
@@ -829,7 +846,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
             return;
         }
 
-        _ownerLinkScans++;
+        _ownerLinkWalks++;
 
         for (var index = 0; index < _entries.Count; index++)
         {

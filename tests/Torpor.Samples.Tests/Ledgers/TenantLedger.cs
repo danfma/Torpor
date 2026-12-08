@@ -20,6 +20,9 @@ public sealed class TenantLedger
 
     public Guid Tenant { get; private set; }
 
+    /// <summary>Gives the ledger a tenant of the domain's own choosing, as an application bug would.</summary>
+    public void BelongTo(Guid tenant) => Tenant = tenant;
+
     public IEnumerable<TenantPosting> Postings => _postings;
 
     public IList<TenantPosting> PostingList => _postings;

@@ -175,24 +175,21 @@ public sealed class CheckedBatchExecutionTests
             new(connection, SqlStateFailureClassifier.Instance, static () => { });
     }
 
-    /// <summary>A tracker with <c>count</c> pending updates, which records the ones it was asked to verify.</summary>
+    /// <summary>A tracker with <c>count</c> pending writes, which records the ones it was asked to verify: updates, which are always checked, or inserts, which never are.</summary>
     private sealed class CheckedTracker(int count, bool checksRows = true) : EntityTracker(0)
     {
         public int StaleIndex { get; init; } = -1;
+
+        private WriteKind Kind => checksRows ? WriteKind.Update : WriteKind.Insert;
 
         public Action? DuringVerification { get; set; }
 
         public List<int> Verified { get; } = [];
 
-        public override bool ChecksRows(WriteKind kind) => checksRows && kind == WriteKind.Update;
-
         public override PendingWrite NextWrite(WriteKind kind, int start) =>
-            kind == WriteKind.Update && start < count
-                ? new PendingWrite(this, start, WriteKind.Update, default)
-                : default;
+            kind == Kind && start < count ? new PendingWrite(this, start, Kind, default) : default;
 
-        public override bool HasWrite(WriteKind kind, int start) =>
-            kind == WriteKind.Update && start < count;
+        public override bool HasWrite(WriteKind kind, int start) => kind == Kind && start < count;
 
         public override void VerifyAffected(in PendingWrite write, int affected)
         {

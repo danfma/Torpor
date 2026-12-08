@@ -176,6 +176,8 @@ internal static class CollectionEdges
     {
         RequireOwningCascade(owner, edge);
 
+        // Ignoring case, unlike the neighbouring comparisons: a key that differs from a column only in
+        // case is TORP0026's, because query results are matched ignoring case.
         for (var ordinal = 0; ordinal < child.Shape.ColumnCount; ordinal++)
         {
             if (

@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Mapping;
-using Torpor.Sessions.Tracking;
 
 namespace Torpor.Sessions.Collections;
 
@@ -550,16 +549,28 @@ internal sealed class CollectionCascadePass
                 continue;
             }
 
-            var linked = links.OwnerOf(child);
-
-            if (linked is null && standing == EntityStanding.Loaded && !bag.IsInitialized)
+            if (standing == EntityStanding.New && links.WasDeletedUnseen(child))
             {
-                throw UnknownOwner(loader, links, child, bag.Owner, key);
+                throw OwnerChangeRefusal.UnseenChild(
+                    typeof(TChild).Name,
+                    links.IdentifierOf(child),
+                    loader.OwnerType.Name,
+                    loader.Collection,
+                    bag.Owner,
+                    key
+                );
             }
+
+            var linked = links.OwnerOf(child);
 
             if (linked is null && standing == EntityStanding.Loaded)
             {
-                throw Refusal(loader, child, bag.Owner, null, key);
+                // A loaded member with no link was not returned by any load of a collection. In an
+                // uninitialized bag the load to come may still return it; in an initialized one the
+                // load already ran, so its row belongs to another owner.
+                throw bag.IsInitialized
+                    ? Refusal(loader, child, bag.Owner, null, key)
+                    : UnknownOwner(loader, links, child, bag.Owner, key);
             }
 
             if (linked is not null && !ReferenceEquals(linked, bag.Owner))
@@ -641,17 +652,31 @@ internal sealed class CollectionCascadePass
         object? linked,
         ICollectionOwnerKey key
     )
-        where TChild : class =>
-        OwnerLinks.CannotChangeOwner(
-            typeof(TChild).Name,
-            _trackers.OwnerLinksOf<TChild>().IdentifierOf(child),
-            _trackers.MembersOf<TChild>().StandingOf(child) == EntityStanding.New,
-            loader.OwnerType.Name,
-            loader.Collection,
-            linked,
-            owner,
-            key
-        );
+        where TChild : class
+    {
+        var id = _trackers.OwnerLinksOf<TChild>().IdentifierOf(child);
+        var isNew = _trackers.MembersOf<TChild>().StandingOf(child) == EntityStanding.New;
+
+        return linked is not null && isNew
+            ? OwnerChangeRefusal.AlreadyInAnotherCollection(
+                typeof(TChild).Name,
+                id,
+                loader.OwnerType.Name,
+                loader.Collection,
+                linked,
+                owner,
+                key
+            )
+            : OwnerChangeRefusal.BelongsToAnotherOwner(
+                typeof(TChild).Name,
+                id,
+                loader.OwnerType.Name,
+                loader.Collection,
+                linked,
+                owner,
+                key
+            );
+    }
 
     private static InvalidOperationException DeletedMember<TChild>(CollectionLoader<TChild> loader)
         where TChild : class =>

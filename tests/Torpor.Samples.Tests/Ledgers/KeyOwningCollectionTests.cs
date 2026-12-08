@@ -274,7 +274,7 @@ public sealed class KeyOwningCollectionTests
     [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
-    public async Task MovingALoadedChildWhoseOldCollectionWasModifiedIsRefusedBeforeAnySql(
+    public async Task MovingALoadedChildWhoseOldCollectionWasModifiedIsRefusedAsADeletedMember(
         SessionApi api
     )
     {
@@ -297,9 +297,90 @@ public sealed class KeyOwningCollectionTests
 
         var commands = scenario.Database.Commands.Count;
 
-        await Assert.That(async () => await session.Flush(api)).Throws<InvalidOperationException>();
+        // The old owner is visited first and deletes its orphan: the other collection holds a deleted member.
+        var failure = await Assert
+            .That(async () => await session.Flush(api))
+            .Throws<InvalidOperationException>();
+
+        await Assert
+            .That(failure!.Message)
+            .Contains("that the session deleted is still in the collection");
 
         await Assert.That(scenario.Database.Commands.Count).IsEqualTo(commands);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task MovingALoadedChildToAParentVisitedBeforeItsOwnerIsRefusedAsAMove(
+        SessionApi api
+    )
+    {
+        var scenario = Open();
+
+        scenario.Database.ReturnsRow(LedgerRow(OtherLedgerId, "Other"));
+        scenario.Database.ReturnsRow(LedgerRow(LedgerId, "Main"));
+        scenario.Database.ReturnsRow(KeyedPostingRow(Id(1), "salary", LedgerId));
+
+        await using var session = scenario.Factory.OpenSession();
+        var other = await session.Get<Ledger, Guid>(api, OtherLedgerId);
+        var main = await session.Get<Ledger, Guid>(api, LedgerId);
+
+        await session.Initialize(api, main!.Postings);
+
+        var posting = main.PostingList.Single();
+
+        main.Withdraw(posting);
+        other!.Post(posting);
+
+        var failure = await Assert
+            .That(async () => await session.Flush(api))
+            .Throws<InvalidOperationException>();
+
+        await Assert.That(failure!.Message).Contains("cannot move");
+        await Assert.That(failure.Message).Contains(LedgerId.ToString());
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AfterARefusedDeleteTheParentStaysRemovedAndARetryDeletesOnlyItsOwnChildren(
+        SessionApi api
+    )
+    {
+        var scenario = Open();
+
+        scenario.Database.ReturnsRow(LedgerRow(LedgerId, "Main"));
+        scenario.Database.ReturnsRow(LedgerRow(OtherLedgerId, "Other"));
+
+        scenario.Database.ReturnsRows(
+            KeyedPostingRow(Id(1), "salary", LedgerId),
+            [
+                [Id(2), "rent", OtherLedgerId],
+            ]
+        );
+
+        await using var session = scenario.Factory.OpenSession();
+        var main = await session.Get<Ledger, Guid>(api, LedgerId);
+        var other = await session.Get<Ledger, Guid>(api, OtherLedgerId);
+
+        await session.Initialize(api, main!.Postings);
+
+        var stranger = other!.PostingList.Single();
+
+        main.Post(stranger);
+        session.Delete(main);
+
+        await Assert.That(async () => await session.Flush(api)).Throws<InvalidOperationException>();
+
+        await Assert.That(Written(scenario)).IsEmpty();
+        await Assert.That(await session.Get<Ledger, Guid>(api, LedgerId)).IsNull();
+
+        main.Withdraw(stranger);
+        await session.Flush(api);
+
+        await Assert.That(Written(scenario).SequenceEqual([DeletePosting, DeleteLedger])).IsTrue();
+        await Assert.That(Writes(scenario)[0].ParameterText).IsEqualTo($"Guid:{Id(1)}");
     }
 
     [Test]
@@ -772,6 +853,61 @@ public sealed class KeyOwningCollectionTests
             .Throws<StaleObjectStateException>();
 
         await Assert.That(failure!.EntityType).IsEqualTo(typeof(Posting));
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AnUnseenDeleteReturnedToNewAndPutInAnotherParentsBagIsNotDeletedByItsCascade(
+        SessionApi api
+    )
+    {
+        var scenario = Open();
+
+        scenario.Database.ReturnsRow(LedgerRow(LedgerId, "Main"));
+        scenario.Database.ReturnsNoRow(["id", "memo"]);
+
+        await using var session = scenario.Factory.OpenSession();
+        var main = await session.Get<Ledger, Guid>(api, LedgerId);
+        var posting = new Posting(Id(1), "never loaded");
+
+        session.Delete(posting);
+        session.Add(posting);
+        main!.Post(posting);
+        session.Delete(main);
+
+        await Assert.That(async () => await session.Flush(api)).Throws<InvalidOperationException>();
+
+        await Assert.That(Written(scenario)).IsEmpty();
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ANewChildInTheBagOfARemovedParentAndOfALiveOneIsRefused(SessionApi api)
+    {
+        var scenario = Open();
+
+        scenario.Database.ReturnsRow(LedgerRow(LedgerId, "Main"));
+        scenario.Database.ReturnsRow(LedgerRow(OtherLedgerId, "Other"));
+        scenario.Database.ReturnsNoRow(["id", "memo", "ledger_id"]);
+
+        await using var session = scenario.Factory.OpenSession();
+        var removed = await session.Get<Ledger, Guid>(api, LedgerId);
+        var live = await session.Get<Ledger, Guid>(api, OtherLedgerId);
+        var posting = new Posting(Id(1), "salary");
+
+        await session.Initialize(api, removed!.Postings);
+        removed.Post(posting);
+        live!.Post(posting);
+        session.Delete(removed);
+
+        var failure = await Assert
+            .That(async () => await session.Flush(api))
+            .Throws<InvalidOperationException>();
+
+        await Assert.That(failure!.Message).Contains("already in the collection");
+        await Assert.That(Written(scenario).Contains(InsertPosting)).IsFalse();
     }
 
     private static List<string> Sent(SessionScenario scenario) =>

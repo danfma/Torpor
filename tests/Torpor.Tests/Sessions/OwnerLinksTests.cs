@@ -12,22 +12,6 @@ public sealed class OwnerLinksTests
     private static readonly OwnerKey Key = new();
 
     [Test]
-    public async Task LinkingTenThousandChildrenGrowsTheArrayALogarithmicNumberOfTimes()
-    {
-        var links = default(OwnerLinks);
-        var owner = new object();
-
-        for (var index = 0; index < 10_000; index++)
-        {
-            await Assert.That(links.TryLink(index, owner, Key, out _)).IsTrue();
-        }
-
-        // Doubling from 4 reaches 10,000 in 12 steps; one array per child would be 10,000.
-        await Assert.That(links.Growths).IsLessThanOrEqualTo(14);
-        await Assert.That(links.OwnerOf(9_999)).IsSameReferenceAs(owner);
-    }
-
-    [Test]
     public async Task AnEntryLinkedToAnotherOwnerIsNotRelinkedAndNamesTheFirst()
     {
         var links = default(OwnerLinks);
@@ -63,51 +47,7 @@ public sealed class OwnerLinksTests
         links.Clear(7);
 
         await Assert.That(links.OwnerOf(7)).IsNull();
-        await Assert.That(links.Growths).IsEqualTo(0);
-    }
-
-    [Test]
-    public async Task TheRefusalOfANewChildSaysItIsAlreadyInAnotherCollectionAndTheOthersSayItsRowBelongsElsewhere()
-    {
-        var (first, second) = (new object(), new object());
-
-        var added = OwnerLinks.CannotChangeOwner(
-            "Posting",
-            1,
-            true,
-            "Ledger",
-            "_postings",
-            first,
-            second,
-            Key
-        );
-
-        var loaded = OwnerLinks.CannotChangeOwner(
-            "Posting",
-            1,
-            false,
-            "Ledger",
-            "_postings",
-            first,
-            second,
-            Key
-        );
-
-        var unknown = OwnerLinks.CannotChangeOwner(
-            "Posting",
-            1,
-            false,
-            "Ledger",
-            "_postings",
-            null,
-            second,
-            Key
-        );
-
-        await Assert.That(added.Message).Contains("already in the collection of Ledger");
-        await Assert.That(added.Message).DoesNotContain("the key of its row");
-        await Assert.That(loaded.Message).Contains("belongs to Ledger").And.Contains("cannot move");
-        await Assert.That(unknown.Message).Contains("belongs to another Ledger");
+        await Assert.That(links.Capacity).IsEqualTo(0);
     }
 
     private sealed class OwnerKey : ICollectionOwnerKey

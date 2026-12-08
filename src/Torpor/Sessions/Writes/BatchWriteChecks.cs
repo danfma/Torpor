@@ -42,7 +42,7 @@ internal struct BatchWriteChecks
     /// <param name="readsVersions">Whether the execution reads the versions writes return.</param>
     public void Note(int position, in PendingWrite write, bool readsVersions)
     {
-        var checksRows = write.Tracker.ChecksRows(write.Kind);
+        var checksRows = EntityTracker.ChecksRows(write.Kind);
         var returnsVersion = readsVersions && write.Tracker.ReturnsVersion(write.Kind);
 
         if (!checksRows && !returnsVersion)
