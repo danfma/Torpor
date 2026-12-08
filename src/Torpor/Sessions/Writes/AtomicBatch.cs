@@ -52,10 +52,7 @@ internal sealed class AtomicBatch : WriteExecution
 
             if (checks.ReadsVersions)
             {
-                using (var reader = batch.ExecuteReader())
-                {
-                    checks.ReadVersions(reader);
-                }
+                ReadBatchVersions(batch, checks);
             }
             else
             {
@@ -102,14 +99,8 @@ internal sealed class AtomicBatch : WriteExecution
 
             if (checks.ReadsVersions)
             {
-                var reader = await batch
-                    .ExecuteReaderAsync(cancellationToken)
+                await ReadBatchVersionsAsync(batch, checks, cancellationToken)
                     .ConfigureAwait(false);
-
-                await using (reader.ConfigureAwait(false))
-                {
-                    await checks.ReadVersionsAsync(reader, cancellationToken).ConfigureAwait(false);
-                }
             }
             else
             {

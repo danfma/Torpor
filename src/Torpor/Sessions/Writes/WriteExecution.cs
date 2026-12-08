@@ -94,6 +94,52 @@ internal abstract class WriteExecution
     }
 
     /// <summary>
+    /// Runs a batch whose writes return versions and reads them. A failed read is the outcome and a
+    /// failed dispose must not replace it; a failed dispose after a good read propagates, as the
+    /// batch's own outcome (the same rule as <see cref="ReturnedVersion.ReadFrom"/>).
+    /// </summary>
+    protected static void ReadBatchVersions(DbBatch batch, BatchWriteChecks checks)
+    {
+        var reader = batch.ExecuteReader();
+
+        try
+        {
+            checks.ReadVersions(reader);
+        }
+        catch
+        {
+            DisposeQuietly(reader);
+
+            throw;
+        }
+
+        reader.Dispose();
+    }
+
+    /// <summary>Asynchronous <see cref="ReadBatchVersions"/>.</summary>
+    protected static async ValueTask ReadBatchVersionsAsync(
+        DbBatch batch,
+        BatchWriteChecks checks,
+        CancellationToken cancellationToken
+    )
+    {
+        var reader = await batch.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+
+        try
+        {
+            await checks.ReadVersionsAsync(reader, cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            await DisposeQuietlyAsync(reader).ConfigureAwait(false);
+
+            throw;
+        }
+
+        await reader.DisposeAsync().ConfigureAwait(false);
+    }
+
+    /// <summary>
     /// Checks a write that returned its version, after its affected rows: a stale write has already
     /// thrown by then, so a missing version is a different failure.
     /// </summary>

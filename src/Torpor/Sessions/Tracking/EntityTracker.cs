@@ -846,6 +846,8 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
 
     public override void AcceptWrites()
     {
+        RequireReturnedVersions();
+
         for (var index = 0; _pendingWrites > 0 && index < _entries.Count; index++)
         {
             switch (_entries.StateAt(index))
@@ -875,10 +877,38 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
     }
 
     /// <summary>
+    /// Checks, before any entry of this type is settled, that every insert and update about to be
+    /// accepted has the version its write returned: a write without it threw before the flush was
+    /// accepted, so a missing one is a defect of the execution. Reporting it first keeps this type's
+    /// entries as they were, instead of half of them loaded and half pending after the commit.
+    /// </summary>
+    private void RequireReturnedVersions()
+    {
+        if (!_isVersionGenerated)
+        {
+            return;
+        }
+
+        for (var index = 0; _pendingWrites > 0 && index < _entries.Count; index++)
+        {
+            if (
+                _entries.StateAt(index) is EntryState.Inserting or EntryState.Updating
+                && !HasReturnedVersion(index)
+            )
+            {
+                throw new InvalidOperationException(
+                    $"A write of {typeof(TEntity)} was accepted without the generated version it returned: the execution that sent it did not read versions (ADR-0015)."
+                );
+            }
+        }
+    }
+
+    private bool HasReturnedVersion(int index) =>
+        _returnedVersions is { } versions && index < versions.Length && versions[index] is not null;
+
+    /// <summary>
     /// A generated version moves to the value its accepted write returned, before the snapshot, and
-    /// the slot is emptied so a later flush can never take it for its own. Every accepted insert or
-    /// update of such a type has one, because a write without it threw before the flush was accepted;
-    /// a missing one is a defect of the execution, reported here instead of storing an old value.
+    /// the slot is emptied so a later flush can never take it for its own.
     /// </summary>
     private void AcceptReturnedVersion(int index)
     {
@@ -887,17 +917,10 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
             return;
         }
 
-        var versions = _returnedVersions;
+        var versions = _returnedVersions!;
 
-        if (versions is null || index >= versions.Length || versions[index] is not { } version)
-        {
-            throw new InvalidOperationException(
-                $"A write of {typeof(TEntity)} was accepted without the generated version it returned: the execution that sent it did not read versions (ADR-0015)."
-            );
-        }
-
+        TPersistence.AcceptGeneratedVersion(_entries.EntityAt(index), versions[index]!.Value);
         versions[index] = null;
-        TPersistence.AcceptGeneratedVersion(_entries.EntityAt(index), version);
     }
 
     /// <summary>Empties the slot of a write that was returned to pending: its value belongs to a flush that failed.</summary>

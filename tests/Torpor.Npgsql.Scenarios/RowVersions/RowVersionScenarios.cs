@@ -419,6 +419,11 @@ public abstract class RowVersionScenarios(ScenarioDatabase database)
         return id;
     }
 
+    /// <summary>
+    /// Waits until the server has a write on <c>boards</c> waiting for a row lock. Only this race holds
+    /// a lock on a board across statements, and its two variants never run together, so no other
+    /// scenario can have such a write waiting.
+    /// </summary>
     private async Task WaitForABlockedWriteAsync()
     {
         using var timeout = new System.Threading.CancellationTokenSource(Patience);

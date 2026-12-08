@@ -50,6 +50,26 @@ public sealed class GeneratedVersionTrackerTests
     }
 
     [Test]
+    public async Task ADefectIsReportedBeforeAnyEntryOfTheTypeIsSettled()
+    {
+        var (tracker, first) = Tracked();
+        var second = new Widget("w2");
+
+        tracker.Add(second);
+
+        var firstWrite = tracker.NextWrite(WriteKind.Insert, 0);
+
+        tracker.NextWrite(WriteKind.Insert, firstWrite.Index + 1);
+        tracker.VerifyReturnedVersion(firstWrite, affected: 1, returned: true, version: 41);
+
+        await Assert.That(() => tracker.AcceptWrites()).Throws<InvalidOperationException>();
+
+        // The first entry had its version, yet it was not accepted ahead of the defective one.
+        await Assert.That(first.RowVersion).IsEqualTo(0u);
+        await Assert.That(second.RowVersion).IsEqualTo(0u);
+    }
+
+    [Test]
     public async Task AVersionStoredForAFlushThatFailedIsNotTakenByTheNextOne()
     {
         var (tracker, widget) = Tracked();
