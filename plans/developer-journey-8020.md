@@ -317,6 +317,13 @@ Status: Delivered (2026-12-08, `feat/provided-connection`, [ADR-0018](../docs/ad
 - Verified on the merged tree: build 0/0; tests 3871 total, 0 failed, 3516 passed, 355 skipped (AOT-only); AOT script exit 0, 361 tests, 0 `IL####`; PostgreSQL scenarios under JIT and Native AOT (pilot shape with `set_config` and FORCE ROW LEVEL SECURITY, a raw outbox insert, commit, rollback, a discarded session whose commit commits nothing, Torpor disposes first, the application ends first). Mutations re-run at integration: `SuppliedTransaction.FailedInside` a no-op fails 15 tests; the routing refusal removed fails 2.
 - Open for the owner: ADR-0018 open questions 1-7 (a connection without a transaction, `IsDirty()`, `FlushMode` on the builder, wrapped connections, savepoints, Torpor setting `app.tenant_id`, a hosting integration); no Ordering sample step (Amendment 7).
 
+## First-user gaps (owner request, 2026-12-08)
+Status: Designed (2026-12-08, `docs/first-user-adrs`); each ADR is Proposed, awaiting the owner on its open questions, with implementable recommended defaults.
+
+- [ ] [ADR-0019](../docs/adr/0019-unidirectional-one-to-many.md): unidirectional one-to-many, `OneToMany<T>(field).Key("parent_id")`; the child's INSERT carries the key (owner-confirmed), removal is an orphan DELETE, moves refused; every UPDATE/DELETE checks its affected rows.
+- [ ] [ADR-0020](../docs/adr/0020-pessimistic-locking.md): pessimistic locking, `LockMode.Upgrade/UpgradeNoWait` on `Get`, `Lock` and `ICriteria.SetLockMode`; a locked `Get` of a tracked entity verifies its row and version with `FOR UPDATE`; refused without a user transaction.
+- [ ] [ADR-0021](../docs/adr/0021-enum-mappings.md): enum storage `AsInteger()` (default), `AsString()` (exact member name) and `AsNativeEnum("type")`, generated `switch` converters, `[Flags]` integer only, unknown values throw.
+
 ## Final Recap
 _(write when all phases complete)_
 
