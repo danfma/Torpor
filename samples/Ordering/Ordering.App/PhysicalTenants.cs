@@ -66,42 +66,6 @@ internal sealed class PhysicalTenants : IAsyncDisposable
         await dropDatabase.ExecuteNonQueryAsync();
     }
 
-    public static async Task<PhysicalTenants> ProvisionAsync(
-        string connectionString,
-        NpgsqlDataSource primary,
-        CancellationToken cancellationToken
-    )
-    {
-        var run = Guid.NewGuid().ToString("N");
-        var tenants = new PhysicalTenants(primary, $"ordering_tenant_{run}");
-
-        try
-        {
-            await tenants.AddDatabaseAsync(connectionString, cancellationToken);
-            await tenants.AddSchemaAsync(
-                connectionString,
-                $"tenant_{run}_north",
-                cancellationToken
-            );
-
-            // A schema name is one identifier, whatever it contains.
-            await tenants.AddSchemaAsync(
-                connectionString,
-                $"Tenant \"South\", {run}",
-                cancellationToken
-            );
-
-            return tenants;
-        }
-        catch
-        {
-            // Whatever was provisioned before the failure is dropped again.
-            await tenants.DisposeAsync();
-
-            throw;
-        }
-    }
-
     private async Task AddDatabaseAsync(
         string connectionString,
         CancellationToken cancellationToken
@@ -146,5 +110,42 @@ internal sealed class PhysicalTenants : IAsyncDisposable
         );
 
         await create.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    public static async Task<PhysicalTenants> ProvisionAsync(
+        string connectionString,
+        NpgsqlDataSource primary,
+        CancellationToken cancellationToken
+    )
+    {
+        var run = Guid.NewGuid().ToString("N");
+        var tenants = new PhysicalTenants(primary, $"ordering_tenant_{run}");
+
+        try
+        {
+            await tenants.AddDatabaseAsync(connectionString, cancellationToken);
+
+            await tenants.AddSchemaAsync(
+                connectionString,
+                $"tenant_{run}_north",
+                cancellationToken
+            );
+
+            // A schema name is one identifier, whatever it contains.
+            await tenants.AddSchemaAsync(
+                connectionString,
+                $"Tenant \"South\", {run}",
+                cancellationToken
+            );
+
+            return tenants;
+        }
+        catch
+        {
+            // Whatever was provisioned before the failure is dropped again.
+            await tenants.DisposeAsync();
+
+            throw;
+        }
     }
 }

@@ -209,6 +209,7 @@ public sealed class TenantRoutingTests
                         new ScriptedDataSource(faulty)
                     )
                 );
+
                 break;
             case RouteFault.AnotherBinder:
                 world.Routes.Replace(
@@ -219,6 +220,7 @@ public sealed class TenantRoutingTests
                         new ScriptedDataSource(faulty)
                     )
                 );
+
                 break;
         }
 

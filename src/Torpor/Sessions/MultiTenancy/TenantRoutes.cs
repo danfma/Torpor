@@ -51,7 +51,10 @@ public sealed class TenantRoutes : IMultiTenancyConnectionProvider
 
         foreach (var (tenant, provider) in routes)
         {
-            EnsureRegistrable(tenant, provider, registered.Values.FirstOrDefault(provider));
+            // Every route is compared with the first one registered (itself, for the first).
+            var reference = registered.Count == 0 ? provider : registered.Values.First();
+
+            EnsureRegistrable(tenant, provider, reference);
 
             if (!registered.TryAdd(tenant, provider))
             {

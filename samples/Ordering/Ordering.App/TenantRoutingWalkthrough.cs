@@ -125,6 +125,7 @@ internal static class TenantRoutingWalkthrough
     )
     {
         var loadedNote = await session.GetAsync<OrderNote, Guid>(note, cancellationToken);
+
         var loadedCustomer = await session.GetAsync<Customer, CustomerId>(
             customer,
             cancellationToken

@@ -58,12 +58,15 @@ public sealed class PostgreSqlSchemaNameTests
         await Assert
             .That(PostgreSqlSchemaName.From(new string('a', 63)).Value.Length)
             .IsEqualTo(63);
+
         await Assert
             .That(PostgreSqlSchemaName.From(new string('é', 31)).Value.Length)
             .IsEqualTo(31);
+
         await Assert
             .That(() => PostgreSqlSchemaName.From(new string('a', 64)))
             .ThrowsExactly<ArgumentException>();
+
         await Assert
             .That(() => PostgreSqlSchemaName.From(new string('é', 32)))
             .ThrowsExactly<ArgumentException>();

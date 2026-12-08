@@ -114,9 +114,11 @@ public abstract class TenantRoutingScenarios(ScenarioDatabase database)
             await Assert
                 .That(await route.TopicTitleAsync(RoutedTenants.SharedTopic))
                 .IsEqualTo($"{label} changed");
+
             await Assert
                 .That(await route.FolderTitleAsync(tenants.Folder))
                 .IsEqualTo($"{label} folder changed");
+
             await Assert.That(await route.TopicTitleAsync(added)).IsEqualTo(label);
             await Assert.That(await route.TopicTitleAsync($"{added}-2")).IsEqualTo(label);
             await Assert.That(await route.TopicCountAsync()).IsEqualTo(3L);

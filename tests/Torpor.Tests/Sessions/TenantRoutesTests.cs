@@ -30,9 +30,11 @@ public sealed class TenantRoutesTests
     public async Task UnknownTenantThrowsAndCreatesNoConnection()
     {
         var driver = new ScriptedDriver();
+
         var routes = TenantRoutes.From([
             new(TenantIdentifier.From(Guid.NewGuid()), Provider(driver)),
         ]);
+
         var stranger = TenantIdentifier.From(Guid.NewGuid());
 
         var factory = SessionFactory.Create(
