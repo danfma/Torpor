@@ -290,6 +290,17 @@ Status: Deferred (2026-12-07, owner decision)
 - Alternatives not chosen: explicit state (`Where(status, static (o, s) => o.Status == s)`), EF Core-style `[UnsafeAccessor]` into compiler closures, an explicit code fix. The criteria API of Phase 5 stays the supported surface; revisit when C# offers argument/body interception.
 
 
+## Fetch strategies (owner request, 2026-12-08)
+Status: Partially delivered (2026-12-08): measured, decided (ADR-0017), batched lazy collections shipped; reference batching and query-level fetch open.
+
+### Phase Summary
+- Baseline `docs/benchmarks/0011-loading-parents-and-children.md` (same sandbox, round trips and statements counted): listing M parents and touching their children cost 1 + M round trips; hand-written `fk = ANY($1)` and JOIN/`DbBatch` contenders measured.
+- ADR-0017 (Accepted, partially implemented): batch fetching with NHibernate's `BatchSize(n)` on collections and on the target class, query-level `ICriteria<T>.Fetch(...)` and `Get(id, association)` as a second statement keyed by the returned ids (never a JOIN, never a `DbBatch` re-evaluating the parents' predicate, so paging stays exact); mapping-level `Lazy(NoLazy)`/`Fetch(Join|Subselect)`, many-to-one JOIN fetch and nested fetch stay out.
+- Shipped: `OneToMany(...).BatchSize(n)` (TORP0059 for a non-constant or < 1 size), public AST node `InArrayPredicate` with `ISqlDialect.Write` (`x = ANY($n)`), `IParameterBinder.AddArray<T>`, `BatchSize` value object in `Torpor.Sessions.Associations`; a touched bag loads with up to n - 1 pending bags of the same edge in tracking order from a per-edge mark (advanced only on success), rows stitched by the row's FK; candidates exclude forgotten, added, altered-identifier, foreign-tenant and shared/replaced-field owners. Npgsql slim data sources must call `EnableArrays()` (tenant schema data sources and the sample do).
+- Measured after: M = 100, N = 100: 20.83 ms / 101 round trips -> 7.87 ms / 5 (hand-written `ANY` 4.65 ms / 2); M = 100, N = 10: 8.61 -> 1.65 ms. `Get` without fetch unchanged (117 us / 5.09 KB vs 117 us / 5.0 KB). Allocations remain several times the hand-written code's.
+- Open (designed in ADR-0017, not built): `ClassMapping<T>.BatchSize` and reference batching (case (c) still 1 + K), `ICriteria<T>.Fetch`, `Get` with a fetch, `CallStaging`, `QueryBatch`, TORP0060, PostgreSQL two-tenant and schema-route batch scenarios. Owner questions: ADR-0017 "Open questions" 1-11 (notably `Fetch` without `SelectMode`, `Get(id, association)`, a reference readable after dispose under Decision 4).
+- Verification: see the integration PR (build 0/0, full suite 0 failed, AOT script exit 0 / 0 IL warnings); mutations (drop candidates, altered-id, forgotten, `IsOwned`, added owner, mark advanced early, slot 0) each fail tests. Reviews: backend (rejected once for layout, fixed), architecture and blind approved with reservations.
+
 ## Final Recap
 _(write when all phases complete)_
 

@@ -4,7 +4,7 @@ Phase "fetch strategies", step 1 (baseline, no product change). Today every asso
 and loads one by one: a collection runs one `SELECT` per owner (ADR-0009), a many-to-one one `Get`
 per distinct target (ADR-0008). This note measures what that costs, in time, allocations and, counted,
 round trips and statements, against hand-written Npgsql doing the same work the best known ways.
-The after column comes with the implementation (step 3).
+The after column (batched lazy collections, ADR-0017 slice 2) is in the section at the end of this note.
 
 Measured on 2026-12-08. **Development notes, not a public claim.**
 

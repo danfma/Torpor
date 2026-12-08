@@ -220,6 +220,12 @@ through the AST ([ADR-0006](adr/0006-query-runtime-contract.md), Decisions 1 and
   memory through `IdentityMap<TEntity, TId>`, so `Take`/`Skip` pagination stays exact in the
   database.
 
+> Superseded by [ADR-0017](adr/0017-fetch-strategies.md): a lazy collection with
+> `OneToMany(...).BatchSize(n)` loads up to n bags with one `fk = ANY($1)` statement (shipped);
+> query-level `Fetch` loads collections and references with a second statement keyed by the
+> returned ids, never a `JOIN` and never a `DbBatch` repeating the parents' predicate (designed,
+> not built yet).
+
 ---
 
 ## 6. Package layout
