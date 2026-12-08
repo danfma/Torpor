@@ -1,0 +1,20 @@
+d250ae0 fix(loading): review fixes, benchmark data sources enable arrays, after column
+1f36412 feat(loading)!: batch lazy collections with OneToMany(...).BatchSize(n)
+eb12e6e feat(sql)!: add array-parameter membership predicate, array binding and key collector
+36d75d5 docs(adr): decide batch fetching and query-level fetch (ADR-0016)
+b8f4c3b Merge origin/main (DTO projections, ADR-0015) into feat/fetch-strategies
+4af6697 test(benchmarks): measure loading a parent with its children before any fetch strategy
+92c5ccb feat(queries)!: add native SQL DTO projections with AliasToBean (Phase 6)
+5213274 feat(mapping)!: add schema-qualified table names, PostgreSQL 18 suites and pilot pinning tests (#50)
+5449628 feat(tenancy)!: add database and schema per tenant routing (Phase 6) (#49)
+332d98b feat(tenancy)!: add multi-tenancy by column (Phase 6, column model) (#48)
+96a6ec4 docs(adr): decide and defer compiled LINQ (ADR-0014, Phase 8) (#47)
+fbcd2c2 feat(criteria)!: add typed criteria queries with generated columns (Phase 5) (#46)
+9e2ce58 feat(hosting): add Torpor.Hosting with AddTorpor for the generic host (Phase 7) (#45)
+72ce8ac feat(sessions)!: add optimistic concurrency with a version column (Phase 4) (#44)
+4be3533 feat(sessions)!: add one-to-many collections with cascade (Phase 3) (#43)
+7727ec2 feat(mapping)!: add many-to-one associations with LazyRef (Phase 2) (#42)
+0606c2c feat(sessions)!: add ISession.Delete and order flush writes (Phase 1) (#41)
+f0588e9 docs(plan): plan the 80/20 developer-journey features (#40)
+e9ccb68 feat(sessions)!: add AddEntity with staged entity results and the statement guard (#39)
+24d4fda build(benchmarks): compare a ref with HEAD in one cloud sandbox (#38)
