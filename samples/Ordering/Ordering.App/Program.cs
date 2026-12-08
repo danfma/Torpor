@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Npgsql;
@@ -56,7 +57,21 @@ try
 
     await host.RunAsync();
 
-    return (int)exitCode.Value;
+    if (exitCode.Value != ExitCode.Success)
+    {
+        return (int)exitCode.Value;
+    }
+
+    // A second host over the same mappings: a database and a schema per tenant.
+    await TenantRoutingWalkthrough.RunAsync(connectionString, dataSource, CancellationToken.None);
+
+    return (int)ExitCode.Success;
+}
+catch (ExpectationFailedException failure)
+{
+    Console.Error.WriteLine($"FAILED: {failure.Message}");
+
+    return (int)ExitCode.ExpectationFailed;
 }
 catch (OperationCanceledException)
 {
