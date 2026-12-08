@@ -393,6 +393,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
         _statements = statements;
         _loaders = loaders;
         _ownership = ownership;
+
         if (loaders.HasCollections)
         {
             loaders.BindOwners(this);
@@ -407,49 +408,6 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
     }
 
     public override bool HasCollections => _hasCollections;
-
-    bool ICollectionOwners.Tracks(object owner) =>
-        owner is TEntity entity
-        && _entries.TryFindIndex(TPersistence.IdOf(entity), out var index)
-        && ReferenceEquals(_entries.EntityAt(index), entity);
-
-    int ICollectionOwners.Collect<TChild>(
-        CollectionFieldReader field,
-        CollectionLoader<TChild> loader,
-        object touched,
-        int mark,
-        int limit,
-        List<object> owners
-    )
-    {
-        var index = mark;
-
-        for (; index < _entries.Count && owners.Count < limit; index++)
-        {
-            if (_entries.StateAt(index) == EntryState.Gone)
-            {
-                continue;
-            }
-
-            var entity = _entries.EntityAt(index);
-
-            if (
-                ReferenceEquals(entity, touched)
-                || !_entries.IdAt(index).Equals(TPersistence.IdOf(entity))
-                || field.Read(entity) is not PersistentBag<TChild> { IsInitialized: false } bag
-                || !ReferenceEquals(bag.Loader, loader)
-                || !ReferenceEquals(bag.Owner, entity)
-                || !_ownership.IsOwned(entity)
-            )
-            {
-                continue;
-            }
-
-            owners.Add(entity);
-        }
-
-        return index;
-    }
 
     public override bool HasCheckedRows => _isVersioned || _ownership.ChecksRows;
 
@@ -932,6 +890,49 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
                     break;
             }
         }
+    }
+
+    bool ICollectionOwners.Tracks(object owner) =>
+        owner is TEntity entity
+        && _entries.TryFindIndex(TPersistence.IdOf(entity), out var index)
+        && ReferenceEquals(_entries.EntityAt(index), entity);
+
+    int ICollectionOwners.Collect<TChild>(
+        CollectionFieldReader field,
+        CollectionLoader<TChild> loader,
+        object touched,
+        int mark,
+        int limit,
+        List<object> owners
+    )
+    {
+        var index = mark;
+
+        for (; index < _entries.Count && owners.Count < limit; index++)
+        {
+            if (_entries.StateAt(index) == EntryState.Gone)
+            {
+                continue;
+            }
+
+            var entity = _entries.EntityAt(index);
+
+            if (
+                ReferenceEquals(entity, touched)
+                || !_entries.IdAt(index).Equals(TPersistence.IdOf(entity))
+                || field.Read(entity) is not PersistentBag<TChild> { IsInitialized: false } bag
+                || !ReferenceEquals(bag.Loader, loader)
+                || !ReferenceEquals(bag.Owner, entity)
+                || !_ownership.IsOwned(entity)
+            )
+            {
+                continue;
+            }
+
+            owners.Add(entity);
+        }
+
+        return index;
     }
 
     /// <summary>

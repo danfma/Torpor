@@ -39,6 +39,10 @@ internal sealed class KeyCollector : IParameterBinder
     /// <summary>Gets the number of keys collected.</summary>
     public int Count => _batch?.Count ?? 0;
 
+    /// <summary>Gets the collected keys, whatever their provider type.</summary>
+    /// <exception cref="InvalidOperationException">No key was collected.</exception>
+    public KeyBatch Keys => _batch ?? throw new InvalidOperationException("No key was collected.");
+
     /// <summary>Gets the sink one key is bound into.</summary>
     public ParameterSink Sink() => new(NoParameters, this);
 
@@ -55,10 +59,6 @@ internal sealed class KeyCollector : IParameterBinder
             throw SingleColumn();
         }
     }
-
-    /// <summary>Gets the collected keys, whatever their provider type.</summary>
-    /// <exception cref="InvalidOperationException">No key was collected.</exception>
-    public KeyBatch Keys => _batch ?? throw new InvalidOperationException("No key was collected.");
 
     /// <summary>Gets the typed collection of the keys.</summary>
     /// <typeparam name="T">The provider type the keys bound.</typeparam>
