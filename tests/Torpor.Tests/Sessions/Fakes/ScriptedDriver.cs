@@ -18,6 +18,12 @@ internal sealed class ScriptedDriver
     /// <summary>Gets the driver calls, in order: open, begin, execute, read, close.</summary>
     public string Events => string.Join(",", _events);
 
+    /// <summary>
+    /// Gets or sets whether the calls are logged in <see cref="Events"/>; the allocation probe turns
+    /// it off, so that the log's growth is not counted as the flush's.
+    /// </summary>
+    public bool RecordsEvents { get; set; } = true;
+
     /// <summary>Gets the number of connection objects created, opened or not.</summary>
     public int ConnectionsCreated => Volatile.Read(ref _connectionsCreated);
 
@@ -102,10 +108,10 @@ internal sealed class ScriptedDriver
             throw Failure("open");
         }
 
-        _events.Add("open");
+        Log("open");
     }
 
-    public void Begin() => _events.Add("begin");
+    public void Begin() => Log("begin");
 
     public void Execute(bool inTransaction)
     {
@@ -114,7 +120,7 @@ internal sealed class ScriptedDriver
             throw Failure("execute");
         }
 
-        _events.Add(inTransaction ? "execute-in-transaction" : "execute");
+        Log(inTransaction ? "execute-in-transaction" : "execute");
     }
 
     public void Read(int call)
@@ -124,7 +130,7 @@ internal sealed class ScriptedDriver
             throw Failure("read");
         }
 
-        _events.Add("read");
+        Log("read");
     }
 
     public void Close()
@@ -134,7 +140,15 @@ internal sealed class ScriptedDriver
             throw Failure("close");
         }
 
-        _events.Add("close");
+        Log("close");
+    }
+
+    private void Log(string call)
+    {
+        if (RecordsEvents)
+        {
+            _events.Add(call);
+        }
     }
 
     private static InvalidOperationException Failure(string call) =>
