@@ -24,6 +24,9 @@ internal static class ContextNames
     /// <summary>The session a context forwards to, as generated code names it.</summary>
     public const string Session = "global::Torpor.Sessions.ISession";
 
+    /// <summary>The CLR name of <see cref="Session"/>, as a type identity: what a parameter is whatever its annotation.</summary>
+    public const string SessionIdentity = "Torpor.Sessions.ISession";
+
     /// <summary>The property of a context and of a repository that gives the session.</summary>
     public const string SessionProperty = "Session";
 
@@ -71,8 +74,9 @@ internal static class ContextNames
     ];
 
     /// <summary>
-    /// The members every context has before the generator adds any: those of
-    /// <c>SessionContext</c> and of <see cref="object"/>. A repository cannot take one of these names.
+    /// The members every context has before the generator adds any: those a class derived from
+    /// <c>SessionContext</c> sees of it and of <see cref="object"/>. A repository cannot take one
+    /// of these names. A copy of the runtime's, which a test holds against the runtime itself.
     /// </summary>
     public static readonly IReadOnlyCollection<string> ContextMembers =
     [

@@ -149,13 +149,7 @@ public sealed class UnfinishedSourceTests
 
         var (run, output) = ContextHarness.Run(source);
 
-        var contexts = run
-            .Results.Single()
-            .GeneratedSources.Where(generated =>
-                generated.HintName.EndsWith("Ledger.Context.g.cs", StringComparison.Ordinal)
-            )
-            .Select(generated => generated.SourceText.ToString())
-            .ToList();
+        var contexts = ContextHarness.ContextSourcesOf(run.Results.Single(), "Ledger");
 
         await Assert.That(contexts.Count).IsEqualTo(2);
 
@@ -260,6 +254,34 @@ public sealed class UnfinishedSourceTests
 
         await Assert.That(contexts).IsEqualTo(2);
         await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
+    }
+
+    [Test]
+    public async Task TwoContextsWhoseNamesDifferOnlyByCaseGetAFileEach()
+    {
+        // A generator's file names are compared ignoring case.
+        var source = ContextSources.PersistenceFile(
+            """
+            [Aggregate(typeof(Order))]
+            public sealed partial class Ledger;
+
+            [Aggregate(typeof(Customer))]
+            public sealed partial class ledger;
+            """
+        );
+
+        var (run, output) = ContextHarness.Run(source);
+
+        await Assert
+            .That(ContextHarness.ContextSourceOf(run, "Ledger"))
+            .Contains("OrderRepository");
+
+        await Assert
+            .That(ContextHarness.ContextSourceOf(run, "ledger"))
+            .Contains("CustomerRepository");
+
+        await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
+        await Assert.That(MappingsAreGenerated(run)).IsTrue();
     }
 
     [Test]

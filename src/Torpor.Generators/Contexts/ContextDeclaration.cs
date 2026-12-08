@@ -8,15 +8,15 @@ namespace Torpor.Generators.Contexts;
 /// it and its parts hold: an anchor is equal only for the same syntax tree instance, so a
 /// declaration read again after an edit of one of its files is another value.
 /// <see cref="ContainingTypes"/> are the headers of the types it is nested in, outermost first
-/// (<c>partial class Module</c>); <see cref="Problem"/> is why the class cannot be a context, or
-/// <see langword="null"/>.
+/// (<c>partial class Module</c>); <see cref="Problem"/> is the rule that keeps the class from
+/// being a context, or <see langword="null"/>.
 /// </summary>
 internal sealed record ContextDeclaration(
     string? Namespace,
     EquatableArray<string> ContainingTypes,
     string Name,
     string HintName,
-    string? Problem,
+    ContextClassProblem? Problem,
     SourceAnchor Class,
     EquatableArray<AggregateDeclaration> Aggregates,
     EquatableArray<RepositoryPart> Parts

@@ -1,7 +1,6 @@
 using System.Reflection;
 using System.Threading.Tasks;
 using Torpor.Domain.LazyLoading;
-using Torpor.Generators.Mapping;
 
 namespace Torpor.Generators.Tests.Domain;
 

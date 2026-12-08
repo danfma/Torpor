@@ -81,8 +81,8 @@ internal static class ContextDiagnostics
 
     public static readonly DiagnosticDescriptor ParameterMatchesNoMember = new(
         "TORP0080",
-        "The parameter matches no mapped member",
-        "Parameter '{0}' of '{1}' matches no mapped member of '{2}', so it cannot be an equality filter; the members are: {3}; use [Query] or [Sql] for anything else",
+        "The parameter matches no mapped member, or not exactly one",
+        "Parameter '{0}' of '{1}' {2}, so it cannot be an equality filter; the members are: {3}; use [Query] or [Sql] for anything else",
         Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true
@@ -109,7 +109,7 @@ internal static class ContextDiagnostics
     public static readonly DiagnosticDescriptor UnusableAggregateName = new(
         "TORP0096",
         "The name given to an aggregate's repository cannot be used",
-        "{0} = \"{1}\" on [Aggregate(typeof({2}))] of '{3}' cannot name the {4}: {5}; remove it to get '{6}', or choose another name",
+        "{0} cannot name the {1} of '{2}' in '{3}': {4}; {5}",
         Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true

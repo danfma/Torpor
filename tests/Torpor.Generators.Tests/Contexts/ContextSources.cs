@@ -51,12 +51,20 @@ internal static class ContextSources
             private LazyRef<Customer, Guid> _customer;
             private readonly IList<OrderLine> _lines = new List<OrderLine>();
             private readonly IList<OrderEvent> _events = new List<OrderEvent>();
+            private readonly IList<OrderRemark> _remarks = new List<OrderRemark>();
+        }
+
+        public sealed class OrderRemark
+        {
+            private Guid _id;
+            private string _text = "";
         }
 
         public sealed class OrderLine
         {
             private Guid _id;
             private LazyRef<Order, Guid> _order;
+            private string _orderid = "";
         }
 
         public sealed class OrderEvent
@@ -126,6 +134,17 @@ internal static class ContextSources
                 ManyToOne<Customer?, Guid>("_customer");
                 OneToMany<OrderLine>("_lines").Inverse("_order").Cascade(Cascade.All | Cascade.DeleteOrphans);
                 OneToMany<OrderEvent>("_events").Inverse("_order").Cascade(Cascade.All);
+                OneToMany<OrderRemark>("_remarks").Key("order_id").Cascade(Cascade.All | Cascade.DeleteOrphans);
+            }
+        }
+
+        public sealed class OrderRemarkMapping : ClassMapping<OrderRemark>
+        {
+            public OrderRemarkMapping()
+            {
+                Table("order_remarks");
+                Id<Guid>("_id");
+                Field<string>("_text");
             }
         }
 
@@ -146,6 +165,10 @@ internal static class ContextSources
                 Table("order_lines");
                 Id<Guid>("_id");
                 ManyToOne<Order, Guid>("_order");
+
+                // Beside the key of the reference above, OrderId, this gives the columns a second
+                // member that differs from it only by case: Orderid.
+                Field<string>("_orderid").Column("order_code");
             }
         }
         """;

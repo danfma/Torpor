@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using Torpor.Generators.Mapping;
 using Torpor.Generators.Pipeline;
@@ -24,12 +25,23 @@ internal sealed record ContextEntity(
     EquatableArray<OwnedCollection> Collections
 )
 {
-    /// <summary>The column a parameter names, its exact name first and then ignoring case.</summary>
-    public ContextColumn? ColumnNamed(string parameter) =>
-        Columns.FirstOrDefault(column => column.Name == parameter)
-        ?? Columns.FirstOrDefault(column =>
-            string.Equals(column.Name, parameter, StringComparison.OrdinalIgnoreCase)
-        );
+    /// <summary>
+    /// The columns a parameter names: the one of exactly its name, or else every one of its name
+    /// ignoring case. More than one means the name is ambiguous; none, that it names no column.
+    /// </summary>
+    public IReadOnlyList<ContextColumn> ColumnsNamed(string parameter)
+    {
+        var exact = Columns.Where(column => column.Name == parameter).ToList();
+
+        return exact.Count == 1
+            ? exact
+            :
+            [
+                .. Columns.Where(column =>
+                    string.Equals(column.Name, parameter, StringComparison.OrdinalIgnoreCase)
+                ),
+            ];
+    }
 
     public static ContextEntity Of(EntityMap map)
     {
@@ -37,12 +49,6 @@ internal sealed record ContextEntity(
             physical.Member.CriteriaNameOf(physical.Column),
             physical.Column.CriteriaValueType,
             !physical.Member.IsGeneratedVersion
-        ));
-
-        var collections = map.Collections.Select(collection => new OwnedCollection(
-            collection.Name,
-            collection.ChildIdentity,
-            OwnedCollection.OwnsItsChildren(collection.Cascade)
         ));
 
         return new ContextEntity(
@@ -54,7 +60,7 @@ internal sealed record ContextEntity(
             map.QualifiedCriteriaType,
             map.EntityIsPublic && map.Identity.Columns[0].ValueIsPublic,
             EquatableArray.From(columns),
-            EquatableArray.From(collections)
+            EquatableArray.From(map.Collections.Select(OwnedCollection.Of))
         );
     }
 }

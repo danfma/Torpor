@@ -30,7 +30,7 @@ internal sealed record ContextSelection(
         }
 
         var aggregates = declaration.Aggregates.Select(aggregate =>
-            Select(aggregate, byIdentity, known)
+            AggregateOf(aggregate, byIdentity, known)
         );
 
         var mappedRows = declaration
@@ -48,7 +48,8 @@ internal sealed record ContextSelection(
         );
     }
 
-    private static SelectedAggregate Select(
+    /// <summary>An aggregate with its entity as the mappings know it, and the collection that owns that entity.</summary>
+    private static SelectedAggregate AggregateOf(
         AggregateDeclaration aggregate,
         Dictionary<string, KnownEntity> byIdentity,
         EquatableArray<KnownEntity> known
@@ -56,7 +57,7 @@ internal sealed record ContextSelection(
     {
         if (!byIdentity.TryGetValue(aggregate.EntityIdentity, out var entity))
         {
-            return new SelectedAggregate(aggregate, false, null, null, null);
+            return new SelectedAggregate(aggregate, false, null, null);
         }
 
         var owner = known
@@ -68,19 +69,17 @@ internal sealed record ContextSelection(
                         collection.OwnsChildren
                         && collection.ChildIdentity == aggregate.EntityIdentity
                     )
-                    .Select(collection => (Owner: candidate.Name, Collection: collection.Name))
+                    .Select(collection => new OwningCollection(
+                        candidate.Name,
+                        collection.Name,
+                        collection.OwnsKey
+                    ))
             )
-            .OrderBy(owning => owning.Owner, StringComparer.Ordinal)
+            .OrderByDescending(owning => owning.OwnsKey)
+            .ThenBy(owning => owning.Owner, StringComparer.Ordinal)
             .ThenBy(owning => owning.Collection, StringComparer.Ordinal)
-            .Select(owning => ((string Owner, string Collection)?)owning)
             .FirstOrDefault();
 
-        return new SelectedAggregate(
-            aggregate,
-            true,
-            entity.Entity,
-            owner?.Owner,
-            owner?.Collection
-        );
+        return new SelectedAggregate(aggregate, true, entity.Entity, owner);
     }
 }

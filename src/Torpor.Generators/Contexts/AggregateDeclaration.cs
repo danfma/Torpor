@@ -1,3 +1,5 @@
+using System;
+
 namespace Torpor.Generators.Contexts;
 
 /// <summary>
@@ -40,7 +42,7 @@ internal sealed record AggregateDeclaration(
     /// <summary>Whether a class name reads as a repository's: a stem, which names the entity, and the suffix.</summary>
     public static bool IsNamedAsARepository(string name) =>
         name.Length > RepositorySuffix.Length
-        && name.EndsWith(RepositorySuffix, System.StringComparison.Ordinal);
+        && name.EndsWith(RepositorySuffix, StringComparison.Ordinal);
 
     /// <summary>The entity a repository class is named after: <c>OrderRepository</c> gives <c>Order</c>.</summary>
     public static string EntityNamedBy(string repository) =>

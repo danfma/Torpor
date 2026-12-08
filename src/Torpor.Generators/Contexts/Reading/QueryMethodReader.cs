@@ -30,11 +30,6 @@ internal static class QueryMethodReader
             | SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier
     );
 
-    private static readonly SymbolDisplayFormat ShortFormat =
-        SymbolDisplayFormat.MinimallyQualifiedFormat.AddMiscellaneousOptions(
-            SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier
-        );
-
     public static QueryMethod Read(IMethodSymbol method, MethodDeclarationSyntax syntax)
     {
         var modifiers = syntax
@@ -75,7 +70,7 @@ internal static class QueryMethodReader
 
     private static QueryReturn ReturnOf(ITypeSymbol type, TypeSyntax syntax)
     {
-        var display = type.ToDisplayString(ShortFormat);
+        var display = type.ToDisplayString(DisplayFormats.Short);
         var anchor = SourceAnchor.Of(syntax);
 
         if (!IsGeneric(type, ContextNames.ValueTaskNamespace, ContextNames.ValueTaskTypeName))

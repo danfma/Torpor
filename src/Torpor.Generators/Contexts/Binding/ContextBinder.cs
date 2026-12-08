@@ -21,7 +21,7 @@ internal static class ContextBinder
                 ContextDiagnostics.NotAContextClass,
                 declaration.Class,
                 declaration.Name,
-                problem
+                ReasonOf(problem)
             );
 
             return new ContextBinding(null, [refusal]);
@@ -51,7 +51,7 @@ internal static class ContextBinder
             // already fails the build.
             if (aggregate.Entity is { } entity)
             {
-                repositories.Add(BindRepository(selection, aggregate.Declaration, entity));
+                repositories.Add(BindRepository(selection, aggregate, entity));
             }
         }
 
@@ -95,30 +95,49 @@ internal static class ContextBinder
 
     /// <summary>
     /// The repository of an accepted aggregate. A forwarder one of its queries declares again is
-    /// left out, so the query's refusal is the only error of the build.
+    /// left out, so the query's refusal is the only error of the build; the child of a collection
+    /// that owns its key gets no <c>Add</c>.
     /// </summary>
     private static BoundRepository BindRepository(
         ContextSelection selection,
-        AggregateDeclaration aggregate,
+        SelectedAggregate aggregate,
         ContextEntity entity
     )
     {
-        var part = selection.Declaration.Parts.FirstOrDefault(part =>
-            part.Name == aggregate.RepositoryName
+        var declaration = aggregate.Declaration;
+
+        var part = selection.Declaration.Parts.FirstOrDefault(candidate =>
+            candidate.Name == declaration.RepositoryName
         );
 
         var methods = part?.Methods ?? default;
-        var forwarders = RepositoryForwarders.Of(entity);
+        var forwarders = RepositoryForwarders.Of(entity, aggregate.Owner is not { OwnsKey: true });
         var queries = new SignatureQueryBinder(selection, entity, forwarders);
 
         return new BoundRepository(
-            aggregate.RepositoryName,
-            aggregate.PropertyName,
-            aggregate.FieldName,
+            declaration.RepositoryName,
+            declaration.PropertyName,
+            declaration.FieldName,
             entity,
             part?.Accessibility,
             [.. forwarders.Where(forwarder => !methods.Any(forwarder.IsRedeclaredBy))],
             [.. methods.Select(queries.Bind)]
         );
     }
+
+    /// <summary>The rule a class breaks, as TORP0072 says it.</summary>
+    private static string ReasonOf(ContextClassProblem problem) =>
+        problem.Kind switch
+        {
+            ContextClassProblemKind.NotPartial => "it is not partial",
+            ContextClassProblemKind.FileLocal => "it is a file-local type",
+            ContextClassProblemKind.Static => "it is static",
+            ContextClassProblemKind.Generic => "it is generic",
+            ContextClassProblemKind.NestedInATypeThatIsNotPartial =>
+                "it is nested in a type that is not partial",
+            ContextClassProblemKind.AnotherBaseClass =>
+                $"it has the base class '{problem.BaseClass}'",
+            ContextClassProblemKind.PrimaryConstructor => "it declares a primary constructor",
+            _ => "it declares a constructor taking ISession",
+        };
 }

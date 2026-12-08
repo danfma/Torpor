@@ -47,7 +47,7 @@ public sealed class AggregateNamingTests
         await Assert
             .That(diagnostic.GetMessage(CultureInfo.InvariantCulture))
             .IsEqualTo(
-                $"{named} = \"{value}\" on [Aggregate(typeof(Customer))] of 'Ledger' cannot name the {member}: it is not a C# identifier; remove it to get '{fallback}', or choose another name"
+                $"{named} = \"{value}\" cannot name the {member} of 'Customer' in 'Ledger': it is not a C# identifier; remove it to get '{fallback}', or choose another name"
             );
 
         await Assert
@@ -105,6 +105,73 @@ public sealed class AggregateNamingTests
         await Assert
             .That(ContextHarness.ContextSourceOf(run, "Ledger"))
             .DoesNotContain("global::Shop.Customer");
+
+        await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
+    }
+
+    [Test]
+    [Arguments(
+        "[Aggregate(typeof(Order))]\npublic sealed partial class Orders;",
+        "The default name 'Orders' cannot name the repository property of 'Order' in 'Orders': it is the name of the context; set Property = \"…\" on its [Aggregate]"
+    )]
+    [Arguments(
+        "[Aggregate(typeof(Order))]\npublic sealed partial class OrderRepository;",
+        "The default name 'OrderRepository' cannot name the repository class of 'Order' in 'OrderRepository': it is the name of the context; set Repository = \"…\" on its [Aggregate]"
+    )]
+    public async Task ADefaultNameTheContextCannotDeclareIsRefusedOnItsAttribute(
+        string declaration,
+        string message
+    )
+    {
+        var source = ContextSources.PersistenceFile(declaration);
+
+        var (_, output) = ContextHarness.Run(source);
+        var diagnostic = ContextHarness.Reported(source).Single();
+
+        await Assert.That(diagnostic.Id).IsEqualTo("TORP0096");
+        await Assert.That(diagnostic.GetMessage(CultureInfo.InvariantCulture)).IsEqualTo(message);
+
+        await Assert
+            .That(ContextHarness.TextAt(diagnostic, source))
+            .IsEqualTo("Aggregate(typeof(Order))");
+
+        await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
+    }
+
+    [Test]
+    public async Task ADefaultNameThatIsAMemberOfEveryContextIsRefused()
+    {
+        var source = ContextSources.PersistenceFile(
+            """
+            internal sealed class Equal
+            {
+                private int _id;
+            }
+
+            internal sealed class EqualMapping : Torpor.Mapping.ClassMapping<Equal>
+            {
+                public EqualMapping()
+                {
+                    Table("equals");
+                    Id<int>("_id");
+                }
+            }
+
+            [Aggregate(typeof(Equal))]
+            internal sealed partial class Ledger;
+            """
+        );
+
+        var (_, output) = ContextHarness.Run(source);
+        var diagnostic = ContextHarness.Reported(source).Single();
+
+        await Assert.That(diagnostic.Id).IsEqualTo("TORP0096");
+
+        await Assert
+            .That(diagnostic.GetMessage(CultureInfo.InvariantCulture))
+            .IsEqualTo(
+                "The default name 'Equals' cannot name the repository property of 'Equal' in 'Ledger': a session context already has a member named 'Equals'; set Property = \"…\" on its [Aggregate]"
+            );
 
         await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
     }

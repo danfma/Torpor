@@ -27,6 +27,10 @@ public sealed class ContextDiagnosticTests
         "public sealed partial class Ledger { public Ledger(ISession session, int size) { } }",
         "it declares a constructor taking ISession"
     )]
+    [Arguments(
+        "public sealed partial class Ledger { public Ledger(ISession? session) : base(session!) { } }",
+        "it declares a constructor taking ISession"
+    )]
     [Arguments("file sealed partial class Ledger;", "it is a file-local type")]
     [Arguments(
         "public sealed partial class Ledger(int size);",
@@ -255,6 +259,40 @@ public sealed class ContextDiagnosticTests
             .Contains("class OrderLineRepository");
 
         await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
+    }
+
+    [Test]
+    public async Task AChildOfACollectionThatOwnsItsKeyGetsARepositoryWithoutAdd()
+    {
+        var source = ChildSession("OrderRemark");
+
+        var (run, output) = ContextHarness.Run(source);
+        var generated = ContextHarness.ContextSourceOf(run, "Ledger");
+        var diagnostic = ContextHarness.Reported(source).Single();
+
+        // The session refuses at flush a child that is in no collection (ADR-0019), so the typed
+        // repository does not offer the call; the rest of it is there.
+        await Assert.That(diagnostic.Id).IsEqualTo("TORP0075");
+        await Assert.That(MessageOf(diagnostic)).Contains("the collection Order.Remarks (");
+        await Assert.That(generated).Contains("class OrderRemarkRepository");
+
+        await Assert
+            .That(generated)
+            .Contains("public void Delete(global::Shop.OrderRemark entity)");
+
+        await Assert.That(generated).Contains("public global::Shop.OrderRemark? Get(");
+        await Assert.That(generated).DoesNotContain("public void Add(");
+        await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
+    }
+
+    [Test]
+    public async Task AChildOfAnInverseCollectionKeepsAdd()
+    {
+        var (run, _) = ContextHarness.Run(ChildSession("OrderLine"));
+
+        await Assert
+            .That(ContextHarness.ContextSourceOf(run, "Ledger"))
+            .Contains("public void Add(global::Shop.OrderLine entity)");
     }
 
     [Test]

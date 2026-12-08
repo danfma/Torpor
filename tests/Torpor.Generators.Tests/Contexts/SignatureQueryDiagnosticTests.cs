@@ -208,6 +208,86 @@ public sealed class SignatureQueryDiagnosticTests
     }
 
     [Test]
+    public async Task TwoParametersThatNameOneMemberAreRefusedOnTheSecond()
+    {
+        const string declaration =
+            "public partial ValueTask<long> Tally(OrderStatus status, OrderStatus Status);";
+
+        var (diagnostics, source, output) = Run(declaration);
+        var diagnostic = diagnostics.Single();
+
+        await Assert.That(diagnostic.Id).IsEqualTo("TORP0080");
+
+        await Assert
+            .That(MessageOf(diagnostic))
+            .IsEqualTo(
+                $"Parameter 'Status' of 'Tally' matches the member 'Status' of 'Order', as parameter 'status' does, so it cannot be an equality filter; the members are: {OrderMembers}; use [Query] or [Sql] for anything else"
+            );
+
+        await Assert.That(TextAt(diagnostic, declaration)).IsEqualTo("OrderStatus Status");
+
+        await Assert
+            .That(ContextHarness.ImplementationOf(source, "Tally"))
+            .Contains(Refusal("Tally"));
+
+        await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
+    }
+
+    [Test]
+    [Arguments("string orderid", "TORP0080", "")]
+    [Arguments("string Orderid", "", "OrderLineColumns.Orderid.Eq(@Orderid)")]
+    [Arguments("Guid OrderId", "", "OrderLineColumns.OrderId.Eq(@OrderId)")]
+    public async Task AParameterThatMatchesTwoMembersOnlyByIgnoringCaseIsRefused(
+        string parameter,
+        string reported,
+        string filter
+    )
+    {
+        // A mapping refuses two members that differ only by case (TORP0008), but the key of a
+        // reference is named by the columns alone, so OrderId and Orderid can stand side by side.
+        var source = ContextSources.PersistenceFile(
+            $$"""
+            #pragma warning disable TORP0075
+            [Aggregate(typeof(OrderLine))]
+            #pragma warning restore TORP0075
+            public sealed partial class Ledger
+            {
+                public sealed partial class OrderLineRepository
+                {
+                    public partial ValueTask<long> Tally({{parameter}});
+                }
+            }
+            """
+        );
+
+        var (run, output) = ContextHarness.Run(source);
+        var generated = ContextHarness.ContextSourceOf(run, "Ledger");
+
+        var diagnostics = ContextHarness
+            .Reported(source)
+            .Where(diagnostic => diagnostic.Id != "TORP0075")
+            .ToList();
+
+        await Assert
+            .That(string.Join(",", diagnostics.Select(diagnostic => diagnostic.Id)))
+            .IsEqualTo(reported);
+
+        await Assert
+            .That(string.Join("|", diagnostics.Select(MessageOf)))
+            .IsEqualTo(
+                reported.Length == 0
+                    ? ""
+                    : "Parameter 'orderid' of 'Tally' matches the members OrderId and Orderid of 'OrderLine', which differ only by case, so it cannot be an equality filter; the members are: Id, OrderId, Orderid; use [Query] or [Sql] for anything else"
+            );
+
+        await Assert
+            .That(ContextHarness.ImplementationOf(generated, "Tally"))
+            .Contains(filter.Length == 0 ? "was not generated" : filter);
+
+        await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
+    }
+
+    [Test]
     [Arguments("int quantity")]
     [Arguments("int weight")]
     [Arguments("byte priority")]

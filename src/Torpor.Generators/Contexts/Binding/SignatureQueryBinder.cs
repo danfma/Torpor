@@ -62,7 +62,7 @@ internal sealed class SignatureQueryBinder
         var values = method.Parameters.Where(parameter => !parameter.IsCancellationToken).ToList();
 
         var refusals = values
-            .Select(parameter => RefusalOf(method, parameter))
+            .Select((parameter, index) => RefusalOf(method, parameter, values.Take(index)))
             .Prepend(ResultRefusalOf(method))
             .Prepend(DeclarationRefusalOf(method))
             .OfType<ContextDiagnostic>()
@@ -75,7 +75,7 @@ internal sealed class SignatureQueryBinder
 
         var filters = values
             .Select(parameter =>
-                _entity.ColumnNamed(parameter.Name) is { } column
+                ColumnOf(parameter) is { } column
                     ? new EqualityFilter(column.Name, parameter.Name)
                     : null
             )
@@ -89,6 +89,10 @@ internal sealed class SignatureQueryBinder
 
         return new BoundQuery(method, new SignatureQuery(method.Return.Shape, filters, token), []);
     }
+
+    /// <summary>The one column a parameter names, or <see langword="null"/> when it names none or more than one.</summary>
+    private ContextColumn? ColumnOf(QueryParameter parameter) =>
+        _entity.ColumnsNamed(parameter.Name) is { Count: 1 } columns ? columns[0] : null;
 
     /// <summary>TORP0077: the first rule of a repository query the declaration breaks.</summary>
     private ContextDiagnostic? DeclarationRefusalOf(QueryMethod method) =>
@@ -158,22 +162,48 @@ internal sealed class SignatureQueryBinder
         );
     }
 
-    /// <summary>Why a value parameter cannot be an equality filter (TORP0080, TORP0082 or TORP0081), or <see langword="null"/>.</summary>
-    private ContextDiagnostic? RefusalOf(QueryMethod method, QueryParameter parameter)
+    /// <summary>
+    /// Why a value parameter cannot be an equality filter, or <see langword="null"/>: it names no
+    /// member, more than one, or the member a parameter before it names (TORP0080); the member
+    /// cannot be compared (TORP0082); its type does not compare with the member's (TORP0081).
+    /// </summary>
+    private ContextDiagnostic? RefusalOf(
+        QueryMethod method,
+        QueryParameter parameter,
+        IEnumerable<QueryParameter> before
+    )
     {
-        if (_entity.ColumnNamed(parameter.Name) is not { } column)
-        {
-            var members = _entity
-                .Columns.Where(candidate => candidate.IsComparable)
-                .Select(candidate => candidate.Name);
+        var candidates = _entity.ColumnsNamed(parameter.Name);
 
-            return ContextDiagnostic.Of(
-                ContextDiagnostics.ParameterMatchesNoMember,
-                parameter.Span,
-                parameter.Name,
-                method.Name,
-                _entity.Name,
-                string.Join(", ", members)
+        if (candidates.Count == 0)
+        {
+            return NoSingleMember(
+                method,
+                parameter,
+                $"matches no mapped member of '{_entity.Name}'"
+            );
+        }
+
+        if (candidates.Count > 1)
+        {
+            var names = string.Join(" and ", candidates.Select(candidate => candidate.Name));
+
+            return NoSingleMember(
+                method,
+                parameter,
+                $"matches the members {names} of '{_entity.Name}', which differ only by case"
+            );
+        }
+
+        var column = candidates[0];
+        var earlier = before.FirstOrDefault(other => ColumnOf(other) == column);
+
+        if (earlier is not null)
+        {
+            return NoSingleMember(
+                method,
+                parameter,
+                $"matches the member '{column.Name}' of '{_entity.Name}', as parameter '{earlier.Name}' does"
             );
         }
 
@@ -206,5 +236,26 @@ internal sealed class SignatureQueryBinder
                 column.Name,
                 column.ComparedTypeDisplay
             );
+    }
+
+    /// <summary>TORP0080: the parameter does not name exactly one member that no other parameter names.</summary>
+    private ContextDiagnostic NoSingleMember(
+        QueryMethod method,
+        QueryParameter parameter,
+        string reason
+    )
+    {
+        var members = _entity
+            .Columns.Where(candidate => candidate.IsComparable)
+            .Select(candidate => candidate.Name);
+
+        return ContextDiagnostic.Of(
+            ContextDiagnostics.ParameterMatchesNoMember,
+            parameter.Span,
+            parameter.Name,
+            method.Name,
+            reason,
+            string.Join(", ", members)
+        );
     }
 }

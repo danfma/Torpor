@@ -6,6 +6,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Torpor.Generators.Pipeline;
+using Torpor.Layout;
 
 namespace Torpor.Generators.Mapping.Reading;
 
@@ -20,7 +21,8 @@ internal sealed class MappingReader
     private const string GeneratedVersionColumn = "xmin";
 
     /// <summary><c>Cascade.All | Cascade.DeleteOrphans</c> as the integer of its flags: the only cascade of a key-owning collection (ADR-0019, Decision 4).</summary>
-    private const int KeyOwningCascade = 0b111;
+    private const int KeyOwningCascade =
+        CascadeFlags.Persist | CascadeFlags.Remove | CascadeFlags.DeleteOrphans;
 
     private static readonly HashSet<string> SystemColumns = new(
         ["xmin", "xmax", "cmin", "cmax", "ctid", "tableoid"],
@@ -686,7 +688,8 @@ internal sealed class MappingReader
     /// </summary>
     private int? CascadeOf(DslCall modifier, string collection)
     {
-        const int DefinedStyles = 0b111;
+        const int DefinedStyles =
+            CascadeFlags.Persist | CascadeFlags.Remove | CascadeFlags.DeleteOrphans;
 
         var argument = DslArgument.For(modifier.Call, modifier.Method, TorporNames.StylesParameter);
 

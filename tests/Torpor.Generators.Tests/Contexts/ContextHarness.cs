@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 using Microsoft.CodeAnalysis;
@@ -52,13 +53,18 @@ internal static class ContextHarness
 
     /// <summary>The generated source of a context, or an empty text when none was generated.</summary>
     public static string ContextSourceOf(GeneratorRunResult result, string context) =>
-        result
-            .GeneratedSources.Where(source =>
-                source.HintName.EndsWith(context + ContextHintSuffix, StringComparison.Ordinal)
-            )
-            .Select(source => source.SourceText.ToString())
-            .SingleOrDefault()
-        ?? "";
+        ContextSourcesOf(result, context).SingleOrDefault() ?? "";
+
+    /// <summary>The generated sources of every context of a name, in whatever type it is nested.</summary>
+    public static List<string> ContextSourcesOf(GeneratorRunResult result, string context) =>
+        [
+            .. result
+                .GeneratedSources.Where(source =>
+                    source.HintName.EndsWith(ContextHintSuffix, StringComparison.Ordinal)
+                    && NameIn(source.HintName) == context
+                )
+                .Select(source => source.SourceText.ToString()),
+        ];
 
     /// <summary>The result of a second run, after <paramref name="edited"/> replaced <paramref name="original"/>.</summary>
     public static GeneratorRunResult RunAfterEdit(Compilation original, Compilation edited)
@@ -186,10 +192,16 @@ internal static class ContextHarness
         };
 
     /// <summary>
-    /// The class name in a context's hint name: <c>Shop.Persistence.Ledger.Context.g.cs</c> and
-    /// <c>Shop.Persistence.Modules+Ledger.Context.g.cs</c> give <c>Ledger</c>.
+    /// The class name in a context's hint name: <c>Shop.Persistence.Ledger-1f3a9c20.Context.g.cs</c>
+    /// and <c>Shop.Persistence.Modules+Ledger-77b0e4d1.Context.g.cs</c> give <c>Ledger</c>.
     /// </summary>
-    private static string NameIn(string hintName) => hintName.Split('.', '+')[^4];
+    private static string NameIn(string hintName)
+    {
+        var qualified = hintName[..^ContextHintSuffix.Length];
+        var readable = qualified[..qualified.LastIndexOf('-')];
+
+        return readable.Split('.', '+')[^1];
+    }
 
     private static void ThrowIfTheGeneratorThrew(GeneratorRunResult result)
     {

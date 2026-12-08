@@ -73,7 +73,7 @@ TORP0076 | Torpor.Context | Error | The repository is of an entity that is not a
 TORP0077 | Torpor.Context | Error | The method cannot be a repository query
 TORP0078 | Torpor.Context | Error | The return type is not one a repository query produces
 TORP0079 | Torpor.Context | Error | The query returns another entity than the one it reads
-TORP0080 | Torpor.Context | Error | The parameter matches no mapped member
+TORP0080 | Torpor.Context | Error | The parameter matches no mapped member, or not exactly one
 TORP0081 | Torpor.Context | Error | The parameter's type does not compare with the member
 TORP0082 | Torpor.Context | Error | The member cannot be compared
 TORP0096 | Torpor.Context | Error | The name given to an aggregate's repository cannot be used
