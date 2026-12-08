@@ -1,104 +1,28 @@
+using System.Linq;
 using Torpor.Generators.Contexts.Binding;
-using Torpor.Generators.Contexts.Reading;
 using Torpor.Generators.Emission;
 
 namespace Torpor.Generators.Contexts.Emission;
 
 /// <summary>
-/// Emits the repository of one aggregate, nested in its context: the typed forwarders to the
-/// session (ADR-0023, Decision 3) and the queries its partial methods declare. The identifier type
-/// is the mapping's, so a call with another type does not compile.
+/// Emits the repository of one aggregate, nested in its context: its constructor, the session it
+/// forwards to, its forwarders (ADR-0023, Decision 3) and the queries its partial methods declare.
 /// </summary>
 internal static class RepositoryEmitter
 {
-    private const string ValueTask = "global::System.Threading.Tasks.ValueTask";
-
-    private const string Token =
-        "global::System.Threading.CancellationToken cancellationToken = default";
-
     public static void Write(
         CodeWriter code,
         ContextDeclaration context,
         BoundRepository repository
     )
     {
-        var entity = repository.Entity.Type;
-        var id = repository.Entity.IdType;
-        var keys = $"<{entity}, {id}>";
-        var fetch = $"global::Torpor.Sessions.Associations.Association<{entity}> fetch";
+        WriteHeader(code, repository);
+        WriteSession(code, repository);
 
-        // A part declared by the user decides the accessibility, and documents the class.
-        if (repository.DeclaredAccessibility is null)
+        foreach (var forwarder in repository.Forwarders)
         {
-            code.Line(
-                $"/// <summary>The typed repository of {repository.Entity.Name}, over the session of its context.</summary>"
-            );
-
-            code.Open($"{repository.Accessibility} sealed partial class {repository.ClassName}");
+            WriteForwarder(code, forwarder);
         }
-        else
-        {
-            code.Open($"sealed partial class {repository.ClassName}");
-        }
-
-        code.Line(GeneratedSyntax.Attribute);
-
-        code.Line(
-            $"internal {repository.ClassName}({ContextNames.Session} session) => Session = session;"
-        );
-
-        Member(
-            code,
-            "Gets the session of the context: the way to the rest of the session API.",
-            $"public {ContextNames.Session} Session {{ get; }}"
-        );
-
-        Member(
-            code,
-            "Gets an entity by its identifier, as ISession.Get does.",
-            $"public {entity}? Get({id} id) =>",
-            $"Session.Get{keys}(id);"
-        );
-
-        Member(
-            code,
-            "Gets an entity by its identifier asynchronously, as ISession.GetAsync does.",
-            $"public {ValueTask}<{entity}?> GetAsync({id} id, {Token}) =>",
-            $"Session.GetAsync{keys}(id, cancellationToken);"
-        );
-
-        Member(
-            code,
-            "Gets an entity by its identifier with one association loaded, as ISession.Get does.",
-            $"public {entity}? Get({id} id, {fetch}) =>",
-            $"Session.Get{keys}(id, fetch);"
-        );
-
-        Member(
-            code,
-            "Gets an entity by its identifier with one association loaded, asynchronously, as ISession.GetAsync does.",
-            $"public {ValueTask}<{entity}?> GetAsync({id} id, {fetch}, {Token}) =>",
-            $"Session.GetAsync{keys}(id, fetch, cancellationToken);"
-        );
-
-        Member(
-            code,
-            "Tracks a new entity so the next flush inserts it, as ISession.Add does.",
-            $"public void Add({entity} entity) => Session.Add<{entity}>(entity);"
-        );
-
-        Member(
-            code,
-            "Marks an entity for deletion, as ISession.Delete does.",
-            $"public void Delete({entity} entity) => Session.Delete<{entity}>(entity);"
-        );
-
-        Member(
-            code,
-            "Creates a typed criteria query of the entity, as ISession.Query does.",
-            $"public global::Torpor.Sessions.Queries.Criteria.ICriteria<{entity}> Query() =>",
-            $"Session.Query<{entity}>();"
-        );
 
         foreach (var query in repository.Queries)
         {
@@ -110,17 +34,67 @@ internal static class RepositoryEmitter
         code.Close();
     }
 
-    /// <summary>A documented generated member: its summary, the attribute, its header and, when it has one, its body on the next line.</summary>
-    private static void Member(CodeWriter code, string summary, string header, string? body = null)
+    /// <summary>
+    /// The class header. A part declared by the user decides the accessibility and documents the
+    /// class, so the generated part states neither.
+    /// </summary>
+    private static void WriteHeader(CodeWriter code, BoundRepository repository)
     {
-        code.Line();
-        code.Line($"/// <summary>{summary}</summary>");
-        code.Line(GeneratedSyntax.Attribute);
-        code.Line(header);
-
-        if (body is not null)
+        if (repository.DeclaredAccessibility is not null)
         {
-            code.Line("    " + body);
+            code.Open($"sealed partial class {GeneratedSyntax.Identifier(repository.ClassName)}");
+
+            return;
         }
+
+        code.Line(
+            $"/// <summary>The typed repository of {repository.Entity.Name}, over the session of its context.</summary>"
+        );
+
+        code.Open(
+            $"{repository.Accessibility} sealed partial class {GeneratedSyntax.Identifier(repository.ClassName)}"
+        );
+    }
+
+    /// <summary>The constructor the context calls, and the session it gives.</summary>
+    private static void WriteSession(CodeWriter code, BoundRepository repository)
+    {
+        var property = ContextNames.SessionProperty;
+
+        code.Line(GeneratedSyntax.Attribute);
+
+        code.Line(
+            $"internal {GeneratedSyntax.Identifier(repository.ClassName)}({ContextNames.Session} session) => {property} = session;"
+        );
+
+        code.Line();
+
+        code.Line(
+            "/// <summary>Gets the session of the context: the way to the rest of the session API.</summary>"
+        );
+
+        code.Line(GeneratedSyntax.Attribute);
+        code.Line($"public {ContextNames.Session} {property} {{ get; }}");
+    }
+
+    /// <summary>A forwarder: the session member of its name, closed over its type arguments, given its parameters in order.</summary>
+    private static void WriteForwarder(CodeWriter code, Forwarder forwarder)
+    {
+        var parameters = forwarder.Parameters.Select(parameter =>
+            $"{parameter.Type} {parameter.Name}{(parameter.IsOptional ? " = default" : "")}"
+        );
+
+        var arguments = forwarder.Parameters.Select(parameter => parameter.Name);
+        var closed = $"{forwarder.Name}<{string.Join(", ", forwarder.TypeArguments)}>";
+
+        code.Line();
+        code.Line($"/// <summary>{forwarder.Summary}</summary>");
+        code.Line(GeneratedSyntax.Attribute);
+
+        code.Line(
+            $"public {forwarder.ReturnType} {forwarder.Name}({string.Join(", ", parameters)}) =>"
+        );
+
+        code.Line($"    {ContextNames.SessionProperty}.{closed}({string.Join(", ", arguments)});");
     }
 }

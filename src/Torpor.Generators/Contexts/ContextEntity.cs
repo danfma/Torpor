@@ -7,7 +7,8 @@ namespace Torpor.Generators.Contexts;
 
 /// <summary>
 /// What a context needs of one mapped entity, by value so the pipeline can cache it: its type, its
-/// identifier type, the generated <c>&lt;Stem&gt;Columns</c> class and its members, and the
+/// identifier type (as generated code names it and as the CLR identifies it), the generated
+/// <c>&lt;Stem&gt;Columns</c> class and its members, and the
 /// collections it owns. Built from the mapping generator's own <see cref="EntityMap"/>, because a
 /// generator never sees another generator's output (ADR-0023, S3).
 /// </summary>
@@ -16,6 +17,7 @@ internal sealed record ContextEntity(
     string Type,
     string Name,
     string IdType,
+    string IdIdentity,
     string ColumnsType,
     bool IsPublic,
     EquatableArray<ContextColumn> Columns,
@@ -48,6 +50,7 @@ internal sealed record ContextEntity(
             map.EntityType,
             map.EntityName,
             map.Identity.FieldType,
+            map.IdIdentity,
             map.QualifiedCriteriaType,
             map.EntityIsPublic && map.Identity.Columns[0].ValueIsPublic,
             EquatableArray.From(columns),

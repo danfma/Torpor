@@ -1,129 +1,155 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
-using Microsoft.CodeAnalysis;
-using Torpor.Generators.Pipeline;
 
 namespace Torpor.Generators.Contexts.Binding;
 
 /// <summary>
 /// Binds the partial methods of one repository as signature queries (ADR-0023, Decisions 4 and 5):
 /// every value parameter names a member of the entity's columns and is an equality filter, a
-/// <c>CancellationToken</c> is passed on, and the return type decides the result. A method with a
-/// problem has no plan; its problems accumulate, so one build shows them all.
+/// <c>CancellationToken</c> is passed on, and the return type decides the result. Everything a
+/// method breaks is found, so one build shows it all; a method that breaks anything has no plan.
 /// </summary>
 internal sealed class SignatureQueryBinder
 {
-    private readonly List<ContextDiagnostic> _diagnostics;
     private readonly ContextSelection _selection;
     private readonly ContextEntity _entity;
+
+    /// <summary>
+    /// Why a declaration cannot be a repository query (TORP0077), in the order the message lists
+    /// the rules: the first that gives a reason speaks.
+    /// </summary>
+    private readonly Func<QueryMethod, string?>[] _declarationRules;
 
     public SignatureQueryBinder(
         ContextSelection selection,
         ContextEntity entity,
-        List<ContextDiagnostic> diagnostics
+        IReadOnlyList<Forwarder> forwarders
     )
     {
         _selection = selection;
         _entity = entity;
-        _diagnostics = diagnostics;
+
+        _declarationRules =
+        [
+            static method => method.IsGeneric ? "it is generic" : null,
+            static method => method.ReturnsByReference ? "it returns by reference" : null,
+            static method =>
+                method
+                    .Parameters.Where(parameter => parameter.IsByReference)
+                    .Select(parameter => $"parameter '{parameter.Name}' is ref, in or out")
+                    .FirstOrDefault(),
+            static method =>
+                method.Parameters.Count(parameter => parameter.IsCancellationToken) > 1
+                    ? "it has two CancellationToken parameters"
+                    : null,
+            method =>
+                forwarders
+                    .Where(forwarder => forwarder.IsRedeclaredBy(method))
+                    .Select(forwarder =>
+                        $"it has the name and the parameters of the generated member '{forwarder.Display}'"
+                    )
+                    .FirstOrDefault(),
+            static method =>
+                method.Name == ContextNames.SessionProperty
+                    ? $"it has the name of the generated property '{ContextNames.SessionProperty}'"
+                    : null,
+        ];
     }
 
     public BoundQuery Bind(QueryMethod method)
     {
-        var reported = _diagnostics.Count;
+        var values = method.Parameters.Where(parameter => !parameter.IsCancellationToken).ToList();
 
-        CheckDeclaration(method);
-        CheckResult(method);
-
-        var filters = method
-            .Parameters.Where(parameter => !parameter.IsCancellationToken)
-            .Select(parameter => FilterOf(method, parameter))
-            .OfType<EqualityFilter>()
+        var refusals = values
+            .Select(parameter => RefusalOf(method, parameter))
+            .Prepend(ResultRefusalOf(method))
+            .Prepend(DeclarationRefusalOf(method))
+            .OfType<ContextDiagnostic>()
             .ToList();
 
-        if (_diagnostics.Count > reported)
+        if (refusals.Count > 0)
         {
-            return new BoundQuery(method, null);
+            return new BoundQuery(method, null, refusals);
         }
+
+        var filters = values
+            .Select(parameter =>
+                _entity.ColumnNamed(parameter.Name) is { } column
+                    ? new EqualityFilter(column.Name, parameter.Name)
+                    : null
+            )
+            .OfType<EqualityFilter>()
+            .ToList();
 
         var token = method
             .Parameters.Where(parameter => parameter.IsCancellationToken)
             .Select(parameter => parameter.Name)
             .FirstOrDefault();
 
-        return new BoundQuery(method, new SignatureQuery(method.Return.Shape, filters, token));
+        return new BoundQuery(method, new SignatureQuery(method.Return.Shape, filters, token), []);
     }
 
     /// <summary>TORP0077: the first rule of a repository query the declaration breaks.</summary>
-    private void CheckDeclaration(QueryMethod method)
-    {
-        var byReference = method.Parameters.FirstOrDefault(parameter => parameter.IsByReference);
-
-        var problem =
-            method.IsStatic ? "it is static"
-            : method.IsGeneric ? "it is generic"
-            : byReference is not null ? $"parameter '{byReference.Name}' is ref, in or out"
-            : method.Parameters.Count(parameter => parameter.IsCancellationToken) > 1
-                ? "it has two CancellationToken parameters"
-            : null;
-
-        if (problem is not null)
-        {
-            Report(ContextDiagnostics.NotARepositoryQuery, method.Identifier, method.Name, problem);
-        }
-    }
+    private ContextDiagnostic? DeclarationRefusalOf(QueryMethod method) =>
+        _declarationRules
+            .Select(rule => rule(method))
+            .OfType<string>()
+            .Select(reason =>
+                ContextDiagnostic.Of(
+                    ContextDiagnostics.NotARepositoryQuery,
+                    method.Identifier,
+                    method.Name,
+                    reason
+                )
+            )
+            .FirstOrDefault();
 
     /// <summary>TORP0078 and TORP0079: the return type is one a signature query produces, of the repository's entity.</summary>
-    private void CheckResult(QueryMethod method)
+    private ContextDiagnostic? ResultRefusalOf(QueryMethod method)
     {
         var result = method.Return;
         var entity = _entity.Name;
 
         if (result.Shape is ReturnShape.Count or ReturnShape.Exists)
         {
-            return;
+            return null;
         }
 
-        var returnsItsEntity =
-            result.Shape != ReturnShape.Unsupported && result.RowIdentity == _entity.Identity;
+        var returnsRows = result.Shape != ReturnShape.Unsupported;
+        var returnsItsEntity = returnsRows && result.RowIdentity == _entity.Identity;
 
         if (returnsItsEntity && result.Shape != ReturnShape.Oblivious)
         {
-            return;
+            return null;
         }
 
         if (returnsItsEntity)
         {
-            Report(
+            return ContextDiagnostic.Of(
                 ContextDiagnostics.UnsupportedQueryResult,
                 result.Type,
                 method.Name,
                 result.Display,
                 $" where nullable reference types are disabled; enable them and return {entity}? (zero or one) or {entity} (exactly one)"
             );
-
-            return;
         }
 
         var returnsAnotherEntity =
-            result.Shape != ReturnShape.Unsupported
-            && result.RowIdentity is { } row
-            && _selection.MappedRows.Contains(row);
+            returnsRows && result.RowIdentity is { } row && _selection.MappedRows.Contains(row);
 
-        if (returnsAnotherEntity)
+        if (returnsAnotherEntity && result.RowName is { } rows)
         {
-            Report(
+            return ContextDiagnostic.Of(
                 ContextDiagnostics.ResultOfAnotherEntity,
                 result.Type,
                 method.Name,
-                result.RowName!,
+                rows,
                 entity
             );
-
-            return;
         }
 
-        Report(
+        return ContextDiagnostic.Of(
             ContextDiagnostics.UnsupportedQueryResult,
             result.Type,
             method.Name,
@@ -132,8 +158,8 @@ internal sealed class SignatureQueryBinder
         );
     }
 
-    /// <summary>The equality filter of a value parameter, or <see langword="null"/> with TORP0080, TORP0081 or TORP0082.</summary>
-    private EqualityFilter? FilterOf(QueryMethod method, QueryParameter parameter)
+    /// <summary>Why a value parameter cannot be an equality filter (TORP0080, TORP0082 or TORP0081), or <see langword="null"/>.</summary>
+    private ContextDiagnostic? RefusalOf(QueryMethod method, QueryParameter parameter)
     {
         if (_entity.ColumnNamed(parameter.Name) is not { } column)
         {
@@ -141,7 +167,7 @@ internal sealed class SignatureQueryBinder
                 .Columns.Where(candidate => candidate.IsComparable)
                 .Select(candidate => candidate.Name);
 
-            Report(
+            return ContextDiagnostic.Of(
                 ContextDiagnostics.ParameterMatchesNoMember,
                 parameter.Span,
                 parameter.Name,
@@ -149,21 +175,17 @@ internal sealed class SignatureQueryBinder
                 _entity.Name,
                 string.Join(", ", members)
             );
-
-            return null;
         }
 
         if (!column.IsComparable)
         {
-            Report(
+            return ContextDiagnostic.Of(
                 ContextDiagnostics.MemberCannotBeCompared,
                 parameter.Span,
                 $"Parameter '{parameter.Name}'",
                 column.Name,
                 "it is a database-generated version (ADR-0016)"
             );
-
-            return null;
         }
 
         var compares =
@@ -173,9 +195,9 @@ internal sealed class SignatureQueryBinder
                 || NumericConversions.IsImplicit(parameter.Type, column.ComparedType)
             );
 
-        if (!compares)
-        {
-            Report(
+        return compares
+            ? null
+            : ContextDiagnostic.Of(
                 ContextDiagnostics.ParameterTypeDoesNotCompare,
                 parameter.Span,
                 parameter.Name,
@@ -184,17 +206,5 @@ internal sealed class SignatureQueryBinder
                 column.Name,
                 column.ComparedTypeDisplay
             );
-
-            return null;
-        }
-
-        return new EqualityFilter(column.Name, parameter.Name);
     }
-
-    private void Report(
-        DiagnosticDescriptor descriptor,
-        SourceAnchor anchor,
-        params string[] arguments
-    ) =>
-        _diagnostics.Add(new ContextDiagnostic(descriptor, anchor, EquatableArray.From(arguments)));
 }

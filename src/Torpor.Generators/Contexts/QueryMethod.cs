@@ -11,8 +11,8 @@ internal sealed record QueryMethod(
     string Name,
     string Modifiers,
     string Signature,
-    bool IsStatic,
     bool IsGeneric,
+    bool ReturnsByReference,
     QueryReturn Return,
     EquatableArray<QueryParameter> Parameters,
     SourceAnchor Identifier

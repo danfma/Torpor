@@ -66,14 +66,19 @@ internal static class ClrIdentity
 
     private static void AppendNamed(StringBuilder key, INamedTypeSymbol type)
     {
-        if (type.ContainingType is { } container)
+        if (type.ContainingType is { } outer)
         {
-            Append(key, container);
+            Append(key, outer);
             key.Append('+').Append(type.MetadataName);
         }
         else
         {
-            key.Append(type.ContainingNamespace.ToDisplayString()).Append('.');
+            // The type argument an unbound generic leaves out (List<>) has no namespace.
+            if (type.ContainingNamespace is { } container)
+            {
+                key.Append(container.ToDisplayString()).Append('.');
+            }
+
             key.Append(type.MetadataName);
         }
 

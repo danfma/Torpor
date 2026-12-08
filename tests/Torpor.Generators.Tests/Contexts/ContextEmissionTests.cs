@@ -96,11 +96,13 @@ public sealed class ContextEmissionTests
 
                         /// <summary>Tracks a new entity so the next flush inserts it, as ISession.Add does.</summary>
                         {{Generated}}
-                        public void Add(global::Shop.Order entity) => Session.Add<global::Shop.Order>(entity);
+                        public void Add(global::Shop.Order entity) =>
+                            Session.Add<global::Shop.Order>(entity);
 
                         /// <summary>Marks an entity for deletion, as ISession.Delete does.</summary>
                         {{Generated}}
-                        public void Delete(global::Shop.Order entity) => Session.Delete<global::Shop.Order>(entity);
+                        public void Delete(global::Shop.Order entity) =>
+                            Session.Delete<global::Shop.Order>(entity);
 
                         /// <summary>Creates a typed criteria query of the entity, as ISession.Query does.</summary>
                         {{Generated}}
@@ -140,11 +142,13 @@ public sealed class ContextEmissionTests
 
                         /// <summary>Tracks a new entity so the next flush inserts it, as ISession.Add does.</summary>
                         {{Generated}}
-                        public void Add(global::Shop.Customer entity) => Session.Add<global::Shop.Customer>(entity);
+                        public void Add(global::Shop.Customer entity) =>
+                            Session.Add<global::Shop.Customer>(entity);
 
                         /// <summary>Marks an entity for deletion, as ISession.Delete does.</summary>
                         {{Generated}}
-                        public void Delete(global::Shop.Customer entity) => Session.Delete<global::Shop.Customer>(entity);
+                        public void Delete(global::Shop.Customer entity) =>
+                            Session.Delete<global::Shop.Customer>(entity);
 
                         /// <summary>Creates a typed criteria query of the entity, as ISession.Query does.</summary>
                         {{Generated}}

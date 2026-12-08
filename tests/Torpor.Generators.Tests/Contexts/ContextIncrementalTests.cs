@@ -222,6 +222,33 @@ public sealed class ContextIncrementalTests
     }
 
     [Test]
+    public async Task ADiagnosticOfARepositoryPartInAnotherFileFollowsAnEditOfThatFile()
+    {
+        var part = ContextSources.OrderRepositoryPart(
+            "public partial ValueTask<long> Tally(string colour);"
+        );
+
+        var compilation = ContextHarness.Compilation(ContextSources.TradingSession, part);
+        var edited = ContextHarness.WithFile(compilation, 2, part + "\n// edited\n");
+
+        var result = ContextHarness.RunAfterEdit(compilation, edited);
+        var diagnostic = result.Diagnostics.Single();
+        var location = diagnostic.Location;
+
+        // Nothing the declaration holds as text changed: only the tree of the part's file did, and
+        // the attribute's file is untouched.
+        await Assert.That(diagnostic.Id).IsEqualTo("TORP0080");
+        await Assert.That(edited.SyntaxTrees.ElementAt(2)).IsSameReferenceAs(location.SourceTree);
+
+        await Assert
+            .That(location.SourceTree!.GetText().ToString(location.SourceSpan))
+            .IsEqualTo("string colour");
+
+        await Assert.That(ReasonsOf(result, ContextPipeline.ReadStep)).IsEqualTo(Modified);
+        await Assert.That(ReasonsOf(result, ContextPipeline.FileStep)).IsEqualTo(Unchanged);
+    }
+
+    [Test]
     public async Task AnUnrelatedFileLeavesADiagnosticCachedInATreeTheCompilationStillHolds()
     {
         var compilation = ContextHarness.Compilation(ListedChild);

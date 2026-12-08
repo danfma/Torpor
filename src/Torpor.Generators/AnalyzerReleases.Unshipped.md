@@ -67,7 +67,7 @@ TORP0062 | Torpor.Mapping | Error | A key-owning OneToMany must cascade All and 
 TORP0063 | Torpor.Mapping | Error | A child has more than one owner of its key
 TORP0072 | Torpor.Context | Error | The class cannot be a session context
 TORP0073 | Torpor.Context | Error | The aggregate has no mapping in this assembly
-TORP0074 | Torpor.Context | Error | Two aggregates produce the same member
+TORP0074 | Torpor.Context | Error | Two aggregates produce the same member or are the same entity
 TORP0075 | Torpor.Context | Warning | The aggregate is a child of a cascading collection
 TORP0076 | Torpor.Context | Error | The repository is of an entity that is not an aggregate
 TORP0077 | Torpor.Context | Error | The method cannot be a repository query
@@ -76,3 +76,4 @@ TORP0079 | Torpor.Context | Error | The query returns another entity than the on
 TORP0080 | Torpor.Context | Error | The parameter matches no mapped member
 TORP0081 | Torpor.Context | Error | The parameter's type does not compare with the member
 TORP0082 | Torpor.Context | Error | The member cannot be compared
+TORP0096 | Torpor.Context | Error | The name given to an aggregate's repository cannot be used

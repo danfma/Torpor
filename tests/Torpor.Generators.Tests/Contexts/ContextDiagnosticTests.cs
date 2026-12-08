@@ -3,8 +3,6 @@ using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.Diagnostics;
-using Torpor.Generators.Tests.Mapping;
 
 namespace Torpor.Generators.Tests.Contexts;
 
@@ -28,6 +26,15 @@ public sealed class ContextDiagnosticTests
     [Arguments(
         "public sealed partial class Ledger { public Ledger(ISession session, int size) { } }",
         "it declares a constructor taking ISession"
+    )]
+    [Arguments("file sealed partial class Ledger;", "it is a file-local type")]
+    [Arguments(
+        "public sealed partial class Ledger(int size);",
+        "it declares a primary constructor"
+    )]
+    [Arguments(
+        "public sealed partial class Ledger(ISession session);",
+        "it declares a primary constructor"
     )]
     public async Task AClassThatCannotBeAContextIsRefusedOnItsName(
         string declaration,
@@ -268,12 +275,16 @@ public sealed class ContextDiagnosticTests
             """
         );
 
-        var unsuppressed = FilteredIds(ContextHarness.Compilation(ChildSession("OrderLine")));
-        var suppressed = FilteredIds(ContextHarness.Compilation(source));
+        var unsuppressed = ContextHarness.Run(ChildSession("OrderLine"));
+        var suppressed = ContextHarness.Run(source);
 
-        await Assert.That(string.Join(",", unsuppressed)).IsEqualTo("TORP0075");
-        await Assert.That(string.Join(",", suppressed)).IsEqualTo("");
-        await Assert.That(ContextHarness.Reported(source).Length).IsEqualTo(1);
+        // The generator reports the warning both times, and the driver hands both to the build.
+        // It does not drop the second: it marks it as suppressed in source, in its run result and
+        // in what it delivers, and a suppressed diagnostic is one the compiler does not show.
+        await Assert.That(StatesOf(unsuppressed.Run.Diagnostics)).IsEqualTo("TORP0075:shown");
+        await Assert.That(StatesOf(unsuppressed.Delivered)).IsEqualTo("TORP0075:shown");
+        await Assert.That(StatesOf(suppressed.Run.Diagnostics)).IsEqualTo("TORP0075:suppressed");
+        await Assert.That(StatesOf(suppressed.Delivered)).IsEqualTo("TORP0075:suppressed");
     }
 
     [Test]
@@ -358,28 +369,14 @@ public sealed class ContextDiagnosticTests
     private static string MessageOf(Diagnostic diagnostic) =>
         diagnostic.GetMessage(CultureInfo.InvariantCulture);
 
-    /// <summary>
-    /// The context diagnostics a build reports: the generator's own, passed through the compiler's
-    /// filtering (pragmas) by an analyzer that re-reports them, as csc filters a generator's.
-    /// </summary>
-    private static ImmutableArray<string> FilteredIds(Compilation compilation)
-    {
-        var reported = GeneratorHarness
-            .Driver()
-            .RunGenerators(compilation)
-            .GetRunResult()
-            .Diagnostics.Where(diagnostic => diagnostic.Id == "TORP0075")
-            .ToImmutableArray();
-
-        return
-        [
-            .. compilation
-                .WithAnalyzers([new ReportingAnalyzer(reported)])
-                .GetAllDiagnosticsAsync()
-                .GetAwaiter()
-                .GetResult()
-                .Where(diagnostic => diagnostic.Id == "TORP0075")
-                .Select(diagnostic => diagnostic.Id),
-        ];
-    }
+    /// <summary>Each context diagnostic among those given, with whether a build would show it.</summary>
+    private static string StatesOf(ImmutableArray<Diagnostic> diagnostics) =>
+        string.Join(
+            ",",
+            diagnostics
+                .Where(diagnostic => string.CompareOrdinal(diagnostic.Id, "TORP0072") >= 0)
+                .Select(diagnostic =>
+                    $"{diagnostic.Id}:{(diagnostic.IsSuppressed ? "suppressed" : "shown")}"
+                )
+        );
 }

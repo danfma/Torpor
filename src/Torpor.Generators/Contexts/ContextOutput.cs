@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using Torpor.Generators.Contexts.Binding;
 using Torpor.Generators.Contexts.Emission;
 using Torpor.Generators.Pipeline;
@@ -18,13 +17,12 @@ internal sealed record ContextOutput(
     /// <summary>Binds a context to the entities selected for it and emits what the binding allows.</summary>
     public static ContextOutput Of(ContextSelection selection)
     {
-        var diagnostics = new List<ContextDiagnostic>();
-        var context = new ContextBinder(selection, diagnostics).Bind();
+        var binding = ContextBinder.Bind(selection);
 
         return new ContextOutput(
             selection.Declaration.HintName,
-            context is null ? null : ContextEmitter.Emit(context),
-            EquatableArray.From(diagnostics)
+            binding.Context is null ? null : ContextEmitter.Emit(binding.Context),
+            EquatableArray.From(binding.Diagnostics)
         );
     }
 }

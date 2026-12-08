@@ -465,7 +465,7 @@ public sealed class OneToManyMappingTests
 
         var reasons = result
             .Results.Single()
-            .TrackedSteps[MappingGenerator.ResolveStep]
+            .TrackedSteps[MappingPipeline.ResolveStep]
             .SelectMany(step => step.Outputs)
             .Select(output => output.Reason)
             .ToList();

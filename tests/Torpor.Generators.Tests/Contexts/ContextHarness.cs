@@ -25,13 +25,25 @@ internal static class ContextHarness
     public static CSharpCompilation Compilation(params string[] sources) =>
         GeneratorHarness.CompilationAgainst(Domain.Value, [ContextSources.Mappings, .. sources]);
 
-    public static (GeneratorDriverRunResult Run, Compilation Output) Run(params string[] sources)
+    /// <summary>
+    /// Runs the generator once. A generator that throws gives the build CS8785 and no generated
+    /// file at all, the mappings' included, so a run with an exception fails the test.
+    /// </summary>
+    public static ContextRun Run(params string[] sources)
     {
         var driver = GeneratorHarness
             .Driver()
-            .RunGeneratorsAndUpdateCompilation(Compilation(sources), out var output, out _);
+            .RunGeneratorsAndUpdateCompilation(
+                Compilation(sources),
+                out var output,
+                out var delivered
+            );
 
-        return (driver.GetRunResult(), output);
+        var run = driver.GetRunResult();
+
+        ThrowIfTheGeneratorThrew(run.Results.Single());
+
+        return new ContextRun(run, output, delivered);
     }
 
     /// <summary>The generated source of a context, or an empty text when none was generated.</summary>
@@ -49,13 +61,19 @@ internal static class ContextHarness
         ?? "";
 
     /// <summary>The result of a second run, after <paramref name="edited"/> replaced <paramref name="original"/>.</summary>
-    public static GeneratorRunResult RunAfterEdit(Compilation original, Compilation edited) =>
-        GeneratorHarness
+    public static GeneratorRunResult RunAfterEdit(Compilation original, Compilation edited)
+    {
+        var result = GeneratorHarness
             .Driver()
             .RunGenerators(original)
             .RunGenerators(edited)
             .GetRunResult()
             .Results.Single();
+
+        ThrowIfTheGeneratorThrew(result);
+
+        return result;
+    }
 
     /// <summary>The compilation with the text of one of its files replaced.</summary>
     public static Compilation WithFile(Compilation compilation, int index, string text)
@@ -81,19 +99,6 @@ internal static class ContextHarness
                     .Select(output => output.Reason)
             )
             : "";
-
-    private static string? ContextNameOf(object value) =>
-        value switch
-        {
-            ContextDeclaration declaration => declaration.Name,
-            ContextSelection selection => selection.Declaration.Name,
-            ContextOutput output => NameIn(output.HintName),
-            (string hintName, string) => NameIn(hintName),
-            _ => null,
-        };
-
-    /// <summary>The class name in a context's hint name: <c>Shop.Persistence.Ledger.Context.g.cs</c> gives <c>Ledger</c>.</summary>
-    private static string NameIn(string hintName) => hintName.Split('.')[^4];
 
     /// <summary>
     /// What would fail a build of the compilation the generator produced, one per line: its errors,
@@ -168,5 +173,32 @@ internal static class ContextHarness
                         (line, index) => index == 0 || !lines[start + index - 1].EndsWith(';')
                     )
             );
+    }
+
+    private static string? ContextNameOf(object value) =>
+        value switch
+        {
+            ContextDeclaration declaration => declaration.Name,
+            ContextSelection selection => selection.Declaration.Name,
+            ContextOutput output => NameIn(output.HintName),
+            (string hintName, string) => NameIn(hintName),
+            _ => null,
+        };
+
+    /// <summary>
+    /// The class name in a context's hint name: <c>Shop.Persistence.Ledger.Context.g.cs</c> and
+    /// <c>Shop.Persistence.Modules+Ledger.Context.g.cs</c> give <c>Ledger</c>.
+    /// </summary>
+    private static string NameIn(string hintName) => hintName.Split('.', '+')[^4];
+
+    private static void ThrowIfTheGeneratorThrew(GeneratorRunResult result)
+    {
+        if (result.Exception is { } exception)
+        {
+            throw new InvalidOperationException(
+                $"The generator threw: {exception.GetType().Name}: {exception.Message}",
+                exception
+            );
+        }
     }
 }

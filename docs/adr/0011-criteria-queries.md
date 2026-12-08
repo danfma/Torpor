@@ -241,7 +241,8 @@ succeeded before testing, then restore only the mutation and rebuild/retest. Nev
 or stale binaries as a killed mutation.
 
 Add a self-checking paged Draft-order scenario through the domain port `IDraftOrders`, implemented by
-the persistence adapter `DraftOrders` and called by the Ordering walkthrough. Application code consumes
+the persistence adapter `DraftOrders` (since ADR-0023 slice 1, by `OrderingSession.OrderRepository`,
+which replaced it) and called by the Ordering walkthrough. Application code consumes
 the port, not criteria; the walkthrough's composition chooses the adapter. Adapter example:
 
 ```csharp

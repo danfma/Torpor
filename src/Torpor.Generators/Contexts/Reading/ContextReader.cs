@@ -14,26 +14,11 @@ namespace Torpor.Generators.Contexts.Reading;
 /// Reads a class that carries <c>[Aggregate]</c> into a <see cref="ContextDeclaration"/>: the facts
 /// of its symbol across all its parts, so a repository part and its partial methods are read
 /// wherever they are declared. It applies no rule but the shape of the class; the binder applies
-/// the rest against the mappings.
+/// the rest against the mappings. It reads source that may be half typed, so nothing here assumes
+/// a type binds or an argument has the type its parameter asks for.
 /// </summary>
 internal static class ContextReader
 {
-    private static readonly SymbolDisplayFormat SignatureFormat = new(
-        globalNamespaceStyle: SymbolDisplayGlobalNamespaceStyle.Included,
-        typeQualificationStyle: SymbolDisplayTypeQualificationStyle.NameAndContainingTypesAndNamespaces,
-        genericsOptions: SymbolDisplayGenericsOptions.IncludeTypeParameters
-            | SymbolDisplayGenericsOptions.IncludeTypeConstraints,
-        memberOptions: SymbolDisplayMemberOptions.IncludeParameters
-            | SymbolDisplayMemberOptions.IncludeType
-            | SymbolDisplayMemberOptions.IncludeRef,
-        parameterOptions: SymbolDisplayParameterOptions.IncludeType
-            | SymbolDisplayParameterOptions.IncludeName
-            | SymbolDisplayParameterOptions.IncludeParamsRefOut,
-        miscellaneousOptions: SymbolDisplayMiscellaneousOptions.UseSpecialTypes
-            | SymbolDisplayMiscellaneousOptions.EscapeKeywordIdentifiers
-            | SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier
-    );
-
     private static readonly SymbolDisplayFormat ShortFormat =
         SymbolDisplayFormat.MinimallyQualifiedFormat.AddMiscellaneousOptions(
             SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier
@@ -43,6 +28,33 @@ internal static class ContextReader
         genericsOptions: SymbolDisplayGenericsOptions.IncludeTypeParameters,
         miscellaneousOptions: SymbolDisplayMiscellaneousOptions.EscapeKeywordIdentifiers
     );
+
+    /// <summary>
+    /// Why a class cannot be a context (TORP0072), in the order the message lists the rules: the
+    /// first that gives a reason speaks.
+    /// </summary>
+    private static readonly Func<INamedTypeSymbol, CancellationToken, string?>[] ClassRules =
+    [
+        static (symbol, cancellation) =>
+            IsPartial(symbol, cancellation) ? null : "it is not partial",
+        static (symbol, _) => symbol.IsFileLocal ? "it is a file-local type" : null,
+        static (symbol, _) => symbol.IsStatic ? "it is static" : null,
+        static (symbol, _) => symbol.TypeParameters.Length > 0 ? "it is generic" : null,
+        static (symbol, cancellation) =>
+            ContainersOf(symbol).All(container => IsPartial(container, cancellation))
+                ? null
+                : "it is nested in a type that is not partial",
+        static (symbol, _) =>
+            AnotherBaseOf(symbol) is { } other
+                ? $"it has the base class '{other.ToDisplayString(ShortFormat)}'"
+                : null,
+        static (symbol, cancellation) =>
+            HasAPrimaryConstructor(symbol, cancellation)
+                ? "it declares a primary constructor"
+                : null,
+        static (symbol, _) =>
+            TakesASession(symbol) ? "it declares a constructor taking ISession" : null,
+    ];
 
     /// <summary>
     /// The declaration of the class, or <see langword="null"/> for a declaration that does not
@@ -74,6 +86,10 @@ internal static class ContextReader
             .OfType<AggregateDeclaration>()
             .ToList();
 
+        var problem = ClassRules
+            .Select(rule => rule(symbol, cancellation))
+            .FirstOrDefault(reason => reason is not null);
+
         return new ContextDeclaration(
             symbol.ContainingNamespace.IsGlobalNamespace
                 ? null
@@ -81,7 +97,7 @@ internal static class ContextReader
             EquatableArray.From(ContainersOf(symbol).Select(HeaderOf)),
             symbol.Name,
             HintNameOf(symbol),
-            ProblemOf(symbol, declaration),
+            problem,
             SourceAnchor.Of(declaration.Identifier),
             EquatableArray.From(aggregates),
             EquatableArray.From(PartsOf(symbol, aggregates, cancellation))
@@ -115,13 +131,20 @@ internal static class ContextReader
                 .ThenBy(application => application.Syntax.SpanStart),
         ];
 
-    /// <summary>The aggregate an attribute lists, or <see langword="null"/> when its type does not bind: the compiler reports that.</summary>
+    /// <summary>
+    /// The aggregate an attribute lists, or <see langword="null"/> when its argument is not a type
+    /// that binds: the compiler reports that. An unbound generic (<c>typeof(List&lt;&gt;)</c>) is
+    /// a type, and one no mapping maps.
+    /// </summary>
     private static AggregateDeclaration? AggregateOf(AttributeData attribute, SyntaxNode syntax)
     {
         var listsAType =
             attribute.ConstructorArguments.Length == 1
-            && attribute.ConstructorArguments[0].Value
-                is ITypeSymbol { TypeKind: not TypeKind.Error };
+            && attribute.ConstructorArguments[0]
+                is {
+                    Kind: TypedConstantKind.Type,
+                    Value: ITypeSymbol { TypeKind: not TypeKind.Error }
+                };
 
         if (!listsAType)
         {
@@ -140,26 +163,14 @@ internal static class ContextReader
         );
     }
 
+    /// <summary>The text a named argument gives, or <see langword="null"/> when it is absent or is not a text.</summary>
     private static string? NamedArgumentOf(AttributeData attribute, string name) =>
         attribute
-            .NamedArguments.Where(argument => argument.Key == name)
+            .NamedArguments.Where(argument =>
+                argument.Key == name && argument.Value.Kind == TypedConstantKind.Primitive
+            )
             .Select(argument => argument.Value.Value as string)
             .FirstOrDefault();
-
-    /// <summary>
-    /// Why the class cannot be a context (TORP0072), the first rule it breaks, or
-    /// <see langword="null"/>.
-    /// </summary>
-    private static string? ProblemOf(INamedTypeSymbol symbol, ClassDeclarationSyntax declaration) =>
-        !declaration.Modifiers.Any(SyntaxKind.PartialKeyword) ? "it is not partial"
-        : symbol.IsStatic ? "it is static"
-        : symbol.TypeParameters.Length > 0 ? "it is generic"
-        : ContainersOf(symbol).Any(container => !IsPartial(container))
-            ? "it is nested in a type that is not partial"
-        : AnotherBaseOf(symbol) is { } other
-            ? $"it has the base class '{other.ToDisplayString(ShortFormat)}'"
-        : TakesASession(symbol) ? "it declares a constructor taking ISession"
-        : null;
 
     /// <summary>The base class the user gave the class, unless it is the one the generator adds.</summary>
     private static INamedTypeSymbol? AnotherBaseOf(INamedTypeSymbol symbol) =>
@@ -168,6 +179,15 @@ internal static class ContextReader
         && TypeDisplay.Qualified(declared) != ContextNames.SessionContext
             ? declared
             : null;
+
+    /// <summary>Whether a part of the class declares its parameters in its header: the generated constructor could not coexist with them.</summary>
+    private static bool HasAPrimaryConstructor(
+        INamedTypeSymbol symbol,
+        CancellationToken cancellation
+    ) =>
+        DeclarationsOf(symbol, cancellation)
+            .OfType<TypeDeclarationSyntax>()
+            .Any(syntax => syntax.ParameterList is not null);
 
     /// <summary>Whether a constructor the user wrote has a parameter of the session's type.</summary>
     private static bool TakesASession(INamedTypeSymbol symbol) =>
@@ -195,11 +215,12 @@ internal static class ContextReader
         return containers;
     }
 
-    private static bool IsPartial(INamedTypeSymbol type) =>
-        type.DeclaringSyntaxReferences.All(reference =>
-            reference.GetSyntax() is TypeDeclarationSyntax syntax
-            && syntax.Modifiers.Any(SyntaxKind.PartialKeyword)
-        );
+    private static bool IsPartial(INamedTypeSymbol type, CancellationToken cancellation) =>
+        DeclarationsOf(type, cancellation)
+            .All(syntax =>
+                syntax is TypeDeclarationSyntax declaration
+                && declaration.Modifiers.Any(SyntaxKind.PartialKeyword)
+            );
 
     /// <summary>How another part of a containing type is declared: <c>partial class Module&lt;T&gt;</c>.</summary>
     private static string HeaderOf(INamedTypeSymbol container)
@@ -216,21 +237,42 @@ internal static class ContextReader
         return $"partial {keyword} {container.ToDisplayString(ContainerFormat)}";
     }
 
-    /// <summary>A file name unique per context: its metadata name, with what a hint name cannot hold replaced.</summary>
+    /// <summary>
+    /// A file name unique per context: its namespace, then the CLR names of the types it is nested
+    /// in and its own, joined by <c>+</c>. A CLR name carries the arity (<c>Modules`1</c>), so a
+    /// type and its generic namesake give two names, and <c>+</c> tells a containing type from a
+    /// namespace. A character a hint name cannot hold is replaced, and the name then ends with a
+    /// hash of the original.
+    /// </summary>
     private static string HintNameOf(INamedTypeSymbol symbol)
     {
-        var name = ClrIdentity
-            .MetadataNameOf(symbol)
-            .Select(character =>
-                char.IsLetterOrDigit(character) || character == '.' ? character : '_'
-            );
+        var nesting = string.Join(
+            "+",
+            ContainersOf(symbol).Append(symbol).Select(type => type.MetadataName)
+        );
 
-        return string.Concat(name) + ".Context.g.cs";
+        var qualified = symbol.ContainingNamespace.IsGlobalNamespace
+            ? nesting
+            : $"{symbol.ContainingNamespace.ToDisplayString()}.{nesting}";
+
+        var held = string.Concat(
+            qualified.Select(character =>
+                char.IsLetterOrDigit(character) || character is '.' or '+' or '`' or '_'
+                    ? character
+                    : '_'
+            )
+        );
+
+        // Two names that differ only by a replaced character would be one file name.
+        var name = held == qualified ? held : $"{held}-{StableHash.Of(qualified):x8}";
+
+        return name + ".Context.g.cs";
     }
 
     /// <summary>
     /// The nested classes that are the repository of an aggregate, or that are named as one and
-    /// declare queries; any other nested class is none of the context's business.
+    /// declare queries; any other nested class is none of the context's business, and so is a
+    /// generic one, which is never the class the generator declares.
     /// </summary>
     private static IEnumerable<RepositoryPart> PartsOf(
         INamedTypeSymbol symbol,
@@ -245,20 +287,20 @@ internal static class ContextReader
         foreach (
             var nested in symbol
                 .GetTypeMembers()
-                .Where(type => type.TypeKind == TypeKind.Class)
+                .Where(type => type is { TypeKind: TypeKind.Class, Arity: 0 })
                 .OrderBy(type => type.Name, StringComparer.Ordinal)
         )
         {
+            var isARepository = repositories.Contains(nested.Name);
+
+            if (!isARepository && !AggregateDeclaration.IsNamedAsARepository(nested.Name))
+            {
+                continue;
+            }
+
             var methods = QueriesOf(nested, cancellation);
 
-            var looksLikeARepository =
-                methods.Count > 0
-                && nested.Name.EndsWith(
-                    AggregateDeclaration.RepositorySuffix,
-                    StringComparison.Ordinal
-                );
-
-            if (!repositories.Contains(nested.Name) && !looksLikeARepository)
+            if (!isARepository && methods.Count == 0)
             {
                 continue;
             }
@@ -276,11 +318,7 @@ internal static class ContextReader
         }
     }
 
-    /// <summary>
-    /// The partial methods of a class that state their accessibility and have no implementation,
-    /// in source order. A partial method without accessibility needs no implementation, so it is
-    /// not a query.
-    /// </summary>
+    /// <summary>The partial methods of a class that are signature queries, in source order.</summary>
     private static List<QueryMethod> QueriesOf(
         INamedTypeSymbol type,
         CancellationToken cancellation
@@ -299,97 +337,51 @@ internal static class ContextReader
                             .FirstOrDefault()
                     )
                 )
-                .Where(query => query.Syntax is not null && StatesAccessibility(query.Syntax))
+                .Where(query => query.Syntax is not null && IsAQuery(query.Method, query.Syntax))
                 .OrderBy(query => query.Syntax!.SyntaxTree.FilePath, StringComparer.Ordinal)
                 .ThenBy(query => query.Syntax!.SpanStart)
-                .Select(query => QueryOf(query.Method, query.Syntax!)),
+                .Select(query => QueryMethodReader.Read(query.Method, query.Syntax!)),
         ];
 
-    private static bool StatesAccessibility(MethodDeclarationSyntax syntax) =>
-        syntax.Modifiers.Any(modifier => SyntaxFacts.IsAccessibilityModifier(modifier.Kind()));
+    /// <summary>
+    /// Whether a partial method without an implementation is the generator's to implement
+    /// (ADR-0023, Decision 4): an instance method that states its accessibility, carries no
+    /// attribute that hands it to another generator or to a later slice, and has a signature the
+    /// compiler binds. Anything else gets no diagnostic and no body from here: a method without
+    /// accessibility needs no implementation, a static or attributed one is another generator's
+    /// (<c>[GeneratedRegex]</c>, <c>[LibraryImport]</c>, <c>[LoggerMessage]</c>), and a signature
+    /// that does not bind is the compiler's to report.
+    /// </summary>
+    private static bool IsAQuery(IMethodSymbol method, MethodDeclarationSyntax syntax) =>
+        !method.IsStatic
+        && syntax.Modifiers.Any(modifier => SyntaxFacts.IsAccessibilityModifier(modifier.Kind()))
+        && method.GetAttributes().All(IsInert)
+        && Binds(method.ReturnType)
+        && method.Parameters.All(parameter => parameter.Name.Length > 0 && Binds(parameter.Type));
 
-    private static QueryMethod QueryOf(IMethodSymbol method, MethodDeclarationSyntax syntax)
-    {
-        var modifiers = syntax
-            .Modifiers.Where(modifier => !modifier.IsKind(SyntaxKind.PartialKeyword))
-            .Select(modifier => modifier.Text);
-
-        var parameters = method.Parameters.Select(
-            (parameter, index) => ParameterOf(parameter, syntax.ParameterList.Parameters[index])
+    /// <summary>Whether an attribute says nothing of who implements the method it is on.</summary>
+    private static bool IsInert(AttributeData attribute) =>
+        attribute.AttributeClass is { TypeKind: not TypeKind.Error } type
+        && (
+            type.ContainingNamespace.ToDisplayString() == ContextNames.CodeAnalysisNamespace
+            || ContextNames.InertAttributes.Contains(ClrIdentity.MetadataNameOf(type))
         );
 
-        return new QueryMethod(
-            method.Name,
-            string.Join(" ", modifiers),
-            method.ToDisplayString(SignatureFormat),
-            method.IsStatic,
-            method.IsGenericMethod,
-            ReturnOf(method.ReturnType, syntax.ReturnType),
-            EquatableArray.From(parameters),
-            SourceAnchor.Of(syntax.Identifier)
-        );
-    }
-
-    private static QueryParameter ParameterOf(IParameterSymbol parameter, ParameterSyntax syntax) =>
-        new(
-            parameter.Name,
-            TypeDisplay.Qualified(parameter.Type),
-            TypeDisplay.Readable(parameter.Type),
-            TypeDisplay.Qualified(parameter.Type) == ContextNames.CancellationToken,
-            parameter.RefKind != RefKind.None,
-            parameter.Type.NullableAnnotation == NullableAnnotation.Annotated,
-            SourceAnchor.Of(syntax)
-        );
-
-    private static QueryReturn ReturnOf(ITypeSymbol type, TypeSyntax syntax)
-    {
-        var display = type.ToDisplayString(ShortFormat);
-        var span = SourceAnchor.Of(syntax);
-
-        if (
-            !IsGeneric(type, ContextNames.TaskNamespace, ContextNames.ValueTask)
-            || ((INamedTypeSymbol)type).TypeArguments[0] is not { } result
-        )
+    /// <summary>
+    /// Whether a type is one the compiler bound, at every level: no name it could not resolve and
+    /// no generic left unbound (<c>ValueTask&lt;&gt;</c>).
+    /// </summary>
+    private static bool Binds(ITypeSymbol type) =>
+        type switch
         {
-            return new QueryReturn(ReturnShape.Unsupported, null, null, display, span);
-        }
-
-        if (result.SpecialType == SpecialType.System_Int64)
-        {
-            return new QueryReturn(ReturnShape.Count, null, null, display, span);
-        }
-
-        if (result.SpecialType == SpecialType.System_Boolean)
-        {
-            return new QueryReturn(ReturnShape.Exists, null, null, display, span);
-        }
-
-        if (IsGeneric(result, ContextNames.CollectionNamespace, ContextNames.List))
-        {
-            var element = ((INamedTypeSymbol)result).TypeArguments[0];
-
-            var shape =
-                element.NullableAnnotation == NullableAnnotation.Annotated
-                    ? ReturnShape.Unsupported
-                    : ReturnShape.List;
-
-            return new QueryReturn(shape, ClrIdentity.KeyOf(element), element.Name, display, span);
-        }
-
-        var single = result.NullableAnnotation switch
-        {
-            NullableAnnotation.Annotated => ReturnShape.Optional,
-            NullableAnnotation.NotAnnotated => ReturnShape.Single,
-            _ => ReturnShape.Oblivious,
+            { TypeKind: TypeKind.Error } => false,
+            IArrayTypeSymbol array => Binds(array.ElementType),
+            IPointerTypeSymbol pointer => Binds(pointer.PointedAtType),
+            INamedTypeSymbol named => !named.IsUnboundGenericType
+                && named.TypeArguments.All(Binds)
+                && (named.ContainingType is null || Binds(named.ContainingType)),
+            _ => true,
         };
-
-        return new QueryReturn(single, ClrIdentity.KeyOf(result), result.Name, display, span);
-    }
-
-    private static bool IsGeneric(ITypeSymbol type, string @namespace, string name) =>
-        type is INamedTypeSymbol { Arity: 1 } named
-        && named.Name == name
-        && named.ContainingNamespace.ToDisplayString() == @namespace;
 
     private static IEnumerable<SyntaxNode> DeclarationsOf(
         ISymbol symbol,

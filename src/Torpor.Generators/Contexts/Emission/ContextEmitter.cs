@@ -1,6 +1,4 @@
-using System.Linq;
 using Torpor.Generators.Contexts.Binding;
-using Torpor.Generators.Contexts.Reading;
 using Torpor.Generators.Emission;
 
 namespace Torpor.Generators.Contexts.Emission;
@@ -29,32 +27,22 @@ internal static class ContextEmitter
             code.Open(container);
         }
 
-        code.Open($"partial class {declaration.Name} : {ContextNames.SessionContext}");
-
-        foreach (var repository in context.Repositories)
-        {
-            code.Line($"private {repository.ClassName}? {FieldOf(repository)};");
-        }
-
-        code.Line();
-
-        code.Line(
-            "/// <summary>Creates the context over a session, which stays owned by whoever opened it.</summary>"
+        code.Open(
+            $"partial class {GeneratedSyntax.Identifier(declaration.Name)} : {ContextNames.SessionContext}"
         );
 
-        code.Line(GeneratedSyntax.Attribute);
-        code.Line($"public {declaration.Name}({ContextNames.Session} session)");
-        code.Line("    : base(session) { }");
+        foreach (var repository in context.Repositories)
+        {
+            code.Line(
+                $"private {GeneratedSyntax.Identifier(repository.ClassName)}? {repository.FieldName};"
+            );
+        }
+
+        WriteConstructor(code, declaration);
 
         foreach (var repository in context.Repositories)
         {
-            code.Line();
-            code.Line($"/// <summary>Gets the repository of {repository.Entity.Name}.</summary>");
-            code.Line(GeneratedSyntax.Attribute);
-
-            code.Line(
-                $"{repository.Accessibility} {repository.ClassName} {repository.PropertyName} => {FieldOf(repository)} ??= new {repository.ClassName}(Session);"
-            );
+            WriteProperty(code, repository);
         }
 
         foreach (var repository in context.Repositories)
@@ -73,9 +61,36 @@ internal static class ContextEmitter
         return code.ToString();
     }
 
-    /// <summary>The field that keeps a repository once it was asked for: <c>People</c> gives <c>_people</c>.</summary>
-    private static string FieldOf(BoundRepository repository) =>
-        "_"
-        + char.ToLowerInvariant(repository.PropertyName.First())
-        + repository.PropertyName.Substring(1);
+    private static void WriteConstructor(CodeWriter code, ContextDeclaration declaration)
+    {
+        code.Line();
+
+        code.Line(
+            "/// <summary>Creates the context over a session, which stays owned by whoever opened it.</summary>"
+        );
+
+        code.Line(GeneratedSyntax.Attribute);
+
+        code.Line(
+            $"public {GeneratedSyntax.Identifier(declaration.Name)}({ContextNames.Session} session)"
+        );
+
+        code.Line("    : base(session) { }");
+    }
+
+    /// <summary>The property that gives a repository, created on its first use and kept.</summary>
+    private static void WriteProperty(CodeWriter code, BoundRepository repository)
+    {
+        var type = GeneratedSyntax.Identifier(repository.ClassName);
+        var property = GeneratedSyntax.Identifier(repository.PropertyName);
+        var field = repository.FieldName;
+
+        code.Line();
+        code.Line($"/// <summary>Gets the repository of {repository.Entity.Name}.</summary>");
+        code.Line(GeneratedSyntax.Attribute);
+
+        code.Line(
+            $"{repository.Accessibility} {type} {property} => {field} ??= new {type}({ContextNames.SessionProperty});"
+        );
+    }
 }

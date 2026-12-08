@@ -16,7 +16,9 @@ public sealed partial class OrderingSession
     /// each parameter named after a mapped member is an equality filter, and the return type
     /// decides the result. What needs more (a set of identifiers, an order, a page) is written by
     /// hand over the generated columns, which is how this repository implements the domain's
-    /// <see cref="IDraftOrders"/>.
+    /// <see cref="IDraftOrders"/>. It implements that port explicitly: its members read only
+    /// drafts, which their names do not say beside the repository's own, so they are reached
+    /// through the port.
     /// </summary>
     public sealed partial class OrderRepository : IDraftOrders
     {
@@ -55,11 +57,11 @@ public sealed partial class OrderingSession
         );
 
         /// <summary>Lists a deterministic page from the requested draft orders.</summary>
-        public ValueTask<IList<Order>> ListAsync(
+        ValueTask<IList<Order>> IDraftOrders.ListAsync(
             OrderId[] ids,
             int skip,
             int take,
-            CancellationToken cancellationToken = default
+            CancellationToken cancellationToken
         ) =>
             Drafts(ids)
                 .OrderBy(OrderColumns.Number)
@@ -69,9 +71,9 @@ public sealed partial class OrderingSession
                 .ListAsync(cancellationToken);
 
         /// <summary>Counts the requested draft orders without paging or materialization.</summary>
-        public ValueTask<long> CountAsync(
+        ValueTask<long> IDraftOrders.CountAsync(
             OrderId[] ids,
-            CancellationToken cancellationToken = default
+            CancellationToken cancellationToken
         ) => Drafts(ids).CountAsync(cancellationToken);
 
         private ICriteria<Order> Drafts(OrderId[] ids) =>

@@ -23,10 +23,17 @@ public sealed class SignatureQueryDiagnosticTests
         "Id, Number, Status, Quantity, Weight, Priority, Notes, TotalAmount, TotalCurrency, CustomerId";
 
     [Test]
-    [Arguments("public static partial ValueTask<long> Tally(OrderStatus status);", "it is static")]
     [Arguments(
         "public partial ValueTask<long> Tally<TMarker>(OrderStatus status) where TMarker : struct;",
         "it is generic"
+    )]
+    [Arguments(
+        "public partial ref ValueTask<long> Tally(OrderStatus status);",
+        "it returns by reference"
+    )]
+    [Arguments(
+        "public partial ref readonly ValueTask<long> Tally(OrderStatus status);",
+        "it returns by reference"
     )]
     [Arguments(
         "public partial ValueTask<long> Tally(in OrderStatus status);",
@@ -66,6 +73,7 @@ public sealed class SignatureQueryDiagnosticTests
     [Arguments("ValueTask<int>")]
     [Arguments("ValueTask<string>")]
     [Arguments("ValueTask<IList<Order?>>")]
+    [Arguments("ValueTask<IList<Order>?>")]
     [Arguments("ValueTask<List<Order>>")]
     [Arguments("IList<Order>")]
     public async Task AReturnTypeNoQueryProducesIsRefusedOnTheTypeAndThrows(string type)
@@ -296,10 +304,81 @@ public sealed class SignatureQueryDiagnosticTests
     }
 
     [Test]
+    [Arguments("public partial Order? Get(Guid id);", "Get(TId)")]
+    [Arguments(
+        "public partial ValueTask<Order?> GetAsync(Guid id, CancellationToken cancellationToken = default);",
+        "GetAsync(TId, CancellationToken)"
+    )]
+    [Arguments(
+        "public partial ValueTask<long> Get(Guid id, Torpor.Sessions.Associations.Association<Order> fetch);",
+        "Get(TId, Association<TEntity>)"
+    )]
+    [Arguments("public partial void Add(Order? entity);", "Add(TEntity)")]
+    [Arguments("public partial ValueTask<long> Delete(Order order);", "Delete(TEntity)")]
+    [Arguments("public partial ValueTask<long> Query();", "Query()")]
+    public async Task AMethodThatDeclaresAGeneratedMemberAgainIsRefusedAndStandsInItsPlace(
+        string declaration,
+        string member
+    )
+    {
+        var (diagnostics, source, output) = Run(declaration);
+        var diagnostic = diagnostics.First(reported => reported.Id == "TORP0077");
+        var name = member.Split('(')[0];
+
+        await Assert
+            .That(MessageOf(diagnostic))
+            .IsEqualTo(
+                $"'{name}' cannot be a repository query: it has the name and the parameters of the generated member '{member}'{QueryRule}"
+            );
+
+        await Assert.That(TextAt(diagnostic, declaration)).IsEqualTo(name);
+        await Assert.That(source).Contains(Refusal(name));
+
+        // The forwarder is left out, so the compiler has no second declaration to refuse.
+        await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
+    }
+
+    [Test]
+    public async Task AMethodOfAGeneratedMembersNameAndOtherParametersIsAQuery()
+    {
+        var (diagnostics, source, output) = Run(
+            "public partial ValueTask<Order?> Get(OrderNumber number);"
+        );
+
+        await Assert.That(diagnostics).IsEmpty();
+        await Assert.That(source).Contains(".Number.Eq(@number)).UniqueResultAsync();");
+
+        await Assert
+            .That(source)
+            .Contains("Session.Get<global::Shop.Order, global::System.Guid>(id);");
+
+        await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
+    }
+
+    [Test]
+    public async Task AMethodNamedAsTheSessionPropertyIsRefused()
+    {
+        const string declaration = "public partial ValueTask<long> Session();";
+
+        var (diagnostics, _, _) = Run(declaration);
+        var diagnostic = diagnostics.Single();
+
+        await Assert.That(diagnostic.Id).IsEqualTo("TORP0077");
+
+        await Assert
+            .That(MessageOf(diagnostic))
+            .IsEqualTo(
+                $"'Session' cannot be a repository query: it has the name of the generated property 'Session'{QueryRule}"
+            );
+
+        await Assert.That(TextAt(diagnostic, declaration)).IsEqualTo("Session");
+    }
+
+    [Test]
     public async Task TheProblemsOfOneMethodAccumulate()
     {
         var (diagnostics, _, output) = Run(
-            "public static partial Task<Order> Find(string colour, long? quantity, CancellationToken cancellationToken);"
+            "public partial Task<Order> Find<TMarker>(string colour, long? quantity, CancellationToken cancellationToken);"
         );
 
         await Assert

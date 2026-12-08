@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Immutable;
 using System.Linq;
-using System.Text;
 using Microsoft.CodeAnalysis;
 using Torpor.Generators.Pipeline;
 using Torpor.Generators.Projections.Emission;
@@ -112,18 +111,5 @@ public sealed class ProjectionGenerator : IIncrementalGenerator
     /// full name, which tells apart types of one simple name and annotations of one type.
     /// </summary>
     private static string HintName(ProjectedType type) =>
-        $"Torpor.Projections.{type.SimpleName}.{StableHash(VariantOf(type)):x8}.g.cs";
-
-    /// <summary>FNV-1a over UTF-8: the same on every machine and run, unlike <c>string.GetHashCode</c>.</summary>
-    private static uint StableHash(string text)
-    {
-        var hash = 2166136261;
-
-        foreach (var octet in Encoding.UTF8.GetBytes(text))
-        {
-            hash = (hash ^ octet) * 16777619;
-        }
-
-        return hash;
-    }
+        $"Torpor.Projections.{type.SimpleName}.{StableHash.Of(VariantOf(type)):x8}.g.cs";
 }

@@ -1,178 +1,124 @@
 using System.Collections.Generic;
 using System.Linq;
-using Microsoft.CodeAnalysis;
-using Torpor.Generators.Pipeline;
 
 namespace Torpor.Generators.Contexts.Binding;
 
 /// <summary>
 /// Applies the rules of a context to what was read and selected (ADR-0023, Decisions 1 to 3): the
 /// class can be a context, every aggregate is mapped and produces members of its own, and every
-/// nested repository with queries is the repository of an aggregate.
+/// nested repository with queries is the repository of an aggregate. It reports nothing itself:
+/// what the rules find is part of what it returns.
 /// </summary>
-internal sealed class ContextBinder
+internal static class ContextBinder
 {
-    private readonly List<ContextDiagnostic> _diagnostics;
-    private readonly ContextSelection _selection;
-
-    public ContextBinder(ContextSelection selection, List<ContextDiagnostic> diagnostics)
+    public static ContextBinding Bind(ContextSelection selection)
     {
-        _selection = selection;
-        _diagnostics = diagnostics;
-    }
+        var declaration = selection.Declaration;
 
-    private ContextDeclaration Declaration => _selection.Declaration;
-
-    /// <summary>The context to emit, or <see langword="null"/> when the class cannot be one (TORP0072).</summary>
-    public BoundContext? Bind()
-    {
-        if (Declaration.Problem is { } problem)
+        if (declaration.Problem is { } problem)
         {
-            Report(
+            var refusal = ContextDiagnostic.Of(
                 ContextDiagnostics.NotAContextClass,
-                Declaration.Class,
-                Declaration.Name,
+                declaration.Class,
+                declaration.Name,
                 problem
             );
 
-            return null;
+            return new ContextBinding(null, [refusal]);
         }
 
+        var findings = new List<ContextDiagnostic>();
         var accepted = new List<AggregateDeclaration>();
         var repositories = new List<BoundRepository>();
 
-        foreach (var aggregate in _selection.Aggregates)
+        foreach (var aggregate in selection.Aggregates)
         {
-            if (!IsAccepted(aggregate, accepted))
+            if (AggregateRules.RefusalOf(declaration, aggregate, accepted) is { } refused)
             {
+                findings.Add(refused);
+
                 continue;
             }
 
             accepted.Add(aggregate.Declaration);
 
+            if (AggregateRules.OwnershipWarningOf(declaration, aggregate) is { } warning)
+            {
+                findings.Add(warning);
+            }
+
             // An aggregate whose mapping was rejected has no entity: that mapping's own diagnostic
             // already fails the build.
             if (aggregate.Entity is { } entity)
             {
-                repositories.Add(BindRepository(aggregate.Declaration, entity));
+                repositories.Add(BindRepository(selection, aggregate.Declaration, entity));
             }
         }
 
-        ReportRepositoriesWithoutAggregate();
+        findings.AddRange(RepositoriesWithoutAggregate(declaration));
 
-        return new BoundContext(Declaration, repositories);
-    }
+        findings.AddRange(
+            repositories
+                .SelectMany(repository => repository.Queries)
+                .SelectMany(query => query.Refusals)
+        );
 
-    /// <summary>
-    /// Whether an aggregate gets a repository: its entity is mapped (TORP0073) and neither of its
-    /// member names is taken by an aggregate listed before it (TORP0074). A child of an owning
-    /// collection is accepted with a warning (TORP0075).
-    /// </summary>
-    private bool IsAccepted(SelectedAggregate aggregate, List<AggregateDeclaration> accepted)
-    {
-        var declaration = aggregate.Declaration;
-
-        if (!aggregate.IsMapped)
-        {
-            Report(
-                ContextDiagnostics.UnmappedAggregate,
-                declaration.Attribute,
-                declaration.EntityDisplay,
-                Declaration.Name
-            );
-
-            return false;
-        }
-
-        var clash = accepted
-            .Select(other => (Other: other, Member: SharedMemberOf(other, declaration)))
-            .FirstOrDefault(candidate => candidate.Member is not null);
-
-        if (clash.Member is not null)
-        {
-            Report(
-                ContextDiagnostics.DuplicateAggregateMember,
-                declaration.Attribute,
-                clash.Other.EntityDisplay,
-                declaration.EntityDisplay,
-                Declaration.Name,
-                clash.Member
-            );
-
-            return false;
-        }
-
-        if (aggregate.Owner is not null && aggregate.Collection is not null)
-        {
-            Report(
-                ContextDiagnostics.ChildListedAsAggregate,
-                declaration.Attribute,
-                declaration.EntityDisplay,
-                Declaration.Name,
-                aggregate.Owner,
-                aggregate.Collection
-            );
-        }
-
-        return true;
+        return new ContextBinding(new BoundContext(declaration, repositories), findings);
     }
 
     /// <summary>TORP0076: a nested class named as a repository, with queries, whose entity the context does not list.</summary>
-    private void ReportRepositoriesWithoutAggregate()
+    private static IEnumerable<ContextDiagnostic> RepositoriesWithoutAggregate(
+        ContextDeclaration declaration
+    )
     {
         var repositories = new HashSet<string>(
-            Declaration.Aggregates.Select(aggregate => aggregate.RepositoryName)
+            declaration.Aggregates.Select(aggregate => aggregate.RepositoryName)
         );
 
         var aggregates = string.Join(
             ", ",
-            Declaration.Aggregates.Select(aggregate => aggregate.EntityDisplay)
+            declaration.Aggregates.Select(aggregate => aggregate.EntityDisplay)
         );
 
-        foreach (var part in Declaration.Parts.Where(part => !repositories.Contains(part.Name)))
-        {
-            var entity = part.Name.Substring(
-                0,
-                part.Name.Length - AggregateDeclaration.RepositorySuffix.Length
+        return declaration
+            .Parts.Where(part => !repositories.Contains(part.Name))
+            .Select(part =>
+                ContextDiagnostic.Of(
+                    ContextDiagnostics.RepositoryWithoutAggregate,
+                    part.Class,
+                    declaration.Name,
+                    AggregateDeclaration.EntityNamedBy(part.Name),
+                    aggregates
+                )
             );
-
-            Report(
-                ContextDiagnostics.RepositoryWithoutAggregate,
-                part.Class,
-                Declaration.Name,
-                entity,
-                aggregates
-            );
-        }
     }
 
-    private BoundRepository BindRepository(AggregateDeclaration aggregate, ContextEntity entity)
+    /// <summary>
+    /// The repository of an accepted aggregate. A forwarder one of its queries declares again is
+    /// left out, so the query's refusal is the only error of the build.
+    /// </summary>
+    private static BoundRepository BindRepository(
+        ContextSelection selection,
+        AggregateDeclaration aggregate,
+        ContextEntity entity
+    )
     {
-        var part = Declaration.Parts.FirstOrDefault(part => part.Name == aggregate.RepositoryName);
-        var queries = new SignatureQueryBinder(_selection, entity, _diagnostics);
+        var part = selection.Declaration.Parts.FirstOrDefault(part =>
+            part.Name == aggregate.RepositoryName
+        );
+
+        var methods = part?.Methods ?? default;
+        var forwarders = RepositoryForwarders.Of(entity);
+        var queries = new SignatureQueryBinder(selection, entity, forwarders);
 
         return new BoundRepository(
             aggregate.RepositoryName,
             aggregate.PropertyName,
+            aggregate.FieldName,
             entity,
             part?.Accessibility,
-            [.. (part?.Methods ?? default).Select(queries.Bind)]
+            [.. forwarders.Where(forwarder => !methods.Any(forwarder.IsRedeclaredBy))],
+            [.. methods.Select(queries.Bind)]
         );
     }
-
-    private void Report(
-        DiagnosticDescriptor descriptor,
-        SourceAnchor anchor,
-        params string[] arguments
-    ) =>
-        _diagnostics.Add(new ContextDiagnostic(descriptor, anchor, EquatableArray.From(arguments)));
-
-    /// <summary>The member two aggregates would both produce: the property first, then the repository class.</summary>
-    private static string? SharedMemberOf(
-        AggregateDeclaration first,
-        AggregateDeclaration second
-    ) =>
-        first.PropertyName == second.PropertyName ? first.PropertyName
-        : first.RepositoryName == second.RepositoryName ? first.RepositoryName
-        : null;
 }

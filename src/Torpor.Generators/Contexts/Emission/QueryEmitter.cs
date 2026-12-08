@@ -31,7 +31,7 @@ internal static class QueryEmitter
             );
 
             code.Line($"{modifiers}partial {method.Signature} =>");
-            code.Line($"    throw new global::System.NotSupportedException({refusal});");
+            code.Line($"    throw new {GeneratedSyntax.NotSupportedException}({refusal});");
 
             return;
         }
@@ -71,7 +71,7 @@ internal static class QueryEmitter
             _ =>
             [
                 $"await {criteria}.UniqueResultAsync({token}).ConfigureAwait(false)",
-                $"?? throw new global::System.InvalidOperationException({noRow});",
+                $"?? throw new {GeneratedSyntax.InvalidOperationException}({noRow});",
             ],
         };
     }

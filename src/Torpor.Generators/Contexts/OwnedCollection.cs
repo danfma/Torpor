@@ -1,3 +1,5 @@
+using Torpor.Layout;
+
 namespace Torpor.Generators.Contexts;
 
 /// <summary>
@@ -6,8 +8,9 @@ namespace Torpor.Generators.Contexts;
 /// </summary>
 internal sealed record OwnedCollection(string Name, string ChildIdentity, bool OwnsChildren)
 {
-    // Cascade.All | Cascade.DeleteOrphans, as Torpor.Mapping.Cascade numbers its flags.
-    private const int OwningCascade = 1 | 2 | 4;
+    // Cascade.All | Cascade.DeleteOrphans, in the values the runtime declares its flags with.
+    private const int OwningCascade =
+        CascadeFlags.Persist | CascadeFlags.Remove | CascadeFlags.DeleteOrphans;
 
     /// <summary>Whether a cascade saves, deletes and orphan-deletes the children with their owner.</summary>
     public static bool OwnsItsChildren(int cascade) => (cascade & OwningCascade) == OwningCascade;

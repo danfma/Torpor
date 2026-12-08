@@ -27,8 +27,8 @@ internal static class ContextDiagnostics
 
     public static readonly DiagnosticDescriptor DuplicateAggregateMember = new(
         "TORP0074",
-        "Two aggregates produce the same member",
-        "Aggregates '{0}' and '{1}' of '{2}' both produce the member '{3}'; list each entity once, and set Property = \"…\" or Repository = \"…\" on one [Aggregate] when two entities share a name",
+        "Two aggregates produce the same member or are the same entity",
+        "Aggregates '{0}' and '{1}' of '{2}' {3}; list each entity once, and set Property = \"…\" or Repository = \"…\" on one [Aggregate] when two entities share a name",
         Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true
@@ -101,6 +101,15 @@ internal static class ContextDiagnostics
         "TORP0082",
         "The member cannot be compared",
         "{0}: '{1}' cannot be compared: {2}",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor UnusableAggregateName = new(
+        "TORP0096",
+        "The name given to an aggregate's repository cannot be used",
+        "{0} = \"{1}\" on [Aggregate(typeof({2}))] of '{3}' cannot name the {4}: {5}; remove it to get '{6}', or choose another name",
         Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true
