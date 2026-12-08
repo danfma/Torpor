@@ -55,13 +55,16 @@ public sealed class TenantRoutingRegistrationTests
             var session = scope.ServiceProvider.GetRequiredService<ISession>();
 
             await Assert.That(session.TenantIdentifier).IsEqualTo(tenant);
+
             await Assert
                 .That(scope.ServiceProvider.GetRequiredService<ISession>())
                 .IsSameReferenceAs(session);
+
             await Assert.That(authorized.Calls).IsEqualTo(1);
         }
 
         await Assert.That(routes.Resolved).IsEquivalentTo(new[] { a, b, a });
+
         await Assert
             .That(provider.GetRequiredService<SessionFactory>().Provider.DataSource)
             .IsSameReferenceAs(template);
@@ -149,6 +152,7 @@ public sealed class TenantRoutingRegistrationTests
             .That(() => scope.ServiceProvider.GetRequiredService<ISession>())
             .ThrowsExactly<InvalidOperationException>()
             .WithMessageContaining("No route");
+
         await Assert.That(routes.Resolved.Count).IsEqualTo(1);
     }
 
@@ -177,6 +181,7 @@ public sealed class TenantRoutingRegistrationTests
             .That(() => provider.GetRequiredService<ISession>())
             .ThrowsExactly<InvalidOperationException>()
             .WithMessageContaining("scope");
+
         await Assert.That(routes.Resolved).IsEmpty();
     }
 
@@ -208,7 +213,12 @@ public sealed class TenantRoutingRegistrationTests
     }
 
     [Test]
-    public async Task TheConnectionProviderFactoryCannotCaptureScopedTenancy()
+    [Arguments(ScopedCapture.Direct)]
+    [Arguments(ScopedCapture.Enumerable)]
+    [Arguments(ScopedCapture.ThroughTheServiceProvider)]
+    [Arguments(ScopedCapture.ThroughAScope)]
+    [Arguments(ScopedCapture.Session)]
+    public async Task TheConnectionProviderFactoryCannotCaptureScopedTenancy(ScopedCapture capture)
     {
         await using var template = Source();
         var services = new ServiceCollection();
@@ -220,7 +230,7 @@ public sealed class TenantRoutingRegistrationTests
             _ => { },
             options =>
                 options.TenantConnectionProvider = root => new CapturingRoutes(
-                    root.GetRequiredService<ITenantResolver>()
+                    Capture(root, capture)
                 )
         );
 
@@ -230,7 +240,7 @@ public sealed class TenantRoutingRegistrationTests
         await Assert
             .That(() => provider.GetRequiredService<SessionFactory>())
             .ThrowsExactly<InvalidOperationException>()
-            .WithMessageContaining("ITenantResolver");
+            .WithMessageContaining("belongs to a scope");
     }
 
     [Test]
@@ -276,6 +286,27 @@ public sealed class TenantRoutingRegistrationTests
             .ThrowsExactly<ArgumentException>();
     }
 
+    public enum ScopedCapture
+    {
+        Direct,
+        Enumerable,
+        ThroughTheServiceProvider,
+        ThroughAScope,
+        Session,
+    }
+
+    private static object Capture(IServiceProvider root, ScopedCapture capture) =>
+        capture switch
+        {
+            ScopedCapture.Direct => root.GetRequiredService<ITenantResolver>(),
+            ScopedCapture.Enumerable => root.GetServices<ITenantResolver>(),
+            ScopedCapture.ThroughTheServiceProvider => root.GetRequiredService<IServiceProvider>()
+                .GetRequiredService<ITenantResolver>(),
+            ScopedCapture.ThroughAScope => root.CreateScope()
+                .ServiceProvider.GetRequiredService<ITenantResolver>(),
+            _ => root.GetRequiredService<ISession>(),
+        };
+
     private static void Route(TorporOptions options, CountingRoutes routes, bool fromServices)
     {
         if (fromServices)
@@ -320,7 +351,7 @@ public sealed class TenantRoutingRegistrationTests
         }
     }
 
-    private sealed class CapturingRoutes(ITenantResolver resolver) : IMultiTenancyConnectionProvider
+    private sealed class CapturingRoutes(object resolver) : IMultiTenancyConnectionProvider
     {
         public DatabaseProvider ResolveProvider(TenantIdentifier tenant) =>
             throw new InvalidOperationException($"Captured {resolver}.");

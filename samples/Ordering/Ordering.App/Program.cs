@@ -31,6 +31,7 @@ try
 
     builder.Services.AddSingleton(dataSource);
     builder.Services.AddScoped(_ => new ScopedTenant());
+
     builder.Services.AddScoped<ITenantResolver>(services =>
         services.GetRequiredService<ScopedTenant>()
     );
@@ -43,6 +44,7 @@ try
             Ordering.App.TorporMappings.AddTo(catalog);
         }
     );
+
     builder.Services.AddScoped<IDraftOrders, DraftOrders>();
     builder.Services.AddOrderingWalkthrough();
 
@@ -63,7 +65,16 @@ try
     }
 
     // A second host over the same mappings: a database and a schema per tenant.
-    await TenantRoutingWalkthrough.RunAsync(connectionString, dataSource, CancellationToken.None);
+    // Ctrl+C cancels it as it stops the first host.
+    using var interrupted = new CancellationTokenSource();
+
+    Console.CancelKeyPress += (_, pressed) =>
+    {
+        pressed.Cancel = true;
+        interrupted.Cancel();
+    };
+
+    await TenantRoutingWalkthrough.RunAsync(connectionString, dataSource, interrupted.Token);
 
     return (int)ExitCode.Success;
 }

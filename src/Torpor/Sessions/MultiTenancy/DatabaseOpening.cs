@@ -42,10 +42,7 @@ internal sealed class DatabaseOpening(
                 $"No database route was resolved for tenant {tenant.Value}. There is no fallback provider."
             );
 
-        if (
-            !ReferenceEquals(route.Dialect, Provider.Dialect)
-            || !ReferenceEquals(route.Binder, Provider.Binder)
-        )
+        if (!route.ExecutesSqlCompiledFor(Provider))
         {
             throw new InvalidOperationException(
                 $"The database route of tenant {tenant.Value} does not use the dialect and binder instances of the factory's provider, which the shared mappings were compiled for."

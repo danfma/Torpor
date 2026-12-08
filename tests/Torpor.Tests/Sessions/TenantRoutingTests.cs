@@ -39,9 +39,11 @@ public sealed class TenantRoutingTests
 
         await Assert.That(TenantIsolation.None.Strategy).IsEqualTo(MultiTenancyStrategy.None);
         await Assert.That(TenantIsolation.Column.Strategy).IsEqualTo(MultiTenancyStrategy.Column);
+
         await Assert
             .That(TenantIsolation.Database(routes).Strategy)
             .IsEqualTo(MultiTenancyStrategy.Database);
+
         await Assert
             .That(() => TenantIsolation.Database(null!))
             .ThrowsExactly<ArgumentNullException>();
@@ -129,6 +131,7 @@ public sealed class TenantRoutingTests
         );
 
         await Assert.That(factory.RequiresTenant).IsTrue();
+
         await Assert
             .That(() => factory.OpenSession())
             .ThrowsExactly<InvalidOperationException>()
@@ -267,6 +270,7 @@ public sealed class TenantRoutingTests
         // Route A batches atomically as its provider says; the other route sends one command per
         // write inside a transaction, though the template (and the shared catalog) batch.
         await Assert.That(world.A.Events).IsEqualTo("open,execute");
+
         await Assert
             .That(perCommandDriver.Events)
             .IsEqualTo("open,begin,execute-in-transaction,execute-in-transaction");

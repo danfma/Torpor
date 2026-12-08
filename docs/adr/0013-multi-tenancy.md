@@ -83,7 +83,8 @@ What the implementation changed or made precise against the earlier proposal is 
 6. **What the port throws.** `ResolveProvider` exceptions reach the caller of `OpenSession`
    unchanged; they are not wrapped. A null result and an incompatible route throw
    `InvalidOperationException`, as does `TenantRoutes` for an unknown tenant. Compatibility is
-   reference identity of `Dialect` and `Binder` (the placeholder style belongs to the binder), checked
+   reference identity of `Dialect` and `Binder` (the placeholder style belongs to the binder; one
+   internal predicate, `DatabaseProvider.ExecutesSqlCompiledFor`, shared with `TenantRoutes`), checked
    before the capability probe, so a refused route creates no connection object at all.
 7. **Vocabulary.** `TenantIsolation.Strategy` is a read-only `MultiTenancyStrategy` (`None`,
    `Column`, `Database`). NHibernate's enum has None and Database; Column is Torpor's name for the
@@ -94,9 +95,11 @@ What the implementation changed or made precise against the earlier proposal is 
 9. **Hosting.** A registry that exists before the container is assigned as
    `TenantIsolation.Database(registry)`, which cannot capture a scoped service by construction.
    `TorporOptions.TenantConnectionProvider` builds it from the root services instead; those services
-   refuse `ITenantResolver` and `ISession`. That stops direct capture only: a singleton that itself
-   depends on a scoped service is the container's to catch (`ValidateScopes`). Setting both options
-   is refused at AddTorpor.
+   refuse `ITenantResolver` and `ISession` (alone or as an enumerable, keyed or not) and the scope
+   factory, and hand out themselves when asked for the service provider. That guards against the
+   obvious mistakes, not all: the application's concrete resolver type, or a singleton that itself
+   depends on a scoped service, is the container's to catch (`ValidateScopes`). Setting both options
+   is refused at AddTorpor. The sample assigns its registry directly, the simpler path.
 10. **A native session-level `SET search_path` lasts until the session releases its connection.**
     The schema is fixed for generated SQL only as long as trusted native SQL leaves it alone
     (Decision 7); `SET LOCAL` ends with its transaction. The reset on release is what protects the
@@ -139,6 +142,9 @@ What the implementation changed or made precise against the earlier proposal is 
   session never reuses a broken connection; no routed scenario kills a backend mid-flush.
 - Multi-host data sources, connection poolers between driver and server (PgBouncer), and drivers
   other than the pinned Npgsql 11.0.0.
+- A server that changes under a verified route (failover or restore to one without the schema or
+  the grant): the check is not repeated after its first success. With `pg_catalog` first and no
+  `public`, the expected symptom is "relation does not exist", not another tenant's rows.
 - Concurrent first opens of one schema route: the "at most the pool size" bound is by construction,
   not by a timing test.
 - Costs. See [benchmark note 0008](../benchmarks/0008-tenant-routing-unmeasured.md).

@@ -28,17 +28,24 @@ internal static class TenantRoutingWalkthrough
         CancellationToken cancellationToken
     )
     {
-        await using var tenants = await PhysicalTenants.ProvisionAsync(connectionString, primary);
+        await using var tenants = await PhysicalTenants.ProvisionAsync(
+            connectionString,
+            primary,
+            cancellationToken
+        );
+
         var builder = Host.CreateApplicationBuilder();
 
-        builder.Services.AddSingleton(tenants.Routes());
         builder.Services.AddScoped(_ => new ScopedTenant());
+
         builder.Services.AddScoped<ITenantResolver>(services =>
             services.GetRequiredService<ScopedTenant>()
         );
 
         // The primary data source is only the compilation template and the provider of explicit
-        // global sessions. The registry is a singleton; it never sees the scoped resolver.
+        // global sessions. The registry exists before the container, so it is assigned as is and
+        // cannot capture a scoped service; TorporOptions.TenantConnectionProvider builds one from
+        // the container instead, when the routes come from its configuration.
         builder.Services.AddTorpor(
             NpgsqlProvider.Create(primary),
             catalog =>
@@ -46,9 +53,7 @@ internal static class TenantRoutingWalkthrough
                 OrderingMappings.AddTo(catalog);
                 TorporMappings.AddTo(catalog);
             },
-            options =>
-                options.TenantConnectionProvider = services =>
-                    services.GetRequiredService<TenantRoutes>()
+            options => options.TenantIsolation = TenantIsolation.Database(tenants.Routes())
         );
 
         using var host = builder.Build();
@@ -87,6 +92,7 @@ internal static class TenantRoutingWalkthrough
         );
 
         await VerifyRowsWithPlainNpgsqlAsync(tenants, primary, note, customer, cancellationToken);
+
         Report.Write(
             "Plain Npgsql found one note and one customer per route, and none in the template's schema"
         );
@@ -251,7 +257,8 @@ internal static class TenantRoutingWalkthrough
         {
             _ = scope.ServiceProvider.GetRequiredService<ISession>();
         }
-        catch (InvalidOperationException)
+        catch (InvalidOperationException refusal)
+            when (refusal.Message.Contains("No database route", StringComparison.Ordinal))
         {
             return;
         }

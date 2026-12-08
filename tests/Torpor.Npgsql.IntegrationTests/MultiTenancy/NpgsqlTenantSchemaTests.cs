@@ -25,6 +25,7 @@ public sealed class NpgsqlTenantSchemaTests
         await Assert
             .That(configured.SearchPath)
             .IsEqualTo("pg_catalog, \"a\"\", public, \"\"b\", pg_temp");
+
         await Assert.That(configured.Database).IsEqualTo("shop");
         await Assert.That(configured.NoResetOnClose).IsFalse();
     }
@@ -40,6 +41,7 @@ public sealed class NpgsqlTenantSchemaTests
 
         await Assert.That(configured.Database).IsEqualTo("shop");
         await Assert.That(configured.NoResetOnClose).IsFalse();
+
         await Assert
             .That(configured.SearchPath)
             .IsEqualTo("pg_catalog, \"x;Database=other;No Reset On Close=true\", pg_temp");
@@ -68,16 +70,16 @@ public sealed class NpgsqlTenantSchemaTests
     }
 
     [Test]
-    public async Task ASearchPathSmuggledThroughOptionsIsRejected()
+    [Arguments("-c search_path=public")]
+    [Arguments("--search-path=public")]
+    [Arguments("-c SEARCH_PATH=public")]
+    public async Task ASearchPathSmuggledThroughOptionsIsRejected(string smuggled)
     {
         var schema = PostgreSqlSchemaName.From("tenant_a");
 
         await Assert
             .That(() =>
-                NpgsqlTenantSchema.CreateDataSource(
-                    Server + ";Options=-c search_path=public",
-                    schema
-                )
+                NpgsqlTenantSchema.CreateDataSource(Server + $";Options={smuggled}", schema)
             )
             .ThrowsExactly<ArgumentException>()
             .WithMessageContaining("search_path");

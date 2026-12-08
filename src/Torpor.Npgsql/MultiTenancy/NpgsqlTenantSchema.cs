@@ -83,10 +83,11 @@ public static class NpgsqlTenantSchema
             );
         }
 
-        if (
-            settings.Options?.Contains(SearchPathSetting, StringComparison.OrdinalIgnoreCase)
-            == true
-        )
+        // PostgreSQL also accepts --search-path=...; hyphens stand for underscores there. This only
+        // fails early: the first connection compares the effective search path in any case.
+        var options = settings.Options?.Replace('-', '_') ?? "";
+
+        if (options.Contains(SearchPathSetting, StringComparison.OrdinalIgnoreCase))
         {
             throw new ArgumentException(
                 "A tenant schema route cannot set search_path through Options: the route owns the search path."

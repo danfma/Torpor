@@ -45,6 +45,10 @@ public readonly record struct PostgreSqlSchemaName
     /// <exception cref="InvalidOperationException">This is the default value.</exception>
     public string SearchPath => $"pg_catalog, {Quoted}, pg_temp";
 
+    /// <summary>Returns the unquoted name, or a marker for the invalid default value.</summary>
+    /// <returns>The text; it never throws, so a default value can be logged.</returns>
+    public override string ToString() => _value ?? "(no schema)";
+
     /// <summary>Creates a schema name.</summary>
     /// <param name="value">The name as stored in <c>pg_namespace.nspname</c>, unquoted.</param>
     /// <returns>The schema name.</returns>

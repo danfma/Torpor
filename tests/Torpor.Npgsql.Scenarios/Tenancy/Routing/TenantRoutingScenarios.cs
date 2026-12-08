@@ -58,6 +58,7 @@ public abstract class TenantRoutingScenarios(ScenarioDatabase database)
             var query = session
                 .Query<TenantFolder>()
                 .Where(TenantFolderColumns.Id.Eq(tenants.Folder));
+
             var listed = api == SessionApi.Async ? await query.ListAsync() : query.List();
             var count = api == SessionApi.Async ? await query.CountAsync() : query.Count();
 
@@ -196,13 +197,16 @@ public abstract class TenantRoutingScenarios(ScenarioDatabase database)
             .That(() => factory.OpenSession(tenants.B.Tenant))
             .ThrowsExactly<InvalidOperationException>()
             .WithMessageContaining("No database route");
+
         await Assert
             .That(() => mixed.OpenSession(incompatible))
             .ThrowsExactly<InvalidOperationException>()
             .WithMessageContaining("dialect and binder");
+
         await Assert
             .That(() => mixed.OpenSession(tenants.A.Tenant))
             .ThrowsExactly<InvalidOperationException>();
+
         await Assert.That(() => factory.OpenSession()).ThrowsExactly<InvalidOperationException>();
 
         await Assert.That(tenants.TemplateStatements).IsEqualTo("");
@@ -277,10 +281,13 @@ public abstract class TenantRoutingScenarios(ScenarioDatabase database)
         await Assert
             .That((await global.Get<Topic, string>(api, code))!.Title)
             .IsEqualTo("template");
+
         await Assert.That(global.TenantIdentifier).IsNull();
+
         await Assert
             .That(() => global.Query<TenantFolder>())
             .ThrowsExactly<InvalidOperationException>();
+
         await Assert.That(tenants.A.Statements + tenants.B.Statements).IsEqualTo("");
     }
 
@@ -310,6 +317,7 @@ public abstract class TenantRoutingScenarios(ScenarioDatabase database)
                     )
                 )
                 .Throws<OperationCanceledException>();
+
             await Assert.That(await tenants.A.Backends.CountAsync()).IsEqualTo(0L);
 
             var transaction = await session.Begin(api);
@@ -337,9 +345,11 @@ public abstract class TenantRoutingScenarios(ScenarioDatabase database)
         await using var after = factory.OpenSession(tenants.A.Tenant);
 
         await Assert.That(await after.Get<Topic, string>(api, code)).IsNull();
+
         await Assert
             .That((await after.Get<Topic, string>(api, RoutedTenants.SharedTopic))!.Title)
             .IsEqualTo("A");
+
         await Assert.That(await tenants.B.TopicTitleAsync(code)).IsNull();
         await Assert.That(tenants.B.Statements).IsEqualTo("");
         await Assert.That(tenants.TemplateStatements).IsEqualTo("");

@@ -74,8 +74,12 @@ public sealed class PostgreSqlSchemaNameTests
     {
         var unset = default(PostgreSqlSchemaName);
 
+        await Assert.That(unset.ToString()).IsEqualTo("(no schema)");
+        await Assert.That(PostgreSqlSchemaName.From("a\"b").ToString()).IsEqualTo("a\"b");
+
         await Assert.That(() => unset.Quoted).ThrowsExactly<InvalidOperationException>();
         await Assert.That(() => unset.SearchPath).ThrowsExactly<InvalidOperationException>();
+
         await Assert
             .That(() => NpgsqlTenantSchema.CreateDataSource("Host=localhost", unset))
             .ThrowsExactly<InvalidOperationException>();

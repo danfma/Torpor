@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Npgsql;
 using Ordering.Persistence;
@@ -22,15 +23,16 @@ internal sealed class PhysicalTenants : IAsyncDisposable
     private readonly NpgsqlDataSource _primary;
     private readonly string _database;
 
-    private PhysicalTenants(NpgsqlDataSource primary, string database, PhysicalTenant[] tenants)
+    private readonly List<PhysicalTenant> _tenants = [];
+
+    private PhysicalTenants(NpgsqlDataSource primary, string database)
     {
         _primary = primary;
         _database = database;
-        All = tenants;
     }
 
     /// <summary>Gets every tenant with its route.</summary>
-    public IReadOnlyList<PhysicalTenant> All { get; }
+    public IReadOnlyList<PhysicalTenant> All => _tenants;
 
     /// <summary>Builds the immutable registry the session factory routes with.</summary>
     public TenantRoutes Routes() =>
@@ -52,7 +54,7 @@ internal sealed class PhysicalTenants : IAsyncDisposable
                 .Select(tenant => $"DROP SCHEMA IF EXISTS {tenant.Schema!.Value.Quoted} CASCADE; ")
         );
 
-        await using (var dropSchemas = _primary.CreateCommand(schemas))
+        await using (var dropSchemas = _primary.CreateCommand($"{schemas}SELECT 1"))
         {
             await dropSchemas.ExecuteNonQueryAsync();
         }
@@ -66,85 +68,83 @@ internal sealed class PhysicalTenants : IAsyncDisposable
 
     public static async Task<PhysicalTenants> ProvisionAsync(
         string connectionString,
-        NpgsqlDataSource primary
+        NpgsqlDataSource primary,
+        CancellationToken cancellationToken
     )
     {
         var run = Guid.NewGuid().ToString("N");
-        var database = $"ordering_tenant_{run}";
-        var ddl = OrderingSchema.ReadPostgreSql();
+        var tenants = new PhysicalTenants(primary, $"ordering_tenant_{run}");
 
-        await using (var create = primary.CreateCommand($"CREATE DATABASE {database}"))
+        try
         {
-            await create.ExecuteNonQueryAsync();
+            await tenants.AddDatabaseAsync(connectionString, cancellationToken);
+            await tenants.AddSchemaAsync(
+                connectionString,
+                $"tenant_{run}_north",
+                cancellationToken
+            );
+
+            // A schema name is one identifier, whatever it contains.
+            await tenants.AddSchemaAsync(
+                connectionString,
+                $"Tenant \"South\", {run}",
+                cancellationToken
+            );
+
+            return tenants;
+        }
+        catch
+        {
+            // Whatever was provisioned before the failure is dropped again.
+            await tenants.DisposeAsync();
+
+            throw;
+        }
+    }
+
+    private async Task AddDatabaseAsync(
+        string connectionString,
+        CancellationToken cancellationToken
+    )
+    {
+        await using (var create = _primary.CreateCommand($"CREATE DATABASE {_database}"))
+        {
+            await create.ExecuteNonQueryAsync(cancellationToken);
         }
 
         // Connection strings are assembled with the builder, never by concatenating a tenant's input.
-        var databasePool = new NpgsqlSlimDataSourceBuilder(
+        var pool = new NpgsqlSlimDataSourceBuilder(
             new NpgsqlConnectionStringBuilder(connectionString)
             {
-                Database = database,
+                Database = _database,
             }.ConnectionString
         ).Build();
 
-        await using (var tables = databasePool.CreateCommand(ddl))
-        {
-            await tables.ExecuteNonQueryAsync();
-        }
+        _tenants.Add(new PhysicalTenant("database", pool, _database, null));
 
-        var tenants = new[]
-        {
-            new PhysicalTenant("database", databasePool, database, null),
-            await InSchemaAsync(connectionString, primary, $"tenant_{run}_north", ddl),
-            // A schema name is one identifier, whatever it contains.
-            await InSchemaAsync(connectionString, primary, $"Tenant \"South\", {run}", ddl),
-        };
+        await using var tables = pool.CreateCommand(OrderingSchema.ReadPostgreSql());
 
-        return new PhysicalTenants(primary, database, tenants);
+        await tables.ExecuteNonQueryAsync(cancellationToken);
     }
 
-    private static async Task<PhysicalTenant> InSchemaAsync(
+    private async Task AddSchemaAsync(
         string connectionString,
-        NpgsqlDataSource primary,
         string name,
-        string ddl
+        CancellationToken cancellationToken
     )
     {
         var schema = PostgreSqlSchemaName.From(name);
-
-        // The route's own search path starts with pg_catalog, so DDL names its schema explicitly.
-        await using (
-            var create = primary.CreateCommand(
-                $"CREATE SCHEMA {schema.Quoted}; SET search_path TO {schema.Quoted}; {ddl}; RESET search_path"
-            )
-        )
-        {
-            await create.ExecuteNonQueryAsync();
-        }
-
         var pool = NpgsqlTenantSchema.CreateDataSource(connectionString, schema);
         var database = new NpgsqlConnectionStringBuilder(connectionString).Database;
 
-        return new PhysicalTenant($"schema {schema.Quoted}", pool, database, schema);
+        _tenants.Add(new PhysicalTenant($"schema {schema.Quoted}", pool, database, schema));
+
+        // The route's own search path starts with pg_catalog, so DDL names its schema explicitly.
+        await using var create = _primary.CreateCommand(
+            $"CREATE SCHEMA {schema.Quoted}; SET search_path TO {schema.Quoted}; "
+                + $"{OrderingSchema.ReadPostgreSql()}; RESET search_path"
+        );
+
+        await create.ExecuteNonQueryAsync(cancellationToken);
     }
-}
-
-/// <summary>One tenant of the routing walkthrough and the pool of its route.</summary>
-internal sealed class PhysicalTenant(
-    string label,
-    NpgsqlDataSource pool,
-    string? database,
-    PostgreSqlSchemaName? schema
-)
-{
-    public TenantIdentifier Identifier { get; } = TenantIdentifier.From(Guid.NewGuid());
-
-    public string Label { get; } = label;
-
-    public NpgsqlDataSource Pool { get; } = pool;
-
-    public DatabaseProvider Provider { get; } = NpgsqlProvider.Create(pool);
-
-    public string? Database { get; } = database;
-
-    public PostgreSqlSchemaName? Schema { get; } = schema;
 }

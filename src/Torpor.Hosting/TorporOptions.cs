@@ -43,8 +43,11 @@ public sealed class TorporOptions
     /// Called once, when the singleton session factory is created (at host start with
     /// <see cref="ValidateMappingsOnStart"/>), with the root services. It builds the registry only:
     /// no route is resolved and no tenant database is contacted then. The services it receives
-    /// refuse <see cref="ITenantResolver"/> and <see cref="ISession"/>, which are scoped; each
-    /// session's tenant reaches the registry as the argument of <c>ResolveProvider</c>.
+    /// refuse <see cref="ITenantResolver"/> and <see cref="ISession"/> (also as an enumerable) and
+    /// the scope factory; each session's tenant reaches the registry as the argument of
+    /// <c>ResolveProvider</c>. That guards against the obvious mistakes only: a concrete resolver
+    /// type, or a singleton that itself depends on a scoped service, is not detected here, so
+    /// build the container with scope validation.
     /// </remarks>
     public Func<
         IServiceProvider,

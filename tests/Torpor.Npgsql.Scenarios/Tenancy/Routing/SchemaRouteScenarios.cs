@@ -160,6 +160,7 @@ public abstract class SchemaRouteScenarios(ScenarioDatabase database)
             $"CREATE SCHEMA {schema.Quoted}; "
                 + $"CREATE TABLE {schema.Quoted}.topics (code text PRIMARY KEY, title text NOT NULL)"
         );
+
         await route.SeedTopicAsync(code, "tenant");
 
         await using var session = factory.OpenSession(route.Tenant);
@@ -302,6 +303,7 @@ public abstract class SchemaRouteScenarios(ScenarioDatabase database)
                 await session
                     .CreateSQLQuery($"SET search_path TO public, pg_temp")
                     .ExecuteUpdate(api);
+
                 await committed.Commit(api);
                 break;
             case Leaving.AfterRollback:

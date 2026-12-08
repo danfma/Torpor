@@ -86,6 +86,14 @@ public sealed record DatabaseProvider
         init => _failureClassifier = Required(value);
     }
 
+    /// <summary>
+    /// Tells whether this provider can execute the SQL compiled for <paramref name="template"/>:
+    /// the same dialect and binder instances (the placeholder style belongs to the binder), not
+    /// merely equal types. The one definition of route compatibility (ADR-0013, Decision 2).
+    /// </summary>
+    internal bool ExecutesSqlCompiledFor(DatabaseProvider template) =>
+        ReferenceEquals(Dialect, template.Dialect) && ReferenceEquals(Binder, template.Binder);
+
     private static T Required<T>(
         T value,
         [CallerArgumentExpression(nameof(value))] string? name = null

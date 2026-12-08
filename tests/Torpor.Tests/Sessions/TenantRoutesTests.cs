@@ -45,12 +45,15 @@ public sealed class TenantRoutesTests
             .That(() => routes.ResolveProvider(stranger))
             .ThrowsExactly<InvalidOperationException>()
             .WithMessageContaining("No database route");
+
         await Assert
             .That(() => factory.OpenSession(stranger))
             .ThrowsExactly<InvalidOperationException>();
+
         await Assert
             .That(() => routes.ResolveProvider(default))
             .ThrowsExactly<InvalidOperationException>();
+
         await Assert.That(driver.ConnectionsCreated).IsEqualTo(0);
     }
 
@@ -90,18 +93,23 @@ public sealed class TenantRoutesTests
         var anotherBinder = provider with { Binder = new NoopBinder() };
 
         await Assert.That(() => TenantRoutes.From(null!)).ThrowsExactly<ArgumentNullException>();
+
         await Assert
             .That(() => TenantRoutes.From([new(default, provider)]))
             .ThrowsExactly<ArgumentException>();
+
         await Assert
             .That(() => TenantRoutes.From([new(tenant, null!)]))
             .ThrowsExactly<ArgumentException>();
+
         await Assert
             .That(() => TenantRoutes.From([new(tenant, provider), new(tenant, Provider(new()))]))
             .ThrowsExactly<ArgumentException>();
+
         await Assert
             .That(() => TenantRoutes.From([new(tenant, provider), new(other, anotherDialect)]))
             .ThrowsExactly<ArgumentException>();
+
         await Assert
             .That(() => TenantRoutes.From([new(tenant, provider), new(other, anotherBinder)]))
             .ThrowsExactly<ArgumentException>();

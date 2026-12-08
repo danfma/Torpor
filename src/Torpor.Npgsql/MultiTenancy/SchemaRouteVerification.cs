@@ -30,8 +30,8 @@ internal sealed class SchemaRouteVerification(PostgreSqlSchemaName schema)
         using var command = Probe(connection);
         using var reader = command.ExecuteReader();
 
-        reader.Read();
-        Accept(reader);
+        EnsureUsable(reader.Read(), reader);
+        _verified = true;
     }
 
     public async Task VerifyAsync(NpgsqlConnection connection)
@@ -44,8 +44,8 @@ internal sealed class SchemaRouteVerification(PostgreSqlSchemaName schema)
         await using var command = Probe(connection);
         await using var reader = await command.ExecuteReaderAsync().ConfigureAwait(false);
 
-        await reader.ReadAsync().ConfigureAwait(false);
-        Accept(reader);
+        EnsureUsable(await reader.ReadAsync().ConfigureAwait(false), reader);
+        _verified = true;
     }
 
     private NpgsqlCommand Probe(NpgsqlConnection connection)
@@ -58,8 +58,15 @@ internal sealed class SchemaRouteVerification(PostgreSqlSchemaName schema)
         return command;
     }
 
-    private void Accept(NpgsqlDataReader reader)
+    private void EnsureUsable(bool answered, NpgsqlDataReader reader)
     {
+        if (!answered)
+        {
+            throw new InvalidOperationException(
+                $"The server did not answer the check of the tenant schema {schema.Quoted}."
+            );
+        }
+
         var effective = reader.GetString(0);
 
         if (!string.Equals(effective, schema.SearchPath, StringComparison.Ordinal))
@@ -82,7 +89,5 @@ internal sealed class SchemaRouteVerification(PostgreSqlSchemaName schema)
                 $"The connection's role has no USAGE privilege on the tenant schema {schema.Quoted}."
             );
         }
-
-        _verified = true;
     }
 }

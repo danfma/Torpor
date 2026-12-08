@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Frozen;
 using System.Collections.Generic;
+using System.Linq;
 using Torpor.Sql.Providers;
 
 namespace Torpor.Sessions.MultiTenancy;
@@ -47,13 +48,10 @@ public sealed class TenantRoutes : IMultiTenancyConnectionProvider
         ArgumentNullException.ThrowIfNull(routes);
 
         var registered = new Dictionary<TenantIdentifier, DatabaseProvider>();
-        var first = default(DatabaseProvider);
 
         foreach (var (tenant, provider) in routes)
         {
-            first ??= provider;
-
-            EnsureRegistrable(tenant, provider, first);
+            EnsureRegistrable(tenant, provider, registered.Values.FirstOrDefault(provider));
 
             if (!registered.TryAdd(tenant, provider))
             {
@@ -83,10 +81,7 @@ public sealed class TenantRoutes : IMultiTenancyConnectionProvider
             throw new ArgumentException($"The database route of tenant {tenant.Value} is null.");
         }
 
-        if (
-            !ReferenceEquals(provider.Dialect, first.Dialect)
-            || !ReferenceEquals(provider.Binder, first.Binder)
-        )
+        if (!provider.ExecutesSqlCompiledFor(first))
         {
             throw new ArgumentException(
                 $"The database route of tenant {tenant.Value} does not share the dialect and binder instances of the other routes."
