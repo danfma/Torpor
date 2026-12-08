@@ -124,7 +124,7 @@ public sealed class AssociationLoadersTests
             where TId : notnull, IEquatable<TId> =>
             Rows.GetValueOrDefault((int)(object)id) as TEntity;
 
-        public IList<TChild> ReadChildren<TChild>(
+        public List<TChild> ReadChildren<TChild>(
             string select,
             ICollectionOwnerKey ownerKey,
             object owner
@@ -161,7 +161,7 @@ public sealed class AssociationLoadersTests
             where TChild : class =>
             throw new NotSupportedException("This session loads no collection.");
 
-        public ValueTask<IList<TChild>> ReadChildrenAsync<TChild>(
+        public ValueTask<List<TChild>> ReadChildrenAsync<TChild>(
             string select,
             ICollectionOwnerKey ownerKey,
             object owner,

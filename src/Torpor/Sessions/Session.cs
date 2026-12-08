@@ -826,7 +826,7 @@ internal sealed class Session
         _cascade?.Accepted();
     }
 
-    IList<TChild> ICollectionSource.ReadChildren<TChild>(
+    List<TChild> ICollectionSource.ReadChildren<TChild>(
         string select,
         ICollectionOwnerKey ownerKey,
         object owner
@@ -856,7 +856,7 @@ internal sealed class Session
     void ICollectionSource.EnsureChild<TChild>(TChild child) =>
         _trackers.For<TChild>().EnsureMembership(child, TenantOperations.QueuedMembership);
 
-    ValueTask<IList<TChild>> ICollectionSource.ReadChildrenAsync<TChild>(
+    ValueTask<List<TChild>> ICollectionSource.ReadChildrenAsync<TChild>(
         string select,
         ICollectionOwnerKey ownerKey,
         object owner,

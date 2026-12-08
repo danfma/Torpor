@@ -32,6 +32,42 @@ public sealed class EntityEntryTableTests
     }
 
     [Test]
+    [Arguments(0)]
+    [Arguments(1)]
+    [Arguments(100)]
+    public async Task ReservingRoomForMoreEntriesKeepsTheOnesTrackedAndLetsTheNextOnesFollow(
+        int reserved
+    )
+    {
+        var table = new EntityEntryTable<Item, int, ItemSnapshot>();
+        var first = new Item();
+        var removed = new Item();
+
+        table.AddLoaded(1, first, new ItemSnapshot(1));
+        table.AddRemoved(2, removed, new ItemSnapshot(2));
+
+        table.Reserve(reserved);
+
+        await Assert.That(table.Count).IsEqualTo(2);
+        await Assert.That(ReferenceEquals(table.EntityAt(0), first)).IsTrue();
+        await Assert.That(table.SnapshotAt(0).Value).IsEqualTo(1);
+        await Assert.That(table.StateAt(1)).IsEqualTo(EntryState.Removed);
+        await Assert.That(table.RemovedCount).IsEqualTo(1);
+        await Assert.That(table.TryFindIndex(2, out var index)).IsTrue();
+        await Assert.That(index).IsEqualTo(1);
+
+        for (var id = 10; id < 10 + reserved + 5; id++)
+        {
+            table.AddLoaded(id, new Item(), new ItemSnapshot(id));
+        }
+
+        await Assert.That(table.Count).IsEqualTo(2 + reserved + 5);
+        await Assert.That(table.TryFindIndex(10 + reserved + 4, out var last)).IsTrue();
+        await Assert.That(last).IsEqualTo(table.Count - 1);
+        await Assert.That(table.SnapshotAt(last).Value).IsEqualTo(10 + reserved + 4);
+    }
+
+    [Test]
     public async Task TracksANewEntityWithoutASnapshotUntilItIsMarkedLoaded()
     {
         var table = new EntityEntryTable<Item, int, ItemSnapshot>();

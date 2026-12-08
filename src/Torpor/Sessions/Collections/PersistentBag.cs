@@ -199,8 +199,11 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
         }
     }
 
-    /// <summary>Fills a bag a batch loaded for it; a bag that is initialized already is left as it is.</summary>
-    internal void FillLoaded(IList<T> rows)
+    /// <summary>
+    /// Fills a bag a batch or a fetch loaded for it; a bag that is initialized already is left as it
+    /// is. The bag becomes the owner of <paramref name="rows"/>.
+    /// </summary>
+    internal void FillLoaded(List<T> rows)
     {
         if (_items is null)
         {
@@ -211,28 +214,30 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
     /// <summary>Verifies the tenant ownership of the members queued while the bag was unloaded.</summary>
     internal void EnsureQueuedPending() => _loader.EnsurePending(_queued);
 
-    /// <summary>Takes the loaded rows, then the additions queued while unloaded that the rows do not hold.</summary>
-    private void Fill(IList<T> rows)
+    /// <summary>
+    /// Takes the loaded rows, then the additions queued while unloaded that the rows do not hold. The
+    /// list of rows becomes the bag's own, not copied: <see cref="CollectionLoader{TChild}.Load"/> and
+    /// its callers hand each bag a list nothing else keeps.
+    /// </summary>
+    private void Fill(List<T> rows)
     {
         if (_loader.KeepsSnapshot)
         {
             _snapshot = Copy(rows);
         }
 
-        var items = new List<T>(rows);
-
         if (_queued is { } queued)
         {
             foreach (var added in queued)
             {
-                if (!ContainsInstance(items, added))
+                if (!ContainsInstance(rows, added))
                 {
-                    items.Add(added);
+                    rows.Add(added);
                 }
             }
         }
 
-        _items = items;
+        _items = rows;
     }
 
     /// <summary>Gives the same members to a bag of another session, which keeps its state: uninitialized stays so.</summary>

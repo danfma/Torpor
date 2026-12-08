@@ -50,16 +50,19 @@ public abstract class CollectionLoader<TChild>
 
     /// <summary>Loads the members of the owner's collection, minus those the session deleted.</summary>
     /// <param name="owner">The entity that owns the collection.</param>
-    /// <returns>The members, tracked by the session.</returns>
-    internal abstract IList<TChild> Load(object owner);
+    /// <returns>
+    /// The members, tracked by the session, in a list the caller becomes the owner of: a loader never
+    /// returns a list it, another bag or another caller keeps, because the bag adopts it.
+    /// </returns>
+    internal abstract List<TChild> Load(object owner);
 
     internal virtual void EnsurePending(IList<TChild>? members) { }
 
     /// <summary>Loads the members of the owner's collection, asynchronously.</summary>
     /// <param name="owner">The entity that owns the collection.</param>
     /// <param name="cancellationToken">Cancels the load.</param>
-    /// <returns>The members, tracked by the session.</returns>
-    internal abstract ValueTask<IList<TChild>> LoadAsync(
+    /// <returns>The members, in a list the caller becomes the owner of; see <see cref="Load"/>.</returns>
+    internal abstract ValueTask<List<TChild>> LoadAsync(
         object owner,
         CancellationToken cancellationToken
     );

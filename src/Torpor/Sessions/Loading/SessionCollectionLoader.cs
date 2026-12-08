@@ -68,7 +68,7 @@ internal sealed class SessionCollectionLoader<TChild> : CollectionLoader<TChild>
         }
     }
 
-    internal override IList<TChild> Load(object owner)
+    internal override List<TChild> Load(object owner)
     {
         ThrowIfDisconnected(owner);
 
@@ -108,14 +108,14 @@ internal sealed class SessionCollectionLoader<TChild> : CollectionLoader<TChild>
         }
     }
 
-    internal override ValueTask<IList<TChild>> LoadAsync(
+    internal override ValueTask<List<TChild>> LoadAsync(
         object owner,
         CancellationToken cancellationToken
     )
     {
         if (_source.IsDisposed)
         {
-            return ValueTask.FromException<IList<TChild>>(Disposed(owner));
+            return ValueTask.FromException<List<TChild>>(Disposed(owner));
         }
 
         return _batchSize.Batches
@@ -123,7 +123,7 @@ internal sealed class SessionCollectionLoader<TChild> : CollectionLoader<TChild>
             : _source.ReadChildrenAsync<TChild>(_select, _ownerKey, owner, cancellationToken);
     }
 
-    private async ValueTask<IList<TChild>> LoadBatchedAsync(
+    private async ValueTask<List<TChild>> LoadBatchedAsync(
         object owner,
         CancellationToken cancellationToken
     )

@@ -22,10 +22,10 @@ public sealed class PersistentBagTests
 
         internal override void ThrowIfDisconnected(object owner) { }
 
-        internal override IList<Member> Load(object owner) =>
+        internal override List<Member> Load(object owner) =>
             throw new InvalidOperationException("The bag holds its members.");
 
-        internal override ValueTask<IList<Member>> LoadAsync(
+        internal override ValueTask<List<Member>> LoadAsync(
             object owner,
             CancellationToken cancellationToken
         ) => throw new InvalidOperationException("The bag holds its members.");

@@ -254,3 +254,11 @@ What it says, plainly:
 - The `GetByIdBenchmarks`/`LoadManyByIdBenchmarks` no-regression gate was **not re-run** for this slice.
   Plain `Get` is unchanged code; a criteria without fetch gained one branch, and every staged query's
   `PublishStaged` is now validate-then-publish (the same checks in two loops). Unmeasured.
+
+**Explained and reduced afterwards (note 0015, 2026-12-08).** The fetch's extra allocation was its staging set
+(a list and a dictionary doubling to hold 10,000 children, 260 B a child more than batched lazy loading,
+which reuses four small sets), and both paths paid the entry table's doubling at publication. After the fix
+(same cases, `4b13012` against `ba79433`, allocated): b with M=100, N=10: 749 → 560 KB (lazy), 941 → 530 KB
+(fetch); N=100: 6,323 → 3,986 KB (lazy), 8,858 → 3,742 KB (fetch); (a) N=100: 86.0 → 46.7 KB (lazy), 87.5 →
+48.1 KB (fetch). A fetch now allocates less than batched lazy loading at 100 owners and the same at 10; the
+hand-written `ANY` form is still 2.6 to 2.8 times lower. Time did not move beyond the spread.

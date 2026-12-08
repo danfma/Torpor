@@ -60,12 +60,12 @@ public sealed class CollectionFetchTests
 
         internal override void ThrowIfDisconnected(object owner) { }
 
-        internal override IList<Child> Load(object owner) => [];
+        internal override List<Child> Load(object owner) => [];
 
-        internal override ValueTask<IList<Child>> LoadAsync(
+        internal override ValueTask<List<Child>> LoadAsync(
             object owner,
             CancellationToken cancellationToken
-        ) => ValueTask.FromResult<IList<Child>>([]);
+        ) => ValueTask.FromResult<List<Child>>([]);
     }
 
     private sealed class OwnerKey : ICollectionOwnerKey
