@@ -322,8 +322,19 @@ Status: Delivered (2026-12-08, `feat/provided-connection`, [ADR-0018](../docs/ad
 Status: ADR-0019 built (2026-12-08, branch `feat/unidirectional-one-to-many`, slices 1 to 4; not merged); ADR-0020 and ADR-0021 designed, Proposed, awaiting the owner on their open questions, with implementable recommended defaults.
 
 - [x] [ADR-0019](../docs/adr/0019-unidirectional-one-to-many.md) (built; no `samples/Ordering` step, Native AOT proven by the PostgreSQL scenarios; owner answered Open question 1: no scalar key in the child, an explicit-state reference type is a future ADR): unidirectional one-to-many, `OneToMany<T>(field).Key("parent_id")`; the child's INSERT carries the key (owner-confirmed), removal is an orphan DELETE, moves refused; every UPDATE/DELETE checks its affected rows.
-- [ ] [ADR-0020](../docs/adr/0020-pessimistic-locking.md): pessimistic locking, `LockMode.Upgrade/UpgradeNoWait` on `Get`, `Lock` and `ICriteria.SetLockMode`; a locked `Get` of a tracked entity verifies its row and version with `FOR UPDATE`; refused without a user transaction.
+- [ ] [ADR-0020](../docs/adr/0020-pessimistic-locking.md): pessimistic locking, `LockMode.Upgrade/UpgradeNoWait/UpgradeNoKey` (`FOR UPDATE`, `FOR UPDATE NOWAIT`, `FOR NO KEY UPDATE`) on `Get`, `Lock` and `ICriteria.SetLockMode`; a locked `Get` of a tracked entity verifies its row and version under the mode's lock; refused without a user transaction.
 - [ ] [ADR-0021](../docs/adr/0021-enum-mappings.md): enum storage `AsInteger()` (default), `AsString()` (exact member name) and `AsNativeEnum("type")`, generated `switch` converters, `[Flags]` integer only, unknown values throw.
+
+## Session context (owner request, 2026-12-08)
+Status: Designed (2026-12-08, `docs/session-context-adr`, [ADR-0023](../docs/adr/0023-session-context-and-repositories.md)); accepted in direction by the owner after the spike (`spike/session-context`, draft pull request #62, not merged). Closes specification §8 items 7 and 8. Each slice is written test-first from the ADR; the prototype is thrown away.
+
+- [ ] Slice 1: the context (`[Aggregate(typeof(T))]` on a partial class, a facade over `ISession`), one typed nested repository per root (`Get`, `Add`, `Delete`, `Query()`), and signature queries (a parameter named after a mapped member is an equality filter); TORP0072 to TORP0082.
+- [ ] Slice 2: `[Sql]` with mapped-name placeholders (`{Order}`, `{Order o}`, `{o.Status}`, `{Order.Status}`, `{o.*}`), quoted by the dialect and schema-qualified through a mapped-name hole of `CreateSQLQuery`; `:name` parameters; entity, scalar and DTO results; TORP0083 to TORP0088.
+- [ ] Slice 3: `[Query]`, a C# query expression parsed by Roslyn and translated to criteria at build time, over what criteria run today (`where`, `orderby`, `Contains` as `In`), with exact error locations in every literal form; TORP0089 to TORP0092.
+- [ ] Slice 4: the function-call node of the SQL syntax tree (a required `ISqlDialect` overload, `feat(sql)!`) and the layered functions of `[Query]`: a closed list of C# members, SQL-style names and `[SqlFunction]` declarations; TORP0093 to TORP0095.
+- [ ] Reserved, each when its dependency exists: paging and DI registration (owner's answers), `LockMode` and `Initialize` forwarders (ADR-0020, ADR-0022), provider overrides `[Sql<TDialect>]` (a second dialect), `jsonb` member paths (`jsonb` mapping), projections, joins and aggregates in `[Query]` (the same in criteria).
+
+Open for the owner: ADR-0023 open questions 1 to 12 (the attribute's name, repository naming, paging, DI, synchronous twins, literals, parameter types, statements without a result, the repository of a key-owning child, the two parameter spellings, the marker class, a tenant parameter in `[Sql]`), each with a recommendation and a default the slices can build on.
 
 ## Final Recap
 _(write when all phases complete)_
