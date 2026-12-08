@@ -1,6 +1,6 @@
 # ADR-0015: A database-generated version (PostgreSQL's `xmin`)
 
-- **Status:** Accepted (2026-12-08), not implemented yet. Step 1 (this design) is on branch `feat/xmin-concurrency`. Step 2 implements it from this ADR, in the slices listed under *Implementation slices*.
+- **Status:** Accepted and implemented (2026-12-08) on branch `feat/xmin-concurrency`, in the eight slices listed under *Implementation slices*. The deviations found while implementing are in *Amendments from the implementation* below.
 - **Date:** 2026-12-08
 - **Amends** [ADR-0010](0010-optimistic-concurrency.md) (whose header points here; this answers its Open question 1 for `xmin`). Its counter version (`Version<int|long>`) is unchanged. This ADR adds a second kind of version that the database sets and Torpor only reads and checks.
 - **Amends** [ADR-0004](0004-dialect-binding-and-runtime-contract.md) and [ADR-0006](0006-query-runtime-contract.md); both headers point here. A write execution can now read rows that a write returns, not only the rows it affected (`FlushProfile.ReadsVersions`, a `ReadingVersions` instance of each execution). `InsertStatement` and `UpdateStatement` gain an optional `RETURNING` column list. `IEntityPersistence` gains one `static abstract` member, `AcceptGeneratedVersion`, and `EntityShape` a seven-parameter `Create` overload. Every implementer changes, so the commits are marked `!`.
@@ -285,6 +285,22 @@ Order rule: the runtime that reads returned versions (slice 4) lands before the 
    - ADR-0015 status set to implemented, with any deviation found;
    - the benchmark note of Decision 7;
    - no edit of `plans/`, which the step's task does not ask for. The header pointers in ADR-0004, ADR-0006 and ADR-0010 are already in place (Step 1).
+
+## Amendments from the implementation
+
+Found while implementing (Step 2), with the evidence. Nothing else of Decisions 1 to 7 changed.
+
+1. **A cascaded delete with a touched child fails with PostgreSQL's foreign-key error, not `StaleObjectStateException`** (amends the *Children under cascade* row of Decision 5).
+   - **Observed:** scenario `ACascadedDeleteWithAChildTouchedByRawSqlRollsBackAndDeletesNothing`. The stale `DELETE` of the child affects 0 rows and leaves it in place, so the parent's `DELETE` in the same batch hits `cards_board_id_fkey` (SQLSTATE 23503). The server raises that before Torpor reads any row count, because it reads them after the batch.
+   - **Still true:** the implicit transaction rolls the whole flush back and nothing is deleted. Where the database does not stop first, the child's stale write is `StaleObjectStateException`: scenario `AnOrphanChildTouchedByRawSqlMakesTheFlushStaleAndRollsItBack` (an orphan delete of a touched child, with the parent's update rolled back).
+   - **Reasoned, not tested:** the same holds for a counter version (ADR-0010), because it is a property of one batch with a foreign key, not of `xmin`.
+2. **`uint?` is not a TORP0045 case.** `Version<TVersion>` has `where TVersion : struct`, so `Version<uint?>` cannot be written. A `uint?` field mapped with `Version<uint>` is the existing field-type mismatch that the generated `Verify()` reports at startup (`MappingVerificationWriter`). The Decision 7 test for `uint?` was dropped. Not tested here.
+3. **The execution tests use a stub tracker, not a hand-written persistence** (amends the *Executions and tracker* bullet of Decision 7). `VersionReadingTests` drives the four executions with a tracker whose checks are scripted. The tracker's own behaviour (`VerifyReturnedVersion`, the pending slots, `AcceptWrites`) is tested through the generated persistence in `SessionGeneratedVersionTests`, including the mutation "store the value before acceptance".
+4. **The discard after a missing version excludes the stale exception, in `AutocommitStatement` and `AtomicBatch`:** `StaleObjectStateException` derives from `InvalidOperationException`, so the `catch` that discards the session after a missing version has the filter `when (failure is not StaleObjectStateException)`. Neither can throw it from `VerifyReturnedVersion`, which is why the filter is a guard and not a behaviour.
+5. **The mappings of the test domain live once**, in `tests/Torpor.Npgsql.Scenarios/RowVersions/RowVersionMappings.cs`, and the Samples test project compiles that file by link. The scenario catalog of a tenant-scoped type needs a tenant to open a session, so `TenantNote` has a factory of its own.
+6. **TORP0045's temporary parameter** (slice 2) was removed in slice 5: the message is the one of Decision 6.
+7. **The Customer of the sample** (slice 7) maps `xmin`. Its fake fixtures carry the column and script a returned version for every flushed insert or update. `SessionVersioningTests.AnUnversionedEntityThatAffectsNoRowStaysSilent` used the customer as its unversioned entity, so it uses the `Page` of the test assembly now.
+8. **The ADR number is shared with another ADR on `origin/main`.** `origin/main` gained `0015-dto-projection-runtime-shape.md` (native SQL DTO projections) after this branch was cut at `5213274`. Whoever merges must renumber one of them; the code and the other ADRs refer to this one as ADR-0015.
 
 ## Deviations from NHibernate
 
