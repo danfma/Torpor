@@ -50,6 +50,7 @@ public sealed class TenantMappingTests
 
         await Assert.That(persistence).Contains($"null, \"{column}\", typeof(global::System.Guid)");
         await Assert.That(persistence).Contains(".EnsureTenant(");
+        await Assert.That(persistence).Contains(".FillTenant(");
         await Assert.That(persistence).Contains("TenantMismatchException");
     }
 
@@ -131,7 +132,24 @@ public sealed class TenantMappingTests
             .Contains(
                 $"FromProvider<global::Shop.Persistence.OrganizationConverter, global::Shop.{type}, global::System.Guid>(tenant)"
             );
-        await Assert.That(persistence).Contains("default!) || ToProvider");
+        // An unset tenant is accepted only where the assignment says so, and only if the value a
+        // fill would assign reads back as the session's tenant; the check itself assigns nothing,
+        // and the converter is otherwise reached only by a tenant that is set.
+        await Assert
+            .That(persistence)
+            .Contains(
+                "if ((assignment & global::Torpor.Sessions.TenantAssignment.AcceptUnset) == 0)"
+            );
+        await Assert
+            .That(persistence)
+            .Contains(
+                $".Default.Equals(filled, default!) || ToProvider<global::Shop.Persistence.OrganizationConverter, global::Shop.{type}, global::System.Guid>(filled) != tenant)"
+            );
+        await Assert
+            .That(persistence)
+            .Contains(
+                $"else if (ToProvider<global::Shop.Persistence.OrganizationConverter, global::Shop.{type}, global::System.Guid>("
+            );
     }
 
     [Test]

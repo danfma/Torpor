@@ -140,6 +140,14 @@ internal sealed class TenantWidgetPersistence
         );
     public static EntityAssociations Associations => EntityAssociations.None;
 
+    public static void FillTenant(TenantWidget entity, Guid tenant)
+    {
+        if (entity.Tenant == Guid.Empty)
+        {
+            entity.Tenant = tenant;
+        }
+    }
+
     public static void EnsureTenant(
         TenantWidget entity,
         Guid tenant,
@@ -149,9 +157,9 @@ internal sealed class TenantWidgetPersistence
     {
         entity.OwnershipChecks++;
 
-        if (assignment == TenantAssignment.Fill && entity.Tenant == Guid.Empty)
+        if (entity.Tenant == Guid.Empty && assignment.HasFlag(TenantAssignment.AcceptUnset))
         {
-            entity.Tenant = tenant;
+            return;
         }
 
         if (entity.Tenant != tenant)

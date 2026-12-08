@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Data;
 using System.Threading;
 using System.Threading.Tasks;
@@ -159,8 +160,13 @@ public sealed class TenantIsolationTests
     [Test]
     [Arguments(false)]
     [Arguments(true)]
-    public async Task InsertRevalidatesOwnershipAndFailureRetainsFill(bool asynchronous)
+    public async Task AdmittedAddKeepsItsFillAfterAFailedFlushAndInsertRevalidatesOwnership(
+        bool asynchronous
+    )
     {
+        // One rule (ADR-0013, Decision 4): Add fills the tenant only when it admits the entity. This
+        // Add was admitted, so the fill stays whatever the flush does; a refused Add fills nothing
+        // (RefusedStagedAddDoesNotFillTenant, RefusedAdmissionLeavesTheTenantUnset).
         var driver = new ScriptedDriver { FailsExecute = true };
         using var session = Open(driver);
         var entity = new TenantWidget(1, default, "new");
@@ -247,7 +253,7 @@ public sealed class TenantIsolationTests
     {
         var driver = new ScriptedDriver();
         using var session = Open(driver);
-        var entity = new TenantWidget(1, delete ? default : Foreign, "foreign");
+        var entity = new TenantWidget(1, Foreign, "foreign");
 
         await Assert
             .That(() =>
@@ -264,6 +270,102 @@ public sealed class TenantIsolationTests
             .ThrowsExactly<TenantMismatchException>();
 
         await Assert.That(driver.Events).IsEqualTo("");
+    }
+
+    [Test]
+    [Arguments(false, false)]
+    [Arguments(true, false)]
+    [Arguments(false, true)]
+    [Arguments(true, true)]
+    public async Task AddOfAnotherInstanceWithATrackedIdReportsTheIdentityConflict(
+        bool removed,
+        bool foreign
+    )
+    {
+        using var session = Open(new() { ReaderFor = _ => Row(Tenant) });
+        var tracked = session.Get<TenantWidget, int>(1)!;
+        var held = foreign ? Foreign : Guid.Empty;
+        var other = new TenantWidget(1, held, "another instance");
+
+        if (removed)
+        {
+            session.Delete(tracked);
+        }
+
+        await Assert
+            .That(() => session.Add(other))
+            .ThrowsExactly<InvalidOperationException>()
+            .WithMessageContaining(removed ? "is marked for deletion" : "is already tracked");
+        await Assert.That(other.Tenant).IsEqualTo(held);
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task DeleteOfAnotherInstanceWithATrackedIdReportsTheIdentityConflict(bool foreign)
+    {
+        using var session = Open(new() { ReaderFor = _ => Row(Tenant) });
+        session.Get<TenantWidget, int>(1);
+        var held = foreign ? Foreign : Guid.Empty;
+        var other = new TenantWidget(1, held, "another instance");
+
+        await Assert
+            .That(() => session.Delete(other))
+            .ThrowsExactly<InvalidOperationException>()
+            .WithMessageContaining("is already tracked");
+        await Assert.That(other.Tenant).IsEqualTo(held);
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task DetachedDeleteWithUnsetTenantDeletesOnlyItsOwnTenantRow(bool asynchronous)
+    {
+        var table = new TenantWidgetRows((1, Tenant), (1, Foreign), (2, Foreign));
+        using var session = Open(table.Driver, table.Binder);
+        var detached = new TenantWidget(1, default, "deleted by id");
+
+        session.Delete(detached);
+
+        // A detached Delete is an admission, like Add: the instance takes the session's tenant.
+        await Assert.That(detached.Tenant).IsEqualTo(Tenant);
+
+        if (asynchronous)
+        {
+            await session.FlushAsync();
+        }
+        else
+        {
+            session.Flush();
+        }
+
+        await Assert.That(table.Rows).IsEquivalentTo([(1, Foreign), (2, Foreign)]);
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task DetachedDeleteOfAnotherTenantIdIsStaleAndDeletesNothing(bool asynchronous)
+    {
+        var table = new TenantWidgetRows((1, Tenant), (2, Foreign));
+        using var session = Open(table.Driver, table.Binder);
+
+        session.Delete(new TenantWidget(2, default, "another tenant's id"));
+
+        await Assert
+            .That(async () =>
+            {
+                if (asynchronous)
+                {
+                    await session.FlushAsync();
+                }
+                else
+                {
+                    session.Flush();
+                }
+            })
+            .ThrowsExactly<StaleObjectStateException>();
+        await Assert.That(table.Rows).IsEquivalentTo([(1, Tenant), (2, Foreign)]);
     }
 
     [Test]
@@ -639,5 +741,28 @@ public sealed class TenantIsolationTests
         }
 
         return table.CreateDataReader();
+    }
+
+    /// <summary>
+    /// A table of tenant widgets that a DELETE changes only where both its key and its tenant
+    /// parameter match a row, reporting the rows it removed.
+    /// </summary>
+    private sealed class TenantWidgetRows
+    {
+        public TenantWidgetRows(params (int Id, Guid Tenant)[] rows)
+        {
+            Rows = [.. rows];
+            Driver = new ScriptedDriver { AffectedFor = _ => Rows.RemoveAll(IsBoundRow) };
+        }
+
+        public RecordingBinder Binder { get; } = new();
+
+        public ScriptedDriver Driver { get; }
+
+        public List<(int Id, Guid Tenant)> Rows { get; }
+
+        private bool IsBoundRow((int Id, Guid Tenant) row) =>
+            Binder.Calls[^2] == $"Add<Int32>({row.Id})"
+            && Binder.Calls[^1] == $"Add<Guid>({row.Tenant})";
     }
 }

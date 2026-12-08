@@ -538,22 +538,31 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
         if (!_entries.TryFindIndex(id, out var index))
         {
             ThrowIfStaged(id, "add");
-            _ownership.Ensure(entity, TenantAssignment.Fill, TenantOperations.Add);
 
-            // Attached before the entry exists: attaching can refuse the entity (a list shared with
-            // another owner), and a refused Add must leave nothing tracked.
-            TPersistence.AttachLoaders(entity, _loaders, EntityOrigin.Added);
+            // The targets it holds may be new entities that wait for their own Add (ADR-0013,
+            // Decision 6); the flush ownership scan verifies them.
+            Admit(
+                entity,
+                EntityOrigin.Added,
+                TenantAssignment.AcceptUnset | TenantAssignment.AcceptPendingTargets,
+                TenantOperations.Add
+            );
+
             _entries.AddNew(id, entity);
 
             return;
         }
 
-        _ownership.Ensure(entity, TenantAssignment.Verify, TenantOperations.Add);
-
+        // The identity conflict first: another instance is not the tracked entity, so its
+        // ownership, set or not, is not what is wrong with this call.
         if (!ReferenceEquals(_entries.EntityAt(index), entity))
         {
             throw IsRemoved(_entries.StateAt(index)) ? MarkedForDeletion(id) : AlreadyTracked(id);
         }
+
+        // The tracked instance was admitted before, so nothing is filled again and a tenant that
+        // was cleared since is refused. The targets it holds may still wait for their own Add.
+        _ownership.Ensure(entity, TenantAssignment.AcceptPendingTargets, TenantOperations.Add);
 
         switch (_entries.StateAt(index))
         {
@@ -569,7 +578,6 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
     public override bool Delete(TEntity entity)
     {
         ArgumentNullException.ThrowIfNull(entity);
-        _ownership.Ensure(entity, TenantAssignment.Verify, TenantOperations.Delete);
 
         var id = TPersistence.IdOf(entity);
 
@@ -586,6 +594,8 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
         {
             throw AlreadyTracked(id);
         }
+
+        _ownership.Ensure(entity, TenantAssignment.Verify, TenantOperations.Delete);
 
         switch (_entries.StateAt(index))
         {
@@ -900,14 +910,41 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
         // The delete cascade reads the collections of an instance this session did not hydrate: they
         // are uninitialized, so it loads the children the database holds by the owner's key whatever
         // the domain's list held, and a bag of another session is replaced by one of this session, so
-        // the cascade never loads through, or mutates, a session that is not this one. Attached
-        // before the entry exists, because attaching can refuse the entity (a list shared with
-        // another owner), and a refused Delete must leave nothing tracked.
-        TPersistence.AttachLoaders(entity, _loaders, EntityOrigin.Unseen);
+        // the cascade never loads through, or mutates, a session that is not this one.
+        //
+        // The caller may know only the identifier, so an unset tenant is accepted and becomes the
+        // session's: the DELETE binds the session's tenant and checks the row it affected, so the
+        // row of another tenant is never deleted (ADR-0013, Decision 6). A target it holds must
+        // already be owned: a delete waits for no Add.
+        Admit(entity, EntityOrigin.Unseen, TenantAssignment.AcceptUnset, TenantOperations.Delete);
 
         var index = _entries.AddRemoved(id, entity, default);
 
         _entries.MarkUnseen(index);
+    }
+
+    /// <summary>
+    /// Admits an instance the session does not track, before its entry exists, in the one order
+    /// that keeps a refusal harmless (ADR-0013, Decision 4): ownership is checked, which writes
+    /// nothing, so an entity of another tenant is refused before its bags are adopted; the loaders
+    /// are attached, which can refuse the entity too (a list shared with another owner); and only
+    /// then is an unset tenant filled, which refuses nothing. A refused Add or Delete therefore
+    /// tracks nothing and fills nothing.
+    /// </summary>
+    /// <param name="entity">The instance.</param>
+    /// <param name="origin">How the instance reaches the session: added, or deleted unseen.</param>
+    /// <param name="accepted">What the check accepts as not owned yet; it includes an unset tenant on the instance.</param>
+    /// <param name="operation">The operation, for ownership diagnostics.</param>
+    private void Admit(
+        TEntity entity,
+        EntityOrigin origin,
+        TenantAssignment accepted,
+        string operation
+    )
+    {
+        _ownership.Ensure(entity, accepted, operation);
+        TPersistence.AttachLoaders(entity, _loaders, origin);
+        _ownership.Fill(entity);
     }
 
     /// <summary>

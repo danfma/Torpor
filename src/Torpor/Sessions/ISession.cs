@@ -145,6 +145,12 @@ public interface ISession : IDisposable, IAsyncDisposable
     /// Tracks a new entity so the next flush inserts it. Performs no I/O. Adding the instance the
     /// session already tracks does nothing.
     /// </summary>
+    /// <remarks>
+    /// A tenant-scoped entity whose tenant is unset is filled with the session's tenant when the
+    /// <c>Add</c> admits it; one that carries another tenant is refused with
+    /// <see cref="TenantMismatchException"/>. A refused <c>Add</c> tracks nothing and leaves the
+    /// entity's tenant as it was (ADR-0013, Decision 4).
+    /// </remarks>
     /// <typeparam name="TEntity">The entity type.</typeparam>
     /// <param name="entity">The entity.</param>
     /// <exception cref="InvalidOperationException">
@@ -170,8 +176,17 @@ public interface ISession : IDisposable, IAsyncDisposable
     /// An instance the session does not track is deleted by its identifier, without loading the row;
     /// an unchecked, unversioned delete tolerates a missing row. Tenant-scoped or versioned deletes
     /// require one affected row: a missing or foreign-tenant row throws
-    /// <see cref="StaleObjectStateException"/> at flush. An instance with unset or foreign ownership is
-    /// refused before SQL. See ADR-0007 and ADR-0013 for the deviations from NHibernate.
+    /// <see cref="StaleObjectStateException"/> at flush. See ADR-0007 and ADR-0013 for the
+    /// deviations from NHibernate.
+    /// </para>
+    /// <para>
+    /// Such an instance of a tenant-scoped entity needs only its identifier. A tenant that is unset
+    /// is taken from the session: the instance is filled with it, as <see cref="Add{TEntity}"/>
+    /// fills a new entity. The <c>DELETE</c> is qualified by the session's tenant whatever the
+    /// instance holds, so an identifier that belongs to another tenant affects no row, throws
+    /// <see cref="StaleObjectStateException"/> at flush and deletes nothing. An instance that
+    /// carries another tenant is refused with <see cref="TenantMismatchException"/> before any SQL,
+    /// and left as it was.
     /// </para>
     /// <para>
     /// The flush writes every insert, then every update, then every delete, within one entity type

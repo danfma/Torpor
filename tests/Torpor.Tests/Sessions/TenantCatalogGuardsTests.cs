@@ -210,6 +210,9 @@ public sealed class TenantCatalogGuardsTests
         public static EntityShape Shape => TenantWidgetPersistence.Shape;
         public static EntityAssociations Associations => TAssociation.Edges;
 
+        public static void FillTenant(TenantWidget entity, Guid tenant) =>
+            TenantWidgetPersistence.FillTenant(entity, tenant);
+
         public static void EnsureTenant(
             TenantWidget entity,
             Guid tenant,

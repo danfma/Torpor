@@ -19,6 +19,8 @@ namespace Torpor.Samples.Tests.Sessions.Fakes;
 /// </summary>
 internal sealed class HookedOrderPersistence : IEntityPersistence<Order, OrderId, OrderSnapshot>
 {
+    public static void FillTenant(Order entity, Guid tenant) { }
+
     public static void EnsureTenant(
         Order entity,
         Guid tenant,

@@ -158,9 +158,10 @@ internal sealed class ReferenceMemberWriter(MemberMap member) : IMemberWriter, I
 
     /// <summary>
     /// Checks a held target without forcing an id-only reference to load. A target whose tenant is
-    /// still unset is a new entity that was not admitted yet: admission with Fill lets it pass, so
-    /// the order of the Add calls does not matter, and every Verify refuses it, so the flush
-    /// ownership scan fails closed when the target was never admitted (ADR-0013, Decision 6).
+    /// still unset is a new entity that was not admitted yet: an Add accepts it
+    /// (<c>AcceptPendingTargets</c>), so the order of the Add calls does not matter, and every
+    /// other check refuses it, so the flush ownership scan fails closed when the target was never
+    /// admitted (ADR-0013, Decision 6).
     /// </summary>
     public void WriteTenantVerification(CodeWriter code)
     {
@@ -183,7 +184,7 @@ internal sealed class ReferenceMemberWriter(MemberMap member) : IMemberWriter, I
             $"if (reference.{LazyRefLayout.IsLoadedProperty} && reference.{LazyRefLayout.ValueProperty} is {{ }} target)"
         );
         code.Open(
-            $"if ({unset} ? assignment != global::Torpor.Sessions.TenantAssignment.Fill : {provider} != tenant)"
+            $"if ({unset} ? (assignment & {TorporRuntime.TenantAssignment}.AcceptPendingTargets) == 0 : {provider} != tenant)"
         );
         code.Line(
             $"throw new global::Torpor.Sessions.TenantMismatchException(typeof({Reference.TargetType}), {Accessor(ReferenceTargetId)}(target), operation);"
