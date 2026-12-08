@@ -2,6 +2,7 @@ using System;
 using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Sessions;
+using Torpor.Sessions.Connections;
 using Torpor.Sessions.Flushing;
 using Torpor.Sessions.Queries;
 using Torpor.Tests.Sessions.Fakes;
@@ -95,7 +96,7 @@ public sealed class QueryRunCompletionTests
         bool asynchronous
     )
     {
-        using var connection = new SessionConnection(new ScriptedDataSource(driver));
+        using var connection = new OwnedConnection(new ScriptedDataSource(driver));
         var origin = new TestOrigin(connection, log, execution);
         var statement = new CarryingStatement(log);
 

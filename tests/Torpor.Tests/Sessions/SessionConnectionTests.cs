@@ -3,6 +3,7 @@ using System.Data.Common;
 using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Sessions;
+using Torpor.Sessions.Connections;
 using Torpor.Tests.Sessions.Fakes;
 
 namespace Torpor.Tests.Sessions;
@@ -21,7 +22,7 @@ public sealed class SessionConnectionTests
     public async Task CreatingACommandCreatesTheConnectionWithoutOpeningIt()
     {
         var driver = new ScriptedDriver();
-        using var connection = new SessionConnection(new ScriptedDataSource(driver));
+        using var connection = new OwnedConnection(new ScriptedDataSource(driver));
 
         using var command = connection.CreateCommand();
 
@@ -39,7 +40,7 @@ public sealed class SessionConnectionTests
     public async Task ACancelledFirstOpenIsRetriedOnTheSameConnection()
     {
         var driver = new ScriptedDriver();
-        using var connection = new SessionConnection(new ScriptedDataSource(driver));
+        using var connection = new OwnedConnection(new ScriptedDataSource(driver));
         using var command = connection.CreateCommand();
         using var cancelled = new CancellationTokenSource();
 
@@ -61,7 +62,7 @@ public sealed class SessionConnectionTests
     public async Task AConnectionThatIsNoLongerOpenIsNeverReopened(bool asynchronous)
     {
         var driver = new ScriptedDriver();
-        using var connection = new SessionConnection(new ScriptedDataSource(driver));
+        using var connection = new OwnedConnection(new ScriptedDataSource(driver));
         using var command = connection.CreateCommand();
 
         connection.OpenFor(command);
@@ -84,7 +85,7 @@ public sealed class SessionConnectionTests
     public async Task UseAfterDisposeThrowsInsteadOfCreatingAnotherConnection()
     {
         var driver = new ScriptedDriver();
-        var connection = new SessionConnection(new ScriptedDataSource(driver));
+        var connection = new OwnedConnection(new ScriptedDataSource(driver));
         using var command = connection.CreateCommand();
 
         connection.OpenFor(command);

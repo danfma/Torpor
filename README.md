@@ -19,6 +19,10 @@ spec §4.1 for the detailed list and
 [the first benchmark report](https://github.com/danfma/Torpor/blob/main/docs/benchmarks/0001-walking-skeleton.md)
 for measured numbers against EF Core, Dapper and NHibernate.
 
+A session can also run over a connection and a transaction the application owns
+(`factory.WithOptions().Connection(c).Transaction(t).OpenSession()`, ADR-0018): Torpor never commits
+or disposes them, and the application flushes before its commit. See spec §4.2.
+
 ## Highlights (planned)
 
 - Typed identity map and struct-based snapshots for allocation-free dirty checking.

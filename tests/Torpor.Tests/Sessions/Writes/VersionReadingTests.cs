@@ -4,6 +4,7 @@ using System.Data.Common;
 using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Sessions;
+using Torpor.Sessions.Connections;
 using Torpor.Sessions.Tracking;
 using Torpor.Sessions.Transactions;
 using Torpor.Sessions.Writes;
@@ -332,7 +333,7 @@ public sealed class VersionReadingTests
                 _order.Place(tracker);
             }
 
-            _target = new Target(new SessionConnection(new ScriptedDataSource(Driver)), () =>
+            _target = new Target(new OwnedConnection(new ScriptedDataSource(Driver)), () =>
                 Discarded = true
             );
         }

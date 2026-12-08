@@ -2,6 +2,7 @@ using System;
 using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Sessions;
+using Torpor.Sessions.Connections;
 using Torpor.Sessions.Queries;
 using Torpor.Sql.Dialects;
 using Torpor.Sql.Providers;

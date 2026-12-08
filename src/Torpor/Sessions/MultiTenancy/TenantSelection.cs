@@ -1,0 +1,50 @@
+using System.Diagnostics;
+
+namespace Torpor.Sessions.MultiTenancy;
+
+/// <summary>
+/// What a <c>SessionBuilder</c> holds about the tenant: none, one tenant, or the global
+/// scope. It maps to the matching opening of <see cref="SessionOpeningPolicy"/> in one place.
+/// </summary>
+internal readonly record struct TenantSelection
+{
+    private enum Kind
+    {
+        None,
+        Tenant,
+        Global,
+    }
+
+    private readonly TenantIdentifier? _tenant;
+    private readonly Kind _kind;
+
+    private TenantSelection(Kind kind, TenantIdentifier? tenant)
+    {
+        _kind = kind;
+        _tenant = tenant;
+    }
+
+    /// <summary>Gets the selection of a builder that was told nothing.</summary>
+    public static TenantSelection None => default;
+
+    /// <summary>Selects one tenant.</summary>
+    /// <param name="tenant">The tenant identifier.</param>
+    /// <returns>The selection.</returns>
+    public static TenantSelection Of(TenantIdentifier tenant) => new(Kind.Tenant, tenant);
+
+    /// <summary>Selects the explicit global scope.</summary>
+    /// <returns>The selection.</returns>
+    public static TenantSelection Global() => new(Kind.Global, null);
+
+    /// <summary>Opens what this selection stands for, through the factory's policy.</summary>
+    /// <param name="policy">The factory's opening policy.</param>
+    /// <returns>The opening.</returns>
+    public SessionOpening OpenWith(SessionOpeningPolicy policy) =>
+        _kind switch
+        {
+            Kind.Tenant => policy.OpenForTenant(_tenant!.Value),
+            Kind.Global => policy.OpenGlobal(),
+            Kind.None => policy.OpenWithoutTenant(),
+            _ => throw new UnreachableException("Unknown tenant selection."),
+        };
+}

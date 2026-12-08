@@ -1,5 +1,6 @@
 using System;
 using Torpor.Sessions;
+using Torpor.Sessions.Connections;
 using Torpor.Sessions.Flushing;
 using Torpor.Sessions.Queries;
 using Torpor.Sessions.Transactions;
@@ -19,7 +20,7 @@ internal sealed class TestOrigin(
 
     public IFlushTarget Flushing => flushing;
 
-    public bool InExplicitTransaction => Transactions.Current is not null;
+    public bool InUserTransaction => Transactions.Current is not null;
 
     public void ThrowIfUnusable() { }
 

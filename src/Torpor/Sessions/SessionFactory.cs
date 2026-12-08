@@ -1,4 +1,6 @@
 using System;
+using System.Data.Common;
+using Torpor.Sessions.Connections;
 using Torpor.Sessions.MultiTenancy;
 using Torpor.Sessions.Writes;
 using Torpor.Sql.Providers;
@@ -77,8 +79,53 @@ public sealed class SessionFactory
         return Open(_opening.OpenGlobal());
     }
 
-    private Session Open(SessionOpening opening) =>
-        new(opening.Provider, _catalog, opening.WriteExecutions, opening.Tenant);
+    /// <summary>
+    /// Starts a builder that opens sessions with options, among them a connection and a transaction
+    /// the application supplies (ADR-0018).
+    /// </summary>
+    /// <returns>A new builder.</returns>
+    public SessionBuilder WithOptions() => new(this);
+
+    internal ISession Open(
+        DbConnection? connection,
+        DbTransaction? transaction,
+        TenantSelection tenant
+    )
+    {
+        if (connection is null && transaction is null)
+        {
+            return Open(tenant.OpenWith(_opening), OwnedBySession.Instance);
+        }
+
+        if (connection is null || transaction is null)
+        {
+            throw new InvalidOperationException(
+                "Supply both the connection and its transaction: a session never runs on a borrowed connection without the transaction it belongs to."
+            );
+        }
+
+        return OpenSupplied(connection, transaction, tenant);
+    }
+
+    private Session OpenSupplied(
+        DbConnection connection,
+        DbTransaction transaction,
+        TenantSelection tenant
+    )
+    {
+        _opening.EnsureAcceptsSuppliedConnection();
+
+        var opening = tenant.OpenWith(_opening);
+
+        SuppliedConnectionRules.EnsureUsable(opening.Provider, connection, transaction);
+
+        return Open(opening, new SuppliedByApplication(connection, transaction));
+    }
+
+    private Session Open(SessionOpening opening) => Open(opening, OwnedBySession.Instance);
+
+    private Session Open(SessionOpening opening, SessionOwnership ownership) =>
+        new(opening.Provider, _catalog, opening.WriteExecutions, ownership, opening.Tenant);
 
     /// <summary>
     /// Builds a factory: registers the mappings, freezes them, verifies each against its entity and

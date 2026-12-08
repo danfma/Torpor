@@ -1,3 +1,4 @@
+using Torpor.Sessions.Connections;
 using Torpor.Sessions.Flushing;
 using Torpor.Sessions.Transactions;
 
@@ -21,11 +22,11 @@ internal interface IQueryOrigin
     IFlushTarget Flushing { get; }
 
     /// <summary>
-    /// Gets whether the user began an explicit transaction: the one reading behind both how a
-    /// statement is flushed (<see cref="ExecutionFor"/>) and whether entity rows are staged
-    /// (ADR-0006, Decision 9).
+    /// Gets whether the user's transaction (a <c>SessionTransaction</c>, or the application's
+    /// supplied one) is active: the one reading behind both how a statement is flushed
+    /// (<see cref="ExecutionFor"/>) and whether entity rows are staged (ADR-0006, Decision 9).
     /// </summary>
-    bool InExplicitTransaction { get; }
+    bool InUserTransaction { get; }
 
     /// <summary>
     /// Throws when the session can no longer run a statement: disposed

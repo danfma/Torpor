@@ -1,6 +1,7 @@
 using System;
 using System.Threading.Tasks;
 using Torpor.Sessions;
+using Torpor.Sessions.Connections;
 
 namespace Torpor.Tests.Sessions;
 

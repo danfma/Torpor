@@ -2,6 +2,7 @@ using System;
 using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Sessions;
+using Torpor.Sessions.Connections;
 using Torpor.Sessions.Flushing;
 using Torpor.Sessions.Transactions;
 using Torpor.Sql.Dialects;
@@ -26,7 +27,7 @@ public sealed class ImplicitTransactionTests
     )
     {
         var driver = new ScriptedDriver();
-        using var connection = new SessionConnection(new ScriptedDataSource(driver));
+        using var connection = new OwnedConnection(new ScriptedDataSource(driver));
         var discarded = false;
         var transaction = new ImplicitTransaction(connection, () => discarded = true);
 
@@ -53,7 +54,7 @@ public sealed class ImplicitTransactionTests
     public async Task AFlushThatBeganNothingCommitsNothing()
     {
         var driver = new ScriptedDriver();
-        using var connection = new SessionConnection(new ScriptedDataSource(driver));
+        using var connection = new OwnedConnection(new ScriptedDataSource(driver));
         var discarded = false;
         var transaction = new ImplicitTransaction(connection, () => discarded = true);
 
@@ -70,7 +71,7 @@ public sealed class ImplicitTransactionTests
     public async Task ACallsTransactionStillActiveCommits(bool asynchronous)
     {
         var driver = new ScriptedDriver();
-        using var connection = new SessionConnection(new ScriptedDataSource(driver));
+        using var connection = new OwnedConnection(new ScriptedDataSource(driver));
         var transaction = new ImplicitTransaction(connection, () => { });
 
         transaction.EnsureStarted();

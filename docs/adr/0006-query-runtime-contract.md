@@ -8,6 +8,9 @@
   - `ISqlDialect` stays a public extension point, with public AST nodes and double dispatch
     (Decision 1).
 - **Date:** 2026-12-04
+- **Amended by [ADR-0018](0018-supplied-connection.md) (2026-12-08):** Decisions 9, 10 and 11: a transaction the
+  application supplied is the session's user transaction, so a failure inside it discards the session
+  instead of marking it rollback-only, and the connection is no longer always owned by the session.
 - **Amended by [ADR-0016](0016-database-generated-version.md), Decision 2 (2026-12-08):**
   `InsertStatement.Into` and `UpdateStatement.Of` take an optional `RETURNING` column list
   (`Returning`), which a dialect renders after the statement; no `ISqlDialect` member is added.

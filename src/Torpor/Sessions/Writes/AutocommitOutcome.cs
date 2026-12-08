@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using Torpor.Sessions.Connections;
 using Torpor.Sql.Failures;
 
 namespace Torpor.Sessions.Writes;

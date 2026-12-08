@@ -32,6 +32,7 @@ internal sealed class FakeBatch(FakeDatabase database) : DbBatch
         set
         {
             database.Enlist();
+            FakeDatabase.ThrowIfCompleted(value);
             _transaction = value;
         }
     }

@@ -4,6 +4,7 @@ using System.Data;
 using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Sessions;
+using Torpor.Sessions.Connections;
 using Torpor.Sessions.Flushing;
 using Torpor.Sessions.Queries;
 using Torpor.Sessions.Tracking;
@@ -276,7 +277,7 @@ public sealed class StagedRowsTests
         params (string Id, string? Name)[] rows
     )
     {
-        using var connection = new SessionConnection(new ScriptedDataSource(driver));
+        using var connection = new OwnedConnection(new ScriptedDataSource(driver));
         var origin = new TestOrigin(connection, log, FlushWithStatement.Instance);
         var statement = new StagedRows<IList<Widget>, WidgetRows>(
             new WidgetRows(tracker, rows),

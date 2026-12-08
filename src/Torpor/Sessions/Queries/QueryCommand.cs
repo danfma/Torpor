@@ -3,6 +3,7 @@ using System.Data;
 using System.Data.Common;
 using System.Threading;
 using System.Threading.Tasks;
+using Torpor.Sessions.Connections;
 using Torpor.Sessions.Transactions;
 
 namespace Torpor.Sessions.Queries;
@@ -33,8 +34,9 @@ namespace Torpor.Sessions.Queries;
 /// </para>
 /// <para>
 /// <b>The reaction.</b> The entry points choose it: <see cref="Read{TResult, TMaterializer}"/>,
-/// <see cref="ExecuteNonQuery()"/> and their async flavours make the user's transaction
-/// rollback-only (<see cref="RollbackOnlyOnFailure"/>), read from the session when the failure
+/// <see cref="ExecuteNonQuery()"/> and their async flavours tell the user's transaction (a
+/// <c>SessionTransaction</c>, or the application's supplied one) that the call failed inside it
+/// (<see cref="UserTransactionOnFailure"/>), read from the session when the failure
 /// happens, so a transaction begun after the command was prepared is the one marked. The overloads
 /// that take a reaction run the same sequence with another one.
 /// </para>
@@ -79,9 +81,9 @@ internal readonly struct QueryCommand
         CommandBehavior behavior
     )
         where TMaterializer : struct, IMaterializer<TResult> =>
-        Read<TResult, TMaterializer, RollbackOnlyOnFailure>(
+        Read<TResult, TMaterializer, UserTransactionOnFailure>(
             materializer,
-            new RollbackOnlyOnFailure(_transactions),
+            new UserTransactionOnFailure(_transactions),
             behavior
         );
 
@@ -157,9 +159,9 @@ internal readonly struct QueryCommand
         CancellationToken cancellationToken
     )
         where TMaterializer : struct, IMaterializer<TResult> =>
-        ReadAsync<TResult, TMaterializer, RollbackOnlyOnFailure>(
+        ReadAsync<TResult, TMaterializer, UserTransactionOnFailure>(
             materializer,
-            new RollbackOnlyOnFailure(_transactions),
+            new UserTransactionOnFailure(_transactions),
             behavior,
             cancellationToken
         );
@@ -195,7 +197,7 @@ internal readonly struct QueryCommand
 
     /// <summary>Executes the command as a statement that returns no rows.</summary>
     /// <returns>The number of rows affected, as the driver reports it.</returns>
-    public int ExecuteNonQuery() => ExecuteNonQuery(new RollbackOnlyOnFailure(_transactions));
+    public int ExecuteNonQuery() => ExecuteNonQuery(new UserTransactionOnFailure(_transactions));
 
     /// <summary>
     /// Executes the command as a statement that returns no rows, reacting to a failed driver call
@@ -234,7 +236,7 @@ internal readonly struct QueryCommand
     /// <param name="cancellationToken">Cancels opening and executing.</param>
     /// <returns>The number of rows affected, as the driver reports it.</returns>
     public ValueTask<int> ExecuteNonQueryAsync(CancellationToken cancellationToken) =>
-        ExecuteNonQueryAsync(new RollbackOnlyOnFailure(_transactions), cancellationToken);
+        ExecuteNonQueryAsync(new UserTransactionOnFailure(_transactions), cancellationToken);
 
     /// <summary>
     /// Executes the command as a statement that returns no rows, asynchronously, reacting to a

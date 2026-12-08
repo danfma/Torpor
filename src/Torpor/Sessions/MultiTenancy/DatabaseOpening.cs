@@ -16,6 +16,11 @@ internal sealed class DatabaseOpening(
 {
     public override bool RequiresTenant => true;
 
+    public override void EnsureAcceptsSuppliedConnection() =>
+        throw new InvalidOperationException(
+            "The factory cannot use a supplied connection with TenantIsolation.Database: a supplied connection bypasses the tenant's route."
+        );
+
     public override SessionOpening OpenWithoutTenant() =>
         throw new InvalidOperationException(
             "A tenant is required to select a database route. Use OpenSession(tenant) or an explicit TenantScope.Global."

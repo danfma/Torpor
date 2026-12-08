@@ -8,20 +8,21 @@ namespace Torpor.Sessions.Queries;
 
 /// <summary>
 /// How a query that returns tracked entities runs (ADR-0006, Decision 9), in one place for every
-/// caller: outside an explicit transaction the rows run as <see cref="StagedRows{TResult,
-/// TMaterializer}"/>, which stages the new entities and publishes them once the call succeeded;
-/// inside one they run as plain <see cref="MaterializedRows{TResult, TMaterializer}"/> and join the
-/// identity map as they are read.
+/// caller: outside the user's transaction (a <c>SessionTransaction</c>, or the application's
+/// supplied one) the rows run as <see cref="StagedRows{TResult, TMaterializer}"/>, which stages
+/// the new entities and publishes them once the call succeeded; inside one they run as plain
+/// <see cref="MaterializedRows{TResult, TMaterializer}"/> and join the identity map as they are
+/// read.
 /// </summary>
 internal static class EntityQueryRun
 {
     /// <summary>
-    /// Tells whether a call made now stages its new entities: only outside an explicit transaction,
+    /// Tells whether a call made now stages its new entities: only outside the user's transaction,
     /// read through the same predicate the flush policy reads.
     /// </summary>
     /// <param name="origin">The session that runs the call.</param>
-    /// <returns><see langword="true"/> outside an explicit transaction.</returns>
-    public static bool Stages(IQueryOrigin origin) => !origin.InExplicitTransaction;
+    /// <returns><see langword="true"/> outside the user's transaction.</returns>
+    public static bool Stages(IQueryOrigin origin) => !origin.InUserTransaction;
 
     /// <summary>Runs the command and turns its rows into entities; the command is disposed whatever happens.</summary>
     /// <typeparam name="TResult">The result.</typeparam>

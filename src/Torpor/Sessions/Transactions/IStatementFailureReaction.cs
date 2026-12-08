@@ -4,7 +4,7 @@ namespace Torpor.Sessions.Transactions;
 /// What the native-statement I/O boundary does when a driver I/O call of a statement fails: the
 /// execution (<c>ExecuteReader*</c>, <c>ExecuteNonQuery*</c>), a row read (<c>Read*</c>) or the
 /// reader's close (ADR-0006, Decision 10). Each kind of statement picks its reaction: rollback-only
-/// inside the user's transaction (<see cref="RollbackOnlyOnFailure"/>), or, for a stream in
+/// inside the user's transaction (<see cref="UserTransactionOnFailure"/>), or, for a stream in
 /// autocommit that added entities, discarding the session (Decision 9).
 /// </summary>
 /// <remarks>

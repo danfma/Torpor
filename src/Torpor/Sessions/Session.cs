@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Sessions.Collections;
+using Torpor.Sessions.Connections;
 using Torpor.Sessions.Flushing;
 using Torpor.Sessions.Loading;
 using Torpor.Sessions.MultiTenancy;
@@ -47,7 +48,7 @@ internal sealed class Session
     private FlushPolicy _flushPolicy = AutoFlushPolicy.Instance;
     private CollectionCascadePass? _cascade;
     private CollectionChildrenReader? _children;
-    private SessionTransaction? _transaction;
+    private IUserTransaction? _transaction;
     private bool _disposed;
     private bool _discarded;
 
@@ -55,6 +56,7 @@ internal sealed class Session
         DatabaseProvider provider,
         CompiledCatalog catalog,
         WriteExecutionFactory writeExecutions,
+        SessionOwnership ownership,
         TenantIdentifier? tenant = null
     )
     {
@@ -65,10 +67,11 @@ internal sealed class Session
         _binder = provider.Binder;
         _catalog = catalog;
         _dialect = provider.Dialect;
-        _connection = new SessionConnection(provider.DataSource);
+        _connection = ownership.Connect(provider);
         _implicitTransaction = new ImplicitTransaction(_connection, discard);
         _autocommit = new AutocommitOutcome(_connection, provider.FailureClassifier, discard);
         _trackers = new EntityTrackers(catalog, this);
+        _transaction = ownership.InitialTransaction(discard);
     }
 
     bool IReferenceSource.IsDisposed => _disposed;
@@ -85,7 +88,7 @@ internal sealed class Session
 
     AutocommitOutcome IWriteTarget.Autocommit => _autocommit;
 
-    SessionTransaction? IUserTransactionSource.Current => _transaction;
+    IUserTransaction? IUserTransactionSource.Current => _transaction;
 
     SessionConnection IQueryOrigin.Connection => _connection;
 
@@ -93,10 +96,13 @@ internal sealed class Session
 
     IFlushTarget IQueryOrigin.Flushing => this;
 
-    bool IQueryOrigin.InExplicitTransaction => InExplicitTransaction;
+    bool IQueryOrigin.InUserTransaction => InUserTransaction;
 
-    /// <summary>Gets whether the user began an explicit transaction, which flushing and entity staging both read.</summary>
-    private bool InExplicitTransaction => _transaction is not null;
+    /// <summary>
+    /// Gets whether the user's transaction (a <see cref="SessionTransaction"/>, or the application's
+    /// supplied one) is active, which flushing and entity staging both read.
+    /// </summary>
+    private bool InUserTransaction => _transaction is not null;
 
     /// <summary>Gets the session's cascade pass, created when a flush or a delete first needs it.</summary>
     private CollectionCascadePass CascadePass => _cascade ??= new CollectionCascadePass(_trackers);
@@ -238,10 +244,13 @@ internal sealed class Session
     {
         ThrowIfUnusable();
         _connection.Guard.ThrowIfReading();
+        _transaction?.RefuseBegin();
 
-        _transaction = new SessionTransaction(this, _connection, _connection.BeginTransaction());
+        var transaction = new SessionTransaction(this, _connection, _connection.BeginTransaction());
 
-        return _transaction;
+        _transaction = transaction;
+
+        return transaction;
     }
 
     public async ValueTask<ISessionTransaction> BeginTransactionAsync(
@@ -250,15 +259,18 @@ internal sealed class Session
     {
         ThrowIfUnusable();
         _connection.Guard.ThrowIfReading();
+        _transaction?.RefuseBegin();
         cancellationToken.ThrowIfCancellationRequested();
 
-        var transaction = await _connection
+        var driverTransaction = await _connection
             .BeginTransactionAsync(cancellationToken)
             .ConfigureAwait(false);
 
-        _transaction = new SessionTransaction(this, _connection, transaction);
+        var transaction = new SessionTransaction(this, _connection, driverTransaction);
 
-        return _transaction;
+        _transaction = transaction;
+
+        return transaction;
     }
 
     public ISQLQuery CreateSQLQuery(
@@ -378,7 +390,7 @@ internal sealed class Session
     ) => transformer.CreateReader(_catalog, commandText);
 
     QueryExecution IQueryOrigin.ExecutionFor(StatementKind kind) =>
-        _flushPolicy.ExecutionFor(kind, InExplicitTransaction);
+        _flushPolicy.ExecutionFor(kind, InUserTransaction);
 
     ValueTask IFlushTarget.FlushAsync(CancellationToken cancellationToken) =>
         FlushAsync(cancellationToken);
@@ -706,13 +718,14 @@ internal sealed class Session
     ) => Children.ReadChildrenAsync<TChild>(select, ownerKey, owner, cancellationToken);
 
     /// <summary>
-    /// Returns every entry the flush wrote to pending and, inside the user's transaction, makes it
-    /// rollback-only: some of its writes may have reached the database.
+    /// Returns every entry the flush wrote to pending and tells the user's transaction it failed
+    /// inside it (rollback-only, or the discard of a supplied session): some of its writes may have
+    /// reached the database.
     /// </summary>
     private void FailFlush()
     {
         _trackers.RejectWrites();
-        _transaction?.MarkRollbackOnly();
+        _transaction?.FailedInside();
     }
 
     private void Discard() => _discarded = true;
@@ -733,7 +746,7 @@ internal sealed class Session
 
     private static InvalidOperationException MustBeDiscarded() =>
         new(
-            "The session must be discarded: after a rollback, or a commit or rollback that failed, its tracked entities may no longer match the database. Dispose it and open a new session."
+            "The session must be discarded: a database call failed inside its transaction, or its transaction rolled back or ended with an unknown outcome, so its tracked entities may no longer match the database. Dispose it and open a new session."
         );
 
     /// <summary>Finds the collection Torpor manages behind what the caller passed, which must be this session's.</summary>

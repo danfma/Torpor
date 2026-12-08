@@ -32,6 +32,17 @@ namespace Torpor.Sessions;
 /// throws <see cref="InvalidOperationException"/>.
 /// </para>
 /// <para>
+/// A session opened with <see cref="SessionFactory.WithOptions"/> over a connection and a
+/// transaction the application supplied (ADR-0018) lives at most as long as that transaction.
+/// Torpor never opens, closes, commits, rolls back or disposes either, and
+/// <see cref="BeginTransaction"/> throws. Disposing the session never writes: call
+/// <see cref="Flush"/> before the application commits. After a failed flush or a failed driver call
+/// inside it, the session must be discarded and the application must roll back. Only a usage error
+/// leaves it usable, and, for a read, a client-side failure before the driver call (preparing,
+/// binding, a converter) or a hydration failure. Any failure in a flush's write phase, and any
+/// failed driver call of a read, discards it.
+/// </para>
+/// <para>
 /// The session never reopens its connection. Once the connection that opened is no longer open
 /// (the server ended it, or the network failed), every operation that needs it, a
 /// <see cref="Get{TEntity, TId}"/> that misses the identity map, a flush with pending writes or
@@ -314,8 +325,9 @@ public interface ISession : IDisposable, IAsyncDisposable
     /// </summary>
     /// <returns>The transaction; disposing it without a commit rolls it back.</returns>
     /// <exception cref="InvalidOperationException">
-    /// A transaction of this session is still active, the session must be discarded, or the
-    /// session's connection opened and is no longer open.
+    /// A transaction of this session is still active, the session runs in a transaction the
+    /// application supplied, the session must be discarded, or the session's connection opened and
+    /// is no longer open.
     /// </exception>
     /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
     ISessionTransaction BeginTransaction();
@@ -324,8 +336,9 @@ public interface ISession : IDisposable, IAsyncDisposable
     /// <param name="cancellationToken">Cancels the operation.</param>
     /// <returns>The transaction; disposing it without a commit rolls it back.</returns>
     /// <exception cref="InvalidOperationException">
-    /// A transaction of this session is still active, the session must be discarded, or the
-    /// session's connection opened and is no longer open.
+    /// A transaction of this session is still active, the session runs in a transaction the
+    /// application supplied, the session must be discarded, or the session's connection opened and
+    /// is no longer open.
     /// </exception>
     /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
     ValueTask<ISessionTransaction> BeginTransactionAsync(

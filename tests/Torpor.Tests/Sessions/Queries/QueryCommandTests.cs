@@ -3,6 +3,7 @@ using System.Data;
 using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Sessions;
+using Torpor.Sessions.Connections;
 using Torpor.Sessions.Queries;
 using Torpor.Sessions.Transactions;
 using Torpor.Tests.Sessions.Fakes;
@@ -27,7 +28,7 @@ public sealed class QueryCommandTests
     public async Task AFailedExecuteNonQueryMakesTheUsersTransactionRollbackOnly(bool asynchronous)
     {
         var driver = new ScriptedDriver { FailsExecute = true };
-        using var connection = new SessionConnection(new ScriptedDataSource(driver));
+        using var connection = new OwnedConnection(new ScriptedDataSource(driver));
         var transaction = Begin(connection);
         var transactions = new UserTransaction { Current = transaction };
         var command = new QueryCommand(connection, connection.CreateCommand(), transactions);
@@ -54,7 +55,7 @@ public sealed class QueryCommandTests
     {
         var driver = new ScriptedDriver { Rows = 1, FailsReadAt = 0 };
         var log = new ReactionLog();
-        using var connection = new SessionConnection(new ScriptedDataSource(driver));
+        using var connection = new OwnedConnection(new ScriptedDataSource(driver));
         var transactions = new UserTransaction();
 
         // As a native query is built before it executes: the transaction begins in between.
@@ -84,7 +85,7 @@ public sealed class QueryCommandTests
     {
         var driver = new ScriptedDriver { Rows = 1 };
         var log = new ReactionLog();
-        using var connection = new SessionConnection(new ScriptedDataSource(driver));
+        using var connection = new OwnedConnection(new ScriptedDataSource(driver));
         var transaction = Begin(connection);
         var transactions = new UserTransaction { Current = transaction };
         var command = new QueryCommand(connection, connection.CreateCommand(), transactions);
@@ -126,7 +127,7 @@ public sealed class QueryCommandTests
     )
     {
         var driver = new ScriptedDriver();
-        using var connection = new SessionConnection(new ScriptedDataSource(driver));
+        using var connection = new OwnedConnection(new ScriptedDataSource(driver));
         var created = connection.CreateCommand();
         var transaction = Begin(connection);
         var transactions = new UserTransaction { Current = transaction };
@@ -400,8 +401,8 @@ public sealed class QueryCommandTests
         await Assert.That(driver.CommandsDisposed).IsEqualTo(1);
     }
 
-    private static SessionConnection NewConnection(ScriptedDriver driver) =>
-        new(new ScriptedDataSource(driver));
+    private static OwnedConnection NewConnection(ScriptedDriver driver) =>
+        new OwnedConnection(new ScriptedDataSource(driver));
 
     private static QueryCommand NewCommand(SessionConnection connection) =>
         new(connection, connection.CreateCommand(), new UserTransaction());

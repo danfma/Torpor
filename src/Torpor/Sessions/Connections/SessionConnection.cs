@@ -4,7 +4,7 @@ using System.Data.Common;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace Torpor.Sessions;
+namespace Torpor.Sessions.Connections;
 
 /// <summary>
 /// The connection of one session and the driver transaction its commands and batches join while
@@ -12,32 +12,40 @@ namespace Torpor.Sessions;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Creating the connection is split from opening it (ADR-0006, Decision 3). The first command or
-/// batch creates the <see cref="DbConnection"/>, which performs no I/O; the first execution opens
-/// it (<see cref="OpenFor(DbCommand)"/>), and each execution enlists its statement in the
-/// transaction active at that moment, not at creation. A first open that failed or was cancelled
-/// leaves the connection created and not opened, and the next execution opens the same object
-/// again. A connection that opened and is no longer open is never reopened: the session keeps one
-/// connection from its first use to its dispose, so the operation throws instead. After dispose,
-/// every member that needs the connection throws <see cref="ObjectDisposedException"/>.
+/// Creating the connection is split from opening it (ADR-0006, Decision 3). Each execution
+/// enlists its statement in the transaction active at that moment, not at creation. A connection
+/// that opened and is no longer open is never reopened: the session keeps one connection from its
+/// first use to its dispose, so the operation throws instead. After dispose, every member that
+/// needs the connection throws <see cref="ObjectDisposedException"/>.
 /// </para>
 /// <para>
-/// The caller that begins a transaction owns it: it ends it, detaches it and disposes it. As a
-/// safeguard, a transaction still attached when the connection is disposed is disposed with it,
-/// before the connection, so an owner that failed to end it cannot leak it.
+/// The strategy decides who owns what (ADR-0018). <see cref="OwnedConnection"/> creates the
+/// connection on first use (no I/O), opens it on the first execution, and disposes the connection,
+/// and any transaction still attached, with the session; a first open that failed or was cancelled
+/// leaves it created and not opened, and the next execution opens the same object again.
+/// <see cref="SuppliedConnection"/> starts opened and inside the application's transaction, and
+/// disposing it only drops the references. Where the session began a transaction, the caller that
+/// began it owns it: it ends it, detaches it and disposes it.
 /// </para>
 /// </remarks>
-internal sealed class SessionConnection : IDisposable, IAsyncDisposable
+internal abstract class SessionConnection : IDisposable, IAsyncDisposable
 {
-    private readonly DbDataSource _dataSource;
-
     private DbConnection? _connection;
     private DbTransaction? _transaction;
     private bool _opened;
     private bool _disposed;
     private OpenReaderGuard _guard;
 
-    public SessionConnection(DbDataSource dataSource) => _dataSource = dataSource;
+    /// <summary>Creates the connection state a strategy starts from.</summary>
+    /// <param name="connection">The connection, or <see langword="null"/> to create it on first use.</param>
+    /// <param name="transaction">The transaction the commands join from the start, if any.</param>
+    /// <param name="opened">Whether the connection counts as opened by the session already.</param>
+    protected SessionConnection(DbConnection? connection, DbTransaction? transaction, bool opened)
+    {
+        _connection = connection;
+        _transaction = transaction;
+        _opened = opened;
+    }
 
     /// <summary>
     /// Gets the guard of the statement executing on this connection (ADR-0006, Decision 11), by
@@ -174,48 +182,31 @@ internal sealed class SessionConnection : IDisposable, IAsyncDisposable
         }
     }
 
-    public void Dispose()
+    /// <summary>Releases what this connection owns, according to its strategy.</summary>
+    public abstract void Dispose();
+
+    /// <summary>Releases what this connection owns, asynchronously, according to its strategy.</summary>
+    /// <returns>A task that completes when everything it owns is released.</returns>
+    public abstract ValueTask DisposeAsync();
+
+    /// <summary>Creates the driver connection, unopened; called once, on first use.</summary>
+    /// <returns>The connection; this object owns it from then on.</returns>
+    protected abstract DbConnection CreateConnection();
+
+    /// <summary>
+    /// Marks the connection disposed and hands over what it held, so a strategy that owns them can
+    /// release them and one that does not can drop them.
+    /// </summary>
+    /// <returns>The transaction and the connection this object held.</returns>
+    protected (DbTransaction? Transaction, DbConnection? Connection) Detached()
     {
-        var transaction = _transaction;
-        var connection = _connection;
+        var held = (_transaction, _connection);
 
         _disposed = true;
         _transaction = null;
         _connection = null;
 
-        try
-        {
-            transaction?.Dispose();
-        }
-        finally
-        {
-            connection?.Dispose();
-        }
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        var transaction = _transaction;
-        var connection = _connection;
-
-        _disposed = true;
-        _transaction = null;
-        _connection = null;
-
-        try
-        {
-            if (transaction is not null)
-            {
-                await transaction.DisposeAsync().ConfigureAwait(false);
-            }
-        }
-        finally
-        {
-            if (connection is not null)
-            {
-                await connection.DisposeAsync().ConfigureAwait(false);
-            }
-        }
+        return held;
     }
 
     /// <summary>
@@ -226,7 +217,7 @@ internal sealed class SessionConnection : IDisposable, IAsyncDisposable
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
-        return _connection ??= _dataSource.CreateConnection();
+        return _connection ??= CreateConnection();
     }
 
     private DbConnection Open()
@@ -289,11 +280,16 @@ internal sealed class SessionConnection : IDisposable, IAsyncDisposable
     {
         if (_transaction is not null)
         {
-            throw new InvalidOperationException(
-                "A transaction of this session is still active; commit, roll back or dispose it first."
-            );
+            throw TransactionStillActive();
         }
     }
+
+    /// <summary>The refusal to begin while a transaction of the session is active.</summary>
+    /// <returns>The exception to throw.</returns>
+    public static InvalidOperationException TransactionStillActive() =>
+        new(
+            "A transaction of this session is still active; commit, roll back or dispose it first."
+        );
 
     private static void ThrowIfNoLongerOpen(DbConnection connection)
     {
