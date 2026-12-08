@@ -31,9 +31,20 @@ internal abstract class SessionOpeningPolicy
         DatabaseProvider provider,
         WriteExecutionFactory writeExecutions
     ) =>
-        options.UsesColumn || hasTenantMappings
-            ? new ColumnOpening(provider, writeExecutions)
-            : new GlobalOpening(provider, writeExecutions);
+        options.Strategy switch
+        {
+            MultiTenancyStrategy.Database => new DatabaseOpening(
+                provider,
+                writeExecutions,
+                options.ConnectionProvider
+                    ?? throw new InvalidOperationException(
+                        "The Database strategy has no connection provider."
+                    )
+            ),
+            MultiTenancyStrategy.Column => new ColumnOpening(provider, writeExecutions),
+            _ when hasTenantMappings => new ColumnOpening(provider, writeExecutions),
+            _ => new GlobalOpening(provider, writeExecutions),
+        };
 
     protected static void EnsureValid(TenantIdentifier tenant)
     {

@@ -109,9 +109,10 @@ internal sealed class WriteExecutionFactory
     {
         ArgumentNullException.ThrowIfNull(provider);
 
-        // Routing reuses provider instances across sessions. Retain only successful probes, and
-        // serialize first use so concurrent opens do not duplicate a successful capability probe.
-        // The weak key does not keep disposed route providers alive for the process lifetime.
+        // Routing reuses provider instances across sessions and asks on every routed opening.
+        // Retain only successful probes, and serialize first use so concurrent opens do not
+        // duplicate a successful capability probe; later calls read the published value without
+        // the lock. The weak key does not keep an evicted route's provider alive.
         return Providers.GetValue(provider, static _ => new()).For(provider);
     }
 
@@ -146,12 +147,26 @@ internal sealed class WriteExecutionFactory
         private readonly Lock _sync = new();
         private WriteExecutionFactory? _value;
 
-        public WriteExecutionFactory For(DatabaseProvider provider)
+        /// <summary>
+        /// Reads the published build without the lock, which only first use takes: routed
+        /// sessions ask on every opening.
+        /// </summary>
+        public WriteExecutionFactory For(DatabaseProvider provider) =>
+            Volatile.Read(ref _value) ?? BuildOnce(provider);
+
+        private WriteExecutionFactory BuildOnce(DatabaseProvider provider)
         {
             lock (_sync)
             {
-                return _value ??= Build(provider);
+                return _value ?? Publish(Build(provider));
             }
+        }
+
+        private WriteExecutionFactory Publish(WriteExecutionFactory built)
+        {
+            Volatile.Write(ref _value, built);
+
+            return built;
         }
     }
 }

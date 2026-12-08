@@ -21,6 +21,11 @@ public static class TorporServiceCollectionExtensions
     /// Resolver descriptors are validated when the singleton factory is created, without resolving it.
     /// For global operations resolve SessionFactory and explicitly call OpenSession(TenantScope.Global);
     /// the caller owns that session's disposal and flush mode.
+    /// With database routing (TorporOptions.TenantIsolation or TenantConnectionProvider) the scope's
+    /// tenant is resolved once and its route selected once, when the scope first resolves ISession;
+    /// a tenant without a route fails that resolution, never falling back to this provider, which
+    /// stays the compilation template and the provider of explicit global sessions. Creating the
+    /// factory resolves no route and opens no tenant database.
     /// </remarks>
     public static IServiceCollection AddTorpor(
         this IServiceCollection services,
@@ -80,20 +85,19 @@ public static class TorporServiceCollectionExtensions
         var validateMappingsOnStart = options.ValidateMappingsOnStart;
         var validateScopes = options.ValidateScopes;
         var defaultFlushMode = options.DefaultFlushMode;
-        var tenantIsolation = options.TenantIsolation;
-
-        ArgumentNullException.ThrowIfNull(tenantIsolation);
+        var tenantIsolation = HostedTenantIsolation.From(options);
 
         var tenantResolver = OwnedTenantResolver.AdoptFrom(services);
 
         services.AddSingleton<TorporRegistration>();
         services.AddSingleton<RootServiceProvider>();
+
         services.AddSingleton(serviceProvider =>
         {
             var factory = SessionFactory.Create(
                 provider(serviceProvider),
                 register,
-                tenantIsolation
+                tenantIsolation.For(serviceProvider)
             );
 
             if (factory.RequiresTenant)

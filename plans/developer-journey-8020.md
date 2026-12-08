@@ -205,9 +205,9 @@ Status: Complete (2026-12-07)
 
 
 ## Phase 6: Multi-tenancy
-Status: In progress (column model merged 2026-12-08; database/schema routing in `feat/tenant-routing`)
+Status: Complete (2026-12-08; column model and routing)
 
-- [ ] ADR-0013: two models, both opt-in.
+- [x] ADR-0013: two models, both opt-in.
   - **Database or schema per tenant:** a tenant resolver that picks the data source (or sets
     `search_path`) when a session opens; one compiled catalog shared by every tenant.
   - **`tenant_id` column:**
@@ -219,9 +219,9 @@ Status: In progress (column model merged 2026-12-08; database/schema routing in 
     - Native SQL is not filtered; the user's SQL is their own. It is documented, with an
       optional way to bind the tenant as a parameter.
     - It decides the session API for setting the tenant, and what happens without one.
-- [ ] Session, statements and criteria changes; the generated column metadata exposes the tenant
+- [x] Session, statements and criteria changes; the generated column metadata exposes the tenant
   column.
-- [ ] Tests: isolation for each read path; insert fills; cross-tenant update refused; database per
+- [x] Tests: isolation for each read path; insert fills; cross-tenant update refused; database per
   tenant uses the right data source; no tenant set behaves as decided.
 
 ### Verification Plan
@@ -238,7 +238,14 @@ Column model (ADR-0013, accepted for this part), merged 2026-12-08:
 - Open for the owner: a resolver factory on `TorporOptions` (ADR-0013 Open question 8, needed to override the resolver in `WebApplicationFactory` tests); Delete of a just-added child whose parent is not added yet throws; `TenantAssignment`/`TenantOperations` naming and namespace; `AttachLoaders` can leave earlier bags adopted when a later one refuses. Unmeasured ownership scans: `docs/benchmarks/0007`.
 - Verification: csharpier 0; build 0/0; tests 2940 total, 0 failed; pack 0; AOT script exit 0 (217/217, 0 IL warnings); two-tenant PostgreSQL scenarios under JIT and Native AOT; mutation checks per rule. Seven blind-review rounds in total; the last two approved with reservations. Implemented with opencode (GPT-6.1 Sol) and Claude Fable agents (the last round on a cloud sandbox) under Claude supervision.
 
-Routing (database or schema per tenant): pending, slice C2b.
+Routing (database or schema per tenant), merged 2026-12-08:
+- `TenantIsolation.Database(routes)` with `IMultiTenancyConnectionProvider.ResolveProvider(tenant)` (NHibernate's name) and the immutable `TenantRoutes` registry; one catalog compiled against the template provider and shared by every route; the route is resolved once at `OpenSession(tenant)`; unknown, null or incompatible routes (another dialect or binder) fail before any connection exists; a global session uses the template.
+- Npgsql schema per tenant: `NpgsqlTenantSchema.CreateDataSource(connectionString, schema)` sets `pg_catalog, "<schema>", pg_temp` (validated and quoted `PostgreSqlSchemaName`, no `public`/`$user` fallback), refuses `No Reset On Close=true`, and verifies existence and USAGE once per route.
+- Hosting: `TorporOptions.TenantIsolation` or `TenantConnectionProvider` (built from the root services, which refuse scoped tenancy).
+- Proof: two databases and two schemas with equal ids under JIT and Native AOT; pooled connection state reset after autocommit, commit, rollback, cancellation and dispose; the hosted sample routes one database tenant and two schema tenants (its role needs CREATEDB and CREATE).
+- Not proven (ADR-0013): reset failures other than a terminated backend; an unknown write outcome on a route; concurrent first opens; PgBouncer and multi-host data sources. Unmeasured costs: `docs/benchmarks/0008`.
+- Open for the owner: two hosting options for one concept; `SessionFactory.Provider` is the template under routing.
+- Verification: csharpier 0; build 0/0; tests 3133 total, 0 failed; pack 0; AOT script exit 0 (263/263, 0 IL warnings). Mutation: sessions routed to the template fail 18 of 24 routing scenarios and all 22 schema scenarios. Implemented by a Claude Fable agent on a cloud sandbox, with backend, architecture and three blind review rounds there.
 
 
 ## Phase 7: Hosting
