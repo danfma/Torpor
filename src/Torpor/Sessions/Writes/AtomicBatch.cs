@@ -105,6 +105,7 @@ internal sealed class AtomicBatch : WriteExecution
                 await target
                     .Connection.OpenForAsync(batch, cancellationToken)
                     .ConfigureAwait(false);
+
                 cancellationToken.ThrowIfCancellationRequested();
                 sent = true;
 

@@ -17,8 +17,10 @@ namespace Torpor.Tests.Sessions.Writes;
 
 /// <summary>
 /// What the executions do with the pooled array of <see cref="BatchWriteChecks"/> (benchmark note
-/// 0014): a stale write and a failing driver surface the same exceptions as before, the array goes
-/// back on every path, and a batch verified while another is being verified never shares its array.
+/// 0014): a stale write and a failing driver surface the same exceptions as before and a later
+/// batch still verifies its own writes, and a batch run while another is being verified never
+/// shares its array (the test that catches an array returned twice). The pool itself is not
+/// observed: that the array goes back on a failure path is established by reading, not by a test.
 /// </summary>
 public sealed class CheckedBatchExecutionTests
 {

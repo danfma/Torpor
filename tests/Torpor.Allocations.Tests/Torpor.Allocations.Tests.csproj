@@ -36,9 +36,34 @@
 
   <ItemGroup>
     <!-- The scripted ADO.NET driver of Torpor.Tests, shared rather than copied. -->
+    <!-- Listed one by one: a wildcard would pull in a new file of that project and whatever it needs. -->
     <Compile
-      Include="..\Torpor.Tests\Sessions\Fakes\Scripted*.cs"
-      Link="Fakes\%(Filename)%(Extension)"
+      Include="..\Torpor.Tests\Sessions\Fakes\ScriptedBatch.cs"
+      Link="Fakes\ScriptedBatch.cs"
+    />
+    <Compile
+      Include="..\Torpor.Tests\Sessions\Fakes\ScriptedCommand.cs"
+      Link="Fakes\ScriptedCommand.cs"
+    />
+    <Compile
+      Include="..\Torpor.Tests\Sessions\Fakes\ScriptedConnection.cs"
+      Link="Fakes\ScriptedConnection.cs"
+    />
+    <Compile
+      Include="..\Torpor.Tests\Sessions\Fakes\ScriptedDataSource.cs"
+      Link="Fakes\ScriptedDataSource.cs"
+    />
+    <Compile
+      Include="..\Torpor.Tests\Sessions\Fakes\ScriptedDriver.cs"
+      Link="Fakes\ScriptedDriver.cs"
+    />
+    <Compile
+      Include="..\Torpor.Tests\Sessions\Fakes\ScriptedReader.cs"
+      Link="Fakes\ScriptedReader.cs"
+    />
+    <Compile
+      Include="..\Torpor.Tests\Sessions\Fakes\ScriptedTransaction.cs"
+      Link="Fakes\ScriptedTransaction.cs"
     />
     <Compile
       Include="..\Torpor.Tests\Sessions\Fakes\ReturningReader.cs"
