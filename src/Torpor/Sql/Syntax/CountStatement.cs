@@ -28,6 +28,7 @@ public sealed class CountStatement : SqlStatement
     public static CountStatement From(TableName table, SqlExpression? where)
     {
         TableName.ThrowIfDefault(table, nameof(table));
+
         return new(table, where);
     }
 }

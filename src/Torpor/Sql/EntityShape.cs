@@ -78,8 +78,8 @@ public sealed class EntityShape
     /// <param name="keyColumns">The key column names. Each must be one of <paramref name="columns"/>.</param>
     /// <returns>The shape.</returns>
     /// <exception cref="ArgumentException">
-    /// The table is <c>default</c>, a column name is blank, a name is duplicated, two names differ only in letter
-    /// case, there is no column or no key, or a key column is not a column.
+    /// The table is <c>default</c>, a column name is blank, a name is duplicated, two names differ
+    /// only in letter case, there is no column or no key, or a key column is not a column.
     /// </exception>
     public static EntityShape Create(
         TableName table,

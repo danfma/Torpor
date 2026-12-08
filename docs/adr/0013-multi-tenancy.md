@@ -293,11 +293,12 @@ bind the fully quoted path as a value to `pg_catalog.set_config('search_path', p
 quoting and trusted lookup still apply because the server parses that value as a search-path list.
 
 Use bare mapped table names, not per-tenant table strings; the same cached SQL resolves in the
-selected schema. (2026-12-08: an entity mapped with `Schema(...)` is written qualified and so is
-not routed: all tenants share that schema's table. See ADR-0002, "Amendment: schema-qualified
-tables"; whether routing should refuse it is open.) Verify existence and USAGE once per route (registry build, first open or physical
-connection initialization), not per checkout/statement. This is a configuration diagnostic, not
-isolation: PostgreSQL silently ignores nonexistent/inaccessible schemas.
+selected schema. (2026-12-08: an entity mapped with `Schema(...)` is written qualified and so is not
+routed: all tenants share that schema's table. See ADR-0002, "Amendment: schema-qualified tables";
+whether routing should refuse it is open.) Verify existence and USAGE once per route (registry
+build, first open or physical connection initialization), not per checkout/statement. This is a
+configuration diagnostic, not isolation: PostgreSQL silently ignores nonexistent/inaccessible
+schemas.
 No public or `$user` fallback. `pg_catalog` is trusted; placing `pg_temp` explicitly last avoids its
 implicit precedence for relations. Tenant schemas must not contain conflicting mapped names from
 pg_catalog, and tenant users must not have CREATE rights on trusted schemas. Application-owned DDL

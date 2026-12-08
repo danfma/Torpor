@@ -1,11 +1,14 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Npgsql;
 using Torpor.Npgsql.MultiTenancy;
 using Torpor.Npgsql.Scenarios.Database;
+using Torpor.Npgsql.Scenarios.Modules;
 using Torpor.Npgsql.Scenarios.Topics;
 using Torpor.Sessions;
+using Torpor.Testing.Publishing.Modules;
 using Torpor.Testing.Sessions;
 
 namespace Torpor.Npgsql.Scenarios.Tenancy.Routing;
@@ -286,6 +289,56 @@ public abstract class SchemaRouteScenarios(ScenarioDatabase database)
         await Assert.That(await SearchPathAsync(next, api)).IsEqualTo(schema.SearchPath);
         await Assert.That(await BackendAsync(next, api)).IsEqualTo(dirtied);
         await Assert.That(await route.TopicTitleAsync(code)).IsEqualTo("first");
+    }
+
+    // Pins today's behaviour (ADR-0002, "Amendment: schema-qualified tables"); whether routing
+    // should refuse it is open.
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ASchemaQualifiedTableIsSharedByEveryTenantRoute(SessionApi api)
+    {
+        await using var tenants = await RoutedTenants.CreateAsync(database, RouteKind.Schema);
+
+        var factory = RoutedCatalog.Factory(
+            tenants.Template,
+            static catalog =>
+            {
+                catalog.Add<
+                    CourseEnrollmentPersistence,
+                    CourseEnrollment,
+                    Guid,
+                    CourseEnrollmentSnapshot
+                >();
+
+                catalog.Add<
+                    BilledEnrollmentPersistence,
+                    BilledEnrollment,
+                    Guid,
+                    BilledEnrollmentSnapshot
+                >();
+            },
+            KeyValuePair.Create(tenants.A.Tenant, tenants.A.Provider),
+            KeyValuePair.Create(tenants.B.Tenant, tenants.B.Provider)
+        );
+
+        var course = new CourseEnrollment(Guid.NewGuid(), "Shared");
+
+        await using (var writer = factory.OpenSession(tenants.A.Tenant))
+        {
+            writer.Add(course);
+
+            var transaction = await writer.Begin(api);
+
+            await writer.Flush(api);
+            await transaction.Commit(api);
+        }
+
+        await using var reader = factory.OpenSession(tenants.B.Tenant);
+        var found = await reader.Get<CourseEnrollment, Guid>(api, course.Id);
+
+        await Assert.That(found).IsNotNull();
+        await Assert.That(found!.Student).IsEqualTo("Shared");
     }
 
     /// <summary>
