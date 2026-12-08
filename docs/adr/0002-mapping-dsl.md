@@ -140,10 +140,14 @@ public sealed class EnrollmentMapping : ClassMapping<Enrollment>
   name can be told apart.
 - Not decided here: a default schema for a whole assembly or session factory (NHibernate's
   `default_schema`), and a schema chosen per tenant at run time (ADR-0013's routing slice).
-- Open, to settle when this branch meets the schema-per-tenant routing of ADR-0013: a table
-  qualified with `Schema(...)` bypasses the `search_path` that routing sets, so such an entity would
-  always read and write the same schema whatever the tenant. The routing must refuse a catalog
-  holding a qualified shape (or define how the two coexist) before the two features are combined.
+- With the schema-per-tenant routing of ADR-0013 (merged before this amendment), a table
+  qualified with `Schema(...)` bypasses the `search_path` the route sets: every tenant reads and
+  writes that one schema. This is Hibernate's behaviour for an explicitly qualified table under
+  its schema strategy, and the way to map a table shared by all tenants; for a per-tenant table it
+  breaks isolation silently. Nothing refuses it today: a route is a data source the application
+  builds, and the session factory cannot tell it is schema-routed. Open for the owner: refuse a
+  qualified shape under schema routing, or keep it as the shared-table mechanism and pin it with a
+  scenario.
 
 A `DiagnosticAnalyzer` reporting these rules is the canonical future evolution: it would bring
 native pragma and `.editorconfig` handling and keep the work out of the generator pipeline.
