@@ -617,6 +617,8 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
 
         try
         {
+            _entries.Reserve(staged.Count);
+
             for (var index = 0; index < staged.Count; index++)
             {
                 var entry = staged.At(index);

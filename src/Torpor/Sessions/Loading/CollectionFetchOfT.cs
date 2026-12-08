@@ -65,6 +65,9 @@ internal sealed class CollectionFetch<TChild> : CollectionFetch
         {
             BagOf(_owners[i]).FillLoaded(_children[i]);
         }
+
+        // Each bag owns its list now; this fetch keeps none.
+        _children = [];
     }
 
     /// <summary>
