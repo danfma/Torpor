@@ -60,7 +60,7 @@ internal static class FlushRanks
         {
             foreach (var edge in owner.Associations.OneToMany)
             {
-                if (edge.Inverse)
+                if (!edge.OwnsKey)
                 {
                     continue;
                 }

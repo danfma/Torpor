@@ -109,12 +109,7 @@ internal sealed class EntityStatementSyntax
     /// </returns>
     public InsertStatement Insert()
     {
-        var mapped = _shape.IsVersionGenerated ? ColumnsWithoutVersion() : _columns;
-
-        ColumnReference[] columns = _shape.OwnerKeyColumn is { } ownerKey
-            ? [.. mapped, ColumnReference.Named(ownerKey)]
-            : mapped;
-
+        var columns = InsertColumns();
         var values = new SqlExpression[columns.Length];
 
         for (var i = 0; i < values.Length; i++)
@@ -207,6 +202,16 @@ internal sealed class EntityStatementSyntax
     /// <returns>The delete by the key, which binds the key columns in key order.</returns>
     public DeleteStatement Delete() =>
         DeleteStatement.From(_shape.Table, RowCondition(firstParameter: 0));
+
+    /// <summary>The columns an insert names: the mapped ones but a generated version, then the owner key (ADR-0019).</summary>
+    private ColumnReference[] InsertColumns()
+    {
+        var mapped = _shape.IsVersionGenerated ? ColumnsWithoutVersion() : _columns;
+
+        return _shape.OwnerKeyColumn is { } ownerKey
+            ? [.. mapped, ColumnReference.Named(ownerKey)]
+            : mapped;
+    }
 
     /// <summary>Every column but the generated version, in ordinal order.</summary>
     private ColumnReference[] ColumnsWithoutVersion()

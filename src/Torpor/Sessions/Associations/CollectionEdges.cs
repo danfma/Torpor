@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Torpor.Mapping;
 
 namespace Torpor.Sessions.Associations;
 
@@ -18,11 +19,12 @@ internal static class CollectionEdges
 {
     /// <summary>Resolves the edges of the registered models, by slot index; a slot without collections has none.</summary>
     /// <param name="models">The registered models by slot index.</param>
-    /// <returns>For each slot, the selection of each of its collection edges, in declaration order.</returns>
+    /// <returns>For each slot, the selection of each of its collection edges, in declaration order, and the key-owning collection (ADR-0019) its type is the child of, if any.</returns>
     /// <exception cref="InvalidOperationException">An edge names an unregistered child, a column the child lacks, or a child that does not reference the owner.</exception>
-    public static ChildSelection[][] Of(ReadOnlySpan<EntityModel?> models)
+    public static ResolvedEdges Of(ReadOnlySpan<EntityModel?> models)
     {
         var byType = new Dictionary<Type, EntityModel>();
+        var ownerKeys = new Dictionary<Type, OwnerKeyEdge>();
 
         foreach (var model in models)
         {
@@ -38,51 +40,20 @@ internal static class CollectionEdges
 
         for (var index = 0; index < models.Length; index++)
         {
-            selections[index] = models[index] is { } owner ? Resolve(owner, byType) : [];
+            selections[index] = models[index] is { } owner ? Resolve(owner, byType, ownerKeys) : [];
         }
 
-        return selections;
-    }
+        var byChild = new OwnerKeyEdge?[models.Length];
 
-    /// <summary>
-    /// The key-owning collection each registered type is the child of (ADR-0019), by slot index, with
-    /// the column that holds the owner's key; <see langword="null"/> for every other type.
-    /// </summary>
-    /// <param name="models">The registered models by slot index.</param>
-    /// <returns>The owner key edge of each slot.</returns>
-    public static OwnerKeyEdge?[] OwnerKeys(ReadOnlySpan<EntityModel?> models)
-    {
-        var keys = new OwnerKeyEdge?[models.Length];
-
-        foreach (var owner in models)
+        for (var index = 0; index < models.Length; index++)
         {
-            if (owner is null)
+            if (models[index] is { } model && ownerKeys.TryGetValue(model.EntityType, out var key))
             {
-                continue;
-            }
-
-            foreach (var edge in owner.Associations.OneToMany)
-            {
-                if (edge.Inverse)
-                {
-                    continue;
-                }
-
-                for (var slot = 0; slot < models.Length; slot++)
-                {
-                    if (models[slot] is { } child && child.EntityType == edge.Child)
-                    {
-                        keys[slot] = new OwnerKeyEdge(
-                            edge.ForeignKeyColumn,
-                            owner.EntityName,
-                            edge.Collection
-                        );
-                    }
-                }
+                byChild[index] = key;
             }
         }
 
-        return keys;
+        return new ResolvedEdges(selections, byChild);
     }
 
     /// <summary>A child is the child of one key-owning edge at most: it would need two key columns, each NOT NULL for a child that belongs to one of its owners.</summary>
@@ -99,7 +70,7 @@ internal static class CollectionEdges
 
             foreach (var edge in owner.Associations.OneToMany)
             {
-                if (edge.Inverse)
+                if (!edge.OwnsKey)
                 {
                     continue;
                 }
@@ -118,7 +89,11 @@ internal static class CollectionEdges
         }
     }
 
-    private static ChildSelection[] Resolve(EntityModel owner, Dictionary<Type, EntityModel> byType)
+    private static ChildSelection[] Resolve(
+        EntityModel owner,
+        Dictionary<Type, EntityModel> byType,
+        Dictionary<Type, OwnerKeyEdge> ownerKeys
+    )
     {
         var edges = owner.Associations.OneToMany;
         var selections = new ChildSelection[edges.Length];
@@ -136,9 +111,9 @@ internal static class CollectionEdges
                     $"'{edge.Child.FullName}' has no mapping in this session factory. Register its mapping too"
                 );
 
-            if (!edge.Inverse)
+            if (edge.OwnsKey)
             {
-                selections[index] = KeyOwningSelection(owner, edge, child);
+                selections[index] = KeyOwningSelection(owner, edge, child, ownerKeys);
                 RequireNewBackReference(backReferences, owner, edge, child);
 
                 continue;
@@ -195,9 +170,12 @@ internal static class CollectionEdges
     private static ChildSelection KeyOwningSelection(
         EntityModel owner,
         OneToManyEdge edge,
-        EntityModel child
+        EntityModel child,
+        Dictionary<Type, OwnerKeyEdge> ownerKeys
     )
     {
+        RequireOwningCascade(owner, edge);
+
         for (var ordinal = 0; ordinal < child.Shape.ColumnCount; ordinal++)
         {
             if (
@@ -225,10 +203,29 @@ internal static class CollectionEdges
             );
         }
 
-        return new ChildSelection(
-            child.Shape.WithOwnerKey(edge.ForeignKeyColumn),
-            edge.ForeignKeyColumn
+        var key = new OwnerKeyEdge(
+            edge.ForeignKeyColumn,
+            owner.EntityName,
+            edge.Collection,
+            child.Shape.WithOwnerKey(edge.ForeignKeyColumn)
         );
+
+        ownerKeys[edge.Child] = key;
+
+        return new ChildSelection(key.Shape, edge.ForeignKeyColumn);
+    }
+
+    /// <summary>A key-owning collection inserts its new children and deletes the removed ones: any other cascade would leave rows out of step with memory (TORP0062).</summary>
+    private static void RequireOwningCascade(EntityModel owner, OneToManyEdge edge)
+    {
+        if (edge.Cascade != (Cascade.All | Cascade.DeleteOrphans))
+        {
+            throw Fail(
+                owner,
+                edge,
+                $"it owns its key, so it must cascade Cascade.All | Cascade.DeleteOrphans, not {edge.Cascade}"
+            );
+        }
     }
 
     private static string[] ReferenceColumns(EntityModel child, Type target)

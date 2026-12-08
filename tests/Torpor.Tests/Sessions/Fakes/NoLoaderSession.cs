@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using Torpor.Sessions.Collections;
 using Torpor.Sessions.Loading;
 using Torpor.Sessions.Tracking;
 
@@ -19,11 +20,7 @@ internal sealed class NoLoaderSession : ILoaderSession
 
     public Torpor.Sessions.MultiTenancy.TenantIdentifier? TenantIdentifier { get; init; }
 
-    public void LinkOwner<TChild>(
-        TChild child,
-        object owner,
-        Torpor.Sessions.Loading.ICollectionOwnerKey ownerKey
-    )
+    public IOwnerLinks<TChild> OwnerLinksOf<TChild>()
         where TChild : class =>
         throw new NotSupportedException("This session loads no collection.");
 

@@ -63,6 +63,7 @@ public sealed class SessionAffectedRowsTests
 
         await Assert.That(stale!.EntityType).IsEqualTo(typeof(Page));
         await Assert.That(stale.Identifier).IsEqualTo("home");
+
         await Assert
             .That(scenario.Database.Commands[1].Sql)
             .IsEqualTo("DELETE FROM \"pages\" WHERE \"slug\" = $1");

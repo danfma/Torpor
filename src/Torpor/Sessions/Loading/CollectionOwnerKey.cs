@@ -1,4 +1,5 @@
 using System;
+using Torpor.Sessions.Collections;
 using Torpor.Sessions.Tracking;
 using Torpor.Sql.Binding;
 
@@ -17,8 +18,11 @@ internal sealed class CollectionOwnerKey<TEntity, TId, TSnapshot, TPersistence, 
     public void Bind(object owner, ParameterSink sink)
     {
         ownership.Ensure((TEntity)owner, TenantAssignment.Verify, TenantOperations.CollectionLoad);
-        TPersistence.BindId(TPersistence.IdOf((TEntity)owner), sink);
+        BindForInsert(owner, sink);
     }
+
+    public void BindForInsert(object owner, ParameterSink sink) =>
+        TPersistence.BindId(TPersistence.IdOf((TEntity)owner), sink);
 
     public object Identify(object owner) => TPersistence.IdOf((TEntity)owner);
 }

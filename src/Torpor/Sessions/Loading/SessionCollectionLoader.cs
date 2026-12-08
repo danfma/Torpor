@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Sessions.Associations;
 using Torpor.Sessions.Collections;
+using Torpor.Sessions.Tracking;
 
 namespace Torpor.Sessions.Loading;
 
@@ -47,7 +48,7 @@ internal sealed class SessionCollectionLoader<TChild> : CollectionLoader<TChild>
         _batchSize = edge.BatchSize;
         _field = edge.Field;
         _owners = owners;
-        _ownsKey = !edge.Inverse;
+        _ownsKey = edge.OwnsKey;
     }
 
     internal override ICollectionOwnerKey? OwnedKey => _ownsKey ? _ownerKey : null;
@@ -59,9 +60,23 @@ internal sealed class SessionCollectionLoader<TChild> : CollectionLoader<TChild>
             return;
         }
 
+        var links = _source.OwnerLinksOf<TChild>();
+
         foreach (var member in members)
         {
-            _source.LinkOwner(member, owner, _ownerKey);
+            if (!links.TryLinkOwner(member, owner, _ownerKey, out var linked))
+            {
+                throw OwnerLinks.CannotChangeOwner(
+                    typeof(TChild).Name,
+                    links.IdentifierOf(member),
+                    false,
+                    OwnerType.Name,
+                    Collection,
+                    linked,
+                    owner,
+                    _ownerKey
+                );
+            }
         }
     }
 

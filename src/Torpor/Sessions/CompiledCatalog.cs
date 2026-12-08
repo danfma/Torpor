@@ -144,8 +144,7 @@ internal sealed class CompiledCatalog
         VerifyAssociationOwnership(registrations);
 
         var ranks = FlushRanks.Of(registrations);
-        var collections = CollectionEdges.Of(registrations);
-        var ownerKeys = CollectionEdges.OwnerKeys(registrations);
+        var edges = CollectionEdges.Of(registrations);
         var entities = new CompiledEntity?[registrations.Length];
 
         for (var index = 0; index < registrations.Length; index++)
@@ -155,13 +154,11 @@ internal sealed class CompiledCatalog
                 entities[index] = new CompiledEntity(
                     model,
                     new EntityStatements(
-                        ownerKeys[index] is { } ownerKey
-                            ? model.Shape.WithOwnerKey(ownerKey.Column)
-                            : model.Shape,
+                        edges.OwnerKeys[index]?.Shape ?? model.Shape,
                         provider.Dialect,
                         provider.Binder.Placeholders,
-                        collections[index],
-                        ownerKeys[index]
+                        edges.Selections[index],
+                        edges.OwnerKeys[index]
                     ),
                     ranks[index]
                 );

@@ -89,6 +89,41 @@ public sealed class EntityShape
     /// <returns>The unquoted column name.</returns>
     public string ColumnAt(int ordinal) => _columns[ordinal];
 
+    /// <summary>
+    /// Returns this shape with the column of its owner's key (ADR-0019): the same table, columns,
+    /// ordinals, key, version and tenant, so every reader and the criteria keep seeing the mapped
+    /// columns only.
+    /// </summary>
+    /// <param name="column">The column, which is no column of the shape (nor differs from one only in letter case).</param>
+    /// <returns>A shape whose <see cref="OwnerKeyColumn"/> is <paramref name="column"/>.</returns>
+    /// <exception cref="ArgumentException">The column is blank, is a column of the shape, or the shape has an owner key already.</exception>
+    internal EntityShape WithOwnerKey(string column)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(column);
+
+        if (OwnerKeyColumn is not null)
+        {
+            throw new ArgumentException(
+                $"Table '{Table}' has the owner key column '{OwnerKeyColumn}' already; a child has one owner key.",
+                nameof(column)
+            );
+        }
+
+        if (IndexIgnoringCase(_columns, column, _columns.Length) >= 0)
+        {
+            throw new ArgumentException(
+                $"The owner key column '{column}' is a column of table '{Table}' (or differs from one only in letter case).",
+                nameof(column)
+            );
+        }
+
+        var copy = (EntityShape)MemberwiseClone();
+
+        copy.OwnerKeyColumn = column;
+
+        return copy;
+    }
+
     /// <summary>Creates a validated shape.</summary>
     /// <param name="table">The table, with its schema if it has one.</param>
     /// <param name="columns">The column names in hydrate ordinal order.</param>
@@ -260,41 +295,6 @@ public sealed class EntityShape
             tenantProviderType,
             versionGenerated
         );
-    }
-
-    /// <summary>
-    /// Returns this shape with the column of its owner's key (ADR-0019): the same table, columns,
-    /// ordinals, key, version and tenant, so every reader and the criteria keep seeing the mapped
-    /// columns only.
-    /// </summary>
-    /// <param name="column">The column, which is no column of the shape (nor differs from one only in letter case).</param>
-    /// <returns>A shape whose <see cref="OwnerKeyColumn"/> is <paramref name="column"/>.</returns>
-    /// <exception cref="ArgumentException">The column is blank, is a column of the shape, or the shape has an owner key already.</exception>
-    internal EntityShape WithOwnerKey(string column)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(column);
-
-        if (OwnerKeyColumn is not null)
-        {
-            throw new ArgumentException(
-                $"Table '{Table}' has the owner key column '{OwnerKeyColumn}' already; a child has one owner key.",
-                nameof(column)
-            );
-        }
-
-        if (IndexIgnoringCase(_columns, column, _columns.Length) >= 0)
-        {
-            throw new ArgumentException(
-                $"The owner key column '{column}' is a column of table '{Table}' (or differs from one only in letter case).",
-                nameof(column)
-            );
-        }
-
-        var copy = (EntityShape)MemberwiseClone();
-
-        copy.OwnerKeyColumn = column;
-
-        return copy;
     }
 
     private static int TenantOrdinalOf(

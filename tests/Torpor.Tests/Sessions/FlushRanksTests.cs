@@ -41,9 +41,11 @@ public sealed class FlushRanksTests
         await Assert
             .That(compiled.CreateTracker<Publisher, int>(Fakes.NoLoaderSession.Instance).FlushRank)
             .IsEqualTo(0);
+
         await Assert
             .That(compiled.CreateTracker<Imprint, int>(Fakes.NoLoaderSession.Instance).FlushRank)
             .IsEqualTo(1);
+
         await Assert
             .That(compiled.CreateTracker<Book, int>(Fakes.NoLoaderSession.Instance).FlushRank)
             .IsEqualTo(2);
@@ -122,6 +124,7 @@ public sealed class FlushRanksTests
         await Assert
             .That(compiled.CreateTracker<Invoice, int>(Fakes.NoLoaderSession.Instance).FlushRank)
             .IsEqualTo(0);
+
         await Assert
             .That(
                 compiled.CreateTracker<InvoiceLine, int>(Fakes.NoLoaderSession.Instance).FlushRank
@@ -134,8 +137,9 @@ public sealed class FlushRanksTests
     {
         Graph<Ledger>.Associations = EntityAssociations.Create(
             [new ManyToOneEdge(typeof(Posting), "posting_id")],
-            [Collection<Ledger, Posting>(inverse: false)]
+            [Collection<Ledger, Posting>(ownsKey: true)]
         );
+
         Graph<Posting>.Associations = EntityAssociations.None;
 
         var catalog = new MappingCatalog();
@@ -191,9 +195,9 @@ public sealed class FlushRanksTests
     private static EntityAssociations Owning<TOwner, TChild>()
         where TOwner : class
         where TChild : class =>
-        EntityAssociations.Create([], [Collection<TOwner, TChild>(inverse: false)]);
+        EntityAssociations.Create([], [Collection<TOwner, TChild>(ownsKey: true)]);
 
-    private static OneToManyEdge Collection<TOwner, TChild>(bool inverse)
+    private static OneToManyEdge Collection<TOwner, TChild>(bool ownsKey)
         where TOwner : class
         where TChild : class =>
         new(
@@ -203,7 +207,7 @@ public sealed class FlushRanksTests
             "_children",
             BatchSize.One,
             CollectionFieldReader.For<TOwner, TChild>(static _ => new List<TChild>()),
-            inverse
+            ownsKey
         );
 
     private static CompiledCatalog Compile(MappingCatalog catalog) =>

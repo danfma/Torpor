@@ -30,6 +30,9 @@ internal static class LedgerScenario
 
     public static SessionScenario Open() => new(register: Register);
 
+    /// <summary>A scenario with the tenant-scoped ledger and posting only: a factory with a tenant-scoped type requires every session to name its tenant.</summary>
+    public static SessionScenario OpenTenant() => new(register: RegisterTenant);
+
     public static Guid Id(int number) => new($"b0000000-0000-0000-0000-{number:D12}");
 
     public static (string Name, object? Value)[] LedgerRow(Guid id, string name) =>
@@ -48,5 +51,11 @@ internal static class LedgerScenario
     {
         catalog.Add<LedgerPersistence, Ledger, Guid, LedgerSnapshot>();
         catalog.Add<PostingPersistence, Posting, Guid, PostingSnapshot>();
+    }
+
+    private static void RegisterTenant(MappingCatalog catalog)
+    {
+        catalog.Add<TenantLedgerPersistence, TenantLedger, Guid, TenantLedgerSnapshot>();
+        catalog.Add<TenantPostingPersistence, TenantPosting, Guid, TenantPostingSnapshot>();
     }
 }

@@ -77,6 +77,15 @@ internal abstract class EntityTracker
     public virtual void VerifyOwnerLinks() { }
 
     /// <summary>
+    /// Forgets the owner of every new entry, so the next cascade pass links again the children that
+    /// are still in a collection (a failed flush leaves new children linked by a pass whose flush wrote nothing).
+    /// </summary>
+    public virtual void ResetNewOwnerLinks() { }
+
+    /// <summary>Gets how many times a pass walked the entries of this type to reset or verify owner links, for tests that pin the clean flush's cost (benchmark note 0013).</summary>
+    public virtual int OwnerLinkScans => 0;
+
+    /// <summary>
     /// Tells whether the execution must look at the rows a write affected: every update and every
     /// delete does, whatever the entity (ADR-0019, Decision 6, which amends ADR-0010, Decision 3).
     /// </summary>
@@ -160,7 +169,8 @@ internal abstract class EntityTracker
 internal abstract class EntityTracker<TEntity>
     : EntityTracker,
         IEntityStaging,
-        ICascadeMembers<TEntity>
+        ICascadeMembers<TEntity>,
+        IOwnerLinks<TEntity>
     where TEntity : class
 {
     protected EntityTracker(int flushRank)
@@ -225,7 +235,12 @@ internal abstract class EntityTracker<TEntity>
     public abstract object IdentifierOf(TEntity entity);
 
     /// <inheritdoc />
-    public abstract void LinkOwner(TEntity entity, object owner, ICollectionOwnerKey key);
+    public abstract bool TryLinkOwner(
+        TEntity entity,
+        object owner,
+        ICollectionOwnerKey key,
+        out object? linked
+    );
 
     /// <summary>
     /// Turns a query row into an entity (ADR-0006, Decision 8). It reads the key once and probes the
@@ -397,8 +412,8 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
     private readonly bool _hasCollections = TPersistence.Associations.HasCollections;
     private readonly bool _isVersionGenerated = TPersistence.Shape.IsVersionGenerated;
 
-    private object?[] _owners = [];
-    private ICollectionOwnerKey? _ownerKey;
+    private OwnerLinks _links;
+    private int _ownerLinkScans;
     private StagedEntities<TEntity, TId, TSnapshot>? _staged;
     private int _pendingWrites;
     private int _verifiedEntries;
@@ -430,6 +445,8 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
     }
 
     public override bool HasCollections => _hasCollections;
+
+    public override bool IsOwnedChild => _statements.OwnerKey is not null;
 
     public override bool RequiresMembershipVerification => _ownership.HasTenantPredicate;
 
@@ -767,47 +784,56 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
     public override void EnsureMembership(TEntity entity, string operation) =>
         _ownership.Ensure(entity, TenantAssignment.Verify, operation);
 
-    public override bool IsOwnedChild => _statements.OwnerKey is not null;
-
     public override object? OwnerOf(TEntity entity) =>
-        TryFindTracked(entity, out var index) && index < _owners.Length ? _owners[index] : null;
+        TryFindTracked(entity, out var index) ? _links.OwnerOf(index) : null;
 
     public override object IdentifierOf(TEntity entity) => TPersistence.IdOf(entity);
 
-    public override void LinkOwner(TEntity entity, object owner, ICollectionOwnerKey key)
+    public override bool TryLinkOwner(
+        TEntity entity,
+        object owner,
+        ICollectionOwnerKey key,
+        out object? linked
+    )
     {
-        if (!TryFindTracked(entity, out var index))
+        linked = null;
+
+        return !TryFindTracked(entity, out var index)
+            || _links.TryLink(index, owner, key, out linked);
+    }
+
+    public override int OwnerLinkScans => _ownerLinkScans;
+
+    public override void ResetNewOwnerLinks()
+    {
+        if (_statements.OwnerKey is null || _entries.NewCount == 0)
         {
             return;
         }
 
-        if (index >= _owners.Length)
-        {
-            Array.Resize(ref _owners, Math.Max(index + 1, _entries.Count));
-        }
+        _ownerLinkScans++;
 
-        if (_owners[index] is { } linked && !ReferenceEquals(linked, owner))
+        for (var index = 0; index < _entries.Count; index++)
         {
-            throw MovedChild(entity, linked, owner, key);
+            if (_entries.StateAt(index) is EntryState.New)
+            {
+                _links.Clear(index);
+            }
         }
-
-        _owners[index] = owner;
-        _ownerKey = key;
     }
 
     public override void VerifyOwnerLinks()
     {
-        if (_statements.OwnerKey is not { } edge)
+        if (_statements.OwnerKey is not { } edge || _entries.NewCount == 0)
         {
             return;
         }
 
+        _ownerLinkScans++;
+
         for (var index = 0; index < _entries.Count; index++)
         {
-            if (
-                _entries.StateAt(index) is EntryState.New
-                && (index >= _owners.Length || _owners[index] is null)
-            )
+            if (_entries.StateAt(index) is EntryState.New && _links.OwnerOf(index) is null)
             {
                 throw UnownedChild(index, edge);
             }
@@ -822,16 +848,6 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
     private bool TryFindTracked(TEntity entity, out int index) =>
         _entries.TryFindIndex(TPersistence.IdOf(entity), out index)
         && ReferenceEquals(_entries.EntityAt(index), entity);
-
-    private InvalidOperationException MovedChild(
-        TEntity entity,
-        object linked,
-        object owner,
-        ICollectionOwnerKey key
-    ) =>
-        new(
-            $"'{typeof(TEntity).Name}' with identifier '{TPersistence.IdOf(entity)}' belongs to {linked.GetType().Name} '{key.Identify(linked)}' (its row's {_statements.OwnerKey?.Column}) and cannot move to {owner.GetType().Name} '{key.Identify(owner)}': a key-owning collection never updates its key. Delete it and add a new child."
-        );
 
     public override void BeginFlush() => _verifiedEntries = 0;
 
@@ -981,17 +997,10 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
     /// <summary>Appends the owner's key to the insert of a key-owning collection's child (ADR-0019), after every mapped column.</summary>
     private void BindOwnerKey(int index, ParameterSink sink)
     {
-        if (_statements.OwnerKey is not { } edge)
-        {
-            return;
-        }
-
-        if (index >= _owners.Length || _owners[index] is not { } owner || _ownerKey is not { } key)
+        if (_statements.OwnerKey is { } edge && !_links.TryBind(index, sink))
         {
             throw UnownedChild(index, edge);
         }
-
-        key.Bind(owner, sink);
     }
 
     public override void AcceptWrites()
@@ -1019,6 +1028,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
                     break;
                 case EntryState.Deleting:
                     _entries.Forget(index);
+                    _links.Clear(index);
                     _pendingWrites--;
 
                     break;
@@ -1300,6 +1310,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
         }
 
         _entries.Forget(index);
+        _links.Clear(index);
 
         return true;
     }

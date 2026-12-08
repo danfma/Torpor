@@ -38,6 +38,7 @@ public sealed class CollectionEdgesTests
         Graph<Cabinet>.Associations = Owning(
             Collection<Cabinet, Folder>("archived_by", "_folders")
         );
+
         Graph<Folder>.Associations = References(typeof(Cabinet), "cabinet_id");
         Graph<Folder>.Columns = ["id", "cabinet_id", "archived_by"];
 
@@ -53,10 +54,12 @@ public sealed class CollectionEdgesTests
     public async Task ACollectionNamesWhichOfSeveralReferencesToTheOwnerItLoadsBy()
     {
         Graph<Depot>.Associations = Owning(Collection<Depot, Crate>("sender_id", "_sent"));
+
         Graph<Crate>.Associations = EntityAssociations.Create([
             new ManyToOneEdge(typeof(Depot), "receiver_id"),
             new ManyToOneEdge(typeof(Depot), "sender_id"),
         ]);
+
         Graph<Crate>.Columns = ["id", "receiver_id", "sender_id"];
 
         await Assert.That(() => Compile<Depot, Crate>()).ThrowsNothing();
@@ -69,6 +72,7 @@ public sealed class CollectionEdgesTests
             Collection<Ledger, Entry>("ledger_id", "_all"),
             Collection<Ledger, Entry>("ledger_id", "_again")
         );
+
         Graph<Entry>.Associations = References(typeof(Ledger), "ledger_id");
         Graph<Entry>.Columns = ["id", "ledger_id"];
 
@@ -147,10 +151,69 @@ public sealed class CollectionEdgesTests
         catalog.Add<Persistence<Grain>, Grain, int, Snapshot>();
         catalog.Add<Persistence<Silo>, Silo, int, Snapshot>();
 
-        var keys = CollectionEdges.OwnerKeys(catalog.Models);
+        var keys = CollectionEdges.Of(catalog.Models).OwnerKeys;
 
         await Assert.That(keys.Count(key => key is not null)).IsEqualTo(1);
         await Assert.That(keys.Single(key => key is not null)!.Column).IsEqualTo("silo_id");
+    }
+
+    [Test]
+    [Arguments(Cascade.None)]
+    [Arguments(Cascade.Persist)]
+    [Arguments(Cascade.All)]
+    public async Task AKeyOwningCollectionWithoutTheOwningCascadeFails(Cascade cascade)
+    {
+        Graph<Vault>.Associations = Owning(
+            KeyOwning<Vault, Coin>("vault_id", "_coins") with
+            {
+                Cascade = cascade,
+            }
+        );
+
+        Graph<Coin>.Columns = ["id"];
+
+        await Assert
+            .That(() => Compile<Vault, Coin>())
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("_coins")
+            .And.WithMessageContaining("DeleteOrphans");
+    }
+
+    [Test]
+    public async Task OnlyTheChildOfAKeyOwningCollectionScansItsEntriesForOwnerLinksAndOnlyWhenOneIsNew()
+    {
+        Graph<Chest>.Associations = Owning(KeyOwning<Chest, Gem>("chest_id", "_gems"));
+        Graph<Gem>.Columns = ["id"];
+
+        var catalog = new MappingCatalog();
+
+        catalog.Add<Persistence<Chest>, Chest, int, Snapshot>();
+        catalog.Add<Persistence<Gem>, Gem, int, Snapshot>();
+
+        var compiled = CompileCatalog(catalog);
+        var gems = compiled.CreateTracker<Gem, int>(Fakes.NoLoaderSession.Instance);
+        var chests = compiled.CreateTracker<Chest, int>(Fakes.NoLoaderSession.Instance);
+
+        // Nothing new: a flush with nothing to write walks no entry (benchmark note 0013).
+        gems.VerifyOwnerLinks();
+        gems.ResetNewOwnerLinks();
+
+        await Assert.That(gems.OwnerLinkScans).IsEqualTo(0);
+
+        gems.Add(new Gem());
+
+        await Assert
+            .That(() => gems.VerifyOwnerLinks())
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("add it to its owner's collection");
+
+        await Assert.That(gems.OwnerLinkScans).IsEqualTo(1);
+
+        chests.VerifyOwnerLinks();
+        chests.ResetNewOwnerLinks();
+
+        await Assert.That(chests.IsOwnedChild).IsFalse();
+        await Assert.That(chests.OwnerLinkScans).IsEqualTo(0);
     }
 
     private static CompiledCatalog CompileCatalog(MappingCatalog catalog) =>
@@ -171,7 +234,7 @@ public sealed class CollectionEdgesTests
             CollectionFieldReader.For<TOwner, TChild>(
                 static _ => new System.Collections.Generic.List<TChild>()
             ),
-            Inverse: false
+            OwnsKey: true
         );
 
     private static EntityAssociations Owning(params OneToManyEdge[] edges) =>
@@ -244,6 +307,14 @@ public sealed class CollectionEdgesTests
     private sealed class Bottle;
 
     private sealed class Silo;
+
+    private sealed class Vault;
+
+    private sealed class Coin;
+
+    private sealed class Chest;
+
+    private sealed class Gem;
 
     private sealed class Grain;
 

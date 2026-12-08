@@ -770,8 +770,8 @@ internal sealed class Session
 
     /// <summary>
     /// Describes the flush for <see cref="WriteExecutionFactory"/>. The lookahead for a checked write
-    /// runs only when it can matter: several writes, no transaction yet, a checked tracker and a
-    /// provider whose factory would pick an atomic batch.
+    /// (an update or a delete, ADR-0019) runs only when it can matter: several writes, no transaction
+    /// yet and a provider whose factory would pick an atomic batch.
     /// </summary>
     private FlushProfile ProfileOf(
         in PendingWriteCursor writes,
@@ -804,7 +804,7 @@ internal sealed class Session
     /// </summary>
     private void CascadeCollections()
     {
-        if (_trackers.HasCollectionOwners)
+        if (_trackers.NeedsCascadePass)
         {
             CascadePass.Run();
         }
@@ -812,7 +812,7 @@ internal sealed class Session
 
     /// <summary>The cascade pass of a flush, asynchronously; see <see cref="CascadeCollections"/>.</summary>
     private ValueTask CascadeCollectionsAsync(CancellationToken cancellationToken) =>
-        _trackers.HasCollectionOwners
+        _trackers.NeedsCascadePass
             ? CascadePass.RunAsync(cancellationToken)
             : ValueTask.CompletedTask;
 
@@ -850,11 +850,7 @@ internal sealed class Session
         CancellationToken cancellationToken
     ) => Children.FetchChildrenAsync<TChild>(request, staging, cancellationToken);
 
-    void ICollectionSource.LinkOwner<TChild>(
-        TChild child,
-        object owner,
-        ICollectionOwnerKey ownerKey
-    ) => _trackers.For<TChild>().LinkOwner(child, owner, ownerKey);
+    IOwnerLinks<TChild> ICollectionSource.OwnerLinksOf<TChild>() => _trackers.For<TChild>();
 
     void ICollectionSource.EnsureChild<TChild>(TChild child) =>
         _trackers.For<TChild>().EnsureMembership(child, TenantOperations.QueuedMembership);

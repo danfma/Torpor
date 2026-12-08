@@ -63,15 +63,6 @@ public abstract class OwnedCollectionScenarios(ScenarioDatabase database)
 
     private readonly RowSecurityFixture _rowSecurity = new(database);
 
-    private static SessionFactory Factory(NpgsqlDataSource dataSource) =>
-        SessionFactory.Create(NpgsqlProvider.Create(dataSource), static catalog =>
-        {
-            catalog.Add<DossierPersistence, Dossier, Guid, DossierSnapshot>();
-            catalog.Add<AnnexPersistence, Annex, Guid, AnnexSnapshot>();
-            catalog.Add<ClausePersistence, Clause, Guid, ClauseSnapshot>();
-            catalog.Add<LedgerEntryPersistence, LedgerEntry, Guid, LedgerEntrySnapshot>();
-        });
-
     [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
@@ -168,6 +159,7 @@ public abstract class OwnedCollectionScenarios(ScenarioDatabase database)
                         .SequenceEqual(new[] { a1, a2 }.Order())
                 )
                 .IsTrue();
+
             await Assert.That(two.Annexes.Select(annex => annex.Id).SequenceEqual([a3])).IsTrue();
         }
 
@@ -339,36 +331,6 @@ public abstract class OwnedCollectionScenarios(ScenarioDatabase database)
         return role;
     }
 
-    private static ISession Supplied(
-        NpgsqlDataSource dataSource,
-        NpgsqlConnection connection,
-        System.Data.Common.DbTransaction transaction
-    ) =>
-        Factory(dataSource)
-            .WithOptions()
-            .Connection(connection)
-            .Transaction(transaction)
-            .OpenSession();
-
-    private static async Task<NpgsqlConnection> OpenAsync(
-        NpgsqlDataSource dataSource,
-        SessionApi api
-    ) =>
-        api == SessionApi.Sync
-            ? dataSource.OpenConnection()
-            : await dataSource.OpenConnectionAsync();
-
-    private static async Task SetTenantAsync(ISession session, Guid tenant, SessionApi api)
-    {
-        var text = tenant.ToString();
-
-        var applied = await session
-            .CreateSQLQuery($"SELECT set_config('app.tenant_id', {text}, true)")
-            .UniqueResult<string>(api);
-
-        await Assert.That(applied).IsEqualTo(text);
-    }
-
     /// <summary>Seeds a dossier and annexes as the database's superuser, which row-level security never restricts.</summary>
     private async Task SeedAsync(Guid dossier, Guid tenant, params Guid[] annexes)
     {
@@ -432,5 +394,44 @@ public abstract class OwnedCollectionScenarios(ScenarioDatabase database)
         command.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = annex });
 
         return (Guid?)await command.ExecuteScalarAsync();
+    }
+
+    private static SessionFactory Factory(NpgsqlDataSource dataSource) =>
+        SessionFactory.Create(NpgsqlProvider.Create(dataSource), static catalog =>
+        {
+            catalog.Add<DossierPersistence, Dossier, Guid, DossierSnapshot>();
+            catalog.Add<AnnexPersistence, Annex, Guid, AnnexSnapshot>();
+            catalog.Add<ClausePersistence, Clause, Guid, ClauseSnapshot>();
+            catalog.Add<LedgerEntryPersistence, LedgerEntry, Guid, LedgerEntrySnapshot>();
+        });
+
+    private static ISession Supplied(
+        NpgsqlDataSource dataSource,
+        NpgsqlConnection connection,
+        System.Data.Common.DbTransaction transaction
+    ) =>
+        Factory(dataSource)
+            .WithOptions()
+            .Connection(connection)
+            .Transaction(transaction)
+            .OpenSession();
+
+    private static async Task<NpgsqlConnection> OpenAsync(
+        NpgsqlDataSource dataSource,
+        SessionApi api
+    ) =>
+        api == SessionApi.Sync
+            ? dataSource.OpenConnection()
+            : await dataSource.OpenConnectionAsync();
+
+    private static async Task SetTenantAsync(ISession session, Guid tenant, SessionApi api)
+    {
+        var text = tenant.ToString();
+
+        var applied = await session
+            .CreateSQLQuery($"SELECT set_config('app.tenant_id', {text}, true)")
+            .UniqueResult<string>(api);
+
+        await Assert.That(applied).IsEqualTo(text);
     }
 }

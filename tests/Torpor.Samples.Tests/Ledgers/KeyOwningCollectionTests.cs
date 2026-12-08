@@ -17,19 +17,6 @@ namespace Torpor.Samples.Tests.Ledgers;
 /// </summary>
 public sealed class KeyOwningCollectionTests
 {
-    private static List<string> Sent(SessionScenario scenario) =>
-        [.. scenario.Database.Commands.Select(command => command.Sql)];
-
-    private static List<string> Written(SessionScenario scenario) =>
-        [.. Sent(scenario).Where(sql => !sql.StartsWith("SELECT", StringComparison.Ordinal))];
-
-    private static List<ExecutedCommand> Writes(SessionScenario scenario) =>
-        [
-            .. scenario.Database.Commands.Where(command =>
-                !command.Sql.StartsWith("SELECT", StringComparison.Ordinal)
-            ),
-        ];
-
     [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
@@ -93,6 +80,7 @@ public sealed class KeyOwningCollectionTests
         var scenario = Open();
 
         scenario.Database.ReturnsRow(LedgerRow(LedgerId, "Main"));
+
         scenario.Database.ReturnsRows(
             PostingRow(Id(1), "salary"),
             [
@@ -119,6 +107,7 @@ public sealed class KeyOwningCollectionTests
         var scenario = Open();
 
         scenario.Database.ReturnsRow(LedgerRow(LedgerId, "Main"));
+
         scenario.Database.ReturnsRows(
             PostingRow(Id(1), "salary"),
             [
@@ -144,6 +133,7 @@ public sealed class KeyOwningCollectionTests
         var scenario = Open();
 
         scenario.Database.ReturnsRow(LedgerRow(LedgerId, "Main"));
+
         scenario.Database.ReturnsRows(
             PostingRow(Id(1), "salary"),
             [
@@ -215,6 +205,7 @@ public sealed class KeyOwningCollectionTests
         await session.Flush(api);
 
         await Assert.That(Written(scenario).SequenceEqual([UpdatePosting])).IsTrue();
+
         await Assert
             .That(Writes(scenario)[0].ParameterText)
             .IsEqualTo($"String:pay | Guid:{Id(1)}");
@@ -332,7 +323,7 @@ public sealed class KeyOwningCollectionTests
             .That(async () => await session.Flush(api))
             .Throws<InvalidOperationException>();
 
-        await Assert.That(failure!.Message).Contains("cannot move");
+        await Assert.That(failure!.Message).Contains("already in the collection");
         await Assert.That(scenario.Database.Commands).IsEmpty();
     }
 
@@ -400,6 +391,7 @@ public sealed class KeyOwningCollectionTests
 
         scenario.Database.ReturnsRow(LedgerRow(LedgerId, "Main"));
         scenario.Database.ReturnsRow(LedgerRow(OtherLedgerId, "Other"));
+
         scenario.Database.ReturnsRows(
             KeyedPostingRow(Id(1), "salary", LedgerId),
             [
@@ -414,9 +406,11 @@ public sealed class KeyOwningCollectionTests
         await session.Initialize(api, main!.Postings);
 
         await Assert.That(Sent(scenario)).Contains(SelectPostingsOfLedgers);
+
         await Assert
             .That(main.PostingList.Select(posting => posting.Id).SequenceEqual([Id(1)]))
             .IsTrue();
+
         await Assert
             .That(other!.PostingList.Select(posting => posting.Id).SequenceEqual([Id(2)]))
             .IsTrue();
@@ -508,6 +502,7 @@ public sealed class KeyOwningCollectionTests
                 [OtherLedgerId, "Other"],
             ]
         );
+
         scenario.Database.ReturnsRows(
             KeyedPostingRow(Id(1), "salary", OtherLedgerId),
             [
@@ -523,9 +518,11 @@ public sealed class KeyOwningCollectionTests
         var other = ledgers.Single(ledger => ledger.Id == OtherLedgerId);
 
         await Assert.That(scenario.Database.Commands[1].Sql).IsEqualTo(SelectPostingsOfLedgers);
+
         await Assert
             .That(main.PostingList.Select(posting => posting.Id).SequenceEqual([Id(2)]))
             .IsTrue();
+
         await Assert
             .That(other.PostingList.Select(posting => posting.Id).SequenceEqual([Id(1), Id(3)]))
             .IsTrue();
@@ -538,4 +535,255 @@ public sealed class KeyOwningCollectionTests
 
         await Assert.That(moved!.Message).Contains("cannot move");
     }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task DeletingAParentWhoseInitializedBagHoldsAnotherParentsChildDeletesNothing(
+        SessionApi api
+    )
+    {
+        var scenario = Open();
+
+        scenario.Database.ReturnsRow(LedgerRow(LedgerId, "Main"));
+        scenario.Database.ReturnsRow(LedgerRow(OtherLedgerId, "Other"));
+        scenario.Database.ReturnsRow(KeyedPostingRow(Id(1), "salary", OtherLedgerId));
+
+        await using var session = scenario.Factory.OpenSession();
+        var main = await session.Get<Ledger, Guid>(api, LedgerId);
+        var other = await session.Get<Ledger, Guid>(api, OtherLedgerId);
+
+        await session.Initialize(api, other!.Postings);
+        await session.Initialize(api, main!.Postings);
+
+        main.Post(other.PostingList.Single());
+        session.Delete(main);
+
+        var commands = scenario.Database.Commands.Count;
+
+        var failure = await Assert
+            .That(async () => await session.Flush(api))
+            .Throws<InvalidOperationException>();
+
+        await Assert.That(failure!.Message).Contains("cannot move");
+        await Assert.That(scenario.Database.Commands.Count).IsEqualTo(commands);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task DeletingAParentWhoseUnloadedBagQueuedAQueriedChildDeletesNothing(
+        SessionApi api
+    )
+    {
+        var scenario = Open();
+
+        scenario.Database.ReturnsRow(PostingRow(Id(1), "salary"));
+        scenario.Database.ReturnsRow(LedgerRow(LedgerId, "Main"));
+        scenario.Database.ReturnsNoRow(["id", "memo"]);
+
+        await using var session = scenario.Factory.OpenSession();
+        var query = session.Query<Posting>();
+        var listed = api == SessionApi.Sync ? query.List() : await query.ListAsync();
+        var main = await session.Get<Ledger, Guid>(api, LedgerId);
+
+        main!.Post(listed.Single());
+        session.Delete(main);
+
+        var failure = await Assert
+            .That(async () => await session.Flush(api))
+            .Throws<InvalidOperationException>();
+
+        await Assert.That(failure!.Message).Contains("cannot move");
+        await Assert.That(Written(scenario)).IsEmpty();
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AQueriedChildAddedToAnInitializedBagIsRefusedAsAMoveNotAsAnUnknownOwner(
+        SessionApi api
+    )
+    {
+        var scenario = Open();
+
+        scenario.Database.ReturnsRow(PostingRow(Id(1), "salary"));
+        scenario.Database.ReturnsRow(LedgerRow(LedgerId, "Main"));
+        scenario.Database.ReturnsNoRow(["id", "memo"]);
+
+        await using var session = scenario.Factory.OpenSession();
+        var query = session.Query<Posting>();
+        var listed = api == SessionApi.Sync ? query.List() : await query.ListAsync();
+        var main = await session.Get<Ledger, Guid>(api, LedgerId);
+
+        await session.Initialize(api, main!.Postings);
+        main.Post(listed.Single());
+
+        var failure = await Assert
+            .That(async () => await session.Flush(api))
+            .Throws<InvalidOperationException>();
+
+        await Assert.That(failure!.Message).Contains("cannot move");
+        await Assert.That(failure.Message).DoesNotContain("Initialize the collection first");
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ANewChildThatWasLinkedByAFailedFlushCanBeMovedBeforeAnythingIsWritten(
+        SessionApi api
+    )
+    {
+        var scenario = Open();
+
+        await using var session = scenario.Factory.OpenSession();
+        var main = new Ledger(LedgerId, "Main");
+        var other = new Ledger(OtherLedgerId, "Other");
+        var posting = new Posting(Id(1), "salary");
+
+        main.Post(posting);
+        session.Add(main);
+        session.Add(other);
+        scenario.Database.FailsCommand(successes: 2);
+
+        await Assert.That(async () => await session.Flush(api)).Throws<InvalidOperationException>();
+
+        main.Withdraw(posting);
+        other.Post(posting);
+        await session.Flush(api);
+
+        var inserted = Writes(scenario).Last(command => command.Sql == InsertPosting);
+
+        await Assert.That(inserted.ParameterText).EndsWith($"Guid:{OtherLedgerId}");
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ANewChildRemovedFromItsCollectionAfterAFailedFlushIsNotInsertedUnderTheOldOwner(
+        SessionApi api
+    )
+    {
+        var scenario = Open();
+
+        await using var session = scenario.Factory.OpenSession();
+        var main = new Ledger(LedgerId, "Main");
+        var posting = new Posting(Id(1), "salary");
+
+        main.Post(posting);
+        session.Add(main);
+        scenario.Database.FailsCommand(successes: 1);
+
+        await Assert.That(async () => await session.Flush(api)).Throws<InvalidOperationException>();
+
+        main.Withdraw(posting);
+
+        var failure = await Assert
+            .That(async () => await session.Flush(api))
+            .Throws<InvalidOperationException>();
+
+        await Assert.That(failure!.Message).Contains("add it to its owner's collection");
+
+        await Assert
+            .That(Writes(scenario).Count(command => command.Sql == InsertPosting))
+            .IsEqualTo(0);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ACorrectedMoveOfANewChildFlushesAfterTheRefusal(SessionApi api)
+    {
+        var scenario = Open();
+
+        await using var session = scenario.Factory.OpenSession();
+        var main = new Ledger(LedgerId, "Main");
+        var other = new Ledger(OtherLedgerId, "Other");
+        var posting = new Posting(Id(1), "salary");
+
+        main.Post(posting);
+        other.Post(posting);
+        session.Add(main);
+        session.Add(other);
+
+        await Assert.That(async () => await session.Flush(api)).Throws<InvalidOperationException>();
+
+        other.Withdraw(posting);
+        await session.Flush(api);
+
+        var inserted = Writes(scenario).Single(command => command.Sql == InsertPosting);
+
+        await Assert.That(inserted.ParameterText).EndsWith($"Guid:{LedgerId}");
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AnUnseenChildDeletedByIdentifierThatAffectsNoRowThrows(SessionApi api)
+    {
+        var scenario = Open();
+
+        await using var session = scenario.Factory.OpenSession();
+
+        session.Delete(new Posting(Id(1), "never loaded"));
+        scenario.Database.AffectsRows(0);
+
+        await Assert.That(async () => await session.Flush(api)).Throws<StaleObjectStateException>();
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AnOrphanDeleteThatAffectsNoRowThrows(SessionApi api)
+    {
+        var scenario = Open();
+
+        scenario.Database.ReturnsRow(LedgerRow(LedgerId, "Main"));
+        scenario.Database.ReturnsRow(PostingRow(Id(1), "salary"));
+
+        await using var session = scenario.Factory.OpenSession();
+        var main = await session.Get<Ledger, Guid>(api, LedgerId);
+
+        await session.Initialize(api, main!.Postings);
+        main.Clear();
+        scenario.Database.AffectsRows(0);
+
+        await Assert.That(async () => await session.Flush(api)).Throws<StaleObjectStateException>();
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ACascadeDeleteThatAffectsNoRowThrows(SessionApi api)
+    {
+        var scenario = Open();
+
+        scenario.Database.ReturnsRow(LedgerRow(LedgerId, "Main"));
+        scenario.Database.ReturnsRow(PostingRow(Id(1), "salary"));
+
+        await using var session = scenario.Factory.OpenSession();
+        var main = await session.Get<Ledger, Guid>(api, LedgerId);
+
+        session.Delete(main!);
+        scenario.Database.AffectsRows(0);
+
+        var failure = await Assert
+            .That(async () => await session.Flush(api))
+            .Throws<StaleObjectStateException>();
+
+        await Assert.That(failure!.EntityType).IsEqualTo(typeof(Posting));
+    }
+
+    private static List<string> Sent(SessionScenario scenario) =>
+        [.. scenario.Database.Commands.Select(command => command.Sql)];
+
+    private static List<string> Written(SessionScenario scenario) =>
+        [.. Sent(scenario).Where(sql => !sql.StartsWith("SELECT", StringComparison.Ordinal))];
+
+    private static List<ExecutedCommand> Writes(SessionScenario scenario) =>
+        [
+            .. scenario.Database.Commands.Where(command =>
+                !command.Sql.StartsWith("SELECT", StringComparison.Ordinal)
+            ),
+        ];
 }

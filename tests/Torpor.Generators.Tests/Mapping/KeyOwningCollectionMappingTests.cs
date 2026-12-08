@@ -113,7 +113,7 @@ public sealed class KeyOwningCollectionMappingTests
         await Assert
             .That(source)
             .Contains(
-                "new global::Torpor.Sessions.Associations.OneToManyEdge(typeof(global::Shop.Line), \"invoice_id\", (global::Torpor.Mapping.Cascade)7, \"_lines\", global::Torpor.Sessions.Associations.BatchSize.One, global::Torpor.Sessions.Associations.CollectionFieldReader.For<global::Shop.Invoice, global::Shop.Line>(static entity => Accessors.Lines(entity)), false)"
+                "new global::Torpor.Sessions.Associations.OneToManyEdge(typeof(global::Shop.Line), \"invoice_id\", (global::Torpor.Mapping.Cascade)7, \"_lines\", global::Torpor.Sessions.Associations.BatchSize.One, global::Torpor.Sessions.Associations.CollectionFieldReader.For<global::Shop.Invoice, global::Shop.Line>(static entity => Accessors.Lines(entity)), OwnsKey: true)"
             );
     }
 
