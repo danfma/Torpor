@@ -1602,8 +1602,10 @@ Namespace `Torpor.Sessions.Queries`, folder `src/Torpor/Sessions/Queries`. The p
 `Transformers`, `IProjection<T>`, `NonUniqueResultException`) and its internal types share it,
 because a namespace has no visibility. `ISession`, `FlushMode` and the internal `OpenReaderGuard`
 stay in `Torpor.Sessions`. `ValueConversions`, `ValueSlot<T>` and the entries are in
-`Torpor.Conversion` (Decision 5); `IColumnMap`, `ColumnMap`, `OrderedColumns`, `ProjectionShape`
-are in `Torpor.Sql`. The public AST nodes (`SqlStatement`, `SqlExpression` and their sealed
+`Torpor.Conversion` (Decision 5); `IColumnMap`, `ColumnMap`, `OrderedColumns`, `ProjectionShape`,
+`ProjectionColumnMap` and `ProjectionMember` (the last two *added in Phase 6*, see
+[ADR-0015](0015-dto-projection-runtime-shape.md)) are in `Torpor.Sql`.
+The public AST nodes (`SqlStatement`, `SqlExpression` and their sealed
 subclasses), `ISqlDialect`, `SqlTextWriter` and the internal `EntityStatementSyntax` are in
 `Torpor.Sql.Syntax`; `PostgreSqlDialect` and the internal `SqlRenderer` are in
 `Torpor.Sql.Dialects`, which depends on `Syntax` and not the other way round (Decision 1). `FlushPolicy`, `StatementKind`, `QueryExecution` and its
@@ -1678,7 +1680,7 @@ Breaks ship as `refactor!:` or `feat!:`, as ADR-0004 did for the binder.
 | `ISession` | n/a | `FlushMode`, `CreateSQLQuery`, `PrepareSQLQuery` | additive for callers; breaks other implementations |
 | `MappingCatalog` | n/a | `AddStructConversion`, `AddClassConversion`, `AddComponent` | additive; with `Add`, a binary contract with generated code (Decision 7) |
 | `Torpor.Sessions.Queries` | n/a | `ISQLQuery`, `ISQLQuery<T>`, `SqlQueryHandler`, `PreparedSqlQuery`, `ResultTransformer<T>`, `Transformers`, `IProjection<T>`, `NonUniqueResultException` | additive |
-| `Torpor.Sql` / `Torpor.Conversion` | n/a | `IColumnMap`, `ColumnMap`, `OrderedColumns`, `ProjectionShape`, `ValueConversions` | additive; a binary contract with generated code (Decision 7) |
+| `Torpor.Sql` / `Torpor.Conversion` | n/a | `IColumnMap`, `ColumnMap`, `OrderedColumns`, `ProjectionShape`, `ProjectionColumnMap`, `ProjectionMember` (the last two added in Phase 6, see [ADR-0015](0015-dto-projection-runtime-shape.md)), `ValueConversions` | additive; a binary contract with generated code (Decision 7) |
 | `Torpor.Npgsql` package | `Torpor` dependency with `exclude="Build,Analyzers"` | `include="All"`: the generator and `buildTransitive` targets reach its consumers | packaging fix (Decision 7) |
 
 Generated code changes with the generator. User code is affected only where it implements
@@ -1711,6 +1713,8 @@ leaves loaded entities stale.
 | `CreateSQLQuery(string)` plus `SetParameter("id", v)` and `:id` | `CreateSQLQuery($"… {v} …")`, the interpolated handler; no `string` overload | Every hole is a parameter: no injection through concatenation, no names to parse, zero boxing (Decision 3). |
 | `AddEntity(typeof(T))`, `AddEntity("p", typeof(T))` returning `ISQLQuery`, then `List<T>()` | `AddEntity<T>()` returning `ISQLQuery<T>`, then `List()` | Generic: no `System.Type`, AOT-safe, and the result type is stated once. There is no alias form, because Torpor does not parse `{p.*}`. |
 | `SetResultTransformer(Transformers.AliasToBean<T>())` returning `ISQLQuery`, filled by reflection | The same call, intercepted, returning `ISQLQuery<T>`; generated reader; constructors and `init` supported | Native AOT forbids reflection (Decision 7). |
+| `IResultTransformer` | `ResultTransformer<T>` | A generic abstract class that only Torpor instantiates: typed results, no reflection (Decision 7). |
+| `IProjection` (in `NHibernate.Criterion`, a Criteria projection such as `Projections.RowCount()`) | `IProjection<TResult>` | A different concept: it is the row reader of a DTO projection. The name clash is open for the owner to keep or rename before a release. |
 | `List<T>()` returning `IList<T>`, `UniqueResult<T>()` returning `T`, on `ISQLQuery`; `List<Order>()` without `AddEntity` reads column 0 | Kept for single-column results, annotated `IList<T?>` and `T?`; a mapped entity type is rejected ("use AddEntity<T>()"); entity and DTO results use `ISQLQuery<T>.List()` and `UniqueResult()` | Same names; the type comes from `AddEntity` or the transformer. The runtime cannot check reference nullability, so the annotation does not promise non-null elements (Decision 6). |
 | `NonUniqueResultException : HibernateException` | `NonUniqueResultException : InvalidOperationException` | Same name; Torpor has no exception root of its own. |
 | `ListAsync`, `UniqueResultAsync`, `ExecuteUpdateAsync` return `Task` | The same names return `ValueTask` | ADR-0004 Decision 6. |

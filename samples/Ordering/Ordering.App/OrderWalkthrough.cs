@@ -14,7 +14,8 @@ namespace Ordering.App;
 
 /// <summary>
 /// The life of orders through the hosted session API: create, reload, change, project, delete,
-/// refuse a stale update, roll back, point to customers, and manage lines. Each step checks and reports what it saw.
+/// refuse a stale update, roll back, point to customers, and manage lines. Each step checks and
+/// reports what it saw.
 /// </summary>
 public sealed class OrderWalkthrough(
     IServiceScopeFactory scopes,
