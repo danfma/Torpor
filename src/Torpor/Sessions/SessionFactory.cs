@@ -1,4 +1,5 @@
 using System;
+using System.Data.Common;
 using Torpor.Sessions.MultiTenancy;
 using Torpor.Sessions.Writes;
 using Torpor.Sql.Providers;
@@ -75,6 +76,46 @@ public sealed class SessionFactory
         ArgumentNullException.ThrowIfNull(scope);
 
         return Open(_opening.OpenGlobal());
+    }
+
+    /// <summary>
+    /// Starts a builder that opens sessions with options, among them a connection and a transaction
+    /// the application supplies (ADR-0018).
+    /// </summary>
+    /// <returns>A new builder.</returns>
+    public SessionBuilder WithOptions() => new(this);
+
+    internal ISession Open(
+        DbConnection? connection,
+        DbTransaction? transaction,
+        TenantSelection tenant
+    )
+    {
+        if (connection is null && transaction is null)
+        {
+            return Open(tenant.OpenWith(_opening), OwnedSession.Instance);
+        }
+
+        return connection is null || transaction is null
+            ? throw new InvalidOperationException(
+                "Supply both the connection and its transaction: a session never runs on a borrowed connection without the transaction it belongs to."
+            )
+            : OpenSupplied(connection, transaction, tenant);
+    }
+
+    private Session OpenSupplied(
+        DbConnection connection,
+        DbTransaction transaction,
+        TenantSelection tenant
+    )
+    {
+        _opening.EnsureAcceptsSuppliedConnection();
+
+        var opening = tenant.OpenWith(_opening);
+
+        SuppliedConnections.Validate(opening.Provider, connection, transaction);
+
+        return Open(opening, new SuppliedSession(connection, transaction));
     }
 
     private Session Open(SessionOpening opening) => Open(opening, OwnedSession.Instance);

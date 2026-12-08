@@ -39,8 +39,18 @@ internal sealed class FakeConnection : DbConnection
 
     public override void ChangeDatabase(string databaseName) { }
 
+    /// <summary>Gets the number of times anyone opened this connection.</summary>
+    public int Opens { get; private set; }
+
+    /// <summary>Gets the number of times anyone closed it while it was open.</summary>
+    public int Closes { get; private set; }
+
+    /// <summary>Gets the number of times anyone disposed it.</summary>
+    public int Disposals { get; private set; }
+
     public override void Open()
     {
+        Opens++;
         _database.Open();
         _state = ConnectionState.Open;
     }
@@ -52,6 +62,7 @@ internal sealed class FakeConnection : DbConnection
             return;
         }
 
+        Closes++;
         _state = ConnectionState.Closed;
         _database.RecordEvent("close");
     }
@@ -72,6 +83,7 @@ internal sealed class FakeConnection : DbConnection
     {
         if (disposing)
         {
+            Disposals++;
             Close();
         }
 

@@ -23,6 +23,12 @@ internal abstract class SessionOpeningPolicy
 
     public abstract SessionOpening OpenForTenant(TenantIdentifier tenant);
 
+    /// <summary>
+    /// Refuses a supplied connection where it cannot be honoured (ADR-0018, Decision 7); called
+    /// before any tenant is resolved.
+    /// </summary>
+    public virtual void EnsureAcceptsSuppliedConnection() { }
+
     public SessionOpening OpenGlobal() => new(null, Provider, WriteExecutions);
 
     public static SessionOpeningPolicy For(

@@ -281,6 +281,15 @@ internal sealed class FakeDatabase(bool supportsBatches = false)
         _cancelsOnOpen = null;
     }
 
+    /// <summary>Throws what Npgsql throws when a command is given a transaction that completed.</summary>
+    public static void ThrowIfCompleted(System.Data.Common.DbTransaction? transaction)
+    {
+        if (transaction is FakeTransaction { Completed: true })
+        {
+            throw new InvalidOperationException("Transaction is already completed");
+        }
+    }
+
     public void Enlist() => ThrowIfInjected(ref _failsEnlist, "enlist");
 
     public void DisposeStatement()

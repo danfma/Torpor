@@ -14,11 +14,20 @@ namespace Torpor.Sql.Providers;
 /// constructor does not take are optional, with defaults that suit any ADO.NET driver.
 /// </summary>
 /// <remarks>
+/// <para>
 /// A driver must report the rows a statement affected (<c>ExecuteNonQuery</c>, and
 /// <c>DbBatchCommand.RecordsAffected</c> in a batch) for the update and delete of a versioned or
 /// tenant-scoped entity type (ADR-0010/0013). A driver that
 /// reports -1 breaks the contract and the write throws <see cref="InvalidOperationException"/>
 /// rather than skip the check. Only unversioned global entities ignore the count.
+/// </para>
+/// <para>
+/// A driver must also refuse to enlist a command in a transaction that already completed, as
+/// Npgsql does (<c>InvalidOperationException</c>, before anything is sent): a session over a
+/// connection and a transaction the application supplied relies on it, so that a statement
+/// issued after the application ended its transaction fails instead of running in autocommit
+/// (ADR-0018, Decision 5).
+/// </para>
 /// </remarks>
 public sealed record DatabaseProvider
 {
@@ -93,6 +102,19 @@ public sealed record DatabaseProvider
     /// </summary>
     internal bool ExecutesSqlCompiledFor(DatabaseProvider template) =>
         ReferenceEquals(Dialect, template.Dialect) && ReferenceEquals(Binder, template.Binder);
+
+    /// <summary>
+    /// Tells whether <paramref name="connection"/> is of the type this provider's data source
+    /// creates (ADR-0018, Decision 2): the binder and the dialect were compiled for that driver,
+    /// and the batch capability probe was answered by a connection of that type. A connection
+    /// is created and disposed, never opened, to read the type.
+    /// </summary>
+    internal bool IsConnectionOf(DbConnection connection)
+    {
+        using var probe = DataSource.CreateConnection();
+
+        return probe.GetType() == connection.GetType();
+    }
 
     private static T Required<T>(
         T value,

@@ -37,6 +37,7 @@ internal sealed class FakeCommand(FakeDatabase database) : DbCommand
         set
         {
             database.Enlist();
+            FakeDatabase.ThrowIfCompleted(value);
             _transaction = value;
         }
     }
