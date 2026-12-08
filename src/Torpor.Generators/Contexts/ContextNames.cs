@@ -60,17 +60,25 @@ internal static class ContextNames
     /// <summary>The simple name of the list a query of every row returns.</summary>
     public const string ListTypeName = "IList";
 
-    /// <summary>A namespace whose attributes say nothing of who implements a partial method.</summary>
-    public const string CodeAnalysisNamespace = "System.Diagnostics.CodeAnalysis";
+    /// <summary>
+    /// The namespaces whose attributes say nothing of who implements a partial method, their
+    /// nested namespaces included: debugging and code analysis, and JetBrains' annotations.
+    /// </summary>
+    public static readonly IReadOnlyCollection<string> InertNamespaces =
+    [
+        "System.Diagnostics",
+        "JetBrains.Annotations",
+    ];
 
     /// <summary>
-    /// The attributes outside <see cref="CodeAnalysisNamespace"/> that say nothing of who
-    /// implements a partial method, by metadata name.
+    /// The attributes outside <see cref="InertNamespaces"/> that say nothing of who implements a
+    /// partial method, by metadata name.
     /// </summary>
     public static readonly IReadOnlyCollection<string> InertAttributes =
     [
         "System.ObsoleteAttribute",
         "System.ComponentModel.EditorBrowsableAttribute",
+        "System.Runtime.CompilerServices.MethodImplAttribute",
     ];
 
     /// <summary>

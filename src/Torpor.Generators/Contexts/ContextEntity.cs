@@ -22,7 +22,7 @@ internal sealed record ContextEntity(
     string ColumnsType,
     bool IsPublic,
     EquatableArray<ContextColumn> Columns,
-    EquatableArray<OwnedCollection> Collections
+    EquatableArray<ChildCollection> Collections
 )
 {
     /// <summary>
@@ -60,7 +60,7 @@ internal sealed record ContextEntity(
             map.QualifiedCriteriaType,
             map.EntityIsPublic && map.Identity.Columns[0].ValueIsPublic,
             EquatableArray.From(columns),
-            EquatableArray.From(map.Collections.Select(OwnedCollection.Of))
+            EquatableArray.From(map.Collections.Select(ChildCollection.Of))
         );
     }
 }

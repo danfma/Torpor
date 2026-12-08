@@ -11,12 +11,12 @@ namespace Torpor.Generators.Contexts.Binding;
 internal static class RepositoryForwarders
 {
     /// <summary>
-    /// The forwarders of an entity's repository. <paramref name="offersAdd"/> is false for the
-    /// child of a collection that owns its key (ADR-0019): the session refuses at flush a child
-    /// that is in no collection and takes as redundant one that is, so the typed repository does
-    /// not offer the call (ADR-0023, Decision 2).
+    /// The forwarders of an entity's repository, given what the collection that owns the entity
+    /// owns of it. The child of a collection that owns its key (ADR-0019) gets no <c>Add</c>: the
+    /// session refuses at flush a child that is in no collection and takes as redundant one that
+    /// is, so the typed repository does not offer the call (ADR-0023, Decision 2).
     /// </summary>
-    public static IReadOnlyList<Forwarder> Of(ContextEntity entity, bool offersAdd)
+    public static IReadOnlyList<Forwarder> Of(ContextEntity entity, ChildOwnership ownership)
     {
         var id = new ForwarderParameter(entity.IdType, entity.IdIdentity, "TId", "id");
         var instance = new ForwarderParameter(entity.Type, entity.Identity, "TEntity", "entity");
@@ -79,7 +79,7 @@ internal static class RepositoryForwarders
                 keyed,
                 [id, fetch, token]
             ),
-            .. offersAdd ? [add] : Array.Empty<Forwarder>(),
+            .. ownership == ChildOwnership.RowsAndKey ? Array.Empty<Forwarder>() : [add],
             new Forwarder(
                 "Delete",
                 "Marks an entity for deletion, as ISession.Delete does.",

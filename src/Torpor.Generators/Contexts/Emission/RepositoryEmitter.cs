@@ -64,7 +64,7 @@ internal static class RepositoryEmitter
         code.Line(GeneratedSyntax.Attribute);
 
         code.Line(
-            $"internal {GeneratedSyntax.Identifier(repository.ClassName)}({ContextNames.Session} session) => {property} = session;"
+            $"internal {GeneratedSyntax.Identifier(repository.ClassName)}({ContextNames.Session} session) => this.{property} = session;"
         );
 
         code.Line();
@@ -95,6 +95,8 @@ internal static class RepositoryEmitter
             $"public {forwarder.ReturnType} {forwarder.Name}({string.Join(", ", parameters)}) =>"
         );
 
-        code.Line($"    {ContextNames.SessionProperty}.{closed}({string.Join(", ", arguments)});");
+        code.Line(
+            $"    this.{ContextNames.SessionProperty}.{closed}({string.Join(", ", arguments)});"
+        );
     }
 }

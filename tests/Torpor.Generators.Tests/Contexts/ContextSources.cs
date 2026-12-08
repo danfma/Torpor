@@ -36,6 +36,14 @@ internal static class ContextSources
             private Guid _id;
             private string _name = "";
             private uint _rowVersion;
+            private readonly IList<Attachment> _attachments = new List<Attachment>();
+        }
+
+        /// <summary>A child of two collections that own their children: a customer's, through its own reference, and an order's, which owns its key.</summary>
+        public sealed class Attachment
+        {
+            private Guid _id;
+            private LazyRef<Customer, Guid> _customer;
         }
 
         public sealed class Order
@@ -52,6 +60,7 @@ internal static class ContextSources
             private readonly IList<OrderLine> _lines = new List<OrderLine>();
             private readonly IList<OrderEvent> _events = new List<OrderEvent>();
             private readonly IList<OrderRemark> _remarks = new List<OrderRemark>();
+            private readonly IList<Attachment> _attachments = new List<Attachment>();
         }
 
         public sealed class OrderRemark
@@ -109,6 +118,17 @@ internal static class ContextSources
                 Id<Guid>("_id");
                 Field<string>("_name");
                 Version<uint>("_rowVersion").Column("xmin").Generated(VersionGeneration.Always);
+                OneToMany<Attachment>("_attachments").Inverse("_customer").Cascade(Cascade.All | Cascade.DeleteOrphans);
+            }
+        }
+
+        public sealed class AttachmentMapping : ClassMapping<Attachment>
+        {
+            public AttachmentMapping()
+            {
+                Table("attachments");
+                Id<Guid>("_id");
+                ManyToOne<Customer, Guid>("_customer");
             }
         }
 
@@ -135,6 +155,7 @@ internal static class ContextSources
                 OneToMany<OrderLine>("_lines").Inverse("_order").Cascade(Cascade.All | Cascade.DeleteOrphans);
                 OneToMany<OrderEvent>("_events").Inverse("_order").Cascade(Cascade.All);
                 OneToMany<OrderRemark>("_remarks").Key("order_id").Cascade(Cascade.All | Cascade.DeleteOrphans);
+                OneToMany<Attachment>("_attachments").Key("order_id").Cascade(Cascade.All | Cascade.DeleteOrphans);
             }
         }
 

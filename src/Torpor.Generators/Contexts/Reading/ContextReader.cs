@@ -14,8 +14,9 @@ namespace Torpor.Generators.Contexts.Reading;
 /// Reads a class that carries <c>[Aggregate]</c> into a <see cref="ContextDeclaration"/>: the facts
 /// of its symbol across all its parts, so a repository part and its partial methods are read
 /// wherever they are declared. It records facts, the rule the class breaks among them
-/// (<see cref="ContextClassRules"/>); the binder applies the rest against the mappings. It reads source that may be half typed, so nothing here assumes
-/// a type binds or an argument has the type its parameter asks for.
+/// (<see cref="ContextClassRules"/>); the binder applies the rest against the mappings. It reads
+/// source that may be half typed, so nothing here assumes a type binds or an argument has the type
+/// its parameter asks for.
 /// </summary>
 internal static class ContextReader
 {
@@ -228,9 +229,9 @@ internal static class ContextReader
     /// <summary>
     /// Whether a partial method without an implementation is the generator's to implement
     /// (ADR-0023, Decision 4): an instance method that states its accessibility, carries no
-    /// attribute that hands it to another generator or to a later slice, and has a signature the
-    /// compiler binds. Anything else gets no diagnostic and no body from here: a method without
-    /// accessibility needs no implementation, a static or attributed one is another generator's
+    /// attribute but an inert one, and has a signature the compiler binds. Anything else gets no
+    /// diagnostic and no body from here: a method without accessibility needs no implementation,
+    /// a static one or one with any other attribute is another generator's or a later slice's
     /// (<c>[GeneratedRegex]</c>, <c>[LibraryImport]</c>, <c>[LoggerMessage]</c>), and a signature
     /// that does not bind is the compiler's to report.
     /// </summary>
@@ -242,12 +243,20 @@ internal static class ContextReader
         && method.Parameters.All(parameter => parameter.Name.Length > 0 && Binds(parameter.Type));
 
     /// <summary>Whether an attribute says nothing of who implements the method it is on.</summary>
-    private static bool IsInert(AttributeData attribute) =>
-        attribute.AttributeClass is { TypeKind: not TypeKind.Error } type
-        && (
-            type.ContainingNamespace.ToDisplayString() == ContextNames.CodeAnalysisNamespace
-            || ContextNames.InertAttributes.Contains(ClrIdentity.MetadataNameOf(type))
-        );
+    private static bool IsInert(AttributeData attribute)
+    {
+        if (attribute.AttributeClass is not { TypeKind: not TypeKind.Error } type)
+        {
+            return false;
+        }
+
+        var declaredIn = type.ContainingNamespace.ToDisplayString();
+
+        return ContextNames.InertAttributes.Contains(ClrIdentity.MetadataNameOf(type))
+            || ContextNames.InertNamespaces.Any(inert =>
+                declaredIn == inert || declaredIn.StartsWith(inert + ".", StringComparison.Ordinal)
+            );
+    }
 
     /// <summary>
     /// Whether a type is one the compiler bound, at every level: no name it could not resolve and

@@ -21,7 +21,7 @@ internal static class ContextBinder
                 ContextDiagnostics.NotAContextClass,
                 declaration.Class,
                 declaration.Name,
-                ReasonOf(problem)
+                ContextClassReasons.Of(problem)
             );
 
             return new ContextBinding(null, [refusal]);
@@ -66,18 +66,17 @@ internal static class ContextBinder
         return new ContextBinding(new BoundContext(declaration, repositories), findings);
     }
 
-    /// <summary>TORP0076: a nested class named as a repository, with queries, whose entity the context does not list.</summary>
+    /// <summary>
+    /// TORP0076: a nested class named as a repository, with queries, that is the repository of no
+    /// aggregate. When the entity it is named after is listed, its repository has another name,
+    /// and the message says which.
+    /// </summary>
     private static IEnumerable<ContextDiagnostic> RepositoriesWithoutAggregate(
         ContextDeclaration declaration
     )
     {
         var repositories = new HashSet<string>(
             declaration.Aggregates.Select(aggregate => aggregate.RepositoryName)
-        );
-
-        var aggregates = string.Join(
-            ", ",
-            declaration.Aggregates.Select(aggregate => aggregate.EntityDisplay)
         );
 
         return declaration
@@ -87,10 +86,27 @@ internal static class ContextBinder
                     ContextDiagnostics.RepositoryWithoutAggregate,
                     part.Class,
                     declaration.Name,
-                    AggregateDeclaration.EntityNamedBy(part.Name),
-                    aggregates
+                    part.Name,
+                    WayOutOf(declaration, AggregateDeclaration.EntityNamedBy(part.Name))
                 )
             );
+    }
+
+    /// <summary>What TORP0076 says of the entity a repository class is named after: where its repository is, or that it is not listed.</summary>
+    private static string WayOutOf(ContextDeclaration declaration, string entity)
+    {
+        var listed = declaration.Aggregates.FirstOrDefault(aggregate =>
+            aggregate.EntityName == entity
+        );
+
+        var aggregates = string.Join(
+            ", ",
+            declaration.Aggregates.Select(aggregate => aggregate.EntityDisplay)
+        );
+
+        return listed is null
+            ? $"'{entity}' is not an aggregate of '{declaration.Name}'; the aggregates are: {aggregates}; add [Aggregate(typeof({entity}))]"
+            : $"the repository of '{entity}' in '{declaration.Name}' is named '{listed.RepositoryName}'; declare the methods in '{listed.RepositoryName}'";
     }
 
     /// <summary>
@@ -111,7 +127,7 @@ internal static class ContextBinder
         );
 
         var methods = part?.Methods ?? default;
-        var forwarders = RepositoryForwarders.Of(entity, aggregate.Owner is not { OwnsKey: true });
+        var forwarders = RepositoryForwarders.Of(entity, aggregate.Ownership);
         var queries = new SignatureQueryBinder(selection, entity, forwarders);
 
         return new BoundRepository(
@@ -124,20 +140,4 @@ internal static class ContextBinder
             [.. methods.Select(queries.Bind)]
         );
     }
-
-    /// <summary>The rule a class breaks, as TORP0072 says it.</summary>
-    private static string ReasonOf(ContextClassProblem problem) =>
-        problem.Kind switch
-        {
-            ContextClassProblemKind.NotPartial => "it is not partial",
-            ContextClassProblemKind.FileLocal => "it is a file-local type",
-            ContextClassProblemKind.Static => "it is static",
-            ContextClassProblemKind.Generic => "it is generic",
-            ContextClassProblemKind.NestedInATypeThatIsNotPartial =>
-                "it is nested in a type that is not partial",
-            ContextClassProblemKind.AnotherBaseClass =>
-                $"it has the base class '{problem.BaseClass}'",
-            ContextClassProblemKind.PrimaryConstructor => "it declares a primary constructor",
-            _ => "it declares a constructor taking ISession",
-        };
 }

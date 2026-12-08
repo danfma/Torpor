@@ -14,7 +14,7 @@ namespace Torpor.Generators.Tests.Contexts;
 public sealed class SignatureQueryDiagnosticTests
 {
     private const string QueryRule =
-        "; a repository query is a partial instance method with value parameters, at most one CancellationToken, and one of: no attribute (equality filters by parameter name), [Query] or [Sql]";
+        "; a repository query is a partial instance method whose value parameters are equality filters by name, with at most one CancellationToken; write anything else by hand over Query()";
 
     private const string ReturnOneOf =
         ", which a repository query cannot produce; return ValueTask<IList<Order>>, ValueTask<Order?>, ValueTask<Order>, ValueTask<long> (count) or ValueTask<bool> (exists)";
@@ -195,7 +195,7 @@ public sealed class SignatureQueryDiagnosticTests
         await Assert
             .That(MessageOf(diagnostic))
             .IsEqualTo(
-                $"Parameter '{name}' of 'Tally' matches no mapped member of 'Order', so it cannot be an equality filter; the members are: {OrderMembers}; use [Query] or [Sql] for anything else"
+                $"Parameter '{name}' of 'Tally' matches no mapped member of 'Order', so it cannot be an equality filter; the members are: {OrderMembers}; write anything else by hand over Query()"
             );
 
         await Assert.That(TextAt(diagnostic, declaration)).IsEqualTo(parameter);
@@ -221,7 +221,7 @@ public sealed class SignatureQueryDiagnosticTests
         await Assert
             .That(MessageOf(diagnostic))
             .IsEqualTo(
-                $"Parameter 'Status' of 'Tally' matches the member 'Status' of 'Order', as parameter 'status' does, so it cannot be an equality filter; the members are: {OrderMembers}; use [Query] or [Sql] for anything else"
+                $"Parameter 'Status' of 'Tally' matches the member 'Status' of 'Order', as parameter 'status' does, so it cannot be an equality filter; the members are: {OrderMembers}; write anything else by hand over Query()"
             );
 
         await Assert.That(TextAt(diagnostic, declaration)).IsEqualTo("OrderStatus Status");
@@ -277,7 +277,7 @@ public sealed class SignatureQueryDiagnosticTests
             .IsEqualTo(
                 reported.Length == 0
                     ? ""
-                    : "Parameter 'orderid' of 'Tally' matches the members OrderId and Orderid of 'OrderLine', which differ only by case, so it cannot be an equality filter; the members are: Id, OrderId, Orderid; use [Query] or [Sql] for anything else"
+                    : "Parameter 'orderid' of 'Tally' matches the members OrderId and Orderid of 'OrderLine', which differ only by case, so it cannot be an equality filter; the members are: Id, OrderId, Orderid; write anything else by hand over Query()"
             );
 
         await Assert
@@ -430,7 +430,7 @@ public sealed class SignatureQueryDiagnosticTests
 
         await Assert
             .That(source)
-            .Contains("Session.Get<global::Shop.Order, global::System.Guid>(id);");
+            .Contains("this.Session.Get<global::Shop.Order, global::System.Guid>(id);");
 
         await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
     }

@@ -17,6 +17,14 @@ public sealed class SignatureQueryRuleTests
         public sealed class LoggedAttribute : System.Attribute;
         """;
 
+    /// <summary>An annotation of the kind the JetBrains package declares, in its namespace.</summary>
+    private const string Annotations = """
+        namespace JetBrains.Annotations;
+
+        [System.AttributeUsage(System.AttributeTargets.Method)]
+        public sealed class PureAttribute : System.Attribute;
+        """;
+
     [Test]
     [Arguments(
         """[System.Text.RegularExpressions.GeneratedRegex("a+")] private static partial System.Text.RegularExpressions.Regex Pattern();""",
@@ -56,20 +64,27 @@ public sealed class SignatureQueryRuleTests
     )]
     [Arguments("""[System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1024")]""")]
     [Arguments("[System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage]")]
+    [Arguments("[System.Diagnostics.DebuggerStepThrough]")]
+    [Arguments(
+        "[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]"
+    )]
+    [Arguments("[JetBrains.Annotations.Pure]")]
     public async Task AnInertAttributeLeavesTheMethodAQuery(string attribute)
     {
         var part = ContextSources.OrderRepositoryPart(
             $"{attribute} public partial ValueTask<long> CountAll();"
         );
 
-        var (run, output) = ContextHarness.Run(ContextSources.TradingSession, part);
+        var (run, output) = ContextHarness.Run(ContextSources.TradingSession, part, Annotations);
         var generated = ContextHarness.ContextSourceOf(run, "TradingSession");
 
-        await Assert.That(ContextHarness.Reported(ContextSources.TradingSession, part)).IsEmpty();
+        await Assert
+            .That(ContextHarness.Reported(ContextSources.TradingSession, part, Annotations))
+            .IsEmpty();
 
         await Assert
             .That(ContextHarness.ImplementationOf(generated, "CountAll"))
-            .EndsWith("Query().CountAsync();");
+            .EndsWith("this.Query().CountAsync();");
 
         await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
     }

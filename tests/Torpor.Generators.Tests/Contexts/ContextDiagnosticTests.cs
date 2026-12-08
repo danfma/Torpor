@@ -102,6 +102,32 @@ public sealed class ContextDiagnosticTests
     }
 
     [Test]
+    public async Task AClassNestedInAFileLocalTypeIsRefused()
+    {
+        var source = ContextSources.PersistenceFile(
+            """
+            file static partial class Modules
+            {
+                [Aggregate(typeof(Customer))]
+                public sealed partial class Ledger;
+            }
+            """
+        );
+
+        var (run, _) = ContextHarness.Run(source);
+        var diagnostic = ContextHarness.Reported(source).Single();
+
+        await Assert.That(diagnostic.Id).IsEqualTo("TORP0072");
+
+        await Assert
+            .That(MessageOf(diagnostic))
+            .Contains(": it is nested in a file-local type; declare it as");
+
+        await Assert.That(ContextHarness.TextAt(diagnostic, source)).IsEqualTo("Ledger");
+        await Assert.That(ContextHarness.ContextSourceOf(run, "Ledger")).IsEqualTo("");
+    }
+
+    [Test]
     public async Task AClassThatAlreadyDerivesFromSessionContextIsAccepted()
     {
         var source = ContextSources.PersistenceFile(
@@ -351,7 +377,7 @@ public sealed class ContextDiagnosticTests
         await Assert
             .That(MessageOf(diagnostic))
             .IsEqualTo(
-                "'Ledger.PersonRepository' declares partial methods, but 'Person' is not an aggregate of 'Ledger'; the aggregates are: Order, Customer; add [Aggregate(typeof(Person))] or implement the methods by hand"
+                "'Ledger.PersonRepository' declares partial methods, but 'Person' is not an aggregate of 'Ledger'; the aggregates are: Order, Customer; add [Aggregate(typeof(Person))] or implement them by hand"
             );
 
         await Assert.That(ContextHarness.TextAt(diagnostic, source)).IsEqualTo("PersonRepository");
@@ -359,6 +385,56 @@ public sealed class ContextDiagnosticTests
         // Nothing is generated for a repository that is not one of the context's, so the compiler
         // also reports the method as not implemented.
         await Assert.That(ContextHarness.ErrorsOf(output)).Contains("CS8795");
+    }
+
+    [Test]
+    public async Task ARepositoryNamedAfterAnAggregateWhoseRepositoryWasRenamedIsToldItsName()
+    {
+        var source = ContextSources.PersistenceFile(
+            """
+            [Aggregate(typeof(Order))]
+            [Aggregate(typeof(Customer), Repository = "Buyers")]
+            public sealed partial class Ledger
+            {
+                public sealed partial class CustomerRepository
+                {
+                    public partial ValueTask<long> CountAll();
+                }
+            }
+            """
+        );
+
+        var diagnostic = ContextHarness.Reported(source).Single();
+
+        await Assert.That(diagnostic.Id).IsEqualTo("TORP0076");
+
+        await Assert
+            .That(MessageOf(diagnostic))
+            .IsEqualTo(
+                "'Ledger.CustomerRepository' declares partial methods, but the repository of 'Customer' in 'Ledger' is named 'Buyers'; declare the methods in 'Buyers' or implement them by hand"
+            );
+
+        await Assert
+            .That(ContextHarness.TextAt(diagnostic, source))
+            .IsEqualTo("CustomerRepository");
+    }
+
+    [Test]
+    public async Task AChildOfTwoOwningCollectionsIsNamedByTheOneThatOwnsItsKey()
+    {
+        var source = ChildSession("Attachment");
+
+        var (run, output) = ContextHarness.Run(source);
+        var diagnostic = ContextHarness.Reported(source).Single();
+        var generated = ContextHarness.ContextSourceOf(run, "Ledger");
+
+        // Customer.Attachments owns the rows through the child's reference and comes first by
+        // name; Order.Attachments owns the key too, which is what decides.
+        await Assert.That(diagnostic.Id).IsEqualTo("TORP0075");
+        await Assert.That(MessageOf(diagnostic)).Contains("the collection Order.Attachments (");
+        await Assert.That(generated).Contains("class AttachmentRepository");
+        await Assert.That(generated).DoesNotContain("public void Add(");
+        await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
     }
 
     [Test]

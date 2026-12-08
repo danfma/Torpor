@@ -52,7 +52,7 @@ internal static class QueryEmitter
             $".Where({entity.ColumnsType}.{filter.Column}.Eq(@{filter.Parameter}))"
         );
 
-        var criteria = "Query()" + string.Concat(filters);
+        var criteria = "this.Query()" + string.Concat(filters);
         var token = plan.CancellationToken is { } parameter ? "@" + parameter : "";
 
         var noRow = GeneratedSyntax.Literal(

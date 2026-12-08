@@ -35,6 +35,10 @@ internal static class ContextClassRules
                 ? null
                 : Problem(ContextClassProblemKind.NestedInATypeThatIsNotPartial),
         static (symbol, _) =>
+            ContainersOf(symbol).Any(container => container.IsFileLocal)
+                ? Problem(ContextClassProblemKind.NestedInAFileLocalType)
+                : null,
+        static (symbol, _) =>
             AnotherBaseOf(symbol) is { } other
                 ? new ContextClassProblem(
                     ContextClassProblemKind.AnotherBaseClass,

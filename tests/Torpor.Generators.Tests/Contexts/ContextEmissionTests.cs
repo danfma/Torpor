@@ -58,17 +58,17 @@ public sealed class ContextEmissionTests
 
                     /// <summary>Gets the repository of Order.</summary>
                     {{Generated}}
-                    public OrderRepository Orders => _orders ??= new OrderRepository(Session);
+                    public OrderRepository Orders => this._orders ??= new OrderRepository(this.Session);
 
                     /// <summary>Gets the repository of Customer.</summary>
                     {{Generated}}
-                    public CustomerRepository Customers => _customers ??= new CustomerRepository(Session);
+                    public CustomerRepository Customers => this._customers ??= new CustomerRepository(this.Session);
 
                     /// <summary>The typed repository of Order, over the session of its context.</summary>
                     public sealed partial class OrderRepository
                     {
                         {{Generated}}
-                        internal OrderRepository(global::Torpor.Sessions.ISession session) => Session = session;
+                        internal OrderRepository(global::Torpor.Sessions.ISession session) => this.Session = session;
 
                         /// <summary>Gets the session of the context: the way to the rest of the session API.</summary>
                         {{Generated}}
@@ -77,44 +77,44 @@ public sealed class ContextEmissionTests
                         /// <summary>Gets an entity by its identifier, as ISession.Get does.</summary>
                         {{Generated}}
                         public global::Shop.Order? Get(global::System.Guid id) =>
-                            Session.Get<global::Shop.Order, global::System.Guid>(id);
+                            this.Session.Get<global::Shop.Order, global::System.Guid>(id);
 
                         /// <summary>Gets an entity by its identifier asynchronously, as ISession.GetAsync does.</summary>
                         {{Generated}}
                         public global::System.Threading.Tasks.ValueTask<global::Shop.Order?> GetAsync(global::System.Guid id, global::System.Threading.CancellationToken cancellationToken = default) =>
-                            Session.GetAsync<global::Shop.Order, global::System.Guid>(id, cancellationToken);
+                            this.Session.GetAsync<global::Shop.Order, global::System.Guid>(id, cancellationToken);
 
                         /// <summary>Gets an entity by its identifier with one association loaded, as ISession.Get does.</summary>
                         {{Generated}}
                         public global::Shop.Order? Get(global::System.Guid id, global::Torpor.Sessions.Associations.Association<global::Shop.Order> fetch) =>
-                            Session.Get<global::Shop.Order, global::System.Guid>(id, fetch);
+                            this.Session.Get<global::Shop.Order, global::System.Guid>(id, fetch);
 
                         /// <summary>Gets an entity by its identifier with one association loaded, asynchronously, as ISession.GetAsync does.</summary>
                         {{Generated}}
                         public global::System.Threading.Tasks.ValueTask<global::Shop.Order?> GetAsync(global::System.Guid id, global::Torpor.Sessions.Associations.Association<global::Shop.Order> fetch, global::System.Threading.CancellationToken cancellationToken = default) =>
-                            Session.GetAsync<global::Shop.Order, global::System.Guid>(id, fetch, cancellationToken);
+                            this.Session.GetAsync<global::Shop.Order, global::System.Guid>(id, fetch, cancellationToken);
 
                         /// <summary>Tracks a new entity so the next flush inserts it, as ISession.Add does.</summary>
                         {{Generated}}
                         public void Add(global::Shop.Order entity) =>
-                            Session.Add<global::Shop.Order>(entity);
+                            this.Session.Add<global::Shop.Order>(entity);
 
                         /// <summary>Marks an entity for deletion, as ISession.Delete does.</summary>
                         {{Generated}}
                         public void Delete(global::Shop.Order entity) =>
-                            Session.Delete<global::Shop.Order>(entity);
+                            this.Session.Delete<global::Shop.Order>(entity);
 
                         /// <summary>Creates a typed criteria query of the entity, as ISession.Query does.</summary>
                         {{Generated}}
                         public global::Torpor.Sessions.Queries.Criteria.ICriteria<global::Shop.Order> Query() =>
-                            Session.Query<global::Shop.Order>();
+                            this.Session.Query<global::Shop.Order>();
                     }
 
                     /// <summary>The typed repository of Customer, over the session of its context.</summary>
                     public sealed partial class CustomerRepository
                     {
                         {{Generated}}
-                        internal CustomerRepository(global::Torpor.Sessions.ISession session) => Session = session;
+                        internal CustomerRepository(global::Torpor.Sessions.ISession session) => this.Session = session;
 
                         /// <summary>Gets the session of the context: the way to the rest of the session API.</summary>
                         {{Generated}}
@@ -123,37 +123,37 @@ public sealed class ContextEmissionTests
                         /// <summary>Gets an entity by its identifier, as ISession.Get does.</summary>
                         {{Generated}}
                         public global::Shop.Customer? Get(global::System.Guid id) =>
-                            Session.Get<global::Shop.Customer, global::System.Guid>(id);
+                            this.Session.Get<global::Shop.Customer, global::System.Guid>(id);
 
                         /// <summary>Gets an entity by its identifier asynchronously, as ISession.GetAsync does.</summary>
                         {{Generated}}
                         public global::System.Threading.Tasks.ValueTask<global::Shop.Customer?> GetAsync(global::System.Guid id, global::System.Threading.CancellationToken cancellationToken = default) =>
-                            Session.GetAsync<global::Shop.Customer, global::System.Guid>(id, cancellationToken);
+                            this.Session.GetAsync<global::Shop.Customer, global::System.Guid>(id, cancellationToken);
 
                         /// <summary>Gets an entity by its identifier with one association loaded, as ISession.Get does.</summary>
                         {{Generated}}
                         public global::Shop.Customer? Get(global::System.Guid id, global::Torpor.Sessions.Associations.Association<global::Shop.Customer> fetch) =>
-                            Session.Get<global::Shop.Customer, global::System.Guid>(id, fetch);
+                            this.Session.Get<global::Shop.Customer, global::System.Guid>(id, fetch);
 
                         /// <summary>Gets an entity by its identifier with one association loaded, asynchronously, as ISession.GetAsync does.</summary>
                         {{Generated}}
                         public global::System.Threading.Tasks.ValueTask<global::Shop.Customer?> GetAsync(global::System.Guid id, global::Torpor.Sessions.Associations.Association<global::Shop.Customer> fetch, global::System.Threading.CancellationToken cancellationToken = default) =>
-                            Session.GetAsync<global::Shop.Customer, global::System.Guid>(id, fetch, cancellationToken);
+                            this.Session.GetAsync<global::Shop.Customer, global::System.Guid>(id, fetch, cancellationToken);
 
                         /// <summary>Tracks a new entity so the next flush inserts it, as ISession.Add does.</summary>
                         {{Generated}}
                         public void Add(global::Shop.Customer entity) =>
-                            Session.Add<global::Shop.Customer>(entity);
+                            this.Session.Add<global::Shop.Customer>(entity);
 
                         /// <summary>Marks an entity for deletion, as ISession.Delete does.</summary>
                         {{Generated}}
                         public void Delete(global::Shop.Customer entity) =>
-                            Session.Delete<global::Shop.Customer>(entity);
+                            this.Session.Delete<global::Shop.Customer>(entity);
 
                         /// <summary>Creates a typed criteria query of the entity, as ISession.Query does.</summary>
                         {{Generated}}
                         public global::Torpor.Sessions.Queries.Criteria.ICriteria<global::Shop.Customer> Query() =>
-                            Session.Query<global::Shop.Customer>();
+                            this.Session.Query<global::Shop.Customer>();
                     }
                 }
 
@@ -201,11 +201,11 @@ public sealed class ContextEmissionTests
 
                     /// <summary>Gets the repository of Customer.</summary>
                     {{Generated}}
-                    internal CustomerRepository Customers => _customers ??= new CustomerRepository(Session);
+                    internal CustomerRepository Customers => this._customers ??= new CustomerRepository(this.Session);
 
                     /// <summary>Gets the repository of Person.</summary>
                     {{Generated}}
-                    public PersonRepository People => _people ??= new PersonRepository(Session);
+                    public PersonRepository People => this._people ??= new PersonRepository(this.Session);
 
                     sealed partial class CustomerRepository
                     {
@@ -213,7 +213,7 @@ public sealed class ContextEmissionTests
 
                         {{Generated}}
                         public partial global::System.Threading.Tasks.ValueTask<global::Shop.Customer?> FindByName(string name, global::System.Threading.CancellationToken cancellationToken) =>
-                            Query().Where(global::Shop.Persistence.CustomerColumns.Name.Eq(@name)).UniqueResultAsync(@cancellationToken);
+                            this.Query().Where(global::Shop.Persistence.CustomerColumns.Name.Eq(@name)).UniqueResultAsync(@cancellationToken);
                     }
 
                     /// <summary>The typed repository of Person, over the session of its context.</summary>
@@ -256,7 +256,7 @@ public sealed class ContextEmissionTests
         await Assert
             .That(lines)
             .Contains(
-                "internal OrderRepository Orders => _orders ??= new OrderRepository(Session);"
+                "internal OrderRepository Orders => this._orders ??= new OrderRepository(this.Session);"
             );
 
         await Assert.That(lines).Contains("public sealed partial class CustomerRepository");
@@ -281,7 +281,7 @@ public sealed class ContextEmissionTests
         await Assert
             .That(lines)
             .Contains(
-                "public PersonRepository People => _people ??= new PersonRepository(Session);"
+                "public PersonRepository People => this._people ??= new PersonRepository(this.Session);"
             );
 
         await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
@@ -304,7 +304,7 @@ public sealed class ContextEmissionTests
 
         await Assert
             .That(lines)
-            .Contains("public Buyers Customers => _customers ??= new Buyers(Session);");
+            .Contains("public Buyers Customers => this._customers ??= new Buyers(this.Session);");
 
         await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
     }
@@ -319,7 +319,9 @@ public sealed class ContextEmissionTests
 
         await Assert
             .That(lines)
-            .Contains("internal MemoRepository Memos => _memos ??= new MemoRepository(Session);");
+            .Contains(
+                "internal MemoRepository Memos => this._memos ??= new MemoRepository(this.Session);"
+            );
 
         await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
     }
@@ -441,7 +443,7 @@ public sealed class ContextEmissionTests
 
         var end = source.IndexOf(
             "\n    }\n",
-            source.IndexOf("Session.Query<global::Shop.Order>();", StringComparison.Ordinal),
+            source.IndexOf("this.Session.Query<global::Shop.Order>();", StringComparison.Ordinal),
             StringComparison.Ordinal
         );
 

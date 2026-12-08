@@ -46,7 +46,7 @@ internal static class ContextDiagnostics
     public static readonly DiagnosticDescriptor RepositoryWithoutAggregate = new(
         "TORP0076",
         "The repository is of an entity that is not an aggregate",
-        "'{0}.{1}Repository' declares partial methods, but '{1}' is not an aggregate of '{0}'; the aggregates are: {2}; add [Aggregate(typeof({1}))] or implement the methods by hand",
+        "'{0}.{1}' declares partial methods, but {2} or implement them by hand",
         Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true
@@ -55,7 +55,7 @@ internal static class ContextDiagnostics
     public static readonly DiagnosticDescriptor NotARepositoryQuery = new(
         "TORP0077",
         "The method cannot be a repository query",
-        "'{0}' cannot be a repository query: {1}; a repository query is a partial instance method with value parameters, at most one CancellationToken, and one of: no attribute (equality filters by parameter name), [Query] or [Sql]",
+        "'{0}' cannot be a repository query: {1}; a repository query is a partial instance method whose value parameters are equality filters by name, with at most one CancellationToken; write anything else by hand over Query()",
         Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true
@@ -82,7 +82,7 @@ internal static class ContextDiagnostics
     public static readonly DiagnosticDescriptor ParameterMatchesNoMember = new(
         "TORP0080",
         "The parameter matches no mapped member, or not exactly one",
-        "Parameter '{0}' of '{1}' {2}, so it cannot be an equality filter; the members are: {3}; use [Query] or [Sql] for anything else",
+        "Parameter '{0}' of '{1}' {2}, so it cannot be an equality filter; the members are: {3}; write anything else by hand over Query()",
         Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true

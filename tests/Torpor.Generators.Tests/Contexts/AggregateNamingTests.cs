@@ -190,7 +190,7 @@ public sealed class AggregateNamingTests
 
         await Assert
             .That(generated)
-            .Contains("public @namespace @class => _class ??= new @namespace(Session);");
+            .Contains("public @namespace @class => this._class ??= new @namespace(this.Session);");
 
         await Assert.That(generated).Contains("public sealed partial class @namespace");
         await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");

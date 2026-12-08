@@ -57,7 +57,7 @@ internal sealed record ContextSelection(
     {
         if (!byIdentity.TryGetValue(aggregate.EntityIdentity, out var entity))
         {
-            return new SelectedAggregate(aggregate, false, null, null);
+            return SelectedAggregate.Unmapped(aggregate);
         }
 
         var owner = known
@@ -66,18 +66,18 @@ internal sealed record ContextSelection(
             .SelectMany(candidate =>
                 candidate
                     .Collections.Where(collection =>
-                        collection.OwnsChildren
+                        collection.Ownership != ChildOwnership.None
                         && collection.ChildIdentity == aggregate.EntityIdentity
                     )
-                    .Select(collection => new OwningCollection(
+                    .Select(collection => new ChildOwner(
                         candidate.Name,
                         collection.Name,
-                        collection.OwnsKey
+                        collection.Ownership
                     ))
             )
-            .OrderByDescending(owning => owning.OwnsKey)
-            .ThenBy(owning => owning.Owner, StringComparer.Ordinal)
-            .ThenBy(owning => owning.Collection, StringComparer.Ordinal)
+            .OrderByDescending(owner => owner.Ownership)
+            .ThenBy(owner => owner.OwnerEntity, StringComparer.Ordinal)
+            .ThenBy(owner => owner.Collection, StringComparer.Ordinal)
             .FirstOrDefault();
 
         return new SelectedAggregate(aggregate, true, entity.Entity, owner);

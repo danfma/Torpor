@@ -50,7 +50,7 @@ internal static class AggregateRules
                 aggregate.Declaration.Attribute,
                 aggregate.Declaration.EntityDisplay,
                 context.Name,
-                owner.Owner,
+                owner.OwnerEntity,
                 owner.Collection
             )
             : null;

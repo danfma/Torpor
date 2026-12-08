@@ -11,6 +11,7 @@ internal enum ContextClassProblemKind
     Static,
     Generic,
     NestedInATypeThatIsNotPartial,
+    NestedInAFileLocalType,
     AnotherBaseClass,
     PrimaryConstructor,
     ConstructorTakingTheSession,

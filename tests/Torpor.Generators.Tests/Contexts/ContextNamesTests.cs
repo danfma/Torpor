@@ -4,6 +4,9 @@ using System.Reflection;
 using System.Threading.Tasks;
 using Torpor.Contexts;
 using Torpor.Generators.Contexts;
+using Torpor.Sessions;
+using Torpor.Sessions.Associations;
+using Torpor.Sessions.Queries.Criteria;
 
 namespace Torpor.Generators.Tests.Contexts;
 
@@ -43,6 +46,22 @@ public sealed class ContextNamesTests
         await Assert
             .That(ContextNames.SessionContext)
             .IsEqualTo("global::" + typeof(SessionContext).FullName);
+
+        await Assert.That(ContextNames.Session).IsEqualTo("global::" + typeof(ISession).FullName);
+
+        await Assert.That(ContextNames.SessionIdentity).IsEqualTo(typeof(ISession).FullName);
+
+        await Assert
+            .That(ContextNames.Association + "`1")
+            .IsEqualTo("global::" + typeof(Association<>).FullName);
+
+        await Assert
+            .That(ContextNames.AssociationIdentity)
+            .IsEqualTo(typeof(Association<>).FullName);
+
+        await Assert
+            .That(ContextNames.Criteria + "`1")
+            .IsEqualTo("global::" + typeof(ICriteria<>).FullName);
 
         await Assert.That(ContextNames.SessionProperty).IsEqualTo(nameof(SessionContext.Session));
 
