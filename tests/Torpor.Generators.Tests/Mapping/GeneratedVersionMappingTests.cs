@@ -30,21 +30,113 @@ public sealed class GeneratedVersionMappingTests
         }
         """;
 
-    [Test]
-    [Arguments(
-        "Version<uint>(\"_rowVersion\").Column(\"xmin\").Generated(VersionGeneration.Always)"
-    )]
-    [Arguments(
-        "Version(ledger => ledger.Stamp).Column(\"xmin\").Generated(VersionGeneration.Always)"
-    )]
-    public async Task AValidGeneratedVersionOnlyReportsThatItIsNotImplementedYet(string declaration)
-    {
-        var (run, _) = Run(With(declaration));
+    private const string FieldVersion =
+        "Version<uint>(\"_rowVersion\").Column(\"xmin\").Generated(VersionGeneration.Always)";
 
-        // Slice 2 of ADR-0015: the DSL and the diagnostics land before the emission, so a valid
-        // generated version is still refused, through TORP0045.
-        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0045"]);
-        await Assert.That(Message(run)).Contains("not implemented yet");
+    private const string PropertyVersion =
+        "Version(ledger => ledger.Stamp).Column(\"xmin\").Generated(VersionGeneration.Always)";
+
+    [Test]
+    [Arguments(FieldVersion)]
+    [Arguments(PropertyVersion)]
+    public async Task AValidGeneratedVersionIsEmittedWithNoDiagnosticAndCompiles(string declaration)
+    {
+        var (run, output) = Run(With(declaration));
+
+        await Assert.That(Ids(run)).IsEmpty();
+        await Assert.That(Problems(output)).IsEmpty();
+    }
+
+    [Test]
+    public async Task TheShapeIsCreatedWithAGeneratedVersion()
+    {
+        var persistence = PersistenceOf(FieldVersion);
+
+        await Assert.That(persistence).Contains("\"xmin\"");
+        await Assert.That(persistence).Contains("versionGenerated: true");
+    }
+
+    [Test]
+    public async Task TheInsertBindsNoVersion()
+    {
+        var insert = Between(PersistenceOf(FieldVersion), ".BindInsert(", ".BindUpdate(");
+
+        await Assert.That(insert).DoesNotContain("RowVersion");
+        await Assert.That(insert).Contains("Accessors.Name(entity)");
+    }
+
+    [Test]
+    public async Task TheUpdateBindsTheKeyThenTheCurrentVersionAsAnInt4WithNoNextValue()
+    {
+        var update = Between(PersistenceOf(FieldVersion), ".BindUpdate(", ".BindVersion(");
+        var key = update.IndexOf("Accessors.Id(entity)", System.StringComparison.Ordinal);
+        var version = update.IndexOf("(int)Accessors.RowVersion", System.StringComparison.Ordinal);
+
+        await Assert
+            .That(update)
+            .Contains("sink.Add<int>(unchecked((int)Accessors.RowVersion(entity)));");
+
+        await Assert.That(update).DoesNotContain("sink.Add<uint>");
+        await Assert.That(update).DoesNotContain("+ 1");
+        await Assert.That(key).IsGreaterThanOrEqualTo(0);
+        await Assert.That(key).IsLessThan(version);
+    }
+
+    [Test]
+    public async Task TheDeleteBindsTheVersionAsAnInt4()
+    {
+        var bind = Between(PersistenceOf(FieldVersion), ".BindVersion(", ".AdvanceVersion(");
+
+        await Assert
+            .That(bind)
+            .Contains("sink.Add<int>(unchecked((int)Accessors.RowVersion(entity)));");
+    }
+
+    [Test]
+    public async Task AdvanceVersionIsEmptyAndAcceptGeneratedVersionWritesTheMember()
+    {
+        var persistence = PersistenceOf(FieldVersion);
+        var advance = Between(persistence, ".AdvanceVersion(", ".AcceptGeneratedVersion(");
+        var accept = Between(persistence, ".AcceptGeneratedVersion(", ".AttachLoaders(");
+
+        await Assert.That(advance).DoesNotContain("++");
+        await Assert.That(advance).DoesNotContain("RowVersion");
+        await Assert.That(accept).Contains("Accessors.RowVersion(entity) = version;");
+    }
+
+    [Test]
+    public async Task DirtyCheckingNeverComparesAGeneratedVersion()
+    {
+        var changes = Between(PersistenceOf(FieldVersion), ".Changes(", ".BindId(");
+
+        await Assert.That(changes).DoesNotContain("RowVersion");
+    }
+
+    [Test]
+    public async Task TheCriteriaColumnsOfAGeneratedVersionAreNotGenerated()
+    {
+        var (run, _) = Run(With(FieldVersion));
+
+        var columns = run
+            .GeneratedTrees.Single(tree =>
+                tree.FilePath.EndsWith(
+                    "LedgerMapping.Columns.g.cs",
+                    System.StringComparison.Ordinal
+                )
+            )
+            .ToString();
+
+        await Assert.That(columns).DoesNotContain("RowVersion");
+        await Assert.That(columns).Contains("TextColumn<global::Shop.Ledger, string> Name");
+    }
+
+    [Test]
+    public async Task AGeneratedVersionOnAPropertyIsWrittenThroughItsBackingField()
+    {
+        var persistence = PersistenceOf(PropertyVersion);
+
+        await Assert.That(persistence).Contains("Name = \"<Stamp>k__BackingField\"");
+        await Assert.That(persistence).Contains("Accessors.Stamp(entity) = version;");
     }
 
     [Test]
@@ -192,6 +284,33 @@ public sealed class GeneratedVersionMappingTests
             }
         }
         """;
+
+    private static string PersistenceOf(string declaration)
+    {
+        var (run, _) = Run(With(declaration));
+
+        return run
+            .GeneratedTrees.Single(tree =>
+                tree.FilePath.EndsWith("LedgerMapping.g.cs", System.StringComparison.Ordinal)
+            )
+            .ToString();
+    }
+
+    private static string Between(string source, string start, string end)
+    {
+        var from = source.IndexOf(start, System.StringComparison.Ordinal);
+        var to = source.IndexOf(end, from + start.Length, System.StringComparison.Ordinal);
+
+        return source[from..to];
+    }
+
+    private static List<string> Problems(Compilation output) =>
+        [
+            .. output
+                .GetDiagnostics()
+                .Where(diagnostic => diagnostic.Severity >= DiagnosticSeverity.Warning)
+                .Select(diagnostic => diagnostic.ToString()),
+        ];
 
     private static (GeneratorDriverRunResult Run, Compilation Output) Run(params string[] sources)
     {

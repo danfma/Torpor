@@ -12,6 +12,14 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- The row-version mappings of the scenario suite, over the same domain (ADR-0015). -->
+    <Compile
+      Include="..\Torpor.Npgsql.Scenarios\RowVersions\RowVersionMappings.cs"
+      Link="RowVersions\RowVersionMappings.cs"
+    />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\samples\Ordering\Ordering.App\Ordering.App.csproj" />
     <ProjectReference Include="..\..\samples\Ordering\Ordering.Persistence\Ordering.Persistence.csproj" />
     <ProjectReference Include="..\..\src\Torpor.Hosting\Torpor.Hosting.csproj" />

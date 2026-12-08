@@ -58,7 +58,7 @@ internal sealed record EntityMap(
     /// <summary>Whether the entity owns collections, whose children and back-references only the other mappings know.</summary>
     public bool HasCollections => Collections.Count > 0;
 
-    /// <summary>The version member (ADR-0010), or <see langword="null"/> for an unversioned entity.</summary>
+    /// <summary>The version member (ADR-0010, ADR-0015), or <see langword="null"/> for an unversioned entity.</summary>
     public MemberMap? Version => Members.FirstOrDefault(member => member.IsVersion);
 
     public MemberMap? Tenant => Members.FirstOrDefault(member => member.IsTenant);
@@ -167,6 +167,7 @@ internal enum MemberKind
     Field,
     Property,
     Version,
+    GeneratedVersion,
     Tenant,
     Component,
     Reference,
@@ -193,7 +194,11 @@ internal sealed record MemberMap(
     /// <summary>The identifier is never compared for dirty checking.</summary>
     public bool IsIdentity => Kind == MemberKind.Id;
 
-    public bool IsVersion => Kind == MemberKind.Version;
+    /// <summary>A counter or a database-generated version (ADR-0010, ADR-0015).</summary>
+    public bool IsVersion => Kind is MemberKind.Version or MemberKind.GeneratedVersion;
+
+    /// <summary>A version the database sets and Torpor only checks and reads back (ADR-0015).</summary>
+    public bool IsGeneratedVersion => Kind == MemberKind.GeneratedVersion;
 
     public bool IsTenant => Kind == MemberKind.Tenant;
 

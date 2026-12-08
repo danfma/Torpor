@@ -378,20 +378,19 @@ internal sealed class MappingReader
         var column = member.Columns[0];
         var isUint = target.FieldType.SpecialType == SpecialType.System_UInt32;
 
-        // Not emitted yet (ADR-0015, slice 5): a valid one is refused until the runtime reads the
-        // returned version.
-        var reason =
-            isUint && column.ColumnName == GeneratedVersionColumn
-                ? "; generated versions are not implemented yet"
-                : "";
+        if (isUint && column.ColumnName == GeneratedVersionColumn)
+        {
+            _members[_members.IndexOf(member)] = member with { Kind = MemberKind.GeneratedVersion };
+
+            return;
+        }
 
         Report(
             MappingDiagnostics.InvalidGeneratedVersion,
             root.Call,
             target.FieldName,
             TypeDisplay.Readable(target.FieldType),
-            column.ColumnName,
-            reason
+            column.ColumnName
         );
 
         _diagnosedVersions.Add(member.FieldName);
@@ -1497,7 +1496,9 @@ internal sealed class MappingReader
     /// </summary>
     private void ReportSystemColumns(ClassDeclarationSyntax declaration)
     {
-        var written = _members.Where(member => !_diagnosedVersions.Contains(member.FieldName));
+        var written = _members.Where(member =>
+            !member.IsGeneratedVersion && !_diagnosedVersions.Contains(member.FieldName)
+        );
 
         foreach (var column in written.SelectMany(member => member.Columns))
         {

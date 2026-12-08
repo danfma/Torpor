@@ -339,7 +339,7 @@ internal static class MappingDiagnostics
     public static readonly DiagnosticDescriptor InvalidGeneratedVersion = new(
         "TORP0045",
         "Invalid generated version",
-        "The generated version '{0}' must be a non-nullable uint mapped to the column \"xmin\" (PostgreSQL's row version); it is '{1}' on column '{2}'{3}",
+        "The generated version '{0}' must be a non-nullable uint mapped to the column \"xmin\" (PostgreSQL's row version); it is '{1}' on column '{2}'",
         Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true

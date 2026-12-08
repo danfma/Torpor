@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Data;
 using System.Data.Common;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -37,19 +38,11 @@ internal sealed class FakeBatch(FakeDatabase database) : DbBatch
 
     public override int ExecuteNonQuery()
     {
-        var inTransaction = DbTransaction is not null;
-        var executed = new List<ExecutedCommand>(_commands.Count);
+        var executed = Execute();
 
-        foreach (FakeBatchCommand command in _commands)
+        foreach (var command in executed)
         {
-            executed.Add(command.Executed(inTransaction));
-        }
-
-        database.ExecuteBatch(executed);
-
-        foreach (FakeBatchCommand command in _commands)
-        {
-            command.Affected = database.NextAffectedRows();
+            database.CountWrite(command.Sql, withReader: false);
         }
 
         return executed.Count;
@@ -99,13 +92,61 @@ internal sealed class FakeBatch(FakeDatabase database) : DbBatch
 
     protected override DbBatchCommand CreateDbBatchCommand() => new FakeBatchCommand();
 
-    protected override DbDataReader ExecuteDbDataReader(CommandBehavior behavior) =>
-        throw new NotSupportedException();
+    protected override DbDataReader ExecuteDbDataReader(CommandBehavior behavior)
+    {
+        var executed = Execute();
+
+        foreach (var command in executed)
+        {
+            database.CountWrite(command.Sql, withReader: true);
+        }
+
+        return database.ReturnedByBatch(
+            executed.Count(command => FakeDatabase.IsReturning(command.Sql)),
+            executed.Count
+        );
+    }
 
     protected override Task<DbDataReader> ExecuteDbDataReaderAsync(
         CommandBehavior behavior,
         CancellationToken cancellationToken
-    ) => throw new NotSupportedException();
+    )
+    {
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return Task.FromCanceled<DbDataReader>(cancellationToken);
+        }
+
+        try
+        {
+            return Task.FromResult(ExecuteDbDataReader(behavior));
+        }
+        catch (Exception failure)
+        {
+            return Task.FromException<DbDataReader>(failure);
+        }
+    }
+
+    /// <summary>Runs every command against the database, in one round trip, and takes their affected rows.</summary>
+    private List<ExecutedCommand> Execute()
+    {
+        var inTransaction = DbTransaction is not null;
+        var executed = new List<ExecutedCommand>(_commands.Count);
+
+        foreach (FakeBatchCommand command in _commands)
+        {
+            executed.Add(command.Executed(inTransaction));
+        }
+
+        database.ExecuteBatch(executed);
+
+        foreach (FakeBatchCommand command in _commands)
+        {
+            command.Affected = database.NextAffectedRows();
+        }
+
+        return executed;
+    }
 
     private sealed class FakeBatchCommands : DbBatchCommandCollection
     {
