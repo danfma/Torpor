@@ -231,9 +231,11 @@ public sealed class CriteriaFetchTests
         await Assert.That(albums).Count().IsEqualTo(2);
         await Assert.That(albums[0]).IsSameReferenceAs(albums[1]);
         await Assert.That(scenario.Database.Commands).Count().IsEqualTo(2);
+
         await Assert
             .That(scenario.Database.Commands[1].ParameterText)
             .IsEqualTo($"Guid:{AlbumOf(1)}");
+
         await Assert.That(albums[0].Tracks).Count().IsEqualTo(1);
     }
 

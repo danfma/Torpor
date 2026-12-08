@@ -26,6 +26,7 @@ public sealed class FetchingMaterializerTests
         var driver = new ScriptedDriver { Rows = 1 };
         using var connection = new OwnedConnection(new ScriptedDataSource(driver));
         var origin = new TestOrigin(connection, new RecordingFlushTarget(), ExecuteOnly.Instance);
+
         var statement = new FetchingEntityQuery<Parent, Result, WrappedParent>(
             materializer,
             null,

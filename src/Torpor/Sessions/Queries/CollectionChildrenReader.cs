@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Data;
 using System.Data.Common;
-using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Sessions.Collections;
@@ -126,9 +125,7 @@ internal sealed class CollectionChildrenReader
         );
 
         // The executor above is synchronous: the shared pipeline has already completed, even on failure.
-        Debug.Assert(pending.IsCompleted);
-
-        return pending.GetAwaiter().GetResult();
+        return Completed(pending);
     }
 
     /// <summary>Selects the children of several owners asynchronously; see <see cref="ReadChildrenBatch{TChild}"/>.</summary>
@@ -194,9 +191,7 @@ internal sealed class CollectionChildrenReader
         );
 
         // This executor cannot suspend; no asynchronous I/O is synchronously waited here.
-        Debug.Assert(pending.IsCompleted);
-
-        return pending.GetAwaiter().GetResult();
+        return Completed(pending);
     }
 
     /// <summary>Selects the fetched children asynchronously; see <see cref="FetchChildren{TChild}"/>.</summary>
@@ -394,4 +389,20 @@ internal sealed class CollectionChildrenReader
             "Binding the keys of a batch or fetch load as one array parameter failed: the data source must bind array parameters; see the database provider's documentation.",
             failure
         );
+
+    /// <summary>
+    /// The result of the shared read when its executor was synchronous. A read that suspended would be
+    /// blocked on here, so it is refused in every build, not only in debug ones.
+    /// </summary>
+    private static TResult Completed<TResult>(ValueTask<TResult> pending)
+    {
+        if (!pending.IsCompleted)
+        {
+            throw new InvalidOperationException(
+                "The synchronous read of a collection's children suspended."
+            );
+        }
+
+        return pending.GetAwaiter().GetResult();
+    }
 }

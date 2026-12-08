@@ -352,7 +352,7 @@ Slice 3 shipped query-level fetch of **one-to-many collections** only. Evidence:
 - **Owner bags:** a query fetch skips a bag belonging to another loader or owner and does not initialize it. An auto-flush may still reject a shared collection before query execution under ADR-0009; skipping it during fetch is not permission to flush a shared collection. Added, already-initialized bags keep their members and issue no fetch statement. Removed children are excluded for both scalar and array fetches; database-generated child versions hydrate unchanged.
 - **Identity keys:** the fetched miss still reads the identifier from the row, while plain `Get` tracks under the requested identifier. The existing Guid regression proves that a fetched miss followed by plain `Get` is an identity-map hit with no extra command. This review did not establish a mismatch in a supported fixture; no identifier semantics were changed.
 - **Future source break to announce:** today `<Stem>Associations` is generated only for an entity with a collection. When reference fetch arrives, an entity with only many-to-one edges gains the generated class; a user type of that name starts reporting TORP0012. Announce that source break with the reference-fetch release.
-- **Performance limitation:** the fetch at 100 owners × 100 children measured slower and heavier than batched lazy loading in `docs/benchmarks/0011-loading-parents-and-children.md`. The cause has not been investigated; these review fixes do not claim a performance improvement.
+- **Performance limitation:** the fetch at 100 owners × 100 children measured slower and heavier than batched lazy loading (9.55 ms against 9.14 ms, and 8.9 MB against 6.3 MB allocated; `docs/benchmarks/0011-loading-parents-and-children.md`). The cause has not been investigated; these review fixes do not claim a performance improvement.
 
 ## Deviations from NHibernate
 
@@ -363,7 +363,7 @@ Slice 3 shipped query-level fetch of **one-to-many collections** only. Evidence:
 | Explicit `Get` of a batched class | Batch-loads pending proxies (**documented**) | Single row | `Get` is the hot path; the gate forbids a change |
 | Query fetch spelling | `Fetch(SelectMode.Fetch, "Items")` (**observed**), LINQ `Fetch`/`FetchMany` | `Fetch(OrderAssociations.Lines)` | No strings, no expressions (AOT); one mode |
 | Query fetch mechanics | `LEFT OUTER JOIN`; duplicate roots; LIMIT cuts joined rows, truncated collection (**observed**) | Second statement keyed by the returned ids; one entry per parent; exact pages | Exactness, step-1 numbers |
-| `Get` with fetch | None (mapping `fetch="join"`, or a query) | `Get(id, association)`; one `DbBatch` for a collection | Case (a): one round trip |
+| `Get` with fetch | None (mapping `fetch="join"`, or a query) | `Get(id, association)`; a miss is two round trips in one call today, the one-`DbBatch` form is planned (Amendment 2) | Case (a): one call, and one round trip once the `DbBatch` form is built |
 | Unloaded reference after the session closed | `LazyInitializationException` for an uninitialized proxy (**observed**, ADR-0008) | Returns the target when the closed session tracks it; throws otherwise | A fetched reference must stay readable, as a fetched bag does |
 | Mapping `fetch="join"`/`"subselect"`, `lazy="false"` | Available (**observed**) | Not offered | Decision 9 |
 | Many-to-one fetch | `JOIN` (**observed**) | Second statement `id = ANY($1)`, tracked targets skipped | Decision 9 |
