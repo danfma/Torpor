@@ -158,6 +158,48 @@ loading, and the L2 cache.
 
 ---
 
+### 4.2 A session over the application's connection and transaction
+
+An application that opens its own connection and begins its own transaction (for example to set
+`app.tenant_id` for row-level security, or to write an outbox row with its own SQL) can have the
+session read and write inside that same transaction (ADR-0018). The entry point follows
+NHibernate's `WithOptions()` builder; `Transaction(...)` is Torpor's addition, since NHibernate
+cannot receive one:
+
+```csharp
+await using var connection = await dataSource.OpenConnectionAsync(ct);
+await using var transaction = await connection.BeginTransactionAsync(ct);
+
+// the application's own statements: set_config('app.tenant_id', …, true), the outbox insert, …
+
+await using (var session = factory.WithOptions()
+    .Connection(connection)
+    .Transaction(transaction)
+    .OpenSession())
+{
+    // Torpor reads and writes
+    await session.FlushAsync(ct);  // the last flush is the application's call
+}
+
+await transaction.CommitAsync(ct); // the application ends what it began
+```
+
+- Torpor never commits, rolls back, closes, opens or disposes what it did not create, and
+  `BeginTransaction()` on such a session is refused. The session lives at most as long as the
+  transaction.
+- Dispose never writes: call `Flush()` before committing, in every flush mode (`Commit` behaves like
+  `Manual` there). Under `Auto`, Torpor's own statements flush first, inside the transaction.
+- **After any Torpor failure the session must be discarded and the application must roll back.**
+  PostgreSQL has aborted the transaction, and Npgsql's `Commit()` of an aborted transaction reports
+  success while committing nothing.
+- The connection must be open, of the factory's provider type (a wrapped connection is refused) and
+  own the transaction; both must be supplied. A factory with `TenantIsolation.Database` refuses a
+  supplied connection; the column model works, and keeping `app.tenant_id` equal to the session's
+  tenant is the application's job.
+- Hosting (`AddTorpor`) is unchanged: its scoped session owns its connection.
+
+---
+
 ## 5. AOT query architecture
 
 No dynamic `IQueryable`, and no dependency on Dapper.AOT or other external packages that box or

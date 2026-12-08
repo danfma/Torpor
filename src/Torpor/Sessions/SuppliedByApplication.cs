@@ -10,7 +10,7 @@ namespace Torpor.Sessions;
 /// The session over a connection and a transaction the application supplied: one per supplied
 /// <c>OpenSession()</c> (ADR-0018, Decision 6).
 /// </summary>
-internal sealed class SuppliedSession(DbConnection connection, DbTransaction transaction)
+internal sealed class SuppliedByApplication(DbConnection connection, DbTransaction transaction)
     : SessionOwnership
 {
     public override SessionConnection Connect(DatabaseProvider provider) =>

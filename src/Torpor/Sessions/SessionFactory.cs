@@ -1,5 +1,6 @@
 using System;
 using System.Data.Common;
+using Torpor.Sessions.Connections;
 using Torpor.Sessions.MultiTenancy;
 using Torpor.Sessions.Writes;
 using Torpor.Sql.Providers;
@@ -93,14 +94,17 @@ public sealed class SessionFactory
     {
         if (connection is null && transaction is null)
         {
-            return Open(tenant.OpenWith(_opening), OwnedSession.Instance);
+            return Open(tenant.OpenWith(_opening), OwnedBySession.Instance);
         }
 
-        return connection is null || transaction is null
-            ? throw new InvalidOperationException(
+        if (connection is null || transaction is null)
+        {
+            throw new InvalidOperationException(
                 "Supply both the connection and its transaction: a session never runs on a borrowed connection without the transaction it belongs to."
-            )
-            : OpenSupplied(connection, transaction, tenant);
+            );
+        }
+
+        return OpenSupplied(connection, transaction, tenant);
     }
 
     private Session OpenSupplied(
@@ -113,12 +117,12 @@ public sealed class SessionFactory
 
         var opening = tenant.OpenWith(_opening);
 
-        SuppliedConnections.Validate(opening.Provider, connection, transaction);
+        SuppliedConnectionRules.EnsureUsable(opening.Provider, connection, transaction);
 
-        return Open(opening, new SuppliedSession(connection, transaction));
+        return Open(opening, new SuppliedByApplication(connection, transaction));
     }
 
-    private Session Open(SessionOpening opening) => Open(opening, OwnedSession.Instance);
+    private Session Open(SessionOpening opening) => Open(opening, OwnedBySession.Instance);
 
     private Session Open(SessionOpening opening, SessionOwnership ownership) =>
         new(opening.Provider, _catalog, opening.WriteExecutions, ownership, opening.Tenant);

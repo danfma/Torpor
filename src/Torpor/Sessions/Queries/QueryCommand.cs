@@ -34,8 +34,9 @@ namespace Torpor.Sessions.Queries;
 /// </para>
 /// <para>
 /// <b>The reaction.</b> The entry points choose it: <see cref="Read{TResult, TMaterializer}"/>,
-/// <see cref="ExecuteNonQuery()"/> and their async flavours make the user's transaction
-/// rollback-only (<see cref="UserTransactionOnFailure"/>), read from the session when the failure
+/// <see cref="ExecuteNonQuery()"/> and their async flavours tell the user's transaction (a
+/// <c>SessionTransaction</c>, or the application's supplied one) that the call failed inside it
+/// (<see cref="UserTransactionOnFailure"/>), read from the session when the failure
 /// happens, so a transaction begun after the command was prepared is the one marked. The overloads
 /// that take a reaction run the same sequence with another one.
 /// </para>

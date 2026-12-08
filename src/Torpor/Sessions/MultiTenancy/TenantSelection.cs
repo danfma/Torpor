@@ -1,7 +1,6 @@
 using System;
-using Torpor.Sessions.MultiTenancy;
 
-namespace Torpor.Sessions;
+namespace Torpor.Sessions.MultiTenancy;
 
 /// <summary>
 /// What a <see cref="SessionBuilder"/> holds about the tenant: none, one tenant, or the global
@@ -9,20 +8,20 @@ namespace Torpor.Sessions;
 /// </summary>
 internal readonly record struct TenantSelection
 {
-    private readonly TenantIdentifier _tenant;
-    private readonly Kind _kind;
-
-    private TenantSelection(Kind kind, TenantIdentifier tenant)
-    {
-        _kind = kind;
-        _tenant = tenant;
-    }
-
     private enum Kind
     {
         None,
         Tenant,
         Global,
+    }
+
+    private readonly TenantIdentifier? _tenant;
+    private readonly Kind _kind;
+
+    private TenantSelection(Kind kind, TenantIdentifier? tenant)
+    {
+        _kind = kind;
+        _tenant = tenant;
     }
 
     /// <summary>Gets the selection of a builder that was told nothing.</summary>
@@ -35,7 +34,7 @@ internal readonly record struct TenantSelection
 
     /// <summary>Selects the explicit global scope.</summary>
     /// <returns>The selection.</returns>
-    public static TenantSelection Global() => new(Kind.Global, default);
+    public static TenantSelection Global() => new(Kind.Global, null);
 
     /// <summary>Opens what this selection stands for, through the factory's policy.</summary>
     /// <param name="policy">The factory's opening policy.</param>
@@ -43,7 +42,7 @@ internal readonly record struct TenantSelection
     public SessionOpening OpenWith(SessionOpeningPolicy policy) =>
         _kind switch
         {
-            Kind.Tenant => policy.OpenForTenant(_tenant),
+            Kind.Tenant => policy.OpenForTenant(_tenant!.Value),
             Kind.Global => policy.OpenGlobal(),
             Kind.None => policy.OpenWithoutTenant(),
             _ => throw new ArgumentOutOfRangeException(nameof(policy), _kind, "Unknown selection."),

@@ -1,6 +1,6 @@
 # ADR-0018: A session over the application's connection and transaction
 
-- **Status:** Accepted (2026-12-08), not implemented. Design only; the implementation follows the slices under *Implementation slices* on branch `feat/provided-connection`.
+- **Status:** Accepted (2026-12-08) and implemented on branch `feat/provided-connection` (slices 1 to 4; the sample of slice 6 was skipped, see *Amendments*).
 - **Date:** 2026-12-08
 - **Amends** [ADR-0006](0006-query-runtime-contract.md) (Decisions 9, 10 and 11: who the "user's transaction" is, what a failed statement does inside it, and who owns the connection) and [ADR-0013](0013-multi-tenancy.md) (Decision 1, opening; Decision 2, routing). Their headers should point here once implemented. The public surface grows (`SessionFactory.WithOptions()`, `SessionBuilder`); nothing public is removed or changed, so no commit needs `!` unless the implementation changes an existing public signature.
 - **Why now:** the owner approved it for the first pilot: a modular monolith on PostgreSQL 18 that opens its own `NpgsqlConnection`, begins its own transaction, runs `SELECT set_config('app.tenant_id', …, true)` for row-level security, writes an outbox row with raw SQL or Dapper, and wants Torpor's reads and writes in that same transaction.
@@ -223,6 +223,19 @@ A new abstract class in `tests/Torpor.Npgsql.Scenarios` (for example `Sessions/S
 - The pilot runs Torpor and its own SQL in one transaction under row-level security; the limit `RowSecurityScenarios` pins (a transaction-local setting never reaches an autocommit statement) disappears for supplied sessions.
 - The application takes on the flush before its commit and the rollback after any Torpor failure. Forgetting the flush loses Torpor's changes silently; committing after a failure commits nothing and reports success (P6). Both are documented, neither is detected.
 - Owned sessions are unchanged in behaviour and, by construction, in cost (Decision 6).
+
+## Amendments
+
+Recorded while implementing; none changes a decision's behaviour.
+
+1. **Names.** `OwnedSession` is `OwnedBySession` and `SuppliedSession` is `SuppliedByApplication` (review: the old names read as `Session`); the validator of Decision 2.4 to 2.6 is `SuppliedConnectionRules.EnsureUsable` in `Torpor.Sessions.Connections`; `TenantSelection` lives in `Torpor.Sessions.MultiTenancy` and holds a `TenantIdentifier?` (never `default`). `SessionBuilder.OpenSession()` delegates to an internal `SessionFactory.Open(connection, transaction, tenant)`.
+2. **The namespace move was done** (`SessionConnection` and `OpenReaderGuard` now live in `Torpor.Sessions.Connections`); the fallback was not needed.
+3. **Message capitalization.** The exception messages start with a capital letter ("Supply both the connection and its transaction", "The supplied connection must be open", "The session runs in the application's transaction"); the quoted fragments of Decision 2, 3 and 9 are matched case-sensitively by the tests with that capital.
+4. **Routing message.** "The factory cannot use a supplied connection with TenantIsolation.Database: a supplied connection bypasses the tenant's route."
+5. **A small change on the owned path** (found by the architecture review): in `BeginTransactionAsync`, `RefuseBegin` runs before the cancellation check, as Decision 6.3 orders it. An owned session with an active explicit transaction and an already cancelled token now throws `InvalidOperationException` ("A transaction of this session is still active…") where it threw `OperationCanceledException` before. Both are usage errors raised before any I/O; no test depended on the order. The message is now one factory, `SessionConnection.TransactionStillActive()`, shared by `SessionTransaction.RefuseBegin` and the connection's backstop.
+6. **Benchmark gate (Decision 6b).** `sbx` is not installed in the implementation sandbox, so `scripts/run-benchmarks-cloud.sh` could not run. The fallback of Decision 6 ran with a shorter job than planned; see `docs/benchmarks/0012-supplied-connection.md` for the exact command, every round and the verdict (allocations identical; time not distinguishable from noise).
+7. **Slice 6, the sample, was skipped.** The Ordering walkthrough runs hosted steps in one list in `OrderWalkthrough.cs` over scoped sessions, and hosting is out of scope (Decision 8). A step over a supplied session needs the `NpgsqlDataSource` and the factory in the step and a registration in that existing list, which touches an existing file, so it does not meet the condition of one new file that touches no existing step. Scenarios 1 to 4 cover Native AOT.
+8. **Left open from the reviews:** `DatabaseProvider.IsConnectionOf` compares the exact type, as Decision 2.4 decided, and creates one connection object per supplied `OpenSession()`; `SessionFactory.Open` still tests the nullable pair (`connection`, `transaction`) with an `if`, where a `ConnectionSelection` value like `TenantSelection` would remove the test (it matters only if Open question 1 adds a mode).
 
 ## Open questions (for the owner; none blocks the implementation)
 

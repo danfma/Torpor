@@ -48,10 +48,7 @@ internal sealed class SessionTransaction : ISessionTransaction, IUserTransaction
     /// </summary>
     public void FailedInside() => _rollbackOnly = true;
 
-    public void RefuseBegin() =>
-        throw new InvalidOperationException(
-            "A transaction of this session is still active; commit, roll back or dispose it first."
-        );
+    public void RefuseBegin() => throw SessionConnection.TransactionStillActive();
 
     public void Commit()
     {

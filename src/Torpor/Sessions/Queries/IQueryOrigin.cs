@@ -22,7 +22,7 @@ internal interface IQueryOrigin
     IFlushTarget Flushing { get; }
 
     /// <summary>
-    /// Gets whether the user began an explicit transaction: the one reading behind both how a
+    /// Gets whether the user's transaction (a <c>SessionTransaction</c>, or the application's supplied one) is active: the one reading behind both how a
     /// statement is flushed (<see cref="ExecutionFor"/>) and whether entity rows are staged
     /// (ADR-0006, Decision 9).
     /// </summary>
