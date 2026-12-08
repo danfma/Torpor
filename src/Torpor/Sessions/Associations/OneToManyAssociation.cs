@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
@@ -41,7 +42,10 @@ public sealed class OneToManyAssociation<TEntity, TChild> : Association<TEntity>
         visitor.OneToMany(this);
 
     internal IEnumerable<TChild> CollectionOf(TEntity entity, EntityAssociations associations) =>
-        (IEnumerable<TChild>)associations.OneToMany[Index].Field.Read(entity)!;
+        (IEnumerable<TChild>?)associations.OneToMany[Index].Field.Read(entity)
+        ?? throw new InvalidOperationException(
+            $"The association '{Name}' of entity '{typeof(TEntity).FullName}' has a null collection field: give the association its collection before initializing it."
+        );
 
     /// <summary>
     /// Creates the descriptor for generated code; not an application extension point. It is public

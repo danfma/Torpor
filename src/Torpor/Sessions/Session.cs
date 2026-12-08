@@ -188,6 +188,7 @@ internal sealed class Session
             return tracked;
         }
 
+        // A miss is a statement: refused before the command is created or a converter binds the key.
         _connection.Guard.ThrowIfReading();
 
         var collectionFetch = fetch.Accept(new AssociationFetch<TEntity>(tracker.Loaders));
@@ -225,6 +226,7 @@ internal sealed class Session
                 : LoadTrackedAsync(tracked, tracker, fetch, cancellationToken);
         }
 
+        // A usage error: refused before the command is created or a converter binds the key.
         _connection.Guard.ThrowIfReading();
 
         try

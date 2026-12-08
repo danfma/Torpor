@@ -345,6 +345,15 @@ Slice 3 shipped query-level fetch of **one-to-many collections** only. Evidence:
 - **The guard:** the fetch statements are prepared after the parents' reader closed and executed through `QueryCommand`, which enters the session's statement guard; no new guard rule.
 - **Measured:** `docs/benchmarks/0011` gains the after columns for cases (a) and (b) with `TorporFetch` and the batched lazy `Torpor`.
 
+### Slice 3 review fixes
+
+- **Descriptor boundary:** an internal `IAssociationVisitor<TEntity, TResult>` port lives in `Associations`; `Association.Accept` double-dispatches the closed child type to visitors in `Loading`. Fetch creation and tracked-owner initialization belong to those visitors, not to the descriptor. Descriptors depend only on shapes and edges, with no dependency on loading, queries, tracking or the session interface. `SameEdge` owns descriptor identity. This removes the `Associations ↔ Loading` cycle without reflection or a new public contract.
+- **Execution cohesion:** `FetchingQueryRun` selects plain or call-wide staging for criteria and fetched gets. The materializer explicitly supplies the returned parents, so an unsupported runtime result shape cannot silently disable fetching. Grouped children use one execution/array-failure pipeline; the request chooses scalar versus array and documents the fetch reuse of its owner slots.
+- **Owner bags:** a query fetch skips a bag belonging to another loader or owner and does not initialize it. An auto-flush may still reject a shared collection before query execution under ADR-0009; skipping it during fetch is not permission to flush a shared collection. Added, already-initialized bags keep their members and issue no fetch statement. Removed children are excluded for both scalar and array fetches; database-generated child versions hydrate unchanged.
+- **Identity keys:** the fetched miss still reads the identifier from the row, while plain `Get` tracks under the requested identifier. The existing Guid regression proves that a fetched miss followed by plain `Get` is an identity-map hit with no extra command. This review did not establish a mismatch in a supported fixture; no identifier semantics were changed.
+- **Future source break to announce:** today `<Stem>Associations` is generated only for an entity with a collection. When reference fetch arrives, an entity with only many-to-one edges gains the generated class; a user type of that name starts reporting TORP0012. Announce that source break with the reference-fetch release.
+- **Performance limitation:** the fetch at 100 owners × 100 children measured slower and heavier than batched lazy loading in `docs/benchmarks/0011-loading-parents-and-children.md`. The cause has not been investigated; these review fixes do not claim a performance improvement.
+
 ## Deviations from NHibernate
 
 | Behaviour | NHibernate | Torpor | Reason |

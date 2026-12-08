@@ -646,7 +646,14 @@ internal sealed class MappingReader
 
         var name = GeneratedMemberNames.Of(fieldName);
 
-        return AcceptsMemberName(root.Call, name, fieldName) ? (name, fieldName) : null;
+        if (!_memberNames.AcceptsCollection(name))
+        {
+            Report(MappingDiagnostics.InvalidMemberName, root.Call, name, fieldName);
+
+            return null;
+        }
+
+        return (name, fieldName);
     }
 
     /// <summary>

@@ -190,6 +190,30 @@ public sealed class GetFetchTests
     }
 
     [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ANullCollectionFieldNamesTheEntityAndAssociation(SessionApi api)
+    {
+        var scenario = Open();
+        await using var session = scenario.Factory.OpenSession();
+
+        scenario.Database.ReturnsRow(AlbumRow(AlbumId, "Null collection"));
+
+        var album = session.Get<Album, Guid>(AlbumId)!;
+
+        album.ReplaceTracks(null!);
+
+        await Assert
+            .That(async () => await Get(session, api, AlbumId, AlbumAssociations.Tracks))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("Album")
+            .And.WithMessageContaining("Tracks")
+            .And.WithMessageContaining("null");
+
+        await Assert.That(scenario.Database.Commands).Count().IsEqualTo(1);
+    }
+
+    [Test]
     public async Task ADescriptorOfAnotherMappingIsRejectedBeforeAnyCommand()
     {
         var scenario = Open();

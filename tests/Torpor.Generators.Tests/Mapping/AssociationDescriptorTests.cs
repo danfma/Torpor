@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
@@ -171,6 +172,24 @@ public sealed class AssociationDescriptorTests
     }
 
     [Test]
+    public async Task ACollectionNamedLikeItsAssociationContainerIsReportedBeforeCompilation()
+    {
+        var domain = Domain.Replace("_books", "_shelfAssociations", StringComparison.Ordinal);
+        var mappings = Mappings.Replace("_books", "_shelfAssociations", StringComparison.Ordinal);
+        var (run, _) = Run(domain, mappings);
+
+        await Assert.That(run.Diagnostics.Select(diagnostic => diagnostic.Id)).Contains("TORP0014");
+
+        await Assert
+            .That(
+                run.Diagnostics.Select(diagnostic =>
+                    diagnostic.GetMessage(CultureInfo.InvariantCulture)
+                )
+            )
+            .Contains(message => message.Contains("ShelfAssociations", StringComparison.Ordinal));
+    }
+
+    [Test]
     public async Task AConsumerInAnotherAssemblyCompilesWithWarningsAsErrors()
     {
         var (_, output) = Run(Domain, Mappings);
@@ -200,6 +219,27 @@ public sealed class AssociationDescriptorTests
             );
 
         await Assert.That(Problems(consumer)).IsEmpty();
+    }
+
+    [Test]
+    public async Task AnOrdinaryColumnNamedLikeAnAbsentAssociationContainerRemainsValid()
+    {
+        var domain = Domain.Replace(
+            "private LazyRef<Shelf, Guid> _shelf;",
+            "private LazyRef<Shelf, Guid> _shelf; private Guid _bookAssociations;",
+            StringComparison.Ordinal
+        );
+
+        var mappings = Mappings.Replace(
+            "Table(\"books\");",
+            "Table(\"books\"); Field<Guid>(\"_bookAssociations\");",
+            StringComparison.Ordinal
+        );
+
+        var (run, output) = Run(domain, mappings);
+
+        await Assert.That(run.Diagnostics).IsEmpty();
+        await Assert.That(Problems(output)).IsEmpty();
     }
 
     private static (GeneratorDriverRunResult Run, Compilation Output) Run(
