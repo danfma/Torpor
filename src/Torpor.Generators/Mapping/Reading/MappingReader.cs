@@ -1631,18 +1631,7 @@ internal sealed class MappingReader
         string typeStem
     )
     {
-        var generatedTypes = new List<string>
-        {
-            GeneratedCodeNames.SnapshotTypeOf(typeStem),
-            GeneratedCodeNames.PersistenceTypeOf(typeStem),
-            GeneratedCodeNames.CriteriaTypeOf(typeStem),
-        };
-
-        // The association descriptors exist only for an entity with a collection (ADR-0017, Decision 5).
-        if (_collections.Count > 0)
-        {
-            generatedTypes.Add(GeneratedCodeNames.AssociationsTypeOf(typeStem));
-        }
+        var generatedTypes = GeneratedTypesOf(typeStem);
 
         var conflicts = generatedTypes.Where(type =>
             !mapping.ContainingNamespace.GetTypeMembers(type).IsEmpty
@@ -1658,6 +1647,21 @@ internal sealed class MappingReader
                 mapping.Name
             );
         }
+    }
+
+    /// <summary>The types the mapping generates; the association descriptors only for an entity with a collection (ADR-0017, Decision 5).</summary>
+    private string[] GeneratedTypesOf(string typeStem)
+    {
+        string[] generated =
+        [
+            GeneratedCodeNames.SnapshotTypeOf(typeStem),
+            GeneratedCodeNames.PersistenceTypeOf(typeStem),
+            GeneratedCodeNames.CriteriaTypeOf(typeStem),
+        ];
+
+        return _collections.Count > 0
+            ? [.. generated, GeneratedCodeNames.AssociationsTypeOf(typeStem)]
+            : generated;
     }
 
     private void Report(

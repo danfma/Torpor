@@ -53,8 +53,6 @@ internal sealed class SessionCriteria<TEntity>(
 
         if (definition.Fetches.Length > 0)
         {
-            var staging = StagingOfCall();
-
             return QueryRun.Run<
                 IList<TEntity>,
                 FetchingEntityQuery<
@@ -62,12 +60,7 @@ internal sealed class SessionCriteria<TEntity>(
                     IList<TEntity>,
                     EntityList<TEntity, EntityRows<TEntity, OrderedColumns>>
                 >
-            >(
-                origin,
-                Prepare(definition.Select),
-                new(new(new(tracker, default, staging is not null)), staging, FetchesOfCall()),
-                StatementKind.Query
-            );
+            >(origin, Prepare(definition.Select), FetchingList(), StatementKind.Query);
         }
 
         var staged = EntityQueryRun.Stages(origin);
@@ -89,8 +82,6 @@ internal sealed class SessionCriteria<TEntity>(
 
         if (definition.Fetches.Length > 0)
         {
-            var staging = StagingOfCall();
-
             return QueryRun.RunAsync<
                 IList<TEntity>,
                 FetchingEntityQuery<
@@ -101,7 +92,7 @@ internal sealed class SessionCriteria<TEntity>(
             >(
                 origin,
                 Prepare(definition.Select),
-                new(new(new(tracker, default, staging is not null)), staging, FetchesOfCall()),
+                FetchingList(),
                 StatementKind.Query,
                 cancellationToken
             );
@@ -127,8 +118,6 @@ internal sealed class SessionCriteria<TEntity>(
 
         if (definition.Fetches.Length > 0)
         {
-            var staging = StagingOfCall();
-
             return QueryRun.Run<
                 TEntity?,
                 FetchingEntityQuery<
@@ -136,12 +125,7 @@ internal sealed class SessionCriteria<TEntity>(
                     TEntity?,
                     UniqueEntity<TEntity, EntityRows<TEntity, OrderedColumns>>
                 >
-            >(
-                origin,
-                Prepare(definition.Select),
-                new(new(new(tracker, default, staging is not null)), staging, FetchesOfCall()),
-                StatementKind.Query
-            );
+            >(origin, Prepare(definition.Select), FetchingUnique(), StatementKind.Query);
         }
 
         var staged = EntityQueryRun.Stages(origin);
@@ -163,8 +147,6 @@ internal sealed class SessionCriteria<TEntity>(
 
         if (definition.Fetches.Length > 0)
         {
-            var staging = StagingOfCall();
-
             return QueryRun.RunAsync<
                 TEntity?,
                 FetchingEntityQuery<
@@ -175,7 +157,7 @@ internal sealed class SessionCriteria<TEntity>(
             >(
                 origin,
                 Prepare(definition.Select),
-                new(new(new(tracker, default, staging is not null)), staging, FetchesOfCall()),
+                FetchingUnique(),
                 StatementKind.Query,
                 cancellationToken
             );
@@ -227,6 +209,33 @@ internal sealed class SessionCriteria<TEntity>(
 
     private SessionCriteria<TEntity> Bind(CriteriaDefinition<TEntity> next) =>
         new(origin, tracker, dialect, binder, next);
+
+    /// <summary>The statement of a listing call with fetches (ADR-0017, Decision 5).</summary>
+    private FetchingEntityQuery<
+        TEntity,
+        IList<TEntity>,
+        EntityList<TEntity, EntityRows<TEntity, OrderedColumns>>
+    > FetchingList()
+    {
+        var staging = StagingOfCall();
+
+        return new(new(RowsOf(staging)), staging, FetchesOfCall());
+    }
+
+    /// <summary>The statement of a unique-result call with fetches (ADR-0017, Decision 5).</summary>
+    private FetchingEntityQuery<
+        TEntity,
+        TEntity?,
+        UniqueEntity<TEntity, EntityRows<TEntity, OrderedColumns>>
+    > FetchingUnique()
+    {
+        var staging = StagingOfCall();
+
+        return new(new(RowsOf(staging)), staging, FetchesOfCall());
+    }
+
+    private EntityRows<TEntity, OrderedColumns> RowsOf(CallStaging? staging) =>
+        new(tracker, default, staging is not null);
 
     /// <summary>A call outside an explicit transaction stages across trackers (ADR-0017, Decision 8).</summary>
     private CallStaging? StagingOfCall() =>

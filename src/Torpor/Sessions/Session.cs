@@ -183,7 +183,6 @@ internal sealed class Session
 
         _connection.Guard.ThrowIfReading();
 
-        var staging = EntityQueryRun.Stages(this) ? new CallStaging() : null;
         var command = SelectByIdCommand(tracker, id);
 
         return QueryRun.Run<
@@ -192,7 +191,7 @@ internal sealed class Session
         >(
             new UnflushedOrigin(this),
             command,
-            FetchById(tracker, command, staging, fetch),
+            FetchById(tracker, command, fetch),
             StatementKind.Query
         );
     }
@@ -223,7 +222,6 @@ internal sealed class Session
 
         _connection.Guard.ThrowIfReading();
 
-        var staging = EntityQueryRun.Stages(this) ? new CallStaging() : null;
         var command = SelectByIdCommand(tracker, id);
 
         return QueryRun.RunAsync<
@@ -232,7 +230,7 @@ internal sealed class Session
         >(
             new UnflushedOrigin(this),
             command,
-            FetchById(tracker, command, staging, fetch),
+            FetchById(tracker, command, fetch),
             StatementKind.Query,
             cancellationToken
         );
@@ -611,12 +609,13 @@ internal sealed class Session
     > FetchById<TEntity, TId>(
         EntityTracker<TEntity, TId> tracker,
         System.Data.Common.DbCommand command,
-        CallStaging? staging,
         Association<TEntity> fetch
     )
         where TEntity : class
         where TId : notnull, IEquatable<TId>
     {
+        var staging = EntityQueryRun.Stages(this) ? new CallStaging() : null;
+
         var rows = new EntityRows<TEntity>(
             tracker,
             _trackers.ColumnMapsOf<TEntity>(),

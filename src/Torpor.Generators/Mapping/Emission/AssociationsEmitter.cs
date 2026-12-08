@@ -30,6 +30,7 @@ internal static class AssociationsEmitter
         code.Line(
             "/// <summary>Generated association descriptors, for query-level fetch.</summary>"
         );
+
         code.Line(GeneratedSyntax.Attribute);
         code.Open($"{visibility} static class {map.AssociationsType}");
 

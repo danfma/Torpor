@@ -19,26 +19,6 @@ public sealed class OneToManyAssociation<TEntity, TChild> : Association<TEntity>
         : base(shape, index, name) { }
 
     /// <summary>
-    /// Creates the descriptor for generated code; not an application extension point. It is public
-    /// only because generated code lives in the mapping assembly.
-    /// </summary>
-    /// <param name="shape">The owner persistence's cached shape.</param>
-    /// <param name="index">The edge's index among the owner's one-to-many edges.</param>
-    /// <param name="name">The mapped member name.</param>
-    /// <returns>The descriptor.</returns>
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    [SuppressMessage(
-        "Design",
-        "CA1000",
-        Justification = "Generated code must name the closed descriptor without reflection."
-    )]
-    public static OneToManyAssociation<TEntity, TChild> Generated(
-        EntityShape shape,
-        int index,
-        string name
-    ) => new(shape, index, name);
-
-    /// <summary>
     /// Checks the same cached shape, an index in range, and an edge whose child is
     /// <typeparamref name="TChild"/>.
     /// </summary>
@@ -76,4 +56,24 @@ public sealed class OneToManyAssociation<TEntity, TChild> : Association<TEntity>
 
     private IEnumerable<TChild> CollectionOf(TEntity entity, AssociationLoaders loaders) =>
         (IEnumerable<TChild>)loaders.Associations.OneToMany[Index].Field.Read(entity)!;
+
+    /// <summary>
+    /// Creates the descriptor for generated code; not an application extension point. It is public
+    /// only because generated code lives in the mapping assembly.
+    /// </summary>
+    /// <param name="shape">The owner persistence's cached shape.</param>
+    /// <param name="index">The edge's index among the owner's one-to-many edges.</param>
+    /// <param name="name">The mapped member name.</param>
+    /// <returns>The descriptor.</returns>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    [SuppressMessage(
+        "Design",
+        "CA1000",
+        Justification = "Generated code must name the closed descriptor without reflection."
+    )]
+    public static OneToManyAssociation<TEntity, TChild> Generated(
+        EntityShape shape,
+        int index,
+        string name
+    ) => new(shape, index, name);
 }
