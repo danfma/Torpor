@@ -37,10 +37,19 @@ internal sealed class CollectionMemberWriter(CollectionMap collection, EntityMap
         + $"({TorporRuntime.Cascade}){collection.Cascade}, "
         + $"{GeneratedSyntax.Literal(collection.FieldName)})";
 
+    private string LoaderName => $"collection{Index}";
+
+    public void WriteLoaderLookup(CodeWriter code) =>
+        code.Line($"var {LoaderName} = loaders.Collection<{Child}>({Index});");
+
+    public void WriteAdoptionCheck(CodeWriter code) =>
+        code.Line(
+            $"{TorporRuntime.CollectionAttachment}.EnsureAdoptable({Accessor()}(entity), entity, {LoaderName}, origin);"
+        );
+
     public void WriteLoaderAttachment(CodeWriter code) =>
         code.Line(
-            $"{TorporRuntime.CollectionAttachment}.Attach(ref {Accessor()}(entity), entity, "
-                + $"loaders.Collection<{Child}>({Index}), origin);"
+            $"{TorporRuntime.CollectionAttachment}.Attach(ref {Accessor()}(entity), entity, {LoaderName}, origin);"
         );
 
     public void WriteCascade(CodeWriter code) =>

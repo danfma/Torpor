@@ -379,10 +379,14 @@ tenant is refused before its bags and loaders are adopted. An unset tenant passe
 if the value the fill would assign reads back as the session tenant, so a converter that breaks
 its round trip is refused there too. The loaders are attached next, which can refuse the entity as
 well (a list shared with another owner; a staged identifier is refused even earlier). The fill is
-the last step and refuses nothing. The rule covers tracking and the tenant, not the attachment
-itself: the loaders are attached member by member, so an entity with several collections whose
-later one is refused can keep the bags and loaders its earlier members already received. Splitting
-the attachment into a check and an assignment, as the tenant was split, is left open.
+the last step and refuses nothing. The rule covers the attachment itself since 2026-12-08: the
+generated `AttachLoaders` checks every collection (`CollectionAttachment.EnsureAdoptable`, which
+refuses a list that is the bag of another owner and changes nothing) before it assigns any
+reference loader or bag, so an entity with several collections whose later one is refused keeps the
+domain's own lists and every loader it had. The check costs one type test per collection for an
+added or unseen entity and none for a loaded one; the loader of each collection is looked up once
+and held in a local, so the load path allocates nothing new (reasoned, not measured). An entity
+without collections keeps its inlinable empty body.
 Once an Add admitted the entity, the
 fill is CPU-only, immediately observable and **kept whatever a later flush does**: a failed insert
 does not roll it back in memory, as it rolls back no other in-memory state (ADR-0004). Revalidate

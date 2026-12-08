@@ -587,18 +587,53 @@ internal sealed class PersistenceEmitter
         _code.Line(InheritDoc);
         _code.Open($"static void {Contract}.AttachLoaders({parameters})");
 
+        WriteCollectionChecks();
+
         foreach (var association in AssociationWriters())
         {
             association.WriteLoaderAttachment(_code);
+        }
+
+        WriteCollectionAttachments();
+
+        _code.Close();
+        _code.Line();
+    }
+
+    /// <summary>
+    /// Looks every collection's loader up and checks every field before anything is assigned, so an
+    /// entity the session refuses keeps all of its fields. An entity without collections writes
+    /// nothing here.
+    /// </summary>
+    private void WriteCollectionChecks()
+    {
+        foreach (var collection in _collections)
+        {
+            collection.WriteLoaderLookup(_code);
+        }
+
+        foreach (var collection in _collections)
+        {
+            collection.WriteAdoptionCheck(_code);
+        }
+
+        if (_collections.Count > 0)
+        {
+            _code.Line();
+        }
+    }
+
+    private void WriteCollectionAttachments()
+    {
+        if (_collections.Count > 0)
+        {
+            _code.Line();
         }
 
         foreach (var collection in _collections)
         {
             collection.WriteLoaderAttachment(_code);
         }
-
-        _code.Close();
-        _code.Line();
     }
 
     /// <summary>
