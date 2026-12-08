@@ -504,6 +504,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
             for (var index = 0; index < staged.Count; index++)
             {
                 var id = staged.At(index).Id;
+
                 _ownership.Ensure(
                     staged.At(index).Entity,
                     TenantAssignment.Verify,

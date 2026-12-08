@@ -102,6 +102,7 @@ internal sealed class ReferenceMemberWriter(MemberMap member) : IMemberWriter, I
             var targetTenant = GeneratedSyntax.Literal(
                 $"field {tenant.FieldName} ({tenant.FieldType}) of {Reference.TargetDisplay}, the tenant of {member.Description}"
             );
+
             code.Line(
                 $"{ProbeField}(problems, {targetTenant}, static () => {{ _ = {Accessor("TargetTenant")}(null!); }});"
             );
@@ -171,6 +172,7 @@ internal sealed class ReferenceMemberWriter(MemberMap member) : IMemberWriter, I
         }
 
         var access = $"{Accessor("TargetTenant")}(target)";
+
         var provider = tenant.Columns[0].Conversion is { } conversion
             ? $"{ToProvider}<{conversion.Converter}, {conversion.Domain}, {conversion.Provider}>({access})"
             : access;

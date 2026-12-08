@@ -175,6 +175,13 @@ public interface ISession : IDisposable, IAsyncDisposable
     /// insert and sends no SQL. Deleting twice does nothing the second time.
     /// </para>
     /// <para>
+    /// A tracked tenant-scoped entity is verified first, also when the delete only cancels an
+    /// insert: its tenant must be set and be the session's, and so must the tenant of every loaded
+    /// many-to-one target, or <see cref="TenantMismatchException"/> is thrown. A new entity that
+    /// points at a parent that was not added yet is therefore deleted after that parent is added,
+    /// or after the reference is dropped (ADR-0013, Decision 6).
+    /// </para>
+    /// <para>
     /// An instance the session does not track is deleted by its identifier, without loading the row;
     /// an unchecked, unversioned delete tolerates a missing row. Tenant-scoped or versioned deletes
     /// require one affected row: a missing or foreign-tenant row throws
