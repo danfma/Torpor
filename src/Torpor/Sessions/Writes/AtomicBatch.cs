@@ -43,37 +43,44 @@ internal sealed class AtomicBatch : WriteExecution
 
         try
         {
-            checks = Fill(batch, target.Binder, ref writes, first, _readsVersions);
-
-            RequireNoCheckedWrite(checks);
-
-            target.Connection.OpenFor(batch);
-            sent = true;
-
-            if (checks.ReadsVersions)
+            try
             {
-                ReadBatchVersions(batch, checks);
+                checks = Fill(batch, target.Binder, ref writes, first, _readsVersions);
+
+                RequireNoCheckedWrite(in checks);
+
+                target.Connection.OpenFor(batch);
+                sent = true;
+
+                if (checks.ReadsVersions)
+                {
+                    ReadBatchVersions(batch, in checks);
+                }
+                else
+                {
+                    batch.ExecuteNonQuery();
+                }
+
+                // Before the finally disposes the batch, which takes its commands' counts with it.
+                checks.CaptureAffected(batch);
             }
-            else
+            catch (Exception failure)
             {
-                batch.ExecuteNonQuery();
+                target.Autocommit.Settle(failure, sent);
+
+                throw;
+            }
+            finally
+            {
+                DisposeQuietly(batch);
             }
 
-            // Before the finally disposes the batch, which takes its commands' counts with it.
-            checks.CaptureAffected(batch);
-        }
-        catch (Exception failure)
-        {
-            target.Autocommit.Settle(failure, sent);
-
-            throw;
+            VerifyOutcome(target, ref checks);
         }
         finally
         {
-            DisposeQuietly(batch);
+            checks.Release();
         }
-
-        VerifyReturned(target, checks);
     }
 
     public override async ValueTask ExecuteAsync(
@@ -89,38 +96,48 @@ internal sealed class AtomicBatch : WriteExecution
 
         try
         {
-            checks = Fill(batch, target.Binder, ref writes, first, _readsVersions);
-
-            RequireNoCheckedWrite(checks);
-
-            await target.Connection.OpenForAsync(batch, cancellationToken).ConfigureAwait(false);
-            cancellationToken.ThrowIfCancellationRequested();
-            sent = true;
-
-            if (checks.ReadsVersions)
+            try
             {
-                await ReadBatchVersionsAsync(batch, checks, cancellationToken)
+                checks = Fill(batch, target.Binder, ref writes, first, _readsVersions);
+
+                RequireNoCheckedWrite(in checks);
+
+                await target
+                    .Connection.OpenForAsync(batch, cancellationToken)
                     .ConfigureAwait(false);
+
+                cancellationToken.ThrowIfCancellationRequested();
+                sent = true;
+
+                if (checks.ReadsVersions)
+                {
+                    await ReadBatchVersionsAsync(batch, checks, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+                else
+                {
+                    await batch.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                }
+
+                checks.CaptureAffected(batch);
             }
-            else
+            catch (Exception failure)
             {
-                await batch.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                target.Autocommit.Settle(failure, sent);
+
+                throw;
+            }
+            finally
+            {
+                await DisposeQuietlyAsync(batch).ConfigureAwait(false);
             }
 
-            checks.CaptureAffected(batch);
-        }
-        catch (Exception failure)
-        {
-            target.Autocommit.Settle(failure, sent);
-
-            throw;
+            VerifyOutcome(target, ref checks);
         }
         finally
         {
-            await DisposeQuietlyAsync(batch).ConfigureAwait(false);
+            checks.Release();
         }
-
-        VerifyReturned(target, checks);
     }
 
     /// <summary>
@@ -129,11 +146,11 @@ internal sealed class AtomicBatch : WriteExecution
     /// a missing version can fail here, because <see cref="RequireNoCheckedWrite"/> admits no write
     /// whose rows are checked.
     /// </summary>
-    private static void VerifyReturned(IWriteTarget target, BatchWriteChecks checks)
+    private static void VerifyOutcome(IWriteTarget target, ref BatchWriteChecks checks)
     {
         try
         {
-            checks.Verify();
+            VerifyAndRelease(ref checks);
         }
         catch (InvalidOperationException failure) when (failure is not StaleObjectStateException)
         {
@@ -149,7 +166,7 @@ internal sealed class AtomicBatch : WriteExecution
     /// Decision 3). Reaching this is a bug in the session, caught before anything is sent. A write that
     /// only returns a version (an insert) is not checked.
     /// </summary>
-    private static void RequireNoCheckedWrite(BatchWriteChecks checks)
+    private static void RequireNoCheckedWrite(in BatchWriteChecks checks)
     {
         if (checks.HasAffectedRowChecks)
         {

@@ -52,6 +52,11 @@ public static class BenchmarkDatabase
             await schema.ExecuteNonQueryAsync();
         }
 
+        await using (var tagSchema = dataSource.CreateCommand(SeedTags.Schema))
+        {
+            await tagSchema.ExecuteNonQueryAsync();
+        }
+
         await UpdateAudit.RemoveAsync(dataSource);
 
         await using var connection = await dataSource.OpenConnectionAsync();
@@ -59,7 +64,7 @@ public static class BenchmarkDatabase
 
         await using (
             var truncate = new NpgsqlCommand(
-                "TRUNCATE order_lines, orders, customers",
+                "TRUNCATE order_lines, orders, customers, order_tags",
                 connection,
                 transaction
             )
@@ -70,9 +75,10 @@ public static class BenchmarkDatabase
 
         await SeedOrders.InsertAsync(connection);
         await SeedChildren.InsertAsync(connection);
+        await SeedTags.InsertAsync(connection);
         await transaction.CommitAsync();
 
-        foreach (var table in new[] { "orders", "order_lines", "customers" })
+        foreach (var table in new[] { "orders", "order_lines", "customers", "order_tags" })
         {
             await using var analyze = dataSource.CreateCommand($"VACUUM ANALYZE {table}");
 

@@ -411,6 +411,13 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
 
     private static T[] Copy(ICollection<T> source)
     {
+        // An empty collection, the usual one of a new owner, shares the empty array instead of
+        // allocating a zero-length one per accepted owner.
+        if (source.Count == 0)
+        {
+            return [];
+        }
+
         var copy = new T[source.Count];
 
         source.CopyTo(copy, 0);

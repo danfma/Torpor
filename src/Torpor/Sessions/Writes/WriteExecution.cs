@@ -80,17 +80,44 @@ internal abstract class WriteExecution
         var checks = default(BatchWriteChecks);
         var write = first;
 
-        do
+        try
         {
-            var command = batch.CreateBatchCommand();
+            do
+            {
+                var command = batch.CreateBatchCommand();
 
-            command.CommandText = write.Tracker.PrepareWrite(write, command.Parameters, binder);
-            checks.Note(batch.BatchCommands.Count, write, readsVersions);
-            batch.BatchCommands.Add(command);
-            write = writes.Next();
-        } while (write.Exists);
+                command.CommandText = write.Tracker.PrepareWrite(write, command.Parameters, binder);
+
+                checks.Note(batch.BatchCommands.Count, write, readsVersions);
+                batch.BatchCommands.Add(command);
+                write = writes.Next();
+            } while (write.Exists);
+        }
+        catch
+        {
+            // A converter or the cursor threw: nobody else owns what was remembered so far.
+            checks.Release();
+
+            throw;
+        }
 
         return checks;
+    }
+
+    /// <summary>
+    /// Checks the outcome of every remembered write, then gives the rented array back whatever the
+    /// outcome. Takes the owner's struct by reference so that it is the one emptied.
+    /// </summary>
+    protected static void VerifyAndRelease(ref BatchWriteChecks checks)
+    {
+        try
+        {
+            checks.Verify();
+        }
+        finally
+        {
+            checks.Release();
+        }
     }
 
     /// <summary>
@@ -98,7 +125,7 @@ internal abstract class WriteExecution
     /// failed dispose must not replace it; a failed dispose after a good read propagates, as the
     /// batch's own outcome (the same rule as <see cref="ReturnedVersion.ReadFrom"/>).
     /// </summary>
-    protected static void ReadBatchVersions(DbBatch batch, BatchWriteChecks checks)
+    protected static void ReadBatchVersions(DbBatch batch, in BatchWriteChecks checks)
     {
         var reader = batch.ExecuteReader();
 

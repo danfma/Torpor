@@ -1,5 +1,5 @@
 using System;
-using System.Collections.Generic;
+using System.Buffers;
 using System.Data.Common;
 using System.Threading;
 using System.Threading.Tasks;
@@ -13,9 +13,20 @@ namespace Torpor.Sessions.Writes;
 /// those that return a database-generated version (ADR-0016, Decision 4). A batch with neither
 /// allocates nothing. A mutable struct local to one execution.
 /// </summary>
+/// <remarks>
+/// The remembered writes live in an array rented from the shared pool, which the execution gives
+/// back with <see cref="Release"/> once it has verified them: a batch of versioned updates would
+/// otherwise grow a list of about a hundred bytes per write on every flush (benchmark note 0014).
+/// The execution that owns the struct releases it in a `finally`; only <see cref="Note"/> and
+/// <see cref="Release"/> change which array the struct holds, so a copy passed to a read-only member
+/// never owns it, and releasing twice does nothing.
+/// </remarks>
 internal struct BatchWriteChecks
 {
-    private List<CheckedWrite>? _writes;
+    private const int InitialCapacity = 16;
+
+    private CheckedWrite[]? _writes;
+    private int _count;
     private bool _checksRows;
     private bool _returnsVersions;
 
@@ -39,9 +50,29 @@ internal struct BatchWriteChecks
             return;
         }
 
-        (_writes ??= []).Add(new CheckedWrite(position, write, checksRows, returnsVersion));
+        Append(new CheckedWrite(position, write, checksRows, returnsVersion));
         _checksRows |= checksRows;
         _returnsVersions |= returnsVersion;
+    }
+
+    /// <summary>
+    /// Gives the rented array back to the pool, once the execution is done with the remembered
+    /// writes. The struct is empty afterwards, flags included; releasing twice, or a batch that remembered nothing,
+    /// does nothing.
+    /// </summary>
+    public void Release()
+    {
+        if (_writes is not { } writes)
+        {
+            return;
+        }
+
+        // Cleared, so a pooled array does not keep the trackers of a finished flush alive.
+        ArrayPool<CheckedWrite>.Shared.Return(writes, clearArray: true);
+        _writes = null;
+        _count = 0;
+        _checksRows = false;
+        _returnsVersions = false;
     }
 
     /// <summary>
@@ -50,11 +81,11 @@ internal struct BatchWriteChecks
     /// no more result sets, that write and every later one are recorded as not returned.
     /// </summary>
     /// <param name="reader">The reader of the executed batch.</param>
-    public void ReadVersions(DbDataReader reader)
+    public readonly void ReadVersions(DbDataReader reader)
     {
         var reading = false;
 
-        for (var index = 0; index < (_writes?.Count ?? 0); index++)
+        for (var index = 0; index < _count; index++)
         {
             if (!_writes![index].ReturnsVersion)
             {
@@ -82,14 +113,14 @@ internal struct BatchWriteChecks
     /// <param name="reader">The reader of the executed batch.</param>
     /// <param name="cancellationToken">Cancels the operation.</param>
     /// <returns>A task that completes when every returning write is read.</returns>
-    public async ValueTask ReadVersionsAsync(
+    public readonly async ValueTask ReadVersionsAsync(
         DbDataReader reader,
         CancellationToken cancellationToken
     )
     {
         var reading = false;
 
-        for (var index = 0; index < (_writes?.Count ?? 0); index++)
+        for (var index = 0; index < _count; index++)
         {
             if (!_writes![index].ReturnsVersion)
             {
@@ -117,9 +148,9 @@ internal struct BatchWriteChecks
 
     /// <summary>Copies the rows each remembered command of an executed batch affected.</summary>
     /// <param name="batch">The batch, executed; read before it is disposed.</param>
-    public void CaptureAffected(DbBatch batch)
+    public readonly void CaptureAffected(DbBatch batch)
     {
-        for (var index = 0; index < (_writes?.Count ?? 0); index++)
+        for (var index = 0; index < _count; index++)
         {
             _writes![index] = _writes[index] with
             {
@@ -136,13 +167,10 @@ internal struct BatchWriteChecks
     /// <exception cref="InvalidOperationException">A write that must return a version returned none.</exception>
     public readonly void Verify()
     {
-        if (_writes is null)
+        for (var index = 0; index < _count; index++)
         {
-            return;
-        }
+            var entry = _writes![index];
 
-        foreach (var entry in _writes)
-        {
             if (entry.ChecksRows)
             {
                 entry.Write.Tracker.VerifyAffected(entry.Write, entry.Affected);
@@ -158,6 +186,29 @@ internal struct BatchWriteChecks
                 );
             }
         }
+    }
+
+    private void Append(in CheckedWrite entry)
+    {
+        if (_writes is null)
+        {
+            _writes = ArrayPool<CheckedWrite>.Shared.Rent(InitialCapacity);
+        }
+        else if (_count == _writes.Length)
+        {
+            Grow();
+        }
+
+        _writes[_count++] = entry;
+    }
+
+    private void Grow()
+    {
+        var larger = ArrayPool<CheckedWrite>.Shared.Rent(_writes!.Length * 2);
+
+        Array.Copy(_writes, larger, _count);
+        ArrayPool<CheckedWrite>.Shared.Return(_writes, clearArray: true);
+        _writes = larger;
     }
 
     private record struct CheckedWrite(
