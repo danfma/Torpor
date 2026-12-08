@@ -36,7 +36,7 @@ internal static class SuppliedConnectionRules
         if (!ReferenceEquals(transaction.Connection, connection))
         {
             throw new InvalidOperationException(
-                "The supplied transaction does not belong to the supplied connection, or it has already completed (a completed transaction no longer reports its connection)."
+                "The supplied transaction does not belong to the supplied connection, or its connection was closed."
             );
         }
     }

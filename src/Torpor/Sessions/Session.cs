@@ -98,7 +98,10 @@ internal sealed class Session
 
     bool IQueryOrigin.InUserTransaction => InUserTransaction;
 
-    /// <summary>Gets whether the user's transaction (a <see cref="SessionTransaction"/>, or the application's supplied one) is active, which flushing and entity staging both read.</summary>
+    /// <summary>
+    /// Gets whether the user's transaction (a <see cref="SessionTransaction"/>, or the application's
+    /// supplied one) is active, which flushing and entity staging both read.
+    /// </summary>
     private bool InUserTransaction => _transaction is not null;
 
     /// <summary>Gets the session's cascade pass, created when a flush or a delete first needs it.</summary>
@@ -716,7 +719,8 @@ internal sealed class Session
 
     /// <summary>
     /// Returns every entry the flush wrote to pending and tells the user's transaction it failed
-    /// inside it (rollback-only, or the discard of a supplied session): some of its writes may have reached the database.
+    /// inside it (rollback-only, or the discard of a supplied session): some of its writes may have
+    /// reached the database.
     /// </summary>
     private void FailFlush()
     {

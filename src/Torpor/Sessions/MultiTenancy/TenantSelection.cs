@@ -3,7 +3,7 @@ using System.Diagnostics;
 namespace Torpor.Sessions.MultiTenancy;
 
 /// <summary>
-/// What a <see cref="SessionBuilder"/> holds about the tenant: none, one tenant, or the global
+/// What a <c>SessionBuilder</c> holds about the tenant: none, one tenant, or the global
 /// scope. It maps to the matching opening of <see cref="SessionOpeningPolicy"/> in one place.
 /// </summary>
 internal readonly record struct TenantSelection

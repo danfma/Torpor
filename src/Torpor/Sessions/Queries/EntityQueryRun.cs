@@ -8,10 +8,11 @@ namespace Torpor.Sessions.Queries;
 
 /// <summary>
 /// How a query that returns tracked entities runs (ADR-0006, Decision 9), in one place for every
-/// caller: outside the user's transaction (a <c>SessionTransaction</c>, or the application's supplied one) the rows run as <see cref="StagedRows{TResult,
-/// TMaterializer}"/>, which stages the new entities and publishes them once the call succeeded;
-/// inside one they run as plain <see cref="MaterializedRows{TResult, TMaterializer}"/> and join the
-/// identity map as they are read.
+/// caller: outside the user's transaction (a <c>SessionTransaction</c>, or the application's
+/// supplied one) the rows run as <see cref="StagedRows{TResult, TMaterializer}"/>, which stages
+/// the new entities and publishes them once the call succeeded; inside one they run as plain
+/// <see cref="MaterializedRows{TResult, TMaterializer}"/> and join the identity map as they are
+/// read.
 /// </summary>
 internal static class EntityQueryRun
 {

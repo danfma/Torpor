@@ -37,7 +37,10 @@ internal abstract class FlushPolicy
 
     /// <summary>Picks how a native statement is flushed.</summary>
     /// <param name="kind">How the statement returns its result.</param>
-    /// <param name="inTransaction">Whether the user's transaction (a <c>SessionTransaction</c>, or the application's supplied one) is active.</param>
+    /// <param name="inTransaction">
+    /// Whether the user's transaction (a <c>SessionTransaction</c>, or the application's supplied
+    /// one) is active.
+    /// </param>
     /// <returns>The execution, a stateless singleton.</returns>
     public abstract QueryExecution ExecutionFor(StatementKind kind, bool inTransaction);
 

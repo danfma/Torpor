@@ -193,7 +193,9 @@ await transaction.CommitAsync(ct); // the application ends what it began
   must roll back.** Either PostgreSQL has aborted the transaction, and Npgsql's `Commit()` of an
   aborted transaction reports success while committing nothing, or the transaction is intact with
   part of a flush applied (a stale version, a converter that threw), and a commit would keep that
-  partial state. A usage error, or a failure before anything was sent, leaves the session usable.
+  partial state. A usage error leaves the session usable; for a read only, so does a client-side
+  failure before the driver call (preparing, binding, a converter) or a hydration failure. Any
+  failure in a flush's write phase, and any failed driver call of a read, discards it.
 - The connection must be open, of the factory's provider type (a wrapped connection is refused) and
   own the transaction; both must be supplied. A factory with `TenantIsolation.Database` refuses a
   supplied connection; the column model works, and keeping `app.tenant_id` equal to the session's

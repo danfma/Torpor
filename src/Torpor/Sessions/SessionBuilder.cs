@@ -21,8 +21,10 @@ namespace Torpor.Sessions;
 /// must roll back. Depending on the failure, PostgreSQL has aborted the transaction (a later
 /// <c>Commit()</c> through Npgsql reports success while committing nothing), or the transaction is
 /// intact with part of a flush already applied (a commit would keep that partial state). Torpor
-/// cannot tell which, and cannot prevent either. A usage error, or a failure before anything was
-/// sent, leaves the session usable.
+/// cannot tell which, and cannot prevent either. A usage error leaves the session usable; for a
+/// read only, so does a client-side failure before the driver call (preparing, binding, a
+/// converter) or a hydration failure. Any failure in a flush's write phase, and any failed driver
+/// call of a read, discards it.
 /// </para>
 /// <para>
 /// Torpor does not detect two sessions on one connection (NHibernate documents the same warning):
