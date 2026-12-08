@@ -140,6 +140,10 @@ public sealed class EnrollmentMapping : ClassMapping<Enrollment>
   name can be told apart.
 - Not decided here: a default schema for a whole assembly or session factory (NHibernate's
   `default_schema`), and a schema chosen per tenant at run time (ADR-0013's routing slice).
+- Open, to settle when this branch meets the schema-per-tenant routing of ADR-0013: a table
+  qualified with `Schema(...)` bypasses the `search_path` that routing sets, so such an entity would
+  always read and write the same schema whatever the tenant. The routing must refuse a catalog
+  holding a qualified shape (or define how the two coexist) before the two features are combined.
 
 A `DiagnosticAnalyzer` reporting these rules is the canonical future evolution: it would bring
 native pragma and `.editorconfig` handling and keep the work out of the generator pipeline.

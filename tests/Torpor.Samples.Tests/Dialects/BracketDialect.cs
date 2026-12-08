@@ -149,7 +149,7 @@ internal sealed class BracketDialect : ISqlDialect
         writer.Write(')');
     }
 
-    /// <summary>A column or a parameter as is; any other operand of <c>=</c> in parentheses.</summary>
+    /// <summary>The table, its schema first when it has one, each part quoted on its own.</summary>
     private static void WriteTable(TableName table, SqlTextWriter writer)
     {
         if (table.Schema is { } schema)
@@ -161,6 +161,7 @@ internal sealed class BracketDialect : ISqlDialect
         writer.WriteIdentifier(table.Name);
     }
 
+    /// <summary>A column or a parameter as is; any other operand of <c>=</c> in parentheses.</summary>
     private static void WriteOperand(SqlExpression operand, SqlTextWriter writer)
     {
         if (operand is ColumnReference or ParameterReference)

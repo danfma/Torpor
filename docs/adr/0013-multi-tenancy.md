@@ -746,7 +746,10 @@ every association, insert or write. Such a blanket parity claim requires executa
   budgets. Operators own tenant DDL, registry authorization, least privilege, disposal and rotation.
 - Raw SQL/DTOs, global unmarked mappings and physical-only detached objects remain explicit trust
   boundaries, not magically secured by the ORM. Row-level security can strengthen those boundaries
-  but is outside this phase. Cross-tenant data movement uses separately authorized tooling.
+  but is outside this phase. Pinned today (RowSecurityScenarios): a table with an ordinary `tenant_id`
+  column under `FORCE ROW LEVEL SECURITY` works when an explicit Torpor transaction starts with
+  `set_config('app.tenant_id', ..., true)`; outside an explicit transaction the setting ends with its
+  statement and a `Get` sees no row. Cross-tenant data movement uses separately authorized tooling.
 
 ## Open questions with recommendations
 
