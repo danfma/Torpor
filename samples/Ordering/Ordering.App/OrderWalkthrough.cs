@@ -7,6 +7,7 @@ using Microsoft.Extensions.Hosting;
 using Ordering.Domain.Customers;
 using Ordering.Domain.Orders;
 using Ordering.Domain.Pricing;
+using Ordering.Persistence.Orders;
 using Torpor.Sessions;
 using Torpor.Sessions.MultiTenancy;
 
@@ -53,6 +54,9 @@ public sealed class OrderWalkthrough(
             await RunAsync<LoadOneLine>(stoppingToken);
             await RunAsync<DeleteOrderWithLines>(stoppingToken);
             await RunAsync<VerifyDeletedOrderWithLines>(stoppingToken);
+            await RunAsync<CreateOrdersForABatch>(stoppingToken);
+            await RunAsync<LoadLinesInABatch>(stoppingToken);
+            await RunAsync<DeleteOrdersOfABatch>(stoppingToken);
             await RunAsync<SeedDraftOrders>(stoppingToken);
             await RunAsync<PagedDraftOrders>(stoppingToken);
             await RunAsync<VerifyDeletedDraftOrders>(stoppingToken);
@@ -160,6 +164,10 @@ public sealed class WalkthroughState
     public Guid KeptLineId { get; } = Guid.NewGuid();
 
     public Guid RemovedLineId { get; } = Guid.NewGuid();
+
+    public OrderId FirstBatchedOrderId { get; } = OrderId.From(Guid.NewGuid());
+
+    public OrderId SecondBatchedOrderId { get; } = OrderId.From(Guid.NewGuid());
 }
 
 public interface IOrderWalkthroughStep
@@ -758,6 +766,9 @@ public static class OrderingWalkthroughServiceCollectionExtensions
         services.AddScoped<DeleteOrderAndCustomers>();
         services.AddScoped<CreateOrderWithLines>();
         services.AddScoped<LoadTwoLines>();
+        services.AddScoped<CreateOrdersForABatch>();
+        services.AddScoped<LoadLinesInABatch>();
+        services.AddScoped<DeleteOrdersOfABatch>();
         services.AddScoped<RemoveLine>();
         services.AddScoped<VerifyRemovedLine>();
         services.AddScoped<LoadOneLine>();
@@ -775,4 +786,87 @@ public static class OrderingWalkthroughServiceCollectionExtensions
 internal static class Report
 {
     public static void Write(string step) => Console.WriteLine($"  ok  {step}");
+}
+
+public sealed class CreateOrdersForABatch(ISession session, WalkthroughState state)
+    : IOrderWalkthroughStep
+{
+    public async Task RunAsync(CancellationToken cancellationToken)
+    {
+        var currency = CurrencyCode.From("BRL");
+        var first = new Order(
+            state.FirstBatchedOrderId,
+            OrderNumber.From("2026-0007"),
+            Money.From(10m, currency)
+        );
+        var second = new Order(
+            state.SecondBatchedOrderId,
+            OrderNumber.From("2026-0008"),
+            Money.From(20m, currency)
+        );
+
+        first.AddLine(new OrderLine(Guid.NewGuid(), "Batch line A", 1));
+        second.AddLine(new OrderLine(Guid.NewGuid(), "Batch line B", 2));
+        second.AddLine(new OrderLine(Guid.NewGuid(), "Batch line C", 3));
+        session.Add(first);
+        session.Add(second);
+        await session.FlushAsync(cancellationToken);
+
+        Report.Write("Created two orders with lines for the batch loading step");
+    }
+}
+
+public sealed class LoadLinesInABatch(ISession session, WalkthroughState state)
+    : IOrderWalkthroughStep
+{
+    public async Task RunAsync(CancellationToken cancellationToken)
+    {
+        var orders = await session
+            .Query<Order>()
+            .Where(OrderColumns.Id.In(state.FirstBatchedOrderId, state.SecondBatchedOrderId))
+            .ListAsync(cancellationToken);
+
+        Expect.That(orders.Count == 2, "The criteria did not list the two orders.");
+        Expect.That(
+            orders.All(order => !LazyCollections.IsInitialized(order.Lines)),
+            "A listed order's lines must stay lazy until read."
+        );
+
+        // BatchSize(25): reading the lines of the first order loads those of the second in the same statement.
+        _ = orders[0].Lines.Count();
+
+        Expect.That(
+            LazyCollections.IsInitialized(orders[1].Lines),
+            "The lines of the second order were not loaded with the first's (BatchSize)."
+        );
+
+        var total = orders.Sum(order => order.Lines.Count());
+
+        Expect.That(total == 3, $"The batch loaded {total} lines, not 3.");
+
+        Report.Write(
+            "Read the lines of one listed order: the other order's lines came in the same statement"
+        );
+    }
+}
+
+public sealed class DeleteOrdersOfABatch(ISession session, WalkthroughState state)
+    : IOrderWalkthroughStep
+{
+    public async Task RunAsync(CancellationToken cancellationToken)
+    {
+        foreach (var id in new[] { state.FirstBatchedOrderId, state.SecondBatchedOrderId })
+        {
+            session.Delete(
+                Expect.Found(
+                    await session.GetAsync<Order, OrderId>(id, cancellationToken),
+                    "Order not found."
+                )
+            );
+        }
+
+        await session.FlushAsync(cancellationToken);
+
+        Report.Write("Deleted the two orders of the batch step with their lines");
+    }
 }

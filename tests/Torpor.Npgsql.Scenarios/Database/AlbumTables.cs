@@ -14,6 +14,14 @@ internal sealed class AlbumTables
     public Task InsertAlbumAsync(Guid id, string title) =>
         ExecuteAsync("INSERT INTO albums (id, title) VALUES ($1, $2)", id, title);
 
+    public Task InsertGuestAsync(Guid id, string name, Guid albumId) =>
+        ExecuteAsync(
+            "INSERT INTO guests (id, name, album_id) VALUES ($1, $2, $3)",
+            id,
+            name,
+            albumId
+        );
+
     public Task InsertTrackAsync(Guid id, string title, Guid albumId) =>
         ExecuteAsync(
             "INSERT INTO tracks (id, title, album_id) VALUES ($1, $2, $3)",
@@ -50,6 +58,21 @@ internal sealed class AlbumTables
         command.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = trackId });
 
         return (Guid?)await command.ExecuteScalarAsync();
+    }
+
+    public async Task<string?> TitleOfAsync(Guid albumId) =>
+        (string?)await ScalarAsync("SELECT title FROM albums WHERE id = $1", albumId);
+
+    public async Task<string?> TitleOfTrackAsync(Guid trackId) =>
+        (string?)await ScalarAsync("SELECT title FROM tracks WHERE id = $1", trackId);
+
+    private async Task<object?> ScalarAsync(string sql, Guid id)
+    {
+        await using var command = _dataSource.CreateCommand(sql);
+
+        command.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = id });
+
+        return await command.ExecuteScalarAsync();
     }
 
     private async Task ExecuteAsync(string sql, params object[] values)

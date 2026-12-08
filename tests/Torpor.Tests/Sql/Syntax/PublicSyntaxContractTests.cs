@@ -101,7 +101,7 @@ public sealed class PublicSyntaxContractTests
             .IsEqualTo(
                 "AscendingOrder, Assignment, ColumnReference, Conjunction, CountStatement, DeleteStatement, "
                     + "DescendingOrder, Disjunction, Equality, FalsePredicate, GreaterThan, GreaterThanOrEqual, "
-                    + "ISqlDialect, InPredicate, Inequality, InsertStatement, IsNotNull, IsNull, LessThan, "
+                    + "ISqlDialect, InArrayPredicate, InPredicate, Inequality, InsertStatement, IsNotNull, IsNull, LessThan, "
                     + "LessThanOrEqual, Like, Negation, ParameterReference, SelectStatement, SqlExpression, "
                     + "SqlOrder, SqlStatement, SqlTextWriter, UpdateStatement"
             );
@@ -246,6 +246,7 @@ public sealed class PublicSyntaxContractTests
                 "Disjunction",
                 "FalsePredicate",
                 "InPredicate",
+                "InArrayPredicate",
             ];
 
         foreach (var node in nodes)
@@ -280,6 +281,9 @@ public sealed class PublicSyntaxContractTests
         yield return "Disjunction.ReadOnlySpan<SqlExpression> Terms { get; }";
         yield return "Disjunction.static Disjunction Of(ReadOnlySpan<SqlExpression>)";
         yield return "FalsePredicate.static FalsePredicate Create()";
+        yield return "InArrayPredicate.SqlExpression Operand { get; }";
+        yield return "InArrayPredicate.ParameterReference Values { get; }";
+        yield return "InArrayPredicate.static InArrayPredicate Of(SqlExpression, ParameterReference)";
         yield return "InPredicate.SqlExpression Operand { get; }";
         yield return "InPredicate.ReadOnlySpan<SqlExpression> Values { get; }";
         yield return "InPredicate.static InPredicate Of(SqlExpression, ReadOnlySpan<SqlExpression>)";

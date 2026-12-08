@@ -61,6 +61,28 @@ public abstract class ParameterBinderContract
         await AssertRejected(parameters => Binder.AddNull<decimal?>(parameters));
     }
 
+    [Test]
+    public async Task AddArrayBindsOneParameterWhateverTheLength()
+    {
+        var parameters = NewParameters();
+
+        Binder.AddArray(parameters, new[] { Guid.Empty, Guid.NewGuid(), Guid.NewGuid() });
+        Binder.AddArray(parameters, Array.Empty<int>());
+
+        await Assert.That(parameters.Count).IsEqualTo(2);
+    }
+
+    [Test]
+    public async Task AddArrayRejectsANullArrayAndNullParameters()
+    {
+        await Assert
+            .That(() => Binder.AddArray<int>(NewParameters(), null!))
+            .Throws<ArgumentNullException>();
+        await Assert
+            .That(() => Binder.AddArray(null!, Array.Empty<int>()))
+            .Throws<ArgumentNullException>();
+    }
+
     private async Task AssertRejected(Action<DbParameterCollection> bind)
     {
         var parameters = NewParameters();

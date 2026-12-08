@@ -65,6 +65,34 @@ internal sealed class EntityStatementSyntax
             WithTenant(Equality.Of(ColumnReference.Named(column), ParameterReference.At(0)), 1)
         );
 
+    /// <summary>Builds the statement that loads the rows whose column equals any element of one array parameter.</summary>
+    /// <param name="column">The column compared with the array.</param>
+    /// <returns>The select of every column, in ordinal order; the array is the first parameter, the tenant (if any) the second.</returns>
+    public SelectStatement SelectByColumnIn(string column) =>
+        SelectStatement.From(
+            _shape.Table,
+            _columns,
+            WithTenant(
+                InArrayPredicate.Of(ColumnReference.Named(column), ParameterReference.At(0)),
+                1
+            )
+        );
+
+    /// <summary>Builds the statement that loads the rows whose single key column equals any element of one array parameter.</summary>
+    /// <returns>The select of every column, in ordinal order; the array is the first parameter, the tenant (if any) the second.</returns>
+    /// <exception cref="InvalidOperationException">The key has more than one column.</exception>
+    public SelectStatement SelectByKeys()
+    {
+        if (_shape.KeyOrdinals.Length != 1)
+        {
+            throw new InvalidOperationException(
+                "Batch and fetch loading need a single-column key."
+            );
+        }
+
+        return SelectByColumnIn(_shape.ColumnAt(_shape.KeyOrdinals[0]));
+    }
+
     /// <summary>Builds the statement that inserts one row with every column.</summary>
     /// <returns>
     /// The insert of every column, in ordinal order; for a generated version (ADR-0016) every column

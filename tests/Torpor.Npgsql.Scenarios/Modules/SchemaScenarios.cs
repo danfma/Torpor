@@ -215,6 +215,78 @@ public abstract class SchemaScenarios(ScenarioDatabase database)
         await Assert.That(await StudentAsync(course)).IsEqualTo("Eva Reis");
     }
 
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ManyVersionedCoursesChangedBeforeTheirChargesLoadFlushOneVersionBumpEach(
+        SessionApi api
+    )
+    {
+        var first = await SeedAsync("Fabio", 10m, 20m);
+        var second = await SeedAsync("Gina", 30m, 40m);
+        var third = await SeedAsync("Hugo", 50m, 60m);
+        var ids = new[] { first.Course, second.Course, third.Course };
+
+        await using var session = Factory().OpenSession();
+
+        var query = session
+            .Query<CourseEnrollment>()
+            .Where(CourseEnrollmentColumns.Id.In(ids))
+            .OrderBy(CourseEnrollmentColumns.Student);
+
+        var courses = api == SessionApi.Async ? await query.ListAsync() : query.List();
+
+        foreach (var course in courses)
+        {
+            course.Rename(course.Student + " Jr");
+
+            await session.Initialize(api, course.Charges);
+        }
+
+        await Assert.That(courses.Select(course => course.Charges.Count()).Sum()).IsEqualTo(6);
+
+        foreach (var course in courses)
+        {
+            await Assert
+                .That(course.Charges.All(charge => ReferenceEquals(charge.Course, course)))
+                .IsTrue();
+        }
+
+        await session.Flush(api);
+
+        await Assert.That(courses.All(course => course.Version == 1)).IsTrue();
+        await Assert.That(await StudentAsync(first.Course)).IsEqualTo("Fabio Jr");
+        await Assert.That(await StudentAsync(third.Course)).IsEqualTo("Hugo Jr");
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ManyChargesListedAcrossTwoCoursesShareOneInstancePerCourse(SessionApi api)
+    {
+        var first = await SeedAsync("Iara", 10m, 20m);
+        var second = await SeedAsync("Joao", 30m, 40m);
+
+        await using var session = Factory().OpenSession();
+
+        var query = session
+            .Query<BilledEnrollment>()
+            .Where(BilledEnrollmentColumns.CourseId.In(first.Course, second.Course));
+
+        var charges = api == SessionApi.Async ? await query.ListAsync() : query.List();
+        var courses = charges.Select(charge => charge.Course).Distinct().ToList();
+
+        await Assert.That(charges.Count).IsEqualTo(4);
+        await Assert.That(courses.Count).IsEqualTo(2);
+
+        foreach (var charge in charges)
+        {
+            await Assert
+                .That(courses.Single(course => course.Id == charge.CourseId))
+                .IsSameReferenceAs(charge.Course);
+        }
+    }
+
     private SessionFactory Factory() =>
         SessionFactory.Create(NpgsqlProvider.Create(database.DataSource), static catalog =>
         {

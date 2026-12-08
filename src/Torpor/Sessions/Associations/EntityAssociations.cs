@@ -74,6 +74,14 @@ public sealed class EntityAssociations
                     nameof(oneToMany)
                 );
             }
+
+            if (edge.Field is null || !edge.BatchSize.IsValid)
+            {
+                throw new ArgumentException(
+                    "A collection edge must have a field reader and a batch size made by BatchSize.From or BatchSize.One.",
+                    nameof(oneToMany)
+                );
+            }
         }
 
         return manyToOne.IsEmpty && oneToMany.IsEmpty

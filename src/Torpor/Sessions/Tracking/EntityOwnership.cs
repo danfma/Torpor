@@ -13,6 +13,9 @@ internal interface IEntityOwnership<TEntity>
 
     void Ensure(TEntity entity, TenantAssignment assignment, string operation);
 
+    /// <summary>The non-throwing twin of verifying <paramref name="entity"/>'s tenant: whether it belongs to the session's tenant.</summary>
+    bool IsOwned(TEntity entity);
+
     void Fill(TEntity entity);
 
     void VerifyRow<TColumns>(DbDataReader reader, TColumns columns)
@@ -27,6 +30,8 @@ internal readonly struct NoOwnership<TEntity> : IEntityOwnership<TEntity>
     public bool ChecksRows => false;
 
     public void Ensure(TEntity entity, TenantAssignment assignment, string operation) { }
+
+    public bool IsOwned(TEntity entity) => true;
 
     public void Fill(TEntity entity) { }
 
@@ -47,6 +52,25 @@ internal readonly struct ColumnOwnership<TEntity, TId, TSnapshot, TPersistence>(
 
     public void Ensure(TEntity entity, TenantAssignment assignment, string operation) =>
         TPersistence.EnsureTenant(entity, tenant, assignment, operation);
+
+    public bool IsOwned(TEntity entity)
+    {
+        try
+        {
+            TPersistence.EnsureTenant(
+                entity,
+                tenant,
+                TenantAssignment.Verify,
+                TenantOperations.CollectionLoad
+            );
+
+            return true;
+        }
+        catch (TenantMismatchException)
+        {
+            return false;
+        }
+    }
 
     public void Fill(TEntity entity) => TPersistence.FillTenant(entity, tenant);
 

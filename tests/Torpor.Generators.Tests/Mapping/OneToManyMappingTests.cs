@@ -127,8 +127,8 @@ public sealed class OneToManyMappingTests
             .That(source)
             .Contains(
                 "new global::Torpor.Sessions.Associations.OneToManyEdge[] { "
-                    + "new global::Torpor.Sessions.Associations.OneToManyEdge(typeof(global::Shop.Book), \"shelf_id\", (global::Torpor.Mapping.Cascade)7, \"_books\"), "
-                    + "new global::Torpor.Sessions.Associations.OneToManyEdge(typeof(global::Shop.Note), \"shelf_ref\", (global::Torpor.Mapping.Cascade)0, \"_notes\") });"
+                    + "new global::Torpor.Sessions.Associations.OneToManyEdge(typeof(global::Shop.Book), \"shelf_id\", (global::Torpor.Mapping.Cascade)7, \"_books\", global::Torpor.Sessions.Associations.BatchSize.One, global::Torpor.Sessions.Associations.CollectionFieldReader.For<global::Shop.Shelf, global::Shop.Book>(static entity => Accessors.Books(entity))), "
+                    + "new global::Torpor.Sessions.Associations.OneToManyEdge(typeof(global::Shop.Note), \"shelf_ref\", (global::Torpor.Mapping.Cascade)0, \"_notes\", global::Torpor.Sessions.Associations.BatchSize.One, global::Torpor.Sessions.Associations.CollectionFieldReader.For<global::Shop.Shelf, global::Shop.Note>(static entity => Accessors.Notes(entity))) });"
             );
     }
 
@@ -344,6 +344,45 @@ public sealed class OneToManyMappingTests
         var (run, _) = Run(bad, OtherMappings);
 
         await Assert.That(Ids(run)).Contains("TORP0036");
+    }
+
+    [Test]
+    public async Task ABatchSizeAboveOneIsEmittedOnItsEdge()
+    {
+        var mapping = ShelfMapping.Replace(
+            "OneToMany<Note>(\"_notes\").Inverse(\"_shelf\");",
+            "OneToMany<Note>(\"_notes\").Inverse(\"_shelf\").BatchSize(25);"
+        );
+
+        var source = Persistence(mapping, OtherMappings, "ShelfPersistence");
+
+        await Assert
+            .That(source)
+            .Contains("\"_notes\", global::Torpor.Sessions.Associations.BatchSize.From(25), ");
+        await Assert
+            .That(source)
+            .Contains("\"_books\", global::Torpor.Sessions.Associations.BatchSize.One, ");
+    }
+
+    [Test]
+    [Arguments("0")]
+    [Arguments("-3")]
+    [Arguments("Size")]
+    public async Task ABatchSizeThatIsNotAConstantOfAtLeastOneIsTorp0056(string size)
+    {
+        var bad = ShelfMapping
+            .Replace(
+                "OneToMany<Note>(\"_notes\").Inverse(\"_shelf\");",
+                $"OneToMany<Note>(\"_notes\").Inverse(\"_shelf\").BatchSize({size});"
+            )
+            .Replace(
+                "public ShelfMapping()",
+                "private static readonly int Size = 5;\n    public ShelfMapping()"
+            );
+
+        var (run, _) = Run(bad, OtherMappings);
+
+        await Assert.That(Ids(run)).Contains("TORP0059");
     }
 
     [Test]

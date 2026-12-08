@@ -76,6 +76,9 @@ public sealed class DecoratingDialectTests
         public void Write(InPredicate expression, SqlTextWriter writer) =>
             Inner.Write(expression, writer);
 
+        public void Write(InArrayPredicate expression, SqlTextWriter writer) =>
+            Inner.Write(expression, writer);
+
         public void Write(AscendingOrder expression, SqlTextWriter writer) =>
             Inner.Write(expression, writer);
 

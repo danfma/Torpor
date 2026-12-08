@@ -16,6 +16,26 @@ internal interface ICollectionSource
     void EnsureChild<TChild>(TChild child)
         where TChild : class;
 
+    /// <summary>Throws what a load would throw first: a session that cannot be used, or a statement that is reading.</summary>
+    void ThrowIfCannotLoad();
+
+    /// <summary>
+    /// Selects the children of several owners in one statement keyed by an array (ADR-0017): one list
+    /// per owner, the touched owner's first, each without the children the session marked for deletion.
+    /// </summary>
+    /// <typeparam name="TChild">The member entity.</typeparam>
+    /// <param name="request">The owners and the select.</param>
+    /// <returns>The children of each owner in the order of the request's owners, tracked by the session.</returns>
+    List<TChild>[] ReadChildrenBatch<TChild>(CollectionBatchRequest request)
+        where TChild : class;
+
+    /// <summary>Selects the children of several owners asynchronously; see <see cref="ReadChildrenBatch{TChild}"/>.</summary>
+    ValueTask<List<TChild>[]> ReadChildrenBatchAsync<TChild>(
+        CollectionBatchRequest request,
+        CancellationToken cancellationToken
+    )
+        where TChild : class;
+
     /// <summary>
     /// Selects the children of one collection by the owner's key through the tracked entity path
     /// (ADR-0009, Decision 3): without a flush, in the user's transaction if there is one, and without

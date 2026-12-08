@@ -90,6 +90,29 @@ public sealed class NpgsqlParameterBinder : IParameterBinder
         NpgsqlParametersOf(parameters).Add(NullParameter<T>());
     }
 
+    /// <summary>Appends an unnamed <see cref="NpgsqlParameter{T}"/> holding the whole array.</summary>
+    /// <remarks>
+    /// Npgsql maps the array to the PostgreSQL array of the element type. A data source built with
+    /// <c>NpgsqlSlimDataSourceBuilder</c> must call <c>EnableArrays()</c>, or the command fails when it
+    /// runs: Npgsql cannot write the array without it.
+    /// </remarks>
+    /// <typeparam name="T">The provider type of an element; never nullable.</typeparam>
+    /// <param name="parameters">The parameters of an <see cref="NpgsqlCommand"/> or an <see cref="NpgsqlBatchCommand"/>.</param>
+    /// <param name="values">The elements, owned by the parameter afterwards.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="parameters"/> or <paramref name="values"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="parameters"/> is not an <see cref="NpgsqlParameterCollection"/>, or
+    /// <typeparamref name="T"/> is a <see cref="Nullable{T}"/>.
+    /// </exception>
+    public void AddArray<T>(DbParameterCollection parameters, T[] values)
+        where T : notnull
+    {
+        ThrowIfNullable<T>();
+        ArgumentNullException.ThrowIfNull(values);
+
+        NpgsqlParametersOf(parameters).Add(new NpgsqlParameter<T[]> { TypedValue = values });
+    }
+
     private static NpgsqlParameter NullParameter<T>()
         where T : notnull
     {

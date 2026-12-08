@@ -295,6 +295,51 @@ public abstract class TenantScenarios(ScenarioDatabase database)
     [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
+    public async Task ManyFoldersOfOneTenantEachLoadOnlyTheirOwnTenantsDocuments(SessionApi api)
+    {
+        var fixture = await SeedAsync();
+        var other = (Folder: Guid.NewGuid(), Document: Guid.NewGuid());
+
+        foreach (var (tenant, title) in new[] { (fixture.A, "A"), (fixture.B, "B") })
+        {
+            await ExecuteAsync(
+                "INSERT INTO tenant_folders VALUES ($1, $2, $3, 0)",
+                other.Folder,
+                tenant,
+                title + " second"
+            );
+
+            await ExecuteAsync(
+                "INSERT INTO tenant_documents VALUES ($1, $2, $3, $4)",
+                other.Document,
+                tenant,
+                title + " second child",
+                other.Folder
+            );
+        }
+
+        await using var session = Factory().OpenSession(TenantIdentifier.From(fixture.A));
+
+        var query = session
+            .Query<TenantFolder>()
+            .Where(TenantFolderColumns.Id.In(fixture.Folder, other.Folder))
+            .OrderBy(TenantFolderColumns.Title);
+
+        var folders = api == SessionApi.Async ? await query.ListAsync() : query.List();
+
+        foreach (var folder in folders)
+        {
+            await session.Initialize(api, folder.Documents);
+        }
+
+        await Assert.That(folders.Count).IsEqualTo(2);
+        await Assert.That(folders[0].Documents.Single().Title).IsEqualTo("A child");
+        await Assert.That(folders[1].Documents.Single().Title).IsEqualTo("A second child");
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
     public async Task UnseenOwnerDeleteCascadesOnlyInsideItsTenant(SessionApi api)
     {
         var fixture = await SeedAsync();

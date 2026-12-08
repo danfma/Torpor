@@ -34,5 +34,8 @@ public sealed class HostedWalkthroughTests
         await Assert.That(scopedSteps).Contains(typeof(LoadOneLine));
         await Assert.That(scopedSteps).Contains(typeof(DeleteOrderWithLines));
         await Assert.That(scopedSteps).Contains(typeof(VerifyDeletedOrderWithLines));
+        await Assert.That(scopedSteps).Contains(typeof(CreateOrdersForABatch));
+        await Assert.That(scopedSteps).Contains(typeof(LoadLinesInABatch));
+        await Assert.That(scopedSteps).Contains(typeof(DeleteOrdersOfABatch));
     }
 }

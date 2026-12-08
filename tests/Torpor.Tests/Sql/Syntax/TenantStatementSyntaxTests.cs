@@ -34,6 +34,41 @@ public sealed class TenantStatementSyntaxTests
     }
 
     [Test]
+    public async Task ArrayCollectionSelectIncludesTenantAfterTheOwnerKeys()
+    {
+        await Assert
+            .That(Renderer.Render(Syntax().SelectByColumnIn("id")))
+            .IsEqualTo(
+                "SELECT \"id\", \"line\", \"tenant\", \"version\", \"name\" FROM \"orders\" WHERE \"id\" = ANY($1) AND \"tenant\" = $2"
+            );
+    }
+
+    [Test]
+    public async Task SelectByKeysIncludesTenantAfterTheKeyArray()
+    {
+        var shape = EntityShape.Create(
+            TableName.From("orders"),
+            ["id", "tenant", "name"],
+            ["id"],
+            null,
+            "tenant",
+            typeof(Guid)
+        );
+
+        await Assert
+            .That(Renderer.Render(new EntityStatementSyntax(shape).SelectByKeys()))
+            .IsEqualTo(
+                "SELECT \"id\", \"tenant\", \"name\" FROM \"orders\" WHERE \"id\" = ANY($1) AND \"tenant\" = $2"
+            );
+    }
+
+    [Test]
+    public async Task SelectByKeysRejectsACompositeKey()
+    {
+        await Assert.That(() => Syntax().SelectByKeys()).Throws<InvalidOperationException>();
+    }
+
+    [Test]
     [Arguments(false)]
     [Arguments(true)]
     public async Task UpdateIncludesTenantAfterKeyAndOptionalVersion(bool versioned)

@@ -4,6 +4,7 @@ using BenchmarkDotNet.Running;
 using Torpor.Benchmarks.Contenders;
 using Torpor.Benchmarks.Database;
 using Torpor.Benchmarks.EndToEnd;
+using Torpor.Benchmarks.Loading;
 using Torpor.Benchmarks.Reporting;
 
 namespace Torpor.Benchmarks;
@@ -23,6 +24,7 @@ public static class Program
 
         await BenchmarkDatabase.PrepareAsync(connectionString);
         await StoreVerification.RunAsync(connectionString);
+        await LoadingVerification.RunAsync(connectionString);
 
         var summaries = BenchmarkSwitcher
             .FromAssembly(typeof(Program).Assembly)

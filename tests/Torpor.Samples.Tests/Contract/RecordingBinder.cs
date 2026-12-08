@@ -31,6 +31,20 @@ internal sealed class RecordingBinder : IParameterBinder
     public void AddNull<T>(DbParameterCollection parameters)
         where T : notnull => _parameters.Add(new BoundParameter(typeof(T), null));
 
+    public void AddArray<T>(DbParameterCollection parameters, T[] values)
+        where T : notnull =>
+        _parameters.Add(
+            new BoundParameter(
+                typeof(T[]),
+                string.Join(
+                    ",",
+                    System.Linq.Enumerable.Select(values, value =>
+                        string.Create(CultureInfo.InvariantCulture, $"{value}")
+                    )
+                )
+            )
+        );
+
     /// <summary>The parameters in binding order: <c>Type:value</c>, or <c>Type:NULL</c> for AddNull.</summary>
     public override string ToString() => string.Join(" | ", _parameters);
 }

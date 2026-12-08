@@ -27,6 +27,16 @@ internal abstract class EntityModel
         PersistenceName = persistenceName;
         Shape = shape;
         Associations = associations;
+
+        foreach (var edge in associations.OneToMany)
+        {
+            if (edge.Field.EntityType != entityType || edge.Field.ChildType != edge.Child)
+            {
+                throw new InvalidOperationException(
+                    $"The field reader of the collection '{edge.Collection}' of entity '{entityName}' reads '{edge.Field.EntityType}' and '{edge.Field.ChildType}': it must read the owner and the child of its edge."
+                );
+            }
+        }
     }
 
     /// <summary>The entity type; the references of other models name their targets by it.</summary>
@@ -174,6 +184,7 @@ internal sealed class EntityModel<TEntity, TId, TSnapshot, TPersistence> : Entit
         Associations.HasCollections
             ? new CollectionSupport(
                 statements.CollectionSelects,
+                statements.CollectionArraySelects,
                 new CollectionOwnerKey<TEntity, TId, TSnapshot, TPersistence, TOwnership>(ownership)
             )
             : null;

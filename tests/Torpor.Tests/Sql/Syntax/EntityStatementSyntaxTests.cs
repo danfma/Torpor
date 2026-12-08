@@ -65,6 +65,28 @@ public sealed class EntityStatementSyntaxTests
     }
 
     [Test]
+    public async Task SelectsEveryColumnByAnArrayOfColumnValues()
+    {
+        await Assert
+            .That(
+                Renderer.Render(new EntityStatementSyntax(OrderLines).SelectByColumnIn("order_id"))
+            )
+            .IsEqualTo(
+                "SELECT \"line\", \"qty\", \"order_id\" FROM \"order_lines\" WHERE \"order_id\" = ANY($1)"
+            );
+    }
+
+    [Test]
+    public async Task SelectsEveryColumnByAnArrayOfKeysOfASchemaQualifiedTable()
+    {
+        var shape = EntityShape.Create(TableName.From("sales", "orders"), ["id", "total"], ["id"]);
+
+        await Assert
+            .That(Renderer.Render(new EntityStatementSyntax(shape).SelectByKeys()))
+            .IsEqualTo("SELECT \"id\", \"total\" FROM \"sales\".\"orders\" WHERE \"id\" = ANY($1)");
+    }
+
+    [Test]
     public async Task InsertsEveryColumnInOrdinalOrder()
     {
         await Assert

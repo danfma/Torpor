@@ -15,4 +15,7 @@ internal sealed class FailingBinder : IParameterBinder
 
     public void AddNull<T>(DbParameterCollection parameters)
         where T : notnull => throw new InvalidOperationException("Injected bind failure.");
+
+    public void AddArray<T>(DbParameterCollection parameters, T[] values)
+        where T : notnull => throw new InvalidOperationException("Injected bind failure.");
 }

@@ -8,7 +8,8 @@ namespace Torpor.Benchmarks.Database;
 
 /// <summary>
 /// The one PostgreSQL database every library reads and writes: the Ordering <c>orders</c> table,
-/// created from <see cref="OrderingSchema"/> and filled with <see cref="SeedOrders.Count"/> rows.
+/// created from <see cref="OrderingSchema"/> and filled with <see cref="SeedOrders.Count"/> rows, plus the
+/// customers and lines of <see cref="SeedChildren"/>.
 /// </summary>
 public static class BenchmarkDatabase
 {
@@ -56,16 +57,26 @@ public static class BenchmarkDatabase
         await using var connection = await dataSource.OpenConnectionAsync();
         await using var transaction = await connection.BeginTransactionAsync();
 
-        await using (var truncate = new NpgsqlCommand("TRUNCATE orders", connection, transaction))
+        await using (
+            var truncate = new NpgsqlCommand(
+                "TRUNCATE order_lines, orders, customers",
+                connection,
+                transaction
+            )
+        )
         {
             await truncate.ExecuteNonQueryAsync();
         }
 
         await SeedOrders.InsertAsync(connection);
+        await SeedChildren.InsertAsync(connection);
         await transaction.CommitAsync();
 
-        await using var analyze = dataSource.CreateCommand("VACUUM ANALYZE orders");
+        foreach (var table in new[] { "orders", "order_lines", "customers" })
+        {
+            await using var analyze = dataSource.CreateCommand($"VACUUM ANALYZE {table}");
 
-        await analyze.ExecuteNonQueryAsync();
+            await analyze.ExecuteNonQueryAsync();
+        }
     }
 }

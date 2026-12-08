@@ -13,6 +13,7 @@ internal sealed class TenantBasketMapping : ClassMapping<TenantBasket>
         ManyToOne<GlobalLookup?, int>("_lookup");
         OneToMany<TenantItem>("_items")
             .Inverse("_basket")
+            .BatchSize(3)
             .Cascade(Cascade.All | Cascade.DeleteOrphans);
     }
 }

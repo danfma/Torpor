@@ -576,6 +576,7 @@ internal sealed class MappingReader
         var inverse = (string?)null;
         var inverseAttempted = false;
         var cascade = 0;
+        var batchSize = 1;
 
         foreach (var modifier in modifiers)
         {
@@ -589,6 +590,11 @@ internal sealed class MappingReader
 
                 case TorporNames.Cascade:
                     cascade = CascadeOf(modifier, fieldName) ?? cascade;
+
+                    break;
+
+                case TorporNames.BatchSize:
+                    batchSize = BatchSizeOf(modifier, fieldName) ?? batchSize;
 
                     break;
 
@@ -623,7 +629,8 @@ internal sealed class MappingReader
                 TypeDisplay.Readable(child),
                 inverse,
                 cascade,
-                SourceSpan.Of(root.Call)
+                SourceSpan.Of(root.Call),
+                batchSize
             )
         );
     }
@@ -661,6 +668,25 @@ internal sealed class MappingReader
         }
 
         Report(MappingDiagnostics.CollectionCascadeNotConstant, modifier.Call, collection);
+
+        return null;
+    }
+
+    /// <summary>The size of a <c>BatchSize</c> call; none (reported, TORP0059) when it is not a constant of at least 1.</summary>
+    private int? BatchSizeOf(DslCall modifier, string collection)
+    {
+        var argument = DslArgument.For(modifier.Call, modifier.Method, TorporNames.SizeParameter);
+
+        var constant = argument is null
+            ? default
+            : _model.GetConstantValue(argument, _cancellation);
+
+        if (constant is { HasValue: true, Value: int size and >= 1 })
+        {
+            return size;
+        }
+
+        Report(MappingDiagnostics.BatchSizeNotConstant, modifier.Call, collection);
 
         return null;
     }

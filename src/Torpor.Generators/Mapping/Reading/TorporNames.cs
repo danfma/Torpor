@@ -33,6 +33,8 @@ internal static class TorporNames
 
     public const string Cascade = "Cascade";
 
+    public const string BatchSize = "BatchSize";
+
     public const string Column = "Column";
 
     public const string ConvertedBy = "ConvertedBy";
@@ -58,6 +60,9 @@ internal static class TorporNames
 
     /// <summary>Parameter of <c>Inverse</c>.</summary>
     public const string ChildFieldParameter = "childField";
+
+    /// <summary>Parameter of <c>BatchSize</c>.</summary>
+    public const string SizeParameter = "size";
 
     /// <summary>Parameter of <c>Cascade</c>.</summary>
     public const string StylesParameter = "styles";

@@ -199,7 +199,19 @@ public sealed class TenantCatalogGuardsTests
         public static EntityAssociations Edges =>
             EntityAssociations.Create(
                 [],
-                [new(typeof(Widget), "owner_id", Cascade.All, "_children")]
+                [
+                    new(
+                        typeof(Widget),
+                        "owner_id",
+                        Cascade.All,
+                        "_children",
+                        Torpor.Sessions.Associations.BatchSize.One,
+                        Torpor.Sessions.Associations.CollectionFieldReader.For<
+                            TenantWidget,
+                            Widget
+                        >(static _ => new System.Collections.Generic.List<Widget>())
+                    ),
+                ]
             );
     }
 

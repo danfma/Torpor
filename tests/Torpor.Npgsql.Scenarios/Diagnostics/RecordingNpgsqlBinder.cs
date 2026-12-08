@@ -33,6 +33,13 @@ internal sealed class RecordingNpgsqlBinder : IParameterBinder
         Record(parameters);
     }
 
+    public void AddArray<T>(DbParameterCollection parameters, T[] values)
+        where T : notnull
+    {
+        NpgsqlParameterBinder.Instance.AddArray(parameters, values);
+        Record(parameters);
+    }
+
     private void Record(DbParameterCollection parameters) =>
         _parameters.Add((NpgsqlParameter)parameters[parameters.Count - 1]);
 }

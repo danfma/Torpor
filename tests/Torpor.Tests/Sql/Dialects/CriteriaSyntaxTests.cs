@@ -26,6 +26,7 @@ public sealed class CriteriaSyntaxTests
                 IsNotNull.Of(column),
                 FalsePredicate.Create(),
                 InPredicate.Of(column, [parameter, ParameterReference.At(1)]),
+                InArrayPredicate.Of(column, parameter),
             ];
 
         var expected = (string[])
@@ -40,6 +41,7 @@ public sealed class CriteriaSyntaxTests
                 "\"no\"\"tes\" IS NOT NULL",
                 "FALSE",
                 "\"no\"\"tes\" IN ($1, $2)",
+                "\"no\"\"tes\" = ANY($1)",
             ];
 
         for (var i = 0; i < nodes.Length; i++)
@@ -128,6 +130,10 @@ public sealed class CriteriaSyntaxTests
         await Assert.That(() => DescendingOrder.Of(null!)).Throws<ArgumentNullException>();
         await Assert.That(() => Disjunction.Of([term])).Throws<ArgumentException>();
         await Assert.That(() => InPredicate.Of(column, [])).Throws<ArgumentException>();
+        await Assert
+            .That(() => InArrayPredicate.Of(null!, ParameterReference.At(0)))
+            .Throws<ArgumentNullException>();
+        await Assert.That(() => InArrayPredicate.Of(column, null!)).Throws<ArgumentNullException>();
         await Assert.That(() => CountStatement.From(default, null)).Throws<ArgumentException>();
         var terms = new SqlExpression[] { term, term };
         var group = Disjunction.Of(terms);

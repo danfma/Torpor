@@ -20,7 +20,7 @@ namespace Torpor.Npgsql;
 /// <list type="bullet">
 /// <item><description><c>EnableTransportSecurity()</c> to connect with TLS (any <c>SSL Mode</c> other than <c>Disable</c>);</description></item>
 /// <item><description><c>EnableIntegratedSecurity()</c> for GSS or SSPI authentication;</description></item>
-/// <item><description>an opt-in such as <c>EnableArrays()</c> only when a converter's provider type needs it.</description></item>
+/// <item><description><c>EnableArrays()</c>: required when a mapping declares <c>BatchSize</c> (and when a query uses <c>Fetch</c>), because those loads bind their keys as one array parameter; without it a load of two or more keys fails with an <see cref="System.InvalidOperationException"/> that names the array. Other opt-ins only when a converter's provider type needs them.</description></item>
 /// </list>
 /// <para>
 /// The data source belongs to the caller: dispose it after the last session. Npgsql writes a

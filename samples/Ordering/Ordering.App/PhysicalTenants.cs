@@ -130,7 +130,9 @@ internal sealed class PhysicalTenants : IAsyncDisposable
             {
                 Database = _database,
             }.ConnectionString
-        ).Build();
+        )
+            .EnableArrays()
+            .Build();
 
         _tenants.Add(new PhysicalTenant("database", pool, _database, null));
 

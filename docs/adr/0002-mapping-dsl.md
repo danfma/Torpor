@@ -89,6 +89,7 @@ public sealed class OrderMapping : ClassMapping<Order>
 | TORP0056 | A generated version (`Generated(VersionGeneration.Always)`) is a non-nullable `uint` on the column `xmin` (added 2026-12-08, [ADR-0016](0016-database-generated-version.md)) |
 | TORP0057 | A PostgreSQL system column (`xmin`, `xmax`, `cmin`, `cmax`, `ctid`, `tableoid`) is mapped only as a generated version, never as a column Torpor writes (added 2026-12-08, [ADR-0016](0016-database-generated-version.md)) |
 | TORP0058 | The argument of `Generated` is a compile-time constant of `VersionGeneration` with a defined value (added 2026-12-08, [ADR-0016](0016-database-generated-version.md)) |
+| TORP0059 | The argument of `OneToMany(...).BatchSize` is a compile-time constant `int` of at least 1 (added 2026-12-08, [ADR-0017](0017-fetch-strategies.md)) |
 
 TORP0020 is the only non-blocking rule of a mapping. Every other per-mapping diagnostic rejects the
 mapping it belongs to and nothing is generated. TORP0023 is different: it belongs to the registry
