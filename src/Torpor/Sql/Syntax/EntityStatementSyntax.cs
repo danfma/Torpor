@@ -24,6 +24,10 @@ namespace Torpor.Sql.Syntax;
 /// it binds the changed columns, the key and the current version. Both return the version.
 /// </para>
 /// <para>
+/// A shape with an owner key column (ADR-0019) adds one parameter to the insert, after every mapped
+/// column's, and one column to the array select of its collection; update and delete never name it.
+/// </para>
+/// <para>
 /// Tenant metadata adds the ownership predicate after the key and optional current version.
 /// Collection selects bind ownership after their owner key. The core must bind the canonical
 /// tenant value in this trailing slot; generated entity binders do not own that parameter.
@@ -67,11 +71,15 @@ internal sealed class EntityStatementSyntax
 
     /// <summary>Builds the statement that loads the rows whose column equals any element of one array parameter.</summary>
     /// <param name="column">The column compared with the array.</param>
-    /// <returns>The select of every column, in ordinal order; the array is the first parameter, the tenant (if any) the second.</returns>
+    /// <returns>
+    /// The select of every column, in ordinal order, and, when <paramref name="column"/> is the owner key
+    /// column of the shape (ADR-0019), that column last, so the loader can stitch each row to its owner;
+    /// the array is the first parameter, the tenant (if any) the second.
+    /// </returns>
     public SelectStatement SelectByColumnIn(string column) =>
         SelectStatement.From(
             _shape.Table,
-            _columns,
+            SelectedColumns(column),
             WithTenant(
                 InArrayPredicate.Of(ColumnReference.Named(column), ParameterReference.At(0)),
                 1
@@ -96,11 +104,12 @@ internal sealed class EntityStatementSyntax
     /// <summary>Builds the statement that inserts one row with every column.</summary>
     /// <returns>
     /// The insert of every column, in ordinal order; for a generated version (ADR-0016) every column
-    /// but the version, which the statement returns.
+    /// but the version, which the statement returns. A shape with an owner key column (ADR-0019) adds
+    /// it last, with the parameter after the last mapped column's.
     /// </returns>
     public InsertStatement Insert()
     {
-        var columns = _shape.IsVersionGenerated ? ColumnsWithoutVersion() : _columns;
+        var columns = InsertColumns();
         var values = new SqlExpression[columns.Length];
 
         for (var i = 0; i < values.Length; i++)
@@ -194,6 +203,16 @@ internal sealed class EntityStatementSyntax
     public DeleteStatement Delete() =>
         DeleteStatement.From(_shape.Table, RowCondition(firstParameter: 0));
 
+    /// <summary>The columns an insert names: the mapped ones but a generated version, then the owner key (ADR-0019).</summary>
+    private ColumnReference[] InsertColumns()
+    {
+        var mapped = _shape.IsVersionGenerated ? ColumnsWithoutVersion() : _columns;
+
+        return _shape.OwnerKeyColumn is { } ownerKey
+            ? [.. mapped, ColumnReference.Named(ownerKey)]
+            : mapped;
+    }
+
     /// <summary>Every column but the generated version, in ordinal order.</summary>
     private ColumnReference[] ColumnsWithoutVersion()
     {
@@ -278,6 +297,20 @@ internal sealed class EntityStatementSyntax
         _shape.IsTenantScoped
             ? Conjunction.Of([condition, ColumnEquality(_shape.TenantOrdinal, parameter)])
             : condition;
+
+    /// <summary>The columns the select by <paramref name="column"/> reads: the mapped ones, and the owner key last when that is the column.</summary>
+    private ColumnReference[] SelectedColumns(string column)
+    {
+        if (
+            _shape.OwnerKeyColumn is not { } ownerKey
+            || !string.Equals(ownerKey, column, StringComparison.Ordinal)
+        )
+        {
+            return _columns;
+        }
+
+        return [.. _columns, ColumnReference.Named(ownerKey)];
+    }
 
     private Equality ColumnEquality(int ordinal, int parameter) =>
         Equality.Of(_columns[ordinal], ParameterReference.At(parameter));

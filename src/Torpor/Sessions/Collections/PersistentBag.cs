@@ -221,6 +221,8 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
     /// </summary>
     private void Fill(List<T> rows)
     {
+        _loader.LinkLoaded(rows, _owner);
+
         if (_loader.KeepsSnapshot)
         {
             _snapshot = Copy(rows);

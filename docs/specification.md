@@ -266,6 +266,13 @@ through the AST ([ADR-0006](adr/0006-query-runtime-contract.md), Decisions 1 and
   memory through `IdentityMap<TEntity, TId>`, so `Take`/`Skip` pagination stays exact in the
   database.
 
+> A collection can own its key column ([ADR-0019](adr/0019-unidirectional-one-to-many.md)):
+> `OneToMany<T>(field).Key("parent_id").Cascade(Cascade.All | Cascade.DeleteOrphans)` maps a child
+> that has no member for its parent. Its INSERT carries the parent's key (one statement, never a
+> NULL-then-UPDATE), removal from the collection deletes the row, and a child cannot change owner.
+> The same ADR makes every UPDATE and DELETE check its affected rows (`StaleObjectStateException`
+> when none), versioned or not.
+
 > Superseded by [ADR-0017](adr/0017-fetch-strategies.md): a lazy collection with
 > `OneToMany(...).BatchSize(n)` loads up to n bags with one `fk = ANY($1)` statement (shipped);
 > query-level `Fetch` loads collections and references with a second statement keyed by the

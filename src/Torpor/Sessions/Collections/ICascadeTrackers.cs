@@ -3,14 +3,29 @@ namespace Torpor.Sessions.Collections;
 /// <summary>What the cascade pass needs of the session's trackers: which of them own collections, and the members of a child type.</summary>
 internal interface ICascadeTrackers
 {
-    /// <summary>Gets whether any tracker owns collections, so a flush needs a cascade pass.</summary>
-    bool HasCollectionOwners { get; }
+    /// <summary>
+    /// Gets whether a flush needs a cascade pass: a tracker owns collections, or one is the child of
+    /// a key-owning collection and must be linked to its owner.
+    /// </summary>
+    bool NeedsCascadePass { get; }
 
     /// <summary>Finds or creates the tracker of a child entity.</summary>
     /// <typeparam name="TChild">The child entity.</typeparam>
     /// <returns>The tracker's cascade view.</returns>
     ICascadeMembers<TChild> MembersOf<TChild>()
         where TChild : class;
+
+    /// <summary>Finds or creates the tracker of the child of a key-owning collection (ADR-0019), as the port that links it to its owner.</summary>
+    /// <typeparam name="TChild">The child entity.</typeparam>
+    /// <returns>The tracker's owner links.</returns>
+    IOwnerLinks<TChild> OwnerLinksOf<TChild>()
+        where TChild : class;
+
+    /// <summary>Forgets the owner of every new child, which the pass about to run links again.</summary>
+    void ResetNewOwnerLinks();
+
+    /// <summary>Refuses a new child of a key-owning collection that no owner's collection holds (ADR-0019), once the pass has linked every member.</summary>
+    void VerifyOwnerLinks();
 
     /// <summary>Runs one round of the pass: every tracker that owns collections visits its entities.</summary>
     /// <param name="pass">The pass the entities hand their collections to.</param>

@@ -67,23 +67,24 @@ internal abstract class EntityTracker
     );
 
     /// <summary>
-    /// Gets whether the entity type has a version (ADR-0010), so its updates and deletes check the rows
-    /// they affect. A flush that may write such a type goes through the implicit transaction, so a
-    /// stale write can be rolled back.
+    /// Gets whether the entity type is the child of a key-owning collection (ADR-0019): its new
+    /// entries must be linked to an owner before the flush writes anything.
     /// </summary>
-    public virtual bool HasCheckedRows => false;
+    public virtual bool IsOwnedChild => false;
+
+    /// <summary>Throws when a new entry of a key-owning collection's child is in no owner's collection; does nothing for any other type.</summary>
+    /// <exception cref="InvalidOperationException">A new child has no owner.</exception>
+    public virtual void VerifyOwnerLinks() { }
 
     /// <summary>
-    /// Tells whether the execution must look at the rows a write affected: the entity type is
-    /// versioned and the write is an update or a delete (ADR-0010, Decision 3).
+    /// Forgets the owner of every new entry, so the next cascade pass links again the children that
+    /// are still in a collection (a failed flush leaves new children linked by a pass whose flush wrote nothing).
     /// </summary>
-    /// <param name="kind">The kind of the write.</param>
-    /// <returns><see langword="true"/> if <see cref="VerifyAffected"/> can throw for this kind.</returns>
-    public virtual bool ChecksRows(WriteKind kind) => false;
+    public virtual void ResetNewOwnerLinks() { }
 
     /// <summary>
     /// Throws <see cref="StaleObjectStateException"/> when a write the execution sent affected no row
-    /// and <see cref="ChecksRows"/> holds for it, and an <see cref="InvalidOperationException"/> when
+    /// and <see cref="WriteKindExtensions.ChecksRows"/> holds for it, and an <see cref="InvalidOperationException"/> when
     /// the provider reported no row count (a negative one) for such a write; otherwise does nothing.
     /// </summary>
     /// <param name="write">The write that was sent.</param>
@@ -157,7 +158,8 @@ internal abstract class EntityTracker
 internal abstract class EntityTracker<TEntity>
     : EntityTracker,
         IEntityStaging,
-        ICascadeMembers<TEntity>
+        ICascadeMembers<TEntity>,
+        IOwnerLinks<TEntity>
     where TEntity : class
 {
     protected EntityTracker(int flushRank)
@@ -214,6 +216,23 @@ internal abstract class EntityTracker<TEntity>
 
     /// <summary>Verifies collection ownership without admitting or filling the member.</summary>
     public abstract void EnsureMembership(TEntity entity, string operation);
+
+    /// <inheritdoc />
+    public abstract object? OwnerOf(TEntity entity);
+
+    /// <inheritdoc />
+    public abstract object IdentifierOf(TEntity entity);
+
+    /// <inheritdoc />
+    public abstract bool WasDeletedUnseen(TEntity entity);
+
+    /// <inheritdoc />
+    public abstract bool TryLinkOwner(
+        TEntity entity,
+        object owner,
+        ICollectionOwnerKey key,
+        out object? linked
+    );
 
     /// <summary>
     /// Turns a query row into an entity (ADR-0006, Decision 8). It reads the key once and probes the
@@ -383,9 +402,10 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
     private readonly AssociationLoaders _loaders;
     private readonly EntityEntryTable<TEntity, TId, TSnapshot> _entries = new();
     private readonly bool _hasCollections = TPersistence.Associations.HasCollections;
-    private readonly bool _isVersioned = TPersistence.Shape.IsVersioned;
     private readonly bool _isVersionGenerated = TPersistence.Shape.IsVersionGenerated;
 
+    private OwnerLinks _links;
+    private int _ownerLinkWalks;
     private StagedEntities<TEntity, TId, TSnapshot>? _staged;
     private int _pendingWrites;
     private int _verifiedEntries;
@@ -408,7 +428,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
             loaders.BindOwners(this);
         }
 
-        if (TPersistence.Shape.IsTenantScoped != ownership.ChecksRows)
+        if (TPersistence.Shape.IsTenantScoped != ownership.HasTenantPredicate)
         {
             throw new InvalidOperationException(
                 "A tenant-scoped shape requires an ownership tracker."
@@ -418,19 +438,20 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
 
     public override bool HasCollections => _hasCollections;
 
-    public override bool HasCheckedRows => _isVersioned || _ownership.ChecksRows;
+    public override bool IsOwnedChild => _statements.OwnerKey is not null;
 
-    public override bool RequiresMembershipVerification => _ownership.ChecksRows;
+    /// <summary>Gets how many times a pass walked the entries to reset or verify owner links.</summary>
+    internal int OwnerLinkWalks => _ownerLinkWalks;
+
+    public override bool RequiresMembershipVerification => _ownership.HasTenantPredicate;
 
     public override AssociationLoaders Loaders => _loaders;
 
     public override void BindTenant(ParameterSink sink) => _ownership.Bind(sink);
 
-    public override bool ChecksRows(WriteKind kind) => HasCheckedRows && kind != WriteKind.Insert;
-
     public override void VerifyAffected(in PendingWrite write, int affected)
     {
-        if (!ChecksRows(write.Kind))
+        if (!write.Kind.ChecksRows())
         {
             return;
         }
@@ -438,7 +459,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
         if (affected < 0)
         {
             throw new InvalidOperationException(
-                $"The database provider did not report the rows affected by the write of {typeof(TEntity)}, so its tenant or version cannot be checked. A provider must report affected rows for a checked type (DatabaseProvider)."
+                $"The database provider did not report the rows affected by the write of {typeof(TEntity)}, so the write cannot be checked. A provider must report the affected rows of every update and delete (DatabaseProvider)."
             );
         }
 
@@ -758,13 +779,86 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
     public override void EnsureMembership(TEntity entity, string operation) =>
         _ownership.Ensure(entity, TenantAssignment.Verify, operation);
 
+    public override object? OwnerOf(TEntity entity) =>
+        TryFindTracked(entity, out var index) ? _links.OwnerOf(index) : null;
+
+    public override object IdentifierOf(TEntity entity) => TPersistence.IdOf(entity);
+
+    public override bool WasDeletedUnseen(TEntity entity) =>
+        TryFindTracked(entity, out var index) && _entries.IsUnseen(index);
+
+    public override bool TryLinkOwner(
+        TEntity entity,
+        object owner,
+        ICollectionOwnerKey key,
+        out object? linked
+    )
+    {
+        linked = null;
+
+        if (TryFindTracked(entity, out var index))
+        {
+            return _links.TryLink(index, owner, key, out linked);
+        }
+
+        // Tracked under the identifier it had: refuse rather than leave it without an owner.
+        ThrowIfAlteredInstance(entity, TPersistence.IdOf(entity));
+
+        return true;
+    }
+
+    public override void ResetNewOwnerLinks()
+    {
+        if (_statements.OwnerKey is null || _entries.NewCount == 0)
+        {
+            return;
+        }
+
+        _ownerLinkWalks++;
+
+        for (var index = 0; index < _entries.Count; index++)
+        {
+            if (_entries.StateAt(index) is EntryState.New)
+            {
+                _links.Clear(index);
+            }
+        }
+    }
+
+    public override void VerifyOwnerLinks()
+    {
+        if (_statements.OwnerKey is not { } edge || _entries.NewCount == 0)
+        {
+            return;
+        }
+
+        _ownerLinkWalks++;
+
+        for (var index = 0; index < _entries.Count; index++)
+        {
+            if (_entries.StateAt(index) is EntryState.New && _links.OwnerOf(index) is null)
+            {
+                throw UnownedChild(index, edge);
+            }
+        }
+    }
+
+    private InvalidOperationException UnownedChild(int index, OwnerKeyEdge edge) =>
+        new(
+            $"'{typeof(TEntity).Name}' with identifier '{_entries.IdAt(index)}' is a child of the collection {edge.Owner}.{edge.Collection}, which owns its NOT NULL key '{edge.Column}', but it is in no {edge.Owner}'s collection: add it to its owner's collection."
+        );
+
+    private bool TryFindTracked(TEntity entity, out int index) =>
+        _entries.TryFindIndex(TPersistence.IdOf(entity), out index)
+        && ReferenceEquals(_entries.EntityAt(index), entity);
+
     public override void BeginFlush() => _verifiedEntries = 0;
 
     public override void VerifyOwnership() => VerifyOwnershipThrough(_entries.Count);
 
     private void VerifyOwnershipThrough(int count)
     {
-        if (!_ownership.ChecksRows)
+        if (!_ownership.HasTenantPredicate)
         {
             return;
         }
@@ -878,6 +972,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
         {
             case WriteKind.Insert:
                 TPersistence.BindInsert(entity, sink);
+                BindOwnerKey(write.Index, sink);
 
                 return _statements.Insert;
             case WriteKind.Update:
@@ -899,6 +994,15 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
                     write.Kind,
                     "Unknown write kind."
                 );
+        }
+    }
+
+    /// <summary>Appends the owner's key to the insert of a key-owning collection's child (ADR-0019), after every mapped column.</summary>
+    private void BindOwnerKey(int index, ParameterSink sink)
+    {
+        if (_statements.OwnerKey is { } edge && !_links.TryBind(index, sink))
+        {
+            throw UnownedChild(index, edge);
         }
     }
 
@@ -927,6 +1031,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
                     break;
                 case EntryState.Deleting:
                     _entries.Forget(index);
+                    _links.Clear(index);
                     _pendingWrites--;
 
                     break;
@@ -1208,6 +1313,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
         }
 
         _entries.Forget(index);
+        _links.Clear(index);
 
         return true;
     }

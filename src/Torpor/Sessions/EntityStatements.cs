@@ -35,9 +35,11 @@ internal sealed class EntityStatements
         EntityShape shape,
         ISqlDialect dialect,
         PlaceholderStyle placeholders,
-        ReadOnlySpan<ChildSelection> collections = default
+        ReadOnlySpan<ChildSelection> collections = default,
+        OwnerKeyEdge? ownerKey = null
     )
     {
+        OwnerKey = ownerKey;
         _syntax = new EntityStatementSyntax(shape);
         _renderer = new SqlRenderer(dialect, placeholders);
         SelectById = _renderer.Render(_syntax.SelectById());
@@ -46,6 +48,12 @@ internal sealed class EntityStatements
         CollectionSelects = RenderCollections(collections, array: false);
         CollectionArraySelects = RenderCollections(collections, array: true);
     }
+
+    /// <summary>
+    /// Gets the key-owning collection the entity is the child of (ADR-0019), whose key its
+    /// <c>INSERT</c> carries; <see langword="null"/> for any other entity.
+    /// </summary>
+    public OwnerKeyEdge? OwnerKey { get; }
 
     /// <summary>Gets the statement that loads one row by its key.</summary>
     public string SelectById { get; }

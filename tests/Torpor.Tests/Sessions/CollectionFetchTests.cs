@@ -72,6 +72,8 @@ public sealed class CollectionFetchTests
     {
         public void Bind(object owner, ParameterSink sink) => sink.Add(1);
 
+        public void BindForInsert(object owner, ParameterSink sink) => sink.Add(1);
+
         public object Identify(object owner) => 1;
     }
 }

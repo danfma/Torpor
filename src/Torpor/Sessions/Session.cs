@@ -770,8 +770,8 @@ internal sealed class Session
 
     /// <summary>
     /// Describes the flush for <see cref="WriteExecutionFactory"/>. The lookahead for a checked write
-    /// runs only when it can matter: several writes, no transaction yet, a checked tracker and a
-    /// provider whose factory would pick an atomic batch.
+    /// (an update or a delete, ADR-0019) runs only when it can matter: several writes, no transaction
+    /// yet and a provider whose factory would pick an atomic batch.
     /// </summary>
     private FlushProfile ProfileOf(
         in PendingWriteCursor writes,
@@ -783,10 +783,7 @@ internal sealed class Session
         var inTransaction = intoImplicitTransaction || _transaction is not null;
 
         var mayHaveCheckedWrite =
-            several
-            && !inTransaction
-            && _writeExecutions.NeedsCheckedWriteLookahead
-            && _trackers.HasCheckedRows;
+            several && !inTransaction && _writeExecutions.NeedsCheckedWriteLookahead;
 
         return new FlushProfile(
             Several: several,
@@ -796,9 +793,9 @@ internal sealed class Session
         );
     }
 
-    /// <summary>Whether the flush has a checked update or delete, the first write included.</summary>
+    /// <summary>Whether the flush has an update or a delete, the first write included (every one is checked, ADR-0019).</summary>
     private static bool HasCheckedWrite(in PendingWriteCursor writes, in PendingWrite first) =>
-        first.Tracker.ChecksRows(first.Kind) || writes.HasCheckedWrite();
+        first.Kind.ChecksRows() || writes.HasCheckedWrite();
 
     /// <summary>
     /// The collection cascade pass of a flush (ADR-0009, Decision 5), before the statement guard is
@@ -807,7 +804,7 @@ internal sealed class Session
     /// </summary>
     private void CascadeCollections()
     {
-        if (_trackers.HasCollectionOwners)
+        if (_trackers.NeedsCascadePass)
         {
             CascadePass.Run();
         }
@@ -815,7 +812,7 @@ internal sealed class Session
 
     /// <summary>The cascade pass of a flush, asynchronously; see <see cref="CascadeCollections"/>.</summary>
     private ValueTask CascadeCollectionsAsync(CancellationToken cancellationToken) =>
-        _trackers.HasCollectionOwners
+        _trackers.NeedsCascadePass
             ? CascadePass.RunAsync(cancellationToken)
             : ValueTask.CompletedTask;
 
@@ -852,6 +849,8 @@ internal sealed class Session
         CallStaging? staging,
         CancellationToken cancellationToken
     ) => Children.FetchChildrenAsync<TChild>(request, staging, cancellationToken);
+
+    IOwnerLinks<TChild> ICollectionSource.OwnerLinksOf<TChild>() => _trackers.For<TChild>();
 
     void ICollectionSource.EnsureChild<TChild>(TChild child) =>
         _trackers.For<TChild>().EnsureMembership(child, TenantOperations.QueuedMembership);

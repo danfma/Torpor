@@ -1,3 +1,5 @@
+using Torpor.Sessions.Collections;
+
 namespace Torpor.Sessions.Loading;
 
 /// <summary>The statements of a collection edge a fetch uses, and the owner's key that binds them.</summary>

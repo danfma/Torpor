@@ -139,23 +139,37 @@ public sealed class TenantMembershipTests
 
     private sealed class Members(EntityTracker<TenantWidget, int> tracker) : ICascadeTrackers
     {
-        public bool HasCollectionOwners => true;
+        public bool NeedsCascadePass => true;
 
         public ICascadeMembers<TChild> MembersOf<TChild>()
             where TChild : class => (ICascadeMembers<TChild>)(object)tracker;
 
         public void CascadeCollections(CollectionCascadePass pass) { }
+
+        public void VerifyOwnerLinks() { }
+
+        public void ResetNewOwnerLinks() { }
+
+        public IOwnerLinks<TChild> OwnerLinksOf<TChild>()
+            where TChild : class => throw new InvalidOperationException("Unexpected owner links.");
     }
 
     private sealed class GlobalMembers : ICascadeTrackers, ICascadeMembers<object>
     {
-        public bool HasCollectionOwners => true;
+        public bool NeedsCascadePass => true;
         public bool RequiresMembershipVerification => false;
 
         public ICascadeMembers<TChild> MembersOf<TChild>()
             where TChild : class => (ICascadeMembers<TChild>)(object)this;
 
         public void CascadeCollections(CollectionCascadePass pass) { }
+
+        public void VerifyOwnerLinks() { }
+
+        public void ResetNewOwnerLinks() { }
+
+        public IOwnerLinks<TChild> OwnerLinksOf<TChild>()
+            where TChild : class => throw new InvalidOperationException("Unexpected owner links.");
 
         public EntityStanding StandingOf(object entity) =>
             throw new InvalidOperationException("Unexpected standing probe.");

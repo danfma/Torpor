@@ -144,7 +144,7 @@ internal sealed class CompiledCatalog
         VerifyAssociationOwnership(registrations);
 
         var ranks = FlushRanks.Of(registrations);
-        var collections = CollectionEdges.Of(registrations);
+        var edges = CollectionEdges.Of(registrations);
         var entities = new CompiledEntity?[registrations.Length];
 
         for (var index = 0; index < registrations.Length; index++)
@@ -154,10 +154,11 @@ internal sealed class CompiledCatalog
                 entities[index] = new CompiledEntity(
                     model,
                     new EntityStatements(
-                        model.Shape,
+                        edges.OwnerKeys[index]?.Shape ?? model.Shape,
                         provider.Dialect,
                         provider.Binder.Placeholders,
-                        collections[index]
+                        edges.Selections[index],
+                        edges.OwnerKeys[index]
                     ),
                     ranks[index]
                 );

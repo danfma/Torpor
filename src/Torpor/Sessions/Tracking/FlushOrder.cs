@@ -40,6 +40,7 @@ internal sealed class FlushOrder
     private readonly List<EntityTracker> _trackers = [];
 
     private List<EntityTracker>? _collectionOwners;
+    private List<EntityTracker>? _ownedChildren;
 
     /// <summary>Gets the number of trackers.</summary>
     public int Count => _trackers.Count;
@@ -47,8 +48,8 @@ internal sealed class FlushOrder
     /// <summary>Gets the number of trackers whose entity type owns collections (ADR-0009, Decision 5).</summary>
     public int CollectionOwnerCount => _collectionOwners?.Count ?? 0;
 
-    /// <summary>Gets whether any tracker checks affected rows for version or tenant ownership.</summary>
-    public bool HasCheckedRows { get; private set; }
+    /// <summary>Gets the number of trackers whose entity type is the child of a key-owning collection (ADR-0019).</summary>
+    public int OwnedChildCount => _ownedChildren?.Count ?? 0;
 
     /// <summary>Gets whether any tracker has a database-generated version (ADR-0016), so a flush reads the versions its writes return.</summary>
     public bool HasGeneratedVersions { get; private set; }
@@ -68,14 +69,23 @@ internal sealed class FlushOrder
         }
 
         _trackers.Insert(position, tracker);
-        HasCheckedRows |= tracker.HasCheckedRows;
         HasGeneratedVersions |= tracker.HasGeneratedVersion;
 
         if (tracker.HasCollections)
         {
             (_collectionOwners ??= []).Add(tracker);
         }
+
+        if (tracker.IsOwnedChild)
+        {
+            (_ownedChildren ??= []).Add(tracker);
+        }
     }
+
+    /// <summary>Gets a tracker whose entity type is the child of a key-owning collection.</summary>
+    /// <param name="position">The position, below <see cref="OwnedChildCount"/>.</param>
+    /// <returns>The tracker.</returns>
+    public EntityTracker OwnedChildAt(int position) => _ownedChildren![position];
 
     /// <summary>
     /// Gets a tracker whose entity type owns collections. The cascade pass walks these by position,

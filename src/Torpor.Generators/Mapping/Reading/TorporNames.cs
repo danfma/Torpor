@@ -31,6 +31,11 @@ internal static class TorporNames
 
     public const string Inverse = "Inverse";
 
+    public const string Key = "Key";
+
+    /// <summary>Parameter of <c>Key</c>.</summary>
+    public const string ColumnParameter = "column";
+
     public const string Cascade = "Cascade";
 
     public const string BatchSize = "BatchSize";
