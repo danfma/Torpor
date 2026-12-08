@@ -145,6 +145,7 @@ internal sealed class CompiledCatalog
 
         var ranks = FlushRanks.Of(registrations);
         var collections = CollectionEdges.Of(registrations);
+        var ownerKeys = CollectionEdges.OwnerKeys(registrations);
         var entities = new CompiledEntity?[registrations.Length];
 
         for (var index = 0; index < registrations.Length; index++)
@@ -154,7 +155,9 @@ internal sealed class CompiledCatalog
                 entities[index] = new CompiledEntity(
                     model,
                     new EntityStatements(
-                        model.Shape,
+                        ownerKeys[index] is { } ownerKey
+                            ? model.Shape.WithOwnerKey(ownerKey)
+                            : model.Shape,
                         provider.Dialect,
                         provider.Binder.Placeholders,
                         collections[index]

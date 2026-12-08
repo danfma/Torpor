@@ -5,8 +5,9 @@ namespace Torpor.Sessions.Tracking;
 
 /// <summary>
 /// The flush rank of every entity type, from the graph of its many-to-one references (ADR-0008,
-/// Decision 6): <c>0</c> for a type that references nothing, otherwise <c>1 + max</c> of the ranks of
-/// its targets. A flush inserts and updates in ascending rank and deletes in descending rank, so a
+/// Decision 6) and of the key-owning collections whose child it is (ADR-0019, Decision 3): <c>0</c>
+/// for a type that references nothing and has no owner, otherwise <c>1 + max</c> of the ranks of its
+/// targets and of the owners of its key-owning collections. A flush inserts and updates in ascending rank and deletes in descending rank, so a
 /// parent is inserted before the children that reference it and deleted after them.
 /// </summary>
 /// <remarks>
@@ -26,6 +27,7 @@ internal static class FlushRanks
     {
         private readonly EntityModel?[] _models;
         private readonly Dictionary<Type, int> _slots = [];
+        private readonly Dictionary<Type, List<Type>> _owners = [];
         private readonly int[] _ranks;
         private readonly bool[] _done;
         private readonly List<Type> _path = [];
@@ -42,6 +44,33 @@ internal static class FlushRanks
                 {
                     _slots[model.EntityType] = index;
                 }
+            }
+
+            foreach (var owner in _models)
+            {
+                if (owner is not null)
+                {
+                    IndexOwners(owner);
+                }
+            }
+        }
+
+        /// <summary>Remembers the owner of each key-owning collection against its child, which ranks above it.</summary>
+        private void IndexOwners(EntityModel owner)
+        {
+            foreach (var edge in owner.Associations.OneToMany)
+            {
+                if (edge.Inverse)
+                {
+                    continue;
+                }
+
+                if (!_owners.TryGetValue(edge.Child, out var owners))
+                {
+                    _owners[edge.Child] = owners = [];
+                }
+
+                owners.Add(owner.EntityType);
             }
         }
 
@@ -85,6 +114,14 @@ internal static class FlushRanks
                 rank = Math.Max(rank, 1 + RankOf(target));
             }
 
+            if (_owners.TryGetValue(model.EntityType, out var owners))
+            {
+                foreach (var owner in owners)
+                {
+                    rank = Math.Max(rank, 1 + RankOf(_slots[owner]));
+                }
+            }
+
             _path.RemoveAt(_path.Count - 1);
             _ranks[index] = rank;
             _done[index] = true;
@@ -111,7 +148,7 @@ internal static class FlushRanks
         names.Add(again.FullName ?? again.Name);
 
         return new InvalidOperationException(
-            $"The many-to-one references form a cycle ({string.Join(" -> ", names)}), which a flush rank cannot order. Map the key as a plain field instead."
+            $"The many-to-one references and key-owning collections form a cycle ({string.Join(" -> ", names)}), which a flush rank cannot order. Map the key of a reference as a plain field instead."
         );
     }
 }

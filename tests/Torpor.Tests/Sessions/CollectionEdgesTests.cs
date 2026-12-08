@@ -1,5 +1,6 @@
 using System;
 using System.Data.Common;
+using System.Linq;
 using System.Threading.Tasks;
 using Torpor.Mapping;
 using Torpor.Sessions;
@@ -78,6 +79,101 @@ public sealed class CollectionEdgesTests
             .And.WithMessageContaining("_again");
     }
 
+    [Test]
+    public async Task AKeyOwningCollectionWhoseKeyIsNotAColumnOfTheChildIsAccepted()
+    {
+        Graph<Parcel>.Associations = Owning(KeyOwning<Parcel, Item>("parcel_id", "_items"));
+        Graph<Item>.Columns = ["id", "weight"];
+
+        await Assert.That(() => Compile<Parcel, Item>()).ThrowsNothing();
+    }
+
+    [Test]
+    public async Task AKeyOwningCollectionWhoseKeyIsAColumnOfTheChildFailsNamingTheEdge()
+    {
+        Graph<Pallet>.Associations = Owning(KeyOwning<Pallet, Box>("PALLET_ID", "_boxes"));
+        Graph<Box>.Columns = ["id", "pallet_id"];
+
+        await Assert
+            .That(() => Compile<Pallet, Box>())
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("_boxes")
+            .And.WithMessageContaining("PALLET_ID")
+            .And.WithMessageContaining("pallet_id");
+    }
+
+    [Test]
+    public async Task ATypeNamedByTwoKeyOwningCollectionsOfTwoOwnersFailsNamingBoth()
+    {
+        Graph<Wagon>.Associations = Owning(KeyOwning<Wagon, Cargo>("wagon_id", "_wagonCargo"));
+        Graph<Barge>.Associations = Owning(KeyOwning<Barge, Cargo>("barge_id", "_bargeCargo"));
+        Graph<Cargo>.Columns = ["id"];
+
+        var catalog = new MappingCatalog();
+
+        catalog.Add<Persistence<Wagon>, Wagon, int, Snapshot>();
+        catalog.Add<Persistence<Barge>, Barge, int, Snapshot>();
+        catalog.Add<Persistence<Cargo>, Cargo, int, Snapshot>();
+
+        await Assert
+            .That(() => CompileCatalog(catalog))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("_bargeCargo")
+            .And.WithMessageContaining("_wagonCargo");
+    }
+
+    [Test]
+    public async Task AKeyOwningChildWithAReferenceToItsOwnerFails()
+    {
+        Graph<Crate2>.Associations = Owning(KeyOwning<Crate2, Bottle>("crate_id", "_bottles"));
+        Graph<Bottle>.Associations = References(typeof(Crate2), "crate_ref");
+        Graph<Bottle>.Columns = ["id", "crate_ref"];
+
+        await Assert
+            .That(() => Compile<Crate2, Bottle>())
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("_bottles")
+            .And.WithMessageContaining("many-to-one");
+    }
+
+    [Test]
+    public async Task TheOwnerKeyColumnOfEachKeyOwnedChildIsFoundBySlot()
+    {
+        Graph<Silo>.Associations = Owning(KeyOwning<Silo, Grain>("silo_id", "_grains"));
+        Graph<Grain>.Columns = ["id"];
+
+        var catalog = new MappingCatalog();
+
+        catalog.Add<Persistence<Grain>, Grain, int, Snapshot>();
+        catalog.Add<Persistence<Silo>, Silo, int, Snapshot>();
+
+        var keys = CollectionEdges.OwnerKeys(catalog.Models);
+
+        await Assert.That(keys.Count(key => key is not null)).IsEqualTo(1);
+        await Assert.That(keys.Single(key => key is not null)).IsEqualTo("silo_id");
+    }
+
+    private static CompiledCatalog CompileCatalog(MappingCatalog catalog) =>
+        CompiledCatalog.Compile(
+            catalog,
+            new DatabaseProvider(PostgreSqlDialect.Instance, new NoopBinder(), new NoopDataSource())
+        );
+
+    private static OneToManyEdge KeyOwning<TOwner, TChild>(string column, string name)
+        where TOwner : class
+        where TChild : class =>
+        new(
+            typeof(TChild),
+            column,
+            Cascade.All | Cascade.DeleteOrphans,
+            name,
+            BatchSize.One,
+            CollectionFieldReader.For<TOwner, TChild>(
+                static _ => new System.Collections.Generic.List<TChild>()
+            ),
+            Inverse: false
+        );
+
     private static EntityAssociations Owning(params OneToManyEdge[] edges) =>
         EntityAssociations.Create([], edges);
 
@@ -128,6 +224,28 @@ public sealed class CollectionEdgesTests
     private sealed class Ledger;
 
     private sealed class Entry;
+
+    private sealed class Parcel;
+
+    private sealed class Item;
+
+    private sealed class Pallet;
+
+    private sealed class Box;
+
+    private sealed class Wagon;
+
+    private sealed class Barge;
+
+    private sealed class Cargo;
+
+    private sealed class Crate2;
+
+    private sealed class Bottle;
+
+    private sealed class Silo;
+
+    private sealed class Grain;
 
     private readonly record struct Snapshot;
 

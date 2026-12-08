@@ -83,7 +83,13 @@ internal sealed record EntityMap(
                 ))
             ),
             Tenant is not null,
-            Tenant
+            Tenant,
+            EquatableArray.From(Columns.Select(column => column.ColumnName)),
+            EquatableArray.From(
+                Collections
+                    .Where(collection => collection.IsKeyOwning)
+                    .Select(collection => collection.ChildIdentity)
+            )
         );
 
     /// <summary>What the per-assembly registry needs to register this mapping.</summary>
@@ -278,7 +284,8 @@ internal sealed record TargetIdAccessor(string DeclaringType, string FieldName, 
 /// <summary>
 /// What a mapping that references an entity needs to know about it: the entity, its identifier type
 /// and key column (to convert the foreign key the way the target converts its key) and the entities
-/// it references in turn (to find cycles). Only strings and value types, so the pipeline compares it by value.
+/// it references in turn (to find cycles), its column names (a key-owning collection's key must not be
+/// one, ADR-0019) and the children of its key-owning collections (one owner per child, and ranks). Only strings and value types, so the pipeline compares it by value.
 /// </summary>
 internal sealed record ReferenceTarget(
     string Identity,
@@ -289,7 +296,9 @@ internal sealed record ReferenceTarget(
     EquatableArray<string> References,
     EquatableArray<BackReferenceTarget> BackReferences,
     bool IsTenantScoped = false,
-    MemberMap? Tenant = null
+    MemberMap? Tenant = null,
+    EquatableArray<string> ColumnNames = default,
+    EquatableArray<string> KeyedChildren = default
 );
 
 /// <summary>
@@ -318,22 +327,32 @@ internal sealed record CollectionMap(
     string ChildType,
     string ChildIdentity,
     string ChildDisplay,
-    string InverseField,
+    string? InverseField,
     int Cascade,
     SourceSpan? Call,
     int BatchSize = 1,
     string? InverseColumn = null,
     string? BackReferenceType = null,
-    bool ChildIsPublic = true
+    bool ChildIsPublic = true,
+    string? KeyColumn = null
 )
 {
+    /// <summary>Whether the collection owns the key column (<c>.Key</c>, ADR-0019) instead of the child's <c>ManyToOne</c> (<c>.Inverse</c>).</summary>
+    public bool IsKeyOwning => KeyColumn is not null;
+
+    /// <summary>The child's column that holds the owner's key: the one declared by <c>.Key</c>, or the inverse reference's.</summary>
+    public string? ForeignKeyColumn => KeyColumn ?? InverseColumn;
+
     /// <summary>The accessors of a collection: its field, the child's key field and the reader of that key.</summary>
     public IEnumerable<string> AccessorNames =>
-        [
-            Name,
-            Name + GeneratedCodeNames.CollectionInverse,
-            Name + GeneratedCodeNames.CollectionBackReference,
-        ];
+        IsKeyOwning
+            ? [Name]
+            :
+            [
+                Name,
+                Name + GeneratedCodeNames.CollectionInverse,
+                Name + GeneratedCodeNames.CollectionBackReference,
+            ];
 }
 
 /// <summary>Whether a column is read into a named field or into an auto-property's backing field.</summary>

@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.Data.Common;
 using System.Linq;
 using System.Threading.Tasks;
+using Torpor.Mapping;
 using Torpor.Sessions;
 using Torpor.Sessions.Associations;
 using Torpor.Sessions.Collections;
@@ -104,6 +106,68 @@ public sealed class FlushRanksTests
     }
 
     [Test]
+    public async Task AKeyOwningCollectionRanksItsChildAboveItsOwner()
+    {
+        Graph<Invoice>.Associations = Owning<Invoice, InvoiceLine>();
+        Graph<InvoiceLine>.Associations = EntityAssociations.None;
+
+        var catalog = new MappingCatalog();
+
+        // Registered child first, so the rank cannot come from registration order.
+        catalog.Add<Persistence<InvoiceLine>, InvoiceLine, int, Snapshot>();
+        catalog.Add<Persistence<Invoice>, Invoice, int, Snapshot>();
+
+        var compiled = Compile(catalog);
+
+        await Assert
+            .That(compiled.CreateTracker<Invoice, int>(Fakes.NoLoaderSession.Instance).FlushRank)
+            .IsEqualTo(0);
+        await Assert
+            .That(
+                compiled.CreateTracker<InvoiceLine, int>(Fakes.NoLoaderSession.Instance).FlushRank
+            )
+            .IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task AKeyOwningCollectionThatClosesACycleThroughAReferenceFailsTheBuild()
+    {
+        Graph<Ledger>.Associations = EntityAssociations.Create(
+            [new ManyToOneEdge(typeof(Posting), "posting_id")],
+            [Collection<Ledger, Posting>(inverse: false)]
+        );
+        Graph<Posting>.Associations = EntityAssociations.None;
+
+        var catalog = new MappingCatalog();
+
+        catalog.Add<Persistence<Ledger>, Ledger, int, Snapshot>();
+        catalog.Add<Persistence<Posting>, Posting, int, Snapshot>();
+
+        await Assert
+            .That(() => Compile(catalog))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("key-owning collections form a cycle")
+            .And.WithMessageContaining(nameof(Ledger))
+            .And.WithMessageContaining(nameof(Posting));
+    }
+
+    [Test]
+    public async Task AKeyOwningCollectionOfItsOwnTypeFailsTheBuild()
+    {
+        Graph<Tree>.Associations = Owning<Tree, Tree>();
+
+        var catalog = new MappingCatalog();
+
+        catalog.Add<Persistence<Tree>, Tree, int, Snapshot>();
+
+        await Assert
+            .That(() => Compile(catalog))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("cycle")
+            .And.WithMessageContaining(nameof(Tree));
+    }
+
+    [Test]
     public async Task AnUnmappedTargetFailsTheBuildNamingBothTypes()
     {
         Graph<Orphan>.Associations = Associations(typeof(Missing));
@@ -123,6 +187,24 @@ public sealed class FlushRanksTests
         EntityAssociations.Create([
             .. targets.Select(target => new ManyToOneEdge(target, "target_id")),
         ]);
+
+    private static EntityAssociations Owning<TOwner, TChild>()
+        where TOwner : class
+        where TChild : class =>
+        EntityAssociations.Create([], [Collection<TOwner, TChild>(inverse: false)]);
+
+    private static OneToManyEdge Collection<TOwner, TChild>(bool inverse)
+        where TOwner : class
+        where TChild : class =>
+        new(
+            typeof(TChild),
+            "owner_id",
+            Cascade.All | Cascade.DeleteOrphans,
+            "_children",
+            BatchSize.One,
+            CollectionFieldReader.For<TOwner, TChild>(static _ => new List<TChild>()),
+            inverse
+        );
 
     private static CompiledCatalog Compile(MappingCatalog catalog) =>
         CompiledCatalog.Compile(
@@ -147,6 +229,16 @@ public sealed class FlushRanksTests
     private sealed class Left;
 
     private sealed class Right;
+
+    private sealed class Invoice;
+
+    private sealed class InvoiceLine;
+
+    private sealed class Ledger;
+
+    private sealed class Posting;
+
+    private sealed class Tree;
 
     private sealed class Orphan;
 

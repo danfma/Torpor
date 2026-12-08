@@ -101,13 +101,13 @@ internal sealed class CollectionCascadePass
         }
     }
 
-    /// <summary>Applies one collection's cascade to its owner; see <see cref="CollectionCascade.Visit{TChild, TOwnerId}"/>.</summary>
+    /// <summary>Applies one collection's cascade to its owner; see <c>CollectionCascade.Visit</c>.</summary>
     public void Visit<TChild, TOwnerId>(
         in CollectionCascade visit,
         int index,
         ref IList<TChild> field,
         TOwnerId ownerId,
-        Func<TChild, BackReference<TOwnerId>> backReference
+        Func<TChild, BackReference<TOwnerId>>? backReference
     )
         where TChild : class
         where TOwnerId : notnull, IEquatable<TOwnerId>
@@ -205,7 +205,7 @@ internal sealed class CollectionCascadePass
         object owner,
         bool ownerIsNew,
         TOwnerId ownerId,
-        Func<TChild, BackReference<TOwnerId>> backReference
+        Func<TChild, BackReference<TOwnerId>>? backReference
     )
         where TChild : class
         where TOwnerId : notnull, IEquatable<TOwnerId>
@@ -323,7 +323,7 @@ internal sealed class CollectionCascadePass
         ref IList<TChild> field,
         object owner,
         TOwnerId ownerId,
-        Func<TChild, BackReference<TOwnerId>> backReference
+        Func<TChild, BackReference<TOwnerId>>? backReference
     )
         where TChild : class
         where TOwnerId : notnull, IEquatable<TOwnerId>
@@ -359,15 +359,16 @@ internal sealed class CollectionCascadePass
     private static bool StillBelongsTo<TChild, TOwnerId>(
         TChild member,
         TOwnerId ownerId,
-        Func<TChild, BackReference<TOwnerId>> backReference
+        Func<TChild, BackReference<TOwnerId>>? backReference
     )
         where TChild : class
-        where TOwnerId : notnull, IEquatable<TOwnerId> => backReference(member).Names(ownerId);
+        where TOwnerId : notnull, IEquatable<TOwnerId> =>
+        backReference is null || backReference(member).Names(ownerId);
 
     private void DeleteTrackedMembers<TChild, TOwnerId>(
         PersistentBag<TChild> bag,
         TOwnerId ownerId,
-        Func<TChild, BackReference<TOwnerId>> backReference
+        Func<TChild, BackReference<TOwnerId>>? backReference
     )
         where TChild : class
         where TOwnerId : notnull, IEquatable<TOwnerId>
@@ -466,12 +467,12 @@ internal sealed class CollectionCascadePass
         PersistentBag<TChild> bag,
         CollectionLoader<TChild> loader,
         TOwnerId ownerId,
-        Func<TChild, BackReference<TOwnerId>> backReference
+        Func<TChild, BackReference<TOwnerId>>? backReference
     )
         where TChild : class
         where TOwnerId : notnull, IEquatable<TOwnerId>
     {
-        if (bag.Members is not { Count: > 0 } members)
+        if (backReference is null || bag.Members is not { Count: > 0 } members)
         {
             return;
         }

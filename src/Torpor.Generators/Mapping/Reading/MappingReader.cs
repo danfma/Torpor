@@ -19,6 +19,9 @@ internal sealed class MappingReader
 
     private const string GeneratedVersionColumn = "xmin";
 
+    /// <summary><c>Cascade.All | Cascade.DeleteOrphans</c> as the integer of its flags: the only cascade of a key-owning collection (ADR-0019, Decision 4).</summary>
+    private const int KeyOwningCascade = 0b111;
+
     private static readonly HashSet<string> SystemColumns = new(
         ["xmin", "xmax", "cmin", "cmax", "ctid", "tableoid"],
         StringComparer.Ordinal
@@ -575,7 +578,10 @@ internal sealed class MappingReader
 
         var inverse = (string?)null;
         var inverseAttempted = false;
+        var key = (string?)null;
+        var keyAttempted = false;
         var cascade = 0;
+        var cascadeDeclared = false;
         var batchSize = 1;
 
         foreach (var modifier in modifiers)
@@ -588,7 +594,14 @@ internal sealed class MappingReader
 
                     break;
 
+                case TorporNames.Key:
+                    keyAttempted = true;
+                    key = ConstantName(modifier, TorporNames.ColumnParameter);
+
+                    break;
+
                 case TorporNames.Cascade:
+                    cascadeDeclared = true;
                     cascade = CascadeOf(modifier, fieldName) ?? cascade;
 
                     break;
@@ -609,12 +622,22 @@ internal sealed class MappingReader
             }
         }
 
-        if (!inverseAttempted)
+        if (!inverseAttempted && !keyAttempted)
         {
             Report(MappingDiagnostics.CollectionWithoutInverse, root.Call, fieldName);
         }
 
-        if (inverse is null || HasBlockingDiagnostics)
+        if (inverseAttempted && keyAttempted)
+        {
+            Report(MappingDiagnostics.CollectionKeyAndInverse, root.Call, fieldName);
+        }
+
+        if (keyAttempted && !inverseAttempted && !(cascadeDeclared && cascade == KeyOwningCascade))
+        {
+            Report(MappingDiagnostics.CollectionKeyCascade, root.Call, fieldName);
+        }
+
+        if ((inverse is null && key is null) || HasBlockingDiagnostics)
         {
             return;
         }
@@ -631,7 +654,8 @@ internal sealed class MappingReader
                 cascade,
                 SourceSpan.Of(root.Call),
                 batchSize,
-                ChildIsPublic: PublicType(child)
+                ChildIsPublic: PublicType(child),
+                KeyColumn: key
             )
         );
     }
@@ -703,6 +727,7 @@ internal sealed class MappingReader
     private void ReportSharedInverses(ClassDeclarationSyntax declaration)
     {
         var shared = _collections
+            .Where(collection => collection.InverseField is not null)
             .GroupBy(collection => (collection.ChildIdentity, collection.InverseField))
             .Where(group => group.Count() > 1);
 
@@ -715,7 +740,7 @@ internal sealed class MappingReader
                 MappingDiagnostics.CollectionsShareInverse,
                 declaration.Identifier,
                 names,
-                first.InverseField,
+                first.InverseField!,
                 first.ChildDisplay
             );
         }

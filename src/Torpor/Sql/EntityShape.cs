@@ -76,6 +76,14 @@ public sealed class EntityShape
     /// <summary>Gets whether the shape requires column ownership.</summary>
     public bool IsTenantScoped => TenantOrdinal >= 0;
 
+    /// <summary>
+    /// Gets the column that holds the key of the owner of a key-owning collection (ADR-0019), or
+    /// <see langword="null"/>. It is not one of <see cref="Columns"/>: only the statements of the
+    /// child see it (the <c>INSERT</c> appends it, the array select of the collection selects it), and
+    /// no ordinal, hydration or change set does.
+    /// </summary>
+    internal string? OwnerKeyColumn { get; private set; }
+
     /// <summary>Gets the name of the column at <paramref name="ordinal"/>.</summary>
     /// <param name="ordinal">The zero-based hydrate ordinal.</param>
     /// <returns>The unquoted column name.</returns>
@@ -252,6 +260,41 @@ public sealed class EntityShape
             tenantProviderType,
             versionGenerated
         );
+    }
+
+    /// <summary>
+    /// Returns this shape with the column of its owner's key (ADR-0019): the same table, columns,
+    /// ordinals, key, version and tenant, so every reader and the criteria keep seeing the mapped
+    /// columns only.
+    /// </summary>
+    /// <param name="column">The column, which is no column of the shape (nor differs from one only in letter case).</param>
+    /// <returns>A shape whose <see cref="OwnerKeyColumn"/> is <paramref name="column"/>.</returns>
+    /// <exception cref="ArgumentException">The column is blank, is a column of the shape, or the shape has an owner key already.</exception>
+    internal EntityShape WithOwnerKey(string column)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(column);
+
+        if (OwnerKeyColumn is not null)
+        {
+            throw new ArgumentException(
+                $"Table '{Table}' has the owner key column '{OwnerKeyColumn}' already; a child has one owner key.",
+                nameof(column)
+            );
+        }
+
+        if (IndexIgnoringCase(_columns, column, _columns.Length) >= 0)
+        {
+            throw new ArgumentException(
+                $"The owner key column '{column}' is a column of table '{Table}' (or differs from one only in letter case).",
+                nameof(column)
+            );
+        }
+
+        var copy = (EntityShape)MemberwiseClone();
+
+        copy.OwnerKeyColumn = column;
+
+        return copy;
     }
 
     private static int TenantOrdinalOf(

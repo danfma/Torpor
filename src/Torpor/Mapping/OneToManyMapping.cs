@@ -8,9 +8,22 @@ public sealed class OneToManyMapping<TChild>
     private OneToManyMapping() { }
 
     /// <summary>
+    /// Names the column of the child's table that holds this entity's key, and makes the collection
+    /// own it (ADR-0019; NHibernate's <c>key column</c> of a unidirectional one-to-many, always
+    /// <c>not-null</c> and <c>update="false"</c>). The column is not a member of the child: the child's
+    /// mapping does not mention it and the child needs no reference to this entity. The child's
+    /// <c>INSERT</c> carries the key, it is never updated, and removing a child from the collection
+    /// deletes it, so the collection requires <c>Cascade(Cascade.All | Cascade.DeleteOrphans)</c>.
+    /// Exclusive with <see cref="Inverse"/>; one of the two is required.
+    /// </summary>
+    /// <param name="column">The column name, as a literal or constant; no column of the child may have it.</param>
+    /// <returns>The same collection, for further modifiers.</returns>
+    public OneToManyMapping<TChild> Key(string column) => throw MappingIsCompiled.Error();
+
+    /// <summary>
     /// Names the field of the child that holds the key: the child's own <c>ManyToOne</c> back to this
-    /// entity. The key column comes from that mapping, so the two cannot disagree. Required in this
-    /// phase: only the inverse side ships.
+    /// entity (the bidirectional option). The key column comes from that mapping, so the two cannot
+    /// disagree. Exclusive with <see cref="Key"/>; one of the two is required.
     /// </summary>
     /// <param name="childField">The child's <c>ManyToOne</c> field name, as a literal or constant.</param>
     /// <returns>The same collection, for further modifiers.</returns>
