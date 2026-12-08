@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Threading.Tasks;
 
 namespace Torpor.Generators.Tests.Projections;
@@ -286,6 +287,77 @@ public sealed class ProjectionEmissionTests
             .That(() => projection.Read(("id", Id), ("channel", "web")))
             .Throws<InvalidOperationException>()
             .WithMessageContaining("no column for 'Queue'");
+    }
+
+    /// <summary>A required property matched by a parameter of another type is another member than its parameter, which the generator reports instead of emitting code that does not compile.</summary>
+    [Test]
+    public async Task ARequiredPropertyOfAnotherTypeThanItsParameterIsNotInitializedTwice()
+    {
+        const string dto = """
+            public sealed class Mismatch
+            {
+                public Mismatch(int id) => Seen = id;
+
+                public int Seen { get; }
+
+                public required string Id { get; set; }
+            }
+            """;
+
+        var (run, output) = ProjectionHarness.Run(
+            ShopDtos.Declaring(dto),
+            ShopDtos.CallOf("Mismatch")
+        );
+
+        await Assert.That(ProjectionHarness.ReportedIds(run)).IsEqualTo("TORP0052");
+        await Assert.That(ProjectionHarness.Problems(output)).IsEqualTo("");
+    }
+
+    /// <summary>One generic type written with and without annotations is two projections, so no member reads NULL by the other's rule.</summary>
+    [Test]
+    public async Task AnObliviousTypeArgumentDoesNotShareAProjectionWithAnAnnotatedOne()
+    {
+        const string box = """
+            #nullable enable
+            namespace Shop;
+
+            public sealed class Box<T>
+            {
+                public T Value { get; set; } = default!;
+            }
+            """;
+
+        const string enabled = """
+            #nullable enable
+            namespace Shop;
+
+            public static class Enabled
+            {
+                public static object Transformer() =>
+                    Torpor.Sessions.Queries.Transformers.AliasToBean<Box<string>>();
+            }
+            """;
+
+        const string disabled = """
+            #nullable disable
+            namespace Shop;
+
+            public static class Disabled
+            {
+                public static object Transformer() =>
+                    Torpor.Sessions.Queries.Transformers.AliasToBean<Box<string>>();
+            }
+            """;
+
+        var (run, output) = ProjectionHarness.Run(box, enabled, disabled);
+
+        await Assert.That(ProjectionHarness.Problems(output)).DoesNotContain("error");
+        await Assert
+            .That(
+                run.Results.Single()
+                    .GeneratedSources.Count(source => source.HintName.Contains(".Box."))
+            )
+            .IsEqualTo(2);
     }
 
     /// <summary>A member named like a C# keyword is written with its escape in the generated code.</summary>

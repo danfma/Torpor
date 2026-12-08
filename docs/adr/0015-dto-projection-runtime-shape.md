@@ -1,6 +1,6 @@
 # ADR-0015: DTO projections, what Phase 6 decided beyond ADR-0006
 
-- **Status:** Accepted and implemented (2026-12-08), on branch `feat/dto-projections`.
+- **Status:** Accepted and implemented (2026-12-08).
 - **Date:** 2026-12-08
 - **Scope:** native SQL DTO projections (`SetResultTransformer(Transformers.AliasToBean<T>())`),
   Phase 6 of `plans/query-apis-sql-and-ast.md`.

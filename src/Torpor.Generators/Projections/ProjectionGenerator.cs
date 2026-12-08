@@ -79,7 +79,7 @@ public sealed class ProjectionGenerator : IIncrementalGenerator
     ) =>
         [
             .. calls
-                .GroupBy(call => call.Type.QualifiedName, StringComparer.Ordinal)
+                .GroupBy(call => VariantOf(call.Type), StringComparer.Ordinal)
                 .OrderBy(group => group.Key, StringComparer.Ordinal)
                 .Select(group => new Projection(
                     group.First().Type,
@@ -93,11 +93,26 @@ public sealed class ProjectionGenerator : IIncrementalGenerator
         ];
 
     /// <summary>
+    /// The identity of a projection: the type's name and how its members read NULL. A type argument
+    /// written in a file where annotations are off reads the same name as an annotated one, but its
+    /// members differ, so each reading is its own projection.
+    /// </summary>
+    private static string VariantOf(ProjectedType type) =>
+        type.QualifiedName
+        + "|"
+        + string.Join(
+            ",",
+            type.Members.Select(member =>
+                $"{member.Name}:{member.ValueType}{(member.IsNullable ? "?" : "")}"
+            )
+        );
+
+    /// <summary>
     /// A file name unique per projected type: its simple name for the reader, and a hash of its
     /// full name, which tells apart types of one simple name and annotations of one type.
     /// </summary>
     private static string HintName(ProjectedType type) =>
-        $"Torpor.Projections.{type.SimpleName}.{StableHash(type.QualifiedName):x8}.g.cs";
+        $"Torpor.Projections.{type.SimpleName}.{StableHash(VariantOf(type)):x8}.g.cs";
 
     /// <summary>FNV-1a over UTF-8: the same on every machine and run, unlike <c>string.GetHashCode</c>.</summary>
     private static uint StableHash(string text)

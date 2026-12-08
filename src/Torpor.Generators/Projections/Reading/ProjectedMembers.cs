@@ -224,10 +224,17 @@ internal static class ProjectedMembers
         IParameterSymbol parameter,
         IReadOnlyList<IPropertySymbol> properties
     ) =>
-        properties.FirstOrDefault(property => property.Name == parameter.Name)
+        properties.FirstOrDefault(property =>
+            property.Name == parameter.Name && SameType(property, parameter)
+        )
         ?? properties.FirstOrDefault(property =>
             string.Equals(property.Name, parameter.Name, StringComparison.OrdinalIgnoreCase)
+            && SameType(property, parameter)
         );
+
+    /// <summary>A property of another type than the parameter is another member: one value cannot fill both.</summary>
+    private static bool SameType(IPropertySymbol property, IParameterSymbol parameter) =>
+        SymbolEqualityComparer.Default.Equals(property.Type, parameter.Type);
 
     private static bool IsSettable(IPropertySymbol property) =>
         property.SetMethod is { DeclaredAccessibility: Accessibility.Public };
