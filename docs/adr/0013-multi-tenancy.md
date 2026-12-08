@@ -1,96 +1,43 @@
 # ADR-0013: Multi-tenancy at the session boundary
 
-- **Status:** Accepted for the implemented column model (2026-12-07). Database/schema routing remains Proposed and unimplemented.
+- **Status:** The column model is **Accepted and implemented** (2026-12-07). Database/schema routing is **Proposed** and not implemented.
 - **Date:** 2026-12-07
 - **Scope:** Phase 6 column isolation and scoped hosting. Database/schema routing below is a future slice, not a shipped capability.
 - **Builds on:** [ADR-0004](0004-dialect-binding-and-runtime-contract.md) (compiled catalog, typed binding and write outcomes), [ADR-0006](0006-query-runtime-contract.md) (SQL AST, native SQL and staging), [ADR-0007](0007-session-delete.md), [ADR-0008](0008-many-to-one.md), [ADR-0009](0009-one-to-many.md), [ADR-0010](0010-optimistic-concurrency.md), [ADR-0011](0011-criteria-queries.md) and [ADR-0012](0012-hosting.md).
 - **Column-model amendments:** ADR-0004/0007/0010: tenant-qualified UPDATE/DELETE check affected rows even without a version; ADR-0006: tenant validation precedes tracked native-entity materialization; ADR-0011: activate the mandatory-filter render seam; ADR-0012: resolve the core tenant port per scope.
 - **Evidence:** worktree at `fbcd2c2`; both `AnalyzerReleases.Unshipped.md`; current `SessionFactory`, `DatabaseProvider`, `EntityShape`, `IEntityPersistence`, `EntityTracker` and `SessionConnection`. NHibernate 5.7.1 source and its filter manual are cited below. No new executable NHibernate multi-tenancy observation is claimed.
 
-## Implementation checkpoint — slices B and C1 (2026-12-07)
+## Status of each decision
 
-Historical checkpoint: slice B implements automatic column isolation
-for `TenantId` mappings, `TenantIdentifier.From(Guid)`, immutable session scope,
-`SessionFactory.RequiresTenant`, tenant/global opening, generated `EnsureTenant`, and struct-generic
-tracker ownership. Get binds key then tenant; returned rows are guarded before identity/staging lookup.
-UPDATE/DELETE bind the session tenant last and check affected rows even without Version. Clean flush
-and staged publication verify ownership; Add never refills an already tracked entity's cleared tenant.
-The generated contract change is breaking and is required of hand-written persistences too.
+**Accepted and implemented, the column model:** Decision 1 (tenant at open, the resolver port and
+the opening policy), Decisions 4 to 8, Decision 9 (hosting), Decision 10 and the column rows of
+Decision 11. In short:
 
-Unmarked mappings are **global**, not implicitly tenant-owned. Explicit global sessions refuse scoped
-trackers, criteria and native AddEntity. Native scalar/DTO SQL and ExecuteUpdate remain unfiltered;
-tracked native entity results must include tenant ownership in their header and pass row admission.
+- A mapped `TenantId` makes an entity tenant-owned; an unmarked mapping is **global**, never
+  implicitly isolated. A session's tenant is fixed when it opens. An explicit global session
+  refuses tenant-scoped trackers, criteria and native `AddEntity` (Decision 1).
+- Admission (Add, or Delete of an instance the session never saw) fills an unset tenant and
+  refuses another one; everything else only verifies (Decisions 4 and 6).
+- Every generated read binds the session's tenant: Get, criteria List/UniqueResult/Count, lazy
+  references, collection loads and delete cascades. Returned rows are guarded before any identity
+  or staging lookup (Decision 5).
+- UPDATE and DELETE bind the session's tenant last and check the rows they affect, with or without
+  a version (Decision 6).
+- Native scalar/DTO SQL and ExecuteUpdate stay unfiltered; a native entity result must carry the
+  tenant column and passes the row guard (Decision 7).
+- Hosting resolves the scoped `ITenantResolver` once per scope through a registration it owns, and
+  fails closed without one (Decision 9).
 
-Slice C1 removes the temporary scoped-criteria/association refusals. Criteria render context carries
-the mandatory filter's mapped shape, never its tenant value; user terms, tenant and paging bind in
-that order. List/UniqueResult/Count reuse the same mandatory rendering. Collection loads bind owner
-key then child tenant, including delete cascades of unseen owners. Scoped references use target Get;
-global lookups remain unfiltered. Generated ownership verification checks held scoped targets without
-loading id-only references, using startup-probed accessors and column-local converters. Owners and
-in-memory members are checked before cascade traversal; queued members are checked before collection
-loading/merging. Orphan deletion and native/staged admission retain their existing semantics.
-Global-to-scoped association mappings remain rejected by TORP0043 and catalog compilation.
+The isolation is exercised by a scripted driver and by shared PostgreSQL scenarios, under JIT and
+Native AOT, whose tables use `(tenant_id, id)` primary keys, overlapping identifiers and
+tenant-qualified composite foreign keys (Decision 11). No NHibernate parity execution is claimed;
+the deviations are listed under "Deviations from NHibernate".
 
-C1 evidence uses a predicate-sensitive scripted driver with overlapping ids in separate tenant rows
-and a compiled criteria-predicate removal that fails Count, paging and row admission tests. It is not
-PostgreSQL-proven tenant isolation. Physical routing, schema pooling, hosting, the tenant-aware Ordering
-sample and PostgreSQL JIT/Native AOT tenancy scenarios remain for C2. The full ADR stays Proposed.
-
-NHibernate deviations remain those documented below; no new executable NHibernate parity claim
-is made by the column-isolation implementation.
-
-## Implementation checkpoint — slice C2a (2026-12-07)
-
-Column-model hosting now implements the core `ITenantResolver.ResolveTenant()` port (not a
-`Current` property). `AddTorpor` resolves it from the session's scope once, validates the returned
-identifier, and opens a fixed-tenant session. A missing registration or tenant fails closed;
-root resolution is refused even with `ValidateScopes=false`. Startup checks resolver registration
-descriptors without resolving the scoped port. Every unkeyed `ITenantResolver` descriptor must be
-scoped; missing, singleton, transient or unverifiable registrations fail closed. Authorization remains
-application-owned: register with an explicit AOT-safe factory and authorize the job before resolving `ISession`.
-Register that resolver **before `AddTorpor`**: it snapshots unkeyed resolver descriptors at the call
-and owns a private keyed scoped copy of the last captured scoped descriptor (factory or implementation
-type). The original public slot forwards to that instance; Torpor resolves only its private key.
-A later public registration, including a singleton, cannot become the resolver Torpor uses, and it is
-not ignored either: resolving `ISession` in such a container throws `InvalidOperationException`.
-Startup checks only the snapshot; it does not require `IServiceProviderIsService` or resolve the scoped port.
-Non-tenant hosting does not consult the resolver. The singleton factory never retains one.
-
-Catalog compilation rejects associations that reuse their owner's tenant column as a foreign key.
-A staged-identifier refusal precedes Add's tenant fill, so a refused staged Add leaves the candidate
-unchanged. Checked missing/foreign-row Delete semantics are documented on `ISession.Delete`.
-
-The row guard intentionally retains `DbDataReader.GetGuid`: `EntityShape` permits only canonical
-Guid tenant providers, including domain values converted locally to Guid. Npgsql's uuid reader
-supports this typed read in JIT and Native AOT. This is a provider contract, not arbitrary-provider
-proof; adding other canonical tenant types requires a typed provider-aware read contract. No
-reflection, runtime generic construction or boxed conversion pipeline is introduced for ownership.
-
-Shared PostgreSQL scenarios use `(tenant_id, id)` primary keys, overlapping identifiers and
-tenant-qualified composite foreign keys. They exercise Get, criteria List/UniqueResult/Count,
-OR/paging, insert fill, checked unversioned and versioned writes, lazy references, collections and
-unseen-owner delete cascades under JIT and Native AOT. Compiled Get and criteria-filter mutations
-replace the ownership equality with a bound-parameter tautology, retaining binding slots and row
-guards: Get fails row admission; Count returns 2 instead of 1. They are restored before final gates.
-These are regression/mutation reds for paths already implemented in C1, not new pre-fix defects.
-
-Ordering adds tenant-owned `OrderNote` with a composite database key and resolver-authorized fresh
-hosted scopes. Its original orders/customers/lines and every original expectation remain global
-and unchanged. The note mapping lives in the hosted app's opt-in registry so reusable persistence
-and benchmark catalogs are not silently tenant-enabled. Its DDL remains in Ordering.Persistence.
-Removing TenantId compiles natively but fails the note-fill expectation after the original
-walkthrough expectations pass. Authorization here is a demonstration input, not an HTTP/security
-implementation. Native SQL remains a trusted, unfiltered escape hatch.
-
-The client-assigned-id existence leak is **not fixed by filters**: globally unique database keys
-can disclose another tenant's identifier through a unique violation. Use generated identifiers or
-tenant-qualified primary/unique keys and composite FKs as in these scenarios. No NHibernate parity
-execution is claimed; Torpor's mandatory column isolation, explicit global sessions and checked
-unversioned tenant writes remain the documented deviations below.
-
-The routing portion remains **Proposed**. C2a does not implement database/schema routing, route-specific
-execution policies, Npgsql schema pools/search_path validation/reset, physical-route isolation or
-pool lifecycle proofs. Those are precisely C2b, governed by Decisions 1–3, 8–9 and 11.
+**Proposed, not implemented, database/schema routing:** `IMultiTenancyConnectionProvider` and
+`TenantIsolation.Database` (Decision 1), future Decisions 2 and 3, and the routing rows of
+Decision 11: route resolution, route-specific execution policies, Npgsql schema pools with
+search_path validation and reset, physical-route isolation and pool lifecycle proofs. Whatever
+this document marks as future or proposed is not shipped.
 
 ## Context
 
@@ -305,16 +252,28 @@ Immutability of a domain value object remains an application obligation, not a g
 TORP0041 checks supported nullability, self-equatability and explicit canonical Guid conversion,
 not setters or transitive reference-state mutation. Its message deliberately does not claim otherwise.
 
-Before Add tracks or attaches loaders, generated code fills an unset member (default Guid, default
-struct value object, or null reference value object) from the session tenant using its column-local
-converter. A set member must represent the same tenant; reject another tenant, never silently retag
-a detached entity. Fill is CPU-only, immediately observable after Add and retained after an insert
-failure; it is not rolled back in memory. Revalidate at insert binding, so domain mutation after Add
-cannot sneak into SQL. Converters never receive null, and default value objects are detected before
-ToProvider; default is permitted only as an unassigned new member until Add fills it.
+**Admission fills; nothing else does.** The session admits an instance it does not track in two
+ways: Add, and Delete of an instance it never saw (Decision 6). Admission fills an unset member
+(default Guid, default struct value object, or null reference value object) from the session tenant
+using its column-local converter. A set member must represent the same tenant; reject another
+tenant, never silently retag a detached entity. Converters never receive null, and default value
+objects are detected before ToProvider; default is permitted only as an unassigned member until
+admission fills it.
 
-Loaded/removed entities require a set, matching tenant. Delete of an unseen instance does **not** fill
-an unset tenant: refuse before tracking or cascade attachment; the caller must supply its ownership.
+**One rule for a refusal: a refused Add or Delete tracks nothing and fills nothing.** Admission
+runs in one order. Ownership is checked first, and the check never writes, so an entity of another
+tenant is refused before its bags and loaders are adopted. An unset tenant passes that check only
+if the value the fill would assign reads back as the session tenant, so a converter that breaks
+its round trip is refused there too. The loaders are attached next, which can refuse the entity as
+well (a list shared with another owner; a staged identifier is refused even earlier). The fill is
+the last step and refuses nothing. Once an Add admitted the entity, the
+fill is CPU-only, immediately observable and **kept whatever a later flush does**: a failed insert
+does not roll it back in memory, as it rolls back no other in-memory state (ADR-0004). Revalidate
+at insert binding, so domain mutation after Add cannot sneak into SQL.
+
+An instance the session already tracks was admitted before, so a repeated Add fills nothing: a
+tenant that was cleared since is refused, never refilled. Loaded/removed entities require a set,
+matching tenant.
 Validate ownership at Add/Load/Materialize/Publish admission, before association/cascade traversal
 and when loaded entries are scanned at flush, even if Changes is empty. Do not revalidate identity
 hits: admission guards keep foreign entities out, the session tenant is immutable, and the flush
@@ -329,10 +288,16 @@ Generated `<Stem>Columns.TenantId` (or the normalized mapped member's name) expo
 descriptor at that same ordinal and cached shape. It is queryable/orderable but never updatable.
 `Changes` excludes the tenant ordinal; BindUpdate and syntax reject it in an update mask.
 
-IEntityPersistence has the required static-abstract CPU-only ownership operation
-`EnsureTenant(entity, Guid tenant, TenantAssignment assignment, string operation)` (accessor plus
-local converter). `TenantAssignment.Fill` is used only by actual Add/Persist admission;
-`TenantAssignment.Verify` never changes ownership. `TenantOperations` centralizes diagnostic names.
+IEntityPersistence has two required static-abstract CPU-only ownership operations (accessor plus
+local converter), so that a check cannot assign and the assignment cannot refuse.
+`EnsureTenant(entity, Guid tenant, TenantAssignment assignment, string operation)` verifies and
+never changes the entity. A tenant that is set must always be the session's, on the entity and on
+every target it holds; `TenantAssignment` (flags) says only what is accepted while one is still
+unset: `Verify` nothing, `AcceptUnset` an unset tenant on the entity (the check that precedes an
+admission), `AcceptPendingTargets` a held target that was not admitted yet (Decision 6). Only Add
+and a detached Delete pass anything but `Verify`. `FillTenant(entity, Guid tenant)` assigns the
+session tenant to an unset member and leaves a set one alone; the session calls it only as the last
+step of an admission. `TenantOperations` centralizes diagnostic names.
 Collection members without Cascade.Persist, queued members checked before a load, and removed or
 forgotten-owner traversal only verify: merely appearing in a collection cannot fill an unset tenant.
 A new untracked child with an empty tenant in a non-Persist collection therefore fails closed with
@@ -408,6 +373,10 @@ hydration or returning an already tracked instance. Apply this to Load, Material
 MaterializeStaged, both OrderedColumns and native column maps, including duplicate keys. Wrong/NULL
 ownership throws `TenantMismatchException` (Decision 6), never silently drops a row. This guard does
 not replace the SQL predicate: Count and page cardinality still need server-side filtering.
+The guard reads the column with `DbDataReader.GetGuid`: `EntityShape` permits only canonical Guid
+tenant providers, including domain values converted locally to Guid, and Npgsql's uuid reader
+supports that typed read in JIT and Native AOT. This is a provider contract, not proof for an
+arbitrary provider; another canonical tenant type needs a typed, provider-aware read contract.
 
 **Reason:** all loaders and criteria execute one unit of work, and identity-map short circuits must
 not hide an incorrectly routed/mapped row. A missing predicate should fail an isolation test even
@@ -421,18 +390,32 @@ an update operation. Include the tenant even for unversioned entities and detach
 in-memory cascade operations, verify each owner/member and any already loaded many-to-one target.
 An id-only foreign reference is not proactively selected at write time; its later load is filtered.
 
+**A detached Delete needs only the identifier.** Delete of an instance the session never saw is an
+admission (Decision 4): a tenant that is unset is accepted and filled from the session, so an
+entity whose tenant has a private setter can be deleted by identifier without loading it. This is
+safe because the DELETE binds the **session** tenant and checks the row it affected: an identifier
+that belongs to another tenant affects no row, throws `StaleObjectStateException` and deletes
+nothing, and a delete cascade of such an owner loads and deletes only the session tenant's
+children, inside the transaction the stale owner delete rolls back. An instance that carries
+**another** tenant is still refused with `TenantMismatchException` before any SQL, and a refused
+Delete leaves the instance unfilled. A tracked entity keeps the stricter rule: its tenant must be
+set and match.
+
+**An identity conflict is reported as one.** Add and Delete compare the instance with the tracked
+one before they look at ownership: another instance with the identifier of a tracked entity gets
+the already-tracked or marked-for-deletion error, whatever its tenant holds, and is left as it was.
+
 **The order of Add calls does not matter.** A loaded many-to-one target whose tenant is still unset
 is a new entity that was not admitted yet (`item.PlaceIn(basket)` with a new `basket`, then
-`session.Add(item)` before `session.Add(basket)`). Admission with `TenantAssignment.Fill` therefore
-accepts such a target and refuses only a target that carries **another** tenant; it does not fill
-the target, which only its own admission may do. Every `Verify` still refuses an unset target, so
-the rule is closed by the flush ownership scan, which re-verifies each tracked entity and its loaded
-targets before any SQL: by then an admitted parent was filled by its own Add, and a parent that was
-never added still has no tenant and fails the flush with `TenantMismatchException`, with nothing
-written. Delete of a child that points at an unset target stays refused, as Delete only verifies.
-Known limit: a **repeated** Add of a child that is already tracked is not an admission and only
-verifies, so it is still refused while its parent is unadmitted; add the parent first or add the
-child once.
+`session.Add(item)` before `session.Add(basket)`). Add therefore accepts such a target
+(`TenantAssignment.AcceptPendingTargets`) and refuses only a target that carries **another** tenant;
+it does not fill the target, which only its own admission may do. A repeated Add of a child that
+is already tracked accepts the same pending target, so it does not matter how often the child is
+added before its parent. Every `Verify` still refuses an unset target, so the rule is closed by the
+flush ownership scan, which re-verifies each tracked entity and its loaded targets before any SQL:
+by then an admitted parent was filled by its own Add, and a parent that was never added still has
+no tenant and fails the flush with `TenantMismatchException`, with nothing written. Delete of a
+child that points at an unset target stays refused, tracked or not: a delete waits for no Add.
 
 Known mismatches or altered ownership throw a new `Torpor.Sessions.TenantMismatchException`, derived
 from InvalidOperationException, naming entity type/identifier and operation without revealing the
@@ -468,6 +451,11 @@ For column tenancy, allow tenant-scoped many-to-one references to global entitie
 Reject global-to-tenant ManyToOne and OneToMany at generator and factory validation. Scoped edges
 use canonical uuid ownership. Entirely global edges remain valid; cross-tenant associations are
 unsupported. Global sessions cannot traverse into scoped entities.
+Catalog compilation also rejects an association that uses its owner's tenant column as its foreign
+key. It compares the two names **exactly**, the one rule by which a shape resolves its key, version
+and tenant columns: a table cannot declare two columns that differ only in letter case
+(`EntityShape.Create`, TORP0026), so no other spelling of the tenant column can be one of its
+columns.
 For physical-only tenancy, associations are naturally in the same route, but an unmarked detached
 object's original route cannot be inferred: applications must not transplant such objects across
 tenants. Native SQL and application-created objects are not proof of authorization.
@@ -574,7 +562,20 @@ The captured descriptors, the key, the validation and the resolution live in one
 `Torpor.Hosting.MultiTenancy.OwnedTenantResolver`; AddTorpor only composes it, and adopts the registration
 even for a catalog that ends up not requiring a tenant (unknown until it compiles): an application
 whose catalog is entirely global still has its public `ITenantResolver` descriptor replaced by the
-alias to Torpor's keyed copy, which changes nothing observable but is not a no-op. The ownership
+alias to Torpor's keyed copy, which changes nothing observable but is not a no-op. Adopting only
+under an explicit `TenantIsolation.Column` was considered and rejected: a mapped TenantId requires a
+tenant under `None` too, which is known only when the catalog compiles, after the container can no
+longer be changed. Without the owned key Torpor could not tell that the public slot stopped
+yielding the validated resolver (a later `Replace` keeps the number of registrations), so that
+configuration would either lose the fail-closed guarantee or lose automatic activation.
+Adopting only when the factory requires a tenant was considered as well and left out, because
+neither way of knowing that at AddTorpor keeps the contract. Running `register` on a probe catalog
+at AddTorpor would register the mappings twice and eagerly, move mapping errors and start-up work
+from factory creation to service registration (ADR-0012), and need a new public way to ask a
+catalog whether it is tenant-scoped. Keeping the service collection and comparing its descriptors
+when the factory is created would validate that collection, not the container: a container built
+from a copy of it is not seen, so the resolver a scope yields would no longer be proven to be the
+validated one. The ownership
 relies on keyed services (`ServiceDescriptor.KeyedScoped`, `GetRequiredKeyedService`), so it needs
 Microsoft.Extensions.DependencyInjection 8 or later, or a container that implements
 `IKeyedServiceProvider`; a third-party container without keyed services is unsupported. Resolution
@@ -642,11 +643,12 @@ all FlushModes, explicit/implicit transactions and autocommit; pre-cancelled cal
 | DatabasePerTenantRoutesGetAndFlush / RoutesShareOneCompiledCatalog | Same ids in two databases, correct reads/writes/native connection; register/verify once; route-specific batching/classifier; unknown/incompatible route refused |
 | SchemaPerTenantRoutesEveryOperation / PooledSchemaStateIsReset | Same ids in two schemas; current_schema/search_path and backend reuse checked; commit/rollback/cancellation/dispose/native SET/reset failure; no public fallback, missing/inaccessible schema refused |
 | SchemaNamesAreQuoted / UnsafeSchemaPoolingIsRejected | Quotes, commas, dots and injection-shaped input stay one identifier; length/NUL validation; No Reset On Close rejected; no unquoted fragment/connection-string injection |
-| InsertFillsTenant / ValueObjectTenantRoundTrips / ForeignTenantAddIsRefused | Unset member filled through local converter before tracking; matching set member kept; mismatch refused; failed insert retains fill; NULL/default on loaded rows refused |
+| InsertFillsTenant / ValueObjectTenantRoundTrips / ForeignTenantAddIsRefused | Unset member filled through local converter as the last step of admission; matching set member kept; mismatch refused; a refused Add or Delete fills nothing; an admitted Add keeps its fill after a failed flush; NULL/default on loaded rows refused |
+| DetachedDeleteWithUnsetTenant / IdentityConflictPrecedesOwnership | A detached delete with an unset tenant deletes only the session tenant's row and is filled; another tenant's identifier is stale and deletes nothing; another non-empty tenant is refused before SQL; another instance with a tracked identifier gets the identity error |
 | GetCannotReadAnotherTenant / TenantMutationIsRejectedAtFlush | Foreign id returns null; same ids across sessions independent; wrong-row admission guard; tenant-only mutation fails a clean flush, not a hit |
 | GlobalSessionRefusesTenantEntities | Global entities/native scalars work; scoped trackers, criteria and AddEntity refused before I/O |
 | CriteriaFiltersListUniqueAndCount / TenantPredicateSurvivesOrAndPaging | No Where, repeated Where, OR/NOT, empty IN, Count and all paging filter before cardinality; query branches/reuse bind tenant at execution |
-| NewParentWithUnsetTenantIsAdmittedInEitherAddOrder / ReferenceToNeverAddedParentFailsClosedAtFlush | Child-then-parent and parent-then-child Add both flush with both tenants filled; a target that is never added fails the flush before any SQL and is not filled |
+| NewParentWithUnsetTenantIsAdmittedInEitherAddOrder / ReferenceToNeverAddedParentFailsClosedAtFlush | Child-then-parent and parent-then-child Add both flush with both tenants filled, also when the child is added twice first; a target that is never added fails the flush before any SQL and is not filled |
 | LazyReferenceCannotLoadAnotherTenant | Foreign id-only FK throws ObjectNotFoundException without exposing target; valid hit/miss and disposed loader semantics preserved |
 | CollectionLoadCannotReadAnotherTenant | FK collisions return only same-tenant children; InitializeAsync, queued adds, removed children, staging failure/duplicate keys |
 | DeleteCascadeCannotLoadOrDeleteAnotherTenant | Uninitialized and unseen parent, grandchildren, initialized bags and orphan snapshots protected; foreign detached owner refused before loads/attachments; no foreign child DELETE |
@@ -713,7 +715,9 @@ every association, insert or write. Such a blanket parity claim requires executa
 - The column model is implemented; the proposed routing model would compose with it. Existing fully non-tenant factories stay unchanged.
   Mapping a TenantId makes tenant-at-open mandatory and changes unversioned zero-row write behaviour.
 - The implementation changes public ISession/generated persistence contracts and metadata. Mark its
-  breaking implementation/refactor commits `!`, including the TenantAssignment signature change.
+  breaking implementation/refactor commits `!`, including the TenantAssignment signature change and
+  the split of the generated contract into `EnsureTenant` and `FillTenant`, which every hand-written
+  persistence must implement too.
 - No new SQL AST node/dialect Write overload is necessary. Generated static operations and explicit
   core/hosting registration keep Native AOT first; every implementation gate must prove 0 IL warnings.
 - Tenant validation costs admission and clean tenant-scoped flush comparisons, not identity hits;

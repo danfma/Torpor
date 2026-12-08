@@ -116,8 +116,8 @@ Shipped styles: `None` (default), `Persist`, `Remove`, `DeleteOrphans`, and thei
 - **Column-tenancy amendment (ADR-0013):** the no-throw `None` behavior above describes global
   children. A new untracked tenant-scoped child with an empty tenant in a non-Persist collection
   fails closed with `TenantMismatchException` during membership verification. The message tells the
-  caller to `session.Add(child)` first: only explicit Add or a valid modified-bag Persist admission
-  may assign ownership. Non-Persist, queued-before-load and removed/forgotten membership traversal
+  caller to `session.Add(child)` first: only an explicit admission of the child (Add, or Delete of
+  an instance the session never saw) or a valid modified-bag Persist admission may assign ownership. Non-Persist, queued-before-load and removed/forgotten membership traversal
   verifies without filling/tracking the child. A matching already owned member is not auto-persisted.
   This stricter ownership contract is intentional; it does not broaden cascade or probe existence.
 
