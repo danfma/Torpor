@@ -2,16 +2,17 @@ using System;
 using System.Data.Common;
 using System.Threading;
 using System.Threading.Tasks;
+using Torpor.Sessions.Connections;
 
 namespace Torpor.Sessions.Transactions;
 
 /// <summary>
 /// An explicit transaction of a session. Commit flushes the session first. Disposing it without a
 /// commit rolls it back explicitly, so the behaviour does not depend on the driver. A flush, or a
-/// driver call of a statement (<see cref="RollbackOnlyOnFailure"/>), that fails inside it makes it
+/// driver call of a statement (<see cref="UserTransactionOnFailure"/>), that fails inside it makes it
 /// rollback-only. It reaches its session only through <see cref="ITransactionOwner"/>.
 /// </summary>
-internal sealed class SessionTransaction : ISessionTransaction
+internal sealed class SessionTransaction : ISessionTransaction, IUserTransaction
 {
     private readonly ITransactionOwner _owner;
     private readonly SessionConnection _connection;
@@ -45,7 +46,12 @@ internal sealed class SessionTransaction : ISessionTransaction
     /// Forbids any commit, after a flush or a driver call of a statement failed inside the
     /// transaction.
     /// </summary>
-    public void MarkRollbackOnly() => _rollbackOnly = true;
+    public void FailedInside() => _rollbackOnly = true;
+
+    public void RefuseBegin() =>
+        throw new InvalidOperationException(
+            "A transaction of this session is still active; commit, roll back or dispose it first."
+        );
 
     public void Commit()
     {

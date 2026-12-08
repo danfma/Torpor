@@ -21,7 +21,7 @@ internal static class EntityQueryRun
     /// </summary>
     /// <param name="origin">The session that runs the call.</param>
     /// <returns><see langword="true"/> outside an explicit transaction.</returns>
-    public static bool Stages(IQueryOrigin origin) => !origin.InExplicitTransaction;
+    public static bool Stages(IQueryOrigin origin) => !origin.InUserTransaction;
 
     /// <summary>Runs the command and turns its rows into entities; the command is disposed whatever happens.</summary>
     /// <typeparam name="TResult">The result.</typeparam>

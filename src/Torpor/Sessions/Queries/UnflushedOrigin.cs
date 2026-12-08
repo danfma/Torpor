@@ -1,3 +1,4 @@
+using Torpor.Sessions.Connections;
 using Torpor.Sessions.Flushing;
 using Torpor.Sessions.Transactions;
 
@@ -17,7 +18,7 @@ internal sealed class UnflushedOrigin(IQueryOrigin session) : IQueryOrigin
 
     public IFlushTarget Flushing => session.Flushing;
 
-    public bool InExplicitTransaction => session.InExplicitTransaction;
+    public bool InUserTransaction => session.InUserTransaction;
 
     public void ThrowIfUnusable() => session.ThrowIfUnusable();
 

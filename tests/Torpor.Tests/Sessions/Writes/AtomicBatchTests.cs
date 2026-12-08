@@ -3,6 +3,7 @@ using System.Data.Common;
 using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Sessions;
+using Torpor.Sessions.Connections;
 using Torpor.Sessions.Tracking;
 using Torpor.Sessions.Transactions;
 using Torpor.Sessions.Writes;
@@ -26,7 +27,7 @@ public sealed class AtomicBatchTests
     public async Task ACheckedWriteIsRefusedBeforeAnythingIsSent(bool asynchronous)
     {
         var driver = new ScriptedDriver { SupportsBatches = true };
-        using var connection = new SessionConnection(new ScriptedDataSource(driver));
+        using var connection = new OwnedConnection(new ScriptedDataSource(driver));
         var target = new Target(connection);
         var tracker = new CheckedTracker();
         var first = new PendingWrite(tracker, 0, WriteKind.Update, default);
@@ -45,7 +46,7 @@ public sealed class AtomicBatchTests
     public async Task AnUncheckedWriteIsSentInOneBatch(bool asynchronous)
     {
         var driver = new ScriptedDriver { SupportsBatches = true };
-        using var connection = new SessionConnection(new ScriptedDataSource(driver));
+        using var connection = new OwnedConnection(new ScriptedDataSource(driver));
         var target = new Target(connection);
         var tracker = new CheckedTracker();
         var first = new PendingWrite(tracker, 0, WriteKind.Insert, default);

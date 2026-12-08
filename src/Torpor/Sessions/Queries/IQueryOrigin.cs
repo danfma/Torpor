@@ -1,3 +1,4 @@
+using Torpor.Sessions.Connections;
 using Torpor.Sessions.Flushing;
 using Torpor.Sessions.Transactions;
 
@@ -25,7 +26,7 @@ internal interface IQueryOrigin
     /// statement is flushed (<see cref="ExecutionFor"/>) and whether entity rows are staged
     /// (ADR-0006, Decision 9).
     /// </summary>
-    bool InExplicitTransaction { get; }
+    bool InUserTransaction { get; }
 
     /// <summary>
     /// Throws when the session can no longer run a statement: disposed

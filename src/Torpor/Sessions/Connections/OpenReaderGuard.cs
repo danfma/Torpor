@@ -1,6 +1,6 @@
 using System;
 
-namespace Torpor.Sessions;
+namespace Torpor.Sessions.Connections;
 
 /// <summary>
 /// Records that a statement of the session is executing (ADR-0006, Decision 11): a query from

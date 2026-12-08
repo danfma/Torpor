@@ -7,6 +7,7 @@ using Ordering.Persistence.Orders;
 using Torpor.Samples.Tests.Orders;
 using Torpor.Samples.Tests.Sessions.Fakes;
 using Torpor.Sessions;
+using Torpor.Sessions.Connections;
 using Torpor.Testing.Sessions;
 
 namespace Torpor.Samples.Tests.Sessions;

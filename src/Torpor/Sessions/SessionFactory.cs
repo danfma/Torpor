@@ -77,8 +77,10 @@ public sealed class SessionFactory
         return Open(_opening.OpenGlobal());
     }
 
-    private Session Open(SessionOpening opening) =>
-        new(opening.Provider, _catalog, opening.WriteExecutions, opening.Tenant);
+    private Session Open(SessionOpening opening) => Open(opening, OwnedSession.Instance);
+
+    private Session Open(SessionOpening opening, SessionOwnership ownership) =>
+        new(opening.Provider, _catalog, opening.WriteExecutions, ownership, opening.Tenant);
 
     /// <summary>
     /// Builds a factory: registers the mappings, freezes them, verifies each against its entity and
