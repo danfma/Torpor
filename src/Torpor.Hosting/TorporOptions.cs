@@ -53,4 +53,32 @@ public sealed class TorporOptions
         IServiceProvider,
         IMultiTenancyConnectionProvider
     >? TenantConnectionProvider { get; set; }
+
+    /// <summary>
+    /// Gets or sets a factory of the <see cref="ITenantResolver"/> Torpor asks for each scope's
+    /// tenant, instead of a resolver registered in the container before AddTorpor.
+    /// </summary>
+    /// <remarks>
+    /// Called once per scope, when the scope first resolves <see cref="ISession"/>, with that
+    /// scope's provider; the resolver it returns is asked for the tenant once. It must be an
+    /// explicit AOT-safe factory. Returning null, or a resolver that yields an invalid tenant,
+    /// fails that resolution. The factory does not depend on registration order: set it together
+    /// with a scoped <see cref="ITenantResolver"/> registration and AddTorpor refuses both. It is
+    /// read through <c>IOptions&lt;TorporOptions&gt;</c> when the session factory is created, so
+    /// <c>services.Configure</c> or <c>PostConfigure</c> applied after AddTorpor (an integration
+    /// test host) replaces it; the other options are read at AddTorpor. A catalog without tenant
+    /// scoping ignores it, and it is never called for the root provider or for explicit
+    /// <c>TenantScope.Global</c> sessions.
+    /// </remarks>
+    public Func<IServiceProvider, ITenantResolver>? TenantResolver { get; set; }
+
+    internal void CopyTo(TorporOptions target)
+    {
+        target.ValidateMappingsOnStart = ValidateMappingsOnStart;
+        target.ValidateScopes = ValidateScopes;
+        target.DefaultFlushMode = DefaultFlushMode;
+        target.TenantIsolation = TenantIsolation;
+        target.TenantConnectionProvider = TenantConnectionProvider;
+        target.TenantResolver = TenantResolver;
+    }
 }
