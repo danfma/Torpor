@@ -596,7 +596,16 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
             throw AlreadyTracked(id);
         }
 
-        _ownership.Ensure(entity, TenantAssignment.Verify, TenantOperations.Delete);
+        // A Delete that only takes back a pending Add writes nothing, so a target that still waits
+        // for its own Add does not matter (ADR-0013, Decision 6). One that returns to a DELETE of an
+        // unseen row, or deletes a loaded one, is verified in full.
+        _ownership.Ensure(
+            entity,
+            TakesBackPendingAdd(index)
+                ? TenantAssignment.AcceptPendingTargets
+                : TenantAssignment.Verify,
+            TenantOperations.Delete
+        );
 
         switch (_entries.StateAt(index))
         {
@@ -953,6 +962,9 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
     /// instance the session never saw was cancelled goes back to that delete: its row may exist.
     /// </summary>
     /// <returns><see langword="true"/> when the entry was forgotten.</returns>
+    private bool TakesBackPendingAdd(int index) =>
+        _entries.StateAt(index) == EntryState.New && !_entries.IsUnseen(index);
+
     private bool ForgetOrReturnToUnseenDelete(int index)
     {
         if (_entries.IsUnseen(index))

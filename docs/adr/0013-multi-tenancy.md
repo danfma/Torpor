@@ -531,8 +531,20 @@ is already tracked accepts the same pending target, so it does not matter how of
 added before its parent. Every `Verify` still refuses an unset target, so the rule is closed by the
 flush ownership scan, which re-verifies each tracked entity and its loaded targets before any SQL:
 by then an admitted parent was filled by its own Add, and a parent that was never added still has
-no tenant and fails the flush with `TenantMismatchException`, with nothing written. Delete of a
-child that points at an unset target stays refused, tracked or not: a delete waits for no Add.
+no tenant and fails the flush with `TenantMismatchException`, with nothing written.
+
+**A Delete that only takes back a pending Add is accepted** (owner decided 2026-12-08). An
+instance added in this session and never flushed (`session.Add(item)` while its parent is not
+added yet) can be deleted: Delete forgets it, issues no SQL and leaves it untracked exactly as the
+tenantless path does. It writes nothing, so a target that still waits for its own Add is not an
+obstacle, the same rule as for Add (`AcceptPendingTargets`); the instance's own tenant and a target
+of **another** tenant are still refused. Add can follow: the child is admitted again, and the
+parent's Persist cascade admits a child its bag still holds, as for any untracked child.
+**A Delete that would issue a DELETE stays refused** when the child points at an unset target: a
+detached child that was never added (the row is deleted by the session tenant, and a target
+without an owner leaves nothing to check the child against), an instance whose detached Delete
+was followed by an Add and so returns to that DELETE, and a loaded child. "A delete waits for no
+Add" now applies to these; the parent is added, or the reference dropped, first.
 
 Known mismatches or altered ownership throw a new `Torpor.Sessions.TenantMismatchException`, derived
 from InvalidOperationException, naming entity type/identifier and operation without revealing the

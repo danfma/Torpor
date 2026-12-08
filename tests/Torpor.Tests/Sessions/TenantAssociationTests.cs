@@ -416,18 +416,102 @@ public sealed class TenantAssociationTests
     }
 
     [Test]
-    public async Task DeleteOfATrackedChildWithUnsetParentTenantStaysRefused()
+    public async Task DeleteOfAJustAddedChildWithUnsetParentTenantTakesTheAddBack()
     {
-        // Add waits for the parent's own Add; Delete does not, even when it would only take the
-        // Add back (ADR-0013, Decision 6): the parent is added, or the reference dropped, first.
+        // Delete only takes back the pending Add (ADR-0013, Decision 6): no row is deleted, so no
+        // parent's tenant is needed. A detached Delete (above) would issue a DELETE and stays refused.
         var database = new TenantRows();
         using var session = database.Factory.OpenSession(TenantIdentifier.From(Tenant));
         var item = TenantItem.Create(7);
         item.PlaceIn(TenantBasket.Create(5));
         session.Add(item);
 
-        await Assert.That(() => session.Delete(item)).ThrowsExactly<TenantMismatchException>();
+        session.Delete(item);
+        session.Flush();
+
+        await Assert.That(database.Deletes.Count).IsEqualTo(0);
         await Assert.That(database.Texts.Count).IsEqualTo(0);
+
+        // Untracked: the session has to read the row, and finds none.
+        await Assert.That(session.Get<TenantItem, int>(7)).IsNull();
+        await Assert.That(database.Texts.Count).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task ParentAddedAndFlushedAfterTheChildWasTakenBackInsertsNoChild()
+    {
+        var database = new TenantRows();
+        using var session = database.Factory.OpenSession(TenantIdentifier.From(Tenant));
+        var basket = TenantBasket.Create(5);
+        var item = TenantItem.Create(7);
+        item.PlaceIn(basket);
+        session.Add(item);
+        session.Delete(item);
+
+        session.Add(basket);
+        session.Flush();
+
+        await Assert.That(basket.Tenant).IsEqualTo(Tenant);
+        await Assert.That(database.Deletes.Count).IsEqualTo(1);
+        await Assert.That(database.Deletes[0]).Contains("tenant_baskets");
+    }
+
+    [Test]
+    public async Task ChildInACascadeCollectionTakenBackIsAdmittedAgainByTheParentsPersistCascade()
+    {
+        // The Delete takes back the Add only. The parent's bag still holds the child, and a Persist
+        // cascade admits what it holds (as for a tenantless child; ADR-0009), so the child is
+        // inserted with the parent and the tenant is filled at that admission.
+        var database = new TenantRows();
+        using var session = database.Factory.OpenSession(TenantIdentifier.From(Tenant));
+        var basket = TenantBasket.Create(5);
+        var item = TenantItem.Create(7);
+        basket.Add(item);
+        session.Add(item);
+        session.Delete(item);
+
+        session.Add(basket);
+        session.Flush();
+
+        await Assert.That(item.Tenant).IsEqualTo(Tenant);
+        await Assert.That(database.Deletes.Count).IsEqualTo(2);
+        await Assert.That(session.Get<TenantItem, int>(7)).IsSameReferenceAs(item);
+    }
+
+    [Test]
+    public async Task ChildTakenBackCanBeAddedAgainBeforeItsParent()
+    {
+        var database = new TenantRows();
+        using var session = database.Factory.OpenSession(TenantIdentifier.From(Tenant));
+        var basket = TenantBasket.Create(5);
+        var item = TenantItem.Create(7);
+        item.PlaceIn(basket);
+        session.Add(item);
+        session.Delete(item);
+
+        session.Add(item);
+        session.Add(basket);
+        session.Flush();
+
+        await Assert.That(database.Deletes.Count).IsEqualTo(2);
+        await Assert.That(session.Get<TenantItem, int>(7)).IsSameReferenceAs(item);
+        await Assert.That(item.Tenant).IsEqualTo(Tenant);
+    }
+
+    [Test]
+    public async Task TakenBackChildWithAParentOfAnotherTenantIsStillRefusedAtReAdd()
+    {
+        var database = new TenantRows();
+        using var session = database.Factory.OpenSession(TenantIdentifier.From(Tenant));
+        var basket = TenantBasket.Create(5);
+        var item = TenantItem.Create(7);
+        item.PlaceIn(basket);
+        session.Add(item);
+        session.Delete(item);
+        basket.Tenant = Foreign;
+
+        await Assert.That(() => session.Add(item)).ThrowsExactly<TenantMismatchException>();
+        await Assert.That(database.Deletes.Count).IsEqualTo(0);
     }
 
     [Test]
