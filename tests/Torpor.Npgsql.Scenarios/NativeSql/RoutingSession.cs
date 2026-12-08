@@ -39,6 +39,21 @@ internal sealed class RoutingSession(ISession prepares, ISession creates) : ISes
         where TId : notnull, IEquatable<TId> =>
         prepares.GetAsync<TEntity, TId>(id, cancellationToken);
 
+    public TEntity? Get<TEntity, TId>(
+        TId id,
+        Torpor.Sessions.Associations.Association<TEntity> fetch
+    )
+        where TEntity : class
+        where TId : notnull, IEquatable<TId> => prepares.Get(id, fetch);
+
+    public ValueTask<TEntity?> GetAsync<TEntity, TId>(
+        TId id,
+        Torpor.Sessions.Associations.Association<TEntity> fetch,
+        CancellationToken cancellationToken = default
+    )
+        where TEntity : class
+        where TId : notnull, IEquatable<TId> => prepares.GetAsync(id, fetch, cancellationToken);
+
     public void Initialize<TElement>(IEnumerable<TElement> collection)
         where TElement : class => prepares.Initialize(collection);
 

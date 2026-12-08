@@ -1,4 +1,6 @@
 using System;
+using System.Threading;
+using System.Threading.Tasks;
 using Torpor.Sessions.Loading;
 using Torpor.Sql;
 
@@ -42,6 +44,20 @@ public abstract class Association<TEntity>
     /// <param name="loaders">The session's loaders of the entity's associations.</param>
     /// <returns>The fetch.</returns>
     internal abstract CollectionFetch FetchIn(AssociationLoaders loaders);
+
+    /// <summary>Loads the association of a tracked entity as its first access would (ADR-0017, Decision 5).</summary>
+    /// <param name="entity">The tracked entity.</param>
+    /// <param name="session">The session that tracks it.</param>
+    /// <param name="loaders">The session's loaders of the entity's associations.</param>
+    internal abstract void LoadOf(TEntity entity, ISession session, AssociationLoaders loaders);
+
+    /// <summary>Loads the association of a tracked entity asynchronously; see <see cref="LoadOf"/>.</summary>
+    internal abstract ValueTask LoadOfAsync(
+        TEntity entity,
+        ISession session,
+        AssociationLoaders loaders,
+        CancellationToken cancellationToken
+    );
 
     /// <summary>The exception a descriptor that does not describe the compiled entity gives.</summary>
     private protected ArgumentException NotOf(string reason) =>

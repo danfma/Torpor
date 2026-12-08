@@ -273,9 +273,11 @@ public sealed class CriteriaFetchTests
 
         scenario.Database.ReturnsRow(AlbumRow(AlbumOf(1), "Album 1"));
 
+        var before = scenario.Database.Commands.Count;
         var reloaded = session.Get<Album, Guid>(AlbumOf(1));
 
         await Assert.That(reloaded).IsNotNull();
+        await Assert.That(scenario.Database.Commands).Count().IsEqualTo(before + 1);
         await Assert.That(scenario.Database.Commands[^1].Sql).IsEqualTo(SelectAlbum);
     }
 
