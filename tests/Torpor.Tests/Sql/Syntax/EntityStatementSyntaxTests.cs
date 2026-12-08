@@ -10,21 +10,21 @@ namespace Torpor.Tests.Sql.Syntax;
 public sealed class EntityStatementSyntaxTests
 {
     private static readonly EntityShape Orders = EntityShape.Create(
-        "orders",
+        TableName.From("orders"),
         ["id", "customer_id", "total", "notes"],
         ["id"]
     );
 
     /// <summary>A composite key whose key order (order_id, line) is not its ordinal order.</summary>
     private static readonly EntityShape OrderLines = EntityShape.Create(
-        "order_lines",
+        TableName.From("order_lines"),
         ["line", "qty", "order_id"],
         ["order_id", "line"]
     );
 
     /// <summary>A versioned table whose version column is not last.</summary>
     private static readonly EntityShape Ledgers = EntityShape.Create(
-        "ledgers",
+        TableName.From("ledgers"),
         ["id", "version", "name", "note"],
         ["id"],
         "version"
@@ -32,7 +32,7 @@ public sealed class EntityStatementSyntaxTests
 
     /// <summary>A versioned table with a composite key.</summary>
     private static readonly EntityShape Lines = EntityShape.Create(
-        "lines",
+        TableName.From("lines"),
         ["line", "revision", "order_id"],
         ["order_id", "line"],
         "revision"
@@ -114,7 +114,11 @@ public sealed class EntityStatementSyntaxTests
     [Test]
     public async Task RejectsANonZeroKeyOrdinal()
     {
-        var invoices = EntityShape.Create("invoices", ["number", "id", "total"], ["id"]);
+        var invoices = EntityShape.Create(
+            TableName.From("invoices"),
+            ["number", "id", "total"],
+            ["id"]
+        );
 
         await Assert
             .That(() => new EntityStatementSyntax(invoices).Update(new ColumnSet().With(1)))
@@ -156,7 +160,7 @@ public sealed class EntityStatementSyntaxTests
     public async Task UpdatesColumnsBeyondTheInlineMask()
     {
         var names = Enumerable.Range(0, 70).Select(index => $"c{index}").ToArray();
-        var shape = EntityShape.Create("wide", names, ["c0"]);
+        var shape = EntityShape.Create(TableName.From("wide"), names, ["c0"]);
         var changed = new ColumnSet().With(65).With(2);
 
         await Assert

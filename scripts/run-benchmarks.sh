@@ -20,7 +20,7 @@ set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 project="$root/benchmarks/Torpor.Benchmarks"
-image="postgres:17-alpine" # the image of the Npgsql test suites
+image="postgres:17-alpine" # kept at 17 so runs compare with the earlier notes; the test suites moved to 18 (2026-12-08)
 cpus="${TORPOR_BENCH_CPUS:-2}"
 memory="${TORPOR_BENCH_MEMORY:-2g}"
 ready_timeout_seconds=60

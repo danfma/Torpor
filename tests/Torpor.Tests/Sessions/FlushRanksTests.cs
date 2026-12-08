@@ -172,7 +172,8 @@ public sealed class FlushRanksTests
             string operation
         ) { }
 
-        public static EntityShape Shape { get; } = EntityShape.Create("entities", ["id"], ["id"]);
+        public static EntityShape Shape { get; } =
+            EntityShape.Create(TableName.From("entities"), ["id"], ["id"]);
 
         public static int ReadId<TColumns>(DbDataReader reader, TColumns columns)
             where TColumns : struct, IColumnMap => 0;

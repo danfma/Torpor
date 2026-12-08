@@ -9,7 +9,7 @@ namespace Torpor.Tests.Sql.Dialects;
 public sealed class SqlRendererTests
 {
     private static readonly SelectStatement SelectById = SelectStatement.From(
-        "orders",
+        TableName.From("orders"),
         [ColumnReference.Named("id")],
         Equality.Of(ColumnReference.Named("id"), ParameterReference.At(0))
     );

@@ -66,7 +66,7 @@ public sealed class CriteriaSyntaxTests
         var column = ColumnReference.Named("id");
 
         var statement = SelectStatement.From(
-            "or\"ders",
+            TableName.From("or\"ders"),
             [column],
             null,
             [AscendingOrder.Of(column), DescendingOrder.Of(ColumnReference.Named("number"))],
@@ -90,7 +90,7 @@ public sealed class CriteriaSyntaxTests
             .That(
                 Render(
                     SelectStatement.From(
-                        "orders",
+                        TableName.From("orders"),
                         [column],
                         null,
                         [],
@@ -106,7 +106,7 @@ public sealed class CriteriaSyntaxTests
     public async Task CountHasOnlyTableAndPredicate()
     {
         await Assert
-            .That(Render(CountStatement.From("orders", null)))
+            .That(Render(CountStatement.From(TableName.From("orders"), null)))
             .IsEqualTo("SELECT COUNT(*) FROM \"orders\"");
     }
 
@@ -128,7 +128,7 @@ public sealed class CriteriaSyntaxTests
         await Assert.That(() => DescendingOrder.Of(null!)).Throws<ArgumentNullException>();
         await Assert.That(() => Disjunction.Of([term])).Throws<ArgumentException>();
         await Assert.That(() => InPredicate.Of(column, [])).Throws<ArgumentException>();
-        await Assert.That(() => CountStatement.From(" ", null)).Throws<ArgumentException>();
+        await Assert.That(() => CountStatement.From(default, null)).Throws<ArgumentException>();
         var terms = new SqlExpression[] { term, term };
         var group = Disjunction.Of(terms);
         terms[0] = FalsePredicate.Create();

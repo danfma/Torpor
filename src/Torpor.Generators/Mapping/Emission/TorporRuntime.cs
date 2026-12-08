@@ -18,6 +18,8 @@ internal static class TorporRuntime
 
     public const string EntityShape = "global::Torpor.Sql.EntityShape";
 
+    public const string TableName = "global::Torpor.Sql.TableName";
+
     public const string TenantAssignment = "global::Torpor.Sessions.TenantAssignment";
 
     public const string AcceptUnsetTenant = TenantAssignment + ".AcceptUnset";

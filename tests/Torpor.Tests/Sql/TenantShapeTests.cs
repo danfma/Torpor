@@ -10,7 +10,7 @@ public sealed class TenantShapeTests
     public async Task ExposesCanonicalGuidTenantMetadata()
     {
         var shape = EntityShape.Create(
-            "orders",
+            TableName.From("orders"),
             ["id", "tenant", "version"],
             ["id"],
             "version",
@@ -26,7 +26,7 @@ public sealed class TenantShapeTests
     [Test]
     public async Task ExistingShapesRemainGlobal()
     {
-        var shape = EntityShape.Create("orders", ["id", "name"], ["id"]);
+        var shape = EntityShape.Create(TableName.From("orders"), ["id", "name"], ["id"]);
 
         await Assert.That(shape.TenantOrdinal).IsEqualTo(-1);
         await Assert.That(shape.TenantProviderType).IsNull();
@@ -44,7 +44,14 @@ public sealed class TenantShapeTests
     {
         await Assert
             .That(() =>
-                EntityShape.Create("orders", ["id", "tenant"], ["id"], version, tenant, provider)
+                EntityShape.Create(
+                    TableName.From("orders"),
+                    ["id", "tenant"],
+                    ["id"],
+                    version,
+                    tenant,
+                    provider
+                )
             )
             .Throws<ArgumentException>();
     }

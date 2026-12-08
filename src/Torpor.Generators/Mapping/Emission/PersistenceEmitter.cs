@@ -174,7 +174,7 @@ internal sealed class PersistenceEmitter
 
         _code.Line($"private static readonly {TorporRuntime.EntityShape} {CachedShape} =");
         _code.Line($"    {TorporRuntime.EntityShape}.Create(");
-        _code.Line($"        {GeneratedSyntax.Literal(_map.Table)},");
+        _code.Line($"        {TableNameExpression()},");
         _code.Line($"        new string[] {{ {columns} }},");
 
         if (_map.Tenant is { } tenant)
@@ -195,6 +195,16 @@ internal sealed class PersistenceEmitter
                 ? $"        new string[] {{ {key} }}, {GeneratedSyntax.Literal(version.Columns[0].ColumnName)});"
                 : $"        new string[] {{ {key} }});"
         );
+    }
+
+    /// <summary>The <c>TableName</c> of the shape: the table, after its schema when the mapping declares one.</summary>
+    private string TableNameExpression()
+    {
+        var name = GeneratedSyntax.Literal(_map.Table.Name);
+
+        return _map.Table.Schema is { } schema
+            ? $"{TorporRuntime.TableName}.From({GeneratedSyntax.Literal(schema)}, {name})"
+            : $"{TorporRuntime.TableName}.From({name})";
     }
 
     /// <summary>The association writers of the members, in the order of the association's index.</summary>
@@ -266,7 +276,7 @@ internal sealed class PersistenceEmitter
             _code,
             key.Map,
             key.Ordinal,
-            _map.Table
+            _map.Table.Display
         );
 
         _code.Line($"return {value};");
@@ -295,7 +305,7 @@ internal sealed class PersistenceEmitter
                 continue;
             }
 
-            member.Writer.WriteHydration(_code, member.FirstOrdinal, _map.Table);
+            member.Writer.WriteHydration(_code, member.FirstOrdinal, _map.Table.Display);
         }
 
         _code.Line();
@@ -365,7 +375,7 @@ internal sealed class PersistenceEmitter
 
         _code.Line(InheritDoc);
         _code.Open($"static void {Contract}.BindId({_map.Identity.FieldType} id, {Sink})");
-        ColumnBinding.Write(_code, key.Map, "id", key.Ordinal, _map.Table);
+        ColumnBinding.Write(_code, key.Map, "id", key.Ordinal, _map.Table.Display);
         _code.Close();
     }
 
@@ -376,7 +386,13 @@ internal sealed class PersistenceEmitter
 
         foreach (var column in Columns)
         {
-            ColumnBinding.Write(_code, column.Map, column.Value, column.Ordinal, _map.Table);
+            ColumnBinding.Write(
+                _code,
+                column.Map,
+                column.Value,
+                column.Ordinal,
+                _map.Table.Display
+            );
         }
 
         _code.Close();
@@ -393,7 +409,7 @@ internal sealed class PersistenceEmitter
         var key = _identity.Columns.Single();
 
         var outOfRange = GeneratedSyntax.Literal(
-            $"Not an updatable column ordinal of {_map.Table}."
+            $"Not an updatable column ordinal of {_map.Table.Display}."
         );
 
         var noChanges = GeneratedSyntax.Literal("An UPDATE needs at least one changed column.");
@@ -410,7 +426,13 @@ internal sealed class PersistenceEmitter
         foreach (var column in Columns.Where(column => IsUpdatable(column, key)))
         {
             _code.Open($"case {column.Ordinal}:");
-            ColumnBinding.Write(_code, column.Map, column.Value, column.Ordinal, _map.Table);
+            ColumnBinding.Write(
+                _code,
+                column.Map,
+                column.Value,
+                column.Ordinal,
+                _map.Table.Display
+            );
             _code.Line("break;");
             _code.Close();
         }
@@ -428,15 +450,21 @@ internal sealed class PersistenceEmitter
                 version.Map,
                 $"unchecked({version.Value} + 1)",
                 version.Ordinal,
-                _map.Table
+                _map.Table.Display
             );
         }
 
-        ColumnBinding.Write(_code, key.Map, key.Value, key.Ordinal, _map.Table);
+        ColumnBinding.Write(_code, key.Map, key.Value, key.Ordinal, _map.Table.Display);
 
         if (_versionColumn is { } current)
         {
-            ColumnBinding.Write(_code, current.Map, current.Value, current.Ordinal, _map.Table);
+            ColumnBinding.Write(
+                _code,
+                current.Map,
+                current.Value,
+                current.Ordinal,
+                _map.Table.Display
+            );
         }
 
         _code.Close();
@@ -453,7 +481,13 @@ internal sealed class PersistenceEmitter
 
         if (_versionColumn is { } version)
         {
-            ColumnBinding.Write(_code, version.Map, version.Value, version.Ordinal, _map.Table);
+            ColumnBinding.Write(
+                _code,
+                version.Map,
+                version.Value,
+                version.Ordinal,
+                _map.Table.Display
+            );
         }
 
         _code.Close();

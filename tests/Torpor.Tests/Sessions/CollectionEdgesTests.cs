@@ -139,7 +139,7 @@ public sealed class CollectionEdgesTests
         ) { }
 
         public static EntityShape Shape =>
-            EntityShape.Create("entities", Graph<TEntity>.Columns, ["id"]);
+            EntityShape.Create(TableName.From("entities"), Graph<TEntity>.Columns, ["id"]);
 
         public static int ReadId<TColumns>(DbDataReader reader, TColumns columns)
             where TColumns : struct, IColumnMap => 0;

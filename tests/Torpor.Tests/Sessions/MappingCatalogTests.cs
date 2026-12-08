@@ -28,7 +28,7 @@ public sealed class MappingCatalogTests
         await Assert
             .That(model)
             .IsTypeOf<EntityModel<Widget, int, WidgetSnapshot, WidgetPersistence>>();
-        await Assert.That(model!.Shape.Table).IsEqualTo("widgets");
+        await Assert.That(model!.Shape.Table).IsEqualTo(TableName.From("widgets"));
         await Assert.That(model.EntityName).Contains(nameof(Widget));
         await Assert
             .That(Compile(catalog).CreateTracker<Widget, int>(Fakes.NoLoaderSession.Instance))
@@ -289,7 +289,8 @@ public sealed class MappingCatalogTests
             string operation
         ) { }
 
-        public static EntityShape Shape { get; } = EntityShape.Create("gadgets", ["id"], ["id"]);
+        public static EntityShape Shape { get; } =
+            EntityShape.Create(TableName.From("gadgets"), ["id"], ["id"]);
 
         public static int ReadId<TColumns>(DbDataReader reader, TColumns columns)
             where TColumns : struct, IColumnMap => 0;
@@ -337,7 +338,8 @@ public sealed class MappingCatalogTests
             string operation
         ) { }
 
-        public static EntityShape Shape { get; } = EntityShape.Create("sprockets", ["id"], ["id"]);
+        public static EntityShape Shape { get; } =
+            EntityShape.Create(TableName.From("sprockets"), ["id"], ["id"]);
 
         public static int ReadId<TColumns>(DbDataReader reader, TColumns columns)
             where TColumns : struct, IColumnMap => 0;
@@ -385,7 +387,8 @@ public sealed class MappingCatalogTests
             string operation
         ) { }
 
-        public static EntityShape Shape { get; } = EntityShape.Create("widgets", ["id"], ["id"]);
+        public static EntityShape Shape { get; } =
+            EntityShape.Create(TableName.From("widgets"), ["id"], ["id"]);
 
         public static int ReadId<TColumns>(DbDataReader reader, TColumns columns)
             where TColumns : struct, IColumnMap => 0;
@@ -438,7 +441,8 @@ public sealed class MappingCatalogTests
 
         public static int VerifyCalls => Volatile.Read(ref _verifyCalls);
 
-        public static EntityShape Shape { get; } = EntityShape.Create("gizmos", ["id"], ["id"]);
+        public static EntityShape Shape { get; } =
+            EntityShape.Create(TableName.From("gizmos"), ["id"], ["id"]);
 
         public static int ReadId<TColumns>(DbDataReader reader, TColumns columns)
             where TColumns : struct, IColumnMap => 0;

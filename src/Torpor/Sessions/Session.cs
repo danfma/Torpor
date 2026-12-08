@@ -32,6 +32,7 @@ internal sealed class Session
         IFlushTarget,
         IQueryOrigin,
         IEntityRowsSource,
+        IRowReaderSource,
         ILoaderSession
 {
     private readonly WriteExecutionFactory _writeExecutions;
@@ -286,7 +287,14 @@ internal sealed class Session
         ThrowIfUnusable();
 
         return new PreparedSqlQuery(
-            new SqlQuery(this, this, _connection.CreateCommand(), _binder, _trackers.Conversions)
+            new SqlQuery(
+                this,
+                this,
+                this,
+                _connection.CreateCommand(),
+                _binder,
+                _trackers.Conversions
+            )
         );
     }
 
@@ -363,6 +371,11 @@ internal sealed class Session
 
     EntityRows<TEntity> IEntityRowsSource.EntityRowsOf<TEntity>(string commandText) =>
         new(_trackers.For<TEntity>(), _trackers.ColumnMapsOf<TEntity>(), commandText);
+
+    RowReader<TResult> IRowReaderSource.RowReaderOf<TResult>(
+        ResultTransformer<TResult> transformer,
+        string commandText
+    ) => transformer.CreateReader(_catalog, commandText);
 
     QueryExecution IQueryOrigin.ExecutionFor(StatementKind kind) =>
         _flushPolicy.ExecutionFor(kind, InExplicitTransaction);

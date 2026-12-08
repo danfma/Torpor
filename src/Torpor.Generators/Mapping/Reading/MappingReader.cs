@@ -28,6 +28,8 @@ internal sealed class MappingReader
     private readonly List<string> _tables = [];
 
     private ITypeSymbol? _idType;
+    private string? _schema;
+    private bool _schemaDeclared;
     private IReadOnlyList<INamedTypeSymbol>? _lazyRefCandidates;
     private int _blockingCount;
 
@@ -117,7 +119,7 @@ internal sealed class MappingReader
             _entity.Name,
             ClrIdentity.MetadataNameOf(mapping),
             ClrIdentity.KeyOf(_entity),
-            _tables[0],
+            new MappedTable(_schema, _tables[0]),
             EquatableArray.From(_members),
             IdentityKeyOf(_idType),
             EquatableArray.From(_collections),
@@ -176,6 +178,11 @@ internal sealed class MappingReader
 
         switch (root.Method.Name)
         {
+            case TorporNames.Schema:
+                AddSchema(root);
+
+                break;
+
             case TorporNames.Table:
                 AddTable(root);
 
@@ -226,6 +233,23 @@ internal sealed class MappingReader
 
                 break;
         }
+    }
+
+    /// <summary>
+    /// The optional <c>Schema</c>, read like any name (TORP0002, TORP0019) and never parsed. A second
+    /// call is TORP0044, whether or not the first one was readable.
+    /// </summary>
+    private void AddSchema(DslCall root)
+    {
+        if (_schemaDeclared)
+        {
+            Report(MappingDiagnostics.MultipleSchemas, root.Call);
+
+            return;
+        }
+
+        _schemaDeclared = true;
+        _schema = ConstantName(root, TorporNames.NameParameter);
     }
 
     private void AddTable(DslCall root)

@@ -3,8 +3,8 @@
 Make Torpor usable end to end in a real PostgreSQL worker, CLI or Native AOT service: deleting
 entities, navigating associations, optimistic concurrency, typed queries with paging, multi-tenancy
 and simple hosting. The breadth comes first and the depth later.
-The rest of `plans/query-apis-sql-and-ast.md` (Phase 5 slice C streams, Phase 6 DTO projections,
-Phase 7) waits until this plan is done.
+The rest of `plans/query-apis-sql-and-ast.md` (Phase 5 slice C streams, Phase 7) waits until this
+plan is done; its Phase 6 (DTO projections) was delivered ahead of it on 2026-12-08.
 
 Out of scope: schema generation or migrations (the owner chose to keep hand-written DDL), other
 databases, the stateless session, JSON columns, second-level cache, N:N associations, eager

@@ -10,7 +10,7 @@ namespace Torpor.Tests.Sessions.Queries;
 public sealed class CriteriaDefinitionTests
 {
     private static readonly EntityShape Shape = EntityShape.Create(
-        "widgets",
+        TableName.From("widgets"),
         ["id", "name"],
         ["id"]
     );
@@ -208,7 +208,7 @@ public sealed class CriteriaDefinitionTests
     [Test]
     public async Task RejectsOtherShapeAndInvalidPagingAndNullValues()
     {
-        var other = EntityShape.Create("widgets", ["id", "name"], ["id"]);
+        var other = EntityShape.Create(TableName.From("widgets"), ["id", "name"], ["id"]);
         var query = new CriteriaDefinition<object>(other);
         await Assert.That(() => query.Where(Id.Eq(1))).Throws<InvalidOperationException>();
         await Assert.That(() => query.OrderBy(Id.Asc())).Throws<InvalidOperationException>();

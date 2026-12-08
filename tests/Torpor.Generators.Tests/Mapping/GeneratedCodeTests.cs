@@ -276,7 +276,7 @@ public sealed class GeneratedCodeTests
             .Contains(
                 "private static readonly global::Torpor.Sql.EntityShape CachedShape =\n"
                     + "        global::Torpor.Sql.EntityShape.Create(\n"
-                    + "            \"orders\",\n"
+                    + "            global::Torpor.Sql.TableName.From(\"orders\"),\n"
                     + "            new string[] { \"id\", \"number\", \"notes\", \"version\", \"total_amount\" },\n"
                     + "            new string[] { \"id\" });"
             );
