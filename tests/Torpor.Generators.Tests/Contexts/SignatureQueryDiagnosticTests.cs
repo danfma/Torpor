@@ -1,0 +1,348 @@
+using System.Collections.Immutable;
+using System.Globalization;
+using System.Linq;
+using System.Threading.Tasks;
+using Microsoft.CodeAnalysis;
+
+namespace Torpor.Generators.Tests.Contexts;
+
+/// <summary>
+/// TORP0077 to TORP0082: the partial methods of a repository as signature queries (ADR-0023,
+/// Decisions 4, 5 and 13). A refusal is pinned by its id, its message, the text it is reported on
+/// and the throwing body its method gets, in an output that still compiles.
+/// </summary>
+public sealed class SignatureQueryDiagnosticTests
+{
+    private const string QueryRule =
+        "; a repository query is a partial instance method with value parameters, at most one CancellationToken, and one of: no attribute (equality filters by parameter name), [Query] or [Sql]";
+
+    private const string ReturnOneOf =
+        ", which a repository query cannot produce; return ValueTask<IList<Order>>, ValueTask<Order?>, ValueTask<Order>, ValueTask<long> (count) or ValueTask<bool> (exists)";
+
+    private const string OrderMembers =
+        "Id, Number, Status, Quantity, Weight, Priority, Notes, TotalAmount, TotalCurrency, CustomerId";
+
+    [Test]
+    [Arguments("public static partial ValueTask<long> Tally(OrderStatus status);", "it is static")]
+    [Arguments(
+        "public partial ValueTask<long> Tally<TMarker>(OrderStatus status) where TMarker : struct;",
+        "it is generic"
+    )]
+    [Arguments(
+        "public partial ValueTask<long> Tally(in OrderStatus status);",
+        "parameter 'status' is ref, in or out"
+    )]
+    [Arguments(
+        "public partial ValueTask<long> Tally(OrderStatus status, CancellationToken first, CancellationToken second);",
+        "it has two CancellationToken parameters"
+    )]
+    public async Task AMethodThatCannotBeAQueryIsRefusedOnItsNameAndThrows(
+        string declaration,
+        string reason
+    )
+    {
+        var (diagnostics, source, output) = Run(declaration);
+        var diagnostic = diagnostics.Single();
+
+        await Assert.That(diagnostic.Id).IsEqualTo("TORP0077");
+        await Assert.That(diagnostic.Severity).IsEqualTo(DiagnosticSeverity.Error);
+
+        await Assert
+            .That(MessageOf(diagnostic))
+            .IsEqualTo($"'Tally' cannot be a repository query: {reason}{QueryRule}");
+
+        await Assert.That(TextAt(diagnostic, declaration)).IsEqualTo("Tally");
+
+        await Assert
+            .That(ContextHarness.ImplementationOf(source, "Tally"))
+            .Contains(Refusal("Tally"));
+
+        await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
+    }
+
+    [Test]
+    [Arguments("Task<Order>")]
+    [Arguments("ValueTask")]
+    [Arguments("ValueTask<int>")]
+    [Arguments("ValueTask<string>")]
+    [Arguments("ValueTask<IList<Order?>>")]
+    [Arguments("ValueTask<List<Order>>")]
+    [Arguments("IList<Order>")]
+    public async Task AReturnTypeNoQueryProducesIsRefusedOnTheTypeAndThrows(string type)
+    {
+        var declaration = $"public partial {type} Find(OrderStatus status);";
+
+        var (diagnostics, source, output) = Run(declaration);
+        var diagnostic = diagnostics.Single();
+
+        await Assert.That(diagnostic.Id).IsEqualTo("TORP0078");
+        await Assert.That(diagnostic.Severity).IsEqualTo(DiagnosticSeverity.Error);
+        await Assert.That(MessageOf(diagnostic)).IsEqualTo($"'Find' returns '{type}'{ReturnOneOf}");
+        await Assert.That(TextAt(diagnostic, declaration)).IsEqualTo(type);
+
+        await Assert
+            .That(ContextHarness.ImplementationOf(source, "Find"))
+            .Contains(Refusal("Find"));
+
+        await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
+    }
+
+    [Test]
+    public async Task AnEntityReturnedWhereNullableReferenceTypesAreDisabledIsRefused()
+    {
+        const string declaration = """
+            #nullable disable
+            public partial ValueTask<Order> Find(OrderNumber number);
+            #nullable restore
+            """;
+
+        var (diagnostics, source, output) = Run(declaration);
+        var diagnostic = diagnostics.Single();
+
+        await Assert.That(diagnostic.Id).IsEqualTo("TORP0078");
+
+        await Assert
+            .That(MessageOf(diagnostic))
+            .IsEqualTo(
+                "'Find' returns 'ValueTask<Order>' where nullable reference types are disabled; enable them and return Order? (zero or one) or Order (exactly one)"
+            );
+
+        await Assert.That(TextAt(diagnostic, declaration)).IsEqualTo("ValueTask<Order>");
+
+        await Assert
+            .That(ContextHarness.ImplementationOf(source, "Find"))
+            .Contains(Refusal("Find"));
+
+        await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
+    }
+
+    [Test]
+    public async Task AListReturnedWhereNullableReferenceTypesAreDisabledIsAccepted()
+    {
+        const string declaration = """
+            #nullable disable
+            public partial ValueTask<IList<Order>> Find(OrderNumber number);
+            #nullable restore
+            """;
+
+        var (diagnostics, source, output) = Run(declaration);
+
+        await Assert.That(diagnostics).IsEmpty();
+
+        await Assert
+            .That(ContextHarness.ImplementationOf(source, "Find"))
+            .Contains(".ListAsync();");
+
+        await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
+    }
+
+    [Test]
+    [Arguments("ValueTask<IList<Customer>>", "Customer")]
+    [Arguments("ValueTask<Customer?>", "Customer")]
+    [Arguments("ValueTask<Customer>", "Customer")]
+    [Arguments("ValueTask<IList<OrderLine>>", "OrderLine")]
+    public async Task AnotherMappedEntityThanTheRepositorysIsRefusedOnTheReturnType(
+        string type,
+        string returned
+    )
+    {
+        var declaration = $"public partial {type} Find(OrderStatus status);";
+
+        var (diagnostics, source, output) = Run(declaration);
+        var diagnostic = diagnostics.Single();
+
+        await Assert.That(diagnostic.Id).IsEqualTo("TORP0079");
+        await Assert.That(diagnostic.Severity).IsEqualTo(DiagnosticSeverity.Error);
+
+        await Assert
+            .That(MessageOf(diagnostic))
+            .IsEqualTo($"'Find' returns '{returned}' rows, but its query reads 'Order'");
+
+        await Assert.That(TextAt(diagnostic, declaration)).IsEqualTo(type);
+
+        await Assert
+            .That(ContextHarness.ImplementationOf(source, "Find"))
+            .Contains(Refusal("Find"));
+
+        await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
+    }
+
+    [Test]
+    [Arguments("string colour")]
+    [Arguments("Money total")]
+    [Arguments("IList<OrderLine> lines")]
+    public async Task AParameterThatNamesNoMemberIsRefusedOnTheParameterWithTheMembers(
+        string parameter
+    )
+    {
+        var declaration = $"public partial ValueTask<long> Tally({parameter});";
+        var name = parameter.Split(' ').Last();
+
+        var (diagnostics, source, output) = Run(declaration);
+        var diagnostic = diagnostics.Single();
+
+        await Assert.That(diagnostic.Id).IsEqualTo("TORP0080");
+        await Assert.That(diagnostic.Severity).IsEqualTo(DiagnosticSeverity.Error);
+
+        await Assert
+            .That(MessageOf(diagnostic))
+            .IsEqualTo(
+                $"Parameter '{name}' of 'Tally' matches no mapped member of 'Order', so it cannot be an equality filter; the members are: {OrderMembers}; use [Query] or [Sql] for anything else"
+            );
+
+        await Assert.That(TextAt(diagnostic, declaration)).IsEqualTo(parameter);
+
+        await Assert
+            .That(ContextHarness.ImplementationOf(source, "Tally"))
+            .Contains(Refusal("Tally"));
+
+        await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
+    }
+
+    [Test]
+    [Arguments("int quantity")]
+    [Arguments("int weight")]
+    [Arguments("byte priority")]
+    [Arguments("long quantity")]
+    [Arguments("string notes")]
+    public async Task AParameterOfTheColumnsTypeOrOfANumericTypeThatConvertsToItIsAccepted(
+        string parameter
+    )
+    {
+        var (diagnostics, source, output) = Run(
+            $"public partial ValueTask<long> Tally({parameter});"
+        );
+
+        await Assert.That(diagnostics).IsEmpty();
+
+        await Assert
+            .That(ContextHarness.ImplementationOf(source, "Tally"))
+            .Contains(".CountAsync();");
+
+        await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
+    }
+
+    [Test]
+    [Arguments("decimal priority", "decimal", "Priority", "int")]
+    [Arguments("long priority", "long", "Priority", "int")]
+    [Arguments("double weight", "double", "Weight", "decimal")]
+    [Arguments("string number", "string", "Number", "Shop.OrderNumber")]
+    [Arguments("OrderStatus? status", "Shop.OrderStatus?", "Status", "Shop.OrderStatus")]
+    [Arguments("long? quantity", "long?", "Quantity", "long")]
+    [Arguments("string? notes", "string?", "Notes", "string")]
+    public async Task AParameterOfAnotherTypeOrANullableOneIsRefusedOnTheParameter(
+        string parameter,
+        string type,
+        string member,
+        string compared
+    )
+    {
+        var declaration = $"public partial ValueTask<long> Tally({parameter});";
+        var name = parameter.Split(' ').Last();
+
+        var (diagnostics, source, output) = Run(declaration);
+        var diagnostic = diagnostics.Single();
+
+        await Assert.That(diagnostic.Id).IsEqualTo("TORP0081");
+        await Assert.That(diagnostic.Severity).IsEqualTo(DiagnosticSeverity.Error);
+
+        await Assert
+            .That(MessageOf(diagnostic))
+            .IsEqualTo(
+                $"Parameter '{name}' is '{type}', but 'Order.{member}' compares with '{compared}' or a numeric type C# converts to it implicitly"
+            );
+
+        await Assert.That(TextAt(diagnostic, declaration)).IsEqualTo(parameter);
+
+        await Assert
+            .That(ContextHarness.ImplementationOf(source, "Tally"))
+            .Contains(Refusal("Tally"));
+
+        await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
+    }
+
+    [Test]
+    public async Task ADatabaseGeneratedVersionIsRefusedOnTheParameter()
+    {
+        const string declaration = "public partial ValueTask<long> Tally(uint rowVersion);";
+
+        var part = ContextSources.CustomerRepositoryPart(declaration);
+        var (run, output) = ContextHarness.Run(ContextSources.TradingSession, part);
+        var diagnostic = ContextHarness.Reported(ContextSources.TradingSession, part).Single();
+
+        await Assert.That(diagnostic.Id).IsEqualTo("TORP0082");
+        await Assert.That(diagnostic.Severity).IsEqualTo(DiagnosticSeverity.Error);
+
+        await Assert
+            .That(MessageOf(diagnostic))
+            .IsEqualTo(
+                "Parameter 'rowVersion': 'RowVersion' cannot be compared: it is a database-generated version (ADR-0016)"
+            );
+
+        await Assert
+            .That(ContextHarness.TextAt(diagnostic, ContextSources.TradingSession, part))
+            .IsEqualTo("uint rowVersion");
+
+        await Assert
+            .That(
+                ContextHarness.ImplementationOf(
+                    ContextHarness.ContextSourceOf(run, "TradingSession"),
+                    "Tally"
+                )
+            )
+            .Contains("TradingSession.CustomerRepository.Tally was not generated");
+
+        await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
+    }
+
+    [Test]
+    public async Task TheProblemsOfOneMethodAccumulate()
+    {
+        var (diagnostics, _, output) = Run(
+            "public static partial Task<Order> Find(string colour, long? quantity, CancellationToken cancellationToken);"
+        );
+
+        await Assert
+            .That(string.Join(",", diagnostics.Select(diagnostic => diagnostic.Id)))
+            .IsEqualTo("TORP0077,TORP0078,TORP0080,TORP0081");
+
+        await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
+    }
+
+    [Test]
+    public async Task APartialMethodThatStatesNoAccessibilityIsNotAQuery()
+    {
+        var (diagnostics, source, output) = Run("partial void Changed(string colour);");
+
+        await Assert.That(diagnostics).IsEmpty();
+        await Assert.That(ContextHarness.ImplementationOf(source, "Changed")).IsEqualTo("");
+        await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
+    }
+
+    private static (ImmutableArray<Diagnostic> Diagnostics, string Source, Compilation Output) Run(
+        string members
+    )
+    {
+        var (source, output) = ContextHarness.RunOrderRepository(members);
+
+        var diagnostics = ContextHarness.Reported(
+            ContextSources.TradingSession,
+            ContextSources.OrderRepositoryPart(members)
+        );
+
+        return (diagnostics, source, output);
+    }
+
+    private static string TextAt(Diagnostic diagnostic, string members) =>
+        ContextHarness.TextAt(
+            diagnostic,
+            ContextSources.TradingSession,
+            ContextSources.OrderRepositoryPart(members)
+        );
+
+    private static string Refusal(string method) =>
+        $"throw new global::System.NotSupportedException(\"TradingSession.OrderRepository.{method} was not generated: its declaration has a Torpor build error.\");";
+
+    private static string MessageOf(Diagnostic diagnostic) =>
+        diagnostic.GetMessage(CultureInfo.InvariantCulture);
+}

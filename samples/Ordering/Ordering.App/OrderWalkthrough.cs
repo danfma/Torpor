@@ -61,6 +61,7 @@ public sealed class OrderWalkthrough(
             await RunAsync<SeedDraftOrders>(stoppingToken);
             await RunAsync<PagedDraftOrders>(stoppingToken);
             await RunAsync<VerifyDeletedDraftOrders>(stoppingToken);
+            await RunAsync<QueryThroughTheContext>(stoppingToken);
             await VerifyTenantNotesAsync(stoppingToken);
 
             Console.WriteLine("Ordering walkthrough completed.");
@@ -780,6 +781,7 @@ public static class OrderingWalkthroughServiceCollectionExtensions
         services.AddScoped<SeedDraftOrders>();
         services.AddScoped<PagedDraftOrders>();
         services.AddScoped<VerifyDeletedDraftOrders>();
+        services.AddScoped<QueryThroughTheContext>();
 
         return services;
     }

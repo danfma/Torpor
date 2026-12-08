@@ -1,0 +1,385 @@
+using System.Collections.Immutable;
+using System.Globalization;
+using System.Linq;
+using System.Threading.Tasks;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.Diagnostics;
+using Torpor.Generators.Tests.Mapping;
+
+namespace Torpor.Generators.Tests.Contexts;
+
+/// <summary>
+/// TORP0072 to TORP0076: the class that carries <c>[Aggregate]</c>, the entities it lists and the
+/// repositories nested in it (ADR-0023, Decisions 1 to 3 and 13). A refusal is pinned by its id,
+/// by its message, whole or the part that varies, and by the text it is reported on.
+/// </summary>
+public sealed class ContextDiagnosticTests
+{
+    private const string DeclareLedger =
+        "; declare it as 'public sealed partial class Ledger' and let the generator add the base class and the constructor";
+
+    [Test]
+    [Arguments("public sealed class Ledger;", "it is not partial")]
+    [Arguments("public static partial class Ledger;", "it is static")]
+    [Arguments(
+        "public sealed partial class Ledger : Exception;",
+        "it has the base class 'Exception'"
+    )]
+    [Arguments(
+        "public sealed partial class Ledger { public Ledger(ISession session, int size) { } }",
+        "it declares a constructor taking ISession"
+    )]
+    public async Task AClassThatCannotBeAContextIsRefusedOnItsName(
+        string declaration,
+        string reason
+    )
+    {
+        var source = ContextSources.PersistenceFile("[Aggregate(typeof(Order))]\n" + declaration);
+
+        var (run, _) = ContextHarness.Run(source);
+        var diagnostic = ContextHarness.Reported(source).Single();
+
+        await Assert.That(diagnostic.Id).IsEqualTo("TORP0072");
+        await Assert.That(diagnostic.Severity).IsEqualTo(DiagnosticSeverity.Error);
+
+        await Assert
+            .That(MessageOf(diagnostic))
+            .IsEqualTo(
+                $"'Ledger' has [Aggregate] but cannot be a session context: {reason}{DeclareLedger}"
+            );
+
+        await Assert.That(ContextHarness.TextAt(diagnostic, source)).IsEqualTo("Ledger");
+        await Assert.That(ContextHarness.ContextSourceOf(run, "Ledger")).IsEqualTo("");
+    }
+
+    [Test]
+    public async Task AGenericClassIsRefused()
+    {
+        var source = ContextSources.PersistenceFile(
+            "[Aggregate(typeof(Order))]\npublic sealed partial class Ledger<TMarker>;"
+        );
+
+        var diagnostic = ContextHarness.Reported(source).Single();
+
+        await Assert.That(diagnostic.Id).IsEqualTo("TORP0072");
+        await Assert.That(MessageOf(diagnostic)).Contains(": it is generic; declare it as");
+        await Assert.That(ContextHarness.TextAt(diagnostic, source)).IsEqualTo("Ledger");
+    }
+
+    [Test]
+    public async Task AClassNestedInATypeThatIsNotPartialIsRefused()
+    {
+        var source = ContextSources.PersistenceFile(
+            """
+            public static class Modules
+            {
+                [Aggregate(typeof(Order))]
+                public sealed partial class Ledger;
+            }
+            """
+        );
+
+        var diagnostic = ContextHarness.Reported(source).Single();
+
+        await Assert.That(diagnostic.Id).IsEqualTo("TORP0072");
+
+        await Assert
+            .That(MessageOf(diagnostic))
+            .Contains(": it is nested in a type that is not partial; declare it as");
+
+        await Assert.That(ContextHarness.TextAt(diagnostic, source)).IsEqualTo("Ledger");
+    }
+
+    [Test]
+    public async Task AClassThatAlreadyDerivesFromSessionContextIsAccepted()
+    {
+        var source = ContextSources.PersistenceFile(
+            "[Aggregate(typeof(Order))]\npublic sealed partial class Ledger : SessionContext;"
+        );
+
+        var (run, output) = ContextHarness.Run(source);
+
+        await Assert.That(ContextHarness.Reported(source)).IsEmpty();
+
+        await Assert
+            .That(ContextHarness.ContextSourceOf(run, "Ledger"))
+            .Contains("OrderRepository");
+
+        await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
+    }
+
+    [Test]
+    public async Task AnEntityWithoutAMappingIsRefusedOnItsAttributeAndTheOthersAreGenerated()
+    {
+        var source = ContextSources.PersistenceFile(
+            """
+            [Aggregate(typeof(Order))]
+            [Aggregate(typeof(Person))]
+            public sealed partial class Ledger;
+            """
+        );
+
+        var (run, _) = ContextHarness.Run(source);
+        var diagnostic = ContextHarness.Reported(source).Single();
+        var generated = ContextHarness.ContextSourceOf(run, "Ledger");
+
+        await Assert.That(diagnostic.Id).IsEqualTo("TORP0073");
+        await Assert.That(diagnostic.Severity).IsEqualTo(DiagnosticSeverity.Error);
+
+        await Assert
+            .That(MessageOf(diagnostic))
+            .IsEqualTo(
+                "'Person' is listed as an aggregate of 'Ledger' but has no ClassMapping in this assembly; the context must live in the assembly of its mappings"
+            );
+
+        await Assert
+            .That(ContextHarness.TextAt(diagnostic, source))
+            .IsEqualTo("Aggregate(typeof(Person))");
+
+        await Assert.That(generated).Contains("class OrderRepository");
+        await Assert.That(generated).DoesNotContain("PersonRepository");
+    }
+
+    [Test]
+    public async Task AnEntityWhoseMappingWasRejectedIsNotReportedAsUnmapped()
+    {
+        var rejected = ContextSources.PersistenceFile(
+            """
+            public sealed class PersonMapping : Torpor.Mapping.ClassMapping<Person>
+            {
+                public PersonMapping()
+                {
+                    Table("people");
+                }
+            }
+
+            [Aggregate(typeof(Person))]
+            public sealed partial class Ledger;
+            """
+        );
+
+        var (run, _) = ContextHarness.Run(rejected);
+
+        await Assert.That(run.Diagnostics.Select(diagnostic => diagnostic.Id)).Contains("TORP0004");
+        await Assert.That(ContextHarness.Reported(rejected)).IsEmpty();
+    }
+
+    [Test]
+    public async Task AnEntityListedTwiceIsRefusedOnTheSecondAttribute()
+    {
+        var source = ContextSources.PersistenceFile(
+            """
+            [Aggregate(typeof(Order))]
+            [Aggregate(typeof(Order), Property = "Orders")]
+            public sealed partial class Ledger;
+            """
+        );
+
+        var (_, output) = ContextHarness.Run(source);
+        var diagnostic = ContextHarness.Reported(source).Single();
+
+        await Assert.That(diagnostic.Id).IsEqualTo("TORP0074");
+
+        await Assert
+            .That(MessageOf(diagnostic))
+            .IsEqualTo(
+                "Aggregates 'Order' and 'Order' of 'Ledger' both produce the member 'Orders'; list each entity once, and set Property = \"…\" or Repository = \"…\" on one [Aggregate] when two entities share a name"
+            );
+
+        await Assert
+            .That(ContextHarness.TextAt(diagnostic, source))
+            .IsEqualTo("""Aggregate(typeof(Order), Property = "Orders")""");
+
+        // The first aggregate is still generated, so the only error is the Torpor one.
+        await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
+    }
+
+    [Test]
+    [Arguments("""Property = "Orders" """, "Orders")]
+    [Arguments("""Repository = "OrderRepository" """, "OrderRepository")]
+    public async Task TwoEntitiesThatProduceTheSameMemberAreRefused(string naming, string member)
+    {
+        var source = ContextSources.PersistenceFile(
+            $$"""
+            [Aggregate(typeof(Order))]
+            [Aggregate(typeof(Customer), {{naming}})]
+            public sealed partial class Ledger;
+            """
+        );
+
+        var diagnostic = ContextHarness.Reported(source).Single();
+
+        await Assert.That(diagnostic.Id).IsEqualTo("TORP0074");
+
+        await Assert
+            .That(MessageOf(diagnostic))
+            .StartsWith(
+                $"Aggregates 'Order' and 'Customer' of 'Ledger' both produce the member '{member}'; "
+            );
+
+        await Assert
+            .That(ContextHarness.TextAt(diagnostic, source))
+            .StartsWith("Aggregate(typeof(Customer), ");
+    }
+
+    [Test]
+    public async Task AChildOfAnOwningCollectionListedAsAnAggregateIsAWarningAndIsStillGenerated()
+    {
+        var source = ChildSession("OrderLine");
+
+        var (run, output) = ContextHarness.Run(source);
+        var diagnostic = ContextHarness.Reported(source).Single();
+
+        await Assert.That(diagnostic.Id).IsEqualTo("TORP0075");
+        await Assert.That(diagnostic.Severity).IsEqualTo(DiagnosticSeverity.Warning);
+
+        await Assert
+            .That(MessageOf(diagnostic))
+            .IsEqualTo(
+                "'OrderLine' is listed as an aggregate of 'Ledger', but it is a child of the collection Order.Lines (Cascade.All | Cascade.DeleteOrphans) and its rows are normally reached through 'Order'; remove the [Aggregate], or suppress this warning if 'OrderLine' is also read on its own"
+            );
+
+        await Assert
+            .That(ContextHarness.TextAt(diagnostic, source))
+            .IsEqualTo("Aggregate(typeof(OrderLine))");
+
+        await Assert
+            .That(ContextHarness.ContextSourceOf(run, "Ledger"))
+            .Contains("class OrderLineRepository");
+
+        await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
+    }
+
+    [Test]
+    public async Task AChildOfACollectionThatDoesNotDeleteOrphansIsNoWarning()
+    {
+        await Assert.That(ContextHarness.Reported(ChildSession("OrderEvent"))).IsEmpty();
+    }
+
+    [Test]
+    public async Task TheWarningOfAListedChildIsSuppressedByAPragmaAroundItsAttribute()
+    {
+        var source = ContextSources.PersistenceFile(
+            """
+            #pragma warning disable TORP0075
+            [Aggregate(typeof(OrderLine))]
+            #pragma warning restore TORP0075
+            public sealed partial class Ledger;
+            """
+        );
+
+        var unsuppressed = FilteredIds(ContextHarness.Compilation(ChildSession("OrderLine")));
+        var suppressed = FilteredIds(ContextHarness.Compilation(source));
+
+        await Assert.That(string.Join(",", unsuppressed)).IsEqualTo("TORP0075");
+        await Assert.That(string.Join(",", suppressed)).IsEqualTo("");
+        await Assert.That(ContextHarness.Reported(source).Length).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task ARepositoryOfAnEntityThatIsNotAnAggregateIsRefusedOnItsName()
+    {
+        var source = ContextSources.PersistenceFile(
+            """
+            [Aggregate(typeof(Order))]
+            [Aggregate(typeof(Customer))]
+            public sealed partial class Ledger
+            {
+                public sealed partial class PersonRepository
+                {
+                    public partial ValueTask<long> CountAll();
+                }
+            }
+            """
+        );
+
+        var (_, output) = ContextHarness.Run(source);
+        var diagnostic = ContextHarness.Reported(source).Single();
+
+        await Assert.That(diagnostic.Id).IsEqualTo("TORP0076");
+        await Assert.That(diagnostic.Severity).IsEqualTo(DiagnosticSeverity.Error);
+
+        await Assert
+            .That(MessageOf(diagnostic))
+            .IsEqualTo(
+                "'Ledger.PersonRepository' declares partial methods, but 'Person' is not an aggregate of 'Ledger'; the aggregates are: Order, Customer; add [Aggregate(typeof(Person))] or implement the methods by hand"
+            );
+
+        await Assert.That(ContextHarness.TextAt(diagnostic, source)).IsEqualTo("PersonRepository");
+
+        // Nothing is generated for a repository that is not one of the context's, so the compiler
+        // also reports the method as not implemented.
+        await Assert.That(ContextHarness.ErrorsOf(output)).Contains("CS8795");
+    }
+
+    [Test]
+    public async Task ARecordThatCarriesTheAttributeGetsNoContextAndNoDiagnostic()
+    {
+        var source = ContextSources.PersistenceFile(
+            "[Aggregate(typeof(Order))]\npublic sealed partial record Ledger;"
+        );
+
+        var (run, _) = ContextHarness.Run(source);
+
+        await Assert.That(ContextHarness.Reported(source)).IsEmpty();
+        await Assert.That(ContextHarness.ContextSourceOf(run, "Ledger")).IsEqualTo("");
+    }
+
+    [Test]
+    public async Task ANestedClassNamedAsARepositoryWithoutPartialMethodsIsTheUsersOwn()
+    {
+        var source = ContextSources.PersistenceFile(
+            """
+            [Aggregate(typeof(Order))]
+            public sealed partial class Ledger
+            {
+                public sealed class PersonRepository
+                {
+                    public long CountAll() => 0;
+                }
+            }
+            """
+        );
+
+        var (_, output) = ContextHarness.Run(source);
+
+        await Assert.That(ContextHarness.Reported(source)).IsEmpty();
+        await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
+    }
+
+    private static string ChildSession(string child) =>
+        ContextSources.PersistenceFile(
+            $$"""
+            [Aggregate(typeof({{child}}))]
+            public sealed partial class Ledger;
+            """
+        );
+
+    private static string MessageOf(Diagnostic diagnostic) =>
+        diagnostic.GetMessage(CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// The context diagnostics a build reports: the generator's own, passed through the compiler's
+    /// filtering (pragmas) by an analyzer that re-reports them, as csc filters a generator's.
+    /// </summary>
+    private static ImmutableArray<string> FilteredIds(Compilation compilation)
+    {
+        var reported = GeneratorHarness
+            .Driver()
+            .RunGenerators(compilation)
+            .GetRunResult()
+            .Diagnostics.Where(diagnostic => diagnostic.Id == "TORP0075")
+            .ToImmutableArray();
+
+        return
+        [
+            .. compilation
+                .WithAnalyzers([new ReportingAnalyzer(reported)])
+                .GetAllDiagnosticsAsync()
+                .GetAwaiter()
+                .GetResult()
+                .Where(diagnostic => diagnostic.Id == "TORP0075")
+                .Select(diagnostic => diagnostic.Id),
+        ];
+    }
+}

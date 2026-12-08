@@ -6,9 +6,9 @@ using Npgsql;
 using Ordering.App;
 using Ordering.Domain.Orders;
 using Ordering.Persistence;
-using Ordering.Persistence.Orders;
 using Torpor.Hosting;
 using Torpor.Npgsql;
+using Torpor.Sessions;
 using Torpor.Sessions.MultiTenancy;
 
 const string Primary = "TORPOR_ORDERING_PG";
@@ -47,7 +47,16 @@ try
         }
     );
 
-    builder.Services.AddScoped<IDraftOrders, DraftOrders>();
+    // The typed context is created per scope over the scope's session, which it does not own; the
+    // domain's port is one of its repositories.
+    builder.Services.AddScoped(services => new OrderingSession(
+        services.GetRequiredService<ISession>()
+    ));
+
+    builder.Services.AddScoped<IDraftOrders>(services =>
+        services.GetRequiredService<OrderingSession>().Orders
+    );
+
     builder.Services.AddOrderingWalkthrough();
 
     var host = builder.Build();

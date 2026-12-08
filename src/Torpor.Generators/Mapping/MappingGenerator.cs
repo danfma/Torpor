@@ -2,6 +2,7 @@ using System;
 using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Torpor.Generators.Contexts;
 using Torpor.Generators.Mapping.Emission;
 using Torpor.Generators.Mapping.Reading;
 using Torpor.Generators.Pipeline;
@@ -71,6 +72,9 @@ public sealed class MappingGenerator : IIncrementalGenerator
             .WithTrackingName(ResolveStep);
 
         context.RegisterSourceOutput(results, Produce);
+
+        // A session context reads the mapped entities of this pipeline (ADR-0023, Decision 14).
+        ContextPipeline.Register(context, results);
 
         // Diagnostics need the compilation to find their syntax tree, so only mappings that have
         // some are combined with it; the rest never re-run on an unrelated edit.

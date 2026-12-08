@@ -44,6 +44,9 @@ internal sealed record EntityMap(
     /// <summary>The persistence type with its namespace, as other generated code names it.</summary>
     public string QualifiedPersistenceType => $"global::{NamespacePrefix}{PersistenceType}";
 
+    /// <summary>The criteria columns type with its namespace, as other generated code names it.</summary>
+    public string QualifiedCriteriaType => $"global::{NamespacePrefix}{CriteriaType}";
+
     /// <summary>The snapshot type with its namespace, as other generated code names it.</summary>
     public string QualifiedSnapshotType => $"global::{NamespacePrefix}{SnapshotType}";
 
