@@ -19,10 +19,13 @@ namespace Torpor.Npgsql.Scenarios.RowSecurity;
 /// <remarks>
 /// The current limit, pinned here too: outside an explicit Torpor transaction every statement is its
 /// own transaction, so a transaction-local setting never reaches the next statement, and a session
-/// sees no row.
+/// sees no row. A session over the application's own transaction (ADR-0018,
+/// <c>SuppliedConnectionScenarios</c>) is the way around it.
 /// </remarks>
 public abstract class RowSecurityScenarios(ScenarioDatabase database)
 {
+    private readonly RowSecurityFixture _fixture = new(database);
+
     internal const string Ddl = """
         CREATE SCHEMA IF NOT EXISTS finance;
         CREATE TABLE IF NOT EXISTS finance.ledger_entries (
@@ -34,10 +37,12 @@ public abstract class RowSecurityScenarios(ScenarioDatabase database)
         CREATE POLICY tenant_isolation ON finance.ledger_entries
             USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid)
             WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
+        CREATE TABLE IF NOT EXISTS finance.outbox (
+            id uuid PRIMARY KEY, topic text NOT NULL
+        );
         """;
 
-    /// <summary>Granting on one table from two tests at once fails with "tuple concurrently updated".</summary>
-    private const string Grants = "row-security-grants";
+    private const string Grants = RowSecurityFixture.Grants;
 
     /// <summary>The policy's refusal: "new row violates row-level security policy".</summary>
     private const string InsufficientPrivilege = "42501";
@@ -53,12 +58,12 @@ public abstract class RowSecurityScenarios(ScenarioDatabase database)
         var (mine, theirs) = (Guid.NewGuid(), Guid.NewGuid());
         var (own, foreign, added) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
 
-        await SeedAsync(own, mine, "own");
-        await SeedAsync(foreign, theirs, "foreign");
+        await _fixture.SeedAsync(own, mine, "own");
+        await _fixture.SeedAsync(foreign, theirs, "foreign");
 
-        await using var role = await RestrictedRoleAsync();
-        await using var dataSource = DataSourceOf(role);
-        var factory = Factory(dataSource);
+        await using var role = await _fixture.RestrictedRoleAsync();
+        await using var dataSource = _fixture.DataSourceOf(role);
+        var factory = RowSecurityFixture.Factory(dataSource);
 
         await using (var session = factory.OpenSession())
         {
@@ -94,9 +99,9 @@ public abstract class RowSecurityScenarios(ScenarioDatabase database)
             await transaction.Commit(api);
         }
 
-        await Assert.That(await MemoAsync(own)).IsNull();
-        await Assert.That(await MemoAsync(added)).IsEqualTo("added, then changed");
-        await Assert.That(await MemoAsync(foreign)).IsEqualTo("foreign");
+        await Assert.That(await _fixture.MemoAsync(own)).IsNull();
+        await Assert.That(await _fixture.MemoAsync(added)).IsEqualTo("added, then changed");
+        await Assert.That(await _fixture.MemoAsync(foreign)).IsEqualTo("foreign");
     }
 
     [Test]
@@ -108,9 +113,9 @@ public abstract class RowSecurityScenarios(ScenarioDatabase database)
         var (mine, theirs) = (Guid.NewGuid(), Guid.NewGuid());
         var smuggled = Guid.NewGuid();
 
-        await using var role = await RestrictedRoleAsync();
-        await using var dataSource = DataSourceOf(role);
-        await using var session = Factory(dataSource).OpenSession();
+        await using var role = await _fixture.RestrictedRoleAsync();
+        await using var dataSource = _fixture.DataSourceOf(role);
+        await using var session = RowSecurityFixture.Factory(dataSource).OpenSession();
         var transaction = await session.Begin(api);
 
         await SetTenantAsync(session, mine, api);
@@ -125,7 +130,7 @@ public abstract class RowSecurityScenarios(ScenarioDatabase database)
 
         await transaction.Rollback(api);
 
-        await Assert.That(await MemoAsync(smuggled)).IsNull();
+        await Assert.That(await _fixture.MemoAsync(smuggled)).IsNull();
     }
 
     [Test]
@@ -139,11 +144,11 @@ public abstract class RowSecurityScenarios(ScenarioDatabase database)
         var mine = Guid.NewGuid();
         var own = Guid.NewGuid();
 
-        await SeedAsync(own, mine, "own");
+        await _fixture.SeedAsync(own, mine, "own");
 
-        await using var role = await RestrictedRoleAsync();
-        await using var dataSource = DataSourceOf(role);
-        await using var session = Factory(dataSource).OpenSession();
+        await using var role = await _fixture.RestrictedRoleAsync();
+        await using var dataSource = _fixture.DataSourceOf(role);
+        await using var session = RowSecurityFixture.Factory(dataSource).OpenSession();
 
         // Today's limit. In autocommit each statement is its own transaction, so the
         // transaction-local setting ends with the statement that made it.
@@ -167,7 +172,7 @@ public abstract class RowSecurityScenarios(ScenarioDatabase database)
         await Assert.That(refusal!.SqlState).IsEqualTo(InsufficientPrivilege);
 
         // The row is there: the same session reads it once a transaction carries the setting.
-        await using var inTransaction = Factory(dataSource).OpenSession();
+        await using var inTransaction = RowSecurityFixture.Factory(dataSource).OpenSession();
         var transaction = await inTransaction.Begin(api);
 
         await SetTenantAsync(inTransaction, mine, api);
@@ -187,73 +192,5 @@ public abstract class RowSecurityScenarios(ScenarioDatabase database)
             .UniqueResult<string>(api);
 
         await Assert.That(applied).IsEqualTo(text);
-    }
-
-    private static SessionFactory Factory(NpgsqlDataSource dataSource) =>
-        SessionFactory.Create(NpgsqlProvider.Create(dataSource), static catalog =>
-            catalog.Add<LedgerEntryPersistence, LedgerEntry, Guid, LedgerEntrySnapshot>()
-        );
-
-    /// <summary>
-    /// A role that does not own the table, is no superuser and cannot bypass row-level security,
-    /// checked in the catalog so the scenario cannot pass for the wrong reason.
-    /// </summary>
-    private async Task<LoginRole> RestrictedRoleAsync()
-    {
-        var role = await LoginRole.CreateAsync(database.DataSource, static name =>
-            $"GRANT USAGE ON SCHEMA finance TO {name}; "
-            + $"GRANT SELECT, INSERT, UPDATE, DELETE ON finance.ledger_entries TO {name}"
-        );
-
-        await using var command = database.DataSource.CreateCommand(
-            """
-            SELECT NOT r.rolsuper AND NOT r.rolbypassrls AND c.relowner <> r.oid
-                AND c.relrowsecurity AND c.relforcerowsecurity
-            FROM pg_roles r, pg_class c
-            WHERE r.rolname = $1 AND c.oid = 'finance.ledger_entries'::regclass
-            """
-        );
-
-        command.Parameters.Add(new NpgsqlParameter<string> { TypedValue = role.Name });
-
-        await Assert.That((bool)(await command.ExecuteScalarAsync())!).IsTrue();
-
-        return role;
-    }
-
-    private NpgsqlDataSource DataSourceOf(LoginRole role)
-    {
-        var connectionString = new NpgsqlConnectionStringBuilder(database.ConnectionString)
-        {
-            Username = role.Name,
-            Password = role.Password,
-        }.ConnectionString;
-
-        return new NpgsqlSlimDataSourceBuilder(connectionString).Build();
-    }
-
-    /// <summary>Writes a row as the database's superuser, which row-level security never restricts.</summary>
-    private async Task SeedAsync(Guid id, Guid tenant, string memo)
-    {
-        await using var command = database.DataSource.CreateCommand(
-            "INSERT INTO finance.ledger_entries (id, tenant_id, memo) VALUES ($1, $2, $3)"
-        );
-
-        command.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = id });
-        command.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = tenant });
-        command.Parameters.Add(new NpgsqlParameter<string> { TypedValue = memo });
-
-        await command.ExecuteNonQueryAsync();
-    }
-
-    private async Task<string?> MemoAsync(Guid id)
-    {
-        await using var command = database.DataSource.CreateCommand(
-            "SELECT memo FROM finance.ledger_entries WHERE id = $1"
-        );
-
-        command.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = id });
-
-        return (string?)await command.ExecuteScalarAsync();
     }
 }
