@@ -137,7 +137,7 @@ internal sealed class NpgsqlScenario : IAsyncDisposable
     /// Appends <c>lock_timeout</c> to the connection's <c>Options</c>, keeping any it had. Below
     /// 1 ms it would round to 0, which disables the timeout, so it is rejected.
     /// </summary>
-    private static string WithLockTimeout(string connectionString, TimeSpan timeout)
+    internal static string WithLockTimeout(string connectionString, TimeSpan timeout)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(timeout, TimeSpan.FromMilliseconds(1));
 
