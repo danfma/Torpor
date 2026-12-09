@@ -1,6 +1,6 @@
 # ADR-0024: A collection change increments the owner's version, in a guard phase before the rest of the flush
 
-- **Status:** Accepted by the owner (2026-12-09, PR #71), after three review rounds the same day. Not implemented yet.
+- **Status:** Accepted; slices 1–5 implemented, except the lock-order-across-ranks PostgreSQL scenario of slice 4 (it needs a deterministic interleaving inside one flush, which no scenario helper offers yet). Accepted by the owner (2026-12-09, PR #71), after three review rounds the same day.
   - **Authority.** The owner approved the goal: "Siga com sua recomendação", that is, increment the owner's version when a collection it owns changes, before the collection's writes. The way it is done here is the supervisor's design after three review rounds, submitted to the owner with this ADR: the leading phase of owner guards, the two-statement shape for an owner that also changed columns, and the `VersionWrite` seam.
   - **Round 1:** the stale owner must be found before its children are sent on a batching provider too (P7). The per-entry flag lives in `EntityEntryTable`.
   - **Round 2:** the rank-by-rank walk was withdrawn, because it breaks a foreign key mapped as a plain field (Decision 3, "Alternatives"). The global order is unchanged, and a new first phase sends a version-only update of each owner whose collection changed, verified before anything outside that phase is sent.
