@@ -319,10 +319,10 @@ Status: Delivered (2026-12-08, `feat/provided-connection`, [ADR-0018](../docs/ad
 - Open for the owner: ADR-0018 open questions 1-7 (a connection without a transaction, `IsDirty()`, `FlushMode` on the builder, wrapped connections, savepoints, Torpor setting `app.tenant_id`, a hosting integration); no Ordering sample step (Amendment 7).
 
 ## First-user gaps (owner request, 2026-12-08)
-Status: ADR-0019 built (2026-12-08, branch `feat/unidirectional-one-to-many`, slices 1 to 4; not merged); ADR-0020 and ADR-0021 designed, Proposed, awaiting the owner on their open questions, with implementable recommended defaults.
+Status: ADR-0019 built (2026-12-08, branch `feat/unidirectional-one-to-many`, slices 1 to 4; not merged); ADR-0020 built (2026-12-08, branch `feat/pessimistic-locking`, slices 1, 2a, 2b, 3 and 4; not merged); ADR-0021 designed, Proposed, awaiting the owner on its open questions, with implementable recommended defaults.
 
 - [x] [ADR-0019](../docs/adr/0019-unidirectional-one-to-many.md) (built; no `samples/Ordering` step, Native AOT proven by the PostgreSQL scenarios; owner answered Open question 1: no scalar key in the child, an explicit-state reference type is a future ADR): unidirectional one-to-many, `OneToMany<T>(field).Key("parent_id")`; the child's INSERT carries the key (owner-confirmed), removal is an orphan DELETE, moves refused; every UPDATE/DELETE checks its affected rows.
-- [ ] [ADR-0020](../docs/adr/0020-pessimistic-locking.md): pessimistic locking, `LockMode.Upgrade/UpgradeNoWait/UpgradeNoKey` (`FOR UPDATE`, `FOR UPDATE NOWAIT`, `FOR NO KEY UPDATE`) on `Get`, `Lock` and `ICriteria.SetLockMode`; a locked `Get` of a tracked entity verifies its row and version under the mode's lock; refused without a user transaction.
+- [x] [ADR-0020](../docs/adr/0020-pessimistic-locking.md) (built with the recommended defaults of its open questions; Native AOT proven by the PostgreSQL scenarios; deviations in its Amendment 3): pessimistic locking, `LockMode.Upgrade/UpgradeNoWait/UpgradeNoKey` (`FOR UPDATE`, `FOR UPDATE NOWAIT`, `FOR NO KEY UPDATE`) on `Get`, `Lock` and `ICriteria.SetLockMode`; a locked `Get` of a tracked entity verifies its row and version under the mode's lock; refused without a user transaction.
 - [ ] [ADR-0021](../docs/adr/0021-enum-mappings.md): enum storage `AsInteger()` (default), `AsString()` (exact member name) and `AsNativeEnum("type")`, generated `switch` converters, `[Flags]` integer only, unknown values throw.
 
 ## Session context (owner request, 2026-12-08)
