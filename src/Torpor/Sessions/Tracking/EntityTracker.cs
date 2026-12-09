@@ -145,7 +145,7 @@ internal abstract class EntityTracker
     /// </summary>
     /// <param name="pass">The session's pass.</param>
     /// <exception cref="InvalidOperationException">The identifier of a loaded or removed entity was altered.</exception>
-    public virtual void CascadeCollections(CollectionCascadePass pass) { }
+    public virtual void CascadeCollections(ICollectionVisitor pass) { }
 
     /// <summary>Re-captures the snapshot of every entry the flush wrote.</summary>
     public abstract void AcceptWrites();
@@ -1078,13 +1078,25 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
         }
     }
 
-    public override void CascadeCollections(CollectionCascadePass pass)
+    public override void CascadeCollections(ICollectionVisitor pass)
     {
         for (var index = 0; index < _entries.Count; index++)
         {
             var state = _entries.StateAt(index);
 
             if (state is not (EntryState.New or EntryState.Loaded or EntryState.Removed))
+            {
+                continue;
+            }
+
+            var mode = state switch
+            {
+                EntryState.Removed => CascadeMode.Removed,
+                EntryState.New => CascadeMode.Added,
+                _ => CascadeMode.Loaded,
+            };
+
+            if (!pass.Visits(mode))
             {
                 continue;
             }
@@ -1100,14 +1112,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
 
             var entity = _entries.EntityAt(index);
 
-            var mode = state switch
-            {
-                EntryState.Removed => CascadeMode.Removed,
-                EntryState.New => CascadeMode.Added,
-                _ => CascadeMode.Loaded,
-            };
-
-            if (!pass.IsReadOnly)
+            if (pass.VerifiesOwnership)
             {
                 VerifyOwnershipThrough(index + 1);
             }
@@ -1190,7 +1195,6 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
 
                 return _statements.Delete;
             default:
-
                 throw new ArgumentOutOfRangeException(
                     nameof(write),
                     write.Kind,
@@ -1398,7 +1402,6 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
 
                 return true;
             case WriteKind.Update when state == EntryState.Loaded:
-
                 var changes = TPersistence.Changes(
                     _entries.EntityAt(index),
                     in _entries.SnapshotAt(index)

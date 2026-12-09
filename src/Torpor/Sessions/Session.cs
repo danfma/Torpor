@@ -330,7 +330,7 @@ internal sealed class Session
     {
         ThrowIfUnusable();
 
-        if (_trackers.PendingWrites().HasNext())
+        if (((IFlushTarget)this).HasPendingWrites())
         {
             return true;
         }
@@ -340,7 +340,7 @@ internal sealed class Session
             return false;
         }
 
-        var inspection = new CollectionCascadePass(_trackers, readOnly: true);
+        var inspection = new CollectionWriteInspection(_trackers);
 
         _trackers.CascadeCollections(inspection);
 

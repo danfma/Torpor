@@ -123,7 +123,7 @@ internal readonly struct EntityTrackers : ICascadeTrackers
 
     /// <summary>Runs one round of the cascade pass over the trackers that own collections.</summary>
     /// <param name="pass">The session's pass.</param>
-    public void CascadeCollections(CollectionCascadePass pass)
+    public void CascadeCollections(ICollectionVisitor pass)
     {
         // By position: a visited tracker may create trackers of child types, which join the list.
         for (var position = 0; position < _flushOrder.CollectionOwnerCount; position++)

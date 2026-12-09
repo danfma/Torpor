@@ -203,7 +203,7 @@ public abstract class SuppliedConnectionScenarios(ScenarioDatabase database)
         await Assert
             .That(() => RefuseUnsafeCommit(session))
             .Throws<InvalidOperationException>()
-            .WithMessageContaining("faulted");
+            .WithMessage("The session is faulted; refuse the commit.");
 
         await Assert
             .That(async () => await session.Get<LedgerEntry, Guid>(api, world.Own))
@@ -211,6 +211,11 @@ public abstract class SuppliedConnectionScenarios(ScenarioDatabase database)
             .WithMessageContaining("must be discarded");
 
         await session.Close(api);
+
+        await Assert
+            .That(() => RefuseUnsafeCommit(session))
+            .Throws<InvalidOperationException>()
+            .WithMessage("The session is closed; refuse the commit.");
 
         // The pitfall the documentation warns about: PostgreSQL aborted the transaction, and the
         // application's Commit() reports success while committing nothing, the outbox row included.
@@ -276,7 +281,6 @@ public abstract class SuppliedConnectionScenarios(ScenarioDatabase database)
 
         // The transaction still runs the application's statements, under its tenant setting.
         await connection.InsertOutboxAsApplication(transaction, world.Outbox, api);
-
         await Assert
             .That(
                 await connection.CountVisibleAsApplication(
@@ -287,7 +291,6 @@ public abstract class SuppliedConnectionScenarios(ScenarioDatabase database)
                 )
             )
             .IsEqualTo(2L);
-
         await transaction.CommitAsApplication(api);
 
         await Assert.That(await _fixture.MemoAsync(world.Added)).IsEqualTo("added");
@@ -345,11 +348,14 @@ public abstract class SuppliedConnectionScenarios(ScenarioDatabase database)
 
     private static void RefuseUnsafeCommit(ISession session)
     {
-        if (session.State != SessionState.Open)
+        if (session.State == SessionState.Faulted)
         {
-            throw new InvalidOperationException(
-                "The session is faulted or closed; refuse the commit."
-            );
+            throw new InvalidOperationException("The session is faulted; refuse the commit.");
+        }
+
+        if (session.State == SessionState.Closed)
+        {
+            throw new InvalidOperationException("The session is closed; refuse the commit.");
         }
 
         if (session.IsDirty())

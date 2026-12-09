@@ -147,7 +147,7 @@ public sealed class TenantMembershipTests
         public ICascadeMembers<TChild>? ExistingMembersOf<TChild>()
             where TChild : class => MembersOf<TChild>();
 
-        public void CascadeCollections(CollectionCascadePass pass) { }
+        public void CascadeCollections(ICollectionVisitor pass) { }
 
         public void VerifyOwnerLinks() { }
 
@@ -168,7 +168,7 @@ public sealed class TenantMembershipTests
         public ICascadeMembers<TChild>? ExistingMembersOf<TChild>()
             where TChild : class => MembersOf<TChild>();
 
-        public void CascadeCollections(CollectionCascadePass pass) { }
+        public void CascadeCollections(ICollectionVisitor pass) { }
 
         public void VerifyOwnerLinks() { }
 

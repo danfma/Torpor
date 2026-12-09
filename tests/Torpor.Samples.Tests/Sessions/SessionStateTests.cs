@@ -85,6 +85,7 @@ public sealed class SessionStateTests
         scenario.Database.ReturnsRow(Orders.OrderRows.Columns(id, "draft", null, null));
 
         var loaded = session.Get<Order, OrderId>(OrderId.From(id))!;
+
         // The fake becomes broken only on the next command; the connection is then known lost.
         scenario.Database.FailsCommand(breaksConnection: true);
 

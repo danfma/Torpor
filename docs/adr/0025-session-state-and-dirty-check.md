@@ -17,10 +17,13 @@ when the session has unsaved writes or must be discarded, without performing a f
 2. `IsDirty()` answers whether a flush would send at least one INSERT, UPDATE or DELETE. It
    includes new/deleted entities, generated snapshot differences, and collection cascades:
    untracked children admitted by Persist, and removed snapshot members deleted as orphans.
-   A change reverted to its snapshot is clean. An inverse collection edit that produces no row
-   write is not dirty merely because its modified flag is set.
+   A change reverted to its snapshot is clean. Until [ADR-0024](0024-owner-version-on-collection-change.md)
+   is implemented, an inverse collection edit that produces no row write is not dirty merely
+   because its modified flag is set. Once it lands, membership changes of a loaded, versioned
+   owner can produce a version-only UPDATE, and that write must make `IsDirty()` true too.
 3. No I/O or observable mutation. Reuse pending-write lookahead (never `Next()`, which marks
-   entries) and generated collection visits in a **read-only cascade mode**. The mode reads
+   entries) through `IFlushTarget.HasPendingWrites()` and generated collection visits through a
+   **separate inspection visitor**, not a mode of the mutating pass. The visitor reads
    in-memory/queued members and orphan snapshots, looks up existing child trackers without
    creating them, and skips admission, linking, ownership-scan bookkeeping, collection adoption,
    initialization, touched flags and snapshot acceptance. A newly reachable child already proves
@@ -37,11 +40,17 @@ when the session has unsaved writes or must be discarded, without performing a f
 5. Before the application's commit, check `State == SessionState.Open`, then `!IsDirty()`;
    otherwise throw without writing. This is not a concurrency barrier: sessions remain confined
    to one logical flow, and the application still owns transaction lifetime and the final flush.
+6. **Usage errors:** a collection state that the flush would refuse counts as dirty: inspection
+   conservatively answers `true`, never throws and never calls such a state clean. In particular,
+   a loaded owner's orphan-deleting collection replaced by a plain list, and a field holding
+   another owner's persistent bag, are dirty even without a child write. A shared bag is a refusal,
+   not a source of orphans of the receiving owner. Validation and its diagnostic remain the
+   flush's job. Removed owners are skipped before identifier or ownership validation.
 
 ## NHibernate parity and deviation
 
-A throwaway TUnit probe in `tests/Torpor.Reference.NHibernate` (not committed), run on 2026-12-09
-against its PostgreSQL Testcontainers fixture with NHibernate 5.7.1, observed an initialized inverse
+The reference test [`DirtyCheckingCascadesWithoutFlushing`](../../tests/Torpor.Reference.NHibernate/Sessions/DirtyCheckingCascadesWithoutFlushing.cs)
+against the PostgreSQL Testcontainers fixture with NHibernate 5.7.1 observes an initialized inverse
 all-cascade bag: `Contains(newChild)` was false before `IsDirty()`, `IsDirty()` returned true, and
 `Contains(newChild)` was true afterwards. No child row existed on either another connection or
 the session's own transaction (native count query under Manual flush mode): **it cascaded but did
@@ -54,4 +63,12 @@ not NHibernate's more permissive exception handling (ADR-0018).
 Pure inspection costs a snapshot scan and, when necessary, a collection scan; no performance
 claim or allocation guarantee is made. Unknown database contents of lazy collections are never
 loaded: an owner deletion is already a pending DELETE, and queued additions are available in
-memory. Mapping/usage validation remains the flush's job; inspection does not run a preflight.
+memory. Mapping/usage validation remains the flush's job; inspection does not run a mutating
+preflight. Execution and inspection consume the same pure queries for new Persist members and
+tracked snapshot orphans, so the definition of those writes cannot drift between the two paths.
+
+When ADR-0024 lands, its per-entry **version due** mark must be visible to `IsDirty()` through
+pending-write lookahead. Collection inspection must also detect a membership change that would
+set that mark before a cascade has run, including inverse edits with no child row write. Add that
+check at the single collection-write decision in `CollectionWriteInspection`; ADR-0024 is not
+implemented by this ADR.

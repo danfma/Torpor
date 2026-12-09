@@ -33,5 +33,5 @@ internal interface ICascadeTrackers
 
     /// <summary>Runs one round of the pass: every tracker that owns collections visits its entities.</summary>
     /// <param name="pass">The pass the entities hand their collections to.</param>
-    void CascadeCollections(CollectionCascadePass pass);
+    void CascadeCollections(ICollectionVisitor pass);
 }

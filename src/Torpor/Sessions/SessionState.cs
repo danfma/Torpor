@@ -4,11 +4,11 @@ namespace Torpor.Sessions;
 public enum SessionState
 {
     /// <summary>The session is usable.</summary>
-    Open,
+    Open = 0,
 
     /// <summary>The session must be discarded because its tracked state may not match the database.</summary>
-    Faulted,
+    Faulted = 1,
 
     /// <summary>The session has been disposed.</summary>
-    Closed,
+    Closed = 2,
 }

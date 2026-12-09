@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Torpor.Samples.Tests.Albums;
@@ -44,7 +45,7 @@ public sealed class SessionDirtyTests
         using var session = scenario.Factory.OpenSession();
         var album = session.Get<Album, Guid>(AlbumId)!;
         var child = new Review(Id(1), "Five stars");
-        var replacement = new System.Collections.Generic.List<Review> { child };
+        var replacement = new List<Review> { child };
 
         child.PlaceOn(album);
         album.ReplaceReviews(replacement);
@@ -148,7 +149,8 @@ public sealed class SessionDirtyTests
         var replacement = new Track(Id(1), "Replacement");
 
         replacement.PlaceOn(album);
-        session.Add(replacement);
+        await Assert.That(() => session.Add(replacement)).ThrowsNothing();
+        await Assert.That(session.Get<Track, Guid>(replacement.Id)).IsSameReferenceAs(replacement);
     }
 
     [Test]
@@ -211,10 +213,113 @@ public sealed class SessionDirtyTests
     [Test]
     public async Task InspectionDoesNotChangeTheStatementsOfTheFollowingFlush()
     {
-        await Assert.That(Statements(inspect: true)).IsEqualTo(Statements(inspect: false));
+        var direct = CollectionOnlyChange();
+        var inspected = CollectionOnlyChange();
+
+        using var directSession = direct.Session;
+        using var inspectedSession = inspected.Session;
+
+        await Assert.That(inspectedSession.IsDirty()).IsTrue();
+        await Assert.That(inspectedSession.IsDirty()).IsTrue();
+
+        directSession.Flush();
+        inspectedSession.Flush();
+
+        await Assert.That(inspectedSession.IsDirty()).IsFalse();
+        await Assert.That(directSession.IsDirty()).IsFalse();
+
+        await Assert.That(Statements(inspected.Scenario)).IsEqualTo(Statements(direct.Scenario));
+
+        // Also cancel the added child after inspection, before flushing. Admission would leave
+        // an INSERT behind even though the collection no longer contains that child.
+        var cancelledDirect = CollectionOnlyChange();
+        var cancelledInspected = CollectionOnlyChange();
+
+        using var cancelledDirectSession = cancelledDirect.Session;
+        using var cancelledInspectedSession = cancelledInspected.Session;
+
+        await Assert.That(cancelledInspectedSession.IsDirty()).IsTrue();
+
+        var directAlbum = cancelledDirectSession.Get<Album, Guid>(AlbumId)!;
+        var inspectedAlbum = cancelledInspectedSession.Get<Album, Guid>(AlbumId)!;
+
+        directAlbum.RemoveTrack(directAlbum.Tracks.Single());
+        inspectedAlbum.RemoveTrack(inspectedAlbum.Tracks.Single());
+        cancelledDirectSession.Flush();
+        cancelledInspectedSession.Flush();
+
+        await Assert
+            .That(Statements(cancelledInspected.Scenario))
+            .IsEqualTo(Statements(cancelledDirect.Scenario));
     }
 
-    private static string Statements(bool inspect)
+    [Test]
+    public async Task AReplacedOrphanDeletingCollectionIsDirtyWithoutBeingAdopted()
+    {
+        var scenario = Open();
+
+        scenario.Database.ReturnsRow(AlbumRow(AlbumId, "Kind"));
+
+        using var session = scenario.Factory.OpenSession();
+        var album = session.Get<Album, Guid>(AlbumId)!;
+        var replacement = new List<Track>();
+
+        album.ReplaceTracks(replacement);
+
+        await Assert.That(session.IsDirty()).IsTrue();
+        await Assert.That(session.IsDirty()).IsTrue();
+        await Assert.That(album.TrackList).IsSameReferenceAs(replacement);
+        await Assert.That(scenario.Database.Commands.Count).IsEqualTo(1);
+
+        await Assert
+            .That(session.Flush)
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("was replaced");
+    }
+
+    [Test]
+    public async Task AnUnmodifiedSharedBagIsDirtyBecauseTheFlushWouldRefuseIt()
+    {
+        var scenario = Open();
+
+        scenario.Database.ReturnsRow(AlbumRow(AlbumId, "Kind"));
+        scenario.Database.ReturnsRow(AlbumRow(OtherAlbumId, "Blue"));
+
+        using var session = scenario.Factory.OpenSession();
+        var first = session.Get<Album, Guid>(AlbumId)!;
+        var second = session.Get<Album, Guid>(OtherAlbumId)!;
+
+        first.ShareTracksWith(second);
+
+        await Assert.That(session.IsDirty()).IsTrue();
+        await Assert.That(session.IsDirty()).IsTrue();
+        await Assert.That(LazyCollections.IsInitialized(second.Tracks)).IsFalse();
+        await Assert.That(scenario.Database.Commands.Count).IsEqualTo(2);
+        await Assert.That(session.Flush).Throws<InvalidOperationException>();
+    }
+
+    [Test]
+    public async Task AnUntrackedMemberWithoutPersistCascadeIsCleanAndNeverAdmitted()
+    {
+        var scenario = Open();
+
+        scenario.Database.ReturnsRow(AlbumRow(AlbumId, "Kind"));
+
+        using var session = scenario.Factory.OpenSession();
+        var album = session.Get<Album, Guid>(AlbumId)!;
+
+        album.AddGuest(new Guest(Id(1), "Miles"));
+
+        await Assert.That(session.IsDirty()).IsFalse();
+        await Assert.That(session.IsDirty()).IsFalse();
+
+        session.Flush();
+
+        await Assert.That(scenario.Database.Commands.Count).IsEqualTo(1);
+        await Assert.That(session.IsDirty()).IsFalse();
+    }
+
+    private static (SessionScenario Scenario, ISession Session) CollectionOnlyChange()
     {
         var scenario = Open();
 
@@ -222,29 +327,18 @@ public sealed class SessionDirtyTests
         scenario.Database.ReturnsRow(TrackRow(Id(1), "So What", AlbumId));
         scenario.Database.ReturnsNoRow(AlbumScenario.CreditColumns);
 
-        using var session = scenario.Factory.OpenSession();
+        var session = scenario.Factory.OpenSession();
         var album = session.Get<Album, Guid>(AlbumId)!;
         var orphan = album.Tracks.Single();
 
         album.RemoveTrack(orphan);
         album.AddTrack(new Track(Id(2), "Freddie"));
-        album.Retitle("Blue");
+        return (scenario, session);
+    }
 
-        if (inspect)
-        {
-            if (!session.IsDirty() || !session.IsDirty())
-            {
-                throw new InvalidOperationException(
-                    "The insert, update and orphan delete must be dirty."
-                );
-            }
-        }
-
-        session.Flush();
-
-        return string.Join(
+    private static string Statements(SessionScenario scenario) =>
+        string.Join(
             "\n",
             scenario.Database.Commands.Select(command => $"{command.Sql}: {command.ParameterText}")
         );
-    }
 }

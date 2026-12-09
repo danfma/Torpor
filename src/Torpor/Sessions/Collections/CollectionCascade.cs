@@ -7,17 +7,17 @@ namespace Torpor.Sessions.Collections;
 /// <summary>
 /// The cascade pass as one entity sees it (ADR-0009, Decision 5): a value the session hands to the
 /// generated persistence for that entity, which passes each of its collection fields to
-/// <c>Visit</c>. The rules and the state of the pass live in
-/// <see cref="CollectionCascadePass"/>; this value only says which entity is visited and how.
+/// <c>Visit</c>. Its visitor executes the cascade or inspects the writes; this value only says
+/// which entity is visited and how.
 /// </summary>
 /// <remarks>Public only because generated code names it; <c>default</c> is not usable.</remarks>
 [EditorBrowsable(EditorBrowsableState.Never)]
 public readonly struct CollectionCascade
 {
-    private readonly CollectionCascadePass _pass;
+    private readonly ICollectionVisitor _pass;
 
     internal CollectionCascade(
-        CollectionCascadePass pass,
+        ICollectionVisitor pass,
         object owner,
         CascadeMode mode,
         ICollectionLoaders loaders

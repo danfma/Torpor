@@ -10,7 +10,7 @@ namespace Torpor.Tests.Sessions;
 public sealed class PublicSessionStateContractTests
 {
     [Test]
-    public async Task TheSessionRequiresTheOwnerApprovedStateAndDirtyMembers()
+    public async Task StateAndIsDirtyAreRequiredPublicSessionMembers()
     {
         var members = PublicSurface
             .Of(typeof(ISession))

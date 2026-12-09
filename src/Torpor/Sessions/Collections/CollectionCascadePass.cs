@@ -21,7 +21,7 @@ namespace Torpor.Sessions.Collections;
 /// </para>
 /// <para>Not thread-safe, like the session.</para>
 /// </remarks>
-internal sealed class CollectionCascadePass
+internal sealed class CollectionCascadePass : ICollectionVisitor
 {
     private readonly ICascadeTrackers _trackers;
     private readonly List<IPersistentCollection> _touched = [];
@@ -29,17 +29,14 @@ internal sealed class CollectionCascadePass
 
     private bool _changed;
 
-    public CollectionCascadePass(ICascadeTrackers trackers, bool readOnly = false)
+    public CollectionCascadePass(ICascadeTrackers trackers)
     {
         _trackers = trackers;
-        IsReadOnly = readOnly;
     }
 
-    /// <summary>Gets whether visits inspect in-memory state without performing the cascade.</summary>
-    public bool IsReadOnly { get; }
+    public bool VerifiesOwnership => true;
 
-    /// <summary>Gets whether read-only visits found a collection write.</summary>
-    public bool HasWrites { get; private set; }
+    public bool Visits(CascadeMode mode) => true;
 
     /// <summary>
     /// Runs the pass: rounds over the entities of every type that owns collections, repeating while
@@ -126,13 +123,6 @@ internal sealed class CollectionCascadePass
         where TChild : class
         where TOwnerId : notnull, IEquatable<TOwnerId>
     {
-        if (IsReadOnly)
-        {
-            Inspect(visit, index, field);
-
-            return;
-        }
-
         if (IsUntouched(visit, index, field))
         {
             return;
@@ -163,54 +153,6 @@ internal sealed class CollectionCascadePass
                 );
 
                 break;
-        }
-    }
-
-    private void Inspect<TChild>(in CollectionCascade visit, int index, IList<TChild> field)
-        where TChild : class
-    {
-        if (HasWrites || visit.Mode is not (CascadeMode.Loaded or CascadeMode.Added))
-        {
-            return;
-        }
-
-        if (field is PersistentBag<TChild> { Modified: false })
-        {
-            return;
-        }
-
-        var loader = visit.Loaders.Collection<TChild>(index);
-        var members = MembersOf(field, visit.Owner);
-        var tracker = _trackers.ExistingMembersOf<TChild>();
-
-        if ((loader.Cascade & Cascade.Persist) != 0 && members is not null)
-        {
-            foreach (var member in members)
-            {
-                if (tracker is null || tracker.StandingOf(member) == EntityStanding.Untracked)
-                {
-                    HasWrites = true;
-
-                    return;
-                }
-            }
-        }
-
-        if (!loader.KeepsSnapshot || field is not PersistentBag<TChild> bag || tracker is null)
-        {
-            return;
-        }
-
-        var current = new HashSet<TChild>(members ?? [], ReferenceEqualityComparer.Instance);
-
-        foreach (var member in bag.Snapshot())
-        {
-            if (!current.Contains(member) && tracker.StandingOf(member) != EntityStanding.Untracked)
-            {
-                HasWrites = true;
-
-                return;
-            }
         }
     }
 
@@ -334,13 +276,8 @@ internal sealed class CollectionCascadePass
                 case EntityStanding.Removed:
                     throw DeletedMember(loader);
                 case EntityStanding.Untracked:
-                    tracker.Add(child);
-                    Link(loader, bag, child);
-                    _changed = true;
-
                     break;
                 default:
-
                     if (tracker.RequiresMembershipVerification)
                     {
                         tracker.EnsureMembership(child, TenantOperations.CascadeMembership);
@@ -350,6 +287,15 @@ internal sealed class CollectionCascadePass
 
                     break;
             }
+        }
+
+        var candidates = CollectionWriteCandidates<TChild>.NewMembers(members, tracker);
+
+        while (candidates.Next() is { } child)
+        {
+            tracker.Add(child);
+            Link(loader, bag, child);
+            _changed = true;
         }
     }
 
@@ -364,23 +310,17 @@ internal sealed class CollectionCascadePass
     )
         where TChild : class
     {
-        var snapshot = bag.Snapshot();
-
-        if (snapshot.IsEmpty)
+        if (bag.Snapshot().IsEmpty)
         {
             return;
         }
 
-        var current = new HashSet<TChild>(bag.Members ?? [], ReferenceEqualityComparer.Instance);
         var tracker = _trackers.MembersOf<TChild>();
+        var orphans = CollectionWriteCandidates<TChild>.Orphans(bag, tracker);
 
-        foreach (var member in snapshot)
+        while (orphans.Next() is { } member)
         {
-            if (
-                !current.Contains(member)
-                && tracker.StandingOf(member) != EntityStanding.Untracked
-                && (isDeletable?.Invoke(member) ?? true)
-            )
+            if (isDeletable?.Invoke(member) ?? true)
             {
                 DeleteMember(tracker, member);
             }
@@ -684,7 +624,7 @@ internal sealed class CollectionCascadePass
         && ReferenceEquals(bag.Owner, visit.Owner)
         && visit.Loaders.Holds(index, bag.Loader);
 
-    /// <summary>The members a forgotten owner holds in memory: those of its own list or bag, never another owner's.</summary>
+    /// <summary>The members an owner holds in memory: those of its own list or bag, never another owner's.</summary>
     private static IList<TChild>? MembersOf<TChild>(IList<TChild> field, object owner)
         where TChild : class =>
         field switch
