@@ -7,6 +7,7 @@ internal static class CollectionVisits
         this ICollectionVisitor visitor,
         object owner,
         CascadeMode mode,
-        ICollectionLoaders loaders
-    ) => new(visitor, owner, mode, loaders);
+        ICollectionLoaders loaders,
+        bool ownerIsVersioned = false
+    ) => new(visitor, owner, mode, loaders, ownerIsVersioned);
 }

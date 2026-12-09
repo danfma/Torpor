@@ -28,6 +28,7 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
     private readonly List<IPersistentCollection> _toLoad = [];
 
     private bool _changed;
+    private bool _membershipChanged;
 
     public CollectionCascadePass(ICascadeTrackers trackers) => _trackers = trackers;
 
@@ -67,6 +68,38 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
 
         _trackers.VerifyOwnerLinks();
     }
+
+    /// <summary>
+    /// Starts the record of one owner's membership changes (ADR-0024): hands back what the record
+    /// held, for the caller to give to <see cref="EndOwner"/>, and empties it, so a nested owner of
+    /// the pass cannot leak into or reset the outer owner's record. Nothing is allocated: the record is
+    /// one <see langword="bool"/> and the saved value lives on the caller's stack.
+    /// </summary>
+    /// <returns>The record of the owner being visited, to restore.</returns>
+    public bool BeginOwner()
+    {
+        var saved = _membershipChanged;
+
+        _membershipChanged = false;
+
+        return saved;
+    }
+
+    /// <summary>Ends the record <see cref="BeginOwner"/> started and restores the outer owner's.</summary>
+    /// <param name="saved">What <see cref="BeginOwner"/> returned.</param>
+    /// <returns>Whether a collection of the owner just visited changed membership in a way that increments its version.</returns>
+    public bool EndOwner(bool saved)
+    {
+        var record = _membershipChanged;
+
+        _membershipChanged = saved;
+
+        return record;
+    }
+
+    /// <summary>Adds a collection's membership change to the record of the owner being visited.</summary>
+    /// <param name="due">Whether the change increments the owner's version.</param>
+    internal void RecordMembershipChange(bool due) => _membershipChanged |= due;
 
     /// <summary>Settles the collections the pass touched after a successful flush.</summary>
     public void Accepted()
@@ -131,6 +164,7 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
                 break;
             default:
                 CascadeMembership(
+                    in visit,
                     loader,
                     ref field,
                     visit.Owner,
@@ -200,6 +234,7 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
 
     /// <summary>The cascade of an owner that is new or loaded: persist what was added, delete the orphans.</summary>
     private void CascadeMembership<TChild, TOwnerId>(
+        in CollectionCascade visit,
         CollectionLoader<TChild> loader,
         ref IList<TChild> field,
         object owner,
@@ -217,6 +252,7 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
             return;
         }
 
+        RecordMembershipChange(OwnerVersionChange.IsDue(in visit, loader, modified: true));
         Touch(bag);
         CheckBackReferences(bag, loader, ownerId, backReference);
         CheckOwners(bag, loader);

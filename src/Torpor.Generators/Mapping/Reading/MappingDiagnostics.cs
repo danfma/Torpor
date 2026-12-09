@@ -444,6 +444,15 @@ internal static class MappingDiagnostics
         isEnabledByDefault: true
     );
 
+    public static readonly DiagnosticDescriptor CollectionOptimisticLockNotConstant = new(
+        "TORP0101",
+        "The OneToMany OptimisticLock is not a constant",
+        "The OptimisticLock of the collection '{0}' must be a compile-time constant bool",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
     public static readonly DiagnosticDescriptor MultipleSchemas = new(
         "TORP0044",
         "More than one Schema",

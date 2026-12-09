@@ -81,3 +81,4 @@ TORP0097 | Torpor.Context | Info | The partial method is not read as a signature
 TORP0098 | Torpor.Context | Error | The repository part is more accessible than what it exposes
 TORP0099 | Torpor.Context | Error | The repository part cannot be generated
 TORP0100 | Torpor.Context | Error | The member cannot replace a public instance forwarder
+TORP0101 | Torpor.Mapping | Error | The OneToMany OptimisticLock is not a constant

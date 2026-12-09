@@ -585,6 +585,7 @@ internal sealed class MappingReader
         var cascade = 0;
         var cascadeDeclared = false;
         var batchSize = 1;
+        var optimisticLock = true;
 
         foreach (var modifier in modifiers)
         {
@@ -610,6 +611,11 @@ internal sealed class MappingReader
 
                 case TorporNames.BatchSize:
                     batchSize = BatchSizeOf(modifier, fieldName) ?? batchSize;
+
+                    break;
+
+                case TorporNames.OptimisticLock:
+                    optimisticLock = OptimisticLockOf(modifier, fieldName) ?? optimisticLock;
 
                     break;
 
@@ -661,7 +667,8 @@ internal sealed class MappingReader
                 SourceSpan.Of(root.Call),
                 batchSize,
                 ChildIsPublic: PublicType(child),
-                KeyColumn: key
+                KeyColumn: key,
+                OptimisticLock: optimisticLock
             )
         );
     }
@@ -707,6 +714,29 @@ internal sealed class MappingReader
         }
 
         Report(MappingDiagnostics.CollectionCascadeNotConstant, modifier.Call, collection);
+
+        return null;
+    }
+
+    /// <summary>The flag of an <c>OptimisticLock</c> call; none (reported, TORP0101) when it is not a compile-time constant.</summary>
+    private bool? OptimisticLockOf(DslCall modifier, string collection)
+    {
+        var argument = DslArgument.For(
+            modifier.Call,
+            modifier.Method,
+            TorporNames.EnabledParameter
+        );
+
+        var constant = argument is null
+            ? default
+            : _model.GetConstantValue(argument, _cancellation);
+
+        if (constant is { HasValue: true, Value: bool enabled })
+        {
+            return enabled;
+        }
+
+        Report(MappingDiagnostics.CollectionOptimisticLockNotConstant, modifier.Call, collection);
 
         return null;
     }

@@ -79,7 +79,16 @@ internal sealed class CollectionWriteInspection(ICascadeTrackers trackers) : ICo
             return;
         }
 
-        // ADR-0024's shared membership-change predicate belongs next to OrphanCandidates.
+        // A membership change of a loaded, versioned owner writes its version (ADR-0024): the same
+        // query the write pass sets the guard with, so a collection edit that adds or removes no row
+        // of its own is still a pending write.
+        if (OwnerVersionChange.IsDue(in visit, loader, modified: true))
+        {
+            HasWrites = true;
+
+            return;
+        }
+
         if (persists)
         {
             var candidates = new NewMemberCandidates<TChild>(members, tracker);

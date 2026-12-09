@@ -42,4 +42,18 @@ public sealed class OneToManyMapping<TChild>
     /// <param name="size">The batch size, a compile-time constant of at least 1.</param>
     /// <returns>The same collection, for further modifiers.</returns>
     public OneToManyMapping<TChild> BatchSize(int size) => throw MappingIsCompiled.Error();
+
+    /// <summary>
+    /// Says whether a change of this collection's membership increments and checks the version of the
+    /// entity that owns it (NHibernate's <c>optimistic-lock</c> of a collection; ADR-0024). By default
+    /// <see langword="true"/>: adding, removing or clearing members of a loaded, versioned owner
+    /// writes the owner's version, in a guard sent before the rest of the flush, so two transactions
+    /// that change the same aggregate conflict (<see cref="Torpor.Sessions.StaleObjectStateException"/>)
+    /// instead of deadlocking on its children. <see langword="false"/> restores the behaviour of
+    /// not touching the owner for this collection; the owner's own changes still increment its
+    /// version. On an unversioned owner the setting has no effect.
+    /// </summary>
+    /// <param name="enabled">Whether a membership change writes the owner's version; a compile-time constant.</param>
+    /// <returns>The same collection, for further modifiers.</returns>
+    public OneToManyMapping<TChild> OptimisticLock(bool enabled) => throw MappingIsCompiled.Error();
 }

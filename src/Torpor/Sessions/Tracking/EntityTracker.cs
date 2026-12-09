@@ -504,6 +504,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
     private readonly EntityEntryTable<TEntity, TId, TSnapshot> _entries = new();
     private readonly bool _hasCollections = TPersistence.Associations.HasCollections;
     private readonly bool _isVersionGenerated = TPersistence.Shape.IsVersionGenerated;
+    private readonly bool _isVersioned = TPersistence.Shape.IsVersioned;
 
     private OwnerLinks _links;
     private int _ownerLinkWalks;
@@ -908,10 +909,15 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
     {
         if (_hasCollections)
         {
+            // A forgotten owner is visited inside its parent's visit: its record never reaches the parent's.
+            var saved = pass.BeginOwner();
+
             TPersistence.CascadeCollections(
                 entity,
                 pass.Enter(entity, CascadeMode.Forgotten, _loaders)
             );
+
+            pass.EndOwner(saved);
         }
     }
 
@@ -1131,7 +1137,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
 
             TPersistence.CascadeCollections(
                 entity,
-                visitor.Enter(entity, CascadeMode.Loaded, _loaders)
+                visitor.Enter(entity, CascadeMode.Loaded, _loaders, _isVersioned)
             );
         }
     }
@@ -1164,8 +1170,38 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
             };
 
             VerifyOwnershipThrough(index + 1);
+
+            if (_isVersioned)
+            {
+                CascadeVersionedOwner(index, entity, mode, pass);
+
+                continue;
+            }
+
             TPersistence.CascadeCollections(entity, pass.Enter(entity, mode, _loaders));
         }
+    }
+
+    /// <summary>
+    /// Visits a versioned owner and records whether its membership changed, which makes its guard due
+    /// (ADR-0024). The record is saved and restored around the visit, so a nested owner of the pass
+    /// never resets or leaks into it.
+    /// </summary>
+    private void CascadeVersionedOwner(
+        int index,
+        TEntity entity,
+        CascadeMode mode,
+        CollectionCascadePass pass
+    )
+    {
+        var saved = pass.BeginOwner();
+
+        TPersistence.CascadeCollections(
+            entity,
+            pass.Enter(entity, mode, _loaders, ownerIsVersioned: true)
+        );
+
+        SetVersionDue(index, pass.EndOwner(saved));
     }
 
     public override PendingWrite NextWrite(WriteKind kind, int start)
