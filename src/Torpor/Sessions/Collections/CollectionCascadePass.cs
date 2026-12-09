@@ -29,7 +29,17 @@ internal sealed class CollectionCascadePass
 
     private bool _changed;
 
-    public CollectionCascadePass(ICascadeTrackers trackers) => _trackers = trackers;
+    public CollectionCascadePass(ICascadeTrackers trackers, bool readOnly = false)
+    {
+        _trackers = trackers;
+        IsReadOnly = readOnly;
+    }
+
+    /// <summary>Gets whether visits inspect in-memory state without performing the cascade.</summary>
+    public bool IsReadOnly { get; }
+
+    /// <summary>Gets whether read-only visits found a collection write.</summary>
+    public bool HasWrites { get; private set; }
 
     /// <summary>
     /// Runs the pass: rounds over the entities of every type that owns collections, repeating while
@@ -116,6 +126,13 @@ internal sealed class CollectionCascadePass
         where TChild : class
         where TOwnerId : notnull, IEquatable<TOwnerId>
     {
+        if (IsReadOnly)
+        {
+            Inspect(visit, index, field);
+
+            return;
+        }
+
         if (IsUntouched(visit, index, field))
         {
             return;
@@ -146,6 +163,54 @@ internal sealed class CollectionCascadePass
                 );
 
                 break;
+        }
+    }
+
+    private void Inspect<TChild>(in CollectionCascade visit, int index, IList<TChild> field)
+        where TChild : class
+    {
+        if (HasWrites || visit.Mode is not (CascadeMode.Loaded or CascadeMode.Added))
+        {
+            return;
+        }
+
+        if (field is PersistentBag<TChild> { Modified: false })
+        {
+            return;
+        }
+
+        var loader = visit.Loaders.Collection<TChild>(index);
+        var members = MembersOf(field, visit.Owner);
+        var tracker = _trackers.ExistingMembersOf<TChild>();
+
+        if ((loader.Cascade & Cascade.Persist) != 0 && members is not null)
+        {
+            foreach (var member in members)
+            {
+                if (tracker is null || tracker.StandingOf(member) == EntityStanding.Untracked)
+                {
+                    HasWrites = true;
+
+                    return;
+                }
+            }
+        }
+
+        if (!loader.KeepsSnapshot || field is not PersistentBag<TChild> bag || tracker is null)
+        {
+            return;
+        }
+
+        var current = new HashSet<TChild>(members ?? [], ReferenceEqualityComparer.Instance);
+
+        foreach (var member in bag.Snapshot())
+        {
+            if (!current.Contains(member) && tracker.StandingOf(member) != EntityStanding.Untracked)
+            {
+                HasWrites = true;
+
+                return;
+            }
         }
     }
 
@@ -275,6 +340,7 @@ internal sealed class CollectionCascadePass
 
                     break;
                 default:
+
                     if (tracker.RequiresMembershipVerification)
                     {
                         tracker.EnsureMembership(child, TenantOperations.CascadeMembership);

@@ -27,6 +27,10 @@ internal sealed class RecordingSession : ISession
 
     public FlushMode FlushMode { get; set; }
 
+    public SessionState State => SessionState.Open;
+
+    public bool IsDirty() => false;
+
     public void Flush() => Calls.Add(nameof(Flush));
 
     public ValueTask FlushAsync(CancellationToken cancellationToken = default)

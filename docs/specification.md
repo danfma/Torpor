@@ -138,6 +138,10 @@ Implemented (ADR-0004; measured in
   autocommit, and two or more go in one `DbBatch`. Over PostgreSQL that batch needs no
   transaction, since Npgsql runs it as one implicit transaction. Over another driver it is
   wrapped in one, and one command per write is used when the driver cannot batch (ADR-0004).
+- `ISession.IsDirty()` inspects pending inserts, updates, deletes and collection cascades without
+  I/O or tracking mutations. `ISession.State` always reports `SessionState.Open`, `Faulted` or
+  `Closed`, even after disposal. Faulted dirty checks throw `InvalidOperationException`; closed
+  checks throw `ObjectDisposedException` (ADR-0025). Implementers must supply both members.
 - Provider ports beyond the dialect and the binder: `WriteBatching` and a failure classifier
   (`IFailureClassifier`, by default the SQLSTATE of a `DbException`) that decides whether a failed
   write outside a transaction stays pending or discards the session.
@@ -189,6 +193,9 @@ await transaction.CommitAsync(ct); // the application ends what it began
   transaction.
 - Dispose never writes: call `Flush()` before committing, in every flush mode (`Commit` behaves like
   `Manual` there). Under `Auto`, Torpor's own statements flush first, inside the transaction.
+- Before the application's commit, refuse it without writing unless
+  `session.State == SessionState.Open` and `!session.IsDirty()`. Check state first, since a faulted
+  session's dirty check throws; disposal must not replace this explicit guard (ADR-0025).
 - **After a failed flush or a failed driver call the session must be discarded and the application
   must roll back.** Either PostgreSQL has aborted the transaction, and Npgsql's `Commit()` of an
   aborted transaction reports success while committing nothing, or the transaction is intact with

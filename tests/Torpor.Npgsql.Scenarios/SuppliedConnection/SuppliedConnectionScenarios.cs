@@ -26,6 +26,62 @@ public abstract class SuppliedConnectionScenarios(ScenarioDatabase database)
     [NotInParallel(RowSecurityFixture.Grants)]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
+    public async Task TheApplicationRefusesUnsavedWritesBeforeCommittingItsTransaction(
+        SessionApi api
+    )
+    {
+        var world = await TenantWorld.CreateAsync(_fixture);
+
+        await using var role = world.Role;
+        await using var dataSource = _fixture.DataSourceOf(role);
+        await using var connection = await OpenConnection(dataSource, api);
+        await using var transaction = await connection.BeginAsApplication(api);
+
+        await connection.SetTenantAsApplication(transaction, world.Mine, api);
+
+        await using (
+            var session = Supplied(RowSecurityFixture.Factory(dataSource), connection, transaction)
+        )
+        {
+            session.FlushMode = FlushMode.Manual;
+
+            await Assert.That(session.State).IsEqualTo(SessionState.Open);
+            await Assert.That(session.IsDirty()).IsFalse();
+
+            session.Add(new LedgerEntry(world.Added, world.Mine, "pending"));
+
+            await Assert
+                .That(() => RefuseUnsafeCommit(session))
+                .Throws<InvalidOperationException>()
+                .WithMessageContaining("unsaved writes");
+
+            await Assert.That(await _fixture.MemoAsync(world.Added)).IsNull();
+
+            // Inspection did not flush even into the application's transaction.
+            var count = await session
+                .CreateSQLQuery(
+                    $"SELECT count(*) FROM finance.ledger_entries WHERE id = {world.Added}"
+                )
+                .UniqueResultAsync<long>();
+
+            await Assert.That(count).IsEqualTo(0);
+
+            await session.Flush(api);
+
+            await Assert.That(session.IsDirty()).IsFalse();
+
+            RefuseUnsafeCommit(session);
+        }
+
+        await transaction.CommitAsApplication(api);
+
+        await Assert.That(await _fixture.MemoAsync(world.Added)).IsEqualTo("pending");
+    }
+
+    [Test]
+    [NotInParallel(RowSecurityFixture.Grants)]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
     public async Task TheApplicationCommitsTorporsWritesAndItsOwnOutboxRowTogether(SessionApi api)
     {
         var world = await TenantWorld.CreateAsync(_fixture);
@@ -142,6 +198,13 @@ public abstract class SuppliedConnectionScenarios(ScenarioDatabase database)
 
         await Assert.That(refusal!.SqlState).IsEqualTo(InsufficientPrivilege);
 
+        await Assert.That(session.State).IsEqualTo(SessionState.Faulted);
+
+        await Assert
+            .That(() => RefuseUnsafeCommit(session))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("faulted");
+
         await Assert
             .That(async () => await session.Get<LedgerEntry, Guid>(api, world.Own))
             .Throws<InvalidOperationException>()
@@ -213,6 +276,7 @@ public abstract class SuppliedConnectionScenarios(ScenarioDatabase database)
 
         // The transaction still runs the application's statements, under its tenant setting.
         await connection.InsertOutboxAsApplication(transaction, world.Outbox, api);
+
         await Assert
             .That(
                 await connection.CountVisibleAsApplication(
@@ -223,6 +287,7 @@ public abstract class SuppliedConnectionScenarios(ScenarioDatabase database)
                 )
             )
             .IsEqualTo(2L);
+
         await transaction.CommitAsApplication(api);
 
         await Assert.That(await _fixture.MemoAsync(world.Added)).IsEqualTo("added");
@@ -276,6 +341,23 @@ public abstract class SuppliedConnectionScenarios(ScenarioDatabase database)
         // Nothing ran in autocommit, where the tenant setting would have been gone and the policy
         // would have refused the row anyway: the entry is simply absent.
         await Assert.That(await _fixture.MemoAsync(world.Added)).IsNull();
+    }
+
+    private static void RefuseUnsafeCommit(ISession session)
+    {
+        if (session.State != SessionState.Open)
+        {
+            throw new InvalidOperationException(
+                "The session is faulted or closed; refuse the commit."
+            );
+        }
+
+        if (session.IsDirty())
+        {
+            throw new InvalidOperationException(
+                "The session holds unsaved writes; refuse the commit."
+            );
+        }
     }
 
     private static ISession Supplied(

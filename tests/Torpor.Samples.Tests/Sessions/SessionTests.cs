@@ -263,8 +263,10 @@ public sealed class SessionTests
         await Assert
             .That(async () => await session.Get<Order, OrderId>(api, id))
             .Throws<ObjectDisposedException>();
+
         await Assert.That(async () => await session.Flush(api)).Throws<ObjectDisposedException>();
         await Assert.That(async () => await session.Begin(api)).Throws<ObjectDisposedException>();
+
         await Assert
             .That(() => session.Add(SessionScenario.NewOrder(Id)))
             .Throws<ObjectDisposedException>();
@@ -464,6 +466,7 @@ public sealed class SessionTests
         await Assert.That(scenario.Database.Events).IsEqualTo("open,begin,rollback,begin,commit");
         await Assert.That(scenario.Database.Persisted).Count().IsEqualTo(2);
         await Assert.That(scenario.Database.Persisted[0].ParameterText).StartsWith($"Guid:{Id} ");
+
         await Assert
             .That(scenario.Database.Persisted[1].ParameterText)
             .StartsWith($"Guid:{secondId} ");
@@ -1089,6 +1092,7 @@ public sealed class SessionTests
         await Assert
             .That(scenario.Database.Events)
             .IsEqualTo("open,begin,commit-failed,dispose-failed");
+
         await AssertDiscarded(session, api);
     }
 
@@ -1112,11 +1116,19 @@ public sealed class SessionTests
         await Assert
             .That(scenario.Database.Events)
             .IsEqualTo("open,begin,rollback-failed,dispose-failed");
+
         await AssertDiscarded(session, api);
     }
 
     private static async Task AssertDiscarded(ISession session, SessionApi api)
     {
+        await Assert.That(session.State).IsEqualTo(SessionState.Faulted);
+
+        await Assert
+            .That(session.IsDirty)
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("must be discarded");
+
         await Assert
             .That(async () => await session.Get<Order, OrderId>(api, OrderId.From(Id)))
             .Throws<InvalidOperationException>()

@@ -16,11 +16,10 @@ namespace Torpor.Npgsql.Scenarios.NativeSql;
 /// </summary>
 internal sealed class RoutingSession(ISession prepares, ISession creates) : ISession
 {
+    public SessionState State => prepares.State;
+
     public Torpor.Sessions.MultiTenancy.TenantIdentifier? TenantIdentifier =>
         prepares.TenantIdentifier;
-
-    public Torpor.Sessions.Queries.Criteria.ICriteria<TEntity> Query<TEntity>()
-        where TEntity : class => prepares.Query<TEntity>();
 
     public FlushMode FlushMode
     {
@@ -28,9 +27,14 @@ internal sealed class RoutingSession(ISession prepares, ISession creates) : ISes
         set => prepares.FlushMode = value;
     }
 
+    public Torpor.Sessions.Queries.Criteria.ICriteria<TEntity> Query<TEntity>()
+        where TEntity : class => prepares.Query<TEntity>();
+
     public TEntity? Get<TEntity, TId>(TId id)
         where TEntity : class
         where TId : notnull, IEquatable<TId> => prepares.Get<TEntity, TId>(id);
+
+    public bool IsDirty() => prepares.IsDirty();
 
     public ValueTask<TEntity?> GetAsync<TEntity, TId>(
         TId id,

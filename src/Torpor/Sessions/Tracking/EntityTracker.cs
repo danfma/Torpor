@@ -1107,7 +1107,11 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
                 _ => CascadeMode.Loaded,
             };
 
-            VerifyOwnershipThrough(index + 1);
+            if (!pass.IsReadOnly)
+            {
+                VerifyOwnershipThrough(index + 1);
+            }
+
             TPersistence.CascadeCollections(entity, pass.Enter(entity, mode, _loaders));
         }
     }
@@ -1186,6 +1190,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
 
                 return _statements.Delete;
             default:
+
                 throw new ArgumentOutOfRangeException(
                     nameof(write),
                     write.Kind,
@@ -1393,6 +1398,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
 
                 return true;
             case WriteKind.Update when state == EntryState.Loaded:
+
                 var changes = TPersistence.Changes(
                     _entries.EntityAt(index),
                     in _entries.SnapshotAt(index)

@@ -98,6 +98,9 @@ internal readonly struct EntityTrackers : ICascadeTrackers
 
     ICascadeMembers<TChild> ICascadeTrackers.MembersOf<TChild>() => For<TChild>();
 
+    ICascadeMembers<TChild>? ICascadeTrackers.ExistingMembersOf<TChild>() =>
+        Existing(EntitySlot<TChild>.Index) as ICascadeMembers<TChild>;
+
     IOwnerLinks<TChild> ICascadeTrackers.OwnerLinksOf<TChild>() => For<TChild>();
 
     /// <summary>Forgets the owner of every new child of a key-owning collection.</summary>

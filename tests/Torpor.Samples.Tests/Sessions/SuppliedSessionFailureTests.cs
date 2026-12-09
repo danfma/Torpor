@@ -258,11 +258,20 @@ public sealed class SuppliedSessionFailureTests
         await Assert.That(scenario.Database.Commands).IsEmpty();
     }
 
-    private static async Task AssertDiscarded(ISession session, SessionApi api) =>
+    private static async Task AssertDiscarded(ISession session, SessionApi api)
+    {
+        await Assert.That(session.State).IsEqualTo(SessionState.Faulted);
+
+        await Assert
+            .That(session.IsDirty)
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining(Discarded);
+
         await Assert
             .That(async () => await session.Get<Order, OrderId>(api, OrderId.From(OtherId)))
             .Throws<InvalidOperationException>()
             .WithMessageContaining(Discarded);
+    }
 
     private static (ISession Session, FakeConnection Connection, FakeTransaction Transaction) Open(
         SessionScenario scenario,

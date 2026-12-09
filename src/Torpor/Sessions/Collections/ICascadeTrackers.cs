@@ -9,6 +9,10 @@ internal interface ICascadeTrackers
     /// </summary>
     bool NeedsCascadePass { get; }
 
+    /// <summary>Finds existing members without creating a tracker.</summary>
+    ICascadeMembers<TChild>? ExistingMembersOf<TChild>()
+        where TChild : class;
+
     /// <summary>Finds or creates the tracker of a child entity.</summary>
     /// <typeparam name="TChild">The child entity.</typeparam>
     /// <returns>The tracker's cascade view.</returns>
