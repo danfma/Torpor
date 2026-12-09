@@ -56,6 +56,9 @@ internal abstract class EntityModel
 
     public abstract void Verify();
 
+    /// <summary>Queries an entity's tenant membership without creating a tracker or assigning ownership.</summary>
+    public abstract bool HasValidMembership(object entity, MultiTenancy.TenantIdentifier? tenant);
+
     /// <summary>Creates the error for a caller that named another identifier type for this entity.</summary>
     /// <param name="requested">The identifier type the caller named.</param>
     /// <returns>The exception, naming both identifier types.</returns>
@@ -125,6 +128,13 @@ internal sealed class EntityModel<TEntity, TId, TSnapshot, TPersistence> : Entit
         ) { }
 
     public override void Verify() => TPersistence.Verify();
+
+    public override bool HasValidMembership(object entity, MultiTenancy.TenantIdentifier? tenant) =>
+        !Shape.IsTenantScoped
+        || tenant is { } identifier
+            && new ColumnOwnership<TEntity, TId, TSnapshot, TPersistence>(identifier.Value).IsOwned(
+                (TEntity)entity
+            );
 
     /// <inheritdoc />
     public override EntityTracker<TEntity, TId> CreateTracker(

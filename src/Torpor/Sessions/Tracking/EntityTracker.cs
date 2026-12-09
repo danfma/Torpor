@@ -139,6 +139,10 @@ internal abstract class EntityTracker : ICollectionOwnership
     /// <summary>Verifies every live entry once, including entries a cascade admitted.</summary>
     public virtual void VerifyOwnership() { }
 
+    /// <summary>Queries ownership refusals without advancing the flush's verification cursor.</summary>
+    public virtual bool RefusesOwnership() => false;
+
+    /// <summary>Verifies ownership through the given entry count, advancing only the flush's cursor.</summary>
     public virtual void VerifyOwnershipThrough(int count) { }
 
     /// <summary>
@@ -263,6 +267,7 @@ internal abstract class EntityTracker<TEntity>
     /// <summary>Verifies collection ownership without admitting or filling the member.</summary>
     public abstract void EnsureMembership(TEntity entity, string operation);
 
+    /// <summary>Queries tenant membership without assigning ownership or tracking the entity.</summary>
     public abstract bool HasValidMembership(TEntity entity);
 
     /// <inheritdoc />
@@ -902,7 +907,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
         {
             TPersistence.CascadeCollections(
                 entity,
-                ((ICollectionVisitor)pass).Enter(entity, CascadeMode.Forgotten, _loaders)
+                pass.Enter(entity, CascadeMode.Forgotten, _loaders)
             );
         }
     }
@@ -922,6 +927,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
         return StandingAt(index);
     }
 
+    /// <inheritdoc />
     public override bool HasValidMembership(TEntity entity) => _ownership.IsOwned(entity);
 
     public override void EnsureMembership(TEntity entity, string operation)
@@ -1064,6 +1070,25 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
 
     public override void VerifyOwnership() => VerifyOwnershipThrough(_entries.Count);
 
+    public override bool RefusesOwnership()
+    {
+        if (!_ownership.HasTenantPredicate)
+        {
+            return false;
+        }
+
+        for (var index = 0; index < _entries.Count; index++)
+        {
+            if (RefusesOwnershipAt(index))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <inheritdoc />
     public override void VerifyOwnershipThrough(int count)
     {
         if (!_ownership.HasTenantPredicate)
@@ -1073,12 +1098,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
 
         for (; _verifiedEntries < count; _verifiedEntries++)
         {
-            if (
-                _entries.StateAt(_verifiedEntries)
-                is EntryState.New
-                    or EntryState.Loaded
-                    or EntryState.Removed
-            )
+            if (RefusesOwnershipAt(_verifiedEntries))
             {
                 _ownership.Ensure(
                     _entries.EntityAt(_verifiedEntries),
@@ -1088,6 +1108,10 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
             }
         }
     }
+
+    private bool RefusesOwnershipAt(int index) =>
+        _entries.StateAt(index) is EntryState.New or EntryState.Loaded or EntryState.Removed
+        && !HasValidMembership(_entries.EntityAt(index));
 
     public override void CascadeCollections(ICollectionVisitor visitor)
     {
@@ -1409,7 +1433,6 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
 
                 return true;
             case WriteKind.Update when state == EntryState.Loaded:
-
                 var changes = TPersistence.Changes(
                     _entries.EntityAt(index),
                     in _entries.SnapshotAt(index)

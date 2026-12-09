@@ -22,6 +22,8 @@ internal sealed class InspectionMembers
 
     public bool RequiresMembershipVerification => false;
 
+    bool ICascadeTrackers.HasValidMembership<TChild>(TChild child) => true;
+
     public ICascadeMembers<TChild> MembersOf<TChild>()
         where TChild : class => (ICascadeMembers<TChild>)this;
 

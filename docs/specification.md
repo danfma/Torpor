@@ -196,6 +196,8 @@ await transaction.CommitAsync(ct); // the application ends what it began
 - Before the application's commit, refuse it without writing unless
   `session.State == SessionState.Open` and `!session.IsDirty()`. Check state first, since a faulted
   session's dirty check throws; disposal must not replace this explicit guard (ADR-0025).
+  `Open` alone never means committable: a failed flush inside the session's own transaction marks
+  it rollback-only without faulting the session, and these guards do not override that refusal.
 - **After a failed flush or a failed driver call the session must be discarded and the application
   must roll back.** Either PostgreSQL has aborted the transaction, and Npgsql's `Commit()` of an
   aborted transaction reports success while committing nothing, or the transaction is intact with

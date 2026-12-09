@@ -26,14 +26,14 @@ internal static class CollectionField
                 && bag.Members is null
                 && visit.Loaders.Holds(index, bag.Loader)
                 ? CollectionFieldState.Untouched
-                : CollectionFieldState.Visit;
+                : CollectionFieldState.Changed;
         }
 
         return
             visit.Mode is CascadeMode.Loaded or CascadeMode.Removed
             && visit.Loaders.Collection<TChild>(index).KeepsSnapshot
             ? CollectionFieldState.Refused
-            : CollectionFieldState.Visit;
+            : CollectionFieldState.Changed;
     }
 
     public static bool IsShared<TChild>(PersistentBag<TChild> bag, object owner)

@@ -15,9 +15,6 @@ internal interface ICollectionVisitor
     /// <summary>The write visitor requests ownership verification; other visitors do nothing.</summary>
     void BeforeOwner(ICollectionOwnership ownership, int count) { }
 
-    CollectionCascade Enter(object owner, CascadeMode mode, ICollectionLoaders loaders) =>
-        new(this, owner, mode, loaders);
-
     void Visit<TChild, TOwnerId>(
         in CollectionCascade visit,
         int index,

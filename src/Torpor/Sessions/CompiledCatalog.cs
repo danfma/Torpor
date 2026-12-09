@@ -83,6 +83,11 @@ internal sealed class CompiledCatalog
     public EntityShape ShapeOf<TEntity>()
         where TEntity : class => EntityAt<TEntity>().Model.Shape;
 
+    /// <summary>Queries tenant membership through the compiled mapping, without creating a tracker.</summary>
+    public bool HasValidMembership<TEntity>(TEntity entity, ILoaderSession session)
+        where TEntity : class =>
+        EntityAt<TEntity>().Model.HasValidMembership(entity, session.TenantIdentifier);
+
     /// <summary>Creates the error for a caller that named another identifier type for a registered entity.</summary>
     /// <returns>The exception, naming both identifier types.</returns>
     public InvalidOperationException WrongIdentifier<TEntity, TId>()

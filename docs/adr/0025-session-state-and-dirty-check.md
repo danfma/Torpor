@@ -32,14 +32,18 @@ when the session has unsaved writes or must be discarded, without performing a f
 4. `State` exposes the existing lifecycle, not connection state: `Open` is usable; `Faulted`
    is the existing must-be-discarded condition after a session transaction rolls back, a commit
    or rollback has an unknown outcome, or a flush/driver call fails inside a supplied transaction.
-   Existing retryable/rollback-only rules are unchanged. Usage errors and a lost connection alone
-   do not fault the session: identity-map hits and Add remain usable. Disposal reports `Closed`,
+   `Open` does not mean committable: a failed flush inside the session's own transaction marks it
+   rollback-only without faulting the session. Existing retryable/rollback-only rules are unchanged.
+   Usage errors and a lost connection alone do not fault the session: identity-map hits and Add
+   remain usable. Disposal reports `Closed`,
    including disposal after a fault. Reading `State` never throws; existing policy getters keep
    their exemptions. `IsDirty()` throws `InvalidOperationException` with "must be discarded" when
    faulted, and `ObjectDisposedException` when closed.
 5. Before the application's commit, check `State == SessionState.Open`, then `!IsDirty()`;
-   otherwise throw without writing. This is not a concurrency barrier: sessions remain confined
-   to one logical flow, and the application still owns transaction lifetime and the final flush.
+   otherwise throw without writing. These guards do not override a transaction's rollback-only
+   status; its commit must still refuse after a failed flush even when the session is Open and clean.
+   This is not a concurrency barrier: sessions remain confined to one logical flow, and the
+   application still owns transaction lifetime and the final flush.
 6. **Usage errors:** a collection state that the flush would refuse counts as dirty: inspection
    conservatively answers `true`, never throws and never calls such a state clean. In particular,
    a loaded owner's orphan-deleting collection replaced by a plain list, and a field holding
@@ -48,7 +52,9 @@ when the session has unsaved writes or must be discarded, without performing a f
    flush's job. The same pure field classification and membership predicates are consumed by
    execution (which throws) and inspection (which answers true). This includes an already-tracked
    member missing its back-reference, a key-owned member linked to another owner or loaded without
-   a known owner, and refused tenant membership even in an unmodified initialized bag. Removed
+   a known owner, and refused tenant membership even in an unmodified initialized bag or before a
+   child tracker exists. An isolated tracked entity whose tenant was altered also counts as dirty,
+   using the flush's pure ownership predicate without advancing its verification cursor. Removed
    owners are skipped before identifier or ownership validation. Inspection stops after its first
    positive answer, without walking remaining owners or trackers.
 7. Persist validates already-tracked members before admitting any new member of that collection.
@@ -76,7 +82,10 @@ loaded: an owner deletion is already a pending DELETE, and queued additions are 
 memory. Mapping/usage validation remains the flush's job; inspection does not run a mutating
 preflight. Execution and inspection consume the same pure queries for new Persist members and
 tracked snapshot orphans, field classification and membership refusals, so their definitions cannot
-drift between the two paths. Only the write visitor requests the tracker's ownership scan.
+drift between the two paths. Only the write visitor advances the tracker's ownership scan.
+
+Follow-up: use this pure inspection for `RejectPendingThenExecute`'s collection-only changes
+instead of a mutating cascade preflight. Its Auto-flush behavior is deliberately unchanged here.
 
 When ADR-0024 lands, its per-entry **version due** mark must be visible to `IsDirty()` through
 pending-write lookahead. Collection inspection must also detect a membership change that would

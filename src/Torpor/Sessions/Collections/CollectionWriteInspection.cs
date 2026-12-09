@@ -11,6 +11,7 @@ internal sealed class CollectionWriteInspection(ICascadeTrackers trackers) : ICo
 
     public bool IsComplete => HasWrites;
 
+    // Added is defensive: IsDirty already returns true for every pending new entry's INSERT.
     public bool Visits(CascadeMode mode) => mode is CascadeMode.Loaded or CascadeMode.Added;
 
     public void Visit<TChild, TOwnerId>(
@@ -47,6 +48,7 @@ internal sealed class CollectionWriteInspection(ICascadeTrackers trackers) : ICo
         var loader = visit.Loaders.Collection<TChild>(index);
         var members = field is PersistentBag<TChild> own ? own.Members : field;
         var tracker = trackers.ExistingMembersOf<TChild>();
+        var persists = (loader.Cascade & Cascade.Persist) != 0;
 
         if (members is not null)
         {
@@ -55,20 +57,28 @@ internal sealed class CollectionWriteInspection(ICascadeTrackers trackers) : ICo
 
             foreach (var member in members)
             {
+                var standing = tracker?.StandingOf(member) ?? EntityStanding.Untracked;
+                var linked = links?.OwnerOf(member);
+
                 if (
-                    CollectionMembership.RefusesTenant(member, tracker)
-                    || modified
-                        && (
-                            backReference is not null
-                                && !CollectionMembership.PointsBack(backReference(member), ownerId)
-                            || links is not null
-                                && CollectionMembership.RefusesOwner(
-                                    member,
-                                    visit.Owner,
-                                    tracker!.StandingOf(member),
-                                    links
-                                )
-                        )
+                    CollectionMembership.RefusesMember(
+                        modified,
+                        persists,
+                        standing,
+                        refusesTenant: tracker is null
+                            ? !trackers.HasValidMembership(member)
+                            : CollectionMembership.RefusesTenant(member, tracker),
+                        pointsBack: backReference is null
+                            || CollectionMembership.PointsBack(backReference(member), ownerId),
+                        refusesOwner: links is not null
+                            && CollectionMembership.RefusesOwner(
+                                member,
+                                visit.Owner,
+                                standing,
+                                links,
+                                linked
+                            )
+                    )
                 )
                 {
                     HasWrites = true;
@@ -84,7 +94,7 @@ internal sealed class CollectionWriteInspection(ICascadeTrackers trackers) : ICo
         }
 
         // ADR-0024's shared membership-change predicate belongs next to OrphanCandidates.
-        if ((loader.Cascade & Cascade.Persist) != 0)
+        if (persists)
         {
             var candidates = new NewMemberCandidates<TChild>(members, tracker);
 
@@ -96,7 +106,12 @@ internal sealed class CollectionWriteInspection(ICascadeTrackers trackers) : ICo
             }
         }
 
-        if (loader.KeepsSnapshot && field is PersistentBag<TChild> bag)
+        if (
+            loader.KeepsSnapshot
+            && tracker is not null
+            && field is PersistentBag<TChild> bag
+            && !bag.Snapshot().IsEmpty
+        )
         {
             var orphans = new OrphanCandidates<TChild>(bag, tracker);
 

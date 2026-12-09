@@ -78,6 +78,46 @@ public sealed class TenantIsolationTests
     [Test]
     [Arguments(false)]
     [Arguments(true)]
+    public async Task IsolatedTenantMutationIsDirtyWithoutAdvancingFlushVerification(
+        bool asynchronous
+    )
+    {
+        var driver = new ScriptedDriver { ReaderFor = _ => Row(Tenant) };
+        using var session = Open(driver);
+        var entity = session.Get<TenantWidget, int>(1)!;
+        var target = (Torpor.Sessions.Flushing.IFlushTarget)session;
+
+        target.VerifyStreamOwnership();
+        entity.Tenant = Foreign;
+
+        var events = driver.Events;
+
+        await Assert.That(target.HasPendingWrites()).IsFalse();
+        await Assert.That(session.IsDirty()).IsTrue();
+        await Assert.That(session.IsDirty()).IsTrue();
+        await Assert.That(entity.Tenant).IsEqualTo(Foreign);
+        await Assert.That(driver.Events).IsEqualTo(events);
+
+        await Assert
+            .That(async () =>
+            {
+                if (asynchronous)
+                {
+                    await session.FlushAsync();
+                }
+                else
+                {
+                    session.Flush();
+                }
+            })
+            .ThrowsExactly<TenantMismatchException>();
+
+        await Assert.That(driver.Events).IsEqualTo(events);
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
     public async Task StreamPreflightRejectsAlteredCleanOwnershipBeforeIo(bool asynchronous)
     {
         var driver = new ScriptedDriver { ReaderFor = _ => Row(Tenant) };

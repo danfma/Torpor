@@ -172,7 +172,19 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
 
             foreach (var member in members)
             {
-                tracker.EnsureMembership(member, operation);
+                if (
+                    CollectionMembership.RefusesMember(
+                        field is not PersistentBag<TChild> { Modified: false },
+                        persists,
+                        tracker.StandingOf(member),
+                        refusesTenant: CollectionMembership.RefusesTenant(member, tracker),
+                        ownerStays: ownerStays,
+                        checks: CollectionMemberRefusal.Tenant
+                    )
+                )
+                {
+                    tracker.EnsureMembership(member, operation);
+                }
             }
         }
     }
@@ -262,18 +274,38 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
         for (var position = 0; position < members.Count; position++)
         {
             var child = members[position];
+            var standing = tracker.StandingOf(child);
 
-            switch (tracker.StandingOf(child))
+            switch (standing)
             {
                 case EntityStanding.Removed:
-                    throw DeletedMember(loader);
+                    if (
+                        CollectionMembership.RefusesMember(
+                            bag.Modified,
+                            persists: true,
+                            standing,
+                            checks: CollectionMemberRefusal.Removed
+                        )
+                    )
+                    {
+                        throw DeletedMember(loader);
+                    }
+
+                    break;
                 case EntityStanding.Untracked:
                     // Admit only after every tracked member has passed validation, even when it
                     // appears after a new member. Duplicate instances become tracked on admission.
                     break;
                 default:
-
-                    if (tracker.RequiresMembershipVerification)
+                    if (
+                        CollectionMembership.RefusesMember(
+                            bag.Modified,
+                            persists: true,
+                            standing,
+                            refusesTenant: CollectionMembership.RefusesTenant(child, tracker),
+                            checks: CollectionMemberRefusal.Tenant
+                        )
+                    )
                     {
                         tracker.EnsureMembership(child, TenantOperations.CascadeMembership);
                     }
@@ -356,7 +388,7 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
             return;
         }
 
-        CheckOwners(bag, loader);
+        CheckOwners(bag, loader, ownerStays: false);
 
         if (removesMembers)
         {
@@ -504,7 +536,15 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
             var child = members[position];
             var key = backReference(child);
 
-            if (!CollectionMembership.PointsBack(key, ownerId))
+            if (
+                CollectionMembership.RefusesMember(
+                    bag.Modified,
+                    (loader.Cascade & Cascade.Persist) != 0,
+                    EntityStanding.Untracked,
+                    pointsBack: CollectionMembership.PointsBack(key, ownerId),
+                    checks: CollectionMemberRefusal.BackReference
+                )
+            )
             {
                 throw BackReferenceMissing(loader, child, ownerId, key);
             }
@@ -526,11 +566,6 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
 
         var links = _trackers.OwnerLinksOf<TChild>();
 
-        if (CollectionMembership.IsAnotherOwner(links.OwnerOf(child), bag.Owner))
-        {
-            throw Refusal(loader, child, bag.Owner, links.OwnerOf(child), key);
-        }
-
         if (!links.TryLinkOwner(child, bag.Owner, key, out var linked))
         {
             throw Refusal(loader, child, bag.Owner, linked, key);
@@ -543,7 +578,11 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
     /// whose owner the session does not know (it came from a query of its own) is refused until a
     /// load of the collection has returned it.
     /// </summary>
-    private void CheckOwners<TChild>(PersistentBag<TChild> bag, CollectionLoader<TChild> loader)
+    private void CheckOwners<TChild>(
+        PersistentBag<TChild> bag,
+        CollectionLoader<TChild> loader,
+        bool ownerStays = true
+    )
         where TChild : class
     {
         if (loader.OwnedKey is not { } key || bag.Members is not { Count: > 0 } members)
@@ -558,8 +597,24 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
         {
             var child = members[position];
             var standing = tracker.StandingOf(child);
+            var linked = links.OwnerOf(child);
 
-            if (!CollectionMembership.RefusesOwner(child, bag.Owner, standing, links))
+            if (
+                !CollectionMembership.RefusesMember(
+                    bag.Modified,
+                    (loader.Cascade & Cascade.Persist) != 0,
+                    standing,
+                    refusesOwner: CollectionMembership.RefusesOwner(
+                        child,
+                        bag.Owner,
+                        standing,
+                        links,
+                        linked
+                    ),
+                    ownerStays: ownerStays,
+                    checks: CollectionMemberRefusal.Owner
+                )
+            )
             {
                 continue;
             }
@@ -568,8 +623,6 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
             {
                 ThrowIfUnseen(loader, links, child, bag.Owner, key);
             }
-
-            var linked = links.OwnerOf(child);
 
             if (CollectionMembership.HasUnknownOwner(standing, linked))
             {
@@ -641,7 +694,7 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
     )
         where TChild : class
     {
-        if (CollectionMembership.IsUnseen(child, EntityStanding.New, links))
+        if (CollectionMembership.IsUnseen(child, links))
         {
             throw OwnerChangeRefusal.UnseenChild(
                 typeof(TChild).Name,

@@ -330,7 +330,7 @@ internal sealed class Session
     {
         ThrowIfUnusable();
 
-        if (((IFlushTarget)this).HasPendingWrites())
+        if (((IFlushTarget)this).HasPendingWrites() || _trackers.RefusesOwnership())
         {
             return true;
         }

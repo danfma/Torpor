@@ -11,7 +11,7 @@ internal ref struct OrphanCandidates<TChild>
     where TChild : class
 {
     private readonly ReadOnlySpan<TChild> _snapshot;
-    private readonly HashSet<TChild> _current;
+    private readonly HashSet<TChild>? _current;
     private readonly ICascadeMembers<TChild>? _tracker;
     private int _position;
 
@@ -19,12 +19,16 @@ internal ref struct OrphanCandidates<TChild>
     {
         _snapshot = bag.Snapshot();
         _tracker = tracker;
-        _current = new HashSet<TChild>(bag.Members ?? [], ReferenceEqualityComparer.Instance);
+
+        _current =
+            !_snapshot.IsEmpty && tracker is not null
+                ? new HashSet<TChild>(bag.Members ?? [], ReferenceEqualityComparer.Instance)
+                : null;
     }
 
     public TChild? Next()
     {
-        if (_tracker is null)
+        if (_tracker is null || _current is null)
         {
             return null;
         }

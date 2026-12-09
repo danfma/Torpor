@@ -9,6 +9,10 @@ internal interface ICascadeTrackers
     /// </summary>
     bool NeedsCascadePass { get; }
 
+    /// <summary>Queries compiled tenant membership without creating a child tracker.</summary>
+    bool HasValidMembership<TChild>(TChild child)
+        where TChild : class;
+
     /// <summary>Finds existing members without creating a tracker.</summary>
     ICascadeMembers<TChild>? ExistingMembersOf<TChild>()
         where TChild : class;

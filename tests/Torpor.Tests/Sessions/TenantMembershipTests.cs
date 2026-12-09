@@ -141,6 +141,9 @@ public sealed class TenantMembershipTests
     {
         public bool NeedsCascadePass => true;
 
+        public bool HasValidMembership<TChild>(TChild child)
+            where TChild : class => tracker.HasValidMembership((TenantWidget)(object)child);
+
         public ICascadeMembers<TChild> MembersOf<TChild>()
             where TChild : class => (ICascadeMembers<TChild>)(object)tracker;
 
@@ -164,6 +167,8 @@ public sealed class TenantMembershipTests
     {
         public bool NeedsCascadePass => true;
         public bool RequiresMembershipVerification => false;
+
+        bool ICascadeTrackers.HasValidMembership<TChild>(TChild child) => true;
 
         public ICascadeMembers<TChild> MembersOf<TChild>()
             where TChild : class => (ICascadeMembers<TChild>)(object)this;

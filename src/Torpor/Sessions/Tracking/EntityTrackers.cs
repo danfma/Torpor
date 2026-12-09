@@ -96,6 +96,23 @@ internal readonly struct EntityTrackers : ICascadeTrackers
         }
     }
 
+    /// <summary>Queries all tracked ownership refusals without updating verification bookkeeping.</summary>
+    public bool RefusesOwnership()
+    {
+        foreach (var tracker in _flushOrder)
+        {
+            if (tracker.RefusesOwnership())
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    bool ICascadeTrackers.HasValidMembership<TChild>(TChild child) =>
+        _catalog.HasValidMembership(child, _session);
+
     ICascadeMembers<TChild> ICascadeTrackers.MembersOf<TChild>() => For<TChild>();
 
     ICascadeMembers<TChild>? ICascadeTrackers.ExistingMembersOf<TChild>() =>
