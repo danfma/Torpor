@@ -8,8 +8,8 @@ namespace Torpor.Generators.Tests.Contexts;
 
 /// <summary>
 /// The columns a context offers a signature query, held against the fields the mapping pipeline
-/// writes in <c>&lt;Stem&gt;Columns</c>: two places compute that shape, and a query that names a
-/// column the class does not have would not compile.
+/// writes in <c>&lt;Stem&gt;Columns</c>: both consume the mapping's single criteria list, and a
+/// query that names a column the class does not have would not compile.
 /// </summary>
 public sealed partial class ColumnsShapeTests
 {

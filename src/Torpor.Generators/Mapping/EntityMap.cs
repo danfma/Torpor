@@ -54,6 +54,19 @@ internal sealed record EntityMap(
     /// <summary>The identifier member; the reader requires exactly one (TORP0004).</summary>
     public MemberMap Identity => Members.First(member => member.IsIdentity);
 
+    /// <summary>Whether a public repository may expose the mapped identifier's value type.</summary>
+    public bool IdentifierIsPublic => Identity.Columns[0].ValueIsPublic;
+
+    /// <summary>Whether the generated columns class may expose every mapped value type.</summary>
+    public bool CriteriaIsPublic => EntityIsPublic && Columns.All(column => column.ValueIsPublic);
+
+    /// <summary>
+    /// Every physical column a query can name, in physical ordinal order, derived from this
+    /// value-equal mapping. A null descriptor means the column exists but is not comparable.
+    /// </summary>
+    public EquatableArray<CriteriaColumn> CriteriaColumns =>
+        EquatableArray.From(PhysicalColumns.Select(CriteriaColumn.Of));
+
     /// <summary>The many-to-one members, ordered by their reference index, which is declaration order (ADR-0008).</summary>
     public IEnumerable<MemberMap> References =>
         Members.Where(member => member.IsReference).OrderBy(member => member.Reference!.Index);

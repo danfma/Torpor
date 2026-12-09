@@ -50,12 +50,6 @@ internal sealed record ContextEntity(
 
     public static ContextEntity Of(EntityMap map)
     {
-        var columns = map.PhysicalColumns.Select(physical => new ContextColumn(
-            physical.Member.CriteriaNameOf(physical.Column),
-            physical.Column.CriteriaValueType,
-            !physical.Member.IsGeneratedVersion
-        ));
-
         return new ContextEntity(
             map.EntityIdentity,
             map.EntityType,
@@ -64,8 +58,14 @@ internal sealed record ContextEntity(
             map.IdIdentity,
             map.QualifiedCriteriaType,
             map.EntityIsPublic,
-            map.Identity.Columns[0].ValueIsPublic,
-            EquatableArray.From(columns),
+            map.IdentifierIsPublic,
+            EquatableArray.From(
+                map.CriteriaColumns.Select(column => new ContextColumn(
+                    column.Name,
+                    column.ValueType,
+                    column.Descriptor is not null
+                ))
+            ),
             EquatableArray.From(map.Collections.Select(ChildCollection.Of))
         );
     }
