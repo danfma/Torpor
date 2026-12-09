@@ -245,6 +245,44 @@ public abstract class OwnedCollectionScenarios(ScenarioDatabase database)
     [NotInParallel(Grants)]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
+    public async Task AChildAddedToARootMadeInvisibleByRowSecurityIsAStaleGuardAndWritesNoChild(
+        SessionApi api
+    )
+    {
+        var (mine, theirs, id) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+
+        await SeedAsync(id, mine);
+
+        await using var role = await RestrictedRoleAsync();
+        await using var dataSource = _rowSecurity.DataSourceOf(role);
+        await using var connection = await OpenAsync(dataSource, api);
+        var transaction = await connection.BeginTransactionAsync();
+        await using var session = Supplied(dataSource, connection, transaction);
+
+        await SetTenantAsync(session, mine, api);
+
+        var dossier = (await session.Get<Dossier, Guid>(api, id))!;
+
+        // The tenant changes behind the session, so the root is hidden from the guard (ADR-0024).
+        await SetTenantAsync(session, theirs, api);
+        dossier.Annexes.Add(new Annex(Guid.NewGuid(), mine, "late"));
+
+        var stale = await Assert
+            .That(async () => await session.Flush(api))
+            .Throws<StaleObjectStateException>();
+
+        await Assert.That(stale!.EntityType).IsEqualTo(typeof(Dossier));
+        await Assert.That(stale.Identifier).IsEqualTo(id);
+
+        await transaction.RollbackAsync();
+
+        await Assert.That(await CountAsync("annexes", id)).IsEqualTo(0L);
+    }
+
+    [Test]
+    [NotInParallel(Grants)]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
     public async Task ARowOfAnotherTenantWithAGuessedIdMakesADeleteThrow(SessionApi api)
     {
         var (mine, theirs, id, annex) = (
