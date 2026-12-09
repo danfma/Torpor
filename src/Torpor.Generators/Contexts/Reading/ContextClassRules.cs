@@ -84,7 +84,7 @@ internal static class ContextClassRules
 
     private static ContextClassProblem Problem(ContextClassProblemKind kind) => new(kind);
 
-    private static bool IsPartial(INamedTypeSymbol type, CancellationToken cancellation) =>
+    internal static bool IsPartial(INamedTypeSymbol type, CancellationToken cancellation) =>
         type
             .DeclaringSyntaxReferences.Select(reference => reference.GetSyntax(cancellation))
             .All(syntax =>
@@ -101,7 +101,7 @@ internal static class ContextClassRules
             : null;
 
     /// <summary>Whether a part of the class declares its parameters in its header: the generated constructor could not coexist with them.</summary>
-    private static bool HasAPrimaryConstructor(
+    internal static bool HasAPrimaryConstructor(
         INamedTypeSymbol symbol,
         CancellationToken cancellation
     ) =>

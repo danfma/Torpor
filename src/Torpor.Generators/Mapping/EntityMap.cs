@@ -28,7 +28,8 @@ internal sealed record EntityMap(
     EquatableArray<MemberMap> Members,
     string IdIdentity,
     EquatableArray<CollectionMap> Collections,
-    bool EntityIsPublic
+    bool EntityIsPublic,
+    bool MappingIsPublic
 )
 {
     /// <summary>Suffix every mapping name ends with; the rest of the name is the type stem.</summary>
@@ -58,7 +59,14 @@ internal sealed record EntityMap(
     public bool IdentifierIsPublic => Identity.Columns[0].ValueIsPublic;
 
     /// <summary>Whether the generated columns class may expose every mapped value type.</summary>
-    public bool CriteriaIsPublic => EntityIsPublic && Columns.All(column => column.ValueIsPublic);
+    public bool CriteriaIsPublic =>
+        MappingIsPublic && EntityIsPublic && Columns.All(column => column.ValueIsPublic);
+
+    /// <summary>Whether the generated associations class may expose every collection's child type.</summary>
+    public bool AssociationsArePublic =>
+        MappingIsPublic
+        && EntityIsPublic
+        && Collections.All(collection => collection.ChildIsPublic);
 
     /// <summary>
     /// Every physical column a query can name, in physical ordinal order, derived from this

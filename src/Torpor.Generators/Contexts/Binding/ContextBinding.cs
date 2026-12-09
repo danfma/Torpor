@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Torpor.Generators.Pipeline;
 
 namespace Torpor.Generators.Contexts.Binding;
 
@@ -8,5 +9,5 @@ namespace Torpor.Generators.Contexts.Binding;
 /// </summary>
 internal sealed record ContextBinding(
     BoundContext? Context,
-    IReadOnlyList<ContextDiagnostic> Diagnostics
+    IReadOnlyList<PipelineDiagnostic> Diagnostics
 );

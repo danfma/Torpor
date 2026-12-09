@@ -18,13 +18,13 @@ namespace Torpor.Generators.Projections.Reading;
 internal sealed class ProjectedTypeReader
 {
     private readonly Compilation _compilation;
-    private readonly SourceSpan? _call;
+    private readonly SourceSpan _call;
     private readonly List<PipelineDiagnostic> _diagnostics = [];
 
     /// <summary>Creates the reader of one call.</summary>
     /// <param name="compilation">The compilation of the call, which the generated code joins.</param>
     /// <param name="call">Where the diagnostics are reported.</param>
-    public ProjectedTypeReader(Compilation compilation, SourceSpan? call)
+    public ProjectedTypeReader(Compilation compilation, SourceSpan call)
     {
         _compilation = compilation;
         _call = call;
@@ -190,7 +190,9 @@ internal sealed class ProjectedTypeReader
     }
 
     private void Report(DiagnosticDescriptor descriptor, params string[] arguments) =>
-        _diagnostics.Add(new PipelineDiagnostic(descriptor, _call, EquatableArray.From(arguments)));
+        _diagnostics.Add(
+            PipelineDiagnostic.OfSpan(descriptor, _call, EquatableArray.From(arguments))
+        );
 
     /// <summary>A record's <c>(Record original)</c> constructor, which <c>with</c> calls.</summary>
     private static bool IsCopyConstructor(IMethodSymbol constructor) =>

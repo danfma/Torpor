@@ -27,7 +27,6 @@ internal static class RepositoryEmitter
         foreach (var query in repository.Queries)
         {
             code.Line();
-            code.Line(GeneratedSyntax.Attribute);
             QueryEmitter.Write(code, context, repository, query);
         }
 
@@ -58,7 +57,7 @@ internal static class RepositoryEmitter
 
     /// <summary>
     /// The field that holds the session, which every generated body goes through, the constructor
-    /// the context calls, and the property that gives the session, unless a query took its name.
+    /// the context calls, and the property that gives the session, unless a user member took its name.
     /// </summary>
     private static void WriteSession(CodeWriter code, BoundRepository repository)
     {

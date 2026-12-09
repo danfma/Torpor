@@ -1,29 +1,18 @@
 using System;
 using System.Linq;
 using Microsoft.CodeAnalysis.CSharp;
+using Torpor.Generators.Pipeline;
 
 namespace Torpor.Generators.Contexts.Binding;
 
-/// <summary>
-/// One of the two names an aggregate gives its members, the property or the repository class,
-/// against what a context can declare (TORP0096). <see cref="Chosen"/> is what the attribute's
-/// <see cref="Argument"/> says, or <see langword="null"/> when the name is the default one;
-/// <see cref="Member"/> and <see cref="OtherMember"/> are how messages call this member and the
-/// aggregate's other one. A keyword is not a problem: generated code writes it escaped.
-/// </summary>
+/// <summary>Checks either aggregate name, deriving its related names from the same declaration.</summary>
 internal sealed record NameCheck(
     ContextDeclaration Context,
-    AggregateDeclaration Aggregate,
-    string Argument,
-    string Member,
-    string OtherMember,
-    string? Chosen,
-    string Default,
-    string OtherName,
-    bool OtherIsChosen
+    SelectedAggregate Aggregate,
+    RepositorySurface Surface,
+    bool IsProperty
 )
 {
-    /// <summary>What a name must not be, in order; the first rule broken speaks.</summary>
     private static readonly Func<NameCheck, string?>[] Rules =
     [
         static check =>
@@ -34,32 +23,56 @@ internal sealed record NameCheck(
                 ? $"a session context already has a member named '{check.Name}'"
                 : null,
         static check =>
-            check.Name == check.OtherName && check.IsTheOneToChange
+            check.Name == check.OtherName && (check.Chosen is not null || !check.OtherIsChosen)
                 ? $"it is also the name of the {check.OtherMember} of this aggregate"
+                : null,
+        static check =>
+            !check.IsProperty
+            && (
+                check.Name == check.Surface.SessionField
+                || check.Name == check.Declaration.FieldName
+            )
+                ? $"the generator already writes a field named '{check.Name}'"
+                : null,
+        static check =>
+            !check.IsProperty
+            && check.Surface.Offered.Any(forwarder => forwarder.Name == check.Name)
+                ? $"the generator already writes a repository member named '{check.Name}'"
                 : null,
     ];
 
-    /// <summary>The name the member gets: the chosen one, or the default.</summary>
     public string Name => Chosen ?? Default;
 
-    /// <summary>
-    /// When both names of an aggregate are the same, the chosen one is the one to change; with
-    /// both chosen, or both default, the first checked is.
-    /// </summary>
-    private bool IsTheOneToChange => Chosen is not null || !OtherIsChosen;
+    private AggregateDeclaration Declaration => Aggregate.Declaration;
 
-    /// <summary>TORP0096 on the aggregate's attribute, or <see langword="null"/> when the name can be used.</summary>
-    public ContextDiagnostic? Refusal() =>
+    private string Argument =>
+        IsProperty ? ContextNames.PropertyArgument : ContextNames.RepositoryArgument;
+
+    private string Member => IsProperty ? "repository property" : "repository class";
+
+    private string OtherMember => IsProperty ? "repository class" : "repository property";
+
+    private string? Chosen => IsProperty ? Declaration.Property : Declaration.Repository;
+
+    private string Default =>
+        IsProperty ? Declaration.DefaultPropertyName : Declaration.DefaultRepositoryName;
+
+    private string OtherName => IsProperty ? Declaration.RepositoryName : Declaration.PropertyName;
+
+    private bool OtherIsChosen =>
+        IsProperty ? Declaration.Repository is not null : Declaration.Property is not null;
+
+    public PipelineDiagnostic? Refusal() =>
         Rules
             .Select(rule => rule(this))
             .OfType<string>()
             .Select(problem =>
-                ContextDiagnostic.Of(
+                PipelineDiagnostic.Of(
                     ContextDiagnostics.UnusableAggregateName,
-                    Aggregate.Attribute,
+                    Declaration.Attribute,
                     Chosen is null ? $"The default name '{Default}'" : $"{Argument} = \"{Chosen}\"",
                     Member,
-                    Aggregate.EntityDisplay,
+                    Declaration.EntityDisplay,
                     Context.Name,
                     problem,
                     Chosen is null
@@ -68,36 +81,4 @@ internal sealed record NameCheck(
                 )
             )
             .FirstOrDefault();
-
-    public static NameCheck OfProperty(
-        ContextDeclaration context,
-        AggregateDeclaration aggregate
-    ) =>
-        new(
-            context,
-            aggregate,
-            ContextNames.PropertyArgument,
-            "repository property",
-            "repository class",
-            aggregate.Property,
-            aggregate.DefaultPropertyName,
-            aggregate.RepositoryName,
-            aggregate.Repository is not null
-        );
-
-    public static NameCheck OfRepository(
-        ContextDeclaration context,
-        AggregateDeclaration aggregate
-    ) =>
-        new(
-            context,
-            aggregate,
-            ContextNames.RepositoryArgument,
-            "repository class",
-            "repository property",
-            aggregate.Repository,
-            aggregate.DefaultRepositoryName,
-            aggregate.PropertyName,
-            aggregate.Property is not null
-        );
 }

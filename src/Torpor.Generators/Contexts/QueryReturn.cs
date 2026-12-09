@@ -1,3 +1,5 @@
+using Torpor.Generators.Pipeline;
+
 namespace Torpor.Generators.Contexts;
 
 /// <summary>

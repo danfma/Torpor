@@ -1,7 +1,7 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Text;
 
-namespace Torpor.Generators.Contexts;
+namespace Torpor.Generators.Pipeline;
 
 /// <summary>
 /// Where a diagnostic of a context is reported: a span of a syntax tree. Two anchors are equal only

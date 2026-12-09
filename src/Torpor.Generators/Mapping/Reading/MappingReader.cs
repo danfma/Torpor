@@ -136,7 +136,8 @@ internal sealed class MappingReader
             EquatableArray.From(_members),
             IdentityKeyOf(_idType),
             EquatableArray.From(_collections),
-            PublicType(_entity)
+            PublicType(_entity),
+            PublicType(mapping)
         );
 
     /// <summary>
@@ -1716,7 +1717,11 @@ internal sealed class MappingReader
 
     private void Add(DiagnosticDescriptor descriptor, SourceSpan? span, string[] arguments)
     {
-        var diagnostic = new PipelineDiagnostic(descriptor, span, EquatableArray.From(arguments));
+        var diagnostic = PipelineDiagnostic.OfSpan(
+            descriptor,
+            span,
+            EquatableArray.From(arguments)
+        );
 
         _diagnostics.Add(diagnostic);
 

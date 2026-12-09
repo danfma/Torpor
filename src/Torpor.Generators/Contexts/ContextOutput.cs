@@ -1,5 +1,6 @@
 using Torpor.Generators.Contexts.Binding;
 using Torpor.Generators.Contexts.Emission;
+using Torpor.Generators.Contexts.Queries;
 using Torpor.Generators.Pipeline;
 
 namespace Torpor.Generators.Contexts;
@@ -11,13 +12,13 @@ namespace Torpor.Generators.Contexts;
 internal sealed record ContextOutput(
     string HintName,
     string? Source,
-    EquatableArray<ContextDiagnostic> Diagnostics
+    EquatableArray<PipelineDiagnostic> Diagnostics
 )
 {
     /// <summary>Binds a context to the entities selected for it and emits what the binding allows.</summary>
-    public static ContextOutput Of(ContextSelection selection)
+    public static ContextOutput Of(ContextSelection selection, QueryKinds kinds)
     {
-        var binding = ContextBinder.Bind(selection);
+        var binding = ContextBinder.Bind(selection, kinds);
 
         return new ContextOutput(
             selection.Declaration.HintName,

@@ -1,5 +1,7 @@
 using System.Collections.Generic;
 using System.Linq;
+using Torpor.Generators.Contexts.Queries;
+using Torpor.Generators.Pipeline;
 
 namespace Torpor.Generators.Contexts.Binding;
 
@@ -11,13 +13,13 @@ namespace Torpor.Generators.Contexts.Binding;
 /// </summary>
 internal static class ContextBinder
 {
-    public static ContextBinding Bind(ContextSelection selection)
+    public static ContextBinding Bind(ContextSelection selection, QueryKinds kinds)
     {
         var declaration = selection.Declaration;
 
         if (declaration.Problem is { } problem)
         {
-            var refusal = ContextDiagnostic.Of(
+            var refusal = PipelineDiagnostic.Of(
                 ContextDiagnostics.NotAContextClass,
                 declaration.Class,
                 declaration.Name,
@@ -27,20 +29,48 @@ internal static class ContextBinder
             return new ContextBinding(null, [refusal]);
         }
 
-        var findings = new List<ContextDiagnostic>();
+        var findings = new List<PipelineDiagnostic>();
         var accepted = new List<AggregateDeclaration>();
         var repositories = new List<BoundRepository>();
+        var refusedRepositories = new List<RefusedRepository>();
 
         foreach (var aggregate in selection.Aggregates)
         {
-            if (AggregateRules.RefusalOf(declaration, aggregate, accepted) is { } refused)
+            var surface = new RepositorySurface(
+                aggregate.Part,
+                aggregate.Entity is { } mapped
+                    ? RepositoryForwarders.Of(mapped, aggregate.Ownership)
+                    : []
+            );
+
+            if (AggregateRules.RefusalOf(declaration, aggregate, accepted, surface) is { } refused)
             {
                 findings.Add(refused);
 
                 continue;
             }
 
+            // Refusing implementations does not free the aggregate's entity or member names.
             accepted.Add(aggregate.Declaration);
+
+            if (RepositoryRules.UnsupportedShape(declaration, aggregate) is { } shapeRefusal)
+            {
+                findings.Add(shapeRefusal);
+
+                if (BindRefusedRepository(aggregate.Part) is { } part)
+                {
+                    refusedRepositories.Add(part);
+                }
+
+                continue;
+            }
+
+            if (RepositoryRules.TooVisible(declaration, aggregate) is { } visibilityRefusal)
+            {
+                findings.Add(visibilityRefusal);
+
+                continue;
+            }
 
             if (AggregateRules.OwnershipWarningOf(declaration, aggregate) is { } warning)
             {
@@ -51,7 +81,7 @@ internal static class ContextBinder
             // already fails the build.
             if (aggregate.Entity is { } entity)
             {
-                repositories.Add(BindRepository(selection, aggregate, entity));
+                repositories.Add(BindRepository(selection, aggregate, entity, surface, kinds));
             }
         }
 
@@ -59,13 +89,28 @@ internal static class ContextBinder
         findings.AddRange(RepositoryRules.SetAside(declaration));
 
         findings.AddRange(
+            repositories.SelectMany(repository =>
+                RepositoryRules.UnusableReplacements(declaration, repository)
+            )
+        );
+
+        findings.AddRange(
             repositories
                 .SelectMany(repository => repository.Queries)
                 .SelectMany(query => query.Refusals)
         );
 
-        return new ContextBinding(new BoundContext(declaration, repositories), findings);
+        return new ContextBinding(
+            new BoundContext(declaration, repositories, refusedRepositories),
+            findings
+        );
     }
+
+    /// <summary>Only a shape-refused part that can take implementations gets a bound refusal.</summary>
+    private static RefusedRepository? BindRefusedRepository(RepositoryPart? part) =>
+        part is { CanTakeImplementations: true, ShapeProblem: { } reason, Methods.Count: > 0 }
+            ? new RefusedRepository(part.Name, part.IsRecord, part.Methods, reason)
+            : null;
 
     /// <summary>
     /// The repository of an accepted aggregate. A forwarder one of its queries declares again is
@@ -76,44 +121,27 @@ internal static class ContextBinder
     private static BoundRepository BindRepository(
         ContextSelection selection,
         SelectedAggregate aggregate,
-        ContextEntity entity
+        ContextEntity entity,
+        RepositorySurface surface,
+        QueryKinds kinds
     )
     {
         var declaration = aggregate.Declaration;
 
-        var part = selection.Declaration.Parts.FirstOrDefault(candidate =>
-            candidate.Name == declaration.RepositoryName
-        );
+        var part = aggregate.Part;
 
         var methods = part?.Methods ?? default;
-        var forwarders = RepositoryForwarders.Of(entity, aggregate.Ownership);
-        var queries = new SignatureQueryBinder(selection, entity, forwarders);
+        var forwarders = surface.Offered.ToArray();
 
         return new BoundRepository(
-            declaration.RepositoryName,
-            declaration.PropertyName,
-            declaration.FieldName,
+            declaration,
             entity,
-            part?.Accessibility,
-            SessionFieldOf(part),
-            methods.All(method => method.Name != ContextNames.SessionProperty),
-            [.. forwarders.Where(forwarder => !methods.Any(forwarder.IsRedeclaredBy))],
-            [.. methods.Select(queries.Bind)]
+            surface,
+            [
+                .. methods.Select(method =>
+                    kinds.Of(method.Kind).Bind(method, selection, entity, forwarders)
+                ),
+            ]
         );
-    }
-
-    /// <summary>
-    /// The name of the private field that holds a repository's session: every generated body
-    /// goes through it, so it must be a name no member of the user's part has, whether a member
-    /// written by hand or a query the binder refuses.
-    /// </summary>
-    private static string SessionFieldOf(RepositoryPart? part)
-    {
-        var taken = new HashSet<string>(part?.MemberNames ?? default);
-
-        return Enumerable
-            .Range(1, int.MaxValue)
-            .Select(attempt => attempt == 1 ? "_session" : $"_session{attempt}")
-            .First(name => !taken.Contains(name));
     }
 }

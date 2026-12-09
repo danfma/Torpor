@@ -11,17 +11,26 @@ namespace Torpor.Generators.Contexts.Binding;
 /// user declared, or <see langword="null"/> when there is none and the generator decides it.
 /// </summary>
 internal sealed record BoundRepository(
-    string ClassName,
-    string PropertyName,
-    string FieldName,
+    AggregateDeclaration Declaration,
     ContextEntity Entity,
-    string? DeclaredAccessibility,
-    string SessionField,
-    bool HasSessionProperty,
-    IReadOnlyList<Forwarder> Forwarders,
+    RepositorySurface Surface,
     IReadOnlyList<BoundQuery> Queries
 )
 {
+    public string ClassName => Declaration.RepositoryName;
+
+    public string PropertyName => Declaration.PropertyName;
+
+    public string FieldName => Declaration.FieldName;
+
+    public string? DeclaredAccessibility => Surface.DeclaredAccessibility;
+
+    public string SessionField => Surface.SessionField;
+
+    public bool HasSessionProperty => Surface.HasSessionProperty;
+
+    public IEnumerable<Forwarder> Forwarders => Surface.Forwarders;
+
     /// <summary>The accessibility of the repository, which its property on the context repeats.</summary>
     public string Accessibility =>
         DeclaredAccessibility ?? (Entity.IsPublic ? "public" : "internal");

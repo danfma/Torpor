@@ -336,19 +336,9 @@ public sealed class UnfinishedSourceTests
     [Arguments("public sealed partial class Ledger { private int _orders; }")]
     [Arguments("public sealed partial class Ledger { public int Orders => 1; }")]
     [Arguments("public sealed partial class Ledger { public Ledger() { } }")]
-    [Arguments("public sealed partial class Ledger { public sealed class OrderRepository { } }")]
     [Arguments("public sealed partial class Ledger { public partial struct OrderRepository { } }")]
     [Arguments(
-        "public sealed partial class Ledger { public static partial class OrderRepository { } }"
-    )]
-    [Arguments(
         "public sealed partial class Ledger { public sealed partial class OrderRepository { internal OrderRepository(ISession session) { } } }"
-    )]
-    [Arguments(
-        "public sealed partial class Ledger { public sealed partial class OrderRepository { public int Session => 1; } }"
-    )]
-    [Arguments(
-        "public sealed partial class Ledger { public sealed partial class OrderRepository { public Order? Get(Guid id) => null; } }"
     )]
     public async Task AMemberWrittenByHandThatClashesWithAGeneratedOneIsLeftToTheCompiler(
         string declaration

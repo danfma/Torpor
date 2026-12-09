@@ -132,4 +132,22 @@ internal static class ContextDiagnostics
         DiagnosticSeverity.Error,
         isEnabledByDefault: true
     );
+
+    public static readonly DiagnosticDescriptor NotARepositoryClass = new(
+        "TORP0099",
+        "The repository part cannot be generated",
+        "'{0}.{1}' cannot be a repository: {2}; declare a non-static, non-abstract partial class without a primary constructor and let the generator add its constructor",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor UnusableForwarderReplacement = new(
+        "TORP0100",
+        "The member cannot replace a public instance generated member",
+        "'{0}.{1}.{2}' is {3} and cannot replace the public instance {5} '{4}'; declare a public instance member or rename it",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
 }

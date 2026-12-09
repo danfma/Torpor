@@ -13,7 +13,7 @@ public sealed class CriteriaColumnsTests
         using Torpor.Mapping;
         namespace Probe;
         public sealed class Widget { private int _id; private string? _name; }
-        internal sealed class WidgetMapping : ClassMapping<Widget>
+        public sealed class WidgetMapping : ClassMapping<Widget>
         {
             public WidgetMapping() { Table("widgets"); Id<int>("_id"); Field<string?>("_name"); }
         }
@@ -65,11 +65,17 @@ public sealed class CriteriaColumnsTests
     [Test]
     public async Task InternalEntityMakesContainerInternal()
     {
-        var source = Source.Replace(
-            "public sealed class Widget",
-            "internal sealed class Widget",
-            StringComparison.Ordinal
-        );
+        var source = Source
+            .Replace(
+                "public sealed class Widget",
+                "internal sealed class Widget",
+                StringComparison.Ordinal
+            )
+            .Replace(
+                "public sealed class WidgetMapping",
+                "internal sealed class WidgetMapping",
+                StringComparison.Ordinal
+            );
 
         var driver = GeneratorHarness
             .Driver()
@@ -183,7 +189,7 @@ public sealed class CriteriaColumnsTests
             using Torpor.Mapping;
             using Probe;
             namespace Probe.Persistence;
-            internal sealed class WidgetMapping : ClassMapping<Widget>
+            public sealed class WidgetMapping : ClassMapping<Widget>
             {
                 public WidgetMapping() { Table("widgets"); Id<int>("_id"); Field<string?>("_name"); Field<int?>("_rank"); }
             }
@@ -273,11 +279,11 @@ public sealed class CriteriaColumnsTests
                     using Probe;
                     using Torpor.Mapping;
                     namespace Probe.Persistence;
-                    internal sealed class CustomerMapping : ClassMapping<Customer>
+                    public sealed class CustomerMapping : ClassMapping<Customer>
                     {
                         public CustomerMapping() { Table("customers"); Id<string>("_id"); }
                     }
-                    internal sealed class OrderMapping : ClassMapping<Order>
+                    public sealed class OrderMapping : ClassMapping<Order>
                     {
                         public OrderMapping() { Table("orders"); Id<Guid>("_id"); ManyToOne<Customer?, string>("_customer").Column("owner"); }
                     }
@@ -323,7 +329,7 @@ public sealed class CriteriaColumnsTests
                 public static int FromProvider(string value) => int.Parse(value);
                 public static string ToProvider(int value) => value.ToString();
             }
-            internal sealed class ProductMapping : ClassMapping<Product>
+            public sealed class ProductMapping : ClassMapping<Product>
             {
                 public ProductMapping()
                 {

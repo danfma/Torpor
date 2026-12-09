@@ -1,22 +1,38 @@
 using System.Linq;
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.Text;
 
 namespace Torpor.Generators.Pipeline;
 
 /// <summary>
-/// A diagnostic without Roslyn objects (no <see cref="Location"/>, no syntax), so it can travel
-/// through the cached pipeline and still compare by value. A blocking diagnostic rejects the
-/// mapping it belongs to; a non-blocking one is only reported, and the mapping still generates.
+/// A value-equal diagnostic. Mapping and projection outputs retain a source span located through
+/// the compilation. Context outputs instead retain a tree anchor, so pragma suppression works
+/// without combining their outputs with the compilation.
 /// </summary>
-internal sealed record PipelineDiagnostic(
-    DiagnosticDescriptor Descriptor,
-    SourceSpan? Span,
-    EquatableArray<string> Arguments
-)
+internal sealed record PipelineDiagnostic
 {
     /// <summary>Custom tag of a rule whose diagnostics are reported but never reject a mapping.</summary>
     public const string NonBlockingTag = "NonBlocking";
+
+    private PipelineDiagnostic(
+        DiagnosticDescriptor descriptor,
+        SourceSpan? span,
+        SourceAnchor? anchor,
+        EquatableArray<string> arguments
+    )
+    {
+        Descriptor = descriptor;
+        Span = span;
+        Anchor = anchor;
+        Arguments = arguments;
+    }
+
+    public DiagnosticDescriptor Descriptor { get; }
+
+    public SourceSpan? Span { get; }
+
+    public SourceAnchor? Anchor { get; }
+
+    public EquatableArray<string> Arguments { get; }
 
     /// <summary>Whether the rule rejects its mapping; a rule opts out with <see cref="NonBlockingTag"/>.</summary>
     public bool IsBlocking => !Descriptor.CustomTags.Contains(NonBlockingTag);
@@ -24,28 +40,36 @@ internal sealed record PipelineDiagnostic(
     public Diagnostic ToDiagnostic(SourceLocator locator) =>
         Diagnostic.Create(
             Descriptor,
-            Span is { } span ? locator.LocationOf(span) : null,
+            Anchor?.Location ?? (Span is { } span ? locator.LocationOf(span) : Location.None),
             [.. Arguments]
         );
-}
 
-/// <summary>
-/// File and span of a node or token, kept instead of the syntax tree so the pipeline model stays
-/// cacheable; <see cref="SourceLocator"/> finds the tree again when the diagnostic is reported.
-/// </summary>
-internal sealed record SourceSpan(string FilePath, TextSpan Span, LinePositionSpan LineSpan)
-{
-    public static SourceSpan? Of(SyntaxNode node) => Of(node.GetLocation());
-
-    /// <summary>The token alone, such as a class identifier, not its whole parent node.</summary>
-    public static SourceSpan? Of(SyntaxToken token) => Of(token.GetLocation());
-
-    private static SourceSpan? Of(Location location) =>
-        location.SourceTree is null
-            ? null
-            : new SourceSpan(
-                location.SourceTree.FilePath,
-                location.SourceSpan,
-                location.GetLineSpan().Span
+    public Diagnostic ToDiagnostic() =>
+        Anchor is not null || Span is null
+            ? Diagnostic.Create(Descriptor, Anchor?.Location ?? Location.None, [.. Arguments])
+            : throw new System.InvalidOperationException(
+                "A span diagnostic requires a SourceLocator."
             );
+
+    /// <summary>Relocates a projection finding to the context method's return type.</summary>
+    /// <remarks>Prepared for slice 2B; there is no production caller in slice 2A.</remarks>
+    public PipelineDiagnostic At(SourceAnchor anchor) => Of(Descriptor, anchor, [.. Arguments]);
+
+    public static PipelineDiagnostic Of(
+        DiagnosticDescriptor descriptor,
+        SourceAnchor anchor,
+        params string[] arguments
+    ) =>
+        new(
+            descriptor,
+            null,
+            anchor ?? throw new System.ArgumentNullException(nameof(anchor)),
+            EquatableArray.From(arguments)
+        );
+
+    public static PipelineDiagnostic OfSpan(
+        DiagnosticDescriptor descriptor,
+        SourceSpan? span,
+        EquatableArray<string> arguments
+    ) => new(descriptor, span, null, arguments);
 }
