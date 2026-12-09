@@ -45,7 +45,7 @@ internal sealed class AtomicBatch : WriteExecution
         {
             try
             {
-                checks = Fill(batch, target.Binder, ref writes, first, _readsVersions);
+                checks = Fill(batch, target.Binder, ref writes, first, _readsVersions, out _);
 
                 RequireNoCheckedWrite(in checks);
 
@@ -98,7 +98,7 @@ internal sealed class AtomicBatch : WriteExecution
         {
             try
             {
-                checks = Fill(batch, target.Binder, ref writes, first, _readsVersions);
+                checks = Fill(batch, target.Binder, ref writes, first, _readsVersions, out _);
 
                 RequireNoCheckedWrite(in checks);
 

@@ -65,16 +65,27 @@ internal abstract class WriteExecution
     ) => command.CommandText = write.Tracker.PrepareWrite(write, command.Parameters, binder);
 
     /// <summary>
-    /// Adds one command per write to a new batch, from <paramref name="first"/> to the last write
+    /// Adds one command per write to a new batch, from <paramref name="first"/> to the end of the
+    /// guard phase when <paramref name="first"/> is an owner guard (ADR-0024), or to the last write
     /// <paramref name="writes"/> finds. CPU only, so the sync and async executions share it.
     /// </summary>
+    /// <param name="batch">The batch to fill.</param>
+    /// <param name="binder">The provider's parameter binder.</param>
+    /// <param name="writes">The cursor that finds the writes after <paramref name="first"/>.</param>
+    /// <param name="first">The first write of the batch.</param>
+    /// <param name="readsVersions">Whether the execution reads the versions writes return.</param>
+    /// <param name="next">
+    /// The write that ended the batch, found and marked but not added: the first of the next batch,
+    /// or <c>default</c> when no write is left.
+    /// </param>
     /// <returns>The writes whose outcome the execution looks at once the batch ran.</returns>
     protected static BatchWriteChecks Fill(
         DbBatch batch,
         IParameterBinder binder,
         ref PendingWriteCursor writes,
         in PendingWrite first,
-        bool readsVersions
+        bool readsVersions,
+        out PendingWrite next
     )
     {
         var checks = default(BatchWriteChecks);
@@ -91,7 +102,7 @@ internal abstract class WriteExecution
                 checks.Note(batch.BatchCommands.Count, write, readsVersions);
                 batch.BatchCommands.Add(command);
                 write = writes.Next();
-            } while (write.Exists);
+            } while (write.Exists && !EndsGuardPhase(first, write));
         }
         catch
         {
@@ -101,8 +112,17 @@ internal abstract class WriteExecution
             throw;
         }
 
+        next = write;
+
         return checks;
     }
+
+    /// <summary>
+    /// Whether <paramref name="next"/> is the first write after the guard phase of a batch that
+    /// started with a guard: the guards are sent and verified before the rest is filled.
+    /// </summary>
+    private static bool EndsGuardPhase(in PendingWrite first, in PendingWrite next) =>
+        first.Kind == WriteKind.VersionOnly && next.Kind != WriteKind.VersionOnly;
 
     /// <summary>
     /// Checks the outcome of every remembered write, then gives the rented array back whatever the

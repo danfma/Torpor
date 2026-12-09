@@ -24,9 +24,11 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
     private EntryState[] _states = [];
     private TId[] _ids = [];
     private bool[] _unseen = [];
+    private VersionDue[] _versionDue = [];
     private int _count;
     private int _newCount;
     private int _removedCount;
+    private int _versionDueCount;
 
     /// <summary>
     /// Gets the number of entries, forgotten ones included: an index is never reused, so this is
@@ -39,6 +41,9 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
 
     /// <summary>Gets the number of entries waiting for a delete (<see cref="EntryState.Removed"/>).</summary>
     public int RemovedCount => _removedCount;
+
+    /// <summary>Gets the number of entries whose owner guard is due or being written (ADR-0024).</summary>
+    public int VersionDueCount => _versionDueCount;
 
     /// <summary>Finds the entry of an identifier.</summary>
     /// <param name="id">The identifier.</param>
@@ -125,6 +130,7 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
         _snapshots[index] = default;
         _ids[index] = default!;
         _unseen[index] = false;
+        SetVersionDue(index, VersionDue.None);
         _states[index] = EntryState.Gone;
     }
 
@@ -150,6 +156,22 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
     /// <param name="index">The entry index.</param>
     /// <returns><see langword="true"/> if the session knows the instance only by its delete.</returns>
     public bool IsUnseen(int index) => _unseen[index];
+
+    /// <summary>Gets where the owner guard of an entry stands (ADR-0024).</summary>
+    /// <param name="index">The entry index.</param>
+    /// <returns>The flag.</returns>
+    public VersionDue VersionDueAt(int index) => _versionDue[index];
+
+    /// <summary>Sets where the owner guard of an entry stands, keeping the count of entries that have one.</summary>
+    /// <param name="index">The entry index.</param>
+    /// <param name="due">The flag.</param>
+    public void SetVersionDue(int index, VersionDue due)
+    {
+        var before = _versionDue[index];
+
+        _versionDueCount += (due == VersionDue.None ? 0 : 1) - (before == VersionDue.None ? 0 : 1);
+        _versionDue[index] = due;
+    }
 
     /// <summary>Gets the entity of an entry.</summary>
     /// <param name="index">The entry index.</param>
@@ -188,6 +210,7 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
         _snapshots[index] = snapshot;
         _states[index] = EntryState.Loaded;
         _unseen[index] = false;
+        SetVersionDue(index, VersionDue.None);
     }
 
     private int Append(TId id, TEntity entity, in TSnapshot snapshot, EntryState state)
@@ -209,6 +232,7 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
         _states[_count] = state;
         _ids[_count] = id;
         _unseen[_count] = false;
+        _versionDue[_count] = VersionDue.None;
         Enter(state);
 
         return _count++;
@@ -256,5 +280,6 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
         Array.Resize(ref _states, capacity);
         Array.Resize(ref _ids, capacity);
         Array.Resize(ref _unseen, capacity);
+        Array.Resize(ref _versionDue, capacity);
     }
 }

@@ -1184,7 +1184,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
                     ThrowIfIdentifierAltered(index);
                 }
 
-                Mark(index, StateWhileWriting(kind));
+                MarkWriting(kind, index);
 
                 return write;
             }
@@ -1228,11 +1228,18 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
                 BindOwnerKey(write.Index, sink);
 
                 return _statements.Insert;
-            case WriteKind.Update:
-                TPersistence.BindUpdate(entity, write.Changes, VersionWrite.Checked, sink);
+            case WriteKind.VersionOnly:
+                TPersistence.BindUpdate(entity, default, VersionWrite.Checked, sink);
                 _ownership.Bind(sink);
 
-                return _statements.Update(write.Changes);
+                return _statements.Update(default, VersionWrite.Checked);
+            case WriteKind.Update:
+                var version = VersionWriteOf(write.Index);
+
+                TPersistence.BindUpdate(entity, write.Changes, version, sink);
+                _ownership.Bind(sink);
+
+                return _statements.Update(write.Changes, version);
             case WriteKind.Delete:
                 // The tracked id, not the entity's: NextWrite already guaranteed they are equal,
                 // and Forget clears the entity, which is why the table stores the id.
@@ -1276,6 +1283,14 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
                 case EntryState.Updating:
                     // The row now holds the next version: the entity moves to it before the
                     // snapshot, so the next update checks the value the database has (ADR-0010).
+                    // The owner's guard of the same flush wrote that version: one increment.
+                    TPersistence.AdvanceVersion(_entries.EntityAt(index));
+                    AcceptReturnedVersion(index);
+                    _pendingWrites -= IsGuarded(index) ? 2 : 1;
+                    _entries.MarkLoaded(index, TPersistence.Capture(_entries.EntityAt(index)));
+
+                    break;
+                case EntryState.Loaded when IsGuarded(index):
                     TPersistence.AdvanceVersion(_entries.EntityAt(index));
                     AcceptReturnedVersion(index);
                     _entries.MarkLoaded(index, TPersistence.Capture(_entries.EntityAt(index)));
@@ -1351,8 +1366,10 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
         for (var index = 0; _pendingWrites > 0 && index < _entries.Count; index++)
         {
             if (
-                _entries.StateAt(index) is EntryState.Inserting or EntryState.Updating
-                && !HasReturnedVersion(index)
+                (
+                    _entries.StateAt(index) is EntryState.Inserting or EntryState.Updating
+                    || IsGuarded(index)
+                ) && !HasReturnedVersion(index)
             )
             {
                 throw new InvalidOperationException(
@@ -1397,6 +1414,13 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
         {
             var state = _entries.StateAt(index);
 
+            if (IsGuarded(index))
+            {
+                _entries.SetVersionDue(index, VersionDue.Due);
+                ForgetReturnedVersion(index);
+                _pendingWrites--;
+            }
+
             if (state is EntryState.Inserting or EntryState.Updating or EntryState.Deleting)
             {
                 _entries.SetState(index, StateBefore(state));
@@ -1430,6 +1454,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
         {
             WriteKind.Insert => _entries.NewCount > 0,
             WriteKind.Delete => _entries.RemovedCount > 0,
+            WriteKind.VersionOnly => _entries.VersionDueCount > 0,
             _ => true,
         };
 
@@ -1459,6 +1484,11 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
                 return !changes.IsEmpty;
             case WriteKind.Delete when state == EntryState.Removed:
                 write = new PendingWrite(this, index, WriteKind.Delete, default);
+
+                return true;
+            case WriteKind.VersionOnly
+                when state == EntryState.Loaded && _entries.VersionDueAt(index) == VersionDue.Due:
+                write = new PendingWrite(this, index, WriteKind.VersionOnly, default);
 
                 return true;
             default:
@@ -1594,6 +1624,46 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
     {
         _entries.SetState(index, state);
         _pendingWrites++;
+    }
+
+    /// <summary>
+    /// Marks an entry as being written by a write of <paramref name="kind"/>. A guard changes no
+    /// state: the entry stays loaded, so its column update still sees only its own changes.
+    /// </summary>
+    private void MarkWriting(WriteKind kind, int index)
+    {
+        if (kind != WriteKind.VersionOnly)
+        {
+            Mark(index, StateWhileWriting(kind));
+
+            return;
+        }
+
+        _entries.SetVersionDue(index, VersionDue.Writing);
+        _pendingWrites++;
+    }
+
+    /// <summary>Whether the guard of an entry was found by this flush and is being written.</summary>
+    private bool IsGuarded(int index) => _entries.VersionDueAt(index) == VersionDue.Writing;
+
+    /// <summary>An update of an entry whose guard already wrote the version in this transaction does not write it again.</summary>
+    private VersionWrite VersionWriteOf(int index) =>
+        IsGuarded(index) ? VersionWrite.AlreadyWritten : VersionWrite.Checked;
+
+    /// <summary>
+    /// Records whether the owner's collection changed membership, which makes its guard due; a guard
+    /// already being written keeps its flag (ADR-0024, Decision 3).
+    /// </summary>
+    /// <param name="index">The entry index.</param>
+    /// <param name="due">Whether the guard is due.</param>
+    internal void SetVersionDue(int index, bool due)
+    {
+        if (IsGuarded(index))
+        {
+            return;
+        }
+
+        _entries.SetVersionDue(index, due ? VersionDue.Due : VersionDue.None);
     }
 
     /// <summary>

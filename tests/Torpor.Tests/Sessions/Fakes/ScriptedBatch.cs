@@ -28,6 +28,7 @@ internal sealed class ScriptedBatch(ScriptedDriver driver) : DbBatch
     public override int ExecuteNonQuery()
     {
         driver.Execute(DbTransaction is not null);
+        driver.BatchSizes.Add(_commands.Count);
         driver.CountNonQuery();
 
         return _commands.Count;
@@ -54,11 +55,13 @@ internal sealed class ScriptedBatch(ScriptedDriver driver) : DbBatch
     protected override DbDataReader ExecuteDbDataReader(CommandBehavior behavior)
     {
         driver.Execute(DbTransaction is not null);
+        driver.BatchSizes.Add(_commands.Count);
         driver.CountReader();
 
-        var sets = driver.Returned.ToArray();
+        var taken = Math.Min(_commands.Count, driver.Returned.Count);
+        var sets = driver.Returned.GetRange(0, taken).ToArray();
 
-        driver.Returned.Clear();
+        driver.Returned.RemoveRange(0, taken);
 
         return new ReturningReader(sets, driver.ReturnedFieldCount, _commands.Count, driver);
     }

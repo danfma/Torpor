@@ -14,6 +14,7 @@ internal sealed class ScriptedDriver
 {
     private readonly List<string> _events = [];
     private int _connectionsCreated;
+    private int _executions;
 
     /// <summary>Gets the driver calls, in order: open, begin, execute, read, close.</summary>
     public string Events => string.Join(",", _events);
@@ -38,6 +39,12 @@ internal sealed class ScriptedDriver
 
     /// <summary>Gets or sets a value indicating whether every execution throws.</summary>
     public bool FailsExecute { get; set; }
+
+    /// <summary>Gets or sets the number of executions that succeed before every later one throws; -1 for none.</summary>
+    public int FailsExecuteAfter { get; set; } = -1;
+
+    /// <summary>Gets the number of commands each executed batch held, in the order they ran.</summary>
+    public List<int> BatchSizes { get; } = [];
 
     /// <summary>Gets or sets the number of rows a reader returns.</summary>
     public int Rows { get; set; }
@@ -115,10 +122,12 @@ internal sealed class ScriptedDriver
 
     public void Execute(bool inTransaction)
     {
-        if (FailsExecute)
+        if (FailsExecute || (FailsExecuteAfter >= 0 && _executions >= FailsExecuteAfter))
         {
             throw Failure("execute");
         }
+
+        _executions++;
 
         Log(inTransaction ? "execute-in-transaction" : "execute");
     }

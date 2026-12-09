@@ -7,8 +7,9 @@ namespace Torpor.Sessions.Tracking;
 /// </summary>
 /// <remarks>
 /// <para>
-/// The order is owned by <see cref="FlushOrder"/> (ADR-0007, Decision 4): every insert, then every
-/// update, then every delete, each kind across the trackers in the direction the order gives it.
+/// The order is owned by <see cref="FlushOrder"/> (ADR-0007, Decision 4, which ADR-0024 prefixes with
+/// the owner guards): every guard, then every insert, then every update, then every delete, each kind
+/// across the trackers in the direction the order gives it.
 /// The cursor only navigates through it.
 /// </para>
 /// <para>

@@ -5,7 +5,7 @@ namespace Torpor.Sessions.Tracking;
 /// <summary>
 /// The order of a flush (ADR-0007, Decision 4), in one place: the trackers of a session, placed by
 /// <see cref="EntityTracker.FlushRank"/> and by creation within a rank, and the sequence of write
-/// kinds the flush walks them with. Inserts and updates walk the trackers forwards, so a type that
+/// kinds the flush walks them with. Guards, inserts and updates walk the trackers forwards, so a type that
 /// others reference is written first; deletes walk them backwards, so it is deleted last.
 /// </summary>
 /// <remarks>
@@ -32,6 +32,7 @@ internal sealed class FlushOrder
 {
     private static readonly WriteKind[] Kinds =
     [
+        WriteKind.VersionOnly,
         WriteKind.Insert,
         WriteKind.Update,
         WriteKind.Delete,
@@ -108,6 +109,6 @@ internal sealed class FlushOrder
 
     /// <summary>Gets the write kind of a step of the flush.</summary>
     /// <param name="step">The step, from zero to <see cref="KindCount"/> exclusive.</param>
-    /// <returns>The write kind: inserts first, then updates, then deletes.</returns>
+    /// <returns>The write kind: owner guards first (ADR-0024), then inserts, updates and deletes.</returns>
     public static WriteKind KindAt(int step) => Kinds[step];
 }

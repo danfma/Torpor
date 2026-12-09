@@ -32,6 +32,70 @@ public sealed class EntityEntryTableTests
     }
 
     [Test]
+    public async Task TheVersionDueFlagStartsAsNoneAndSurvivesGrowing()
+    {
+        var table = new EntityEntryTable<Item, int, ItemSnapshot>();
+
+        table.AddLoaded(0, new Item(), new ItemSnapshot(0));
+        table.SetVersionDue(0, VersionDue.Due);
+
+        for (var id = 1; id < 20; id++)
+        {
+            table.AddLoaded(id, new Item(), new ItemSnapshot(id));
+            await Assert.That(table.VersionDueAt(id)).IsEqualTo(VersionDue.None);
+        }
+
+        await Assert.That(table.VersionDueAt(0)).IsEqualTo(VersionDue.Due);
+        await Assert.That(table.VersionDueCount).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task TheVersionDueCountFollowsEveryChangeOfTheFlag()
+    {
+        var table = new EntityEntryTable<Item, int, ItemSnapshot>();
+
+        table.AddLoaded(0, new Item(), new ItemSnapshot(0));
+        table.AddLoaded(1, new Item(), new ItemSnapshot(1));
+        table.SetVersionDue(0, VersionDue.Due);
+        table.SetVersionDue(1, VersionDue.Due);
+        table.SetVersionDue(1, VersionDue.Writing);
+        table.SetVersionDue(1, VersionDue.Writing);
+
+        await Assert.That(table.VersionDueCount).IsEqualTo(2);
+
+        table.SetVersionDue(0, VersionDue.None);
+        table.SetVersionDue(0, VersionDue.None);
+
+        await Assert.That(table.VersionDueCount).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task MarkingAnEntryLoadedClearsItsVersionDueFlag()
+    {
+        var table = new EntityEntryTable<Item, int, ItemSnapshot>();
+
+        table.AddLoaded(0, new Item(), new ItemSnapshot(0));
+        table.SetVersionDue(0, VersionDue.Writing);
+        table.MarkLoaded(0, new ItemSnapshot(0));
+
+        await Assert.That(table.VersionDueAt(0)).IsEqualTo(VersionDue.None);
+        await Assert.That(table.VersionDueCount).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task ForgettingAnEntryClearsItsVersionDueFlag()
+    {
+        var table = new EntityEntryTable<Item, int, ItemSnapshot>();
+
+        table.AddLoaded(0, new Item(), new ItemSnapshot(0));
+        table.SetVersionDue(0, VersionDue.Due);
+        table.Forget(0);
+
+        await Assert.That(table.VersionDueAt(0)).IsEqualTo(VersionDue.None);
+        await Assert.That(table.VersionDueCount).IsEqualTo(0);
+    }
+
+    [Test]
     [Arguments(0)]
     [Arguments(1)]
     [Arguments(100)]

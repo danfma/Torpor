@@ -7,8 +7,8 @@ namespace Torpor.Sessions.Writes;
 /// <summary>
 /// Every write in one batch, in a transaction: the user's, or the implicit one it begins first. The
 /// path for a driver whose batch is not all-or-nothing on its own (<c>BEGIN</c>, the batch,
-/// <c>COMMIT</c>: three round trips whatever the number of writes), and for any batch inside the
-/// user's transaction, which it joins. A failure is the session's to settle, as for
+/// <c>COMMIT</c>: three round trips whatever the number of writes, four when a guard phase precedes
+/// the rest, ADR-0024), and for any batch inside the user's transaction, which it joins. A failure is the session's to settle, as for
 /// <see cref="StatementsInTransaction"/>.
 /// </summary>
 internal sealed class BatchInTransaction : WriteExecution
@@ -36,9 +36,25 @@ internal sealed class BatchInTransaction : WriteExecution
     {
         target.ImplicitTransaction.EnsureStarted();
 
+        var write = first;
+
+        do
+        {
+            write = ExecuteBatch(target, ref writes, write);
+        } while (write.Exists);
+    }
+
+    /// <summary>Sends one batch, the guard phase or the rest of the flush, and verifies it.</summary>
+    /// <returns>The first write of the next batch, or <c>default</c> when none is left.</returns>
+    private PendingWrite ExecuteBatch(
+        IWriteTarget target,
+        ref PendingWriteCursor writes,
+        in PendingWrite first
+    )
+    {
         using var batch = target.Connection.CreateBatch();
 
-        var checks = Fill(batch, target.Binder, ref writes, first, _readsVersions);
+        var checks = Fill(batch, target.Binder, ref writes, first, _readsVersions, out var next);
 
         try
         {
@@ -60,6 +76,8 @@ internal sealed class BatchInTransaction : WriteExecution
         {
             checks.Release();
         }
+
+        return next;
     }
 
     public override async ValueTask ExecuteAsync(
@@ -73,35 +91,49 @@ internal sealed class BatchInTransaction : WriteExecution
             .ImplicitTransaction.EnsureStartedAsync(cancellationToken)
             .ConfigureAwait(false);
 
-        var batch = target.Connection.CreateBatch();
+        var write = first;
 
-        await using (batch.ConfigureAwait(false))
+        do
         {
-            var checks = Fill(batch, target.Binder, ref writes, first, _readsVersions);
+            var batch = target.Connection.CreateBatch();
 
-            try
+            await using (batch.ConfigureAwait(false))
             {
-                await target
-                    .Connection.OpenForAsync(batch, cancellationToken)
-                    .ConfigureAwait(false);
+                var checks = Fill(
+                    batch,
+                    target.Binder,
+                    ref writes,
+                    write,
+                    _readsVersions,
+                    out var next
+                );
 
-                if (checks.ReadsVersions)
+                try
                 {
-                    await ReadBatchVersionsAsync(batch, checks, cancellationToken)
+                    await target
+                        .Connection.OpenForAsync(batch, cancellationToken)
                         .ConfigureAwait(false);
+
+                    if (checks.ReadsVersions)
+                    {
+                        await ReadBatchVersionsAsync(batch, checks, cancellationToken)
+                            .ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        await batch.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                    }
+
+                    checks.CaptureAffected(batch);
+                    VerifyAndRelease(ref checks);
                 }
-                else
+                finally
                 {
-                    await batch.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                    checks.Release();
                 }
 
-                checks.CaptureAffected(batch);
-                VerifyAndRelease(ref checks);
+                write = next;
             }
-            finally
-            {
-                checks.Release();
-            }
-        }
+        } while (write.Exists);
     }
 }
