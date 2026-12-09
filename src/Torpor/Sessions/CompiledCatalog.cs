@@ -83,9 +83,9 @@ internal sealed class CompiledCatalog
     public EntityShape ShapeOf<TEntity>()
         where TEntity : class => EntityAt<TEntity>().Model.Shape;
 
-    /// <summary>Queries tenant membership through the compiled mapping, without creating a tracker.</summary>
     // CollectionEdges.Of refuses unregistered children while compiling the factory, so inspection
     // of a mapped collection cannot reach EntityAt with an unregistered child type.
+    /// <summary>Queries tenant membership through the compiled mapping, without creating a tracker.</summary>
     public bool HasValidMembership<TEntity>(TEntity entity, ILoaderSession session)
         where TEntity : class =>
         EntityAt<TEntity>().Model.HasValidMembership(entity, session.TenantIdentifier);

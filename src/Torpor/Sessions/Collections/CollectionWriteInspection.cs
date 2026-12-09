@@ -11,8 +11,6 @@ internal sealed class CollectionWriteInspection(ICascadeTrackers trackers) : ICo
 
     public bool IsComplete => HasWrites;
 
-    public bool Visits(CascadeMode mode) => mode == CascadeMode.Loaded;
-
     public void Visit<TChild, TOwnerId>(
         in CollectionCascade visit,
         int index,
@@ -57,23 +55,13 @@ internal sealed class CollectionWriteInspection(ICascadeTrackers trackers) : ICo
             foreach (var member in members)
             {
                 if (
-                    CollectionMembership.RefusesTenantMember(member, modified && persists, trackers)
-                    || CollectionMembership.RefusesBackReference(
+                    RefusesMember(
+                        visit,
                         modified,
+                        persists,
                         member,
                         ownerId,
-                        backReference
-                    )
-                    || modified
-                        && persists
-                        && CollectionMembership.RefusesRemovedMember(
-                            modified,
-                            tracker?.StandingOf(member) ?? EntityStanding.Untracked
-                        )
-                    || CollectionMembership.RefusesOwnerMember(
-                        modified,
-                        member,
-                        visit.Owner,
+                        backReference,
                         tracker,
                         links
                     )
@@ -116,4 +104,25 @@ internal sealed class CollectionWriteInspection(ICascadeTrackers trackers) : ICo
             HasWrites = orphans.Next() is not null;
         }
     }
+
+    private bool RefusesMember<TChild, TOwnerId>(
+        in CollectionCascade visit,
+        bool modified,
+        bool persists,
+        TChild member,
+        TOwnerId ownerId,
+        Func<TChild, BackReference<TOwnerId>>? backReference,
+        ICascadeMembers<TChild>? tracker,
+        IOwnerLinks<TChild>? links
+    )
+        where TChild : class
+        where TOwnerId : notnull, IEquatable<TOwnerId> =>
+        CollectionMembership.RefusesTenantMember(member, modified && persists, trackers)
+        || CollectionMembership.RefusesBackReference(modified, member, ownerId, backReference)
+        || modified
+            && persists
+            && CollectionMembership.RefusesRemovedMember(
+                tracker?.StandingOf(member) ?? EntityStanding.Untracked
+            )
+        || CollectionMembership.RefusesOwnerMember(modified, member, visit.Owner, tracker, links);
 }

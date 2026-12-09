@@ -9,12 +9,6 @@ internal interface ICollectionVisitor
     /// <summary>Stops the walk when no further owners or trackers are needed.</summary>
     bool IsComplete => false;
 
-    /// <summary>Whether the visitor visits owners in this state, before any validation runs.</summary>
-    bool Visits(CascadeMode mode);
-
-    /// <summary>The write visitor requests ownership verification; other visitors do nothing.</summary>
-    void BeforeOwner(ICollectionOwnership ownership, int count) { }
-
     void Visit<TChild, TOwnerId>(
         in CollectionCascade visit,
         int index,

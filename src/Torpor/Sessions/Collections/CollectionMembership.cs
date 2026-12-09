@@ -62,8 +62,8 @@ internal static class CollectionMembership
         where TOwnerId : notnull, IEquatable<TOwnerId> =>
         modified && backReference is not null && !PointsBack(backReference(child), ownerId);
 
-    public static bool RefusesRemovedMember(bool modified, EntityStanding standing) =>
-        modified && standing == EntityStanding.Removed;
+    public static bool RefusesRemovedMember(EntityStanding standing) =>
+        standing == EntityStanding.Removed;
 
     public static bool RefusesOwnerMember<TChild>(
         bool checksOwner,

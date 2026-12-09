@@ -31,8 +31,6 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
 
     public CollectionCascadePass(ICascadeTrackers trackers) => _trackers = trackers;
 
-    public bool Visits(CascadeMode mode) => true;
-
     /// <summary>
     /// Runs the pass: rounds over the entities of every type that owns collections, repeating while
     /// a round changed something or loaded a collection, because a cascaded child can own
@@ -81,9 +79,6 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
 
         _touched.Clear();
     }
-
-    public void BeforeOwner(ICollectionOwnership ownership, int count) =>
-        ownership.VerifyOwnershipThrough(count);
 
     /// <summary>
     /// Marks an entity for deletion for the session, and when it was new and is forgotten, cancels
@@ -166,7 +161,7 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
 
         var tracker = _trackers.MembersOf<TChild>();
 
-        if (MembersOf(field, visit.Owner) is { } members)
+        if (tracker.RequiresMembershipVerification && MembersOf(field, visit.Owner) is { } members)
         {
             var operation = MembershipOperation(ownerStays, persists);
 
@@ -267,7 +262,8 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
             switch (standing)
             {
                 case EntityStanding.Removed:
-                    if (CollectionMembership.RefusesRemovedMember(bag.Modified, standing))
+
+                    if (bag.Modified && CollectionMembership.RefusesRemovedMember(standing))
                     {
                         throw DeletedMember(loader);
                     }

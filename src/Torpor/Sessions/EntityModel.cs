@@ -120,8 +120,6 @@ internal sealed class EntityModel<TEntity, TId, TSnapshot, TPersistence> : Entit
     where TSnapshot : struct
     where TPersistence : IEntityPersistence<TEntity, TId, TSnapshot>
 {
-    private static readonly IEntityOwnership<TEntity> GlobalOwnership = new NoOwnership<TEntity>();
-
     public EntityModel()
         : base(
             typeof(TPersistence).FullName ?? typeof(TPersistence).Name,
@@ -132,40 +130,41 @@ internal sealed class EntityModel<TEntity, TId, TSnapshot, TPersistence> : Entit
     public override void Verify() => TPersistence.Verify();
 
     public override bool HasValidMembership(object entity, MultiTenancy.TenantIdentifier? tenant) =>
-        OwnershipFor(tenant)?.IsOwned((TEntity)entity) == true;
+        !Shape.IsTenantScoped
+        || tenant is { } identifier
+            && IsOwned(
+                (TEntity)entity,
+                new ColumnOwnership<TEntity, TId, TSnapshot, TPersistence>(identifier.Value)
+            );
 
     /// <inheritdoc />
     public override EntityTracker<TEntity, TId> CreateTracker(
         EntityStatements statements,
         int flushRank,
         ILoaderSession session
-    ) =>
-        OwnershipFor(session.TenantIdentifier) switch
+    )
+    {
+        if (!Shape.IsTenantScoped)
         {
-            ColumnOwnership<TEntity, TId, TSnapshot, TPersistence> ownership => CreateTracker(
+            return CreateTrackerWith(statements, flushRank, session, new NoOwnership<TEntity>());
+        }
+
+        if (session.TenantIdentifier is { } tenant)
+        {
+            return CreateTrackerWith(
                 statements,
                 flushRank,
                 session,
-                ownership
-            ),
-            NoOwnership<TEntity> ownership => CreateTracker(
-                statements,
-                flushRank,
-                session,
-                ownership
-            ),
-            _ => throw new InvalidOperationException(
-                "An explicit global session cannot access tenant-scoped entities."
-            ),
-        };
+                new ColumnOwnership<TEntity, TId, TSnapshot, TPersistence>(tenant.Value)
+            );
+        }
 
-    private IEntityOwnership<TEntity>? OwnershipFor(MultiTenancy.TenantIdentifier? tenant) =>
-        !Shape.IsTenantScoped ? GlobalOwnership
-        : tenant is { } identifier
-            ? new ColumnOwnership<TEntity, TId, TSnapshot, TPersistence>(identifier.Value)
-        : null;
+        throw new InvalidOperationException(
+            "An explicit global session cannot access tenant-scoped entities."
+        );
+    }
 
-    private EntityTracker<TEntity, TId> CreateTracker<TOwnership>(
+    private EntityTracker<TEntity, TId> CreateTrackerWith<TOwnership>(
         EntityStatements statements,
         int flushRank,
         ILoaderSession session,
@@ -196,4 +195,7 @@ internal sealed class EntityModel<TEntity, TId, TSnapshot, TPersistence> : Entit
                 new CollectionOwnerKey<TEntity, TId, TSnapshot, TPersistence, TOwnership>(ownership)
             )
             : null;
+
+    private static bool IsOwned<TOwnership>(TEntity entity, TOwnership ownership)
+        where TOwnership : struct, IEntityOwnership<TEntity> => ownership.IsOwned(entity);
 }

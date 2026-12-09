@@ -146,14 +146,14 @@ internal abstract class EntityTracker : ICollectionOwnership
     public virtual void VerifyOwnershipThrough(int count) { }
 
     /// <summary>
-    /// Visits every entity of the type that is new, loaded or marked for deletion, handing each
+    /// Visits loaded entities for pure collection inspection, handing each
     /// the visitor's value for it, with which it visits its collection fields (ADR-0009, Decision 5).
     /// </summary>
     /// <param name="visitor">The visitor the entities hand their collections to.</param>
-    /// <exception cref="InvalidOperationException">The identifier of a loaded or removed entity was altered.</exception>
     public virtual void CascadeCollections(ICollectionVisitor visitor) { }
 
     /// <summary>Runs the sealed write pass, separately from the inspection visitor's callbacks.</summary>
+    /// <exception cref="InvalidOperationException">The identifier of a removed entity was altered.</exception>
     public virtual void CascadeCollections(CollectionCascadePass pass) { }
 
     /// <summary>Re-captures the snapshot of every entry the flush wrote.</summary>
@@ -1122,43 +1122,24 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
         {
             var state = _entries.StateAt(index);
 
-            if (state is not (EntryState.New or EntryState.Loaded or EntryState.Removed))
+            if (state != EntryState.Loaded)
             {
                 continue;
-            }
-
-            var mode = state switch
-            {
-                EntryState.Removed => CascadeMode.Removed,
-                EntryState.New => CascadeMode.Added,
-                _ => CascadeMode.Loaded,
-            };
-
-            if (!visitor.Visits(mode))
-            {
-                continue;
-            }
-
-            // The delete cascade reads and loads the collections by the owner's key, and the row to
-            // delete is the one the entity was tracked with, so an altered identifier is refused
-            // before any collection of the owner is read or any child is deleted. A loaded entity is
-            // checked only when it is written, as before.
-            if (state == EntryState.Removed)
-            {
-                ThrowIfIdentifierAltered(index);
             }
 
             var entity = _entries.EntityAt(index);
 
-            visitor.BeforeOwner(this, index + 1);
-            TPersistence.CascadeCollections(entity, visitor.Enter(entity, mode, _loaders));
+            TPersistence.CascadeCollections(
+                entity,
+                visitor.Enter(entity, CascadeMode.Loaded, _loaders)
+            );
         }
     }
 
     public override void CascadeCollections(CollectionCascadePass pass)
     {
         // This hot loop deliberately stays separate: a write pass visits every live owner and
-        // verifies ownership directly, without IsComplete/Visits/BeforeOwner dispatch per entry.
+        // verifies ownership directly, without inspection dispatch per entry.
         for (var index = 0; index < _entries.Count; index++)
         {
             var state = _entries.StateAt(index);
@@ -1468,6 +1449,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
 
                 return true;
             case WriteKind.Update when state == EntryState.Loaded:
+
                 var changes = TPersistence.Changes(
                     _entries.EntityAt(index),
                     in _entries.SnapshotAt(index)

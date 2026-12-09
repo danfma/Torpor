@@ -57,6 +57,9 @@ when the session has unsaved writes or must be discarded, without performing a f
    using the flush's pure ownership predicate without advancing its verification cursor. Removed
    owners are skipped before identifier or ownership validation. Inspection stops after its first
    positive answer, without walking remaining owners or trackers.
+   Tenant converter failures other than `TenantMismatchException` propagate from `IsDirty()`:
+   they are configuration errors, not refused membership. The flush uses the same ownership
+   predicate and would throw the same converter error; inspection does not swallow it.
 7. Persist validates already-tracked members before admitting any new member of that collection.
    A Removed member after a new one therefore throws before any admission; new members are linked
    after tracked members. The candidate cursor rechecks standing, so a duplicated new instance is

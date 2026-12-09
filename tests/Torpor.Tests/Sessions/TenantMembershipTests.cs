@@ -14,6 +14,41 @@ namespace Torpor.Tests.Sessions;
 public sealed class TenantMembershipTests
 {
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task CompiledMembershipDoesNotAllocatePerProbe(bool scoped)
+    {
+        var tenant = TenantIdentifier.From(Guid.NewGuid());
+        var member = new TenantWidget(1, tenant.Value, "member");
+        var global = new Widget("global", "member");
+
+        var model =
+            new EntityModel<TenantWidget, int, TenantWidgetSnapshot, TenantWidgetPersistence>();
+
+        var globalModel = new EntityModel<Widget, string, WidgetSnapshot, WidgetPersistence>();
+
+        for (var index = 0; index < 1024; index++)
+        {
+            _ = scoped
+                ? model.HasValidMembership(member, tenant)
+                : globalModel.HasValidMembership(global, null);
+        }
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+
+        for (var index = 0; index < 1024; index++)
+        {
+            _ = scoped
+                ? model.HasValidMembership(member, tenant)
+                : globalModel.HasValidMembership(global, null);
+        }
+
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        await Assert.That(allocated).IsEqualTo(0);
+    }
+
+    [Test]
     internal void UnmodifiedGlobalMembershipSkipsPerMemberProbes()
     {
         var owner = new object();
@@ -195,7 +230,8 @@ public sealed class TenantMembershipTests
         public EntityStanding StandingOf(object entity) =>
             throw new InvalidOperationException("Unexpected standing probe.");
 
-        public void EnsureMembership(object entity, string operation) { }
+        public void EnsureMembership(object entity, string operation) =>
+            throw new InvalidOperationException("Unexpected global membership probe");
 
         public void Add(object entity) =>
             throw new InvalidOperationException("Unexpected admission.");

@@ -1,9 +1,18 @@
 using System;
 using System.Collections.Generic;
+using System.Data;
 using System.Threading.Tasks;
 using Torpor.Mapping;
+using Torpor.Sessions;
 using Torpor.Sessions.Collections;
+using Torpor.Sessions.MultiTenancy;
+using Torpor.Sql;
+using Torpor.Sql.Dialects;
+using Torpor.Sql.Providers;
+using Torpor.Testing.Publishing.Tenancy;
+using Torpor.Tests.Conversion.Fakes;
 using Torpor.Tests.Sessions.Fakes;
+using Torpor.Tests.Sessions.TenancyFixtures;
 using TUnit.Core;
 
 namespace Torpor.Tests.Sessions;
@@ -22,6 +31,7 @@ public sealed class CollectionInspectionTests
         var member = new object();
         var trackers = new InspectionMembers();
         var loader = new InspectionLoader(Cascade.Persist, new InspectionOwnerKey());
+
         var field =
             (IList<object>)new PersistentBag<object>(owner, loader, [member], modified: false);
 
@@ -54,14 +64,28 @@ public sealed class CollectionInspectionTests
     }
 
     [Test]
-    public async Task InspectionOnlyVisitsLoadedOwners()
+    [Arguments(EntityStanding.New)]
+    [Arguments(EntityStanding.Loaded)]
+    [Arguments(EntityStanding.Removed)]
+    internal async Task InspectionOnlyVisitsLoadedOwners(EntityStanding standing)
     {
-        var inspection = new CollectionWriteInspection(new InspectionMembers());
+        using var session = OpenCollectionSession(loaded: standing != EntityStanding.New);
+        var visitor = new StoppingCollectionVisitor(stopsAfterFirst: false);
 
-        await Assert.That(inspection.Visits(CascadeMode.Loaded)).IsTrue();
-        await Assert.That(inspection.Visits(CascadeMode.Added)).IsFalse();
-        await Assert.That(inspection.Visits(CascadeMode.Removed)).IsFalse();
-        await Assert.That(inspection.Visits(CascadeMode.Forgotten)).IsFalse();
+        if (standing == EntityStanding.New)
+        {
+            StoppingCollectionVisitor.AddNewOwner(session);
+        }
+
+        if (standing == EntityStanding.Removed)
+        {
+            session.Delete(session.Get<NonPersistingBasket, int>(1)!);
+            session.Delete(session.Get<NonPersistingBasket, int>(2)!);
+        }
+
+        visitor.Inspect(session);
+
+        await Assert.That(visitor.Owners).IsEqualTo(standing == EntityStanding.Loaded ? 2 : 0);
     }
 
     [Test]
@@ -73,6 +97,7 @@ public sealed class CollectionInspectionTests
         var member = new object();
         var trackers = new InspectionMembers { RefusesMembership = true };
         var loader = new InspectionLoader(cascade);
+
         var field =
             (IList<object>)new PersistentBag<object>(owner, loader, [member], modified: true);
 
@@ -249,13 +274,62 @@ public sealed class CollectionInspectionTests
     [Test]
     public async Task ACompletedVisitorStopsBeforeTheNextTrackedOwner()
     {
-        var tracker = Widgets.NewTracker();
+        using var session = OpenCollectionSession();
         var visitor = new StoppingCollectionVisitor();
 
-        tracker.Add(new Widget("first", "first"));
-        tracker.Add(new Widget("second", "second"));
-        tracker.CascadeCollections(visitor);
+        visitor.Inspect(session);
 
         await Assert.That(visitor.Owners).IsEqualTo(1);
+    }
+
+    private static ISession OpenCollectionSession(bool loaded = true)
+    {
+        var tenant = Guid.NewGuid();
+        var driver = new ScriptedDriver { ReaderFor = _ => CollectionOwnerRow(1, tenant) };
+
+        var provider = new DatabaseProvider(
+            PostgreSqlDialect.Instance,
+            new RecordingBinder(),
+            new ScriptedDataSource(driver)
+        );
+
+        var factory = SessionFactory.Create(provider, catalog =>
+        {
+            catalog.Add<
+                NonPersistingBasketPersistence,
+                NonPersistingBasket,
+                int,
+                NonPersistingBasketSnapshot
+            >();
+
+            catalog.Add<
+                NonPersistingItemPersistence,
+                NonPersistingItem,
+                int,
+                NonPersistingItemSnapshot
+            >();
+        });
+
+        var session = factory.OpenSession(TenantIdentifier.From(tenant));
+
+        if (loaded)
+        {
+            _ = session.Get<NonPersistingBasket, int>(1);
+            driver.ReaderFor = _ => CollectionOwnerRow(2, tenant);
+            _ = session.Get<NonPersistingBasket, int>(2);
+        }
+
+        return session;
+    }
+
+    private static DataTableReader CollectionOwnerRow(int id, Guid tenant)
+    {
+        var table = new DataTable();
+
+        table.Columns.Add("id", typeof(int));
+        table.Columns.Add("tenant_id", typeof(Guid));
+        table.Rows.Add(id, tenant);
+
+        return table.CreateDataReader();
     }
 }
