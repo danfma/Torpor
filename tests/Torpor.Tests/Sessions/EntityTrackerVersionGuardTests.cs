@@ -28,9 +28,9 @@ public sealed class EntityTrackerVersionGuardTests
     [Test]
     public async Task ADueEntryHasOneGuardThatLeavesItLoadedWithNoColumnUpdate()
     {
-        var (tracker, _) = Counter();
+        var (tracker, ledger) = Counter();
 
-        tracker.SetVersionDue(0, due: true);
+        await Assert.That(tracker.MarkVersionDue(ledger)).IsTrue();
 
         await Assert.That(tracker.HasWrite(WriteKind.VersionOnly, 0)).IsTrue();
 
@@ -49,7 +49,7 @@ public sealed class EntityTrackerVersionGuardTests
     {
         var (tracker, ledger) = Counter();
 
-        tracker.SetVersionDue(0, due: true);
+        await Assert.That(tracker.MarkVersionDue(ledger)).IsTrue();
         tracker.Delete(ledger);
 
         await Assert.That(tracker.HasWrite(WriteKind.VersionOnly, 0)).IsFalse();
@@ -61,7 +61,7 @@ public sealed class EntityTrackerVersionGuardTests
     {
         var (tracker, ledger) = Counter();
 
-        tracker.SetVersionDue(0, due: true);
+        await Assert.That(tracker.MarkVersionDue(ledger)).IsTrue();
 
         var text = Prepare(tracker, tracker.NextWrite(WriteKind.VersionOnly, 0));
 
@@ -80,7 +80,7 @@ public sealed class EntityTrackerVersionGuardTests
         var (tracker, ledger) = Counter();
 
         ledger.Name = "renamed";
-        tracker.SetVersionDue(0, due: true);
+        await Assert.That(tracker.MarkVersionDue(ledger)).IsTrue();
 
         _ = Prepare(tracker, tracker.NextWrite(WriteKind.VersionOnly, 0));
 
@@ -113,7 +113,7 @@ public sealed class EntityTrackerVersionGuardTests
     {
         var (tracker, ledger) = Counter();
 
-        tracker.SetVersionDue(0, due: true);
+        await Assert.That(tracker.MarkVersionDue(ledger)).IsTrue();
         tracker.NextWrite(WriteKind.VersionOnly, 0);
         tracker.AcceptWrites();
 
@@ -128,7 +128,7 @@ public sealed class EntityTrackerVersionGuardTests
         var (tracker, ledger) = Counter();
 
         ledger.Name = "renamed";
-        tracker.SetVersionDue(0, due: true);
+        await Assert.That(tracker.MarkVersionDue(ledger)).IsTrue();
         tracker.NextWrite(WriteKind.VersionOnly, 0);
         tracker.NextWrite(WriteKind.Update, 0);
         tracker.AcceptWrites();
@@ -151,7 +151,7 @@ public sealed class EntityTrackerVersionGuardTests
     {
         var (tracker, ledger) = Counter();
 
-        tracker.SetVersionDue(0, due: true);
+        await Assert.That(tracker.MarkVersionDue(ledger)).IsTrue();
         tracker.NextWrite(WriteKind.VersionOnly, 0);
         tracker.RejectWrites();
 
@@ -169,7 +169,7 @@ public sealed class EntityTrackerVersionGuardTests
         var (tracker, ledger) = Counter();
 
         ledger.Name = "renamed";
-        tracker.SetVersionDue(0, due: true);
+        await Assert.That(tracker.MarkVersionDue(ledger)).IsTrue();
         tracker.NextWrite(WriteKind.VersionOnly, 0);
         tracker.NextWrite(WriteKind.Update, 0);
         tracker.RejectWrites();
@@ -200,7 +200,7 @@ public sealed class EntityTrackerVersionGuardTests
     {
         var (tracker, ledger) = Generated();
 
-        tracker.SetVersionDue(0, due: true);
+        await Assert.That(tracker.MarkVersionDue(ledger)).IsTrue();
         tracker.NextWrite(WriteKind.VersionOnly, 0);
 
         await Assert
@@ -216,7 +216,7 @@ public sealed class EntityTrackerVersionGuardTests
     {
         var (tracker, ledger) = Generated();
 
-        tracker.SetVersionDue(0, due: true);
+        await Assert.That(tracker.MarkVersionDue(ledger)).IsTrue();
         tracker.VerifyReturnedVersion(
             tracker.NextWrite(WriteKind.VersionOnly, 0),
             affected: 1,
@@ -237,7 +237,7 @@ public sealed class EntityTrackerVersionGuardTests
         var (tracker, ledger) = Generated();
 
         ledger.Name = "renamed";
-        tracker.SetVersionDue(0, due: true);
+        await Assert.That(tracker.MarkVersionDue(ledger)).IsTrue();
         tracker.VerifyReturnedVersion(
             tracker.NextWrite(WriteKind.VersionOnly, 0),
             affected: 1,
@@ -262,7 +262,7 @@ public sealed class EntityTrackerVersionGuardTests
     {
         var (tracker, ledger) = Generated();
 
-        tracker.SetVersionDue(0, due: true);
+        await Assert.That(tracker.MarkVersionDue(ledger)).IsTrue();
         tracker.VerifyReturnedVersion(
             tracker.NextWrite(WriteKind.VersionOnly, 0),
             affected: 1,

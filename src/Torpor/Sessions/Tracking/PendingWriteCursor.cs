@@ -26,17 +26,27 @@ internal struct PendingWriteCursor
     private int _position;
     private int _nextEntry;
 
-    /// <summary>Starts a walk.</summary>
+    /// <summary>Starts a walk that begins with the guard phase (ADR-0024).</summary>
     /// <param name="order">The order of the flush.</param>
-    /// <param name="guards">
-    /// Whether the guard phase is walked (ADR-0024). A flush whose cascade pass found no guard due
-    /// skips it, so a clean flush pays nothing for it; a lookahead with no pass walks it.
-    /// </param>
-    public PendingWriteCursor(FlushOrder order, bool guards = true)
+    public PendingWriteCursor(FlushOrder order)
     {
         _order = order;
-        _step = guards ? 0 : FlushOrder.StepAfterGuards;
     }
+
+    private PendingWriteCursor(FlushOrder order, int step)
+    {
+        _order = order;
+        _step = step;
+    }
+
+    /// <summary>
+    /// Starts a walk that skips the guard phase: for a flush whose cascade pass made no guard due, so a
+    /// clean flush pays nothing for it.
+    /// </summary>
+    /// <param name="order">The order of the flush.</param>
+    /// <returns>A cursor before the first insert.</returns>
+    public static PendingWriteCursor WithoutGuards(FlushOrder order) =>
+        new(order, FlushOrder.StepAfterGuards);
 
     /// <summary>Finds the next pending write and marks it as being written.</summary>
     /// <returns>The write, or <c>default</c> when no write is left.</returns>

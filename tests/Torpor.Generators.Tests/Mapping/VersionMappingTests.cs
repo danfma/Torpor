@@ -190,12 +190,11 @@ public sealed class VersionMappingTests
         var ledger = Persistence(Mappings, "LedgerMapping");
         var update = Between(ledger, ".BindUpdate(", "AttachLoaders");
 
-        const string checkedVersion =
-            "if (version == global::Torpor.Sessions.VersionWrite.Checked)";
+        const string checkedVersion = "if (version == global::Torpor.Sql.VersionWrite.Checked)";
 
         await Assert
             .That(update)
-            .Contains("ColumnSet changes, global::Torpor.Sessions.VersionWrite version, ");
+            .Contains("ColumnSet changes, global::Torpor.Sql.VersionWrite version, ");
 
         var key = update.IndexOf("Accessors.Id(entity)", System.StringComparison.Ordinal);
 
@@ -216,7 +215,7 @@ public sealed class VersionMappingTests
         await Assert
             .That(Between(ledger, ".BindUpdate(", "AttachLoaders"))
             .Contains(
-                "if (changes.IsEmpty && version == global::Torpor.Sessions.VersionWrite.AlreadyWritten)"
+                "if (changes.IsEmpty && version == global::Torpor.Sql.VersionWrite.AlreadyWritten)"
             );
 
         await Assert

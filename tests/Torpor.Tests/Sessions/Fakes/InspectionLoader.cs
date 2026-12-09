@@ -8,7 +8,7 @@ using Torpor.Sessions.Collections;
 namespace Torpor.Tests.Sessions.Fakes;
 
 internal sealed class InspectionLoader(Cascade cascade, ICollectionOwnerKey? key = null)
-    : CollectionLoader<object>(typeof(object), "members", cascade)
+    : CollectionLoader<object>(typeof(object), "members", cascade, optimisticLock: true)
 {
     internal override ICollectionOwnerKey? OwnedKey => key;
 

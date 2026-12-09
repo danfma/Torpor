@@ -54,7 +54,7 @@ public sealed class CollectionFetchTests
     private sealed class Child;
 
     private sealed class Loader()
-        : CollectionLoader<Child>(typeof(Parent), "Children", Cascade.None)
+        : CollectionLoader<Child>(typeof(Parent), "Children", Cascade.None, optimisticLock: true)
     {
         internal override bool IsLoadedBy(object session) => false;
 

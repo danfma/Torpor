@@ -243,6 +243,107 @@ public sealed class OwnerGuardStateTests
     }
 
     [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AStaleGuardInAnExplicitTransactionMakesItRollbackOnlyAndSendsNothingElse(
+        SessionApi api
+    )
+    {
+        var scenario = Open();
+
+        scenario.Database.ReturnsRow(BinderRow(BinderId, 5));
+
+        await using var session = scenario.Factory.OpenSession();
+        var transaction = await session.Begin(api);
+        var binder = (await session.Get<Binder, Guid>(api, BinderId))!;
+
+        binder.Tags.Add(new Tag(Id(1), "urgent"));
+        scenario.Database.AffectsRows(0);
+
+        await Assert.That(async () => await session.Flush(api)).Throws<StaleObjectStateException>();
+
+        await Assert.That(Written(scenario).SequenceEqual([GuardBinder])).IsTrue();
+
+        await Assert
+            .That(async () => await transaction.Commit(api))
+            .Throws<InvalidOperationException>();
+
+        await Assert.That(binder.Version).IsEqualTo(5);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AStaleGuardInASuppliedTransactionDiscardsTheSession(SessionApi api)
+    {
+        var scenario = Open();
+        var (connection, transaction) = SuppliedSessionOpeningTests.Application(scenario.Database);
+
+        scenario.Database.ReturnsRow(BinderRow(BinderId, 5));
+
+        await using var session = scenario
+            .Factory.WithOptions()
+            .Connection(connection)
+            .Transaction(transaction)
+            .OpenSession();
+
+        var binder = (await session.Get<Binder, Guid>(api, BinderId))!;
+
+        binder.Tags.Add(new Tag(Id(1), "urgent"));
+        scenario.Database.AffectsRows(0);
+
+        await Assert.That(async () => await session.Flush(api)).Throws<StaleObjectStateException>();
+
+        await Assert.That(Written(scenario).SequenceEqual([GuardBinder])).IsTrue();
+
+        await Assert
+            .That(async () => await session.Get<Binder, Guid>(api, BinderId))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("must be discarded");
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AQueuedMemberOnAnUninitializedBagIsDirtyAndGuardedAlike(SessionApi api)
+    {
+        var scenario = Open();
+
+        scenario.Database.ReturnsRow(BinderRow(BinderId, 5));
+
+        await using var session = scenario.Factory.OpenSession();
+        var binder = (await session.Get<Binder, Guid>(api, BinderId))!;
+
+        await Assert.That(session.IsDirty()).IsFalse();
+
+        binder.Tags.Add(new Tag(Id(1), "urgent"));
+
+        await Assert.That(session.IsDirty()).IsTrue();
+
+        await session.Flush(api);
+
+        await Assert.That(Written(scenario).First()).IsEqualTo(GuardBinder);
+    }
+
+    [Test]
+    public async Task AutoFlushBeforeAnAsyncQuerySendsTheGuard()
+    {
+        var scenario = Open();
+
+        scenario.Database.ReturnsRow(BinderRow(BinderId, 5));
+
+        await using var session = scenario.Factory.OpenSession();
+        var binder = (await session.GetAsync<Binder, Guid>(BinderId))!;
+
+        binder.Tags.Add(new Tag(Id(1), "urgent"));
+        scenario.Database.ReturnsNoRow(["id", "name", "stamp", "version"]);
+
+        _ = await session.Query<Binder>().ListAsync();
+
+        await Assert.That(Written(scenario).SequenceEqual([GuardBinder, InsertTag])).IsTrue();
+    }
+
+    [Test]
     public async Task AutoFlushBeforeAQuerySendsTheGuard()
     {
         var scenario = Open();

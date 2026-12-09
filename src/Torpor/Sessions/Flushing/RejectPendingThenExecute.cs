@@ -16,6 +16,9 @@ namespace Torpor.Sessions.Flushing;
 /// loaded owner, an orphan under <c>DeleteOrphans</c>), so a stream may start with such a change
 /// unflushed. ADR-0025's pure inspection is now available to detect these changes without
 /// running the mutating cascade pass; adopting it here is a follow-up, not an Auto-flush change.
+/// A version-only guard of an owner whose collection changed (ADR-0024) is seen by
+/// <see cref="IFlushTarget.HasPendingWrites"/> only after a cascade pass marked it due, for instance a
+/// failed flush that left it so: whether a stream is refused for it depends on that history.
 /// </remarks>
 internal sealed class RejectPendingThenExecute : QueryExecution
 {

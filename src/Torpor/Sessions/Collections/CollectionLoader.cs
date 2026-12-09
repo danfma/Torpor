@@ -21,7 +21,7 @@ public abstract class CollectionLoader<TChild>
         Type ownerType,
         string collection,
         Cascade cascade,
-        bool optimisticLock = true
+        bool optimisticLock
     )
     {
         OwnerType = ownerType;

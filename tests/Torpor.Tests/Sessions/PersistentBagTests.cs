@@ -16,7 +16,7 @@ public sealed class PersistentBagTests
 
     /// <summary>A loader of a session that never loads: the bags of the test hold their members.</summary>
     private sealed class IdleLoader(Cascade cascade)
-        : CollectionLoader<Member>(typeof(Owner), "_members", cascade)
+        : CollectionLoader<Member>(typeof(Owner), "_members", cascade, optimisticLock: true)
     {
         internal override bool IsLoadedBy(object session) => false;
 

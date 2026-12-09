@@ -115,8 +115,12 @@ internal sealed class Session
     /// <summary>Gets the session's cascade pass, created when a flush or a delete first needs it.</summary>
     private CollectionCascadePass CascadePass => _cascade ??= new CollectionCascadePass(_trackers);
 
-    /// <summary>Whether the cascade pass of this flush found an owner guard due (ADR-0024).</summary>
-    private bool GuardsDue => _cascade is { GuardsDue: true };
+    /// <summary>
+    /// Whether the cascade pass of this flush made an owner guard due (ADR-0024). Valid only after
+    /// <see cref="CascadeCollections"/> or its async twin has run in the same flush: it reads what that
+    /// pass recorded, which is why every flush runs the pass before it walks its writes.
+    /// </summary>
+    private bool GuardsDue => _cascade is { HasDueOwners: true };
 
     /// <summary>Gets the session's pessimistic locks (ADR-0020): a value over its connection, binder and user transaction.</summary>
     private PessimisticLocks Locks => new(_connection, _binder, this);
@@ -773,7 +777,7 @@ internal sealed class Session
         // the session while a write binds is refused, so it cannot end the writes' transaction.
         _connection.Guard.Enter();
 
-        var writes = _trackers.PendingWrites(GuardsDue);
+        var writes = _trackers.PendingWritesAfterCascade(GuardsDue);
 
         try
         {
@@ -823,7 +827,7 @@ internal sealed class Session
 
         _connection.Guard.Enter();
 
-        var writes = _trackers.PendingWrites(GuardsDue);
+        var writes = _trackers.PendingWritesAfterCascade(GuardsDue);
 
         try
         {

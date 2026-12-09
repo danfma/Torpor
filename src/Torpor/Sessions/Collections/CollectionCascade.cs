@@ -21,15 +21,13 @@ public readonly struct CollectionCascade
         ICollectionVisitor visitor,
         object owner,
         CascadeMode mode,
-        ICollectionLoaders loaders,
-        bool ownerIsVersioned = false
+        ICollectionLoaders loaders
     )
     {
         _visitor = visitor;
         Owner = owner;
         Mode = mode;
         Loaders = loaders;
-        OwnerIsVersioned = ownerIsVersioned;
     }
 
     internal object Owner { get; }
@@ -37,9 +35,6 @@ public readonly struct CollectionCascade
     internal CascadeMode Mode { get; }
 
     internal ICollectionLoaders Loaders { get; }
-
-    /// <summary>Gets whether the owner's entity type has a version, which a membership change of its collections increments (ADR-0024).</summary>
-    internal bool OwnerIsVersioned { get; }
 
     /// <summary>
     /// Applies the collection's cascade to its owner's current state: persists, orphans and

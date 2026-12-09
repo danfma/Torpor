@@ -260,7 +260,7 @@ public sealed class TenantMembershipTests
     }
 
     private sealed class UnreadLoader<TChild>(Cascade cascade)
-        : CollectionLoader<TChild>(typeof(object), "members", cascade)
+        : CollectionLoader<TChild>(typeof(object), "members", cascade, optimisticLock: true)
         where TChild : class
     {
         internal override bool IsLoadedBy(object session) => false;

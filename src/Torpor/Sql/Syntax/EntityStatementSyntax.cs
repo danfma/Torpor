@@ -1,5 +1,4 @@
 using System;
-using Torpor.Sessions;
 
 namespace Torpor.Sql.Syntax;
 

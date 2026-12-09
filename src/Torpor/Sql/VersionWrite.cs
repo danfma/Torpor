@@ -1,6 +1,6 @@
 using System.ComponentModel;
 
-namespace Torpor.Sessions;
+namespace Torpor.Sql;
 
 /// <summary>
 /// Whether an <c>UPDATE</c> still has to write and check the row's version (ADR-0024). Generated

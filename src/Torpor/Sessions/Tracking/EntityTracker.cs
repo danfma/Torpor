@@ -157,6 +157,17 @@ internal abstract class EntityTracker : ICollectionOwnership
     public virtual void CascadeCollections(CollectionCascadePass pass) { }
 
     /// <summary>Re-captures the snapshot of every entry the flush wrote.</summary>
+    /// <summary>
+    /// Forgets the owner guards a previous flush left due, before the cascade pass makes due again the
+    /// ones that still are (ADR-0024). A tracker with none flagged does nothing.
+    /// </summary>
+    public virtual void ClearStaleGuards() { }
+
+    /// <summary>Makes the guard of a loaded, versioned owner due, because the cascade pass found its collection changed (ADR-0024).</summary>
+    /// <param name="owner">The owner the pass visited.</param>
+    /// <returns><see langword="true"/> if this tracker tracks the owner as a loaded entity with a version.</returns>
+    public virtual bool MarkVersionDue(object owner) => false;
+
     public abstract void AcceptWrites();
 
     /// <summary>Returns every entry the failed flush wrote to the state it had before.</summary>
@@ -502,6 +513,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
     private readonly EntityStatements _statements;
     private readonly AssociationLoaders _loaders;
     private readonly EntityEntryTable<TEntity, TId, TSnapshot> _entries = new();
+    private readonly OwnerGuards<TEntity, TId, TSnapshot> _guards;
     private readonly bool _hasCollections = TPersistence.Associations.HasCollections;
     private readonly bool _isVersionGenerated = TPersistence.Shape.IsVersionGenerated;
     private readonly bool _isVersioned = TPersistence.Shape.IsVersioned;
@@ -524,6 +536,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
         _statements = statements;
         _loaders = loaders;
         _ownership = ownership;
+        _guards = new OwnerGuards<TEntity, TId, TSnapshot>(_entries);
 
         if (loaders.HasCollections)
         {
@@ -909,15 +922,10 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
     {
         if (_hasCollections)
         {
-            // A forgotten owner is visited inside its parent's visit: its record never reaches the parent's.
-            var saved = pass.BeginOwner();
-
             TPersistence.CascadeCollections(
                 entity,
                 pass.Enter(entity, CascadeMode.Forgotten, _loaders)
             );
-
-            pass.EndOwner(saved);
         }
     }
 
@@ -1137,8 +1145,14 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
 
             TPersistence.CascadeCollections(
                 entity,
-                visitor.Enter(entity, CascadeMode.Loaded, _loaders, _isVersioned)
+                visitor.Enter(entity, CascadeMode.Loaded, _loaders)
             );
+
+            // A membership change writes the owner's version, if it has one (ADR-0024).
+            if (visitor.TakeMembershipChange() && _isVersioned)
+            {
+                visitor.FoundWrite();
+            }
         }
     }
 
@@ -1170,38 +1184,27 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
             };
 
             VerifyOwnershipThrough(index + 1);
-
-            if (_isVersioned)
-            {
-                CascadeVersionedOwner(index, entity, mode, pass);
-
-                continue;
-            }
-
             TPersistence.CascadeCollections(entity, pass.Enter(entity, mode, _loaders));
         }
     }
 
-    /// <summary>
-    /// Visits a versioned owner and records whether its membership changed, which makes its guard due
-    /// (ADR-0024). The record is saved and restored around the visit, so a nested owner of the pass
-    /// never resets or leaks into it.
-    /// </summary>
-    private void CascadeVersionedOwner(
-        int index,
-        TEntity entity,
-        CascadeMode mode,
-        CollectionCascadePass pass
-    )
+    public override void ClearStaleGuards() => _guards.ClearStale();
+
+    public override bool MarkVersionDue(object owner)
     {
-        var saved = pass.BeginOwner();
+        if (
+            !_isVersioned
+            || owner is not TEntity entity
+            || !TryFindTracked(entity, out var index)
+            || _entries.StateAt(index) != EntryState.Loaded
+        )
+        {
+            return false;
+        }
 
-        TPersistence.CascadeCollections(
-            entity,
-            pass.Enter(entity, mode, _loaders, ownerIsVersioned: true)
-        );
+        _guards.MarkDue(index);
 
-        SetVersionDue(index, pass.EndOwner(saved));
+        return true;
     }
 
     public override PendingWrite NextWrite(WriteKind kind, int start)
@@ -1270,12 +1273,14 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
 
                 return _statements.Update(default, VersionWrite.Checked);
             case WriteKind.Update:
-                var version = VersionWriteOf(write.Index);
+            {
+                var version = _guards.VersionWriteOf(write.Index);
 
                 TPersistence.BindUpdate(entity, write.Changes, version, sink);
                 _ownership.Bind(sink);
 
                 return _statements.Update(write.Changes, version);
+            }
             case WriteKind.Delete:
                 // The tracked id, not the entity's: NextWrite already guaranteed they are equal,
                 // and Forget clears the entity, which is why the table stores the id.
@@ -1322,11 +1327,11 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
                     // The owner's guard of the same flush wrote that version: one increment.
                     TPersistence.AdvanceVersion(_entries.EntityAt(index));
                     AcceptReturnedVersion(index);
-                    _pendingWrites -= IsGuarded(index) ? 2 : 1;
+                    _pendingWrites -= 1 + _guards.PendingWritesOf(index);
                     _entries.MarkLoaded(index, TPersistence.Capture(_entries.EntityAt(index)));
 
                     break;
-                case EntryState.Loaded when IsGuarded(index):
+                case EntryState.Loaded when _guards.IsWriting(index):
                     TPersistence.AdvanceVersion(_entries.EntityAt(index));
                     AcceptReturnedVersion(index);
                     _entries.MarkLoaded(index, TPersistence.Capture(_entries.EntityAt(index)));
@@ -1404,7 +1409,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
             if (
                 (
                     _entries.StateAt(index) is EntryState.Inserting or EntryState.Updating
-                    || IsGuarded(index)
+                    || _guards.RequiresReturnedVersion(index)
                 ) && !HasReturnedVersion(index)
             )
             {
@@ -1450,9 +1455,8 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
         {
             var state = _entries.StateAt(index);
 
-            if (IsGuarded(index))
+            if (_guards.Reject(index))
             {
-                _entries.SetVersionDue(index, VersionDue.Due);
                 ForgetReturnedVersion(index);
                 _pendingWrites--;
             }
@@ -1490,7 +1494,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
         {
             WriteKind.Insert => _entries.NewCount > 0,
             WriteKind.Delete => _entries.RemovedCount > 0,
-            WriteKind.VersionOnly => _entries.VersionDueCount > 0,
+            WriteKind.VersionOnly => _guards.AnyDue,
             _ => true,
         };
 
@@ -1522,8 +1526,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
                 write = new PendingWrite(this, index, WriteKind.Delete, default);
 
                 return true;
-            case WriteKind.VersionOnly
-                when state == EntryState.Loaded && _entries.VersionDueAt(index) == VersionDue.Due:
+            case WriteKind.VersionOnly when _guards.NeedsGuard(index, state):
                 write = new PendingWrite(this, index, WriteKind.VersionOnly, default);
 
                 return true;
@@ -1675,37 +1678,8 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
             return;
         }
 
-        _entries.SetVersionDue(index, VersionDue.Writing);
+        _guards.StartWriting(index);
         _pendingWrites++;
-    }
-
-    /// <summary>Whether the guard of an entry was found by this flush and is being written.</summary>
-    private bool IsGuarded(int index) => _entries.VersionDueAt(index) == VersionDue.Writing;
-
-    /// <summary>An update of an entry whose guard already wrote the version in this transaction does not write it again.</summary>
-    private VersionWrite VersionWriteOf(int index) =>
-        IsGuarded(index) ? VersionWrite.AlreadyWritten : VersionWrite.Checked;
-
-    /// <summary>
-    /// Records whether the owner's collection changed membership, which makes its guard due; a guard
-    /// already being written keeps its flag (ADR-0024, Decision 3).
-    /// </summary>
-    /// <param name="index">The entry index.</param>
-    /// <param name="due">Whether the guard is due.</param>
-    internal void SetVersionDue(int index, bool due)
-    {
-        // The clean flush: nothing is flagged and nothing becomes due.
-        if (!due && _entries.VersionDueCount == 0)
-        {
-            return;
-        }
-
-        if (IsGuarded(index))
-        {
-            return;
-        }
-
-        _entries.SetVersionDue(index, due ? VersionDue.Due : VersionDue.None);
     }
 
     /// <summary>

@@ -10,7 +10,12 @@ namespace Torpor.Allocations.Tests.Reads;
 
 /// <summary>The loader of the sample's lines as the mapping declares them, for a bag the report fills by hand: it loads nothing.</summary>
 internal sealed class StubCollectionLoader()
-    : CollectionLoader<OrderLine>(typeof(Order), "_lines", Cascade.All | Cascade.DeleteOrphans)
+    : CollectionLoader<OrderLine>(
+        typeof(Order),
+        "_lines",
+        Cascade.All | Cascade.DeleteOrphans,
+        optimisticLock: true
+    )
 {
     internal override bool IsLoadedBy(object session) => false;
 

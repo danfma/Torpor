@@ -7,9 +7,22 @@ namespace Torpor.Sessions.Collections;
 /// <summary>Inspects collection writes without loading, attaching, admitting or deleting members.</summary>
 internal sealed class CollectionWriteInspection(ICascadeTrackers trackers) : ICollectionVisitor
 {
+    private bool _membershipChanged;
+
     public bool HasWrites { get; private set; }
 
     public bool IsComplete => HasWrites;
+
+    public bool TakeMembershipChange()
+    {
+        var changed = _membershipChanged;
+
+        _membershipChanged = false;
+
+        return changed;
+    }
+
+    public void FoundWrite() => HasWrites = true;
 
     public void Visit<TChild, TOwnerId>(
         in CollectionCascade visit,
@@ -43,6 +56,12 @@ internal sealed class CollectionWriteInspection(ICascadeTrackers trackers) : ICo
         }
 
         var loader = visit.Loaders.Collection<TChild>(index);
+
+        // A membership change of a loaded, versioned owner writes its version (ADR-0024): the same
+        // query the write pass records the owner with, so a collection edit that adds or removes no row
+        // of its own is still a pending write. The tracker knows whether the owner has a version.
+        _membershipChanged |= OwnerVersionChange.IsDue(visit.Mode, loader, field);
+
         var members = field is PersistentBag<TChild> own ? own.Members : field;
         var tracker = trackers.ExistingMembersOf<TChild>();
         var persists = (loader.Cascade & Cascade.Persist) != 0;
@@ -76,16 +95,6 @@ internal sealed class CollectionWriteInspection(ICascadeTrackers trackers) : ICo
 
         if (field is PersistentBag<TChild> { Modified: false })
         {
-            return;
-        }
-
-        // A membership change of a loaded, versioned owner writes its version (ADR-0024): the same
-        // query the write pass sets the guard with, so a collection edit that adds or removes no row
-        // of its own is still a pending write.
-        if (OwnerVersionChange.IsDue(in visit, loader, modified: true))
-        {
-            HasWrites = true;
-
             return;
         }
 

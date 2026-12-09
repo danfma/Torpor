@@ -16,6 +16,12 @@ public sealed class VersionWriteStatementSyntaxTests
     );
 
     [Test]
+    public async Task TheVersionWriteLivesNextToTheColumnSetSoTheSqlNamespaceImportsNoOther()
+    {
+        await Assert.That(typeof(Torpor.Sql.VersionWrite).Namespace).IsEqualTo("Torpor.Sql");
+    }
+
+    [Test]
     public async Task WritesOnlyTheNextCounterVersionForAnEmptySet()
     {
         var syntax = new EntityStatementSyntax(Counter());

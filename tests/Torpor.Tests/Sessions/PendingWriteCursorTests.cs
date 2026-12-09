@@ -80,7 +80,7 @@ public sealed class PendingWriteCursorTests
             WriteKind.Update
         );
 
-        var cursor = new PendingWriteCursor(Order(owner), guards: false);
+        var cursor = PendingWriteCursor.WithoutGuards(Order(owner));
         var walked = new List<string>();
 
         for (var write = cursor.Next(); write.Exists; write = cursor.Next())

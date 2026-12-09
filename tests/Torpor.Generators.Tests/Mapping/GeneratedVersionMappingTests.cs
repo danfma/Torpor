@@ -101,20 +101,20 @@ public sealed class GeneratedVersionMappingTests
         var key = update.IndexOf("Accessors.Id(entity)", System.StringComparison.Ordinal);
 
         var checkedVersion = update.IndexOf(
-            "if (version == global::Torpor.Sessions.VersionWrite.Checked)",
+            "if (version == global::Torpor.Sql.VersionWrite.Checked)",
             System.StringComparison.Ordinal
         );
 
         var version = update.IndexOf("(int)Accessors.RowVersion", System.StringComparison.Ordinal);
 
-        await Assert.That(update).Contains("global::Torpor.Sessions.VersionWrite version, ");
+        await Assert.That(update).Contains("global::Torpor.Sql.VersionWrite version, ");
         await Assert.That(checkedVersion).IsGreaterThan(key);
         await Assert.That(version).IsGreaterThan(checkedVersion);
 
         await Assert
             .That(update)
             .Contains(
-                "if (changes.IsEmpty && version == global::Torpor.Sessions.VersionWrite.AlreadyWritten)"
+                "if (changes.IsEmpty && version == global::Torpor.Sql.VersionWrite.AlreadyWritten)"
             );
     }
 

@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Mapping;
@@ -28,9 +27,9 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
     private readonly List<IPersistentCollection> _touched = [];
     private readonly List<IPersistentCollection> _toLoad = [];
 
+    private readonly List<object> _dueOwners = [];
+
     private bool _changed;
-    private bool _membershipChanged;
-    private bool _guardsDue;
 
     public CollectionCascadePass(ICascadeTrackers trackers) => _trackers = trackers;
 
@@ -51,6 +50,7 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
             }
         }
 
+        MakeGuardsDue();
         _trackers.VerifyOwnerLinks();
     }
 
@@ -68,52 +68,17 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
             }
         }
 
+        MakeGuardsDue();
         _trackers.VerifyOwnerLinks();
     }
 
     /// <summary>
-    /// Starts the record of one owner's membership changes (ADR-0024): hands back what the record
-    /// held, for the caller to give to <see cref="EndOwner"/>, and empties it, so a nested owner of
-    /// the pass cannot leak into or reset the outer owner's record. Nothing is allocated: the record is
-    /// one <see langword="bool"/> and the saved value lives on the caller's stack.
+    /// Gets whether the last run made the guard of any owner due (ADR-0024). It is the one source of
+    /// that fact: the flush walks the guard phase only when it is <see langword="true"/>, so a clean
+    /// flush pays nothing for it. Valid only after <see cref="Run"/> or <see cref="RunAsync"/> in the
+    /// same flush.
     /// </summary>
-    /// <returns>The record of the owner being visited, to restore.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public bool BeginOwner()
-    {
-        var saved = _membershipChanged;
-
-        _membershipChanged = false;
-
-        return saved;
-    }
-
-    /// <summary>Ends the record <see cref="BeginOwner"/> started and restores the outer owner's.</summary>
-    /// <param name="saved">What <see cref="BeginOwner"/> returned.</param>
-    /// <returns>Whether a collection of the owner just visited changed membership in a way that increments its version.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public bool EndOwner(bool saved)
-    {
-        var record = _membershipChanged;
-
-        _membershipChanged = saved;
-
-        return record;
-    }
-
-    /// <summary>Adds a collection's membership change to the record of the owner being visited.</summary>
-    /// <param name="due">Whether the change increments the owner's version.</param>
-    internal void RecordMembershipChange(bool due)
-    {
-        _membershipChanged |= due;
-        _guardsDue |= due;
-    }
-
-    /// <summary>
-    /// Gets whether the last run found a loaded, versioned owner whose membership changed, so the
-    /// flush walks the guard phase (ADR-0024); a flush without one skips it.
-    /// </summary>
-    public bool GuardsDue => _guardsDue;
+    public bool HasDueOwners => _dueOwners.Count != 0;
 
     /// <summary>Settles the collections the pass touched after a successful flush.</summary>
     public void Accepted()
@@ -223,7 +188,8 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
     /// <summary>Forgets what the previous pass touched, then starts this one.</summary>
     private void Begin()
     {
-        _guardsDue = false;
+        _dueOwners.Clear();
+        _trackers.ClearStaleGuards();
         _trackers.ResetNewOwnerLinks();
 
         foreach (var collection in _touched)
@@ -267,7 +233,7 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
             return;
         }
 
-        RecordMembershipChange(OwnerVersionChange.IsDue(in visit, loader, modified: true));
+        RecordOwnerWhenVersionDue(visit.Mode, loader, field, visit.Owner);
         Touch(bag);
         CheckBackReferences(bag, loader, ownerId, backReference);
         CheckOwners(bag, loader);
@@ -280,6 +246,42 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
         if (loader.KeepsSnapshot)
         {
             DeleteOrphans(bag);
+        }
+    }
+
+    /// <summary>
+    /// Records an owner whose collection changed membership (ADR-0024): the list stays empty for a
+    /// flush with no such change, so nothing is paid for it.
+    /// </summary>
+    private void RecordOwnerWhenVersionDue<TChild>(
+        CascadeMode mode,
+        CollectionLoader<TChild> loader,
+        IList<TChild> field,
+        object owner
+    )
+        where TChild : class
+    {
+        if (
+            OwnerVersionChange.IsDue(mode, loader, field)
+            && (_dueOwners.Count == 0 || !ReferenceEquals(_dueOwners[^1], owner))
+        )
+        {
+            _dueOwners.Add(owner);
+        }
+    }
+
+    /// <summary>
+    /// Makes the guard of each recorded owner due, once the rounds are over and the owners' states are
+    /// settled, and keeps only the owners a tracker took: an unversioned owner has no guard.
+    /// </summary>
+    private void MakeGuardsDue()
+    {
+        for (var position = _dueOwners.Count - 1; position >= 0; position--)
+        {
+            if (!_trackers.MarkVersionDue(_dueOwners[position]))
+            {
+                _dueOwners.RemoveAt(position);
+            }
         }
     }
 
