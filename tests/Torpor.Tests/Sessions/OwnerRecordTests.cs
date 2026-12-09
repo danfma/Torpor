@@ -60,4 +60,20 @@ public sealed class OwnerRecordTests
         await Assert.That(pass.EndOwner(nested)).IsTrue();
         await Assert.That(pass.EndOwner(outer)).IsFalse();
     }
+
+    [Test]
+    public async Task ThePassKnowsWhetherAnyOwnerWasDueUntilItBeginsAgain()
+    {
+        var pass = new CollectionCascadePass(null!);
+
+        await Assert.That(pass.GuardsDue).IsFalse();
+
+        pass.RecordMembershipChange(false);
+
+        await Assert.That(pass.GuardsDue).IsFalse();
+
+        pass.RecordMembershipChange(true);
+
+        await Assert.That(pass.GuardsDue).IsTrue();
+    }
 }

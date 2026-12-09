@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Mapping;
@@ -29,6 +30,7 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
 
     private bool _changed;
     private bool _membershipChanged;
+    private bool _guardsDue;
 
     public CollectionCascadePass(ICascadeTrackers trackers) => _trackers = trackers;
 
@@ -76,6 +78,7 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
     /// one <see langword="bool"/> and the saved value lives on the caller's stack.
     /// </summary>
     /// <returns>The record of the owner being visited, to restore.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool BeginOwner()
     {
         var saved = _membershipChanged;
@@ -88,6 +91,7 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
     /// <summary>Ends the record <see cref="BeginOwner"/> started and restores the outer owner's.</summary>
     /// <param name="saved">What <see cref="BeginOwner"/> returned.</param>
     /// <returns>Whether a collection of the owner just visited changed membership in a way that increments its version.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool EndOwner(bool saved)
     {
         var record = _membershipChanged;
@@ -99,7 +103,17 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
 
     /// <summary>Adds a collection's membership change to the record of the owner being visited.</summary>
     /// <param name="due">Whether the change increments the owner's version.</param>
-    internal void RecordMembershipChange(bool due) => _membershipChanged |= due;
+    internal void RecordMembershipChange(bool due)
+    {
+        _membershipChanged |= due;
+        _guardsDue |= due;
+    }
+
+    /// <summary>
+    /// Gets whether the last run found a loaded, versioned owner whose membership changed, so the
+    /// flush walks the guard phase (ADR-0024); a flush without one skips it.
+    /// </summary>
+    public bool GuardsDue => _guardsDue;
 
     /// <summary>Settles the collections the pass touched after a successful flush.</summary>
     public void Accepted()
@@ -209,6 +223,7 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
     /// <summary>Forgets what the previous pass touched, then starts this one.</summary>
     private void Begin()
     {
+        _guardsDue = false;
         _trackers.ResetNewOwnerLinks();
 
         foreach (var collection in _touched)

@@ -55,6 +55,12 @@ internal sealed class FlushOrder
     /// <summary>Gets whether any tracker has a database-generated version (ADR-0016), so a flush reads the versions its writes return.</summary>
     public bool HasGeneratedVersions { get; private set; }
 
+    /// <summary>
+    /// Gets the step a flush starts at when the cascade pass found no guard due, which skips the
+    /// guard phase (ADR-0024): the guards are the first step of <see cref="KindAt"/>.
+    /// </summary>
+    public const int StepAfterGuards = 1;
+
     /// <summary>Gets the number of write kinds a flush walks.</summary>
     public static int KindCount => Kinds.Length;
 

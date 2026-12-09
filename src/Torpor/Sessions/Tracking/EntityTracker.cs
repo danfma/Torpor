@@ -1694,6 +1694,12 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
     /// <param name="due">Whether the guard is due.</param>
     internal void SetVersionDue(int index, bool due)
     {
+        // The clean flush: nothing is flagged and nothing becomes due.
+        if (!due && _entries.VersionDueCount == 0)
+        {
+            return;
+        }
+
         if (IsGuarded(index))
         {
             return;

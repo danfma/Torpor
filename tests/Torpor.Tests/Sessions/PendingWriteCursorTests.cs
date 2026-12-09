@@ -71,6 +71,27 @@ public sealed class PendingWriteCursorTests
     }
 
     [Test]
+    public async Task AFlushThatFoundNoGuardDueSkipsTheGuardPhase()
+    {
+        var owner = new ScriptedTracker(
+            "owner",
+            WriteKind.VersionOnly,
+            WriteKind.Insert,
+            WriteKind.Update
+        );
+
+        var cursor = new PendingWriteCursor(Order(owner), guards: false);
+        var walked = new List<string>();
+
+        for (var write = cursor.Next(); write.Exists; write = cursor.Next())
+        {
+            walked.Add($"{write.Kind}:{write.Index}");
+        }
+
+        await Assert.That(string.Join(", ", walked)).IsEqualTo("Insert:1, Update:2");
+    }
+
+    [Test]
     public async Task ALookaheadSeesAGuardAsACheckedWrite()
     {
         var cursor = new PendingWriteCursor(

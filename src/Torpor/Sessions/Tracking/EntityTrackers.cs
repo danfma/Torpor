@@ -80,6 +80,11 @@ internal readonly struct EntityTrackers : ICascadeTrackers
     /// <returns>A cursor before the first pending write.</returns>
     public PendingWriteCursor PendingWrites() => new(_flushOrder);
 
+    /// <summary>Starts walking the pending writes of a flush whose cascade pass has run.</summary>
+    /// <param name="guards">Whether the pass found an owner guard due (ADR-0024); without one the guard phase is skipped.</param>
+    /// <returns>A cursor before the first pending write.</returns>
+    public PendingWriteCursor PendingWrites(bool guards) => new(_flushOrder, guards);
+
     public void BeginFlush()
     {
         foreach (var tracker in _flushOrder)
