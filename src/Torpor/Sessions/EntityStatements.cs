@@ -30,6 +30,7 @@ internal sealed class EntityStatements
     private readonly EntityStatementSyntax _syntax;
     private readonly SqlRenderer _renderer;
     private readonly ConcurrentDictionary<ColumnSet, string> _updates = new();
+    private readonly ConcurrentDictionary<ColumnSet, string> _updatesAfterVersionWrite = new();
 
     private int _cachedUpdates;
     private ConcurrentDictionary<SqlRowLock, string>? _lockedSelects;
@@ -81,24 +82,35 @@ internal sealed class EntityStatements
     public string[] CollectionArraySelects { get; }
 
     /// <summary>Gets the <c>UPDATE</c> that sets exactly the changed columns, cached while the cache has room.</summary>
-    /// <param name="changes">The changed columns; never empty and never a key column.</param>
+    /// <param name="changes">The changed columns; never empty for an unversioned shape and never a key column.</param>
     /// <returns>The SQL text; its parameters are the changed columns in ascending order, then the key.</returns>
-    public string Update(ColumnSet changes)
+    public string Update(ColumnSet changes) => Update(changes, VersionWrite.Checked);
+
+    /// <summary>
+    /// Gets the <c>UPDATE</c> that sets exactly the changed columns and writes the version as
+    /// <paramref name="version"/> says (ADR-0024), cached per set and mode while the cache has room.
+    /// </summary>
+    /// <param name="changes">The changed columns; empty only for a versioned shape and <see cref="VersionWrite.Checked"/>.</param>
+    /// <param name="version">Whether the update still writes and checks the version.</param>
+    /// <returns>The SQL text; its parameters are those of <see cref="EntityStatementSyntax.Update(ColumnSet, VersionWrite)"/>.</returns>
+    public string Update(ColumnSet changes, VersionWrite version)
     {
-        if (_updates.TryGetValue(changes, out var cached))
+        var updates = version == VersionWrite.Checked ? _updates : _updatesAfterVersionWrite;
+
+        if (updates.TryGetValue(changes, out var cached))
         {
             return cached;
         }
 
         if (Volatile.Read(ref _cachedUpdates) >= MaxCachedUpdates)
         {
-            return Render(changes);
+            return Render(changes, version);
         }
 
-        return _updates.GetOrAdd(
+        return updates.GetOrAdd(
             changes,
-            static (mask, statements) => statements.Cache(mask),
-            this
+            static (mask, state) => state.Statements.Cache(mask, state.Version),
+            (Statements: this, Version: version)
         );
     }
 
@@ -147,14 +159,15 @@ internal sealed class EntityStatements
         return selects;
     }
 
-    private string Cache(ColumnSet changes)
+    private string Cache(ColumnSet changes, VersionWrite version)
     {
         Interlocked.Increment(ref _cachedUpdates);
 
-        return Render(changes);
+        return Render(changes, version);
     }
 
-    private string Render(ColumnSet changes) => _renderer.Render(_syntax.Update(changes));
+    private string Render(ColumnSet changes, VersionWrite version) =>
+        _renderer.Render(_syntax.Update(changes, version));
 
     /// <summary>
     /// The texts of one locked statement, one per lock node and keyed by the node's reference (a

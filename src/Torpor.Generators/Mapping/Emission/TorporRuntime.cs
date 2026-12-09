@@ -55,5 +55,7 @@ internal static class TorporRuntime
 
     public const string ColumnSet = "global::Torpor.Sql.ColumnSet";
 
+    public const string VersionWrite = "global::Torpor.Sessions.VersionWrite";
+
     public const string ParameterSink = "global::Torpor.Sql.Binding.ParameterSink";
 }

@@ -2,6 +2,7 @@ using System;
 using System.Threading.Tasks;
 using Torpor.Samples.Tests.Contract;
 using Torpor.Samples.Tests.Orders;
+using Torpor.Sessions;
 using Torpor.Sql;
 using PageContract = Torpor.Samples.Tests.Contract.PersistenceContract<
     Torpor.Samples.Tests.Pages.PagePersistence,
@@ -65,7 +66,14 @@ public sealed class PagePersistenceTests
             .Throws<InvalidOperationException>();
 
         await Assert
-            .That(() => PageContract.BindUpdate(page, new ColumnSet().With(1), binder.Sink()))
+            .That(() =>
+                PageContract.BindUpdate(
+                    page,
+                    new ColumnSet().With(1),
+                    VersionWrite.Checked,
+                    binder.Sink()
+                )
+            )
             .Throws<InvalidOperationException>();
     }
 

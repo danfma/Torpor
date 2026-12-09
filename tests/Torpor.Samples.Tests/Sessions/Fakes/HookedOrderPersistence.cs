@@ -102,10 +102,15 @@ internal sealed class HookedOrderPersistence : IEntityPersistence<Order, OrderId
         Generated<OrderPersistence>.BindInsert(entity, sink);
     }
 
-    public static void BindUpdate(Order entity, ColumnSet changes, ParameterSink sink)
+    public static void BindUpdate(
+        Order entity,
+        ColumnSet changes,
+        VersionWrite version,
+        ParameterSink sink
+    )
     {
         DuringBindUpdate?.Invoke();
-        Generated<OrderPersistence>.BindUpdate(entity, changes, sink);
+        Generated<OrderPersistence>.BindUpdate(entity, changes, version, sink);
     }
 
     public static void BindVersion(Order entity, ParameterSink sink) =>
@@ -158,8 +163,12 @@ internal sealed class HookedOrderPersistence : IEntityPersistence<Order, OrderId
         public static void BindInsert(Order entity, ParameterSink sink) =>
             TPersistence.BindInsert(entity, sink);
 
-        public static void BindUpdate(Order entity, ColumnSet changes, ParameterSink sink) =>
-            TPersistence.BindUpdate(entity, changes, sink);
+        public static void BindUpdate(
+            Order entity,
+            ColumnSet changes,
+            VersionWrite version,
+            ParameterSink sink
+        ) => TPersistence.BindUpdate(entity, changes, version, sink);
 
         public static void BindVersion(Order entity, ParameterSink sink) =>
             TPersistence.BindVersion(entity, sink);

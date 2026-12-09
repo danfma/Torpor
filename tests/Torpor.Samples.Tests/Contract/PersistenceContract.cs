@@ -48,8 +48,12 @@ internal static class PersistenceContract<TPersistence, TEntity, TId, TSnapshot>
     public static void BindInsert(TEntity entity, ParameterSink sink) =>
         TPersistence.BindInsert(entity, sink);
 
-    public static void BindUpdate(TEntity entity, ColumnSet changes, ParameterSink sink) =>
-        TPersistence.BindUpdate(entity, changes, sink);
+    public static void BindUpdate(
+        TEntity entity,
+        ColumnSet changes,
+        VersionWrite version,
+        ParameterSink sink
+    ) => TPersistence.BindUpdate(entity, changes, version, sink);
 
     public static void BindVersion(TEntity entity, ParameterSink sink) =>
         TPersistence.BindVersion(entity, sink);

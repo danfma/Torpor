@@ -1229,7 +1229,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
 
                 return _statements.Insert;
             case WriteKind.Update:
-                TPersistence.BindUpdate(entity, write.Changes, sink);
+                TPersistence.BindUpdate(entity, write.Changes, VersionWrite.Checked, sink);
                 _ownership.Bind(sink);
 
                 return _statements.Update(write.Changes);
