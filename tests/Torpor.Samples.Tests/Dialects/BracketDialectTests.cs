@@ -96,6 +96,38 @@ public sealed class BracketDialectTests
             .IsEqualTo("select [line] from [order_lines] where ([order_id]=@p0)=@p1");
     }
 
+    [Test]
+    public async Task RendersALockingSelectWithItsOwnLockClauses()
+    {
+        var select = SelectStatement.From(
+            TableName.From("order_lines"),
+            [Line],
+            Equality.Of(OrderId, ParameterReference.At(0))
+        );
+
+        await Assert
+            .That(Rendered(LockingSelectStatement.Of(select, UpdateLock.Create())))
+            .IsEqualTo("select [line] from [order_lines] where [order_id]=@p0 for update");
+
+        await Assert
+            .That(Rendered(LockingSelectStatement.Of(select, UpdateLockNoWait.Create())))
+            .IsEqualTo("select [line] from [order_lines] where [order_id]=@p0 for update nowait");
+    }
+
+    [Test]
+    public async Task WritesItsExclusiveLockForTheStrengthItsDatabaseLacks()
+    {
+        var select = SelectStatement.From(
+            TableName.From("order_lines"),
+            [Line],
+            Equality.Of(OrderId, ParameterReference.At(0))
+        );
+
+        await Assert
+            .That(Rendered(LockingSelectStatement.Of(select, NoKeyUpdateLock.Create())))
+            .IsEqualTo("select [line] from [order_lines] where [order_id]=@p0 for update");
+    }
+
     private static string Rendered(SqlStatement statement)
     {
         var writer = new SqlTextWriter(Dialect, PlaceholderStyle.Named);

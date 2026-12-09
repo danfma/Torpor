@@ -77,6 +77,28 @@ internal sealed class RecordingSession : ISession
         where TEntity : class
         where TId : notnull, IEquatable<TId> => throw new NotSupportedException();
 
+    public TEntity? Get<TEntity, TId>(TId id, LockMode lockMode)
+        where TEntity : class
+        where TId : notnull, IEquatable<TId> => throw new NotSupportedException();
+
+    public ValueTask<TEntity?> GetAsync<TEntity, TId>(
+        TId id,
+        LockMode lockMode,
+        CancellationToken cancellationToken = default
+    )
+        where TEntity : class
+        where TId : notnull, IEquatable<TId> => throw new NotSupportedException();
+
+    public void Lock<TEntity>(TEntity entity, LockMode lockMode)
+        where TEntity : class => throw new NotSupportedException();
+
+    public ValueTask LockAsync<TEntity>(
+        TEntity entity,
+        LockMode lockMode,
+        CancellationToken cancellationToken = default
+    )
+        where TEntity : class => throw new NotSupportedException();
+
     public void Add<TEntity>(TEntity entity)
         where TEntity : class => throw new NotSupportedException();
 

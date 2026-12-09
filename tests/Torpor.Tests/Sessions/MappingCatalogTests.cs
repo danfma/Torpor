@@ -215,6 +215,13 @@ public sealed class MappingCatalogTests
 
         public static void BindVersion(Widget entity, ParameterSink sink) { }
 
+        public static bool HasRowVersion<TColumns>(
+            Widget entity,
+            DbDataReader reader,
+            TColumns columns
+        )
+            where TColumns : struct, IColumnMap => true;
+
         public static void AdvanceVersion(Widget entity) { }
 
         public static void AcceptGeneratedVersion(Widget entity, uint version) { }
@@ -264,6 +271,13 @@ public sealed class MappingCatalogTests
         public static void BindUpdate(Gadget entity, ColumnSet changes, ParameterSink sink) { }
 
         public static void BindVersion(Gadget entity, ParameterSink sink) { }
+
+        public static bool HasRowVersion<TColumns>(
+            Gadget entity,
+            DbDataReader reader,
+            TColumns columns
+        )
+            where TColumns : struct, IColumnMap => true;
 
         public static void AdvanceVersion(Gadget entity) { }
 
@@ -316,6 +330,13 @@ public sealed class MappingCatalogTests
 
         public static void BindVersion(Gadget entity, ParameterSink sink) { }
 
+        public static bool HasRowVersion<TColumns>(
+            Gadget entity,
+            DbDataReader reader,
+            TColumns columns
+        )
+            where TColumns : struct, IColumnMap => true;
+
         public static void AdvanceVersion(Gadget entity) { }
 
         public static void AcceptGeneratedVersion(Gadget entity, uint version) { }
@@ -367,6 +388,13 @@ public sealed class MappingCatalogTests
 
         public static void BindVersion(Sprocket entity, ParameterSink sink) { }
 
+        public static bool HasRowVersion<TColumns>(
+            Sprocket entity,
+            DbDataReader reader,
+            TColumns columns
+        )
+            where TColumns : struct, IColumnMap => true;
+
         public static void AdvanceVersion(Sprocket entity) { }
 
         public static void AcceptGeneratedVersion(Sprocket entity, uint version) { }
@@ -417,6 +445,13 @@ public sealed class MappingCatalogTests
         public static void BindUpdate(Widget entity, ColumnSet changes, ParameterSink sink) { }
 
         public static void BindVersion(Widget entity, ParameterSink sink) { }
+
+        public static bool HasRowVersion<TColumns>(
+            Widget entity,
+            DbDataReader reader,
+            TColumns columns
+        )
+            where TColumns : struct, IColumnMap => true;
 
         public static void AdvanceVersion(Widget entity) { }
 
@@ -473,6 +508,13 @@ public sealed class MappingCatalogTests
         public static void BindUpdate(Gizmo entity, ColumnSet changes, ParameterSink sink) { }
 
         public static void BindVersion(Gizmo entity, ParameterSink sink) { }
+
+        public static bool HasRowVersion<TColumns>(
+            Gizmo entity,
+            DbDataReader reader,
+            TColumns columns
+        )
+            where TColumns : struct, IColumnMap => true;
 
         public static void AdvanceVersion(Gizmo entity) { }
 

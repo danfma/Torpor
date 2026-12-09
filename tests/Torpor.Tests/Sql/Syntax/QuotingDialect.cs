@@ -52,6 +52,18 @@ internal sealed class QuotingDialect(Func<string, string> quote) : ISqlDialect
     public void Write(CountStatement expression, SqlTextWriter writer) =>
         throw new NotSupportedException();
 
+    public void Write(LockingSelectStatement statement, SqlTextWriter writer) =>
+        throw new NotSupportedException();
+
+    public void Write(UpdateLock rowLock, SqlTextWriter writer) =>
+        throw new NotSupportedException();
+
+    public void Write(UpdateLockNoWait rowLock, SqlTextWriter writer) =>
+        throw new NotSupportedException();
+
+    public void Write(NoKeyUpdateLock rowLock, SqlTextWriter writer) =>
+        throw new NotSupportedException();
+
     public string QuoteIdentifier(string identifier) => quote(identifier);
 
     public void Write(SelectStatement statement, SqlTextWriter writer) =>

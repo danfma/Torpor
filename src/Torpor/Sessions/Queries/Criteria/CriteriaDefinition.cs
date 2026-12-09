@@ -2,6 +2,7 @@ using System;
 using Torpor.Sessions.Associations;
 using Torpor.Sql;
 using Torpor.Sql.Binding;
+using Torpor.Sql.Syntax;
 
 namespace Torpor.Sessions.Queries.Criteria;
 
@@ -15,7 +16,7 @@ internal sealed class CriteriaDefinition<TEntity>
     private readonly int? _take;
 
     internal CriteriaDefinition(EntityShape shape)
-        : this(shape, null, [], 0, null, []) { }
+        : this(shape, null, [], 0, null, [], null) { }
 
     private CriteriaDefinition(
         EntityShape shape,
@@ -23,7 +24,8 @@ internal sealed class CriteriaDefinition<TEntity>
         Order<TEntity>[] orders,
         int skip,
         int? take,
-        Association<TEntity>[] fetches
+        Association<TEntity>[] fetches,
+        SqlRowLock? rowLock
     )
     {
         Shape = shape;
@@ -32,7 +34,8 @@ internal sealed class CriteriaDefinition<TEntity>
         _skip = skip;
         _take = take;
         Fetches = fetches;
-        Select = new SelectShape<TEntity>(shape, orders, skip, take);
+        RowLock = rowLock;
+        Select = new SelectShape<TEntity>(shape, orders, skip, take, rowLock);
         Count = new CountShape(shape);
     }
 
@@ -41,6 +44,12 @@ internal sealed class CriteriaDefinition<TEntity>
     internal CriteriaCommandShape Select { get; }
 
     internal CriteriaCommandShape Count { get; }
+
+    /// <summary>
+    /// Gets the lock the select takes on its rows (ADR-0020, Decision 5), which every modifier
+    /// carries to the definition it returns; <see langword="null"/> for an unlocked criteria.
+    /// </summary>
+    internal SqlRowLock? RowLock { get; }
 
     /// <summary>Gets the fetched associations, in call order, each once (ADR-0017, Decision 5).</summary>
     internal Association<TEntity>[] Fetches { get; }
@@ -56,7 +65,8 @@ internal sealed class CriteriaDefinition<TEntity>
             _orders,
             _skip,
             _take,
-            Fetches
+            Fetches,
+            RowLock
         );
     }
 
@@ -64,19 +74,19 @@ internal sealed class CriteriaDefinition<TEntity>
     {
         ArgumentNullException.ThrowIfNull(order);
         order.Validate(Shape);
-        return new(Shape, _predicate, [.. _orders, order], _skip, _take, Fetches);
+        return new(Shape, _predicate, [.. _orders, order], _skip, _take, Fetches, RowLock);
     }
 
     internal CriteriaDefinition<TEntity> Skip(int count)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(count);
-        return new(Shape, _predicate, _orders, count, _take, Fetches);
+        return new(Shape, _predicate, _orders, count, _take, Fetches, RowLock);
     }
 
     internal CriteriaDefinition<TEntity> Take(int count)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(count);
-        return new(Shape, _predicate, _orders, _skip, count, Fetches);
+        return new(Shape, _predicate, _orders, _skip, count, Fetches, RowLock);
     }
 
     /// <summary>Adds a validated fetch; an association fetched already is one fetch.</summary>
@@ -90,8 +100,12 @@ internal sealed class CriteriaDefinition<TEntity>
             }
         }
 
-        return new(Shape, _predicate, _orders, _skip, _take, [.. Fetches, association]);
+        return new(Shape, _predicate, _orders, _skip, _take, [.. Fetches, association], RowLock);
     }
+
+    /// <summary>Replaces the lock of the select; <see langword="null"/> takes it away. The count never locks.</summary>
+    internal CriteriaDefinition<TEntity> Lock(SqlRowLock? rowLock) =>
+        new(Shape, _predicate, _orders, _skip, _take, Fetches, rowLock);
 
     internal string Render(CriteriaRenderContext context, CriteriaCommandShape shape) =>
         shape.Render(context, _predicate);

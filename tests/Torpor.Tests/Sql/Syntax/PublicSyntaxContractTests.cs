@@ -20,6 +20,15 @@ public sealed class PublicSyntaxContractTests
         .OrderBy(type => type.Name, StringComparer.Ordinal)
         .ToArray();
 
+    /// <summary>The four bases a node derives from: statements, expressions, sort keys and row locks.</summary>
+    private static readonly Type[] NodeBases =
+    [
+        typeof(SqlStatement),
+        typeof(SqlExpression),
+        typeof(SqlOrder),
+        typeof(SqlRowLock),
+    ];
+
     /// <summary>
     /// The public members of the syntax types and of <see cref="PostgreSqlDialect"/>, with their
     /// nullability and modifiers; a new or changed member is a break marked <c>!</c>.
@@ -93,6 +102,14 @@ public sealed class PublicSyntaxContractTests
         "UpdateStatement.static UpdateStatement Of(TableName, ReadOnlySpan<Assignment>, SqlExpression, ReadOnlySpan<ColumnReference>)",
     ];
 
+    /// <summary>The lock nodes (ADR-0020, Decision 6): one per clause a lock mode offers.</summary>
+    private static readonly string[] LockNodes =
+    [
+        "NoKeyUpdateLock",
+        "UpdateLock",
+        "UpdateLockNoWait",
+    ];
+
     [Test]
     public async Task ListsThePublicSyntaxTypes()
     {
@@ -102,17 +119,16 @@ public sealed class PublicSyntaxContractTests
                 "AscendingOrder, Assignment, ColumnReference, Conjunction, CountStatement, DeleteStatement, "
                     + "DescendingOrder, Disjunction, Equality, FalsePredicate, GreaterThan, GreaterThanOrEqual, "
                     + "ISqlDialect, InArrayPredicate, InPredicate, Inequality, InsertStatement, IsNotNull, IsNull, LessThan, "
-                    + "LessThanOrEqual, Like, Negation, ParameterReference, SelectStatement, SqlExpression, "
-                    + "SqlOrder, SqlStatement, SqlTextWriter, UpdateStatement"
+                    + "LessThanOrEqual, Like, LockingSelectStatement, Negation, NoKeyUpdateLock, ParameterReference, "
+                    + "SelectStatement, SqlExpression, SqlOrder, SqlRowLock, SqlStatement, SqlTextWriter, UpdateLock, "
+                    + "UpdateLockNoWait, UpdateStatement"
             );
     }
 
     [Test]
     public async Task KeepsTheNodeBaseConstructorsInternal()
     {
-        foreach (
-            var type in new[] { typeof(SqlStatement), typeof(SqlExpression), typeof(SqlOrder) }
-        )
+        foreach (var type in NodeBases)
         {
             var constructors = type.GetConstructors(
                 BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic
@@ -127,17 +143,7 @@ public sealed class PublicSyntaxContractTests
     [Test]
     public async Task SealsEveryNodeAndCreatesItOnlyThroughItsFactory()
     {
-        var nodes = PublicTypes.Where(type =>
-            type == typeof(Assignment)
-            || (
-                !type.IsAbstract
-                && (
-                    typeof(SqlStatement).IsAssignableFrom(type)
-                    || typeof(SqlExpression).IsAssignableFrom(type)
-                    || typeof(SqlOrder).IsAssignableFrom(type)
-                )
-            )
-        );
+        var nodes = PublicTypes.Where(type => type == typeof(Assignment) || IsConcreteNode(type));
 
         foreach (var node in nodes)
         {
@@ -154,14 +160,7 @@ public sealed class PublicSyntaxContractTests
     public async Task DeclaresOneAbstractWritePerConcreteNodeAndNoDefaultImplementation()
     {
         var nodes = PublicTypes
-            .Where(type =>
-                !type.IsAbstract
-                && (
-                    typeof(SqlStatement).IsAssignableFrom(type)
-                    || typeof(SqlExpression).IsAssignableFrom(type)
-                    || typeof(SqlOrder).IsAssignableFrom(type)
-                )
-            )
+            .Where(IsConcreteNode)
             .Select(type => type.Name)
             .Order(StringComparer.Ordinal);
 
@@ -221,6 +220,9 @@ public sealed class PublicSyntaxContractTests
                     + "TableName.static TableName From(String, String)"
             );
     }
+
+    private static bool IsConcreteNode(Type type) =>
+        !type.IsAbstract && NodeBases.Any(nodeBase => nodeBase.IsAssignableFrom(type));
 
     private static System.Collections.Generic.IEnumerable<string> CriteriaMembers()
     {
@@ -292,5 +294,23 @@ public sealed class PublicSyntaxContractTests
         yield return "SelectStatement.ParameterReference? Offset { get; }";
         yield return "SelectStatement.static SelectStatement From(TableName, ReadOnlySpan<ColumnReference>, SqlExpression?, ReadOnlySpan<SqlOrder>, ParameterReference?, ParameterReference?)";
         yield return "SqlOrder.abstract Void Accept(SqlTextWriter)";
+
+        foreach (var node in LockNodes)
+        {
+            yield return $"{node}.override Void Accept(SqlTextWriter)";
+            yield return $"{node}.static {node} Create()";
+        }
+
+        foreach (var node in LockNodes.Append("LockingSelectStatement"))
+        {
+            yield return $"ISqlDialect.abstract Void Write({node}, SqlTextWriter)";
+            yield return $"PostgreSqlDialect.Void Write({node}, SqlTextWriter)";
+        }
+
+        yield return "LockingSelectStatement.SelectStatement Select { get; }";
+        yield return "LockingSelectStatement.SqlRowLock RowLock { get; }";
+        yield return "LockingSelectStatement.override Void Accept(SqlTextWriter)";
+        yield return "LockingSelectStatement.static LockingSelectStatement Of(SelectStatement, SqlRowLock)";
+        yield return "SqlRowLock.abstract Void Accept(SqlTextWriter)";
     }
 }

@@ -39,6 +39,33 @@ public interface ICriteria<TEntity>
     /// <exception cref="System.ArgumentException">The descriptor does not describe this entity as the session compiled it.</exception>
     ICriteria<TEntity> Fetch(Association<TEntity> association);
 
+    /// <summary>
+    /// Locks every returned row until the transaction ends (ADR-0020, Decision 5); NHibernate's name.
+    /// Like every modifier it returns a new criteria, and the last call wins;
+    /// <see cref="LockMode.None"/> takes the lock away.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A locked criteria needs a transaction of the session when it runs: <c>List</c> and
+    /// <c>UniqueResult</c> throw <see cref="System.InvalidOperationException"/> before any command
+    /// without one. The lock applies to the rows the statement returns, after paging, and to them
+    /// only: <c>Count</c> ignores it and is never refused, and the statement of a
+    /// <see cref="Fetch"/>, like every lazy or batched load, is not locked.
+    /// </para>
+    /// <para>
+    /// A returned row whose entity the session already tracks gives the tracked instance, which is
+    /// never refreshed. When the entity is versioned, the row's version is compared with it: a
+    /// difference throws <see cref="StaleObjectStateException"/> once the rows were read, before
+    /// any fetch runs, and, like a failed driver call, makes the session's transaction
+    /// rollback-only or discards a session over a supplied transaction. A lock that cannot be taken
+    /// is the driver's exception, unchanged.
+    /// </para>
+    /// </remarks>
+    /// <param name="lockMode">The lock to take on every returned row.</param>
+    /// <returns>A new criteria with the lock.</returns>
+    /// <exception cref="System.ArgumentOutOfRangeException"><paramref name="lockMode"/> is not a defined value.</exception>
+    ICriteria<TEntity> SetLockMode(LockMode lockMode);
+
     /// <summary>Returns tracked entities in database row order.</summary>
     IList<TEntity> List();
 

@@ -52,6 +52,29 @@ internal sealed class RoutingSession(ISession prepares, ISession creates) : ISes
         where TEntity : class
         where TId : notnull, IEquatable<TId> => prepares.GetAsync(id, fetch, cancellationToken);
 
+    public TEntity? Get<TEntity, TId>(TId id, LockMode lockMode)
+        where TEntity : class
+        where TId : notnull, IEquatable<TId> => prepares.Get<TEntity, TId>(id, lockMode);
+
+    public ValueTask<TEntity?> GetAsync<TEntity, TId>(
+        TId id,
+        LockMode lockMode,
+        CancellationToken cancellationToken = default
+    )
+        where TEntity : class
+        where TId : notnull, IEquatable<TId> =>
+        prepares.GetAsync<TEntity, TId>(id, lockMode, cancellationToken);
+
+    public void Lock<TEntity>(TEntity entity, LockMode lockMode)
+        where TEntity : class => prepares.Lock(entity, lockMode);
+
+    public ValueTask LockAsync<TEntity>(
+        TEntity entity,
+        LockMode lockMode,
+        CancellationToken cancellationToken = default
+    )
+        where TEntity : class => prepares.LockAsync(entity, lockMode, cancellationToken);
+
     public void Initialize<TElement>(IEnumerable<TElement> collection)
         where TElement : class => prepares.Initialize(collection);
 

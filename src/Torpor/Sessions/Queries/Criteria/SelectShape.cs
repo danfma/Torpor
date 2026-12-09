@@ -4,12 +4,16 @@ using Torpor.Sql.Syntax;
 
 namespace Torpor.Sessions.Queries.Criteria;
 
-/// <summary>Builds SELECT and keeps paging syntax and bindings in limit-then-offset order.</summary>
+/// <summary>
+/// Builds SELECT and keeps paging syntax and bindings in limit-then-offset order; with a lock node
+/// (ADR-0020) the select is wrapped in the statement that locks its rows, which binds nothing more.
+/// </summary>
 internal sealed class SelectShape<TEntity>(
     EntityShape shape,
     Order<TEntity>[] orders,
     int skip,
-    int? take
+    int? take,
+    SqlRowLock? rowLock
 ) : CriteriaCommandShape
     where TEntity : class
 {
@@ -31,7 +35,9 @@ internal sealed class SelectShape<TEntity>(
         var limit = take.HasValue ? ParameterReference.At(parameter++) : null;
         var offset = skip > 0 ? ParameterReference.At(parameter) : null;
 
-        return SelectStatement.From(shape.Table, columns, where, syntaxOrders, limit, offset);
+        var select = SelectStatement.From(shape.Table, columns, where, syntaxOrders, limit, offset);
+
+        return rowLock is null ? select : LockingSelectStatement.Of(select, rowLock);
     }
 
     internal override void Bind(ParameterSink sink)

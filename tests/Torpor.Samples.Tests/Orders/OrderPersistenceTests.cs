@@ -367,6 +367,45 @@ public sealed class OrderPersistenceTests
         await Assert.That(order.Version).IsEqualTo(4);
     }
 
+    /// <summary>A locked read compares the row of a tracked entity with it instead of hydrating it again (ADR-0020).</summary>
+    [Test]
+    public async Task ComparesTheVersionColumnOfARowWithTheEntitysVersionAndReadsNothingElse()
+    {
+        var order = Loaded();
+
+        using var same = OrderRows.Single(Id, "placed", "changed elsewhere", PlacedAt);
+
+        await Assert
+            .That(OrderContract.HasRowVersion(order, same, default(OrderedColumns)))
+            .IsTrue();
+
+        await Assert.That(same.TypedReads).IsEqualTo("GetInt32(5)");
+        await Assert.That(same.FieldValueReads).IsEqualTo("");
+
+        OrderContract.AdvanceVersion(order);
+
+        using var behind = OrderRows.Single(Id, "draft", notes: null, placedAt: null);
+
+        await Assert
+            .That(OrderContract.HasRowVersion(order, behind, default(OrderedColumns)))
+            .IsFalse();
+    }
+
+    [Test]
+    public async Task ComparesTheVersionColumnWhereTheColumnMapPutsIt()
+    {
+        var order = Loaded();
+
+        using var reader = new RowReader([("version", 3), ("id", Id)]);
+
+        reader.Read();
+
+        var columns = new ReversedColumns(count: 6);
+
+        await Assert.That(OrderContract.HasRowVersion(order, reader, columns)).IsTrue();
+        await Assert.That(reader.TypedReads).IsEqualTo("GetInt32(0)");
+    }
+
     [Test]
     public async Task VerifiesMatchingMapping()
     {

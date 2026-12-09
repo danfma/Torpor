@@ -2,6 +2,9 @@
 
 - **Status:** Accepted for implementation after architecture review (2026-12-07).
 - **Scope:** Phase 5 of `plans/developer-journey-8020.md`.
+- **Amended by [ADR-0020](0020-pessimistic-locking.md), Decision 5 (2026-12-08):** Decision 2:
+  `ICriteria<T>` gains `SetLockMode(LockMode)`; a criteria with a lock is its own implementation,
+  which needs the user's transaction and compares the version of rows already tracked.
 - **Builds on:** ADR-0002/0003 (mapping generation), ADR-0004 (typed binding), ADR-0006
   (syntax, QueryRun, tracked/staged results), ADR-0007/0008/0009 (deletion and associations),
   ADR-0010 (optimistic concurrency).

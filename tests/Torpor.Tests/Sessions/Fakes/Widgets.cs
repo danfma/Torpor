@@ -65,6 +65,9 @@ internal sealed class WidgetPersistence : IEntityPersistence<Widget, string, Wid
 
     public static void BindVersion(Widget entity, ParameterSink sink) { }
 
+    public static bool HasRowVersion<TColumns>(Widget entity, DbDataReader reader, TColumns columns)
+        where TColumns : struct, IColumnMap => true;
+
     public static void AdvanceVersion(Widget entity) { }
 
     public static void AcceptGeneratedVersion(Widget entity, uint version) { }
@@ -136,6 +139,9 @@ internal sealed class HookedWidgetPersistence : IEntityPersistence<Widget, strin
 
     public static void BindVersion(Widget entity, ParameterSink sink) { }
 
+    public static bool HasRowVersion<TColumns>(Widget entity, DbDataReader reader, TColumns columns)
+        where TColumns : struct, IColumnMap => true;
+
     public static void AdvanceVersion(Widget entity) { }
 
     public static void AcceptGeneratedVersion(Widget entity, uint version) { }
@@ -198,6 +204,9 @@ internal sealed class GadgetPersistence : IEntityPersistence<Gadget, int, Widget
 
     public static void BindVersion(Gadget entity, ParameterSink sink) { }
 
+    public static bool HasRowVersion<TColumns>(Gadget entity, DbDataReader reader, TColumns columns)
+        where TColumns : struct, IColumnMap => true;
+
     public static void AdvanceVersion(Gadget entity) { }
 
     public static void AcceptGeneratedVersion(Gadget entity, uint version) { }
@@ -235,6 +244,21 @@ internal static class Widgets
             NoOwnership<Widget>
         >(
             Statements(HookedWidgetPersistence.Shape),
+            flushRank: 0,
+            AssociationLoaders.None,
+            default
+        );
+
+    /// <summary>A tracker of widgets whose name stands in for a version (<see cref="RevisedWidgetPersistence"/>).</summary>
+    public static EntityTracker<Widget, string> NewRevisedTracker() =>
+        new EntityTracker<
+            Widget,
+            string,
+            WidgetSnapshot,
+            RevisedWidgetPersistence,
+            NoOwnership<Widget>
+        >(
+            Statements(RevisedWidgetPersistence.Shape),
             flushRank: 0,
             AssociationLoaders.None,
             default

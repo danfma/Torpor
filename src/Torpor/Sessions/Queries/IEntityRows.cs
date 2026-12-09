@@ -14,4 +14,13 @@ internal interface IEntityRows<TEntity>
     void Begin(DbDataReader reader);
 
     TEntity Read(DbDataReader reader);
+
+    /// <summary>
+    /// Ends the reading, before the materializer hands out its result: a source that verifies its
+    /// rows while it reads them (<see cref="VersionCheckedRows{TEntity}"/>) throws here; any other
+    /// does nothing. Normally called once the reader closed; a materializer that stops early (a
+    /// second row of a unique result) calls it with the reader still open, so an implementation
+    /// must not run a statement here.
+    /// </summary>
+    void End();
 }

@@ -126,6 +126,24 @@ public interface IEntityPersistence<TEntity, TId, TSnapshot>
     static abstract void BindVersion(TEntity entity, ParameterSink sink);
 
     /// <summary>
+    /// Tells whether the current row holds the version the entity has (ADR-0020, Decisions 3 and 5):
+    /// a locked read that returns the row of an entity the session already tracks compares the two,
+    /// because it never overwrites the entity. It reads the version column and nothing else, and is
+    /// always <see langword="true"/> for an unversioned entity.
+    /// </summary>
+    /// <typeparam name="TColumns">The column map; a struct, so the code is specialized per map.</typeparam>
+    /// <param name="entity">The tracked entity.</param>
+    /// <param name="reader">The reader positioned on the entity's row.</param>
+    /// <param name="columns">Where each shape column is in the reader.</param>
+    /// <returns><see langword="true"/> if the row's version is the entity's, or the entity has no version.</returns>
+    static abstract bool HasRowVersion<TColumns>(
+        TEntity entity,
+        DbDataReader reader,
+        TColumns columns
+    )
+        where TColumns : struct, IColumnMap;
+
+    /// <summary>
     /// Moves the version of an entity to the value its accepted <c>UPDATE</c> stored, the old value
     /// plus one (ADR-0010). The session calls it once the whole flush succeeded, before it captures the
     /// snapshot. Empty for an unversioned entity.

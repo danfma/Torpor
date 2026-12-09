@@ -35,8 +35,19 @@ internal struct EntityRowList<TEntity, TRows> : IEntityMaterializer<List<TEntity
         _entities = [];
     }
 
-    /// <summary>Gets the list the rows filled: a new one for every read, which nothing else keeps.</summary>
-    public readonly List<TEntity> Result => _entities;
+    /// <summary>
+    /// Gets the list the rows filled, once the row source ended its reading: a new one for every
+    /// read, which nothing else keeps.
+    /// </summary>
+    public List<TEntity> Result
+    {
+        get
+        {
+            _rows.End();
+
+            return _entities;
+        }
+    }
 
     public readonly IEntityStaging Staging => _rows.Staging;
 

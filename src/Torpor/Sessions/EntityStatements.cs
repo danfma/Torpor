@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Threading;
 using Torpor.Sessions.Associations;
 using Torpor.Sql;
@@ -11,8 +12,9 @@ namespace Torpor.Sessions;
 /// <summary>
 /// The SQL of one entity for one session factory. <c>SELECT</c> by key, <c>INSERT</c> and <c>DELETE</c> are rendered
 /// when the factory is built; an <c>UPDATE</c> is rendered on first use of each set of changed
-/// columns and cached. Each statement is built as syntax from the entity shape and rendered by the
-/// provider's dialect. Thread-safe, because every session of the factory shares it.
+/// columns and cached; a locked statement (ADR-0020) is rendered on first use of each lock node and
+/// kept. Each statement is built as syntax from the entity shape and rendered by the provider's
+/// dialect. Thread-safe, because every session of the factory shares it.
 /// </summary>
 /// <remarks>
 /// The <c>UPDATE</c> cache is bounded by <see cref="MaxCachedUpdates"/>. Once it is full, a set of
@@ -30,6 +32,8 @@ internal sealed class EntityStatements
     private readonly ConcurrentDictionary<ColumnSet, string> _updates = new();
 
     private int _cachedUpdates;
+    private ConcurrentDictionary<SqlRowLock, string>? _lockedSelects;
+    private ConcurrentDictionary<SqlRowLock, string>? _lockVerifications;
 
     public EntityStatements(
         EntityShape shape,
@@ -98,6 +102,33 @@ internal sealed class EntityStatements
         );
     }
 
+    /// <summary>Gets the statement that loads one row by its key and locks it (ADR-0020), rendered on first use of each lock.</summary>
+    /// <param name="rowLock">The lock node.</param>
+    /// <returns>The SQL text; its parameters are those of <see cref="SelectById"/>.</returns>
+    public string SelectByIdLocked(SqlRowLock rowLock) =>
+        TextsOf(ref _lockedSelects)
+            .GetOrAdd(
+                rowLock,
+                static (node, statements) =>
+                    statements._renderer.Render(statements._syntax.SelectByIdLocked(node)),
+                this
+            );
+
+    /// <summary>
+    /// Gets the statement that locks the row of a tracked entity and verifies its version (ADR-0020,
+    /// Decision 3), rendered on first use of each lock.
+    /// </summary>
+    /// <param name="rowLock">The lock node.</param>
+    /// <returns>The SQL text; its parameters are those of <see cref="Delete"/>.</returns>
+    public string VerifyLockedRow(SqlRowLock rowLock) =>
+        TextsOf(ref _lockVerifications)
+            .GetOrAdd(
+                rowLock,
+                static (node, statements) =>
+                    statements._renderer.Render(statements._syntax.VerifyLockedRow(node)),
+                this
+            );
+
     private string[] RenderCollections(ReadOnlySpan<ChildSelection> collections, bool array)
     {
         var selects = new string[collections.Length];
@@ -124,4 +155,16 @@ internal sealed class EntityStatements
     }
 
     private string Render(ColumnSet changes) => _renderer.Render(_syntax.Update(changes));
+
+    /// <summary>
+    /// The texts of one locked statement, one per lock node and keyed by the node's reference (a
+    /// lock node is one instance). The table is created on first use, so an entity that is never
+    /// locked holds none; two threads may both create one, and one of them is kept.
+    /// </summary>
+    private static ConcurrentDictionary<SqlRowLock, string> TextsOf(
+        ref ConcurrentDictionary<SqlRowLock, string>? texts
+    ) =>
+        Volatile.Read(ref texts)
+        ?? Interlocked.CompareExchange(ref texts, new(ReferenceEqualityComparer.Instance), null)
+        ?? texts;
 }
