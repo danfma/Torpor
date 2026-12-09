@@ -122,6 +122,52 @@ public sealed class AssociationDescriptorTests
     }
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task AnInternalMappingMakesBothDescriptorClassesInternal(bool nested)
+    {
+        var mappings = Mappings.Replace(
+            "public sealed class ShelfMapping",
+            "internal sealed class ShelfMapping",
+            StringComparison.Ordinal
+        );
+
+        var source = nested
+            ? mappings.Replace(
+                "internal sealed class ShelfMapping",
+                "public static class Catalog { internal sealed class ShelfMapping",
+                StringComparison.Ordinal
+            ) + "\n}"
+            : mappings;
+
+        var (run, output) = Run(Domain, source);
+
+        var text = string.Join("\n", run.GeneratedTrees.Select(tree => tree.ToString()));
+
+        await Assert.That(text).Contains("internal static class ShelfColumns");
+        await Assert.That(text).Contains("internal static class ShelfAssociations");
+        await Assert.That(Problems(output)).IsEmpty();
+    }
+
+    [Test]
+    public async Task APublicMappingInAnInternalContainerMakesBothDescriptorsInternal()
+    {
+        var mappings =
+            Mappings.Replace(
+                "public sealed class ShelfMapping",
+                "internal static class Catalog { public sealed class ShelfMapping",
+                StringComparison.Ordinal
+            ) + "\n}";
+
+        var (run, output) = Run(Domain, mappings);
+        var text = string.Join("\n", run.GeneratedTrees.Select(tree => tree.ToString()));
+
+        await Assert.That(text).Contains("internal static class ShelfColumns");
+        await Assert.That(text).Contains("internal static class ShelfAssociations");
+        await Assert.That(Problems(output)).IsEmpty();
+    }
+
+    [Test]
     public async Task AnInternalChildMakesTheClassInternal()
     {
         var domain = Domain

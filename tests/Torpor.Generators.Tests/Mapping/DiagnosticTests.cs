@@ -490,7 +490,7 @@ public sealed class DiagnosticTests
             "TORP0010",
             ShopSources.PersistenceFile(
                 """
-                public static class Mappings
+                public static class Mappings<T>
                 {
                     public sealed class OrderMapping : ClassMapping<Order>
                     {

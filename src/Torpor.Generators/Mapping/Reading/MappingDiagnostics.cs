@@ -91,7 +91,7 @@ internal static class MappingDiagnostics
     public static readonly DiagnosticDescriptor UnsupportedMappingClass = new(
         "TORP0010",
         "Unsupported mapping class",
-        "A mapping must be a non-generic, non-nested and non-partial class",
+        "A mapping must be a non-generic and non-partial class, outside generic containing types",
         Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true
