@@ -62,6 +62,12 @@ internal sealed record EntityMap(
     public bool CriteriaIsPublic =>
         MappingIsPublic && EntityIsPublic && Columns.All(column => column.ValueIsPublic);
 
+    /// <summary>Whether the generated associations class may expose every collection's child type.</summary>
+    public bool AssociationsArePublic =>
+        MappingIsPublic
+        && EntityIsPublic
+        && Collections.All(collection => collection.ChildIsPublic);
+
     /// <summary>
     /// Every physical column a query can name, in physical ordinal order, derived from this
     /// value-equal mapping. A null descriptor means the column exists but is not comparable.

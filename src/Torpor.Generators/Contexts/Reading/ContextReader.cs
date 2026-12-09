@@ -5,6 +5,7 @@ using System.Threading;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Torpor.Generators.Contexts.Queries;
 using Torpor.Generators.Mapping.Reading;
 using Torpor.Generators.Pipeline;
 
@@ -55,15 +56,16 @@ internal static class ContextReader
             .OfType<AggregateDeclaration>()
             .ToList();
 
+        var containers = ContextClassRules.ContainersOf(symbol).ToList();
+
         return new ContextDeclaration(
             symbol.ContainingNamespace.IsGlobalNamespace
                 ? null
                 : symbol.ContainingNamespace.ToDisplayString(),
-            EquatableArray.From(ContextClassRules.ContainersOf(symbol).Select(HeaderOf)),
+            EquatableArray.From(containers.Select(HeaderOf)),
             symbol.Name,
             ContextHintName.Of(symbol),
-            ContextClassRules
-                .ContainersOf(symbol)
+            containers
                 .Append(symbol)
                 .All(type => DeclarationVisibility.IsVisibleOutside(type.DeclaredAccessibility)),
             ContextClassRules.ProblemOf(symbol, cancellation),
@@ -198,7 +200,7 @@ internal static class ContextReader
                     (
                         candidate.Method,
                         candidate.Syntax,
-                        Eligibility: QueryKinds.EligibilityOf(
+                        Eligibility: QueryKinds.Default.EligibilityOf(
                             candidate.Method,
                             candidate.Syntax,
                             cancellation
@@ -210,7 +212,9 @@ internal static class ContextReader
             var methods = candidates
                 .Where(candidate => candidate.Eligibility.Kind is not null)
                 .Select(candidate =>
-                    candidate.Eligibility.Kind!.Read(candidate.Method, candidate.Syntax)
+                    QueryKinds
+                        .Default.Of(candidate.Eligibility.Kind!)
+                        .Read(candidate.Method, candidate.Syntax)
                 )
                 .ToList();
 
@@ -230,7 +234,7 @@ internal static class ContextReader
                 EquatableArray.From(methods),
                 EquatableArray.From(
                     candidates
-                        .Select(candidate => candidate.Eligibility.SetAside)
+                        .Select(candidate => candidate.Eligibility.Diagnostic)
                         .OfType<PipelineDiagnostic>()
                 ),
                 EquatableArray.From(MembersOf(nested, compilation)),
@@ -323,14 +327,30 @@ internal static class ContextReader
                         method.Name,
                         EquatableArray.From(
                             method.Parameters.Select(parameter =>
-                                (parameter.RefKind == RefKind.None ? "" : "&")
-                                + ClrIdentity.KeyOf(parameter.Type)
+                                OverloadIdentity.ParameterOf(
+                                    parameter.Type,
+                                    parameter.RefKind != RefKind.None
+                                )
                             )
                         ),
-                        method.IsGenericMethod
+                        method.IsGenericMethod,
+                        SyntaxFacts.GetText(member.DeclaredAccessibility),
+                        IdentifierOf(member)
                     )
-                    : new RepositoryMember(member.Name, null, false)
+                    : new RepositoryMember(
+                        member.Name,
+                        null,
+                        false,
+                        SyntaxFacts.GetText(member.DeclaredAccessibility),
+                        IdentifierOf(member)
+                    )
             );
+
+    private static SourceAnchor? IdentifierOf(ISymbol member) =>
+        member.Locations.FirstOrDefault(location => location.IsInSource)
+            is { SourceTree: { } tree } location
+            ? new SourceAnchor(tree, location.SourceSpan)
+            : null;
 
     private static IEnumerable<ISymbol> DeclaredAndInheritedMembersOf(INamedTypeSymbol type) =>
         type.GetMembers()

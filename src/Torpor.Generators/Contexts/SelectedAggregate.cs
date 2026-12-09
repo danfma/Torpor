@@ -11,15 +11,16 @@ internal sealed record SelectedAggregate(
     AggregateDeclaration Declaration,
     bool IsMapped,
     ContextEntity? Entity,
-    ChildOwner? Owner
+    ChildOwner? Owner,
+    RepositoryPart? Part = null
 )
 {
-    public RepositoryPart? Part { get; init; }
-
     /// <summary>What the entity's owner owns of it; nothing when no collection owns it.</summary>
     public ChildOwnership Ownership => Owner?.Ownership ?? ChildOwnership.None;
 
     /// <summary>An aggregate whose entity no mapping of the compilation maps.</summary>
-    public static SelectedAggregate Unmapped(AggregateDeclaration declaration) =>
-        new(declaration, false, null, null);
+    public static SelectedAggregate Unmapped(
+        AggregateDeclaration declaration,
+        RepositoryPart? part
+    ) => new(declaration, false, null, null, part);
 }

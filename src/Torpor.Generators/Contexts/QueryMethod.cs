@@ -7,7 +7,7 @@ namespace Torpor.Generators.Contexts;
 /// ones it declares, <c>partial</c> left out, and <see cref="Signature"/> is its return type, name
 /// and parameters as the implementing declaration must repeat them.
 /// </summary>
-internal record QueryMethod(
+internal sealed record QueryMethod(
     string Name,
     string Modifiers,
     string Signature,
@@ -16,5 +16,5 @@ internal record QueryMethod(
     QueryReturn Return,
     EquatableArray<QueryParameter> Parameters,
     SourceAnchor Identifier,
-    IQueryKind Kind
+    string Kind
 );

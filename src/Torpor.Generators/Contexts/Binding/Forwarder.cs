@@ -24,6 +24,8 @@ internal sealed record Forwarder(
     /// Whether a query method has this member's name and parameter types, so both cannot be
     /// declared in one class.
     /// </summary>
-    public bool IsRedeclaredBy(QueryMethod method) =>
-        RepositoryMember.Of(method).ConflictsWith(this);
+    public bool IsRedeclaredBy(QueryMethod method) => IsReservedBy(RepositoryMember.Of(method));
+
+    public bool IsReservedBy(RepositoryMember member) =>
+        member.ConflictsWith(Name, Parameters.Select(parameter => parameter.TypeIdentity));
 }

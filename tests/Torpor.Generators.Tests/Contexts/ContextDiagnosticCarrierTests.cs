@@ -58,6 +58,8 @@ public sealed class ContextDiagnosticCarrierTests
         );
 
         var original = reader.Diagnostics.Single(diagnostic => diagnostic.Descriptor.Id == id);
+        await Assert.That(() => original.ToDiagnostic()).Throws<System.InvalidOperationException>();
+
         var carried = original.At(anchor);
         var located = carried.ToDiagnostic();
 

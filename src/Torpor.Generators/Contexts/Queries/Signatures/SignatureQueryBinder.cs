@@ -1,9 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Torpor.Generators.Contexts.Binding;
 using Torpor.Generators.Pipeline;
 
-namespace Torpor.Generators.Contexts.Binding;
+namespace Torpor.Generators.Contexts.Queries.Signatures;
 
 /// <summary>
 /// Binds the partial methods of one repository as signature queries (ADR-0023, Decisions 4 and 5):

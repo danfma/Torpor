@@ -4,22 +4,37 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Torpor.Generators.Contexts;
 using Torpor.Generators.Contexts.Binding;
-using Torpor.Generators.Emission;
+using Torpor.Generators.Contexts.Queries;
+using Torpor.Generators.Contexts.Queries.Signatures;
 
 namespace Torpor.Generators.Tests.Contexts;
 
-internal sealed record ProbeQueryKind : IQueryKind
+internal sealed record ProbeQueryKind(
+    bool IsAccepted = true,
+    string? RecognisedAttribute = null,
+    bool FailOnEligibility = false
+) : IQueryKind
 {
-    public QueryEligibility EligibilityOf(
+    public string Key => "probe";
+
+    public bool Recognises(AttributeData attribute) =>
+        attribute.AttributeClass?.Name == RecognisedAttribute;
+
+    public bool Accepts(
         IMethodSymbol method,
         MethodDeclarationSyntax syntax,
         CancellationToken cancellation
-    ) => new(this, null);
+    ) =>
+        FailOnEligibility
+            ? throw new System.InvalidOperationException(
+                "The registry evaluated a kind after acceptance."
+            )
+            : IsAccepted;
 
     public QueryMethod Read(IMethodSymbol method, MethodDeclarationSyntax syntax) =>
         new SignatureQueryKind().Read(method, syntax) with
         {
-            Kind = this,
+            Kind = Key,
         };
 
     public BoundQuery Bind(
@@ -28,15 +43,4 @@ internal sealed record ProbeQueryKind : IQueryKind
         ContextEntity entity,
         IReadOnlyList<Forwarder> forwarders
     ) => new(method, new ProbeQueryPlan(), []);
-
-    public void Write(
-        CodeWriter code,
-        QueryMethod method,
-        QueryPlan plan,
-        BoundRepository repository,
-        string name
-    ) =>
-        code.Line(
-            $"{method.Modifiers} partial {method.Signature} => global::System.Threading.Tasks.ValueTask.FromResult(42L);"
-        );
 }

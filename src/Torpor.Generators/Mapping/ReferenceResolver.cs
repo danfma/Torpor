@@ -175,7 +175,7 @@ internal static class ReferenceResolver
             if (!rejected.Contains(collection.ChildIdentity))
             {
                 diagnostics.Add(
-                    new PipelineDiagnostic(
+                    PipelineDiagnostic.OfSpan(
                         MappingDiagnostics.CollectionChildNotMapped,
                         collection.Call,
                         EquatableArray.From([collection.FieldName, collection.ChildDisplay])
@@ -196,7 +196,7 @@ internal static class ReferenceResolver
         if (map.Tenant is null && child.IsTenantScoped)
         {
             diagnostics.Add(
-                new PipelineDiagnostic(
+                PipelineDiagnostic.OfSpan(
                     MappingDiagnostics.GlobalToTenantAssociation,
                     collection.Call,
                     EquatableArray.From([map.EntityDisplayName, child.Display])
@@ -214,7 +214,7 @@ internal static class ReferenceResolver
         if (inverse is null)
         {
             diagnostics.Add(
-                new PipelineDiagnostic(
+                PipelineDiagnostic.OfSpan(
                     MappingDiagnostics.CollectionInverseNotAReference,
                     collection.Call,
                     EquatableArray.From([
@@ -263,12 +263,12 @@ internal static class ReferenceResolver
         {
             diagnostics.Add(
                 clash == key
-                    ? new PipelineDiagnostic(
+                    ? PipelineDiagnostic.OfSpan(
                         MappingDiagnostics.DuplicateColumn,
                         collection.Call,
                         EquatableArray.From([key])
                     )
-                    : new PipelineDiagnostic(
+                    : PipelineDiagnostic.OfSpan(
                         MappingDiagnostics.ColumnsDifferOnlyInCase,
                         collection.Call,
                         EquatableArray.From([$"'{clash}', '{key}'"])
@@ -281,7 +281,7 @@ internal static class ReferenceResolver
         if (SharedOwner(collection, map, child, known) is { } reason)
         {
             diagnostics.Add(
-                new PipelineDiagnostic(
+                PipelineDiagnostic.OfSpan(
                     MappingDiagnostics.CollectionKeyChildShared,
                     collection.Call,
                     EquatableArray.From([collection.FieldName, collection.ChildDisplay, reason])
@@ -294,7 +294,7 @@ internal static class ReferenceResolver
         if (Reaches(map.EntityIdentity, collection.ChildIdentity, known, owners))
         {
             diagnostics.Add(
-                new PipelineDiagnostic(
+                PipelineDiagnostic.OfSpan(
                     MappingDiagnostics.ReferenceCycle,
                     collection.Call,
                     EquatableArray.From([
@@ -425,6 +425,6 @@ internal static class ReferenceResolver
         params string[] arguments
     ) =>
         diagnostics.Add(
-            new PipelineDiagnostic(descriptor, reference.Call, EquatableArray.From(arguments))
+            PipelineDiagnostic.OfSpan(descriptor, reference.Call, EquatableArray.From(arguments))
         );
 }

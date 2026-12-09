@@ -1,5 +1,3 @@
-using System.Collections.Generic;
-using System.Linq;
 using Torpor.Generators.Contexts.Binding;
 using Torpor.Generators.Emission;
 
@@ -36,6 +34,6 @@ internal static class QueryEmitter
             return;
         }
 
-        method.Kind.Write(code, method, plan, repository, name);
+        plan.Write(code, method, repository, name, modifiers);
     }
 }

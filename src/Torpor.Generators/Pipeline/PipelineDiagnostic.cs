@@ -1,6 +1,5 @@
 using System.Linq;
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.Text;
 
 namespace Torpor.Generators.Pipeline;
 
@@ -9,15 +8,31 @@ namespace Torpor.Generators.Pipeline;
 /// the compilation. Context outputs instead retain a tree anchor, so pragma suppression works
 /// without combining their outputs with the compilation.
 /// </summary>
-internal sealed record PipelineDiagnostic(
-    DiagnosticDescriptor Descriptor,
-    SourceSpan? Span,
-    EquatableArray<string> Arguments,
-    SourceAnchor? Anchor = null
-)
+internal sealed record PipelineDiagnostic
 {
     /// <summary>Custom tag of a rule whose diagnostics are reported but never reject a mapping.</summary>
     public const string NonBlockingTag = "NonBlocking";
+
+    private PipelineDiagnostic(
+        DiagnosticDescriptor descriptor,
+        SourceSpan? span,
+        SourceAnchor? anchor,
+        EquatableArray<string> arguments
+    )
+    {
+        Descriptor = descriptor;
+        Span = span;
+        Anchor = anchor;
+        Arguments = arguments;
+    }
+
+    public DiagnosticDescriptor Descriptor { get; }
+
+    public SourceSpan? Span { get; }
+
+    public SourceAnchor? Anchor { get; }
+
+    public EquatableArray<string> Arguments { get; }
 
     /// <summary>Whether the rule rejects its mapping; a rule opts out with <see cref="NonBlockingTag"/>.</summary>
     public bool IsBlocking => !Descriptor.CustomTags.Contains(NonBlockingTag);
@@ -25,40 +40,41 @@ internal sealed record PipelineDiagnostic(
     public Diagnostic ToDiagnostic(SourceLocator locator) =>
         Diagnostic.Create(
             Descriptor,
-            Anchor?.Location ?? (Span is { } span ? locator.LocationOf(span) : null),
+            Anchor?.Location ?? locator.LocationOf(Span!),
             [.. Arguments]
         );
 
     public Diagnostic ToDiagnostic() =>
-        Diagnostic.Create(Descriptor, Anchor?.Location, [.. Arguments]);
+        Anchor is { } anchor
+            ? Diagnostic.Create(Descriptor, anchor.Location, [.. Arguments])
+            : throw new System.InvalidOperationException(
+                "A span diagnostic requires a SourceLocator."
+            );
 
     /// <summary>Relocates a projection finding to the context method's return type.</summary>
-    public PipelineDiagnostic At(SourceAnchor anchor) => this with { Span = null, Anchor = anchor };
+    public PipelineDiagnostic At(SourceAnchor anchor) => Of(Descriptor, anchor, [.. Arguments]);
 
     public static PipelineDiagnostic Of(
         DiagnosticDescriptor descriptor,
         SourceAnchor anchor,
         params string[] arguments
-    ) => new(descriptor, null, EquatableArray.From(arguments), anchor);
-}
+    ) =>
+        new(
+            descriptor,
+            null,
+            anchor ?? throw new System.ArgumentNullException(nameof(anchor)),
+            EquatableArray.From(arguments)
+        );
 
-/// <summary>
-/// File and span of a node or token, kept instead of the syntax tree so the pipeline model stays
-/// cacheable; <see cref="SourceLocator"/> finds the tree again when the diagnostic is reported.
-/// </summary>
-internal sealed record SourceSpan(string FilePath, TextSpan Span, LinePositionSpan LineSpan)
-{
-    public static SourceSpan? Of(SyntaxNode node) => Of(node.GetLocation());
-
-    /// <summary>The token alone, such as a class identifier, not its whole parent node.</summary>
-    public static SourceSpan? Of(SyntaxToken token) => Of(token.GetLocation());
-
-    private static SourceSpan? Of(Location location) =>
-        location.SourceTree is null
-            ? null
-            : new SourceSpan(
-                location.SourceTree.FilePath,
-                location.SourceSpan,
-                location.GetLineSpan().Span
-            );
+    public static PipelineDiagnostic OfSpan(
+        DiagnosticDescriptor descriptor,
+        SourceSpan? span,
+        EquatableArray<string> arguments
+    ) =>
+        new(
+            descriptor,
+            span ?? throw new System.ArgumentNullException(nameof(span)),
+            null,
+            arguments
+        );
 }

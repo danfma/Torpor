@@ -154,12 +154,19 @@ public sealed class ContextReservationTests
     }
 
     [Test]
-    [Arguments("public ISession Session => throw new NotSupportedException();")]
-    [Arguments("public int Query() => 1;")]
-    [Arguments("public Order? Get(Guid id) => null;")]
-    [Arguments("public class Query;")]
-    [Arguments("public int Get => 1;")]
-    public async Task AHandWrittenMemberStandsInPlaceOfItsForwarder(string member)
+    [Arguments(
+        "public ISession Session => throw new NotSupportedException();",
+        "ISession Session => this._session;"
+    )]
+    [Arguments("public int Query() => 1;", "ICriteria<global::Shop.Order> Query()")]
+    [Arguments("public Order? Get(Guid id) => null;", "Get(global::System.Guid id) =>")]
+    [Arguments("public class Query;", "ICriteria<global::Shop.Order> Query()")]
+    [Arguments("public int Get => 1;", "public global::Shop.Order? Get(")]
+    [Arguments(
+        "public Order? Get(Guid id, Torpor.Sessions.Associations.Association<Order> fetch) => null;",
+        "Get(global::System.Guid id, global::Torpor.Sessions.Associations.Association<global::Shop.Order> fetch) =>"
+    )]
+    public async Task AHandWrittenMemberStandsInPlaceOfItsForwarder(string member, string absent)
     {
         var (source, output) = ContextHarness.RunOrderRepository(
             member + "\npublic partial ValueTask<long> CountAll();"
@@ -172,6 +179,130 @@ public sealed class ContextReservationTests
             .Contains("this._session.Query<");
 
         await Assert.That(source).Contains("this._session.GetAsync<");
+
+        var repository = Microsoft
+            .CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText(source)
+            .GetRoot()
+            .DescendantNodes()
+            .OfType<Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax>()
+            .Single(type => type.Identifier.Text == "OrderRepository");
+
+        await Assert.That(repository.ToFullString()).DoesNotContain(absent);
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ALessAccessibleReplacementIsRefusedOnItsMember(bool inherited)
+    {
+        var part = ContextSources.PersistenceFile(
+            $$"""
+            public class RepositoryOrigin
+            {
+                {{(inherited ? "protected Order? Get(Guid id) => null;" : "")}}
+            }
+
+            public sealed partial class TradingSession
+            {
+                public sealed partial class OrderRepository : RepositoryOrigin
+                {
+                    {{(inherited ? "" : "private Order? Get(Guid id) => null;")}}
+                    public partial ValueTask<long> CountAll();
+                }
+            }
+            """
+        );
+
+        var diagnostic = ContextHarness
+            .Reported(ContextSources.TradingSession, part)
+            .SingleOrDefault(item => item.Id == "TORP0096");
+
+        await Assert.That(diagnostic is not null).IsTrue();
+
+        await Assert
+            .That(ContextHarness.TextAt(diagnostic!, ContextSources.TradingSession, part))
+            .IsEqualTo("Get");
+
+        var (_, output) = ContextHarness.Run(ContextSources.TradingSession, part);
+
+        await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
+    }
+
+    [Test]
+    public async Task AConstructedGenericBaseReplacesTheExactForwarder()
+    {
+        var part = ContextSources.PersistenceFile(
+            """
+            public class RepositoryOrigin<T>
+            {
+                public Order? Get(T id) => null;
+            }
+
+            public sealed partial class TradingSession
+            {
+                public sealed partial class OrderRepository : RepositoryOrigin<Guid>
+                {
+                    public partial ValueTask<long> CountAll();
+                }
+            }
+            """
+        );
+
+        var (run, output) = ContextHarness.Run(ContextSources.TradingSession, part);
+        var generated = ContextHarness.ContextSourceOf(run, "TradingSession");
+
+        await Assert
+            .That(generated)
+            .DoesNotContain("public global::Shop.Order? Get(global::System.Guid id) =>");
+
+        await Assert.That(generated).Contains("this._session.GetAsync<");
+        await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
+    }
+
+    [Test]
+    public async Task ALessAccessibleMetadataReplacementIsRefusedOnTheRepository()
+    {
+        var domain = Torpor.Generators.Tests.Mapping.GeneratorHarness.CompileReferenceAssembly(
+            ContextSources.Domain
+                + """
+
+                public class RepositoryOrigin
+                {
+                    protected Order? Get(Guid id) => null;
+                }
+                """
+        );
+
+        var part = ContextSources.PersistenceFile(
+            """
+            public sealed partial class TradingSession
+            {
+                public sealed partial class OrderRepository : RepositoryOrigin
+                {
+                    public partial ValueTask<long> CountAll();
+                }
+            }
+            """
+        );
+
+        var compilation = Torpor.Generators.Tests.Mapping.GeneratorHarness.CompilationAgainst(
+            domain,
+            ContextSources.Mappings,
+            ContextSources.TradingSession,
+            part
+        );
+
+        var driver = Torpor
+            .Generators.Tests.Mapping.GeneratorHarness.Driver()
+            .RunGeneratorsAndUpdateCompilation(compilation, out var output, out _);
+
+        var diagnostic = driver.GetRunResult().Diagnostics.Single(item => item.Id == "TORP0096");
+
+        await Assert
+            .That(ContextHarness.TextAt(diagnostic, ContextSources.TradingSession, part))
+            .IsEqualTo("OrderRepository");
+
+        await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
     }
 
     [Test]

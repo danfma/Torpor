@@ -4,21 +4,31 @@ using Torpor.Generators.Pipeline;
 namespace Torpor.Generators.Contexts.Binding;
 
 /// <summary>The generated members that can coexist with a user's own and inherited members.</summary>
-internal sealed record RepositorySurface(RepositoryPart? Part, EquatableArray<Forwarder> Offered)
+internal sealed record RepositorySurface
 {
+    public RepositorySurface(RepositoryPart? part, EquatableArray<Forwarder> offered)
+    {
+        Part = part;
+        Offered = offered;
+        SessionField = SessionFieldOf(part);
+        HasSessionProperty = !(part?.Members.Any(member => IsSessionName(member.Name)) ?? false);
+
+        Forwarders = EquatableArray.From(
+            offered.Where(forwarder => !(part?.Members.Any(forwarder.IsReservedBy) ?? false))
+        );
+    }
+
+    public RepositoryPart? Part { get; }
+
+    public EquatableArray<Forwarder> Offered { get; }
+
     public string? DeclaredAccessibility => Part?.Accessibility;
 
-    public string SessionField => SessionFieldOf(Part);
+    public string SessionField { get; }
 
-    public bool HasSessionProperty =>
-        !(Part?.Members.Any(member => IsSessionName(member.Name)) ?? false);
+    public bool HasSessionProperty { get; }
 
-    public EquatableArray<Forwarder> Forwarders =>
-        EquatableArray.From(
-            Offered.Where(forwarder =>
-                !(Part?.Members.Any(member => member.ConflictsWith(forwarder)) ?? false)
-            )
-        );
+    public EquatableArray<Forwarder> Forwarders { get; }
 
     public static bool IsSessionName(string name) => name == ContextNames.SessionProperty;
 

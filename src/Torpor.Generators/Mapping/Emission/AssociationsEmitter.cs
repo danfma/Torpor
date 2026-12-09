@@ -22,12 +22,7 @@ internal static class AssociationsEmitter
             code.Line($"namespace {map.Namespace};");
         }
 
-        var visibility =
-            map.MappingIsPublic
-            && map.EntityIsPublic
-            && map.Collections.All(collection => collection.ChildIsPublic)
-                ? "public"
-                : "internal";
+        var visibility = map.AssociationsArePublic ? "public" : "internal";
 
         code.Line(
             "/// <summary>Generated association descriptors, for query-level fetch.</summary>"
@@ -42,7 +37,6 @@ internal static class AssociationsEmitter
                 $"global::Torpor.Sessions.Associations.OneToManyAssociation<{map.EntityType}, {collection.ChildType}>";
 
             code.Line($"/// <summary>The {collection.FieldName} collection.</summary>");
-
             code.Line($"public static readonly {descriptor} {collection.Name} =");
 
             code.Line(

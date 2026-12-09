@@ -190,7 +190,9 @@ internal sealed class ProjectedTypeReader
     }
 
     private void Report(DiagnosticDescriptor descriptor, params string[] arguments) =>
-        _diagnostics.Add(new PipelineDiagnostic(descriptor, _call, EquatableArray.From(arguments)));
+        _diagnostics.Add(
+            PipelineDiagnostic.OfSpan(descriptor, _call, EquatableArray.From(arguments))
+        );
 
     /// <summary>A record's <c>(Record original)</c> constructor, which <c>with</c> calls.</summary>
     private static bool IsCopyConstructor(IMethodSymbol constructor) =>

@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Torpor.Generators.Contexts.Queries;
 using Torpor.Generators.Pipeline;
 
 namespace Torpor.Generators.Contexts.Binding;

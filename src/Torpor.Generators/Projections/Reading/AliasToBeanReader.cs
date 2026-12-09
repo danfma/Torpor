@@ -94,7 +94,7 @@ internal static class AliasToBeanReader
         DiagnosticDescriptor descriptor,
         SourceSpan? span,
         string type
-    ) => Use(null, [new PipelineDiagnostic(descriptor, span, EquatableArray.From([type]))]);
+    ) => Use(null, [PipelineDiagnostic.OfSpan(descriptor, span, EquatableArray.From([type]))]);
 
     private static AliasToBeanUse Use(
         InterceptedCall? call,

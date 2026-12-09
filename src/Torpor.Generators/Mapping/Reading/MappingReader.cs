@@ -62,7 +62,7 @@ internal sealed class MappingReader
     {
         if (
             mapping.IsGenericType
-            || mapping.ContainingType is { IsGenericType: true }
+            || mapping.ContainingType is not null
             || declaration.Modifiers.Any(SyntaxKind.PartialKeyword)
         )
         {
@@ -466,10 +466,8 @@ internal sealed class MappingReader
         }
 
         var settings = ReadModifiers(modifiers, read, allowDeclaredOn: true);
-
         var columnName = settings.Column
             ?? (kind == MemberKind.Tenant ? "tenant_id" : ColumnNaming.ColumnName(read.Name));
-
         var column = Column(read, columnName, settings);
 
         var member = new MemberMap(
@@ -509,7 +507,6 @@ internal sealed class MappingReader
         }
 
         var isGuid = TypeDisplay.Qualified(target.FieldType) == "global::System.Guid";
-
         var isValueObject =
             !ProviderTypes.Contains(target.FieldType)
             && IsEquatableToItself(target.FieldType)
@@ -1720,7 +1717,11 @@ internal sealed class MappingReader
 
     private void Add(DiagnosticDescriptor descriptor, SourceSpan? span, string[] arguments)
     {
-        var diagnostic = new PipelineDiagnostic(descriptor, span, EquatableArray.From(arguments));
+        var diagnostic = PipelineDiagnostic.OfSpan(
+            descriptor,
+            span,
+            EquatableArray.From(arguments)
+        );
 
         _diagnostics.Add(diagnostic);
 
@@ -1814,7 +1815,6 @@ internal sealed class MappingReader
         {
             var name = criteria.Name;
             var member = criteria.Member;
-
             var source =
                 member.FieldName + (member.IsComponent ? "." + criteria.Column.FieldName : "");
 

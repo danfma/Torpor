@@ -87,6 +87,42 @@ internal static class RepositoryRules
     public static IEnumerable<PipelineDiagnostic> SetAside(ContextDeclaration context) =>
         context.Parts.SelectMany(part => part.SetAside);
 
+    /// <summary>A replacement must preserve the public surface offered by the generated member.</summary>
+    public static IEnumerable<PipelineDiagnostic> LessAccessibleReplacements(
+        ContextDeclaration context,
+        BoundRepository repository
+    )
+    {
+        if (repository.Surface.Part is not { } part)
+        {
+            return [];
+        }
+
+        var offered = repository.Surface.Offered;
+
+        return part
+            .Members.Where(member =>
+                member.Accessibility != "public"
+                && !part.Methods.Any(method => method.Identifier == member.Identifier)
+                && (
+                    offered.Any(forwarder => forwarder.IsReservedBy(member))
+                    || RepositorySurface.IsSessionName(member.Name)
+                )
+            )
+            .Select(member =>
+                PipelineDiagnostic.Of(
+                    ContextDiagnostics.UnusableAggregateName,
+                    member.Identifier ?? part.Class,
+                    member.Name,
+                    "member",
+                    part.Name,
+                    context.Name,
+                    $"the hand-written or inherited member is {member.Accessibility}, less accessible than the public forwarder",
+                    "declare the member public or rename it"
+                )
+            );
+    }
+
     /// <summary>What TORP0076 says of the entity a repository class is named after: where its repository is, or that it is not listed.</summary>
     private static string WayOutOf(ContextDeclaration context, string entity)
     {

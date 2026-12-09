@@ -3,7 +3,7 @@ using System.Linq;
 using Torpor.Generators.Contexts.Binding;
 using Torpor.Generators.Emission;
 
-namespace Torpor.Generators.Contexts.Emission;
+namespace Torpor.Generators.Contexts.Queries.Signatures;
 
 /// <summary>Writes signature criteria through the private session field, independent of user members.</summary>
 internal static class SignatureQueryEmitter
@@ -13,10 +13,10 @@ internal static class SignatureQueryEmitter
         QueryMethod method,
         SignatureQuery plan,
         BoundRepository repository,
-        string name
+        string name,
+        string modifiers
     )
     {
-        var modifiers = method.Modifiers.Length == 0 ? "" : method.Modifiers + " ";
         var isAwaited = plan.Shape is ReturnShape.Single or ReturnShape.Exists;
 
         code.Line($"{modifiers}{(isAwaited ? "async " : "")}partial {method.Signature} =>");

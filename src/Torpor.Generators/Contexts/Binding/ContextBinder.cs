@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
+using Torpor.Generators.Contexts.Queries;
 using Torpor.Generators.Pipeline;
 
 namespace Torpor.Generators.Contexts.Binding;
@@ -12,7 +13,7 @@ namespace Torpor.Generators.Contexts.Binding;
 /// </summary>
 internal static class ContextBinder
 {
-    public static ContextBinding Bind(ContextSelection selection)
+    public static ContextBinding Bind(ContextSelection selection, QueryKinds? kinds = null)
     {
         var declaration = selection.Declaration;
 
@@ -52,12 +53,20 @@ internal static class ContextBinder
             // already fails the build.
             if (aggregate.Entity is { } entity)
             {
-                repositories.Add(BindRepository(selection, aggregate, entity));
+                repositories.Add(
+                    BindRepository(selection, aggregate, entity, kinds ?? QueryKinds.Default)
+                );
             }
         }
 
         findings.AddRange(RepositoryRules.WithoutAggregate(declaration));
         findings.AddRange(RepositoryRules.SetAside(declaration));
+
+        findings.AddRange(
+            repositories.SelectMany(repository =>
+                RepositoryRules.LessAccessibleReplacements(declaration, repository)
+            )
+        );
 
         findings.AddRange(
             repositories
@@ -77,7 +86,8 @@ internal static class ContextBinder
     private static BoundRepository BindRepository(
         ContextSelection selection,
         SelectedAggregate aggregate,
-        ContextEntity entity
+        ContextEntity entity,
+        QueryKinds kinds
     )
     {
         var declaration = aggregate.Declaration;
@@ -91,7 +101,11 @@ internal static class ContextBinder
             declaration,
             entity,
             new RepositorySurface(part, EquatableArray.From(forwarders)),
-            [.. methods.Select(method => method.Kind.Bind(method, selection, entity, forwarders))]
+            [
+                .. methods.Select(method =>
+                    kinds.Of(method.Kind).Bind(method, selection, entity, forwarders)
+                ),
+            ]
         );
     }
 }

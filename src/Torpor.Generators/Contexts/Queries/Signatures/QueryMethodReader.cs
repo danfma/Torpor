@@ -2,10 +2,11 @@ using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Torpor.Generators.Contexts.Reading;
 using Torpor.Generators.Mapping.Reading;
 using Torpor.Generators.Pipeline;
 
-namespace Torpor.Generators.Contexts.Reading;
+namespace Torpor.Generators.Contexts.Queries.Signatures;
 
 /// <summary>
 /// Reads a partial method that is a signature query into a <see cref="QueryMethod"/>: how its
@@ -33,7 +34,7 @@ internal static class QueryMethodReader
     public static QueryMethod Read(
         IMethodSymbol method,
         MethodDeclarationSyntax syntax,
-        IQueryKind kind
+        string kind
     )
     {
         var modifiers = syntax
@@ -64,7 +65,7 @@ internal static class QueryMethodReader
         return new QueryParameter(
             parameter.Name,
             type,
-            ClrIdentity.KeyOf(parameter.Type),
+            OverloadIdentity.ParameterOf(parameter.Type, parameter.RefKind != RefKind.None),
             TypeDisplay.Readable(parameter.Type),
             type == ContextNames.CancellationToken,
             parameter.RefKind != RefKind.None,

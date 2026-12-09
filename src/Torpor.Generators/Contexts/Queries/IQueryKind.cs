@@ -3,14 +3,19 @@ using System.Threading;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Torpor.Generators.Contexts.Binding;
-using Torpor.Generators.Emission;
 
-namespace Torpor.Generators.Contexts;
+namespace Torpor.Generators.Contexts.Queries;
 
-/// <summary>Owns the eligibility, binding and emission policy of one query language.</summary>
+/// <summary>Owns the acceptance, reading and binding policy of one query language.</summary>
+/// <remarks>Strategies are stateless; the cacheable method model stores their value key, never an instance.</remarks>
 internal interface IQueryKind
 {
-    QueryEligibility EligibilityOf(
+    /// <summary>Strategies are stateless; cacheable read models retain only this value key.</summary>
+    string Key { get; }
+
+    bool Recognises(AttributeData attribute);
+
+    bool Accepts(
         IMethodSymbol method,
         MethodDeclarationSyntax syntax,
         CancellationToken cancellation
@@ -23,13 +28,5 @@ internal interface IQueryKind
         ContextSelection selection,
         ContextEntity entity,
         IReadOnlyList<Forwarder> forwarders
-    );
-
-    void Write(
-        CodeWriter code,
-        QueryMethod method,
-        QueryPlan plan,
-        BoundRepository repository,
-        string name
     );
 }
