@@ -19,14 +19,6 @@ public abstract class NativeSqlReturningScenarios
         "SELECT \"id\", \"number\", \"status\", \"notes\", \"placed_at\", \"version\", \"total_amount\", \"total_currency\", \"customer_id\" "
         + "FROM \"orders\" WHERE \"id\" = $1";
 
-    private const string InsertIgnoringConflict =
-        "INSERT INTO orders (id, number, status, notes, placed_at, version, total_amount, total_currency) "
-        + "VALUES ($1, '2026-0042', 'placed', $2, NULL, 0, 99.9, 'BRL') ON CONFLICT (id) DO NOTHING RETURNING id";
-
-    private const string InsertReturningEntity =
-        "INSERT INTO orders (id, number, status, notes, placed_at, version, total_amount, total_currency) "
-        + "VALUES ($1, '2026-0042', 'placed', $2, $3, 0, 99.9, 'BRL') RETURNING *";
-
     private readonly ScenarioDatabase _database;
 
     protected NativeSqlReturningScenarios(ScenarioDatabase database) => _database = database;
@@ -62,10 +54,18 @@ public abstract class NativeSqlReturningScenarios
     [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
-    public async Task AConflictingInsertReturnsNullAndLeavesTheTransactionCommittable(
-        SessionApi api
-    )
+    public async Task AnIgnoredConflictReturnsNullWithoutAbortingTheTransaction(SessionApi api)
     {
+        // Keep InsertIgnoringConflict paired with InsertUnlessPresent: SQL holes become parameters.
+        const string InsertIgnoringConflict =
+            "INSERT INTO orders (id, number, status, notes, placed_at, version, total_amount, total_currency) "
+            + "VALUES ($1, '2026-0042', 'placed', $2, NULL, 0, 99.9, 'BRL') ON CONFLICT (id) DO NOTHING RETURNING id";
+
+        static ISQLQuery InsertUnlessPresent(ISession session, Guid id, string notes) =>
+            session.CreateSQLQuery(
+                $"INSERT INTO orders (id, number, status, notes, placed_at, version, total_amount, total_currency) VALUES ({id}, '2026-0042', 'placed', {notes}, NULL, 0, 99.9, 'BRL') ON CONFLICT (id) DO NOTHING RETURNING id"
+            );
+
         await using var scenario = NpgsqlScenario.Open(_database);
         await using var session = scenario.Factory.OpenSession();
         var id = Guid.NewGuid();
@@ -142,6 +142,29 @@ public abstract class NativeSqlReturningScenarios
     [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
+    public async Task ADeleteOfAnExistingRowReturnsItsId(SessionApi api)
+    {
+        await using var scenario = NpgsqlScenario.Open(_database);
+        await using var session = scenario.Factory.OpenSession();
+        var id = Guid.NewGuid();
+
+        await scenario.Orders.InsertAsync(id, "placed", "deleted by SQL");
+
+        var deleted = await session
+            .CreateSQLQuery($"DELETE FROM orders WHERE id = {id} RETURNING id")
+            .UniqueResult<Guid?>(api);
+
+        await Assert.That(deleted).IsEqualTo(id);
+        await Assert.That(await scenario.Orders.FindAsync(id)).IsNull();
+
+        await Assert
+            .That(scenario.Statements)
+            .IsEqualTo("DELETE FROM orders WHERE id = $1 RETURNING id");
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
     public async Task AnUpdateReturnsANewDtoAndTracksNoEntity(SessionApi api)
     {
         await using var scenario = NpgsqlScenario.Open(_database);
@@ -168,6 +191,8 @@ public abstract class NativeSqlReturningScenarios
         await Assert.That(summary.Notes).IsEqualTo(notes);
         await Assert.That(summary.PlacedAt).IsEqualTo(placedAt);
         await Assert.That(summary.TotalAmount).IsEqualTo(12.5m);
+        await Assert.That(summary.Channel).IsEqualTo(OrderSummary.DefaultChannel);
+        await Assert.That(summary.Lines).IsEqualTo(OrderSummary.UnknownLines);
         await Assert.That(stored).IsNotNull();
         await Assert.That(stored!.Id).IsEqualTo(summary.Id);
         await Assert.That(stored.Number).IsEqualTo(summary.Number.Value);
@@ -176,6 +201,12 @@ public abstract class NativeSqlReturningScenarios
         await Assert.That(stored.PlacedAt).IsEqualTo(summary.PlacedAt);
         await Assert.That(stored.TotalAmount).IsEqualTo(summary.TotalAmount);
         await AssertNotTracked(scenario, session, api, id);
+
+        await Assert
+            .That(scenario.Statements)
+            .IsEqualTo(
+                $"UPDATE orders SET status = 'placed', notes = $1, placed_at = $2, total_amount = $3 WHERE id = $4 RETURNING id, number, status, notes, placed_at, total_amount\n{SelectOrder}"
+            );
     }
 
     [Test]
@@ -188,6 +219,11 @@ public abstract class NativeSqlReturningScenarios
         var id = Guid.NewGuid();
         var notes = "inserted by SQL";
         var placedAt = new DateTimeOffset(2026, 12, 9, 10, 30, 0, TimeSpan.Zero);
+
+        // Keep InsertReturningEntity paired with the query below: SQL holes become parameters.
+        const string InsertReturningEntity =
+            "INSERT INTO orders (id, number, status, notes, placed_at, version, total_amount, total_currency) "
+            + "VALUES ($1, '2026-0042', 'placed', $2, $3, 0, 99.9, 'BRL') RETURNING *";
 
         var order = await session
             .CreateSQLQuery(
@@ -223,9 +259,9 @@ public abstract class NativeSqlReturningScenarios
     }
 
     /// <summary>
-    /// The current rule (ADR-0009 Decision 3) returns a tracked instance unchanged, so a native
-    /// write-and-return leaves stale notes in memory. ADR-0023 slice 2 will decide whether to offer
-    /// a refresh; this scenario does not flush the stale entity.
+    /// ADR-0006 Decision 8 returns a tracked instance unchanged. Unlike a read of the loaded row,
+    /// this native write makes the database diverge from the instance, leaving stale notes in memory;
+    /// whether to offer a refresh is an open question. This scenario does not flush the stale entity.
     /// </summary>
     [Test]
     [Arguments(SessionApi.Sync)]
@@ -259,10 +295,63 @@ public abstract class NativeSqlReturningScenarios
             .IsEqualTo($"{SelectOrder}\nUPDATE orders SET notes = $1 WHERE id = $2 RETURNING *");
     }
 
-    private static ISQLQuery InsertUnlessPresent(ISession session, Guid id, string notes) =>
-        session.CreateSQLQuery(
-            $"INSERT INTO orders (id, number, status, notes, placed_at, version, total_amount, total_currency) VALUES ({id}, '2026-0042', 'placed', {notes}, NULL, 0, 99.9, 'BRL') ON CONFLICT (id) DO NOTHING RETURNING id"
-        );
+    /// <summary>
+    /// A native write must bump the version column (or the entity must use xmin) for optimistic
+    /// concurrency to see it. This flush matches the unchanged counter but updates only the changed
+    /// total, preserving the native-written notes while leaving the tracked notes stale.
+    /// </summary>
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AFlushOfAnotherMemberPreservesTheNativeWrittenNotesDespiteTheStaleInstance(
+        SessionApi api
+    )
+    {
+        await using var scenario = NpgsqlScenario.Open(_database);
+        await using var session = scenario.Factory.OpenSession();
+        var id = Guid.NewGuid();
+        var notes = "changed by SQL";
+        var total = Money.From(12.5m, CurrencyCode.From("BRL"));
+
+        await scenario.Orders.InsertAsync(id, "draft", "stored");
+
+        var loaded = await session.Get<Order, OrderId>(api, OrderId.From(id));
+
+        var returned = await session
+            .CreateSQLQuery($"UPDATE orders SET notes = {notes} WHERE id = {id} RETURNING *")
+            .AddEntity<Order>()
+            .UniqueResult(api);
+
+        await Assert.That(loaded).IsNotNull();
+        await Assert.That(returned).IsSameReferenceAs(loaded);
+        await Assert.That(returned!.Notes).IsEqualTo("stored");
+
+        var afterNativeWrite = await scenario.Orders.FindAsync(id);
+
+        await Assert.That(afterNativeWrite).IsNotNull();
+        await Assert.That(afterNativeWrite!.Notes).IsEqualTo(notes);
+        await Assert.That(afterNativeWrite.Version).IsEqualTo(0);
+
+        loaded!.Reprice(total);
+
+        await session.Flush(api);
+
+        var stored = await scenario.Orders.FindAsync(id);
+
+        await Assert.That(stored).IsNotNull();
+        await Assert.That(stored!.Notes).IsEqualTo(notes);
+        await Assert.That(stored.Version).IsEqualTo(1);
+        await Assert.That(loaded.Notes).IsEqualTo("stored");
+        await Assert.That(stored.TotalAmount).IsEqualTo(total.Amount);
+        await Assert.That(stored.TotalCurrency).IsEqualTo(total.Currency.Value);
+
+        await Assert
+            .That(scenario.Statements)
+            .IsEqualTo(
+                $"{SelectOrder}\nUPDATE orders SET notes = $1 WHERE id = $2 RETURNING *\n"
+                    + "UPDATE \"orders\" SET \"total_amount\" = $1, \"total_currency\" = $2, \"version\" = $3 WHERE \"id\" = $4 AND \"version\" = $5"
+            );
+    }
 
     /// <summary>A later Get sends its select because the projection did not track an entity.</summary>
     private static async Task AssertNotTracked(
