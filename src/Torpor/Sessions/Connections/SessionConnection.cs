@@ -68,8 +68,9 @@ internal abstract class SessionConnection : IDisposable, IAsyncDisposable
     public DbCommand CreateCommand() => Created().CreateCommand();
 
     /// <summary>
-    /// Creates a command and fills it, CPU only: the one place that disposes a command whose
-    /// preparation failed, so no caller leaks it.
+    /// Creates a command and fills it, CPU only, disposing the command if its preparation fails, so
+    /// the caller never leaks it. The lock and criteria paths use it; older paths still write the
+    /// same guard by hand.
     /// </summary>
     /// <typeparam name="TState">What the preparation needs, passed by value so the delegate captures nothing.</typeparam>
     /// <param name="state">What the preparation needs.</param>
