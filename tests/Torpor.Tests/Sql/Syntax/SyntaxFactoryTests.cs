@@ -435,12 +435,12 @@ public sealed class SyntaxFactoryTests
         var select = SelectStatement.From(TableName.From("orders"), [Id], ById);
         var statement = LockingSelectStatement.Of(select, UpdateLock.Create());
 
-        SqlRowLock[] rowLocks =
-        [
+        var rowLocks = new SqlRowLock[]
+        {
             UpdateLock.Create(),
             UpdateLockNoWait.Create(),
             NoKeyUpdateLock.Create(),
-        ];
+        };
 
         await Assert.That(() => statement.Accept(null!)).Throws<ArgumentNullException>();
 

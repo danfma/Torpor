@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Ordering.Domain.Orders;
 using Torpor.Samples.Tests.Orders;
+using Torpor.Samples.Tests.Pages;
 using Torpor.Samples.Tests.Sessions.Fakes;
 using Torpor.Sessions;
 using Torpor.Testing.Sessions;
@@ -169,6 +170,30 @@ public sealed class LockRulesTests
         await Assert.That(scenario.Database.Commands).Count().IsEqualTo(1);
     }
 
+    /// <summary>A null identifier fails as it does for the plain <c>Get</c>, and sends nothing.</summary>
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ANullIdentifierIsRefusedAsByThePlainGet(SessionApi api)
+    {
+        var scenario = new SessionScenario(catalog =>
+            catalog.Add<PagePersistence, Page, string, PageSnapshot>()
+        );
+
+        await using var session = scenario.Factory.OpenSession();
+        await using var transaction = await session.Begin(api);
+
+        await Assert
+            .That(async () => await session.Get<Page, string>(api, null!))
+            .Throws<ArgumentNullException>();
+
+        await Assert
+            .That(async () => await session.Get<Page, string>(api, null!, LockMode.Upgrade))
+            .Throws<ArgumentNullException>();
+
+        await Assert.That(scenario.Database.Commands).IsEmpty();
+    }
+
     /// <summary>The mode is validated before the transaction check and whatever the session's state.</summary>
     [Test]
     [Arguments(SessionApi.Sync)]
@@ -276,7 +301,7 @@ public sealed class LockRulesTests
 
         var disposed = scenario.Database.StatementsDisposed;
 
-        OrderId[] identifiers = [OrderId.From(Guid.NewGuid()), OrderId.From(Id), added.Id];
+        var identifiers = new[] { OrderId.From(Guid.NewGuid()), OrderId.From(Id), added.Id };
 
         foreach (var identifier in identifiers)
         {
@@ -291,7 +316,7 @@ public sealed class LockRulesTests
                 .Throws<OperationCanceledException>();
         }
 
-        Order[] entities = [order!, added, SessionScenario.NewOrder(Guid.NewGuid())];
+        var entities = new[] { order!, added, SessionScenario.NewOrder(Guid.NewGuid()) };
 
         foreach (var entity in entities)
         {

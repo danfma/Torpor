@@ -137,7 +137,7 @@ public sealed class VersionCheckedRowsTests
         await Assert.That(rows.Staging).IsSameReferenceAs(tracker);
     }
 
-    /// <summary>The materializers end their row source when they hand out the result, after the reader closed.</summary>
+    /// <summary>The list and the unique materializers end their row source when they hand out their result.</summary>
     [Test]
     public async Task TheListAndTheUniqueMaterializersThrowTheMismatchFromTheirResult()
     {

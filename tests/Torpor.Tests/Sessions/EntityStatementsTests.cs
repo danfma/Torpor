@@ -1,3 +1,5 @@
+using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Sessions;
 using Torpor.Sql;
@@ -117,6 +119,46 @@ public sealed class EntityStatementsTests
         statements.VerifyLockedRow(UpdateLock.Create());
 
         await Assert.That(dialect.LockingSelects).IsEqualTo(2);
+    }
+
+    /// <summary>
+    /// Every session of a factory shares the statements: threads released together onto a fresh
+    /// instance all get the text that is kept for the lock, round after round.
+    /// </summary>
+    [Test]
+    public async Task ThreadsThatUseALockedStatementFirstTogetherGetTheTextThatIsKept()
+    {
+        const int Racers = 4;
+
+        for (var round = 0; round < 400; round++)
+        {
+            var statements = NewStatements();
+            var texts = new string[Racers];
+            using var start = new Barrier(Racers);
+
+            var racers = Enumerable
+                .Range(0, Racers)
+                .Select(racer => new Thread(() =>
+                {
+                    start.SignalAndWait();
+                    texts[racer] = statements.SelectByIdLocked(UpdateLock.Create());
+                }))
+                .ToArray();
+
+            foreach (var racer in racers)
+            {
+                racer.Start();
+            }
+
+            foreach (var racer in racers)
+            {
+                racer.Join();
+            }
+
+            var kept = statements.SelectByIdLocked(UpdateLock.Create());
+
+            await Assert.That(texts.All(text => ReferenceEquals(text, kept))).IsTrue();
+        }
     }
 
     [Test]

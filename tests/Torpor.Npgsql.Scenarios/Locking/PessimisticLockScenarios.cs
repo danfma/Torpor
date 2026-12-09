@@ -17,7 +17,7 @@ namespace Torpor.Npgsql.Scenarios.Locking;
 /// <summary>
 /// Pessimistic locking (<c>LockMode</c>, ADR-0020) against a real PostgreSQL, with two connections:
 /// the session under test holds a lock in its transaction, and a rival with a short
-/// <c>lock_timeout</c> either succeeds at once or fails with <c>55P03</c>, so no scenario sleeps to
+/// <c>lock_timeout</c> either succeeds without waiting or fails with <c>55P03</c>, so no scenario sleeps to
 /// know which. An account has <c>xmin</c> as its version, a full unique constraint on its code and
 /// a partial unique index on its alias; movements reference it. A suite inherits the scenarios with
 /// <c>[InheritsTests]</c> and supplies the database, so they run under JIT and Native AOT.
@@ -258,7 +258,7 @@ public abstract class PessimisticLockScenarios(ScenarioDatabase database)
 
     /// <summary>
     /// The two strengths against a foreign key (ADR-0020, N1 and N2): under the no-key lock a rival
-    /// inserts a row that references the locked one at once, and cannot update it; under the
+    /// inserts a row that references the locked one without waiting, and cannot update it; under the
     /// exclusive lock the same insert waits.
     /// </summary>
     [Test]
@@ -318,9 +318,10 @@ public abstract class PessimisticLockScenarios(ScenarioDatabase database)
     }
 
     /// <summary>
-    /// Which columns need the stronger lock (N6 and N7), under the same rival: the alias, only in
-    /// a partial unique index, is updated at once like any other column; the code, a full unique
-    /// constraint no foreign key references, waits for the rival.
+    /// Which columns need the stronger lock (N6 and N7), under the same rival and a short
+    /// <c>lock_timeout</c> on the session: the update of the alias, only in a partial unique index,
+    /// does not wait; the update of the code, a full unique constraint no foreign key references,
+    /// waits for the rival and fails.
     /// </summary>
     [Test]
     [Arguments(SessionApi.Sync)]
@@ -417,6 +418,42 @@ public abstract class PessimisticLockScenarios(ScenarioDatabase database)
 
         await Assert.That(await HolderAsync(id)).IsEqualTo("renamed under the lock");
         await Assert.That(await XminAsync(id)).IsEqualTo(account.RowVersion);
+    }
+
+    /// <summary>
+    /// An entity this transaction inserted and then updated holds the version each write returned,
+    /// so its lock finds the row: the verification compares the <c>xmin</c> of the session's own writes.
+    /// </summary>
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AnEntityWrittenInThisTransactionIsLockedWhereItStands(SessionApi api)
+    {
+        var account = new Account(Guid.NewGuid(), "added", UniqueText("code"));
+
+        await using var session = Factory(database.DataSource).OpenSession();
+        var transaction = await session.Begin(api);
+
+        session.Add(account);
+
+        await Assert
+            .That(await session.Get<Account, Guid>(api, account.Id, LockMode.Upgrade))
+            .IsSameReferenceAs(account);
+
+        await session.Flush(api);
+        await session.Lock(api, account, LockMode.UpgradeNoKey);
+
+        account.Rename("renamed");
+        await session.Flush(api);
+
+        await Assert
+            .That(await session.Get<Account, Guid>(api, account.Id, LockMode.Upgrade))
+            .IsSameReferenceAs(account);
+
+        await transaction.Commit(api);
+
+        await Assert.That(await HolderAsync(account.Id)).IsEqualTo("renamed");
+        await Assert.That(await XminAsync(account.Id)).IsEqualTo(account.RowVersion);
     }
 
     /// <summary>A lock is refused where it would be released before the caller sees the row: nothing is sent.</summary>

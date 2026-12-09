@@ -6,9 +6,11 @@ using System.Threading.Tasks;
 using Ordering.Domain.Orders;
 using Ordering.Persistence.Orders;
 using Torpor.Npgsql.Scenarios.RowVersions;
+using Torpor.Samples.Tests.Ledgers;
 using Torpor.Samples.Tests.Orders;
 using Torpor.Samples.Tests.Sessions.Fakes;
 using Torpor.Sessions;
+using Torpor.Sessions.MultiTenancy;
 using Torpor.Sessions.Queries.Criteria;
 using Torpor.Testing.Publishing.RowVersions;
 using Torpor.Testing.Sessions;
@@ -109,15 +111,15 @@ public sealed class LockedCriteriaTests
         await using var transaction = await session.Begin(api);
         var locked = session.Query<Board>().SetLockMode(LockMode.Upgrade);
 
-        ICriteria<Board>[] modified =
-        [
+        var modified = new[]
+        {
             locked.Take(2),
             locked.Skip(1),
             locked.OrderBy(BoardColumns.Title),
             locked.OrderBy(BoardColumns.Title.Desc()),
             locked.Where(BoardColumns.Title.Eq("Roadmap")),
             locked.Fetch(BoardAssociations.Cards),
-        ];
+        };
 
         foreach (var criteria in modified)
         {
@@ -471,7 +473,7 @@ public sealed class LockedCriteriaTests
     [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
-    public async Task AGeneratedVersionIsComparedOverItsWholeRange(SessionApi api)
+    public async Task AGeneratedVersionAboveInt32IsComparedByAllItsBits(SessionApi api)
     {
         var scenario = BoardScenario();
         await using var session = scenario.Factory.OpenSession();
@@ -487,7 +489,7 @@ public sealed class LockedCriteriaTests
 
         await Assert.That(same.Single()).IsSameReferenceAs(board);
 
-        // The same low 31 bits as the tracked version: a comparison through int4 would agree.
+        // The same low 31 bits as the tracked version: a comparison that dropped the high bit would agree.
         scenario.Database.ReturnsRow(BoardRow(BoardVersion - 0x8000_0000));
 
         await Assert
@@ -625,6 +627,31 @@ public sealed class LockedCriteriaTests
             .That(async () => await transaction.Commit(api))
             .Throws<InvalidOperationException>()
             .WithMessageContaining("rollback-only");
+    }
+
+    /// <summary>The tenant predicate stays in the select; the clause follows it and binds nothing more.</summary>
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ATenantScopedCriteriaWritesTheClauseAfterTheTenantPredicate(SessionApi api)
+    {
+        var tenant = Guid.Parse("c0000000-0000-0000-0000-000000000001");
+        var scenario = LedgerScenario.OpenTenant();
+        await using var session = scenario.Factory.OpenSession(TenantIdentifier.From(tenant));
+        await using var transaction = await session.Begin(api);
+
+        scenario.Database.ReturnsNoRow();
+        await List(session.Query<TenantLedger>().Take(3).SetLockMode(LockMode.UpgradeNoKey), api);
+
+        var select = scenario.Database.Commands.Single();
+
+        await Assert
+            .That(select.Sql)
+            .IsEqualTo(
+                "SELECT \"id\", \"tenant_id\" FROM \"tenant_ledgers\" WHERE \"tenant_id\" = $1 LIMIT $2 FOR NO KEY UPDATE"
+            );
+
+        await Assert.That(select.ParameterText).IsEqualTo($"Guid:{tenant} | Int32:3");
     }
 
     [Test]

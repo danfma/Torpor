@@ -19,7 +19,7 @@ namespace Torpor.Samples.Tests.Contract;
 
 /// <summary>
 /// <c>HasRowVersion</c> of generated persistence (ADR-0020): a database-generated version is a
-/// <c>uint</c> compared as one, over its whole range, and an unversioned entity always agrees with
+/// <c>uint</c> compared as one, at the bounds of its range, and an unversioned entity always agrees with
 /// its row. A board has <c>xmin</c>; a page has no version.
 /// </summary>
 public sealed class RowVersionComparisonTests
@@ -47,7 +47,7 @@ public sealed class RowVersionComparisonTests
         await Assert.That(row.TypedReads).IsEqualTo("");
     }
 
-    /// <summary>Each pair has the same low 31 bits or differs by one: a comparison through <c>int</c> or a truncation would agree.</summary>
+    /// <summary>Pairs that differ by one, and pairs with the same low 31 bits, which a comparison that dropped the high bit would take for equal.</summary>
     [Test]
     [Arguments(0u, 1u)]
     [Arguments(1u, 0u)]

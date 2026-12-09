@@ -9,7 +9,7 @@ namespace Torpor.Npgsql.Scenarios.Locking;
 /// The other transactions of a lock scenario: statements sent outside the session under test, on
 /// connections whose <c>lock_timeout</c> is short. A statement that would wait for a lock the
 /// session holds fails with <see cref="LockNotAvailable"/> instead of waiting, and one that does
-/// not wait succeeds at once, so a scenario needs no sleep to tell the two apart.
+/// not wait succeeds, so a scenario needs no sleep to tell the two apart.
 /// </summary>
 internal sealed class LockRival : IAsyncDisposable
 {

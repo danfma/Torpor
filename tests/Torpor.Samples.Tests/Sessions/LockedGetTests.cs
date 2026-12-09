@@ -467,7 +467,7 @@ public sealed class LockedGetTests
             .IsEqualTo(VerifyOrder + ClauseOf(lockMode));
     }
 
-    /// <summary>The factory keeps one text per statement and lock, not one per statement.</summary>
+    /// <summary>One factory sends each mode's clause in both statements: the text of one lock is never sent for another.</summary>
     [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
@@ -475,7 +475,7 @@ public sealed class LockedGetTests
     {
         var scenario = new SessionScenario();
 
-        LockMode[] modes = [LockMode.Upgrade, LockMode.UpgradeNoKey, LockMode.UpgradeNoWait];
+        var modes = new[] { LockMode.Upgrade, LockMode.UpgradeNoKey, LockMode.UpgradeNoWait };
 
         foreach (var lockMode in modes)
         {
@@ -490,15 +490,15 @@ public sealed class LockedGetTests
 
         var sent = scenario.Database.Commands.Select(command => command.Sql);
 
-        string[] expected =
-        [
+        var expected = new[]
+        {
             SelectOrder + " FOR UPDATE",
             VerifyOrder + " FOR UPDATE",
             SelectOrder + " FOR NO KEY UPDATE",
             VerifyOrder + " FOR NO KEY UPDATE",
             SelectOrder + " FOR UPDATE NOWAIT",
             VerifyOrder + " FOR UPDATE NOWAIT",
-        ];
+        };
 
         await Assert.That(string.Join("\n", sent)).IsEqualTo(string.Join("\n", expected));
     }
