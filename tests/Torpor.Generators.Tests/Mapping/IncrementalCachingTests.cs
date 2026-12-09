@@ -11,6 +11,33 @@ namespace Torpor.Generators.Tests.Mapping;
 public sealed class IncrementalCachingTests
 {
     [Test]
+    public async Task UnrelatedEditKeepsMappingWithCriteriaColumnsCached()
+    {
+        var compilation = GeneratorHarness.CompilationAgainst(
+            GeneratorHarness.CompileReferenceAssembly(CriteriaColumnSources.Domain),
+            CriteriaColumnSources.Mappings
+        );
+
+        var edited = compilation.AddSyntaxTrees(
+            CSharpSyntaxTree.ParseText(
+                "namespace Other; public sealed class Unrelated : System.Exception { }",
+                (CSharpParseOptions)compilation.SyntaxTrees.First().Options
+            )
+        );
+
+        var outputs = RunAfterEdit(compilation, edited)
+            .TrackedSteps[MappingPipeline.ResolveStep]
+            .SelectMany(step => step.Outputs)
+            .Where(output => output.Value is MappingResult { Map.EntityName: "Order" })
+            .ToList();
+
+        var map = ((MappingResult)outputs.Single().Value).Map!;
+
+        await Assert.That(map.CriteriaColumns.Count).IsEqualTo(10);
+        await Assert.That(outputs.Single().Reason).IsEqualTo(IncrementalStepRunReason.Cached);
+    }
+
+    [Test]
     public async Task UnrelatedFileDoesNotModifyMapping()
     {
         // A new file changes the compilation, so the semantic transform may re-run (Unchanged)

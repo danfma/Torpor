@@ -1,4 +1,3 @@
-using System.Linq;
 using Torpor.Generators.Emission;
 
 namespace Torpor.Generators.Mapping.Emission;
@@ -17,37 +16,28 @@ internal static class ColumnsEmitter
             code.Line($"namespace {map.Namespace};");
         }
 
-        var visibility =
-            map.EntityIsPublic && map.Columns.All(column => column.ValueIsPublic)
-                ? "public"
-                : "internal";
+        var visibility = map.CriteriaIsPublic ? "public" : "internal";
 
         code.Line("/// <summary>Generated typed physical columns.</summary>");
         code.Line(GeneratedSyntax.Attribute);
         code.Open($"{visibility} static class {map.CriteriaType}");
 
-        // A generated version is not a criteria column (ADR-0016, Decision 3): it cannot be bound as a
-        // uint, and the database defines no ordering on it.
-        foreach (
-            var physical in map.PhysicalColumns.Where(column => !column.Member.IsGeneratedVersion)
-        )
+        foreach (var criteria in map.CriteriaColumns)
         {
-            var column = physical.Column;
-            var name = physical.Member.CriteriaNameOf(column);
-            var type = column.ProviderIsText ? "TextColumn" : "Column";
+            var column = criteria.Column;
 
             var descriptor =
-                $"global::Torpor.Sessions.Queries.Criteria.{type}<{map.EntityType}, {column.CriteriaValueType}>";
+                $"global::Torpor.Sessions.Queries.Criteria.{criteria.DescriptorType}<{map.EntityType}, {criteria.ValueType}>";
 
             var value = column.Conversion is { } conversion
                 ? $"{GeneratedCodeNames.ToProvider}<{conversion.Converter}, {conversion.Domain}, {conversion.Provider}>(value)"
                 : "value";
 
             code.Line($"/// <summary>The {column.ColumnName} column.</summary>");
-            code.Line($"public static readonly {descriptor} {name} =");
+            code.Line($"public static readonly {descriptor} {criteria.Name} =");
 
             code.Line(
-                $"    {descriptor}.Generated({map.PersistenceType}.CriteriaShape, {physical.Ordinal}, static (value, sink) => sink.Add<{column.ProviderType}>({value}));"
+                $"    {descriptor}.Generated({map.PersistenceType}.CriteriaShape, {criteria.Ordinal}, static (value, sink) => sink.Add<{column.ProviderType}>({value}));"
             );
         }
 
@@ -63,6 +53,7 @@ internal static class ColumnsEmitter
         );
 
         code.Close();
+
         return code.ToString();
     }
 }

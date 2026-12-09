@@ -54,6 +54,30 @@ internal sealed record EntityMap(
     /// <summary>The identifier member; the reader requires exactly one (TORP0004).</summary>
     public MemberMap Identity => Members.First(member => member.IsIdentity);
 
+    /// <summary>Whether a public repository may expose the mapped identifier's value type.</summary>
+    public bool IdentifierIsPublic => Identity.Columns[0].ValueIsPublic;
+
+    /// <summary>Whether the generated columns class may expose every mapped value type.</summary>
+    public bool CriteriaIsPublic => EntityIsPublic && Columns.All(column => column.ValueIsPublic);
+
+    /// <summary>
+    /// The descriptors declared by the columns class, in physical ordinal order. A generated
+    /// version has no descriptor: it cannot be bound as uint or ordered (ADR-0016, Decision 3).
+    /// </summary>
+    public EquatableArray<CriteriaColumn> CriteriaColumns =>
+        EquatableArray.From(
+            PhysicalColumns
+                .Where(physical => !physical.Member.IsGeneratedVersion)
+                .Select(CriteriaColumn.Of)
+        );
+
+    /// <summary>The generated version's name and type, kept only to refuse a query with TORP0082.</summary>
+    public CriteriaColumn? NonComparableVersionColumn =>
+        PhysicalColumns.FirstOrDefault(physical => physical.Member.IsGeneratedVersion)
+            is { } version
+            ? CriteriaColumn.Of(version)
+            : null;
+
     /// <summary>The many-to-one members, ordered by their reference index, which is declaration order (ADR-0008).</summary>
     public IEnumerable<MemberMap> References =>
         Members.Where(member => member.IsReference).OrderBy(member => member.Reference!.Index);
