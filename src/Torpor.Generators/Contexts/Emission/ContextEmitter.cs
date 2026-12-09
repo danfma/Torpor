@@ -34,7 +34,7 @@ internal static class ContextEmitter
         foreach (var repository in context.Repositories)
         {
             code.Line(
-                $"private {GeneratedSyntax.Identifier(repository.ClassName)}? {repository.FieldName};"
+                $"private {GeneratedSyntax.Identifier(repository.ClassName)}? {GeneratedSyntax.Identifier(repository.FieldName)};"
             );
         }
 
@@ -83,7 +83,7 @@ internal static class ContextEmitter
     {
         var type = GeneratedSyntax.Identifier(repository.ClassName);
         var property = GeneratedSyntax.Identifier(repository.PropertyName);
-        var field = repository.FieldName;
+        var field = GeneratedSyntax.Identifier(repository.FieldName);
 
         code.Line();
         code.Line($"/// <summary>Gets the repository of {repository.Entity.Name}.</summary>");

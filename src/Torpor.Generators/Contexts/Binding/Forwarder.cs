@@ -25,8 +25,5 @@ internal sealed record Forwarder(
     /// declared in one class.
     /// </summary>
     public bool IsRedeclaredBy(QueryMethod method) =>
-        method.Name == Name
-        && method
-            .Parameters.Select(parameter => parameter.TypeIdentity)
-            .SequenceEqual(Parameters.Select(parameter => parameter.TypeIdentity));
+        RepositoryMember.Of(method).ConflictsWith(this);
 }

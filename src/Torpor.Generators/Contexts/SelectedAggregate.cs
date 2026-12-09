@@ -14,6 +14,8 @@ internal sealed record SelectedAggregate(
     ChildOwner? Owner
 )
 {
+    public RepositoryPart? Part { get; init; }
+
     /// <summary>What the entity's owner owns of it; nothing when no collection owns it.</summary>
     public ChildOwnership Ownership => Owner?.Ownership ?? ChildOwnership.None;
 

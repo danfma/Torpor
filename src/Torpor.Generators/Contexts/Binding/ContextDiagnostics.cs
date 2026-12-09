@@ -132,4 +132,13 @@ internal static class ContextDiagnostics
         DiagnosticSeverity.Error,
         isEnabledByDefault: true
     );
+
+    public static readonly DiagnosticDescriptor NotARepositoryClass = new(
+        "TORP0099",
+        "The repository part cannot be generated",
+        "'{0}.{1}' cannot be a repository: {2}; declare a non-static, non-abstract partial class without a primary constructor and let the generator add its constructor",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
 }

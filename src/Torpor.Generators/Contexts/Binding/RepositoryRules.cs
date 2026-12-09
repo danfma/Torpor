@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
+using Torpor.Generators.Pipeline;
 
 namespace Torpor.Generators.Contexts.Binding;
 
@@ -10,20 +11,30 @@ namespace Torpor.Generators.Contexts.Binding;
 /// </summary>
 internal static class RepositoryRules
 {
-    /// <summary>The accessibilities that let another assembly name a nested class.</summary>
-    private static readonly IReadOnlyCollection<string> VisibleOutside =
-    [
-        "public",
-        "protected",
-        "protected internal",
-    ];
+    public static PipelineDiagnostic? UnsupportedShape(
+        ContextDeclaration context,
+        SelectedAggregate aggregate
+    )
+    {
+        var part = aggregate.Part;
+
+        return part?.ShapeProblem is { } reason
+            ? PipelineDiagnostic.Of(
+                ContextDiagnostics.NotARepositoryClass,
+                part.Class,
+                context.Name,
+                part.Name,
+                reason
+            )
+            : null;
+    }
 
     /// <summary>
     /// TORP0076: a nested class named as a repository, with queries, that is the repository of no
     /// aggregate. When the entity it is named after is listed, its repository has another name,
     /// and the message says which.
     /// </summary>
-    public static IEnumerable<ContextDiagnostic> WithoutAggregate(ContextDeclaration context)
+    public static IEnumerable<PipelineDiagnostic> WithoutAggregate(ContextDeclaration context)
     {
         var repositories = new HashSet<string>(
             context.Aggregates.Select(aggregate => aggregate.RepositoryName)
@@ -32,7 +43,7 @@ internal static class RepositoryRules
         return context
             .Parts.Where(part => !repositories.Contains(part.Name))
             .Select(part =>
-                ContextDiagnostic.Of(
+                PipelineDiagnostic.Of(
                     ContextDiagnostics.RepositoryWithoutAggregate,
                     part.Class,
                     context.Name,
@@ -46,22 +57,20 @@ internal static class RepositoryRules
     /// TORP0098: the user's part of an aggregate's repository can be named from another assembly,
     /// and the entity or its identifier, which every forwarder exposes, cannot.
     /// </summary>
-    public static ContextDiagnostic? TooVisible(
+    public static PipelineDiagnostic? TooVisible(
         ContextDeclaration context,
         SelectedAggregate aggregate
     )
     {
-        var part = context.Parts.FirstOrDefault(candidate =>
-            candidate.Name == aggregate.Declaration.RepositoryName
-        );
+        var part = aggregate.Part;
 
         var isExposed =
             part is not null
             && context.IsVisibleOutsideItsAssembly
-            && VisibleOutside.Contains(part.Accessibility);
+            && part.IsVisibleOutsideItsAssembly;
 
         return isExposed && part is not null && aggregate.Entity is { IsPublic: false } entity
-            ? ContextDiagnostic.Of(
+            ? PipelineDiagnostic.Of(
                 ContextDiagnostics.RepositoryTooVisible,
                 part.Class,
                 context.Name,
@@ -75,17 +84,8 @@ internal static class RepositoryRules
     }
 
     /// <summary>TORP0097, as information: each method of the context's repository parts left aside for an attribute.</summary>
-    public static IEnumerable<ContextDiagnostic> SetAside(ContextDeclaration context) =>
-        context
-            .Parts.SelectMany(part => part.SetAside)
-            .Select(method =>
-                ContextDiagnostic.Of(
-                    ContextDiagnostics.MethodSetAside,
-                    method.Anchor,
-                    method.Name,
-                    method.Attribute
-                )
-            );
+    public static IEnumerable<PipelineDiagnostic> SetAside(ContextDeclaration context) =>
+        context.Parts.SelectMany(part => part.SetAside);
 
     /// <summary>What TORP0076 says of the entity a repository class is named after: where its repository is, or that it is not listed.</summary>
     private static string WayOutOf(ContextDeclaration context, string entity)

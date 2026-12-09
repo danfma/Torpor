@@ -36,52 +36,6 @@ internal static class QueryEmitter
             return;
         }
 
-        var isAwaited = plan.Shape is ReturnShape.Single or ReturnShape.Exists;
-
-        code.Line($"{modifiers}{(isAwaited ? "async " : "")}partial {method.Signature} =>");
-        code.Lines(BodyOf(plan, repository, name).Select(line => "    " + line));
-    }
-
-    /// <summary>
-    /// The criteria calls of a plan. They start from the repository's own session field and not
-    /// from its <c>Query()</c>: a query the binder refused, or a member the user wrote, may have
-    /// taken that name.
-    /// </summary>
-    private static IEnumerable<string> BodyOf(
-        SignatureQuery plan,
-        BoundRepository repository,
-        string name
-    )
-    {
-        var entity = repository.Entity;
-
-        var filters = plan.Filters.Select(filter =>
-            $".Where({entity.ColumnsType}.{filter.Column}.Eq(@{filter.Parameter}))"
-        );
-
-        var criteria =
-            $"this.{repository.SessionField}.Query<{entity.Type}>()" + string.Concat(filters);
-
-        var token = plan.CancellationToken is { } parameter ? "@" + parameter : "";
-
-        var noRow = GeneratedSyntax.Literal(
-            $"{name} found no row, and its return type promises exactly one."
-        );
-
-        return plan.Shape switch
-        {
-            ReturnShape.List => [$"{criteria}.ListAsync({token});"],
-            ReturnShape.Optional => [$"{criteria}.UniqueResultAsync({token});"],
-            ReturnShape.Count => [$"{criteria}.CountAsync({token});"],
-            ReturnShape.Exists =>
-            [
-                $"await {criteria}.CountAsync({token}).ConfigureAwait(false) > 0;",
-            ],
-            _ =>
-            [
-                $"await {criteria}.UniqueResultAsync({token}).ConfigureAwait(false)",
-                $"?? throw new {GeneratedSyntax.InvalidOperationException}({noRow});",
-            ],
-        };
+        method.Kind.Write(code, method, plan, repository, name);
     }
 }

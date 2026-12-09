@@ -10,4 +10,4 @@ internal sealed record SignatureQuery(
     ReturnShape Shape,
     IReadOnlyList<EqualityFilter> Filters,
     string? CancellationToken
-);
+) : QueryPlan;

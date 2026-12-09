@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
+using Torpor.Generators.Pipeline;
 
 namespace Torpor.Generators.Contexts.Binding;
 
@@ -17,7 +18,7 @@ internal static class ContextBinder
 
         if (declaration.Problem is { } problem)
         {
-            var refusal = ContextDiagnostic.Of(
+            var refusal = PipelineDiagnostic.Of(
                 ContextDiagnostics.NotAContextClass,
                 declaration.Class,
                 declaration.Name,
@@ -27,7 +28,7 @@ internal static class ContextBinder
             return new ContextBinding(null, [refusal]);
         }
 
-        var findings = new List<ContextDiagnostic>();
+        var findings = new List<PipelineDiagnostic>();
         var accepted = new List<AggregateDeclaration>();
         var repositories = new List<BoundRepository>();
 
@@ -81,39 +82,16 @@ internal static class ContextBinder
     {
         var declaration = aggregate.Declaration;
 
-        var part = selection.Declaration.Parts.FirstOrDefault(candidate =>
-            candidate.Name == declaration.RepositoryName
-        );
+        var part = aggregate.Part;
 
         var methods = part?.Methods ?? default;
         var forwarders = RepositoryForwarders.Of(entity, aggregate.Ownership);
-        var queries = new SignatureQueryBinder(selection, entity, forwarders);
 
         return new BoundRepository(
-            declaration.RepositoryName,
-            declaration.PropertyName,
-            declaration.FieldName,
+            declaration,
             entity,
-            part?.Accessibility,
-            SessionFieldOf(part),
-            methods.All(method => method.Name != ContextNames.SessionProperty),
-            [.. forwarders.Where(forwarder => !methods.Any(forwarder.IsRedeclaredBy))],
-            [.. methods.Select(queries.Bind)]
+            new RepositorySurface(part, EquatableArray.From(forwarders)),
+            [.. methods.Select(method => method.Kind.Bind(method, selection, entity, forwarders))]
         );
-    }
-
-    /// <summary>
-    /// The name of the private field that holds a repository's session: every generated body
-    /// goes through it, so it must be a name no member of the user's part has, whether a member
-    /// written by hand or a query the binder refuses.
-    /// </summary>
-    private static string SessionFieldOf(RepositoryPart? part)
-    {
-        var taken = new HashSet<string>(part?.MemberNames ?? default);
-
-        return Enumerable
-            .Range(1, int.MaxValue)
-            .Select(attempt => attempt == 1 ? "_session" : $"_session{attempt}")
-            .First(name => !taken.Contains(name));
     }
 }

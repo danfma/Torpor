@@ -30,7 +30,11 @@ internal static class QueryMethodReader
             | SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier
     );
 
-    public static QueryMethod Read(IMethodSymbol method, MethodDeclarationSyntax syntax)
+    public static QueryMethod Read(
+        IMethodSymbol method,
+        MethodDeclarationSyntax syntax,
+        IQueryKind kind
+    )
     {
         var modifiers = syntax
             .Modifiers.Where(modifier => !modifier.IsKind(SyntaxKind.PartialKeyword))
@@ -48,7 +52,8 @@ internal static class QueryMethodReader
             method.RefKind != RefKind.None,
             ReturnOf(method.ReturnType, syntax.ReturnType),
             EquatableArray.From(parameters),
-            SourceAnchor.Of(syntax.Identifier)
+            SourceAnchor.Of(syntax.Identifier),
+            kind
         );
     }
 

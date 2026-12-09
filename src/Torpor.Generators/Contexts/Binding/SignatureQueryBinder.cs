@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Torpor.Generators.Pipeline;
 
 namespace Torpor.Generators.Contexts.Binding;
 
@@ -51,7 +52,7 @@ internal sealed class SignatureQueryBinder
                     )
                     .FirstOrDefault(),
             static method =>
-                method.Name == ContextNames.SessionProperty
+                RepositorySurface.IsSessionName(method.Name)
                     ? $"it has the name of the generated property '{ContextNames.SessionProperty}'"
                     : null,
         ];
@@ -65,7 +66,7 @@ internal sealed class SignatureQueryBinder
             .Select((parameter, index) => RefusalOf(method, parameter, values.Take(index)))
             .Prepend(ResultRefusalOf(method))
             .Prepend(DeclarationRefusalOf(method))
-            .OfType<ContextDiagnostic>()
+            .OfType<PipelineDiagnostic>()
             .ToList();
 
         if (refusals.Count > 0)
@@ -95,12 +96,12 @@ internal sealed class SignatureQueryBinder
         _entity.ColumnsNamed(parameter.Name) is { Count: 1 } columns ? columns[0] : null;
 
     /// <summary>TORP0077: the first rule of a repository query the declaration breaks.</summary>
-    private ContextDiagnostic? DeclarationRefusalOf(QueryMethod method) =>
+    private PipelineDiagnostic? DeclarationRefusalOf(QueryMethod method) =>
         _declarationRules
             .Select(rule => rule(method))
             .OfType<string>()
             .Select(reason =>
-                ContextDiagnostic.Of(
+                PipelineDiagnostic.Of(
                     ContextDiagnostics.NotARepositoryQuery,
                     method.Identifier,
                     method.Name,
@@ -110,7 +111,7 @@ internal sealed class SignatureQueryBinder
             .FirstOrDefault();
 
     /// <summary>TORP0078 and TORP0079: the return type is one a signature query produces, of the repository's entity.</summary>
-    private ContextDiagnostic? ResultRefusalOf(QueryMethod method)
+    private PipelineDiagnostic? ResultRefusalOf(QueryMethod method)
     {
         var result = method.Return;
         var entity = _entity.Name;
@@ -130,7 +131,7 @@ internal sealed class SignatureQueryBinder
 
         if (returnsItsEntity)
         {
-            return ContextDiagnostic.Of(
+            return PipelineDiagnostic.Of(
                 ContextDiagnostics.UnsupportedQueryResult,
                 result.Type,
                 method.Name,
@@ -144,7 +145,7 @@ internal sealed class SignatureQueryBinder
 
         if (returnsAnotherEntity && result.RowName is { } rows)
         {
-            return ContextDiagnostic.Of(
+            return PipelineDiagnostic.Of(
                 ContextDiagnostics.ResultOfAnotherEntity,
                 result.Type,
                 method.Name,
@@ -153,7 +154,7 @@ internal sealed class SignatureQueryBinder
             );
         }
 
-        return ContextDiagnostic.Of(
+        return PipelineDiagnostic.Of(
             ContextDiagnostics.UnsupportedQueryResult,
             result.Type,
             method.Name,
@@ -167,7 +168,7 @@ internal sealed class SignatureQueryBinder
     /// member, more than one, or the member a parameter before it names (TORP0080); the member
     /// cannot be compared (TORP0082); its type does not compare with the member's (TORP0081).
     /// </summary>
-    private ContextDiagnostic? RefusalOf(
+    private PipelineDiagnostic? RefusalOf(
         QueryMethod method,
         QueryParameter parameter,
         IEnumerable<QueryParameter> before
@@ -209,7 +210,7 @@ internal sealed class SignatureQueryBinder
 
         if (!column.IsComparable)
         {
-            return ContextDiagnostic.Of(
+            return PipelineDiagnostic.Of(
                 ContextDiagnostics.MemberCannotBeCompared,
                 parameter.Span,
                 $"Parameter '{parameter.Name}'",
@@ -227,7 +228,7 @@ internal sealed class SignatureQueryBinder
 
         return compares
             ? null
-            : ContextDiagnostic.Of(
+            : PipelineDiagnostic.Of(
                 ContextDiagnostics.ParameterTypeDoesNotCompare,
                 parameter.Span,
                 parameter.Name,
@@ -239,7 +240,7 @@ internal sealed class SignatureQueryBinder
     }
 
     /// <summary>TORP0080: the parameter does not name exactly one member that no other parameter names.</summary>
-    private ContextDiagnostic NoSingleMember(
+    private PipelineDiagnostic NoSingleMember(
         QueryMethod method,
         QueryParameter parameter,
         string reason
@@ -249,7 +250,7 @@ internal sealed class SignatureQueryBinder
             .Columns.Where(candidate => candidate.IsComparable)
             .Select(candidate => candidate.Name);
 
-        return ContextDiagnostic.Of(
+        return PipelineDiagnostic.Of(
             ContextDiagnostics.ParameterMatchesNoMember,
             parameter.Span,
             parameter.Name,

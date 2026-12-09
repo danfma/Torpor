@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Torpor.Generators.Pipeline;
 
 namespace Torpor.Generators.Contexts.Binding;
 
@@ -8,6 +9,6 @@ namespace Torpor.Generators.Contexts.Binding;
 /// </summary>
 internal sealed record BoundQuery(
     QueryMethod Method,
-    SignatureQuery? Plan,
-    IReadOnlyList<ContextDiagnostic> Refusals
+    QueryPlan? Plan,
+    IReadOnlyList<PipelineDiagnostic> Refusals
 );

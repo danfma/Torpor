@@ -79,3 +79,4 @@ TORP0082 | Torpor.Context | Error | The member cannot be compared
 TORP0096 | Torpor.Context | Error | The name given to an aggregate's repository cannot be used
 TORP0097 | Torpor.Context | Info | The partial method is not read as a signature query
 TORP0098 | Torpor.Context | Error | The repository part is more accessible than what it exposes
+TORP0099 | Torpor.Context | Error | The repository part cannot coexist with generated code

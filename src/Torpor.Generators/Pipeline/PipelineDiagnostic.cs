@@ -5,14 +5,15 @@ using Microsoft.CodeAnalysis.Text;
 namespace Torpor.Generators.Pipeline;
 
 /// <summary>
-/// A diagnostic without Roslyn objects (no <see cref="Location"/>, no syntax), so it can travel
-/// through the cached pipeline and still compare by value. A blocking diagnostic rejects the
-/// mapping it belongs to; a non-blocking one is only reported, and the mapping still generates.
+/// A value-equal diagnostic. Mapping and projection outputs retain a source span located through
+/// the compilation. Context outputs instead retain a tree anchor, so pragma suppression works
+/// without combining their outputs with the compilation.
 /// </summary>
 internal sealed record PipelineDiagnostic(
     DiagnosticDescriptor Descriptor,
     SourceSpan? Span,
-    EquatableArray<string> Arguments
+    EquatableArray<string> Arguments,
+    SourceAnchor? Anchor = null
 )
 {
     /// <summary>Custom tag of a rule whose diagnostics are reported but never reject a mapping.</summary>
@@ -24,9 +25,21 @@ internal sealed record PipelineDiagnostic(
     public Diagnostic ToDiagnostic(SourceLocator locator) =>
         Diagnostic.Create(
             Descriptor,
-            Span is { } span ? locator.LocationOf(span) : null,
+            Anchor?.Location ?? (Span is { } span ? locator.LocationOf(span) : null),
             [.. Arguments]
         );
+
+    public Diagnostic ToDiagnostic() =>
+        Diagnostic.Create(Descriptor, Anchor?.Location, [.. Arguments]);
+
+    /// <summary>Relocates a projection finding to the context method's return type.</summary>
+    public PipelineDiagnostic At(SourceAnchor anchor) => this with { Span = null, Anchor = anchor };
+
+    public static PipelineDiagnostic Of(
+        DiagnosticDescriptor descriptor,
+        SourceAnchor anchor,
+        params string[] arguments
+    ) => new(descriptor, null, EquatableArray.From(arguments), anchor);
 }
 
 /// <summary>

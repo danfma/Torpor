@@ -11,7 +11,7 @@ namespace Torpor.Generators.Contexts;
 internal sealed record ContextOutput(
     string HintName,
     string? Source,
-    EquatableArray<ContextDiagnostic> Diagnostics
+    EquatableArray<PipelineDiagnostic> Diagnostics
 )
 {
     /// <summary>Binds a context to the entities selected for it and emits what the binding allows.</summary>

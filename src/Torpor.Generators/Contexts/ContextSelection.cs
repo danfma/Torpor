@@ -30,7 +30,12 @@ internal sealed record ContextSelection(
         }
 
         var aggregates = declaration.Aggregates.Select(aggregate =>
-            AggregateOf(aggregate, byIdentity, known)
+            AggregateOf(aggregate, byIdentity, known) with
+            {
+                Part = declaration.Parts.FirstOrDefault(part =>
+                    part.Name == aggregate.RepositoryName
+                ),
+            }
         );
 
         var mappedRows = declaration

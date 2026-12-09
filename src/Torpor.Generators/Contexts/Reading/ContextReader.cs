@@ -20,8 +20,6 @@ namespace Torpor.Generators.Contexts.Reading;
 /// </summary>
 internal static class ContextReader
 {
-    private const string AttributeSuffix = "Attribute";
-
     private static readonly SymbolDisplayFormat ContainerFormat = new(
         genericsOptions: SymbolDisplayGenericsOptions.IncludeTypeParameters,
         miscellaneousOptions: SymbolDisplayMiscellaneousOptions.EscapeKeywordIdentifiers
@@ -64,11 +62,16 @@ internal static class ContextReader
             EquatableArray.From(ContextClassRules.ContainersOf(symbol).Select(HeaderOf)),
             symbol.Name,
             ContextHintName.Of(symbol),
-            ContextClassRules.ContainersOf(symbol).Append(symbol).All(IsVisibleOutsideItsAssembly),
+            ContextClassRules
+                .ContainersOf(symbol)
+                .Append(symbol)
+                .All(type => DeclarationVisibility.IsVisibleOutside(type.DeclaredAccessibility)),
             ContextClassRules.ProblemOf(symbol, cancellation),
             SourceAnchor.Of(declaration.Identifier),
             EquatableArray.From(aggregates),
-            EquatableArray.From(PartsOf(symbol, aggregates, cancellation))
+            EquatableArray.From(
+                PartsOf(symbol, aggregates, context.SemanticModel.Compilation, cancellation)
+            )
         );
     }
 
@@ -121,6 +124,11 @@ internal static class ContextReader
 
         var entity = (ITypeSymbol)attribute.ConstructorArguments[0].Value!;
 
+        if (!Binds(entity, allowUnboundGeneric: true))
+        {
+            return null;
+        }
+
         return new AggregateDeclaration(
             ClrIdentity.KeyOf(entity),
             entity.Name,
@@ -163,6 +171,7 @@ internal static class ContextReader
     private static IEnumerable<RepositoryPart> PartsOf(
         INamedTypeSymbol symbol,
         List<AggregateDeclaration> aggregates,
+        Compilation compilation,
         CancellationToken cancellation
     )
     {
@@ -184,7 +193,26 @@ internal static class ContextReader
                 continue;
             }
 
-            var methods = QueriesOf(nested, cancellation);
+            var candidates = CandidatesOf(nested, cancellation)
+                .Select(candidate =>
+                    (
+                        candidate.Method,
+                        candidate.Syntax,
+                        Eligibility: QueryKinds.EligibilityOf(
+                            candidate.Method,
+                            candidate.Syntax,
+                            cancellation
+                        )
+                    )
+                )
+                .ToList();
+
+            var methods = candidates
+                .Where(candidate => candidate.Eligibility.Kind is not null)
+                .Select(candidate =>
+                    candidate.Eligibility.Kind!.Read(candidate.Method, candidate.Syntax)
+                )
+                .ToList();
 
             if (!isARepository && methods.Count == 0)
             {
@@ -200,57 +228,17 @@ internal static class ContextReader
                 SyntaxFacts.GetText(nested.DeclaredAccessibility),
                 SourceAnchor.Of(first.Identifier),
                 EquatableArray.From(methods),
-                EquatableArray.From(SetAsideOf(nested, cancellation)),
                 EquatableArray.From(
-                    nested.MemberNames.OrderBy(name => name, StringComparer.Ordinal)
-                )
+                    candidates
+                        .Select(candidate => candidate.Eligibility.SetAside)
+                        .OfType<PipelineDiagnostic>()
+                ),
+                EquatableArray.From(MembersOf(nested, compilation)),
+                RepositoryShape.ProblemOf(nested, cancellation),
+                DeclarationVisibility.IsVisibleOutside(nested.DeclaredAccessibility)
             );
         }
     }
-
-    /// <summary>The partial methods of a class that are signature queries, in source order.</summary>
-    private static List<QueryMethod> QueriesOf(
-        INamedTypeSymbol type,
-        CancellationToken cancellation
-    ) =>
-        [
-            .. CandidatesOf(type, cancellation)
-                .Where(candidate => candidate.Method.GetAttributes().All(IsInert))
-                .Select(candidate => QueryMethodReader.Read(candidate.Method, candidate.Syntax)),
-        ];
-
-    /// <summary>
-    /// The partial methods of a class that would be signature queries but for an attribute that
-    /// is not inert and that the compiler found: each with the first such attribute. A method
-    /// whose only other attributes are names the compiler could not find is left to the compiler.
-    /// </summary>
-    private static List<SetAsideMethod> SetAsideOf(
-        INamedTypeSymbol type,
-        CancellationToken cancellation
-    ) =>
-        [
-            .. CandidatesOf(type, cancellation)
-                .Select(candidate =>
-                    (
-                        candidate.Method,
-                        Attribute: candidate
-                            .Method.GetAttributes()
-                            .FirstOrDefault(attribute =>
-                                !IsInert(attribute)
-                                && attribute.AttributeClass is { TypeKind: not TypeKind.Error }
-                                && attribute.ApplicationSyntaxReference is not null
-                            )
-                    )
-                )
-                .Where(candidate => candidate.Attribute is not null)
-                .Select(candidate => new SetAsideMethod(
-                    candidate.Method.Name,
-                    NameOf(candidate.Attribute!.AttributeClass!),
-                    SourceAnchor.Of(
-                        candidate.Attribute.ApplicationSyntaxReference!.GetSyntax(cancellation)
-                    )
-                )),
-        ];
 
     /// <summary>
     /// The partial methods without an implementation that the generator could implement
@@ -293,49 +281,22 @@ internal static class ContextReader
             .OrderBy(candidate => candidate.Syntax.SyntaxTree.FilePath, StringComparer.Ordinal)
             .ThenBy(candidate => candidate.Syntax.SpanStart);
 
-    /// <summary>An attribute as it is usually written: its class name without the <c>Attribute</c> suffix.</summary>
-    private static string NameOf(INamedTypeSymbol attribute) =>
-        attribute.Name.EndsWith(AttributeSuffix, StringComparison.Ordinal)
-        && attribute.Name.Length > AttributeSuffix.Length
-            ? attribute.Name.Substring(0, attribute.Name.Length - AttributeSuffix.Length)
-            : attribute.Name;
-
-    /// <summary>Whether a type can be named from another assembly, as far as its own declaration says.</summary>
-    private static bool IsVisibleOutsideItsAssembly(INamedTypeSymbol type) =>
-        type.DeclaredAccessibility
-            is Accessibility.Public
-                or Accessibility.Protected
-                or Accessibility.ProtectedOrInternal;
-
-    /// <summary>Whether an attribute says nothing of who implements the method it is on.</summary>
-    private static bool IsInert(AttributeData attribute)
-    {
-        if (attribute.AttributeClass is not { TypeKind: not TypeKind.Error } type)
-        {
-            return false;
-        }
-
-        var declaredIn = type.ContainingNamespace.ToDisplayString();
-
-        return ContextNames.InertAttributes.Contains(ClrIdentity.MetadataNameOf(type))
-            || ContextNames.InertNamespaces.Any(inert =>
-                declaredIn == inert || declaredIn.StartsWith(inert + ".", StringComparison.Ordinal)
-            );
-    }
-
     /// <summary>
     /// Whether a type is one the compiler bound, at every level: no name it could not resolve and
     /// no generic left unbound (<c>ValueTask&lt;&gt;</c>).
     /// </summary>
-    private static bool Binds(ITypeSymbol type) =>
+    private static bool Binds(ITypeSymbol type, bool allowUnboundGeneric = false) =>
         type switch
         {
             { TypeKind: TypeKind.Error } => false,
-            IArrayTypeSymbol array => Binds(array.ElementType),
-            IPointerTypeSymbol pointer => Binds(pointer.PointedAtType),
+            IArrayTypeSymbol array => Binds(array.ElementType, allowUnboundGeneric),
+            IPointerTypeSymbol pointer => Binds(pointer.PointedAtType, allowUnboundGeneric),
+            INamedTypeSymbol { IsUnboundGenericType: true } when allowUnboundGeneric => true,
             INamedTypeSymbol named => !named.IsUnboundGenericType
-                && named.TypeArguments.All(Binds)
-                && (named.ContainingType is null || Binds(named.ContainingType)),
+                && named.TypeArguments.All(argument => Binds(argument, allowUnboundGeneric))
+                && (
+                    named.ContainingType is null || Binds(named.ContainingType, allowUnboundGeneric)
+                ),
             _ => true,
         };
 
@@ -347,4 +308,31 @@ internal static class ContextReader
             .DeclaringSyntaxReferences.Select(reference => reference.GetSyntax(cancellation))
             .OrderBy(syntax => syntax.SyntaxTree.FilePath, StringComparer.Ordinal)
             .ThenBy(syntax => syntax.SpanStart);
+
+    /// <summary>Own members, including nested types, and the members inherited from every base.</summary>
+    private static IEnumerable<RepositoryMember> MembersOf(
+        INamedTypeSymbol type,
+        Compilation compilation
+    ) =>
+        DeclaredAndInheritedMembersOf(type)
+            .Where(member => compilation.IsSymbolAccessibleWithin(member, type))
+            .OrderBy(member => member.Name, StringComparer.Ordinal)
+            .Select(member =>
+                member is IMethodSymbol method
+                    ? new RepositoryMember(
+                        method.Name,
+                        EquatableArray.From(
+                            method.Parameters.Select(parameter =>
+                                (parameter.RefKind == RefKind.None ? "" : "&")
+                                + ClrIdentity.KeyOf(parameter.Type)
+                            )
+                        ),
+                        method.IsGenericMethod
+                    )
+                    : new RepositoryMember(member.Name, null, false)
+            );
+
+    private static IEnumerable<ISymbol> DeclaredAndInheritedMembersOf(INamedTypeSymbol type) =>
+        type.GetMembers()
+            .Concat(type.BaseType is { } parent ? DeclaredAndInheritedMembersOf(parent) : []);
 }
