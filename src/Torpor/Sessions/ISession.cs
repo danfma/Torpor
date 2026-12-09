@@ -24,13 +24,15 @@ namespace Torpor.Sessions;
 /// <para>
 /// The connection is opened on first use and released by <see cref="IDisposable.Dispose"/> or
 /// <see cref="IAsyncDisposable.DisposeAsync"/>. Any member called after that throws
-/// <see cref="ObjectDisposedException"/>.
+/// <see cref="ObjectDisposedException"/>, except for lifecycle and policy getters.
 /// </para>
 /// <para>
 /// After a transaction of the session rolls back (an explicit rollback, or disposing it without a
-/// commit), or a commit or rollback fails with an unknown outcome, the session must be discarded:
-/// its snapshots may describe writes the database does not hold, so every member except dispose
-/// throws <see cref="InvalidOperationException"/>.
+/// commit), or a commit or rollback fails with an unknown outcome, its state is
+/// <see cref="SessionState.Faulted"/> and the session must be discarded:
+/// its snapshots may describe writes the database does not hold, so operations except dispose
+/// throw <see cref="InvalidOperationException"/>. Reading <see cref="State"/> or
+/// <see cref="FlushMode"/> never throws.
 /// </para>
 /// <para>
 /// A session opened with <see cref="SessionFactory.WithOptions"/> over a connection and a
@@ -38,7 +40,8 @@ namespace Torpor.Sessions;
 /// Torpor never opens, closes, commits, rolls back or disposes either, and
 /// <see cref="BeginTransaction"/> throws. Disposing the session never writes: call
 /// <see cref="Flush"/> before the application commits. After a failed flush or a failed driver call
-/// inside it, the session must be discarded and the application must roll back. Only a usage error
+/// inside it, its state is <see cref="SessionState.Faulted"/>, the session must be discarded and
+/// the application must roll back. Only a usage error
 /// leaves it usable, and, for a read, a client-side failure before the driver call (preparing,
 /// binding, a converter) or a hydration failure. Any failure in a flush's write phase, and any
 /// failed driver call of a read, discards it.
@@ -48,7 +51,8 @@ namespace Torpor.Sessions;
 /// (the server ended it, or the network failed), every operation that needs it, a
 /// <see cref="Get{TEntity, TId}(TId)"/> that misses the identity map, a flush with pending writes or
 /// <see cref="BeginTransaction"/>, throws <see cref="InvalidOperationException"/> before any I/O.
-/// The session is not discarded: identity-map hits and <see cref="Add{TEntity}"/> keep working,
+/// The lost connection alone does not change <see cref="State"/> to <see cref="SessionState.Faulted"/>:
+/// identity-map hits and <see cref="Add{TEntity}"/> keep working,
 /// and a refused write stays pending. Dispose it and open a new one to reach the database again.
 /// </para>
 /// <para>
@@ -62,6 +66,9 @@ namespace Torpor.Sessions;
 /// </remarks>
 public interface ISession : IDisposable, IAsyncDisposable
 {
+    /// <summary>Gets the lifecycle state. Reading it never throws, including after disposal.</summary>
+    SessionState State { get; }
+
     /// <summary>Gets the fixed tenant, or null for a global-only session.</summary>
     MultiTenancy.TenantIdentifier? TenantIdentifier { get; }
 
@@ -77,6 +84,13 @@ public interface ISession : IDisposable, IAsyncDisposable
     /// <exception cref="InvalidOperationException">Set on a session that must be discarded.</exception>
     /// <exception cref="ObjectDisposedException">Set on a disposed session.</exception>
     FlushMode FlushMode { get; set; }
+
+    /// <summary>Tells whether flushing now would write an insert, update or delete.</summary>
+    /// <remarks>Inspects snapshots and collection cascades without I/O or changes to tracking.</remarks>
+    /// <returns>Whether the session has unsaved writes.</returns>
+    /// <exception cref="InvalidOperationException">The session is faulted and must be discarded.</exception>
+    /// <exception cref="ObjectDisposedException">The session has been disposed.</exception>
+    bool IsDirty();
 
     /// <summary>
     /// Gets an entity by its identifier: from the identity map when it is tracked, otherwise from

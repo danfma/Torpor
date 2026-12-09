@@ -13,6 +13,9 @@ internal interface ICascadeMembers<in TChild>
     /// <returns>Untracked, present or removed.</returns>
     EntityStanding StandingOf(TChild entity);
 
+    /// <summary>Pure tenant membership verification; never assigns ownership.</summary>
+    bool HasValidMembership(TChild entity);
+
     /// <summary>Verifies an instance's tenant ownership without ever assigning it.</summary>
     /// <param name="entity">The instance.</param>
     /// <param name="operation">The membership operation of <see cref="TenantOperations"/> a refusal names.</param>

@@ -40,7 +40,7 @@ internal struct OwnerLinks
     {
         linked = OwnerOf(index);
 
-        if (linked is not null && !ReferenceEquals(linked, owner))
+        if (CollectionMembership.IsAnotherOwner(linked, owner))
         {
             return false;
         }

@@ -50,7 +50,7 @@ public sealed class AssociationLoaders : ICollectionLoaders
             associations.OneToMany.Length == 0 ? [] : new object?[associations.OneToMany.Length];
     }
 
-    /// <summary>Gets whether the entity type has collection edges: the session's pass over its entities is needed.</summary>
+    /// <summary>Gets whether the entity type has collection edges that its collection visitor must walk.</summary>
     internal bool HasCollections => _collections.Length > 0;
 
     /// <summary>Gets the edges these loaders serve, against which a fetch descriptor is validated.</summary>

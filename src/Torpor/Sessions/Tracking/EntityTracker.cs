@@ -23,7 +23,7 @@ namespace Torpor.Sessions.Tracking;
 /// After the first write, it calls <see cref="HasWrite"/> to learn, before executing anything,
 /// whether that write is the only one.
 /// </remarks>
-internal abstract class EntityTracker
+internal abstract class EntityTracker : ICollectionOwnership
 {
     /// <summary>
     /// Initializes the tracker with its place in a flush.
@@ -139,12 +139,21 @@ internal abstract class EntityTracker
     /// <summary>Verifies every live entry once, including entries a cascade admitted.</summary>
     public virtual void VerifyOwnership() { }
 
+    /// <summary>Queries ownership refusals without advancing the flush's verification cursor.</summary>
+    public virtual bool RefusesOwnership() => false;
+
+    /// <summary>Verifies ownership through the given entry count, advancing only the flush's cursor.</summary>
+    public virtual void VerifyOwnershipThrough(int count) { }
+
     /// <summary>
-    /// Visits every entity of the type that is new, loaded or marked for deletion, handing each
-    /// the pass's value for it, with which it visits its collection fields (ADR-0009, Decision 5).
+    /// Visits loaded entities for pure collection inspection, handing each
+    /// the visitor's value for it, with which it visits its collection fields (ADR-0009, Decision 5).
     /// </summary>
-    /// <param name="pass">The session's pass.</param>
-    /// <exception cref="InvalidOperationException">The identifier of a loaded or removed entity was altered.</exception>
+    /// <param name="visitor">The visitor the entities hand their collections to.</param>
+    public virtual void CascadeCollections(ICollectionVisitor visitor) { }
+
+    /// <summary>Runs the sealed write pass, separately from the inspection visitor's callbacks.</summary>
+    /// <exception cref="InvalidOperationException">The identifier of a removed entity was altered.</exception>
     public virtual void CascadeCollections(CollectionCascadePass pass) { }
 
     /// <summary>Re-captures the snapshot of every entry the flush wrote.</summary>
@@ -242,7 +251,7 @@ internal abstract class EntityTracker<TEntity>
     /// was never inserted.
     /// </summary>
     /// <param name="entity">The forgotten entity.</param>
-    /// <param name="pass">The session's pass.</param>
+    /// <param name="pass">The write pass that cancels the forgotten entity's children.</param>
     public abstract void CascadeForgotten(TEntity entity, CollectionCascadePass pass);
 
     /// <summary>Tells where an instance stands with this tracker, for a collection cascade.</summary>
@@ -260,6 +269,9 @@ internal abstract class EntityTracker<TEntity>
 
     /// <summary>Verifies collection ownership without admitting or filling the member.</summary>
     public abstract void EnsureMembership(TEntity entity, string operation);
+
+    /// <summary>Queries tenant membership without assigning ownership or tracking the entity.</summary>
+    public abstract bool HasValidMembership(TEntity entity);
 
     /// <inheritdoc />
     public abstract object? OwnerOf(TEntity entity);
@@ -918,8 +930,16 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
         return StandingAt(index);
     }
 
-    public override void EnsureMembership(TEntity entity, string operation) =>
-        _ownership.Ensure(entity, TenantAssignment.Verify, operation);
+    /// <inheritdoc />
+    public override bool HasValidMembership(TEntity entity) => _ownership.IsOwned(entity);
+
+    public override void EnsureMembership(TEntity entity, string operation)
+    {
+        if (CollectionMembership.RefusesTenant(entity, this))
+        {
+            _ownership.Ensure(entity, TenantAssignment.Verify, operation);
+        }
+    }
 
     public override object? OwnerOf(TEntity entity) =>
         TryFindTracked(entity, out var index) ? _links.OwnerOf(index) : null;
@@ -1053,7 +1073,26 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
 
     public override void VerifyOwnership() => VerifyOwnershipThrough(_entries.Count);
 
-    private void VerifyOwnershipThrough(int count)
+    public override bool RefusesOwnership()
+    {
+        if (!_ownership.HasTenantPredicate)
+        {
+            return false;
+        }
+
+        for (var index = 0; index < _entries.Count; index++)
+        {
+            if (RefusesOwnershipAt(index))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <inheritdoc />
+    public override void VerifyOwnershipThrough(int count)
     {
         if (!_ownership.HasTenantPredicate)
         {
@@ -1062,12 +1101,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
 
         for (; _verifiedEntries < count; _verifiedEntries++)
         {
-            if (
-                _entries.StateAt(_verifiedEntries)
-                is EntryState.New
-                    or EntryState.Loaded
-                    or EntryState.Removed
-            )
+            if (RefusesOwnershipAt(_verifiedEntries))
             {
                 _ownership.Ensure(
                     _entries.EntityAt(_verifiedEntries),
@@ -1078,8 +1112,34 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
         }
     }
 
+    private bool RefusesOwnershipAt(int index) =>
+        _entries.StateAt(index) is EntryState.New or EntryState.Loaded or EntryState.Removed
+        && !HasValidMembership(_entries.EntityAt(index));
+
+    public override void CascadeCollections(ICollectionVisitor visitor)
+    {
+        for (var index = 0; index < _entries.Count && !visitor.IsComplete; index++)
+        {
+            var state = _entries.StateAt(index);
+
+            if (state != EntryState.Loaded)
+            {
+                continue;
+            }
+
+            var entity = _entries.EntityAt(index);
+
+            TPersistence.CascadeCollections(
+                entity,
+                visitor.Enter(entity, CascadeMode.Loaded, _loaders)
+            );
+        }
+    }
+
     public override void CascadeCollections(CollectionCascadePass pass)
     {
+        // This hot loop deliberately stays separate: a write pass visits every live owner and
+        // verifies ownership directly, without inspection dispatch per entry.
         for (var index = 0; index < _entries.Count; index++)
         {
             var state = _entries.StateAt(index);
@@ -1089,10 +1149,6 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
                 continue;
             }
 
-            // The delete cascade reads and loads the collections by the owner's key, and the row to
-            // delete is the one the entity was tracked with, so an altered identifier is refused
-            // before any collection of the owner is read or any child is deleted. A loaded entity is
-            // checked only when it is written, as before.
             if (state == EntryState.Removed)
             {
                 ThrowIfIdentifierAltered(index);

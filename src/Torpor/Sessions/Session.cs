@@ -81,6 +81,11 @@ internal sealed class Session
 
     public TenantIdentifier? TenantIdentifier { get; }
 
+    public SessionState State =>
+        _disposed ? SessionState.Closed
+        : _discarded ? SessionState.Faulted
+        : SessionState.Open;
+
     bool ICollectionSource.IsDisposed => _disposed;
 
     SessionConnection IWriteTarget.Connection => _connection;
@@ -319,6 +324,30 @@ internal sealed class Session
         ThrowIfUnusable();
 
         return Locks.LockAsync(_trackers.For<TEntity>(), entity, rowLock, cancellationToken);
+    }
+
+    public bool IsDirty()
+    {
+        ThrowIfUnusable();
+
+        if (((IFlushTarget)this).HasPendingWrites())
+        {
+            return true;
+        }
+
+        if (_trackers.NeedsCascadePass)
+        {
+            var inspection = new CollectionWriteInspection(_trackers);
+
+            _trackers.CascadeCollections(inspection);
+
+            if (inspection.HasWrites)
+            {
+                return true;
+            }
+        }
+
+        return _trackers.RefusesOwnership();
     }
 
     public void Add<TEntity>(TEntity entity)

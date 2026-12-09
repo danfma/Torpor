@@ -1117,6 +1117,13 @@ public sealed class SessionTests
 
     private static async Task AssertDiscarded(ISession session, SessionApi api)
     {
+        await Assert.That(session.State).IsEqualTo(SessionState.Faulted);
+
+        await Assert
+            .That(session.IsDirty)
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("must be discarded");
+
         await Assert
             .That(async () => await session.Get<Order, OrderId>(api, OrderId.From(Id)))
             .Throws<InvalidOperationException>()

@@ -16,6 +16,13 @@ namespace Torpor.Npgsql.Scenarios.NativeSql;
 /// </summary>
 internal sealed class RoutingSession(ISession prepares, ISession creates) : ISession
 {
+    public SessionState State =>
+        prepares.State == SessionState.Closed || creates.State == SessionState.Closed
+            ? SessionState.Closed
+        : prepares.State == SessionState.Faulted || creates.State == SessionState.Faulted
+            ? SessionState.Faulted
+        : SessionState.Open;
+
     public Torpor.Sessions.MultiTenancy.TenantIdentifier? TenantIdentifier =>
         prepares.TenantIdentifier;
 
@@ -31,6 +38,8 @@ internal sealed class RoutingSession(ISession prepares, ISession creates) : ISes
     public TEntity? Get<TEntity, TId>(TId id)
         where TEntity : class
         where TId : notnull, IEquatable<TId> => prepares.Get<TEntity, TId>(id);
+
+    public bool IsDirty() => prepares.IsDirty() || creates.IsDirty();
 
     public ValueTask<TEntity?> GetAsync<TEntity, TId>(
         TId id,
