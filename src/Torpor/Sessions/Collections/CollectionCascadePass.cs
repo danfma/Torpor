@@ -29,12 +29,7 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
 
     private bool _changed;
 
-    public CollectionCascadePass(ICascadeTrackers trackers)
-    {
-        _trackers = trackers;
-    }
-
-    public bool VerifiesOwnership => true;
+    public CollectionCascadePass(ICascadeTrackers trackers) => _trackers = trackers;
 
     public bool Visits(CascadeMode mode) => true;
 
@@ -87,13 +82,8 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
         _touched.Clear();
     }
 
-    /// <summary>Starts the visit of one entity's collections.</summary>
-    /// <param name="owner">The entity whose collections are visited.</param>
-    /// <param name="mode">Where the entity stands, which decides what its collections cascade.</param>
-    /// <param name="loaders">The session's loaders for the entity's type.</param>
-    /// <returns>The value the entity's generated persistence hands each collection field to.</returns>
-    public CollectionCascade Enter(object owner, CascadeMode mode, ICollectionLoaders loaders) =>
-        new(this, owner, mode, loaders);
+    public void BeforeOwner(ICollectionOwnership ownership, int count) =>
+        ownership.VerifyOwnershipThrough(count);
 
     /// <summary>
     /// Marks an entity for deletion for the session, and when it was new and is forgotten, cancels
@@ -123,7 +113,9 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
         where TChild : class
         where TOwnerId : notnull, IEquatable<TOwnerId>
     {
-        if (IsUntouched(visit, index, field))
+        var fieldState = CollectionField.Classify(visit, index, field);
+
+        if (fieldState == CollectionFieldState.Untouched)
         {
             return;
         }
@@ -135,7 +127,7 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
         switch (visit.Mode)
         {
             case CascadeMode.Removed:
-                RemoveMembers(loader, ref field, visit.Owner, ownerId, backReference);
+                RemoveMembers(loader, ref field, visit.Owner, ownerId, backReference, fieldState);
 
                 break;
             case CascadeMode.Forgotten:
@@ -147,9 +139,9 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
                     loader,
                     ref field,
                     visit.Owner,
-                    visit.Mode == CascadeMode.Added,
                     ownerId,
-                    backReference
+                    backReference,
+                    fieldState
                 );
 
                 break;
@@ -216,14 +208,14 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
         CollectionLoader<TChild> loader,
         ref IList<TChild> field,
         object owner,
-        bool ownerIsNew,
         TOwnerId ownerId,
-        Func<TChild, BackReference<TOwnerId>>? backReference
+        Func<TChild, BackReference<TOwnerId>>? backReference,
+        CollectionFieldState fieldState
     )
         where TChild : class
         where TOwnerId : notnull, IEquatable<TOwnerId>
     {
-        var bag = OwnBag(loader, ref field, owner, ownerIsNew);
+        var bag = OwnBag(loader, ref field, owner, fieldState);
 
         if (!bag.Modified)
         {
@@ -276,8 +268,11 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
                 case EntityStanding.Removed:
                     throw DeletedMember(loader);
                 case EntityStanding.Untracked:
+                    // Admit only after every tracked member has passed validation, even when it
+                    // appears after a new member. Duplicate instances become tracked on admission.
                     break;
                 default:
+
                     if (tracker.RequiresMembershipVerification)
                     {
                         tracker.EnsureMembership(child, TenantOperations.CascadeMembership);
@@ -289,7 +284,7 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
             }
         }
 
-        var candidates = CollectionWriteCandidates<TChild>.NewMembers(members, tracker);
+        var candidates = new NewMemberCandidates<TChild>(members, tracker);
 
         while (candidates.Next() is { } child)
         {
@@ -316,7 +311,7 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
         }
 
         var tracker = _trackers.MembersOf<TChild>();
-        var orphans = CollectionWriteCandidates<TChild>.Orphans(bag, tracker);
+        var orphans = new OrphanCandidates<TChild>(bag, tracker);
 
         while (orphans.Next() is { } member)
         {
@@ -339,7 +334,8 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
         ref IList<TChild> field,
         object owner,
         TOwnerId ownerId,
-        Func<TChild, BackReference<TOwnerId>>? backReference
+        Func<TChild, BackReference<TOwnerId>>? backReference,
+        CollectionFieldState fieldState
     )
         where TChild : class
         where TOwnerId : notnull, IEquatable<TOwnerId>
@@ -351,7 +347,7 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
             return;
         }
 
-        var bag = OwnBag(loader, ref field, owner, ownerIsNew: false);
+        var bag = OwnBag(loader, ref field, owner, fieldState);
 
         if (removesMembers && !bag.IsInitialized)
         {
@@ -473,14 +469,14 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
         CollectionLoader<TChild> loader,
         ref IList<TChild> field,
         object owner,
-        bool ownerIsNew
+        CollectionFieldState fieldState
     )
         where TChild : class
     {
         // A replaced list. Under orphan deletion the old members' fate is unknown, which NHibernate
         // refuses too; otherwise the new list is the collection and the old rows stay. A new owner
         // has no old rows, so there is nothing to orphan.
-        if (field is not PersistentBag<TChild> && loader.KeepsSnapshot && !ownerIsNew)
+        if (fieldState == CollectionFieldState.Refused && field is not PersistentBag<TChild>)
         {
             throw Replaced(loader, owner);
         }
@@ -508,7 +504,7 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
             var child = members[position];
             var key = backReference(child);
 
-            if (!key.Names(ownerId))
+            if (!CollectionMembership.PointsBack(key, ownerId))
             {
                 throw BackReferenceMissing(loader, child, ownerId, key);
             }
@@ -529,6 +525,11 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
         }
 
         var links = _trackers.OwnerLinksOf<TChild>();
+
+        if (CollectionMembership.IsAnotherOwner(links.OwnerOf(child), bag.Owner))
+        {
+            throw Refusal(loader, child, bag.Owner, links.OwnerOf(child), key);
+        }
 
         if (!links.TryLinkOwner(child, bag.Owner, key, out var linked))
         {
@@ -558,7 +559,7 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
             var child = members[position];
             var standing = tracker.StandingOf(child);
 
-            if (standing is EntityStanding.Untracked or EntityStanding.Removed)
+            if (!CollectionMembership.RefusesOwner(child, bag.Owner, standing, links))
             {
                 continue;
             }
@@ -570,7 +571,7 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
 
             var linked = links.OwnerOf(child);
 
-            if (linked is null && standing == EntityStanding.Loaded)
+            if (CollectionMembership.HasUnknownOwner(standing, linked))
             {
                 // A loaded member with no link was not returned by any load of a collection. In an
                 // uninitialized bag the load to come may still return it; in an initialized one the
@@ -587,7 +588,7 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
                     );
             }
 
-            if (linked is not null && !ReferenceEquals(linked, bag.Owner))
+            if (CollectionMembership.IsAnotherOwner(linked, bag.Owner))
             {
                 throw Refusal(loader, child, bag.Owner, linked, key);
             }
@@ -606,23 +607,6 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
             ? TenantOperations.CascadeMembership
             : TenantOperations.CollectionMembership;
     }
-
-    /// <summary>
-    /// The fast path of a clean flush (benchmark note 0013): the field of a loaded owner still holds
-    /// its own bag, of this session, unmodified and never read, so the cascade has nothing to
-    /// persist, orphan or verify (an unread bag has no member to verify). Anything else, a replaced
-    /// or shared list included, takes the full visit.
-    /// </summary>
-    private static bool IsUntouched<TChild>(
-        in CollectionCascade visit,
-        int index,
-        IList<TChild> field
-    )
-        where TChild : class =>
-        visit.Mode == CascadeMode.Loaded
-        && field is PersistentBag<TChild> { Modified: false, Members: null } bag
-        && ReferenceEquals(bag.Owner, visit.Owner)
-        && visit.Loaders.Holds(index, bag.Loader);
 
     /// <summary>The members an owner holds in memory: those of its own list or bag, never another owner's.</summary>
     private static IList<TChild>? MembersOf<TChild>(IList<TChild> field, object owner)
@@ -657,7 +641,7 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
     )
         where TChild : class
     {
-        if (links.WasDeletedUnseen(child))
+        if (CollectionMembership.IsUnseen(child, EntityStanding.New, links))
         {
             throw OwnerChangeRefusal.UnseenChild(
                 typeof(TChild).Name,

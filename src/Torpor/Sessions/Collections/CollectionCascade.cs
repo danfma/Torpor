@@ -14,16 +14,16 @@ namespace Torpor.Sessions.Collections;
 [EditorBrowsable(EditorBrowsableState.Never)]
 public readonly struct CollectionCascade
 {
-    private readonly ICollectionVisitor _pass;
+    private readonly ICollectionVisitor _visitor;
 
     internal CollectionCascade(
-        ICollectionVisitor pass,
+        ICollectionVisitor visitor,
         object owner,
         CascadeMode mode,
         ICollectionLoaders loaders
     )
     {
-        _pass = pass;
+        _visitor = visitor;
         Owner = owner;
         Mode = mode;
         Loaders = loaders;
@@ -57,7 +57,7 @@ public readonly struct CollectionCascade
     )
         where TChild : class
         where TOwnerId : notnull, IEquatable<TOwnerId> =>
-        _pass.Visit(in this, index, ref field, ownerId, backReference);
+        _visitor.Visit(in this, index, ref field, ownerId, backReference);
 
     /// <summary>
     /// Applies the cascade of a key-owning collection (ADR-0019), which has no back-reference to check:
@@ -71,5 +71,5 @@ public readonly struct CollectionCascade
     public void Visit<TChild, TOwnerId>(int index, ref IList<TChild> field, TOwnerId ownerId)
         where TChild : class
         where TOwnerId : notnull, IEquatable<TOwnerId> =>
-        _pass.Visit(in this, index, ref field, ownerId, backReference: null);
+        _visitor.Visit(in this, index, ref field, ownerId, backReference: null);
 }

@@ -45,7 +45,17 @@ when the session has unsaved writes or must be discarded, without performing a f
    a loaded owner's orphan-deleting collection replaced by a plain list, and a field holding
    another owner's persistent bag, are dirty even without a child write. A shared bag is a refusal,
    not a source of orphans of the receiving owner. Validation and its diagnostic remain the
-   flush's job. Removed owners are skipped before identifier or ownership validation.
+   flush's job. The same pure field classification and membership predicates are consumed by
+   execution (which throws) and inspection (which answers true). This includes an already-tracked
+   member missing its back-reference, a key-owned member linked to another owner or loaded without
+   a known owner, and refused tenant membership even in an unmodified initialized bag. Removed
+   owners are skipped before identifier or ownership validation. Inspection stops after its first
+   positive answer, without walking remaining owners or trackers.
+7. Persist validates already-tracked members before admitting any new member of that collection.
+   A Removed member after a new one therefore throws before any admission; new members are linked
+   after tracked members. The candidate cursor rechecks standing, so a duplicated new instance is
+   admitted, tenant-filled and linked only once. This more atomic ordering intentionally differs
+   from the former single inline admission loop.
 
 ## NHibernate parity and deviation
 
@@ -65,10 +75,12 @@ claim or allocation guarantee is made. Unknown database contents of lazy collect
 loaded: an owner deletion is already a pending DELETE, and queued additions are available in
 memory. Mapping/usage validation remains the flush's job; inspection does not run a mutating
 preflight. Execution and inspection consume the same pure queries for new Persist members and
-tracked snapshot orphans, so the definition of those writes cannot drift between the two paths.
+tracked snapshot orphans, field classification and membership refusals, so their definitions cannot
+drift between the two paths. Only the write visitor requests the tracker's ownership scan.
 
 When ADR-0024 lands, its per-entry **version due** mark must be visible to `IsDirty()` through
 pending-write lookahead. Collection inspection must also detect a membership change that would
 set that mark before a cascade has run, including inverse edits with no child row write. Add that
-check at the single collection-write decision in `CollectionWriteInspection`; ADR-0024 is not
-implemented by this ADR.
+predicate as one pure query next to `NewMemberCandidates` and `OrphanCandidates`, consumed by the
+write pass (which sets the mark) and inspection (which answers true). ADR-0024 is not implemented
+by this ADR.

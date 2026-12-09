@@ -300,6 +300,7 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
     {
         var fromAnotherSession =
             field is PersistentBag<T> other && !ReferenceEquals(other._loader, loader);
+
         var bag = Adopt(ref field, owner, loader);
 
         if (fromAnotherSession)
@@ -367,7 +368,7 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
     {
         switch (field)
         {
-            case PersistentBag<T> other when !ReferenceEquals(other._owner, owner):
+            case PersistentBag<T> other when CollectionField.IsShared(other, owner):
                 throw SharedCollection(other, owner, loader);
             case PersistentBag<T> own when ReferenceEquals(own._loader, loader):
                 return own;

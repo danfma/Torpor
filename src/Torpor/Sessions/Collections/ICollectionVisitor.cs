@@ -6,13 +6,17 @@ namespace Torpor.Sessions.Collections;
 /// <summary>The generated collection visit, either executing cascades or inspecting writes.</summary>
 internal interface ICollectionVisitor
 {
-    /// <summary>Whether this visitor requires the tracker's ownership and identifier checks.</summary>
-    bool VerifiesOwnership { get; }
+    /// <summary>Stops the walk when no further owners or trackers are needed.</summary>
+    bool IsComplete => false;
 
     /// <summary>Whether the visitor visits owners in this state, before any validation runs.</summary>
     bool Visits(CascadeMode mode);
 
-    CollectionCascade Enter(object owner, CascadeMode mode, ICollectionLoaders loaders);
+    /// <summary>The write visitor requests ownership verification; other visitors do nothing.</summary>
+    void BeforeOwner(ICollectionOwnership ownership, int count) { }
+
+    CollectionCascade Enter(object owner, CascadeMode mode, ICollectionLoaders loaders) =>
+        new(this, owner, mode, loaders);
 
     void Visit<TChild, TOwnerId>(
         in CollectionCascade visit,

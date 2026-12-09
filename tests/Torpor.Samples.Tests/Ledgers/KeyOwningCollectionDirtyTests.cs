@@ -11,6 +11,60 @@ namespace Torpor.Samples.Tests.Ledgers;
 public sealed class KeyOwningCollectionDirtyTests
 {
     [Test]
+    public async Task ATrackedMemberStillInAnotherOwnersCollectionIsDirtyAndFlushRefusesIt()
+    {
+        var scenario = Open();
+
+        scenario.Database.ReturnsRow(LedgerRow(LedgerId, "Main"));
+        scenario.Database.ReturnsRow(LedgerRow(OtherLedgerId, "Other"));
+        scenario.Database.ReturnsRow(KeyedPostingRow(Id(1), "salary", LedgerId));
+
+        using var session = scenario.Factory.OpenSession();
+        var main = session.Get<Ledger, Guid>(LedgerId)!;
+        var other = session.Get<Ledger, Guid>(OtherLedgerId)!;
+        var posting = main.Postings.Single();
+
+        other.Post(posting);
+
+        await Assert.That(session.IsDirty()).IsTrue();
+        await Assert.That(session.IsDirty()).IsTrue();
+        await Assert.That(scenario.Database.Commands.Count).IsEqualTo(3);
+
+        await Assert
+            .That(session.Flush)
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("cannot move");
+    }
+
+    [Test]
+    public async Task AQueriedTrackedMemberWithNoKnownOwnerIsDirtyAndFlushRefusesIt()
+    {
+        var scenario = Open();
+
+        scenario.Database.ReturnsRow(LedgerRow(LedgerId, "Main"));
+        scenario.Database.ReturnsNoRow(["id", "memo"]);
+        scenario.Database.ReturnsRow(PostingRow(Id(1), "salary"));
+
+        using var session = scenario.Factory.OpenSession();
+        var ledger = session.Get<Ledger, Guid>(LedgerId)!;
+
+        _ = ledger.Postings.Count();
+
+        var posting = session.Get<Posting, Guid>(Id(1))!;
+
+        ledger.Post(posting);
+
+        await Assert.That(session.IsDirty()).IsTrue();
+        await Assert.That(session.IsDirty()).IsTrue();
+        await Assert.That(scenario.Database.Commands.Count).IsEqualTo(3);
+
+        await Assert
+            .That(session.Flush)
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("cannot move");
+    }
+
+    [Test]
     public async Task InspectingANewKeyOwningChildLeavesTheFollowingInsertUnchanged()
     {
         var direct = NewChild();

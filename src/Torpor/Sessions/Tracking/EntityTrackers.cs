@@ -103,6 +103,9 @@ internal readonly struct EntityTrackers : ICascadeTrackers
 
     IOwnerLinks<TChild> ICascadeTrackers.OwnerLinksOf<TChild>() => For<TChild>();
 
+    IOwnerLinks<TChild>? ICascadeTrackers.ExistingOwnerLinksOf<TChild>() =>
+        Existing(EntitySlot<TChild>.Index) as IOwnerLinks<TChild>;
+
     /// <summary>Forgets the owner of every new child of a key-owning collection.</summary>
     public void ResetNewOwnerLinks()
     {
@@ -121,14 +124,18 @@ internal readonly struct EntityTrackers : ICascadeTrackers
         }
     }
 
-    /// <summary>Runs one round of the cascade pass over the trackers that own collections.</summary>
-    /// <param name="pass">The session's pass.</param>
-    public void CascadeCollections(ICollectionVisitor pass)
+    /// <summary>Walks the collection-owning trackers until the visitor is complete.</summary>
+    /// <param name="visitor">The visitor the entities hand their collections to.</param>
+    public void CascadeCollections(ICollectionVisitor visitor)
     {
         // By position: a visited tracker may create trackers of child types, which join the list.
-        for (var position = 0; position < _flushOrder.CollectionOwnerCount; position++)
+        for (
+            var position = 0;
+            position < _flushOrder.CollectionOwnerCount && !visitor.IsComplete;
+            position++
+        )
         {
-            _flushOrder.CollectionOwnerAt(position).CascadeCollections(pass);
+            _flushOrder.CollectionOwnerAt(position).CascadeCollections(visitor);
         }
     }
 

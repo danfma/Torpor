@@ -13,6 +13,93 @@ namespace Torpor.Samples.Tests.Sessions;
 public sealed class SessionDirtyTests
 {
     [Test]
+    public async Task ATrackedMemberWithAMissingBackReferenceIsDirtyAndFlushRefusesIt()
+    {
+        var scenario = Open();
+
+        scenario.Database.ReturnsRow(AlbumRow(AlbumId, "Kind"));
+        scenario.Database.ReturnsNoRow(AlbumScenario.TrackColumns);
+        scenario.Database.ReturnsRow(TrackRow(Id(1), "Blue", OtherAlbumId));
+
+        using var session = scenario.Factory.OpenSession();
+        var album = session.Get<Album, Guid>(AlbumId)!;
+
+        _ = album.Tracks.Count();
+
+        var track = session.Get<Track, Guid>(Id(1))!;
+
+        album.AddTrackToTheCollectionOnly(track);
+
+        await Assert.That(session.IsDirty()).IsTrue();
+        await Assert.That(session.IsDirty()).IsTrue();
+        await Assert.That(scenario.Database.Commands.Count).IsEqualTo(3);
+
+        await Assert
+            .That(session.Flush)
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("does not point back");
+    }
+
+    [Test]
+    public async Task ARemovedMemberAfterANewMemberIsRefusedBeforeAnyAdmission()
+    {
+        var scenario = Open();
+
+        scenario.Database.ReturnsRow(AlbumRow(AlbumId, "Kind"));
+        scenario.Database.ReturnsRow(TrackRow(Id(1), "Blue", AlbumId));
+
+        using var session = scenario.Factory.OpenSession();
+        var album = session.Get<Album, Guid>(AlbumId)!;
+        var removed = album.Tracks.Single();
+        var fresh = new Track(Id(2), "Fresh");
+
+        session.Delete(removed);
+        album.RemoveTrack(removed);
+        album.AddTrack(fresh);
+        album.AddTrack(removed);
+
+        await Assert
+            .That(session.Flush)
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("that the session deleted");
+
+        album.RemoveTrack(fresh);
+        album.RemoveTrack(removed);
+
+        scenario.Database.ReturnsNoRow(AlbumScenario.CreditColumns);
+        session.Flush();
+
+        await Assert
+            .That(scenario.Database.Commands.Any(command => command.Sql == InsertTrack))
+            .IsFalse();
+    }
+
+    [Test]
+    public async Task ADuplicateNewMemberIsAdmittedOnlyOnce()
+    {
+        var scenario = Open();
+
+        scenario.Database.ReturnsRow(AlbumRow(AlbumId, "Kind"));
+
+        using var session = scenario.Factory.OpenSession();
+        var album = session.Get<Album, Guid>(AlbumId)!;
+        var track = new Track(Id(1), "Blue");
+
+        album.AddTrack(track);
+        album.AddTrack(track);
+
+        await Assert.That(session.IsDirty()).IsTrue();
+
+        session.Flush();
+
+        await Assert
+            .That(scenario.Database.Commands.Count(command => command.Sql == InsertTrack))
+            .IsEqualTo(1);
+
+        await Assert.That(session.IsDirty()).IsFalse();
+    }
+
+    [Test]
     public async Task AnInitializedCollectionAdditionIsDirtyAndFlushAcceptsIt()
     {
         var scenario = Open();

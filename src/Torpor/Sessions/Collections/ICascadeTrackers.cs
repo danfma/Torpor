@@ -25,13 +25,17 @@ internal interface ICascadeTrackers
     IOwnerLinks<TChild> OwnerLinksOf<TChild>()
         where TChild : class;
 
+    /// <summary>Reads existing owner links without creating a child tracker.</summary>
+    IOwnerLinks<TChild>? ExistingOwnerLinksOf<TChild>()
+        where TChild : class;
+
     /// <summary>Forgets the owner of every new child, which the pass about to run links again.</summary>
     void ResetNewOwnerLinks();
 
     /// <summary>Refuses a new child of a key-owning collection that no owner's collection holds (ADR-0019), once the pass has linked every member.</summary>
     void VerifyOwnerLinks();
 
-    /// <summary>Runs one round of the pass: every tracker that owns collections visits its entities.</summary>
-    /// <param name="pass">The pass the entities hand their collections to.</param>
-    void CascadeCollections(ICollectionVisitor pass);
+    /// <summary>Visits each collection-owning tracker until the visitor is complete.</summary>
+    /// <param name="visitor">The visitor the entities hand their collections to.</param>
+    void CascadeCollections(ICollectionVisitor visitor);
 }

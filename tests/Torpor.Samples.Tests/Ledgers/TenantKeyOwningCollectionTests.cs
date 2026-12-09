@@ -15,6 +15,26 @@ public sealed class TenantKeyOwningCollectionTests
     private static readonly Guid Foreign = Guid.Parse("22222222-2222-2222-2222-222222222222");
 
     [Test]
+    public async Task ATrackedMemberWhoseTenantWasChangedIsDirtyAndFlushRefusesIt()
+    {
+        var scenario = OpenTenant();
+
+        scenario.Database.ReturnsRow([("id", LedgerId), ("tenant_id", Tenant)]);
+        scenario.Database.ReturnsRow([("id", Id(1)), ("tenant_id", Tenant)]);
+
+        using var session = scenario.Factory.OpenSession(TenantIdentifier.From(Tenant));
+        var ledger = session.Get<TenantLedger, Guid>(LedgerId)!;
+        var posting = ledger.Postings.Single();
+
+        posting.BelongTo(Foreign);
+
+        await Assert.That(session.IsDirty()).IsTrue();
+        await Assert.That(session.IsDirty()).IsTrue();
+        await Assert.That(scenario.Database.Commands.Count).IsEqualTo(2);
+        await Assert.That(session.Flush).Throws<TenantMismatchException>();
+    }
+
+    [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
     public async Task ANewTenantParentAndChildInsertWithTheSessionsTenantAndTheParentsKey(

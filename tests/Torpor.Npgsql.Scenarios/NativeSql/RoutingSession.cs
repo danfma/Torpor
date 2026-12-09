@@ -26,14 +26,14 @@ internal sealed class RoutingSession(ISession prepares, ISession creates) : ISes
     public Torpor.Sessions.MultiTenancy.TenantIdentifier? TenantIdentifier =>
         prepares.TenantIdentifier;
 
+    public Torpor.Sessions.Queries.Criteria.ICriteria<TEntity> Query<TEntity>()
+        where TEntity : class => prepares.Query<TEntity>();
+
     public FlushMode FlushMode
     {
         get => prepares.FlushMode;
         set => prepares.FlushMode = value;
     }
-
-    public Torpor.Sessions.Queries.Criteria.ICriteria<TEntity> Query<TEntity>()
-        where TEntity : class => prepares.Query<TEntity>();
 
     public TEntity? Get<TEntity, TId>(TId id)
         where TEntity : class

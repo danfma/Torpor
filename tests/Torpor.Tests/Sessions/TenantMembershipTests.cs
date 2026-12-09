@@ -147,7 +147,7 @@ public sealed class TenantMembershipTests
         public ICascadeMembers<TChild>? ExistingMembersOf<TChild>()
             where TChild : class => MembersOf<TChild>();
 
-        public void CascadeCollections(ICollectionVisitor pass) { }
+        public void CascadeCollections(ICollectionVisitor visitor) { }
 
         public void VerifyOwnerLinks() { }
 
@@ -155,6 +155,9 @@ public sealed class TenantMembershipTests
 
         public IOwnerLinks<TChild> OwnerLinksOf<TChild>()
             where TChild : class => throw new InvalidOperationException("Unexpected owner links.");
+
+        public IOwnerLinks<TChild>? ExistingOwnerLinksOf<TChild>()
+            where TChild : class => null;
     }
 
     private sealed class GlobalMembers : ICascadeTrackers, ICascadeMembers<object>
@@ -168,7 +171,7 @@ public sealed class TenantMembershipTests
         public ICascadeMembers<TChild>? ExistingMembersOf<TChild>()
             where TChild : class => MembersOf<TChild>();
 
-        public void CascadeCollections(ICollectionVisitor pass) { }
+        public void CascadeCollections(ICollectionVisitor visitor) { }
 
         public void VerifyOwnerLinks() { }
 
@@ -176,6 +179,12 @@ public sealed class TenantMembershipTests
 
         public IOwnerLinks<TChild> OwnerLinksOf<TChild>()
             where TChild : class => throw new InvalidOperationException("Unexpected owner links.");
+
+        public IOwnerLinks<TChild>? ExistingOwnerLinksOf<TChild>()
+            where TChild : class => null;
+
+        public bool HasValidMembership(object entity) =>
+            throw new InvalidOperationException("Unexpected global membership probe.");
 
         public EntityStanding StandingOf(object entity) =>
             throw new InvalidOperationException("Unexpected standing probe.");
