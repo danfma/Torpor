@@ -35,6 +35,8 @@ internal static class GeneratedSyntax
 
     public const string InvalidOperationException = "global::System.InvalidOperationException";
 
+    public const string NotSupportedException = "global::System.NotSupportedException";
+
     public const string ArgumentException = "global::System.ArgumentException";
 
     public const string ArgumentNullException = "global::System.ArgumentNullException";
@@ -44,6 +46,16 @@ internal static class GeneratedSyntax
     public const string Func = "global::System.Func";
 
     public const string IEquatable = "global::System.IEquatable";
+
+    /// <summary>
+    /// A name as generated code writes it: a keyword is escaped (<c>@event</c>), and so is a word
+    /// that is a keyword only in some places (<c>@record</c>), which is always allowed.
+    /// </summary>
+    public static string Identifier(string name) =>
+        SyntaxFacts.GetKeywordKind(name) == SyntaxKind.None
+        && SyntaxFacts.GetContextualKeywordKind(name) == SyntaxKind.None
+            ? name
+            : "@" + name;
 
     /// <summary>A C# string literal, escaped (names may come from arbitrary constants).</summary>
     public static string Literal(string value) => SymbolDisplay.FormatLiteral(value, quote: true);

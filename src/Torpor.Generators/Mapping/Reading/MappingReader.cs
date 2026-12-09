@@ -6,6 +6,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Torpor.Generators.Pipeline;
+using Torpor.Layout;
 
 namespace Torpor.Generators.Mapping.Reading;
 
@@ -18,9 +19,6 @@ internal sealed class MappingReader
     private const string EquatableMetadataName = "System.IEquatable`1";
 
     private const string GeneratedVersionColumn = "xmin";
-
-    /// <summary><c>Cascade.All | Cascade.DeleteOrphans</c> as the integer of its flags: the only cascade of a key-owning collection (ADR-0019, Decision 4).</summary>
-    private const int KeyOwningCascade = 0b111;
 
     private static readonly HashSet<string> SystemColumns = new(
         ["xmin", "xmax", "cmin", "cmax", "ctid", "tableoid"],
@@ -632,7 +630,11 @@ internal sealed class MappingReader
             Report(MappingDiagnostics.CollectionKeyAndInverse, root.Call, fieldName);
         }
 
-        if (keyAttempted && !inverseAttempted && !(cascadeDeclared && cascade == KeyOwningCascade))
+        if (
+            keyAttempted
+            && !inverseAttempted
+            && !(cascadeDeclared && cascade == CascadeFlags.Owning)
+        )
         {
             Report(MappingDiagnostics.CollectionKeyCascade, root.Call, fieldName);
         }
@@ -686,15 +688,16 @@ internal sealed class MappingReader
     /// </summary>
     private int? CascadeOf(DslCall modifier, string collection)
     {
-        const int DefinedStyles = 0b111;
-
         var argument = DslArgument.For(modifier.Call, modifier.Method, TorporNames.StylesParameter);
 
         var constant = argument is null
             ? default
             : _model.GetConstantValue(argument, _cancellation);
 
-        if (constant is { HasValue: true, Value: int styles } && (styles & ~DefinedStyles) == 0)
+        if (
+            constant is { HasValue: true, Value: int styles }
+            && (styles & ~CascadeFlags.Defined) == 0
+        )
         {
             return styles;
         }

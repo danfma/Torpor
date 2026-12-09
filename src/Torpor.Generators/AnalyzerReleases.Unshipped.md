@@ -65,3 +65,17 @@ TORP0059 | Torpor.Mapping | Error | The OneToMany BatchSize is not a constant of
 TORP0061 | Torpor.Mapping | Error | OneToMany has both Key and Inverse
 TORP0062 | Torpor.Mapping | Error | A key-owning OneToMany must cascade All and DeleteOrphans
 TORP0063 | Torpor.Mapping | Error | A child has more than one owner of its key
+TORP0072 | Torpor.Context | Error | The class cannot be a session context
+TORP0073 | Torpor.Context | Error | The aggregate has no mapping in this assembly
+TORP0074 | Torpor.Context | Error | Two aggregates produce the same member or are the same entity
+TORP0075 | Torpor.Context | Warning | The aggregate is a child of a cascading collection
+TORP0076 | Torpor.Context | Error | The repository is of an entity that is not an aggregate
+TORP0077 | Torpor.Context | Error | The method cannot be a repository query
+TORP0078 | Torpor.Context | Error | The return type is not one a repository query produces
+TORP0079 | Torpor.Context | Error | The query returns another entity than the one it reads
+TORP0080 | Torpor.Context | Error | The parameter matches no mapped member, or not exactly one
+TORP0081 | Torpor.Context | Error | The parameter's type does not compare with the member
+TORP0082 | Torpor.Context | Error | The member cannot be compared
+TORP0096 | Torpor.Context | Error | The name given to an aggregate's repository cannot be used
+TORP0097 | Torpor.Context | Info | The partial method is not read as a signature query
+TORP0098 | Torpor.Context | Error | The repository part is more accessible than what it exposes

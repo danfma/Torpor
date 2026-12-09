@@ -25,6 +25,8 @@
   <ItemGroup>
     <!-- The layout contract of LazyRef, one source for both analyzers (see the file). -->
     <Compile Include="..\Shared\LazyRefLayout.cs" Link="Shared\LazyRefLayout.cs" />
+    <!-- The values of the Cascade flags, one source for the runtime's enum and the generator (see the file). -->
+    <Compile Include="..\Shared\CascadeFlags.cs" Link="Shared\CascadeFlags.cs" />
   </ItemGroup>
 
   <ItemGroup>

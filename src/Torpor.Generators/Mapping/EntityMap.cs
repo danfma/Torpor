@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Torpor.Generators.Pipeline;
+using Torpor.Layout;
 
 namespace Torpor.Generators.Mapping;
 
@@ -43,6 +44,9 @@ internal sealed record EntityMap(
 
     /// <summary>The persistence type with its namespace, as other generated code names it.</summary>
     public string QualifiedPersistenceType => $"global::{NamespacePrefix}{PersistenceType}";
+
+    /// <summary>The criteria columns type with its namespace, as other generated code names it.</summary>
+    public string QualifiedCriteriaType => $"global::{NamespacePrefix}{CriteriaType}";
 
     /// <summary>The snapshot type with its namespace, as other generated code names it.</summary>
     public string QualifiedSnapshotType => $"global::{NamespacePrefix}{SnapshotType}";
@@ -339,6 +343,13 @@ internal sealed record CollectionMap(
 {
     /// <summary>Whether the collection owns the key column (<c>.Key</c>, ADR-0019) instead of the child's <c>ManyToOne</c> (<c>.Inverse</c>).</summary>
     public bool IsKeyOwning => KeyColumn is not null;
+
+    /// <summary>
+    /// Whether the collection owns its children: its cascade saves them with their owner, deletes
+    /// them with it and deletes the ones removed from it (<c>Cascade.All | Cascade.DeleteOrphans</c>).
+    /// A key-owning collection always does (TORP0062).
+    /// </summary>
+    public bool OwnsItsChildren => (Cascade & CascadeFlags.Owning) == CascadeFlags.Owning;
 
     /// <summary>The child's column that holds the owner's key: the one declared by <c>.Key</c>, or the inverse reference's.</summary>
     public string? ForeignKeyColumn => KeyColumn ?? InverseColumn;

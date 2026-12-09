@@ -176,7 +176,7 @@ public sealed class KeyOwningCollectionMappingTests
             .Results.Single();
 
         var reasons = result
-            .TrackedSteps[MappingGenerator.ResolveStep]
+            .TrackedSteps[MappingPipeline.ResolveStep]
             .SelectMany(step => step.Outputs)
             .Select(output => output.Reason)
             .ToList();

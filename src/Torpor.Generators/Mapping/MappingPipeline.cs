@@ -9,11 +9,10 @@ using Torpor.Generators.Pipeline;
 namespace Torpor.Generators.Mapping;
 
 /// <summary>
-/// Reads every <c>ClassMapping&lt;TEntity&gt;</c> of the compilation and emits its persistence code,
-/// plus one registry per assembly.
+/// The mapping's part of the generator: reads every <c>ClassMapping&lt;TEntity&gt;</c> of the
+/// compilation and emits its persistence code, plus one registry per assembly.
 /// </summary>
-[Generator(LanguageNames.CSharp)]
-public sealed class MappingGenerator : IIncrementalGenerator
+internal static class MappingPipeline
 {
     /// <summary>Tracking name of the transform that reads mappings; used by caching tests.</summary>
     public const string ReadStep = "ReadMappings";
@@ -35,8 +34,13 @@ public sealed class MappingGenerator : IIncrementalGenerator
 
     private const string ClassMappingName = "ClassMapping";
 
-    /// <inheritdoc/>
-    public void Initialize(IncrementalGeneratorInitializationContext context)
+    /// <summary>
+    /// Registers the outputs of the mappings and gives every mapping as it was read and completed,
+    /// for a pipeline that builds on the mapped entities.
+    /// </summary>
+    public static IncrementalValuesProvider<MappingResult> Register(
+        IncrementalGeneratorInitializationContext context
+    )
     {
         var read = context
             .SyntaxProvider.CreateSyntaxProvider(
@@ -116,6 +120,8 @@ public sealed class MappingGenerator : IIncrementalGenerator
                 );
             }
         });
+
+        return results;
     }
 
     private static void ReportDiagnostics(

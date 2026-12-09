@@ -629,7 +629,7 @@ public sealed class ReferenceMappingTests
 
         var reasons = result
             .Results.Single()
-            .TrackedSteps[Torpor.Generators.Mapping.MappingGenerator.ResolveStep]
+            .TrackedSteps[Torpor.Generators.Mapping.MappingPipeline.ResolveStep]
             .SelectMany(step => step.Outputs)
             .Select(output => output.Reason)
             .ToList();

@@ -178,7 +178,7 @@ public sealed class IncrementalCachingTests
         var result = RunAfterEdit(compilation, edited);
 
         var registryReasons = result
-            .TrackedSteps[MappingGenerator.RegistryStep]
+            .TrackedSteps[MappingPipeline.RegistryStep]
             .SelectMany(step => step.Outputs)
             .Select(output => output.Reason)
             .ToList();
@@ -197,7 +197,7 @@ public sealed class IncrementalCachingTests
         // Without duplicate entities the TORP0023 step has nothing to pair with the compilation.
         await Assert
             .That(
-                result.TrackedSteps.TryGetValue(MappingGenerator.DuplicateStep, out var duplicates)
+                result.TrackedSteps.TryGetValue(MappingPipeline.DuplicateStep, out var duplicates)
                     ? duplicates.SelectMany(step => step.Outputs).Count()
                     : 0
             )
@@ -247,7 +247,7 @@ public sealed class IncrementalCachingTests
         );
 
         var registryReasons = RunAfterEdit(compilation, edited)
-            .TrackedSteps[MappingGenerator.RegistryStep]
+            .TrackedSteps[MappingPipeline.RegistryStep]
             .SelectMany(step => step.Outputs)
             .Select(output => output.Reason);
 
@@ -321,7 +321,7 @@ public sealed class IncrementalCachingTests
         );
 
         var registryReasons = RunAfterEdit(compilation, edited)
-            .TrackedSteps[MappingGenerator.RegistryStep]
+            .TrackedSteps[MappingPipeline.RegistryStep]
             .SelectMany(step => step.Outputs)
             .Select(output => output.Reason);
 
@@ -346,13 +346,13 @@ public sealed class IncrementalCachingTests
 
     /// <summary>The outputs of the diagnostics step; none when it never ran.</summary>
     private static List<IncrementalGeneratorRunStep> ReportingStepsOf(GeneratorRunResult result) =>
-        result.TrackedSteps.TryGetValue(MappingGenerator.DiagnosticStep, out var steps)
+        result.TrackedSteps.TryGetValue(MappingPipeline.DiagnosticStep, out var steps)
             ? [.. steps]
             : [];
 
     private static List<IncrementalStepRunReason> ReadReasons(GeneratorRunResult result) =>
         result
-            .TrackedSteps[MappingGenerator.ReadStep]
+            .TrackedSteps[MappingPipeline.ReadStep]
             .SelectMany(step => step.Outputs)
             .Where(output => output.Value is not null)
             .Select(output => output.Reason)

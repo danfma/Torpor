@@ -526,8 +526,10 @@ corresponding feature is implemented.
    (`InvalidOperationException` from the session's tracker lookup). The owner wants typed access
    per entity as the main path: something like EF Core's `DbSet<T>`, but flexible, likely through
    generated extensions, so `Get`, `GetAsync` and the future query entry points take the entity's
-   own key type. The generic calls stay available as the secondary, untyped path. To be designed
-   with the owner before any implementation. Inputs for that discussion:
+   own key type. The generic calls stay available as the secondary, untyped path. **Designed in
+   [ADR-0023](adr/0023-session-context-and-repositories.md)** as a property on a generated session
+   context, and slice 1 shipped: a typed repository per aggregate root, whose `Get` takes the
+   mapping's key type. The inputs that discussion started from:
    - The accessors live in the mapping assembly, where the generator knows each entity's key.
      Callers in other projects see them as ordinary public members, with no generator needed on
      their side.
