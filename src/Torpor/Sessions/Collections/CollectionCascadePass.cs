@@ -262,7 +262,6 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
             switch (standing)
             {
                 case EntityStanding.Removed:
-
                     if (bag.Modified && CollectionMembership.RefusesRemovedMember(standing))
                     {
                         throw DeletedMember(loader);
