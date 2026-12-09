@@ -111,15 +111,15 @@ public sealed class LockedCriteriaTests
         await using var transaction = await session.Begin(api);
         var locked = session.Query<Board>().SetLockMode(LockMode.Upgrade);
 
-        var modified = new[]
-        {
+        ICriteria<Board>[] modified =
+        [
             locked.Take(2),
             locked.Skip(1),
             locked.OrderBy(BoardColumns.Title),
             locked.OrderBy(BoardColumns.Title.Desc()),
             locked.Where(BoardColumns.Title.Eq("Roadmap")),
             locked.Fetch(BoardAssociations.Cards),
-        };
+        ];
 
         foreach (var criteria in modified)
         {
@@ -384,6 +384,39 @@ public sealed class LockedCriteriaTests
         scenario.Database.ReturnsRow(OrderRows.Columns(Id, "draft", null, null));
         await session.Get<Order, OrderId>(api, OrderId.From(Id));
         scenario.Database.ReturnsRow(WithVersion(OrderRows.Columns(Id, "draft", null, null), 2));
+
+        await Assert
+            .That(async () =>
+                await Unique(session.Query<Order>().SetLockMode(LockMode.Upgrade), api)
+            )
+            .Throws<StaleObjectStateException>();
+
+        await Assert
+            .That(async () => await transaction.Commit(api))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("rollback-only");
+    }
+
+    /// <summary>
+    /// Verifies that a stale first row of <c>UniqueResult</c> is reported as stale, and the
+    /// transaction made rollback-only, even when a second row of another entity follows it.
+    /// </summary>
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AStaleFirstRowWinsOverTheNonUniqueResultThatFollowsIt(SessionApi api)
+    {
+        var scenario = new SessionScenario();
+        await using var session = scenario.Factory.OpenSession();
+        var transaction = await session.Begin(api);
+
+        scenario.Database.ReturnsRow(OrderRows.Columns(Id, "draft", null, null));
+        await session.Get<Order, OrderId>(api, OrderId.From(Id));
+
+        scenario.Database.ReturnsRows(
+            WithVersion(OrderRows.Columns(Id, "draft", null, null), 4),
+            [Values(OrderRows.Columns(SecondId, "draft", "new", null))]
+        );
 
         await Assert
             .That(async () =>

@@ -14,10 +14,10 @@ using Torpor.Sql.Syntax;
 namespace Torpor.Sessions.Locking;
 
 /// <summary>
-/// The pessimistic locks of one session (ADR-0020): the rule that a lock needs the user's
-/// transaction, what a locked <c>Get</c> and a <c>Lock</c> send for each state of the identity map,
-/// and what a stale lock does to the transaction. The session only delegates to it, and it never
-/// sees a <see cref="LockMode"/>: the entry point already turned the mode into its lock node.
+/// The pessimistic locks of one session (ADR-0020): what a locked <c>Get</c> and a <c>Lock</c>
+/// send for each state of the identity map, under the <see cref="LockTransactionRule"/>. The
+/// session only delegates to it, and it never sees a <see cref="LockMode"/>: the entry point
+/// already turned the mode into its lock node.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -50,38 +50,8 @@ internal readonly struct PessimisticLocks
         _transactions = transactions;
     }
 
-    /// <summary>
-    /// Refuses a lock outside the user's transaction (ADR-0020, Decision 2): it would be released
-    /// when its statement ends, before the caller sees the row. An implicit transaction does not
-    /// count, because it ends with the statement or the flush that began it.
-    /// </summary>
-    /// <exception cref="InvalidOperationException">The session has no user transaction.</exception>
-    public void RequireTransaction()
-    {
-        if (_transactions.Current is null)
-        {
-            throw new InvalidOperationException(
-                "A pessimistic lock lasts until its transaction ends: begin a transaction (session.BeginTransaction) before locking."
-            );
-        }
-    }
-
-    /// <summary>
-    /// Tells the user's transaction that a lock found a stale entity (ADR-0020, Decision 7): nothing
-    /// was written, but the session holds an instance it knows is stale, so the unit of work
-    /// restarts as after a stale write (rollback-only, or the discard of a supplied session).
-    /// </summary>
-    /// <remarks>
-    /// Written for an exception filter, like the reaction of a failed driver call: it declines the
-    /// exception, so a <see cref="StaleObjectStateException"/> propagates unchanged.
-    /// </remarks>
-    /// <returns><see langword="false"/>, always.</returns>
-    public bool StaleInside()
-    {
-        _transactions.Current?.FailedInside();
-
-        return false;
-    }
+    /// <summary>Gets what a lock asks of the user's transaction, read from the session's source at each use.</summary>
+    private LockTransactionRule Rule => new(_transactions);
 
     /// <summary>Gets an entity by identifier with its row locked (ADR-0020, Decision 3).</summary>
     /// <param name="tracker">The session's tracker of the entity.</param>
@@ -98,7 +68,7 @@ internal readonly struct PessimisticLocks
         where TEntity : class
         where TId : notnull, IEquatable<TId>
     {
-        RequireTransaction();
+        Rule.RequireTransaction();
 
         if (!tracker.TryFind(id, out var tracked))
         {
@@ -128,7 +98,7 @@ internal readonly struct PessimisticLocks
         where TEntity : class
         where TId : notnull, IEquatable<TId>
     {
-        RequireTransaction();
+        Rule.RequireTransaction();
 
         if (cancellationToken.IsCancellationRequested)
         {
@@ -165,7 +135,7 @@ internal readonly struct PessimisticLocks
     public void Lock<TEntity>(EntityTracker<TEntity> tracker, TEntity entity, SqlRowLock rowLock)
         where TEntity : class
     {
-        RequireTransaction();
+        Rule.RequireTransaction();
         LockTracked(tracker, entity, rowLock);
     }
 
@@ -183,7 +153,7 @@ internal readonly struct PessimisticLocks
     )
         where TEntity : class
     {
-        RequireTransaction();
+        Rule.RequireTransaction();
 
         if (cancellationToken.IsCancellationRequested)
         {
@@ -224,9 +194,10 @@ internal readonly struct PessimisticLocks
                     CommandBehavior.SingleRow
                 );
         }
-        catch (StaleObjectStateException) when (StaleInside())
+        catch (StaleObjectStateException)
         {
-            // Never entered: the filter tells the transaction and declines.
+            Rule.FailTransactionOfStaleRow();
+
             throw;
         }
     }
@@ -250,9 +221,10 @@ internal readonly struct PessimisticLocks
                 )
                 .ConfigureAwait(false);
         }
-        catch (StaleObjectStateException) when (StaleInside())
+        catch (StaleObjectStateException)
         {
-            // Never entered: the filter tells the transaction and declines.
+            Rule.FailTransactionOfStaleRow();
+
             throw;
         }
     }
@@ -318,15 +290,14 @@ internal readonly struct PessimisticLocks
     private StaleObjectStateException Stale<TEntity>(EntityTracker<TEntity> tracker, int index)
         where TEntity : class
     {
-        _ = StaleInside();
+        Rule.FailTransactionOfStaleRow();
 
         return tracker.StaleAt(index);
     }
 
     /// <summary>
     /// Prepares the locked select of one identifier, CPU only, and hands its command to the
-    /// <see cref="QueryCommand"/> that executes and disposes it. A failure to prepare disposes it
-    /// here.
+    /// <see cref="QueryCommand"/> that executes and disposes it.
     /// </summary>
     private QueryCommand LockedSelect<TEntity, TId>(
         EntityTracker<TEntity, TId> tracker,
@@ -336,20 +307,18 @@ internal readonly struct PessimisticLocks
         where TEntity : class
         where TId : notnull, IEquatable<TId>
     {
-        var command = _connection.CreateCommand();
+        var command = _connection.CreatePrepared(
+            (tracker, id, rowLock, binder: _binder),
+            static (command, state) =>
+                state.tracker.PrepareSelectByIdLocked(
+                    state.id,
+                    state.rowLock,
+                    command,
+                    state.binder
+                )
+        );
 
-        try
-        {
-            tracker.PrepareSelectByIdLocked(id, rowLock, command, _binder);
-
-            return new QueryCommand(_connection, command, _transactions);
-        }
-        catch
-        {
-            command.Dispose();
-
-            throw;
-        }
+        return new QueryCommand(_connection, command, _transactions);
     }
 
     /// <summary>Prepares the statement that locks and verifies the row of a loaded entry; see <see cref="LockedSelect"/>.</summary>
@@ -360,20 +329,13 @@ internal readonly struct PessimisticLocks
     )
         where TEntity : class
     {
-        var command = _connection.CreateCommand();
+        var command = _connection.CreatePrepared(
+            (tracker, index, rowLock, binder: _binder),
+            static (command, state) =>
+                state.tracker.PrepareLock(state.index, state.rowLock, command, state.binder)
+        );
 
-        try
-        {
-            tracker.PrepareLock(index, rowLock, command, _binder);
-
-            return new QueryCommand(_connection, command, _transactions);
-        }
-        catch
-        {
-            command.Dispose();
-
-            throw;
-        }
+        return new QueryCommand(_connection, command, _transactions);
     }
 
     /// <summary>

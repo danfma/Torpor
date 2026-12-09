@@ -55,9 +55,9 @@ internal struct VersionCheckedRows<TEntity> : IEntityRows<TEntity>
     {
         var entity = _tracker.MaterializeLocked(reader, default(OrderedColumns), out var stale);
 
-        if (stale != EntityTracker.NoEntry)
+        if (stale is { } entry)
         {
-            _stale ??= _tracker.StaleAt(stale);
+            _stale ??= _tracker.StaleAt(entry);
         }
 
         return entity;

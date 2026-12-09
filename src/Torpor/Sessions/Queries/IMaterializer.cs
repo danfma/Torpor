@@ -15,6 +15,12 @@ namespace Torpor.Sessions.Queries;
 internal interface IMaterializer<out TResult>
 {
     /// <summary>Gets the result, once the command stopped reading.</summary>
+    /// <remarks>
+    /// The command reads it once, after the reader closed, and it may throw: a materializer that
+    /// finishes its work there (a locked read throws the <see cref="StaleObjectStateException"/> it
+    /// recorded while taking rows, ADR-0020, Decision 5) reports it from here, so no statement runs
+    /// on a reader still open. Such a failure is client-side, like <see cref="Take"/>'s.
+    /// </remarks>
     TResult Result { get; }
 
     /// <summary>

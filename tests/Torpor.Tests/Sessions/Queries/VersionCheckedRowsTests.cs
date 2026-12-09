@@ -154,7 +154,7 @@ public sealed class VersionCheckedRowsTests
     }
 
     [Test]
-    public async Task TheTrackerTellsTheEntryOfAStaleRowAndNoEntryOtherwise()
+    public async Task TheTrackerTellsTheEntryOfAStaleRowAndNothingOtherwise()
     {
         var tracker = Widgets.NewRevisedTracker();
 
@@ -176,10 +176,10 @@ public sealed class VersionCheckedRowsTests
             out var stale
         );
 
-        await Assert.That(miss).IsEqualTo(EntityTracker.NoEntry);
-        await Assert.That(same).IsEqualTo(EntityTracker.NoEntry);
+        await Assert.That(miss).IsNull();
+        await Assert.That(same).IsNull();
         await Assert.That(stale).IsEqualTo(0);
-        await Assert.That(tracker.StaleAt(stale).Identifier).IsEqualTo("A");
+        await Assert.That(tracker.StaleAt(stale!.Value).Identifier).IsEqualTo("A");
     }
 
     private static OneRowReader Row(string id, string name) => new(["id", "name"], [id, name]);

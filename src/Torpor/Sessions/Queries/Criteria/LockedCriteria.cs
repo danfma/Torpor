@@ -22,9 +22,8 @@ internal sealed class LockedCriteria<TEntity>(
 ) : ICriteria<TEntity>
     where TEntity : class
 {
-    /// <summary>Gets the session's lock rules: the transaction a lock needs, and what a stale row does to it.</summary>
-    private PessimisticLocks Locks =>
-        new(commands.Origin.Connection, commands.Binder, commands.Origin.Transactions);
+    /// <summary>Gets what a lock asks of the session's user transaction.</summary>
+    private LockTransactionRule Rule => new(commands.Origin.Transactions);
 
     public ICriteria<TEntity> Where(Criterion<TEntity> criterion) =>
         Bind(definition.Where(criterion));
@@ -74,9 +73,10 @@ internal sealed class LockedCriteria<TEntity>(
                 fetches
             );
         }
-        catch (StaleObjectStateException) when (Locks.StaleInside())
+        catch (StaleObjectStateException)
         {
-            // Never entered: the filter tells the transaction and declines.
+            Rule.FailTransactionOfStaleRow();
+
             throw;
         }
     }
@@ -126,9 +126,10 @@ internal sealed class LockedCriteria<TEntity>(
                 fetches
             );
         }
-        catch (StaleObjectStateException) when (Locks.StaleInside())
+        catch (StaleObjectStateException)
         {
-            // Never entered: the filter tells the transaction and declines.
+            Rule.FailTransactionOfStaleRow();
+
             throw;
         }
     }
@@ -173,7 +174,7 @@ internal sealed class LockedCriteria<TEntity>(
     private void EnsureLockable()
     {
         commands.EnsureRunnable();
-        Locks.RequireTransaction();
+        Rule.RequireTransaction();
     }
 
     /// <summary>Awaits a locked execution, telling the user's transaction when a returned row was stale.</summary>
@@ -183,9 +184,10 @@ internal sealed class LockedCriteria<TEntity>(
         {
             return await execution.ConfigureAwait(false);
         }
-        catch (StaleObjectStateException) when (Locks.StaleInside())
+        catch (StaleObjectStateException)
         {
-            // Never entered: the filter tells the transaction and declines.
+            Rule.FailTransactionOfStaleRow();
+
             throw;
         }
     }

@@ -31,9 +31,6 @@ internal readonly struct CriteriaCommands<TEntity>(
     /// <summary>Gets the session's tracker of the entity.</summary>
     public EntityTracker<TEntity> Tracker => tracker;
 
-    /// <summary>Gets the binder of the session's driver.</summary>
-    public IParameterBinder Binder => binder;
-
     /// <summary>Refuses a statement of a session that is disposed, discarded or reading another one.</summary>
     public void EnsureRunnable()
     {
@@ -82,33 +79,11 @@ internal readonly struct CriteriaCommands<TEntity>(
 
         try
         {
-            var command = origin.Connection.CreateCommand();
-
-            try
-            {
-                command.CommandText = definition.Render(
-                    new(
-                        dialect,
-                        binder.Placeholders,
-                        definition.Shape.IsTenantScoped ? definition.Shape : null
-                    ),
-                    shape
-                );
-
-                var sink = new ParameterSink(command.Parameters, binder);
-
-                definition.BindPredicate(sink);
-                tracker.BindTenant(sink);
-                shape.Bind(sink);
-
-                return command;
-            }
-            catch
-            {
-                command.Dispose();
-
-                throw;
-            }
+            return origin.Connection.CreatePrepared(
+                (commands: this, definition, shape),
+                static (command, state) =>
+                    state.commands.Fill(command, state.definition, state.shape)
+            );
         }
         finally
         {
@@ -154,5 +129,27 @@ internal readonly struct CriteriaCommands<TEntity>(
             StatementKind.Query,
             cancellationToken
         );
+    }
+
+    private void Fill(
+        DbCommand command,
+        CriteriaDefinition<TEntity> definition,
+        CriteriaCommandShape shape
+    )
+    {
+        command.CommandText = definition.Render(
+            new(
+                dialect,
+                binder.Placeholders,
+                definition.Shape.IsTenantScoped ? definition.Shape : null
+            ),
+            shape
+        );
+
+        var sink = new ParameterSink(command.Parameters, binder);
+
+        definition.BindPredicate(sink);
+        tracker.BindTenant(sink);
+        shape.Bind(sink);
     }
 }

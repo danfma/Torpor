@@ -67,6 +67,32 @@ internal abstract class SessionConnection : IDisposable, IAsyncDisposable
     /// <returns>A command; <see cref="OpenFor(DbCommand)"/> prepares it for its execution.</returns>
     public DbCommand CreateCommand() => Created().CreateCommand();
 
+    /// <summary>
+    /// Creates a command and fills it, CPU only: the one place that disposes a command whose
+    /// preparation failed, so no caller leaks it.
+    /// </summary>
+    /// <typeparam name="TState">What the preparation needs, passed by value so the delegate captures nothing.</typeparam>
+    /// <param name="state">What the preparation needs.</param>
+    /// <param name="prepare">Writes the text and the parameters of the new command.</param>
+    /// <returns>The prepared command, owned by the caller.</returns>
+    public DbCommand CreatePrepared<TState>(TState state, Action<DbCommand, TState> prepare)
+    {
+        var command = CreateCommand();
+
+        try
+        {
+            prepare(command, state);
+
+            return command;
+        }
+        catch
+        {
+            command.Dispose();
+
+            throw;
+        }
+    }
+
     /// <summary>Creates a batch on the connection, creating the connection without opening it.</summary>
     /// <returns>A batch; <see cref="OpenFor(DbBatch)"/> prepares it for its execution.</returns>
     public DbBatch CreateBatch() => Created().CreateBatch();

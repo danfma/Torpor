@@ -22,6 +22,7 @@ public sealed class NoKeyUpdateLock : SqlRowLock
     public override void Accept(SqlTextWriter writer)
     {
         ArgumentNullException.ThrowIfNull(writer);
+
         writer.Dialect.Write(this, writer);
     }
 

@@ -301,7 +301,7 @@ public sealed class LockRulesTests
 
         var disposed = scenario.Database.StatementsDisposed;
 
-        var identifiers = new[] { OrderId.From(Guid.NewGuid()), OrderId.From(Id), added.Id };
+        OrderId[] identifiers = [OrderId.From(Guid.NewGuid()), OrderId.From(Id), added.Id];
 
         foreach (var identifier in identifiers)
         {
@@ -316,7 +316,7 @@ public sealed class LockRulesTests
                 .Throws<OperationCanceledException>();
         }
 
-        var entities = new[] { order!, added, SessionScenario.NewOrder(Guid.NewGuid()) };
+        Order[] entities = [order!, added, SessionScenario.NewOrder(Guid.NewGuid())];
 
         foreach (var entity in entities)
         {

@@ -475,7 +475,7 @@ public sealed class LockedGetTests
     {
         var scenario = new SessionScenario();
 
-        var modes = new[] { LockMode.Upgrade, LockMode.UpgradeNoKey, LockMode.UpgradeNoWait };
+        LockMode[] modes = [LockMode.Upgrade, LockMode.UpgradeNoKey, LockMode.UpgradeNoWait];
 
         foreach (var lockMode in modes)
         {
@@ -490,15 +490,15 @@ public sealed class LockedGetTests
 
         var sent = scenario.Database.Commands.Select(command => command.Sql);
 
-        var expected = new[]
-        {
+        string[] expected =
+        [
             SelectOrder + " FOR UPDATE",
             VerifyOrder + " FOR UPDATE",
             SelectOrder + " FOR NO KEY UPDATE",
             VerifyOrder + " FOR NO KEY UPDATE",
             SelectOrder + " FOR UPDATE NOWAIT",
             VerifyOrder + " FOR UPDATE NOWAIT",
-        };
+        ];
 
         await Assert.That(string.Join("\n", sent)).IsEqualTo(string.Join("\n", expected));
     }

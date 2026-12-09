@@ -355,6 +355,7 @@ public sealed class PostgreSqlDialect : ISqlDialect
     {
         ArgumentNullException.ThrowIfNull(statement);
         ArgumentNullException.ThrowIfNull(writer);
+
         statement.Select.Accept(writer);
         writer.Write(' ');
         statement.RowLock.Accept(writer);
@@ -365,6 +366,7 @@ public sealed class PostgreSqlDialect : ISqlDialect
     {
         ArgumentNullException.ThrowIfNull(rowLock);
         ArgumentNullException.ThrowIfNull(writer);
+
         writer.Write("FOR UPDATE");
     }
 
@@ -373,6 +375,7 @@ public sealed class PostgreSqlDialect : ISqlDialect
     {
         ArgumentNullException.ThrowIfNull(rowLock);
         ArgumentNullException.ThrowIfNull(writer);
+
         writer.Write("FOR UPDATE NOWAIT");
     }
 
@@ -381,6 +384,7 @@ public sealed class PostgreSqlDialect : ISqlDialect
     {
         ArgumentNullException.ThrowIfNull(rowLock);
         ArgumentNullException.ThrowIfNull(writer);
+
         writer.Write("FOR NO KEY UPDATE");
     }
 

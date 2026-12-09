@@ -285,7 +285,9 @@ public interface ISession : IDisposable, IAsyncDisposable
     /// The row is locked by its key and, for a versioned entity, its version; the entity's state is
     /// neither compared nor refreshed. An entity added and not yet flushed needs no statement. Unlike
     /// NHibernate's <c>Lock</c>, it reattaches nothing: an instance this session does not track, or
-    /// one marked for deletion, is refused. It never flushes.
+    /// one marked for deletion, is refused. An instance whose identifier was altered in memory is
+    /// locked by the key it is tracked under, and the next flush still refuses the altered
+    /// identifier. It never flushes.
     /// </remarks>
     /// <typeparam name="TEntity">The entity type.</typeparam>
     /// <param name="entity">The entity.</param>
@@ -297,7 +299,7 @@ public interface ISession : IDisposable, IAsyncDisposable
     /// deletion, the entity has no mapping in the factory, or the session must be discarded.
     /// </exception>
     /// <exception cref="StaleObjectStateException">The entity's row is gone, changed or no longer visible.</exception>
-    /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
+    /// <exception cref="ObjectDisposedException"><paramref name="lockMode"/> is not <see cref="LockMode.None"/> and the session is disposed; with <see cref="LockMode.None"/> the call returns before any check of the session.</exception>
     [SuppressMessage(
         "Naming",
         "CA1716:Identifiers should not match keywords",
@@ -320,7 +322,7 @@ public interface ISession : IDisposable, IAsyncDisposable
     /// <exception cref="ArgumentNullException"><paramref name="entity"/> is null.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="lockMode"/> is not a defined value.</exception>
     /// <exception cref="InvalidOperationException">The session has no transaction, or the entity is not tracked by this session.</exception>
-    /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
+    /// <exception cref="ObjectDisposedException"><paramref name="lockMode"/> is not <see cref="LockMode.None"/> and the session is disposed; with <see cref="LockMode.None"/> the call returns before any check of the session.</exception>
     ValueTask LockAsync<TEntity>(
         TEntity entity,
         LockMode lockMode,

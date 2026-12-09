@@ -41,9 +41,6 @@ internal abstract class EntityTracker
     /// </summary>
     public int FlushRank { get; }
 
-    /// <summary>The entry index that names no entry.</summary>
-    public const int NoEntry = -1;
-
     /// <summary>Finds the next entry that needs a write of a kind and marks it as being written.</summary>
     /// <param name="kind">The kind of write to find: an insert, an update or a delete.</param>
     /// <param name="start">The entry index to start from.</param>
@@ -188,6 +185,13 @@ internal abstract class EntityTracker<TEntity>
     /// or, when the identifier was altered in memory, by reference, so the entry is the one the
     /// instance is tracked under.
     /// </summary>
+    /// <remarks>
+    /// It answers differently from <see cref="StandingOf"/> on purpose: a collection cascade asks
+    /// <see cref="StandingOf"/> whether an instance may be admitted, and an instance whose identifier
+    /// was altered must stay untracked there, so that <c>Add</c> reports the conflict; a lock asks
+    /// where the instance's row is, and that is the entry the instance is tracked under, whatever its
+    /// identifier says now. The next flush still refuses the altered identifier.
+    /// </remarks>
     /// <param name="entity">The instance.</param>
     /// <param name="index">The entry; meaningful unless the instance is <see cref="EntityStanding.Untracked"/>.</param>
     /// <returns>How the instance stands in this session.</returns>
@@ -242,6 +246,11 @@ internal abstract class EntityTracker<TEntity>
     public abstract void CascadeForgotten(TEntity entity, CollectionCascadePass pass);
 
     /// <summary>Tells where an instance stands with this tracker, for a collection cascade.</summary>
+    /// <remarks>
+    /// It finds the instance by its current identifier only, unlike <see cref="EntryOf"/>, which a
+    /// lock uses and which finds it by reference when the identifier was altered: the cascade must
+    /// not admit an instance under a key it is no longer tracked by.
+    /// </remarks>
     /// <param name="entity">The instance.</param>
     /// <returns>
     /// <see cref="EntityStanding.Untracked"/> when this instance is not tracked, even if another
@@ -323,14 +332,14 @@ internal abstract class EntityTracker<TEntity>
     /// <param name="columns">Where each shape column is in the result.</param>
     /// <param name="stale">
     /// The entry whose entity is loaded with another version than the row holds, for
-    /// <see cref="StaleAt"/>; <see cref="EntityTracker.NoEntry"/> when the row agrees with the session.
+    /// <see cref="StaleAt"/>; <see langword="null"/> when the row agrees with the session.
     /// </param>
     /// <returns>The tracked entity.</returns>
     /// <exception cref="InvalidOperationException">The row's key reads as null.</exception>
     public abstract TEntity MaterializeLocked<TColumns>(
         DbDataReader reader,
         TColumns columns,
-        out int stale
+        out int? stale
     )
         where TColumns : struct, IColumnMap;
 
@@ -688,7 +697,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
     public override TEntity MaterializeLocked<TColumns>(
         DbDataReader reader,
         TColumns columns,
-        out int stale
+        out int? stale
     )
     {
         _ownership.VerifyRow(reader, columns);
@@ -696,12 +705,12 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
 
         if (!_entries.TryFindIndex(id, out var index))
         {
-            stale = NoEntry;
+            stale = null;
 
             return TrackLoaded(reader, columns, id);
         }
 
-        stale = IsStaleRow(index, reader, columns) ? index : NoEntry;
+        stale = IsStaleRow(index, reader, columns) ? index : null;
 
         return _entries.EntityAt(index);
     }
