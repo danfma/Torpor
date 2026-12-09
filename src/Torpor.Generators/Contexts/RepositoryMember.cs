@@ -9,6 +9,7 @@ internal sealed record RepositoryMember(
     string Name,
     EquatableArray<string>? Parameters,
     bool IsGeneric,
+    bool IsStatic,
     string Accessibility,
     SourceAnchor? Identifier
 )
@@ -22,7 +23,8 @@ internal sealed record RepositoryMember(
             method.Name,
             EquatableArray.From(method.Parameters.Select(parameter => parameter.TypeIdentity)),
             method.IsGeneric,
-            method.Modifiers,
+            false,
+            method.Accessibility,
             method.Identifier
         );
 }

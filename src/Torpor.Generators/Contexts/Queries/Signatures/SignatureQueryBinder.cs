@@ -72,7 +72,7 @@ internal sealed class SignatureQueryBinder
 
         if (refusals.Count > 0)
         {
-            return new BoundQuery(method, null, refusals);
+            return BoundQuery.Refused(method, refusals);
         }
 
         var filters = values
@@ -89,7 +89,7 @@ internal sealed class SignatureQueryBinder
             .Select(parameter => parameter.Name)
             .FirstOrDefault();
 
-        return new BoundQuery(method, new SignatureQuery(method.Return.Shape, filters, token), []);
+        return BoundQuery.Planned(method, new SignatureQuery(method.Return.Shape, filters, token));
     }
 
     /// <summary>The one column a parameter names, or <see langword="null"/> when it names none or more than one.</summary>

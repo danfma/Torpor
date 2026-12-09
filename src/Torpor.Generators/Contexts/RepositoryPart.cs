@@ -15,5 +15,6 @@ internal sealed record RepositoryPart(
     EquatableArray<PipelineDiagnostic> SetAside,
     EquatableArray<RepositoryMember> Members,
     string? ShapeProblem,
-    bool IsVisibleOutsideItsAssembly
+    bool IsVisibleOutsideItsAssembly,
+    string? ImplementationHeader
 );

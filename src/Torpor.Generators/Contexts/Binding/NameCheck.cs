@@ -9,6 +9,7 @@ namespace Torpor.Generators.Contexts.Binding;
 internal sealed record NameCheck(
     ContextDeclaration Context,
     SelectedAggregate Aggregate,
+    RepositorySurface Surface,
     bool IsProperty
 )
 {
@@ -28,17 +29,14 @@ internal sealed record NameCheck(
         static check =>
             !check.IsProperty
             && (
-                check.Name == RepositorySurface.SessionFieldOf(check.Aggregate.Part)
+                check.Name == check.Surface.SessionField
                 || check.Name == check.Declaration.FieldName
             )
                 ? $"the generator already writes a field named '{check.Name}'"
                 : null,
         static check =>
             !check.IsProperty
-            && check.Aggregate.Entity is { } entity
-            && RepositoryForwarders
-                .Of(entity, check.Aggregate.Ownership)
-                .Any(forwarder => forwarder.Name == check.Name)
+            && check.Surface.Offered.Any(forwarder => forwarder.Name == check.Name)
                 ? $"the generator already writes a repository member named '{check.Name}'"
                 : null,
     ];

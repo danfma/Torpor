@@ -102,7 +102,7 @@ internal static class RepositoryRules
 
         return part
             .Members.Where(member =>
-                member.Accessibility != "public"
+                (member.Accessibility != "public" || member.IsStatic)
                 && !part.Methods.Any(method => method.Identifier == member.Identifier)
                 && (
                     offered.Any(forwarder => forwarder.IsReservedBy(member))
@@ -111,14 +111,15 @@ internal static class RepositoryRules
             )
             .Select(member =>
                 PipelineDiagnostic.Of(
-                    ContextDiagnostics.UnusableAggregateName,
+                    ContextDiagnostics.UnusableForwarderReplacement,
                     member.Identifier ?? part.Class,
-                    member.Name,
-                    "member",
-                    part.Name,
                     context.Name,
-                    $"the hand-written or inherited member is {member.Accessibility}, less accessible than the public forwarder",
-                    "declare the member public or rename it"
+                    part.Name,
+                    member.Name,
+                    member.IsStatic ? $"{member.Accessibility} static" : member.Accessibility,
+                    RepositorySurface.IsSessionName(member.Name)
+                        ? ContextNames.SessionProperty
+                        : offered.First(forwarder => forwarder.IsReservedBy(member)).Display
                 )
             );
     }

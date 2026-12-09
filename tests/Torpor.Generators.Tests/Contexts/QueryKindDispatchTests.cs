@@ -1,10 +1,10 @@
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Torpor.Generators.Contexts;
 using Torpor.Generators.Contexts.Binding;
-using Torpor.Generators.Contexts.Emission;
 using Torpor.Generators.Contexts.Queries;
 using Torpor.Generators.Contexts.Queries.Signatures;
 using Torpor.Generators.Pipeline;
@@ -16,56 +16,28 @@ public sealed class QueryKindDispatchTests
     [Test]
     public async Task BindingAndEmissionAskTheMethodsKindRatherThanAssumeASignatureQuery()
     {
-        var (run, _) = ContextHarness.Run(
+        var compilation = ContextHarness.Compilation(
             ContextSources.TradingSession,
             ContextSources.OrderRepositoryPart("public partial ValueTask<long> CountEvery();")
         );
 
-        var selection = run
-            .Results.Single()
-            .TrackedSteps[ContextPipeline.SelectStep]
-            .SelectMany(step => step.Outputs)
-            .Select(output => output.Value)
-            .OfType<ContextSelection>()
-            .Single();
-
-        var redirected = selection with
-        {
-            Aggregates = EquatableArray.From(
-                selection.Aggregates.Select(aggregate =>
-                    aggregate.Part is { } part
-                        ? aggregate with
-                        {
-                            Part = part with
-                            {
-                                Methods = EquatableArray.From(
-                                    part.Methods.Select(method =>
-                                        method with
-                                        {
-                                            Kind = new ProbeQueryKind().Key,
-                                        }
-                                    )
-                                ),
-                            },
-                        }
-                        : aggregate
-                )
-            ),
-        };
-
-        var binding = ContextBinder.Bind(redirected, new QueryKinds([new ProbeQueryKind()]));
-
-        var query = binding
-            .Context!.Repositories.SelectMany(repository => repository.Queries)
-            .Single();
-
-        await Assert.That(query.Plan is ProbeQueryPlan).IsTrue();
+        var driver = CSharpGeneratorDriver
+            .Create(
+                [
+                    new ProbeContextGenerator(
+                        new QueryKinds([new ProbeQueryKind()])
+                    ).AsSourceGenerator(),
+                ],
+                parseOptions: (CSharpParseOptions)compilation.SyntaxTrees.First().Options
+            )
+            .RunGeneratorsAndUpdateCompilation(compilation, out var output, out var diagnostics);
 
         await Assert
-            .That(ContextEmitter.Emit(binding.Context))
+            .That(ContextHarness.ContextSourceOf(driver.GetRunResult(), "TradingSession"))
             .Contains("ValueTask.FromResult(42L)");
 
-        await Assert.That(binding.Diagnostics).IsEmpty();
+        await Assert.That(diagnostics).IsEmpty();
+        await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
     }
 
     [Test]
@@ -186,6 +158,7 @@ public sealed class QueryKindDispatchTests
         var queryMember = RepositoryMember.Of(method);
 
         await Assert.That(queryMember.Parameters).IsEqualTo(member.Parameters);
+        await Assert.That(queryMember.Accessibility).IsEqualTo("public");
         await Assert.That(method.Parameters.Single().TypeIdentity).IsEqualTo("&System.Int32");
     }
 
@@ -198,6 +171,58 @@ public sealed class QueryKindDispatchTests
 
         await Assert
             .That(() => QueryEligibility.SetAside(null!))
+            .Throws<System.ArgumentNullException>();
+    }
+
+    [Test]
+    public async Task AnUnknownQueryKindNamesItsKey()
+    {
+        var kinds = new QueryKinds([new SignatureQueryKind()]);
+
+        await Assert
+            .That(() => kinds.Of("missing-kind"))
+            .Throws<System.InvalidOperationException>()
+            .WithMessage("Unknown query kind 'missing-kind'.");
+    }
+
+    [Test]
+    public async Task AQueryMemberStoresAccessibilityRatherThanAllModifiers()
+    {
+        var (method, syntax) = MethodOf("");
+        var query = new SignatureQueryKind().Read(method, syntax) with { Modifiers = "public new" };
+
+        await Assert.That(RepositoryMember.Of(query).Accessibility).IsEqualTo("public");
+    }
+
+    [Test]
+    public async Task ARefusedQueryRequiresARefusalAndKeepsItsSnapshot()
+    {
+        var (method, syntax) = MethodOf("");
+        var query = new SignatureQueryKind().Read(method, syntax);
+
+        await Assert.That(() => BoundQuery.Refused(query, [])).Throws<System.ArgumentException>();
+
+        var diagnostic = PipelineDiagnostic.Of(
+            ContextDiagnostics.NotARepositoryQuery,
+            query.Identifier,
+            query.Name,
+            "a test refusal"
+        );
+
+        var refusals = new System.Collections.Generic.List<PipelineDiagnostic> { diagnostic };
+        var bound = BoundQuery.Refused(query, refusals);
+        refusals.Clear();
+
+        await Assert.That(bound.Plan is null).IsTrue();
+        await Assert.That(bound.Refusals.Count).IsEqualTo(1);
+
+        var planned = BoundQuery.Planned(query, new ProbeQueryPlan());
+
+        await Assert.That(planned.Plan is not null).IsTrue();
+        await Assert.That(planned.Refusals).IsEmpty();
+
+        await Assert
+            .That(() => BoundQuery.Planned(query, null!))
             .Throws<System.ArgumentNullException>();
     }
 

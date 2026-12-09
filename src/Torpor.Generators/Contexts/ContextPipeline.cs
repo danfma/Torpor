@@ -1,5 +1,7 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Torpor.Generators.Contexts.Queries;
+using Torpor.Generators.Contexts.Queries.Signatures;
 using Torpor.Generators.Contexts.Reading;
 using Torpor.Generators.Mapping;
 using Torpor.Generators.Pipeline;
@@ -33,6 +35,12 @@ internal static class ContextPipeline
     public static void Register(
         IncrementalGeneratorInitializationContext context,
         IncrementalValuesProvider<MappingResult> mappings
+    ) => Register(context, mappings, new QueryKinds([new SignatureQueryKind()]));
+
+    public static void Register(
+        IncrementalGeneratorInitializationContext context,
+        IncrementalValuesProvider<MappingResult> mappings,
+        QueryKinds kinds
     )
     {
         var known = mappings
@@ -44,7 +52,7 @@ internal static class ContextPipeline
             .SyntaxProvider.ForAttributeWithMetadataName(
                 ContextNames.AggregateAttribute,
                 static (node, _) => node is ClassDeclarationSyntax or RecordDeclarationSyntax,
-                ContextReader.Read
+                (syntax, cancellation) => ContextReader.Read(syntax, kinds, cancellation)
             )
             .WithTrackingName(ReadStep)
             .Where(static declaration => declaration is not null)
@@ -57,7 +65,7 @@ internal static class ContextPipeline
             .Combine(known)
             .Select(static (input, _) => ContextSelection.Of(input.Left, input.Right))
             .WithTrackingName(SelectStep)
-            .Select(static (selection, _) => ContextOutput.Of(selection))
+            .Select((selection, _) => ContextOutput.Of(selection, kinds))
             .WithTrackingName(EmitStep);
 
         var files = outputs

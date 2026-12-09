@@ -51,7 +51,7 @@ public sealed class ContextDiagnosticCarrierTests
 
         var method = tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single();
         var anchor = SourceAnchor.Of(method.ReturnType);
-        var reader = new ProjectedTypeReader(compilation, SourceSpan.Of(method.ReturnType));
+        var reader = new ProjectedTypeReader(compilation, SourceSpan.Of(method.ReturnType)!);
 
         _ = reader.Read(
             compilation.GetTypeByMetadataName("Shop.Persistence.ReportRepository+Dto")!

@@ -13,7 +13,7 @@ namespace Torpor.Generators.Contexts.Binding;
 /// </summary>
 internal static class ContextBinder
 {
-    public static ContextBinding Bind(ContextSelection selection, QueryKinds? kinds = null)
+    public static ContextBinding Bind(ContextSelection selection, QueryKinds kinds)
     {
         var declaration = selection.Declaration;
 
@@ -32,12 +32,29 @@ internal static class ContextBinder
         var findings = new List<PipelineDiagnostic>();
         var accepted = new List<AggregateDeclaration>();
         var repositories = new List<BoundRepository>();
+        var refusedParts = new List<RepositoryPart>();
 
         foreach (var aggregate in selection.Aggregates)
         {
-            if (AggregateRules.RefusalOf(declaration, aggregate, accepted) is { } refused)
+            var surface = new RepositorySurface(
+                aggregate.Part,
+                aggregate.Entity is { } mapped
+                    ? RepositoryForwarders.Of(mapped, aggregate.Ownership)
+                    : []
+            );
+
+            if (AggregateRules.RefusalOf(declaration, aggregate, accepted, surface) is { } refused)
             {
                 findings.Add(refused);
+
+                if (
+                    refused.Descriptor == ContextDiagnostics.NotARepositoryClass
+                    && aggregate.Part is { ImplementationHeader: not null } part
+                    && part.Methods.Count > 0
+                )
+                {
+                    refusedParts.Add(part);
+                }
 
                 continue;
             }
@@ -53,9 +70,7 @@ internal static class ContextBinder
             // already fails the build.
             if (aggregate.Entity is { } entity)
             {
-                repositories.Add(
-                    BindRepository(selection, aggregate, entity, kinds ?? QueryKinds.Default)
-                );
+                repositories.Add(BindRepository(selection, aggregate, entity, surface, kinds));
             }
         }
 
@@ -74,7 +89,10 @@ internal static class ContextBinder
                 .SelectMany(query => query.Refusals)
         );
 
-        return new ContextBinding(new BoundContext(declaration, repositories), findings);
+        return new ContextBinding(
+            new BoundContext(declaration, repositories, refusedParts),
+            findings
+        );
     }
 
     /// <summary>
@@ -87,6 +105,7 @@ internal static class ContextBinder
         ContextSelection selection,
         SelectedAggregate aggregate,
         ContextEntity entity,
+        RepositorySurface surface,
         QueryKinds kinds
     )
     {
@@ -95,12 +114,12 @@ internal static class ContextBinder
         var part = aggregate.Part;
 
         var methods = part?.Methods ?? default;
-        var forwarders = RepositoryForwarders.Of(entity, aggregate.Ownership);
+        var forwarders = surface.Offered;
 
         return new BoundRepository(
             declaration,
             entity,
-            new RepositorySurface(part, EquatableArray.From(forwarders)),
+            surface,
             [
                 .. methods.Select(method =>
                     kinds.Of(method.Kind).Bind(method, selection, entity, forwarders)

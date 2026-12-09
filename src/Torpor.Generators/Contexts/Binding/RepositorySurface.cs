@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Linq;
 using Torpor.Generators.Pipeline;
 
@@ -6,7 +7,7 @@ namespace Torpor.Generators.Contexts.Binding;
 /// <summary>The generated members that can coexist with a user's own and inherited members.</summary>
 internal sealed record RepositorySurface
 {
-    public RepositorySurface(RepositoryPart? part, EquatableArray<Forwarder> offered)
+    public RepositorySurface(RepositoryPart? part, IReadOnlyList<Forwarder> offered)
     {
         Part = part;
         Offered = offered;
@@ -20,7 +21,7 @@ internal sealed record RepositorySurface
 
     public RepositoryPart? Part { get; }
 
-    public EquatableArray<Forwarder> Offered { get; }
+    public IReadOnlyList<Forwarder> Offered { get; }
 
     public string? DeclaredAccessibility => Part?.Accessibility;
 

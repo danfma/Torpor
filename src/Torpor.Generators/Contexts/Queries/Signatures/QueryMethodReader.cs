@@ -54,7 +54,8 @@ internal static class QueryMethodReader
             ReturnOf(method.ReturnType, syntax.ReturnType),
             EquatableArray.From(parameters),
             SourceAnchor.Of(syntax.Identifier),
-            kind
+            kind,
+            SyntaxFacts.GetText(method.DeclaredAccessibility)
         );
     }
 

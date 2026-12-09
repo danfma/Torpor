@@ -1,3 +1,4 @@
+using System;
 using Torpor.Generators.Pipeline;
 
 namespace Torpor.Generators.Contexts.Queries;
@@ -20,11 +21,11 @@ internal sealed record QueryEligibility
     public static QueryEligibility Accepted(string kind) =>
         new(
             string.IsNullOrEmpty(kind)
-                ? throw new System.ArgumentException("A query kind needs a key.", nameof(kind))
+                ? throw new ArgumentException("A query kind needs a key.", nameof(kind))
                 : kind,
             null
         );
 
     public static QueryEligibility SetAside(PipelineDiagnostic diagnostic) =>
-        new(null, diagnostic ?? throw new System.ArgumentNullException(nameof(diagnostic)));
+        new(null, diagnostic ?? throw new ArgumentNullException(nameof(diagnostic)));
 }

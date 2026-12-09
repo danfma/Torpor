@@ -18,13 +18,13 @@ namespace Torpor.Generators.Projections.Reading;
 internal sealed class ProjectedTypeReader
 {
     private readonly Compilation _compilation;
-    private readonly SourceSpan? _call;
+    private readonly SourceSpan _call;
     private readonly List<PipelineDiagnostic> _diagnostics = [];
 
     /// <summary>Creates the reader of one call.</summary>
     /// <param name="compilation">The compilation of the call, which the generated code joins.</param>
     /// <param name="call">Where the diagnostics are reported.</param>
-    public ProjectedTypeReader(Compilation compilation, SourceSpan? call)
+    public ProjectedTypeReader(Compilation compilation, SourceSpan call)
     {
         _compilation = compilation;
         _call = call;

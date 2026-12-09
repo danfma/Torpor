@@ -42,5 +42,5 @@ internal sealed record ProbeQueryKind(
         ContextSelection selection,
         ContextEntity entity,
         IReadOnlyList<Forwarder> forwarders
-    ) => new(method, new ProbeQueryPlan(), []);
+    ) => BoundQuery.Planned(method, new ProbeQueryPlan());
 }

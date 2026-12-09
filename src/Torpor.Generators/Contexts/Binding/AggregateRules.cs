@@ -16,30 +16,32 @@ internal static class AggregateRules
         ContextDeclaration,
         SelectedAggregate,
         IReadOnlyList<AggregateDeclaration>,
+        RepositorySurface,
         PipelineDiagnostic?
     >[] Rules =
     [
-        static (context, aggregate, _) => Unmapped(context, aggregate),
-        static (context, aggregate, _) =>
-            new NameCheck(context, aggregate, IsProperty: true).Refusal(),
-        static (context, aggregate, _) =>
-            new NameCheck(context, aggregate, IsProperty: false).Refusal(),
-        static (context, aggregate, accepted) =>
+        static (context, aggregate, _, _) => Unmapped(context, aggregate),
+        static (context, aggregate, _, surface) =>
+            new NameCheck(context, aggregate, surface, IsProperty: true).Refusal(),
+        static (context, aggregate, _, surface) =>
+            new NameCheck(context, aggregate, surface, IsProperty: false).Refusal(),
+        static (context, aggregate, accepted, _) =>
             SharedMember(context, aggregate.Declaration, accepted),
-        static (context, aggregate, accepted) =>
+        static (context, aggregate, accepted, _) =>
             SameEntity(context, aggregate.Declaration, accepted),
-        static (context, aggregate, _) => RepositoryRules.UnsupportedShape(context, aggregate),
-        static (context, aggregate, _) => RepositoryRules.TooVisible(context, aggregate),
+        static (context, aggregate, _, _) => RepositoryRules.UnsupportedShape(context, aggregate),
+        static (context, aggregate, _, _) => RepositoryRules.TooVisible(context, aggregate),
     ];
 
     /// <summary>Why the aggregate gets no repository, or <see langword="null"/> when it gets one.</summary>
     public static PipelineDiagnostic? RefusalOf(
         ContextDeclaration context,
         SelectedAggregate aggregate,
-        IReadOnlyList<AggregateDeclaration> accepted
+        IReadOnlyList<AggregateDeclaration> accepted,
+        RepositorySurface surface
     ) =>
         Rules
-            .Select(rule => rule(context, aggregate, accepted))
+            .Select(rule => rule(context, aggregate, accepted, surface))
             .FirstOrDefault(refusal => refusal is not null);
 
     /// <summary>TORP0075: the aggregate is accepted, and is a child of a collection that owns its children.</summary>

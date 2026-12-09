@@ -33,6 +33,7 @@ internal static class ContextReader
     /// </summary>
     public static ContextDeclaration? Read(
         GeneratorAttributeSyntaxContext context,
+        QueryKinds kinds,
         CancellationToken cancellation
     )
     {
@@ -72,7 +73,7 @@ internal static class ContextReader
             SourceAnchor.Of(declaration.Identifier),
             EquatableArray.From(aggregates),
             EquatableArray.From(
-                PartsOf(symbol, aggregates, context.SemanticModel.Compilation, cancellation)
+                PartsOf(symbol, aggregates, context.SemanticModel.Compilation, kinds, cancellation)
             )
         );
     }
@@ -174,6 +175,7 @@ internal static class ContextReader
         INamedTypeSymbol symbol,
         List<AggregateDeclaration> aggregates,
         Compilation compilation,
+        QueryKinds kinds,
         CancellationToken cancellation
     )
     {
@@ -200,7 +202,7 @@ internal static class ContextReader
                     (
                         candidate.Method,
                         candidate.Syntax,
-                        Eligibility: QueryKinds.Default.EligibilityOf(
+                        Eligibility: kinds.EligibilityOf(
                             candidate.Method,
                             candidate.Syntax,
                             cancellation
@@ -212,9 +214,7 @@ internal static class ContextReader
             var methods = candidates
                 .Where(candidate => candidate.Eligibility.Kind is not null)
                 .Select(candidate =>
-                    QueryKinds
-                        .Default.Of(candidate.Eligibility.Kind!)
-                        .Read(candidate.Method, candidate.Syntax)
+                    kinds.Of(candidate.Eligibility.Kind!).Read(candidate.Method, candidate.Syntax)
                 )
                 .ToList();
 
@@ -239,7 +239,10 @@ internal static class ContextReader
                 ),
                 EquatableArray.From(MembersOf(nested, compilation)),
                 RepositoryShape.ProblemOf(nested, cancellation),
-                DeclarationVisibility.IsVisibleOutside(nested.DeclaredAccessibility)
+                DeclarationVisibility.IsVisibleOutside(nested.DeclaredAccessibility),
+                ContextClassRules.IsPartial(nested, cancellation) && !nested.IsStatic
+                    ? HeaderOf(nested)
+                    : null
             );
         }
     }
@@ -334,6 +337,7 @@ internal static class ContextReader
                             )
                         ),
                         method.IsGenericMethod,
+                        method.IsStatic,
                         SyntaxFacts.GetText(member.DeclaredAccessibility),
                         IdentifierOf(member)
                     )
@@ -341,6 +345,7 @@ internal static class ContextReader
                         member.Name,
                         null,
                         false,
+                        member.IsStatic,
                         SyntaxFacts.GetText(member.DeclaredAccessibility),
                         IdentifierOf(member)
                     )

@@ -3,7 +3,7 @@ using Torpor.Generators.Emission;
 
 namespace Torpor.Generators.Contexts.Queries;
 
-/// <summary>A value-equal bound plan; each query kind owns its concrete plan.</summary>
+/// <summary>A bound plan owned by its query kind; the pipeline does not compare bound plans.</summary>
 internal abstract record QueryPlan
 {
     public abstract void Write(

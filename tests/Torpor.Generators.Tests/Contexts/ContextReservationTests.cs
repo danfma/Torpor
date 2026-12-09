@@ -215,9 +215,15 @@ public sealed class ContextReservationTests
 
         var diagnostic = ContextHarness
             .Reported(ContextSources.TradingSession, part)
-            .SingleOrDefault(item => item.Id == "TORP0096");
+            .SingleOrDefault(item => item.Id == "TORP0100");
 
         await Assert.That(diagnostic is not null).IsTrue();
+
+        await Assert
+            .That(diagnostic!.GetMessage(CultureInfo.InvariantCulture))
+            .IsEqualTo(
+                $"'TradingSession.OrderRepository.Get' is {(inherited ? "protected" : "private")} and cannot replace the public instance forwarder 'Get(TId)'; declare a public instance member or rename it"
+            );
 
         await Assert
             .That(ContextHarness.TextAt(diagnostic!, ContextSources.TradingSession, part))
@@ -226,6 +232,131 @@ public sealed class ContextReservationTests
         var (_, output) = ContextHarness.Run(ContextSources.TradingSession, part);
 
         await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task AStaticReplacementIsRefusedOnItsMember(bool inherited)
+    {
+        var part = ContextSources.PersistenceFile(
+            $$"""
+            public class RepositoryOrigin
+            {
+                {{(inherited ? "public static Order? Get(Guid id) => null;" : "")}}
+            }
+
+            public sealed partial class TradingSession
+            {
+                public sealed partial class OrderRepository : RepositoryOrigin
+                {
+                    {{(inherited ? "" : "public static Order? Get(Guid id) => null;")}}
+                    public partial ValueTask<long> CountAll();
+                }
+            }
+            """
+        );
+
+        var diagnostic = ContextHarness
+            .Reported(ContextSources.TradingSession, part)
+            .SingleOrDefault(item => item.Id == "TORP0100");
+
+        await Assert.That(diagnostic is not null).IsTrue();
+
+        await Assert
+            .That(diagnostic!.GetMessage(CultureInfo.InvariantCulture))
+            .IsEqualTo(
+                "'TradingSession.OrderRepository.Get' is public static and cannot replace the public instance forwarder 'Get(TId)'; declare a public instance member or rename it"
+            );
+
+        await Assert
+            .That(ContextHarness.TextAt(diagnostic, ContextSources.TradingSession, part))
+            .IsEqualTo("Get");
+
+        var (_, output) = ContextHarness.Run(ContextSources.TradingSession, part);
+
+        await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ALessAccessibleSessionReplacementIsRefused(bool inherited)
+    {
+        var part = ContextSources.PersistenceFile(
+            $$"""
+            public class RepositoryOrigin
+            {
+                {{(
+                inherited ? "protected ISession Session => throw new NotSupportedException();" : ""
+            )}}
+            }
+
+            public sealed partial class TradingSession
+            {
+                public sealed partial class OrderRepository : RepositoryOrigin
+                {
+                    {{(
+                inherited ? "" : "private ISession Session => throw new NotSupportedException();"
+            )}}
+                    public partial ValueTask<long> CountAll();
+                }
+            }
+            """
+        );
+
+        var diagnostic = ContextHarness
+            .Reported(ContextSources.TradingSession, part)
+            .SingleOrDefault(item => item.Id == "TORP0100");
+
+        await Assert.That(diagnostic is not null).IsTrue();
+
+        await Assert
+            .That(diagnostic!.GetMessage(CultureInfo.InvariantCulture))
+            .IsEqualTo(
+                $"'TradingSession.OrderRepository.Session' is {(inherited ? "protected" : "private")} and cannot replace the public instance forwarder 'Session'; declare a public instance member or rename it"
+            );
+
+        await Assert
+            .That(ContextHarness.TextAt(diagnostic, ContextSources.TradingSession, part))
+            .IsEqualTo("Session");
+
+        var (_, output) = ContextHarness.Run(ContextSources.TradingSession, part);
+
+        await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
+    }
+
+    [Test]
+    [Arguments("record", "it is a record")]
+    [Arguments("class", "it declares a primary constructor")]
+    public async Task ARefusedPartStillImplementsItsQueries(string kind, string reason)
+    {
+        var part = ContextSources.PersistenceFile(
+            $$"""
+            public sealed partial class TradingSession
+            {
+                public partial {{kind}} OrderRepository(int dependency)
+                {
+                    public int Dependency => dependency;
+                    public partial ValueTask<long> CountAll();
+                }
+            }
+            """
+        );
+
+        var (run, output) = ContextHarness.Run(ContextSources.TradingSession, part);
+
+        await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
+
+        var source = ContextHarness.ContextSourceOf(run, "TradingSession");
+
+        await Assert.That(source).Contains("global::System.NotSupportedException");
+        await Assert.That(source).Contains($"TORP0099: {reason}");
+        await Assert.That(source).DoesNotContain("sealed partial class OrderRepository");
+
+        await Assert
+            .That(ContextHarness.Reported(ContextSources.TradingSession, part).Single().Id)
+            .IsEqualTo("TORP0099");
     }
 
     [Test]
@@ -296,7 +427,7 @@ public sealed class ContextReservationTests
             .Generators.Tests.Mapping.GeneratorHarness.Driver()
             .RunGeneratorsAndUpdateCompilation(compilation, out var output, out _);
 
-        var diagnostic = driver.GetRunResult().Diagnostics.Single(item => item.Id == "TORP0096");
+        var diagnostic = driver.GetRunResult().Diagnostics.Single(item => item.Id == "TORP0100");
 
         await Assert
             .That(ContextHarness.TextAt(diagnostic, ContextSources.TradingSession, part))

@@ -5,7 +5,6 @@ using System.Threading;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Torpor.Generators.Contexts.Binding;
-using Torpor.Generators.Contexts.Queries.Signatures;
 using Torpor.Generators.Pipeline;
 
 namespace Torpor.Generators.Contexts.Queries;
@@ -17,9 +16,9 @@ internal sealed class QueryKinds
 
     public QueryKinds(IReadOnlyList<IQueryKind> kinds) => _kinds = kinds;
 
-    public static QueryKinds Default { get; } = new([new SignatureQueryKind()]);
-
-    public IQueryKind Of(string key) => _kinds.First(kind => kind.Key == key);
+    public IQueryKind Of(string key) =>
+        _kinds.FirstOrDefault(kind => kind.Key == key)
+        ?? throw new InvalidOperationException($"Unknown query kind '{key}'.");
 
     public QueryEligibility EligibilityOf(
         IMethodSymbol method,

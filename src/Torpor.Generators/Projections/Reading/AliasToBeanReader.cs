@@ -44,7 +44,11 @@ internal static class AliasToBeanReader
         }
 
         var type = method.TypeArguments[0];
-        var span = SourceSpan.Of(name);
+
+        if (SourceSpan.Of(name) is not { } span)
+        {
+            return null;
+        }
 
         if (InvocationOf(name) is not { } invocation)
         {
