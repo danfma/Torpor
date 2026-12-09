@@ -41,6 +41,9 @@ internal abstract class EntityTracker
     /// </summary>
     public int FlushRank { get; }
 
+    /// <summary>The entry index that names no entry.</summary>
+    public const int NoEntry = -1;
+
     /// <summary>Finds the next entry that needs a write of a kind and marks it as being written.</summary>
     /// <param name="kind">The kind of write to find: an insert, an update or a delete.</param>
     /// <param name="start">The entry index to start from.</param>
@@ -307,6 +310,27 @@ internal abstract class EntityTracker<TEntity>
         DbDataReader reader,
         TColumns columns,
         out bool added
+    )
+        where TColumns : struct, IColumnMap;
+
+    /// <summary>
+    /// <see cref="Materialize"/> for a row read with a lock (ADR-0020, Decision 5): a tracked row
+    /// returns the tracked instance, in any state and never overwritten, and tells when the instance
+    /// is loaded with another version than the row's; a miss hydrates the row and tracks it as
+    /// loaded. It never stages: a lock is read inside the user's transaction.
+    /// </summary>
+    /// <param name="reader">The reader positioned on the row.</param>
+    /// <param name="columns">Where each shape column is in the result.</param>
+    /// <param name="stale">
+    /// The entry whose entity is loaded with another version than the row holds, for
+    /// <see cref="StaleAt"/>; <see cref="EntityTracker.NoEntry"/> when the row agrees with the session.
+    /// </param>
+    /// <returns>The tracked entity.</returns>
+    /// <exception cref="InvalidOperationException">The row's key reads as null.</exception>
+    public abstract TEntity MaterializeLocked<TColumns>(
+        DbDataReader reader,
+        TColumns columns,
+        out int stale
     )
         where TColumns : struct, IColumnMap;
 
@@ -610,9 +634,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
             return TrackLoaded(reader, columns, id);
         }
 
-        ThrowIfStaleRow(index, reader, columns);
-
-        return Tracked(index);
+        return IsStaleRow(index, reader, columns) ? throw StaleAt(index) : Tracked(index);
     }
 
     public override EntityStanding EntryOf(TEntity entity, out int index) =>
@@ -661,6 +683,27 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
         added = true;
 
         return entity;
+    }
+
+    public override TEntity MaterializeLocked<TColumns>(
+        DbDataReader reader,
+        TColumns columns,
+        out int stale
+    )
+    {
+        _ownership.VerifyRow(reader, columns);
+        var id = TPersistence.ReadId(reader, columns) ?? throw NullKey();
+
+        if (!_entries.TryFindIndex(id, out var index))
+        {
+            stale = NoEntry;
+
+            return TrackLoaded(reader, columns, id);
+        }
+
+        stale = IsStaleRow(index, reader, columns) ? index : NoEntry;
+
+        return _entries.EntityAt(index);
     }
 
     public override TEntity MaterializeStaged<TColumns>(
@@ -973,7 +1016,8 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
     }
 
     /// <summary>Hydrates a row no entry tracks and tracks it as loaded.</summary>
-    private TEntity TrackLoaded(DbDataReader reader, OrderedColumns columns, TId id)
+    private TEntity TrackLoaded<TColumns>(DbDataReader reader, TColumns columns, TId id)
+        where TColumns : struct, IColumnMap
     {
         var entity = Hydrated(reader, columns, id);
 
@@ -987,21 +1031,14 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
         IsRemoved(_entries.StateAt(index)) ? null : _entries.EntityAt(index);
 
     /// <summary>
-    /// Throws when the row of a loaded entry holds another version than its entity (ADR-0020,
+    /// Tells whether the row of an entry holds another version than its loaded entity (ADR-0020,
     /// Decisions 3 and 5). An entry that is new has no row of its own to compare, and one marked for
     /// deletion is answered as an unlocked read answers it.
     /// </summary>
-    private void ThrowIfStaleRow<TColumns>(int index, DbDataReader reader, TColumns columns)
-        where TColumns : struct, IColumnMap
-    {
-        if (
-            StandingAt(index) == EntityStanding.Loaded
-            && !TPersistence.HasRowVersion(_entries.EntityAt(index), reader, columns)
-        )
-        {
-            throw StaleAt(index);
-        }
-    }
+    private bool IsStaleRow<TColumns>(int index, DbDataReader reader, TColumns columns)
+        where TColumns : struct, IColumnMap =>
+        StandingAt(index) == EntityStanding.Loaded
+        && !TPersistence.HasRowVersion(_entries.EntityAt(index), reader, columns);
 
     public override void BeginFlush() => _verifiedEntries = 0;
 

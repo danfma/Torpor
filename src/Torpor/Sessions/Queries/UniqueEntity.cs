@@ -25,7 +25,16 @@ internal struct UniqueEntity<TEntity, TRows> : IFetchingMaterializer<TEntity?>
 
     public UniqueEntity(TRows rows) => _rows = rows;
 
-    public readonly TEntity? Result => _entity;
+    /// <summary>Gets the entity, once the row source ended its reading.</summary>
+    public TEntity? Result
+    {
+        get
+        {
+            _rows.End();
+
+            return _entity;
+        }
+    }
 
     public readonly IEntityStaging Staging => _rows.Staging;
 

@@ -71,13 +71,16 @@ internal readonly struct PessimisticLocks
     /// was written, but the session holds an instance it knows is stale, so the unit of work
     /// restarts as after a stale write (rollback-only, or the discard of a supplied session).
     /// </summary>
-    /// <param name="stale">The failure.</param>
-    /// <returns><paramref name="stale"/>, to throw.</returns>
-    public StaleObjectStateException Failed(StaleObjectStateException stale)
+    /// <remarks>
+    /// Written for an exception filter, like the reaction of a failed driver call: it declines the
+    /// exception, so a <see cref="StaleObjectStateException"/> propagates unchanged.
+    /// </remarks>
+    /// <returns><see langword="false"/>, always.</returns>
+    public bool StaleInside()
     {
         _transactions.Current?.FailedInside();
 
-        return stale;
+        return false;
     }
 
     /// <summary>Gets an entity by identifier with its row locked (ADR-0020, Decision 3).</summary>
@@ -221,9 +224,10 @@ internal readonly struct PessimisticLocks
                     CommandBehavior.SingleRow
                 );
         }
-        catch (StaleObjectStateException stale)
+        catch (StaleObjectStateException) when (StaleInside())
         {
-            throw Failed(stale);
+            // Never entered: the filter tells the transaction and declines.
+            throw;
         }
     }
 
@@ -246,9 +250,10 @@ internal readonly struct PessimisticLocks
                 )
                 .ConfigureAwait(false);
         }
-        catch (StaleObjectStateException stale)
+        catch (StaleObjectStateException) when (StaleInside())
         {
-            throw Failed(stale);
+            // Never entered: the filter tells the transaction and declines.
+            throw;
         }
     }
 
@@ -272,7 +277,7 @@ internal readonly struct PessimisticLocks
 
         if (!answered)
         {
-            throw Failed(tracker.StaleAt(index));
+            throw Stale(tracker, index);
         }
     }
 
@@ -305,8 +310,17 @@ internal readonly struct PessimisticLocks
 
         if (!answered)
         {
-            throw Failed(tracker.StaleAt(index));
+            throw Stale(tracker, index);
         }
+    }
+
+    /// <summary>The failure of a lock whose entry's row did not answer, once the user's transaction was told of it.</summary>
+    private StaleObjectStateException Stale<TEntity>(EntityTracker<TEntity> tracker, int index)
+        where TEntity : class
+    {
+        _ = StaleInside();
+
+        return tracker.StaleAt(index);
     }
 
     /// <summary>

@@ -47,7 +47,16 @@ internal struct GroupedEntityList<TEntity, TRows> : IEntityMaterializer<List<TEn
         }
     }
 
-    public readonly List<TEntity>[] Result => _groups;
+    /// <summary>Gets the groups, once the row source ended its reading.</summary>
+    public List<TEntity>[] Result
+    {
+        get
+        {
+            _rows.End();
+
+            return _groups;
+        }
+    }
 
     public readonly IEntityStaging Staging => _rows.Staging;
 

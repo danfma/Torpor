@@ -249,6 +249,21 @@ internal static class Widgets
             default
         );
 
+    /// <summary>A tracker of widgets whose name stands in for a version (<see cref="RevisedWidgetPersistence"/>).</summary>
+    public static EntityTracker<Widget, string> NewRevisedTracker() =>
+        new EntityTracker<
+            Widget,
+            string,
+            WidgetSnapshot,
+            RevisedWidgetPersistence,
+            NoOwnership<Widget>
+        >(
+            Statements(RevisedWidgetPersistence.Shape),
+            flushRank: 0,
+            AssociationLoaders.None,
+            default
+        );
+
     public static EntityTracker<Gadget, int> NewGadgetTracker() =>
         new EntityTracker<Gadget, int, WidgetSnapshot, GadgetPersistence, NoOwnership<Gadget>>(
             Statements(GadgetPersistence.Shape),
