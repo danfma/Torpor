@@ -6,5 +6,5 @@ namespace Torpor.Generators.Contexts.Binding;
 internal sealed record BoundContext(
     ContextDeclaration Declaration,
     IReadOnlyList<BoundRepository> Repositories,
-    IReadOnlyList<RefusedRepository> RefusedParts
+    IReadOnlyList<RefusedRepository> RefusedRepositories
 );

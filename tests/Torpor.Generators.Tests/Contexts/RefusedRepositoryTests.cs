@@ -3,18 +3,33 @@ using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace Torpor.Generators.Tests.Contexts;
 
 public sealed class RefusedRepositoryTests
 {
     [Test]
-    [Arguments("Order", "")]
-    [Arguments("Customer", ", Repository = \"OrderRepository\"")]
-    [Arguments("Order", ", Property = \"OtherOrders\", Repository = \"OtherRepository\"")]
+    [Arguments("partial record", "Order", "", "both produce the member 'Orders'")]
+    [Arguments(
+        "partial record",
+        "Customer",
+        ", Repository = \"OrderRepository\"",
+        "both produce the member 'OrderRepository'"
+    )]
+    [Arguments(
+        "partial record",
+        "Order",
+        ", Property = \"OtherOrders\", Repository = \"OtherRepository\"",
+        "are the same entity"
+    )]
+    [Arguments("abstract partial class", "Order", "", "both produce the member 'Orders'")]
     public async Task ARefusedPartReservesItsNamesAndIsEmittedOnce(
+        string kind,
         string secondEntity,
-        string repositoryName
+        string repositoryName,
+        string expectedMessageFragment
     )
     {
         var source = ContextSources.PersistenceFile(
@@ -23,7 +38,7 @@ public sealed class RefusedRepositoryTests
             [Aggregate(typeof({{secondEntity}}){{repositoryName}})]
             public sealed partial class TradingSession
             {
-                public partial record OrderRepository
+                public {{kind}} OrderRepository
                 {
                     public partial ValueTask<long> CountAll();
                 }
@@ -43,19 +58,22 @@ public sealed class RefusedRepositoryTests
             .That(diagnostics.Count(diagnostic => diagnostic.Id == "TORP0099"))
             .IsEqualTo(1);
 
-        if (repositoryName.Contains("OtherRepository", StringComparison.Ordinal))
-        {
-            await Assert
-                .That(
-                    diagnostics
-                        .Single(diagnostic => diagnostic.Id == "TORP0074")
-                        .GetMessage(CultureInfo.InvariantCulture)
-                )
-                .Contains("are the same entity");
-        }
+        await Assert
+            .That(
+                diagnostics
+                    .Single(diagnostic => diagnostic.Id == "TORP0074")
+                    .GetMessage(CultureInfo.InvariantCulture)
+            )
+            .Contains(expectedMessageFragment);
 
         await Assert
-            .That(generated.Split("partial record OrderRepository").Length - 1)
+            .That(
+                generated
+                    .Split(
+                        $"partial {(kind.Contains("record", StringComparison.Ordinal) ? "record" : "class")} OrderRepository"
+                    )
+                    .Length - 1
+            )
             .IsEqualTo(1);
 
         await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
@@ -64,6 +82,7 @@ public sealed class RefusedRepositoryTests
     [Test]
     [Arguments("partial record", "it is a record")]
     [Arguments("abstract partial class", "it is abstract")]
+    [Arguments("partial class", "it declares a primary constructor")]
     public async Task EveryEligibleMethodOfARefusedPartHasANamedThrowingBody(
         string kind,
         string reason
@@ -73,8 +92,15 @@ public sealed class RefusedRepositoryTests
             $$"""
             public sealed partial class TradingSession
             {
-                public {{kind}} OrderRepository
+                public {{kind}} OrderRepository{{(
+                reason == "it declares a primary constructor" ? "(int dependency)" : ""
+            )}}
                 {
+                    {{(
+                reason == "it declares a primary constructor"
+                    ? "public int Dependency => dependency;"
+                    : ""
+            )}}
                     public partial ValueTask<long> CountAll();
                     public partial ValueTask<IList<Order>> FindAll();
                 }
@@ -85,8 +111,28 @@ public sealed class RefusedRepositoryTests
         var (run, output) = ContextHarness.Run(ContextSources.TradingSession, part);
         var generated = ContextHarness.ContextSourceOf(run, "TradingSession");
 
+        var methods = CSharpSyntaxTree
+            .ParseText(generated)
+            .GetRoot()
+            .DescendantNodes()
+            .OfType<MethodDeclarationSyntax>()
+            .ToList();
+
         foreach (var method in new[] { "CountAll", "FindAll" })
         {
+            await Assert
+                .That(
+                    methods
+                        .Single(declaration => declaration.Identifier.ValueText == method)
+                        .AttributeLists.SelectMany(list => list.Attributes)
+                        .Any(attribute =>
+                            attribute
+                                .Name.ToString()
+                                .Contains("GeneratedCode", StringComparison.Ordinal)
+                        )
+                )
+                .IsTrue();
+
             await Assert
                 .That(ContextHarness.ImplementationOf(generated, method))
                 .Contains(
@@ -95,6 +141,79 @@ public sealed class RefusedRepositoryTests
         }
 
         await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
+    }
+
+    [Test]
+    [Arguments("LocalOrder", ", Property = \"OtherOrders\", Repository = \"OtherRepository\"")]
+    [Arguments("Customer", ", Property = \"LocalOrders\"")]
+    public async Task ATooVisiblePartReservesItsEntityAndNamesWithoutQueryStubs(
+        string secondEntity,
+        string secondNames
+    )
+    {
+        var source = ContextSources.PersistenceFile(
+            $$"""
+            internal sealed class LocalOrder
+            {
+                private Guid _id;
+            }
+
+            internal sealed class LocalOrderMapping : Torpor.Mapping.ClassMapping<LocalOrder>
+            {
+                public LocalOrderMapping()
+                {
+                    Table("local_orders");
+                    Id<Guid>("_id");
+                }
+            }
+
+            [Aggregate(typeof(LocalOrder))]
+            [Aggregate(typeof({{secondEntity}}){{secondNames}})]
+            public sealed partial class TradingSession
+            {
+                public sealed partial class LocalOrderRepository
+                {
+                    public partial ValueTask<long> CountLocal();
+                }
+
+                public sealed partial class {{(
+                secondEntity == "Customer" ? "CustomerRepository" : "OtherRepository"
+            )}}
+                {
+                    public partial ValueTask<long> CountOther();
+                }
+            }
+            """
+        );
+
+        var (run, output) = ContextHarness.Run(source);
+        var diagnostics = ContextHarness.Reported(source);
+        var generated = ContextHarness.ContextSourceOf(run, "TradingSession");
+
+        await Assert
+            .That(diagnostics.Count(diagnostic => diagnostic.Id == "TORP0074"))
+            .IsEqualTo(1);
+
+        await Assert
+            .That(diagnostics.Count(diagnostic => diagnostic.Id == "TORP0098"))
+            .IsEqualTo(1);
+
+        await Assert.That(generated).DoesNotContain("CountLocal(");
+        await Assert.That(generated).DoesNotContain("CountOther(");
+        await Assert.That(generated).DoesNotContain("NotSupportedException");
+
+        await Assert
+            .That(
+                output
+                    .GetDiagnostics()
+                    .Count(diagnostic =>
+                        diagnostic.Severity == DiagnosticSeverity.Error
+                        && diagnostic
+                            .Location.GetLineSpan()
+                            .Path.EndsWith(".g.cs", StringComparison.Ordinal)
+                    )
+            )
+            .IsEqualTo(0);
     }
 
     [Test]

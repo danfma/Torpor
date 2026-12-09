@@ -51,7 +51,7 @@ internal static class ContextEmitter
             RepositoryEmitter.Write(code, declaration, repository);
         }
 
-        RefusedRepositoryEmitter.Write(code, declaration, context.RefusedParts);
+        RefusedRepositoryEmitter.Write(code, declaration, context.RefusedRepositories);
 
         code.Close();
 

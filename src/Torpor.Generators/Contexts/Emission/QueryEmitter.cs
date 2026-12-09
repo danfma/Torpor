@@ -28,9 +28,11 @@ internal static class QueryEmitter
             return;
         }
 
+        code.Line(GeneratedSyntax.Attribute);
         plan.Write(code, method, repository, name, ModifiersOf(method));
     }
 
+    /// <summary>Writes a generated throwing implementation naming the refused query and its reason.</summary>
     public static void WriteRefusal(
         CodeWriter code,
         string qualifiedName,
@@ -40,6 +42,7 @@ internal static class QueryEmitter
     {
         var modifiers = ModifiersOf(method);
         var refusal = GeneratedSyntax.Literal($"{qualifiedName} was not generated: {reason}");
+        code.Line(GeneratedSyntax.Attribute);
         code.Line($"{modifiers}partial {method.Signature} =>");
         code.Line($"    throw new {GeneratedSyntax.NotSupportedException}({refusal});");
     }

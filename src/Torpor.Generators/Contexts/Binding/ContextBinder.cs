@@ -1,7 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
 using Torpor.Generators.Contexts.Queries;
-using Torpor.Generators.Emission;
 using Torpor.Generators.Pipeline;
 
 namespace Torpor.Generators.Contexts.Binding;
@@ -33,7 +32,7 @@ internal static class ContextBinder
         var findings = new List<PipelineDiagnostic>();
         var accepted = new List<AggregateDeclaration>();
         var repositories = new List<BoundRepository>();
-        var refusedParts = new List<RefusedRepository>();
+        var refusedRepositories = new List<RefusedRepository>();
 
         foreach (var aggregate in selection.Aggregates)
         {
@@ -51,16 +50,16 @@ internal static class ContextBinder
                 continue;
             }
 
+            // Refusing implementations does not free the aggregate's entity or member names.
+            accepted.Add(aggregate.Declaration);
+
             if (RepositoryRules.UnsupportedShape(declaration, aggregate) is { } shapeRefusal)
             {
                 findings.Add(shapeRefusal);
 
-                // Refusing implementations does not free the aggregate's entity or member names.
-                accepted.Add(aggregate.Declaration);
-
                 if (BindRefusedRepository(aggregate.Part) is { } part)
                 {
-                    refusedParts.Add(part);
+                    refusedRepositories.Add(part);
                 }
 
                 continue;
@@ -72,8 +71,6 @@ internal static class ContextBinder
 
                 continue;
             }
-
-            accepted.Add(aggregate.Declaration);
 
             if (AggregateRules.OwnershipWarningOf(declaration, aggregate) is { } warning)
             {
@@ -104,7 +101,7 @@ internal static class ContextBinder
         );
 
         return new ContextBinding(
-            new BoundContext(declaration, repositories, refusedParts),
+            new BoundContext(declaration, repositories, refusedRepositories),
             findings
         );
     }
@@ -112,12 +109,7 @@ internal static class ContextBinder
     /// <summary>Only a shape-refused part that can take implementations gets a bound refusal.</summary>
     private static RefusedRepository? BindRefusedRepository(RepositoryPart? part) =>
         part is { CanTakeImplementations: true, ShapeProblem: { } reason, Methods.Count: > 0 }
-            ? new RefusedRepository(
-                part.Name,
-                $"partial {(part.IsRecord ? "record" : "class")} {GeneratedSyntax.Identifier(part.Name)}",
-                part.Methods,
-                $"{ContextDiagnostics.NotARepositoryClass.Id}: {reason}."
-            )
+            ? new RefusedRepository(part.Name, part.IsRecord, part.Methods, reason)
             : null;
 
     /// <summary>

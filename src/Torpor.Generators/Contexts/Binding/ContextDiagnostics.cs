@@ -144,8 +144,8 @@ internal static class ContextDiagnostics
 
     public static readonly DiagnosticDescriptor UnusableForwarderReplacement = new(
         "TORP0100",
-        "The member cannot replace a public instance forwarder",
-        "'{0}.{1}.{2}' is {3} and cannot replace the public instance forwarder '{4}'; declare a public instance member or rename it",
+        "The member cannot replace a public instance generated member",
+        "'{0}.{1}.{2}' is {3} and cannot replace the public instance {5} '{4}'; declare a public instance member or rename it",
         Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true

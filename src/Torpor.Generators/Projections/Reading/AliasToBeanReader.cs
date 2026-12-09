@@ -47,7 +47,11 @@ internal static class AliasToBeanReader
 
         if (SourceSpan.Of(name) is not { } span)
         {
-            return null;
+            return Rejected(
+                ProjectionDiagnostics.NotInterceptable,
+                null,
+                TypeDisplay.Readable(type)
+            );
         }
 
         if (InvocationOf(name) is not { } invocation)

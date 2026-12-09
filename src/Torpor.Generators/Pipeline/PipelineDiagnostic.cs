@@ -40,18 +40,19 @@ internal sealed record PipelineDiagnostic
     public Diagnostic ToDiagnostic(SourceLocator locator) =>
         Diagnostic.Create(
             Descriptor,
-            Anchor?.Location ?? locator.LocationOf(Span!),
+            Anchor?.Location ?? (Span is { } span ? locator.LocationOf(span) : Location.None),
             [.. Arguments]
         );
 
     public Diagnostic ToDiagnostic() =>
-        Anchor is { } anchor
-            ? Diagnostic.Create(Descriptor, anchor.Location, [.. Arguments])
+        Anchor is not null || Span is null
+            ? Diagnostic.Create(Descriptor, Anchor?.Location ?? Location.None, [.. Arguments])
             : throw new System.InvalidOperationException(
                 "A span diagnostic requires a SourceLocator."
             );
 
     /// <summary>Relocates a projection finding to the context method's return type.</summary>
+    /// <remarks>Prepared for slice 2B; there is no production caller in slice 2A.</remarks>
     public PipelineDiagnostic At(SourceAnchor anchor) => Of(Descriptor, anchor, [.. Arguments]);
 
     public static PipelineDiagnostic Of(
@@ -70,11 +71,5 @@ internal sealed record PipelineDiagnostic
         DiagnosticDescriptor descriptor,
         SourceSpan? span,
         EquatableArray<string> arguments
-    ) =>
-        new(
-            descriptor,
-            span ?? throw new System.ArgumentNullException(nameof(span)),
-            null,
-            arguments
-        );
+    ) => new(descriptor, span, null, arguments);
 }

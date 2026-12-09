@@ -16,15 +16,20 @@ internal static class RefusedRepositoryEmitter
         foreach (var repository in repositories)
         {
             code.Line();
-            code.Open(repository.Header);
+
+            code.Open(
+                $"partial {(repository.IsRecord ? "record" : "class")} {GeneratedSyntax.Identifier(repository.Name)}"
+            );
 
             foreach (var method in repository.Methods)
             {
+                code.Line();
+
                 QueryEmitter.WriteRefusal(
                     code,
                     $"{context.Name}.{repository.Name}.{method.Name}",
                     method,
-                    repository.Reason
+                    $"{ContextDiagnostics.NotARepositoryClass.Id}: {repository.ShapeProblem}."
                 );
             }
 

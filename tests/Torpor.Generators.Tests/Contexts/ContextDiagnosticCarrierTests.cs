@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
+using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Torpor.Generators.Pipeline;
@@ -10,6 +11,36 @@ namespace Torpor.Generators.Tests.Contexts;
 
 public sealed class ContextDiagnosticCarrierTests
 {
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ANullSpanProducesALocationlessDiagnostic(bool withLocator)
+    {
+        var descriptor = new DiagnosticDescriptor(
+            "TORPTEST",
+            "Missing source span",
+            "Missing span for {0}",
+            "Torpor",
+            DiagnosticSeverity.Error,
+            isEnabledByDefault: true
+        );
+
+        var carried = PipelineDiagnostic.OfSpan(descriptor, null, EquatableArray.From(["Dto"]));
+
+        var diagnostic = withLocator
+            ? carried.ToDiagnostic(new SourceLocator(ContextHarness.Compilation()))
+            : carried.ToDiagnostic();
+
+        await Assert.That(diagnostic.Location).IsSameReferenceAs(Location.None);
+        await Assert.That(diagnostic.Id).IsEqualTo("TORPTEST");
+
+        await Assert
+            .That(diagnostic.GetMessage(CultureInfo.InvariantCulture))
+            .IsEqualTo("Missing span for Dto");
+
+        await Assert.That(carried.IsBlocking).IsTrue();
+    }
+
     [Test]
     [Arguments("private sealed class Dto;", "TORP0048")]
     [Arguments("public abstract class Dto;", "TORP0049")]
@@ -58,6 +89,7 @@ public sealed class ContextDiagnosticCarrierTests
         );
 
         var original = reader.Diagnostics.Single(diagnostic => diagnostic.Descriptor.Id == id);
+
         await Assert.That(() => original.ToDiagnostic()).Throws<System.InvalidOperationException>();
 
         var carried = original.At(anchor);

@@ -120,7 +120,8 @@ internal static class RepositoryRules
                     member.IsStatic ? $"{member.Accessibility} static" : member.Accessibility,
                     RepositorySurface.IsSessionName(member.Name)
                         ? ContextNames.SessionProperty
-                        : offered.First(forwarder => forwarder.IsReservedBy(member)).Display
+                        : offered.First(forwarder => forwarder.IsReservedBy(member)).Display,
+                    RepositorySurface.IsSessionName(member.Name) ? "property" : "forwarder"
                 )
             );
     }

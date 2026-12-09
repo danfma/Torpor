@@ -27,7 +27,6 @@ internal static class RepositoryEmitter
         foreach (var query in repository.Queries)
         {
             code.Line();
-            code.Line(GeneratedSyntax.Attribute);
             QueryEmitter.Write(code, context, repository, query);
         }
 

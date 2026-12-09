@@ -314,7 +314,7 @@ public sealed class ContextReservationTests
         await Assert
             .That(diagnostic!.GetMessage(CultureInfo.InvariantCulture))
             .IsEqualTo(
-                $"'TradingSession.OrderRepository.Session' is {(inherited ? "protected" : "private")} and cannot replace the public instance forwarder 'Session'; declare a public instance member or rename it"
+                $"'TradingSession.OrderRepository.Session' is {(inherited ? "protected" : "private")} and cannot replace the public instance property 'Session'; declare a public instance member or rename it"
             );
 
         await Assert
@@ -438,6 +438,53 @@ public sealed class ContextReservationTests
             .IsEqualTo("OrderRepository");
 
         await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
+    }
+
+    [Test]
+    public async Task APublicMetadataBaseMemberReplacesTheSessionWritingAddForwarder()
+    {
+        var part = ContextSources.PersistenceFile(
+            """
+            public sealed partial class TradingSession
+            {
+                public sealed partial class OrderRepository : List<Order>
+                {
+                    public partial ValueTask<long> CountAll();
+                }
+            }
+            """
+        );
+
+        var (run, output) = ContextHarness.Run(ContextSources.TradingSession, part);
+        var generated = ContextHarness.ContextSourceOf(run, "TradingSession");
+
+        await Assert.That(generated).DoesNotContain("public void Add(global::Shop.Order");
+        await Assert.That(generated).DoesNotContain("this._session.Add(");
+        await Assert.That(generated).Contains("this._session.Query<global::Shop.Order>()");
+
+        await Assert
+            .That(ContextHarness.Reported(ContextSources.TradingSession, part).Length)
+            .IsEqualTo(0);
+
+        await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
+
+        var repository = output.GetTypeByMetadataName(
+            "Shop.Persistence.TradingSession+OrderRepository"
+        )!;
+
+        var add = repository
+            .BaseType!.GetMembers("Add")
+            .OfType<Microsoft.CodeAnalysis.IMethodSymbol>()
+            .Single();
+
+        await Assert.That(add.DeclaringSyntaxReferences.Length).IsEqualTo(0);
+
+        await Assert
+            .That(add.DeclaredAccessibility)
+            .IsEqualTo(Microsoft.CodeAnalysis.Accessibility.Public);
+
+        await Assert.That(add.IsStatic).IsFalse();
+        await Assert.That(add.Parameters.Single().Type.ToDisplayString()).IsEqualTo("Shop.Order");
     }
 
     [Test]
