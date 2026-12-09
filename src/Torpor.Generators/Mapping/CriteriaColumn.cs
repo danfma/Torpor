@@ -1,20 +1,23 @@
 namespace Torpor.Generators.Mapping;
 
-/// <summary>A domain-typed criteria descriptor at its physical shape ordinal, compared by value.</summary>
-internal sealed record CriteriaColumn(
-    string Name,
-    string ValueType,
-    string DescriptorType,
-    MappedColumn Column,
-    int Ordinal
-)
+/// <summary>A query-nameable column whose criteria shape is derived from its physical mapping.</summary>
+internal sealed record CriteriaColumn(PhysicalColumn Source)
 {
-    public static CriteriaColumn Of(PhysicalColumn physical) =>
-        new(
-            physical.Member.CriteriaNameOf(physical.Column),
-            physical.Column.CriteriaValueType,
-            physical.Column.ProviderIsText ? "TextColumn" : "Column",
-            physical.Column,
-            physical.Ordinal
-        );
+    public MemberMap Member => Source.Member;
+
+    public MappedColumn Column => Source.Column;
+
+    public string Name => Member.CriteriaNameOf(Column);
+
+    public string ValueType => Column.CriteriaValueType;
+
+    /// <summary>A generated version cannot be bound as uint or ordered (ADR-0016, Decision 3).</summary>
+    public CriteriaDescriptor? Descriptor =>
+        Member.IsGeneratedVersion ? null
+        : Column.ProviderIsText ? CriteriaDescriptor.TextColumn
+        : CriteriaDescriptor.Column;
+
+    public int Ordinal => Source.Ordinal;
+
+    public static CriteriaColumn Of(PhysicalColumn physical) => new(physical);
 }

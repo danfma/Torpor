@@ -107,13 +107,16 @@ internal sealed class MappingReader
         ReportUnusableComponentAccessors(declaration);
         ReportGeneratedTypeConflicts(declaration, mapping, typeStem);
 
-        if (!HasBlockingDiagnostics)
+        if (HasBlockingDiagnostics)
         {
-            ReportCriteriaNameConflicts(declaration, typeStem);
+            return Result(null);
         }
 
-        // The only decision point: any blocking diagnostic above rejects the mapping.
-        return Result(HasBlockingDiagnostics ? null : MapOf(mapping, typeStem));
+        var map = MapOf(mapping, typeStem);
+        ReportCriteriaNameConflicts(declaration, map);
+
+        // Any blocking diagnostic above rejects the mapping.
+        return Result(HasBlockingDiagnostics ? null : map);
     }
 
     /// <summary>The map of a mapping read without diagnostics, so its single table is known.</summary>
@@ -1796,34 +1799,31 @@ internal sealed class MappingReader
             ? nullable.TypeArguments[0]
             : type;
 
-    private void ReportCriteriaNameConflicts(ClassDeclarationSyntax declaration, string typeStem)
+    private void ReportCriteriaNameConflicts(ClassDeclarationSyntax declaration, EntityMap map)
     {
         var names = new Dictionary<string, string>(StringComparer.Ordinal);
-        var reserved = GeneratedCodeNames.ReservedCriteriaNames(typeStem);
+        var reserved = GeneratedCodeNames.ReservedCriteriaNames(map.TypeStem);
 
-        foreach (var member in _members)
+        foreach (var criteria in map.CriteriaColumns)
         {
-            foreach (var column in member.Columns)
-            {
-                var name = member.CriteriaNameOf(column);
-                var source = member.FieldName + (member.IsComponent ? "." + column.FieldName : "");
+            var name = criteria.Name;
+            var member = criteria.Member;
+            var source =
+                member.FieldName + (member.IsComponent ? "." + criteria.Column.FieldName : "");
 
-                if (reserved.Contains(name) || names.ContainsKey(name))
-                {
-                    Report(
-                        MappingDiagnostics.CriteriaMemberConflict,
-                        declaration.Identifier,
-                        name,
-                        source,
-                        names.TryGetValue(name, out var first)
-                            ? first
-                            : "generated column container"
-                    );
-                }
-                else
-                {
-                    names.Add(name, source);
-                }
+            if (reserved.Contains(name) || names.ContainsKey(name))
+            {
+                Report(
+                    MappingDiagnostics.CriteriaMemberConflict,
+                    declaration.Identifier,
+                    name,
+                    source,
+                    names.TryGetValue(name, out var first) ? first : "generated column container"
+                );
+            }
+            else
+            {
+                names.Add(name, source);
             }
         }
     }

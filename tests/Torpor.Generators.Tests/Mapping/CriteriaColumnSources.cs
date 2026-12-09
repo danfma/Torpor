@@ -1,3 +1,4 @@
+using System;
 using Torpor.Generators.Tests.Contexts;
 
 namespace Torpor.Generators.Tests.Mapping;
@@ -6,14 +7,28 @@ namespace Torpor.Generators.Tests.Mapping;
 internal static class CriteriaColumnSources
 {
     public static string Domain =>
-        ContextSources.Domain.Replace(
+        ReplaceRequired(
+            ContextSources.Domain,
             "private OrderNumber _number;",
             "private uint _rowVersion;\n            private OrderNumber _number;"
         );
 
     public static string Mappings =>
-        ContextSources.Mappings.Replace(
+        ReplaceRequired(
+            ContextSources.Mappings,
             "Field<string?>(\"_notes\");",
             "Field<string?>(\"_notes\");\n                Version<uint>(\"_rowVersion\").Column(\"xmin\").Generated(VersionGeneration.Always);"
         );
+
+    private static string ReplaceRequired(string source, string original, string replacement)
+    {
+        if (!source.Contains(original, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException(
+                $"Criteria fixture source no longer contains: {original}"
+            );
+        }
+
+        return source.Replace(original, replacement, StringComparison.Ordinal);
+    }
 }

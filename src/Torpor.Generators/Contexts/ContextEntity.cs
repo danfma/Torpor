@@ -50,12 +50,6 @@ internal sealed record ContextEntity(
 
     public static ContextEntity Of(EntityMap map)
     {
-        var columns = map.CriteriaColumns.Select(column => (Column: column, IsComparable: true));
-
-        var queryColumns = map.NonComparableVersionColumn is { } version
-            ? columns.Append((Column: version, IsComparable: false))
-            : columns;
-
         return new ContextEntity(
             map.EntityIdentity,
             map.EntityType,
@@ -66,13 +60,11 @@ internal sealed record ContextEntity(
             map.EntityIsPublic,
             map.IdentifierIsPublic,
             EquatableArray.From(
-                queryColumns
-                    .OrderBy(column => column.Column.Ordinal)
-                    .Select(column => new ContextColumn(
-                        column.Column.Name,
-                        column.Column.ValueType,
-                        column.IsComparable
-                    ))
+                map.CriteriaColumns.Select(column => new ContextColumn(
+                    column.Name,
+                    column.ValueType,
+                    column.Descriptor is not null
+                ))
             ),
             EquatableArray.From(map.Collections.Select(ChildCollection.Of))
         );

@@ -1,6 +1,8 @@
 using System.Linq;
 using System.Threading.Tasks;
+using Torpor.Generators.Contexts;
 using Torpor.Generators.Mapping;
+using Torpor.Generators.Mapping.Emission;
 using Torpor.Generators.Pipeline;
 
 namespace Torpor.Generators.Tests.Mapping;
@@ -8,14 +10,14 @@ namespace Torpor.Generators.Tests.Mapping;
 public sealed class EntityCriteriaColumnsTests
 {
     [Test]
-    public async Task CriteriaColumnsFlattenComponentsAndReferenceKeysButExcludeGeneratedVersion()
+    public async Task CriteriaColumnsFlattenComponentsAndReferenceKeysInPhysicalOrder()
     {
         var map = OrderMap();
 
         var columns = string.Join(
             "\n",
             map.CriteriaColumns.Select(column =>
-                $"{column.Name}: {column.ValueType}, {column.DescriptorType}, {column.Ordinal}"
+                $"{column.Name}: {column.ValueType}, {column.Descriptor}, {column.Ordinal}"
             )
         );
 
@@ -30,6 +32,7 @@ public sealed class EntityCriteriaColumnsTests
                 Weight: decimal, Column, 4
                 Priority: int, Column, 5
                 Notes: string, TextColumn, 6
+                RowVersion: uint, , 7
                 TotalAmount: decimal, Column, 8
                 TotalCurrency: string, TextColumn, 9
                 CustomerId: global::System.Guid, Column, 10
@@ -37,21 +40,27 @@ public sealed class EntityCriteriaColumnsTests
             );
 
         await Assert.That(map.IdentifierIsPublic).IsTrue();
-        await Assert.That(map.NonComparableVersionColumn!.Name).IsEqualTo("RowVersion");
-        await Assert.That(map.NonComparableVersionColumn.Ordinal).IsEqualTo(7);
     }
 
     [Test]
-    public async Task CriteriaColumnsAndMappingCompareByValueAcrossIndependentReads()
+    public async Task GeneratedVersionIsInTheCriteriaListAtItsPhysicalOrdinalButIsNotEmitted()
+    {
+        var map = OrderMap();
+        var version = map.CriteriaColumns.FirstOrDefault(column => column.Name == "RowVersion");
+
+        await Assert.That(version).IsNotNull();
+        await Assert.That(map.CriteriaColumns[7].Name).IsEqualTo("RowVersion");
+        await Assert.That(version!.Ordinal).IsEqualTo(7);
+        await Assert.That(version.Descriptor).IsNull();
+        await Assert.That(ColumnsEmitter.Emit(map)).DoesNotContain("RowVersion");
+        await Assert.That(ContextEntity.Of(map).Columns[7].IsComparable).IsFalse();
+    }
+
+    [Test]
+    public async Task MappingComparesByValueAcrossIndependentReads()
     {
         var first = OrderMap();
         var second = OrderMap();
-
-        await Assert.That(first.CriteriaColumns.Equals(second.CriteriaColumns)).IsTrue();
-
-        await Assert
-            .That(first.CriteriaColumns.GetHashCode())
-            .IsEqualTo(second.CriteriaColumns.GetHashCode());
 
         await Assert.That(first.Equals(second)).IsTrue();
         await Assert.That(first.GetHashCode()).IsEqualTo(second.GetHashCode());

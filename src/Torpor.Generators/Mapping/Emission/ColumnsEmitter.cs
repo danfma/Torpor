@@ -24,10 +24,15 @@ internal static class ColumnsEmitter
 
         foreach (var criteria in map.CriteriaColumns)
         {
+            if (criteria.Descriptor is not { } kind)
+            {
+                continue;
+            }
+
             var column = criteria.Column;
 
             var descriptor =
-                $"global::Torpor.Sessions.Queries.Criteria.{criteria.DescriptorType}<{map.EntityType}, {criteria.ValueType}>";
+                $"global::Torpor.Sessions.Queries.Criteria.{DescriptorTypeOf(kind)}<{map.EntityType}, {criteria.ValueType}>";
 
             var value = column.Conversion is { } conversion
                 ? $"{GeneratedCodeNames.ToProvider}<{conversion.Converter}, {conversion.Domain}, {conversion.Provider}>(value)"
@@ -53,7 +58,14 @@ internal static class ColumnsEmitter
         );
 
         code.Close();
-
         return code.ToString();
     }
+
+    private static string DescriptorTypeOf(CriteriaDescriptor descriptor) =>
+        descriptor switch
+        {
+            CriteriaDescriptor.Column => "Column",
+            CriteriaDescriptor.TextColumn => "TextColumn",
+            _ => throw new global::System.ArgumentOutOfRangeException(nameof(descriptor)),
+        };
 }

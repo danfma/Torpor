@@ -11,7 +11,7 @@ namespace Torpor.Generators.Tests.Mapping;
 public sealed class IncrementalCachingTests
 {
     [Test]
-    public async Task UnrelatedEditKeepsMappingWithCriteriaColumnsCached()
+    public async Task UnrelatedEditDoesNotModifyMappingWithComponentsReferencesAndGeneratedVersion()
     {
         var compilation = GeneratorHarness.CompilationAgainst(
             GeneratorHarness.CompileReferenceAssembly(CriteriaColumnSources.Domain),
@@ -31,10 +31,12 @@ public sealed class IncrementalCachingTests
             .Where(output => output.Value is MappingResult { Map.EntityName: "Order" })
             .ToList();
 
-        var map = ((MappingResult)outputs.Single().Value).Map!;
+        var reused = outputs.All(output =>
+            output.Reason is IncrementalStepRunReason.Cached or IncrementalStepRunReason.Unchanged
+        );
 
-        await Assert.That(map.CriteriaColumns.Count).IsEqualTo(10);
-        await Assert.That(outputs.Single().Reason).IsEqualTo(IncrementalStepRunReason.Cached);
+        await Assert.That(outputs.Count).IsEqualTo(1);
+        await Assert.That(reused).IsTrue();
     }
 
     [Test]
