@@ -1,10 +1,20 @@
-# ADR-0024: A collection change increments the owner's version, written before the collection's rows
+# ADR-0024: A collection change increments the owner's version, in a guard phase before the rest of the flush
 
-- **Status:** Proposed (2026-12-09). **Revised 2026-12-09** after review round 1: Decision 3 gains the batch cut (a batching flush sends the owner's version-checked write and verifies it before any write of a higher rank: observed P7), the per-entry flag lives in `EntityEntryTable` and is cleared when the write is accepted, and the tests of Decision 9 gain the batched, row-level security, pessimistic-lock and REPEATABLE READ variants.
+- **Status:** Proposed (2026-12-09). **Revised twice on 2026-12-09.** After review round 1: the stale owner must be found before its children are sent on a batching provider too (P7), and the per-entry flag lives in `EntityEntryTable`. After review round 2: the rank-by-rank walk of round 1 is withdrawn, because it breaks a foreign key mapped as a plain field (Decision 3, "Alternatives"). The global order of the flush is unchanged, and **a new first phase, the owner guards**, sends a version-only update of each owner whose collection changed. That phase is its own batch or statement and is verified before anything else of the flush is sent (supervisor's decision, 2026-12-09).
 - **Date:** 2026-12-09
-- **Amends** [ADR-0010](0010-optimistic-concurrency.md) (Decision 5 is reversed: a membership change of a collection now increments and checks the owner's version; its Open question 2 is answered), [ADR-0007](0007-session-delete.md) (Decision 4: inserts and updates are walked rank by rank, not kind by kind; deletes are unchanged), [ADR-0008](0008-many-to-one.md) (Decision 6: "updates run after every insert" becomes "after every insert of its own and lower ranks"), [ADR-0019](0019-unidirectional-one-to-many.md) (Decision 7, row "Versioned children": "the owner's version is not bumped by membership changes" no longer holds), [ADR-0016](0016-database-generated-version.md) (Decision 5, row "Children under cascade": the owner's `xmin` now moves) and [ADR-0004](0004-dialect-binding-and-runtime-contract.md) (`IEntityPersistence.BindUpdate` accepts an empty change set for a versioned shape). `EntityStatementSyntax.Update`, the generated `BindUpdate`, `OneToManyEdge` and the flush order change: the commits are marked `!`. It corrects the reasoning of [ADR-0020](0020-pessimistic-locking.md) D1 about `LockMode.Force` (Open question 1 here) without deciding it.
-- **Why now:** the first user measured, on PostgreSQL 18.7 against Torpor `77657b9`, a deadlock between two transactions that add children of the same aggregate root. `ClassGroup` (versioned by `xmin`) owns a key-owning collection of `ClassGroupStaff` (ADR-0019, `.Key("class_group_id")`). Adding a child sends `INSERT class_group_staff`, then `UPDATE class_groups … WHERE id AND xmin` (the root is written only because their domain touches `updated_at`); removing one sends the root's `UPDATE`, then the child's `DELETE`. Two transactions inserting children in opposite orders, then updating the root, end with `40P01 … while inserting index tuple`. With the root's `UPDATE` first, the second transaction waits on the root's row lock, gets 0 rows (stale) and there is no deadlock. And the root's version is only checked when a root column changes: a change in the collection alone checks nothing. The owner (2026-12-09), on the recommendation of NHibernate parity with the owner's write first: "Siga com sua recomendação."
-- **Evidence:** the code at `56e2b08` (`main`): `src/Torpor/Sessions/Tracking/{FlushOrder,PendingWriteCursor,WriteKind,PendingWrite,EntityTracker,EntityTrackers}.cs`, `src/Torpor/Sessions/Collections/{CollectionCascadePass,CollectionCascade,CollectionLoader,PersistentBag}.cs`, `src/Torpor/Sessions/Associations/OneToManyEdge.cs`, `src/Torpor/Mapping/OneToManyMapping.cs`, `src/Torpor/Sql/Syntax/{EntityStatementSyntax,UpdateStatement}.cs`, `src/Torpor/Sessions/{Session,EntityStatements,IEntityPersistence}.cs`, `src/Torpor.Generators/Mapping/Emission/PersistenceEmitter.cs` (`WriteBindUpdate`), both `AnalyzerReleases.Unshipped.md` and the open ADRs (TORP0060 and TORP0064 to TORP0098 are taken or reserved; this ADR takes TORP0099). NHibernate 5.7.1 was **observed** with throwaway probes (not committed) in `tests/Torpor.Reference.NHibernate`: `postgres:18-alpine`, Npgsql 11.0.0, `PostgreSQL83Dialect`, hbm mapping by field, assigned `Guid` ids, statements recorded by the project's `StatementLog` interceptor, each variant with its own two tables. PostgreSQL was **observed** with throwaway two-connection `psql` probes on `postgres:18-alpine` (18.4; the first user measured 18.7), and the batched path with a throwaway console app on Npgsql 11.0.0 sending `NpgsqlBatch`es on two connections (P7). The write executions were read at `src/Torpor/Sessions/Writes/{WriteExecutionFactory,WriteExecution,BatchInTransaction,AtomicBatch,StatementsInTransaction,AutocommitStatement}.cs`, `src/Torpor.Npgsql/NpgsqlProvider.cs` (`WriteBatching.Atomic` by default) and `src/Torpor/Sessions/Tracking/EntityEntryTable.cs`. Facts are marked **observed** (probe item), **documented** or **reasoned**.
+- **Amends** [ADR-0010](0010-optimistic-concurrency.md) (Decision 5 is reversed: a membership change of a collection now increments and checks the owner's version; its Open question 2 is answered), [ADR-0007](0007-session-delete.md) (Decision 4: the flush gains a leading guard phase before its inserts, updates and deletes, which are unchanged), [ADR-0019](0019-unidirectional-one-to-many.md) (Decision 7, row "Versioned children": "the owner's version is not bumped by membership changes" no longer holds), [ADR-0016](0016-database-generated-version.md) (Decision 5, row "Children under cascade": the owner's `xmin` now moves) and [ADR-0004](0004-dialect-binding-and-runtime-contract.md) (`IEntityPersistence.BindUpdate` accepts an empty change set for a versioned shape and takes the version a guard wrote earlier in the flush). `EntityStatementSyntax.Update`, `IEntityPersistence.BindUpdate` and its generated code, `WriteKind`, `OneToManyEdge` and the flush's phases change: the commits are marked `!`. It corrects the reasoning of [ADR-0020](0020-pessimistic-locking.md) D1 about `LockMode.Force` (Open question 1 here) without deciding it.
+- **Why now:** the first user measured, on PostgreSQL 18.7 against Torpor `77657b9`, a deadlock between two transactions that add children of the same aggregate root. `ClassGroup` (versioned by `xmin`) owns a key-owning collection of `ClassGroupStaff` (ADR-0019, `.Key("class_group_id")`). Adding a child sends `INSERT class_group_staff`, then `UPDATE class_groups … WHERE id AND xmin`; the root is written only because their domain touches `updated_at` (their `Touch`). Removing a child sends the root's `UPDATE`, then the child's `DELETE`. Two transactions that insert children in opposite orders and then update the root end with `40P01 … while inserting index tuple`. With the root's `UPDATE` first, the second transaction waits on the root's row lock, gets 0 rows (stale), and there is no deadlock. Also, the root's version is checked only when a root column changes: a change in the collection alone checks nothing. The owner (2026-12-09), on the recommendation of NHibernate parity with the owner's write first: "Siga com sua recomendação."
+- **Evidence:**
+  - **The code at `56e2b08` (`main`):**
+    - `src/Torpor/Sessions/Tracking/{FlushOrder,FlushRanks,PendingWriteCursor,WriteKind,PendingWrite,EntityTracker,EntityTrackers,EntityEntryTable}.cs`;
+    - `src/Torpor/Sessions/Collections/{CollectionCascadePass,CollectionCascade,CollectionLoader,PersistentBag}.cs`;
+    - `src/Torpor/Sessions/Writes/{WriteExecutionFactory,WriteExecution,BatchWriteChecks,BatchInTransaction,AtomicBatch,StatementsInTransaction,AutocommitStatement}.cs`;
+    - `src/Torpor.Npgsql/NpgsqlProvider.cs` (`WriteBatching.Atomic` by default), `src/Torpor/Sessions/Associations/OneToManyEdge.cs`, `src/Torpor/Mapping/OneToManyMapping.cs`;
+    - `src/Torpor/Sql/Syntax/{EntityStatementSyntax,UpdateStatement}.cs`, `src/Torpor/Sessions/{Session,EntityStatements,IEntityPersistence}.cs`, `src/Torpor.Generators/Mapping/Emission/PersistenceEmitter.cs` (`WriteBindUpdate`).
+  - **Diagnostic ids:** from both `AnalyzerReleases.Unshipped.md` and the open ADRs, TORP0064 to TORP0098 are taken or reserved. TORP0060 was never allocated (ADR-0017, "TORP0060 is not allocated") and stays free. This ADR takes TORP0099.
+  - **NHibernate 5.7.1, observed** with throwaway probes (not committed) in `tests/Torpor.Reference.NHibernate`: `postgres:18-alpine`, Npgsql 11.0.0, `PostgreSQL83Dialect`, hbm mapping by field, assigned `Guid` ids. The project's `StatementLog` interceptor recorded the statements, and each variant had its own two tables.
+  - **PostgreSQL, observed** with throwaway two-connection `psql` probes on `postgres:18-alpine` (18.4; the first user measured 18.7). The batched path was observed with a throwaway console app on Npgsql 11.0.0 that sends `NpgsqlBatch`es on two connections (P7).
+  - Facts are marked **observed** (probe item), **documented** or **reasoned**.
 
 ## Context
 
@@ -41,34 +51,50 @@ Tables `groups (id int primary key, name text, updated_at timestamptz)` and `sta
 - **P5. The reported deadlock, reproduced (today's order).** A and B read the root's `xmin`; A inserts `(1, 1)`, B inserts `(1, 2)`, A inserts `(1, 2)` (waits on B's unique tuple), B inserts `(1, 1)`: A gets `ERROR: deadlock detected`, `CONTEXT: while inserting index tuple (0,3) in relation "staff_group_id_person_key"`. B goes on to update the root (`… AND xmin = '785' RETURNING xmin` → 787).
 - **P6. The root first.** A and B read `xmin` 785; A sends `UPDATE groups SET id = id WHERE id = 1 AND xmin = '785' RETURNING xmin` (→ 789); B sends the same statement; A inserts `(1, 1)` and `(1, 2)` and commits; B's statement then reports `UPDATE 0`, and B's transaction is healthy (its next `SELECT` runs). Two rows in `staff`. That B's statement waited for A is P2's result for a second writer of the row.
 - **P7. A batch does not stop at a 0-row update (Npgsql 11.0.0, `NpgsqlBatch`).** Same tables; A, in a transaction, sends one batch `UPDATE groups SET id = id WHERE id = 1 AND xmin = $1 RETURNING xmin; INSERT (1, 1); INSERT (1, 2)` and stays open. B, in a transaction, sends the same root update with the same `xmin`, then `INSERT (1, 2); INSERT (1, 1)`:
-  - **as one batch:** B is still waiting after 1 s; when A commits, B's root update affects 0 rows, the batch goes on, and B fails with `PostgresException 23505` (`duplicate key value violates unique constraint "staff_group_id_person_key"`), not with a stale outcome. This is what Torpor's `BatchInTransaction` would do with Decision 3's order alone;
-  - **cut after the root update:** B sends the root update as a batch of its own and is still waiting after 1 s; when A commits, its `RecordsAffected` is 0, B rolls back, and the children are never sent. Two rows in `staff` either way (A's).
+  - **as one batch:** B is still waiting after 1 s; when A commits, B's root update affects 0 rows, the batch goes on, and B fails with `PostgresException 23505` (`duplicate key value violates unique constraint "staff_group_id_person_key"`), not with a stale outcome. This is what Torpor's `BatchInTransaction` does with any batch that holds the root's write and the children's;
+  - **the root update in a batch of its own, then the children** (the guard phase's shape, Decision 3): B sends the root update alone and is still waiting after 1 s; when A commits, its `RecordsAffected` is 0, B rolls back, and the children are never sent. Two rows in `staff` either way (A's).
 - **Documented** (PostgreSQL manual, *CREATE TRIGGER*): a row-level `UPDATE` trigger fires for every updated row whatever the values, and `UPDATE OF column` fires when the column is a target of `SET`. Under REPEATABLE READ the second writer of P6 fails with `40001` instead of `UPDATE 0` (ADR-0016 P1, **observed** there).
 
 ### Torpor today
 
-- **The flush order** (`FlushOrder`, `PendingWriteCursor`): the kinds `Insert`, `Update`, `Delete` in that order, each across all trackers (ascending rank for inserts and updates, descending for deletes). A loaded root's `UPDATE` (rank r) therefore follows every child `INSERT` (rank > r, ADR-0008 for inverse children, ADR-0019 for key-owning ones) and precedes every child `DELETE`: the first user's two orders.
+- **The flush order** (`FlushOrder`, `PendingWriteCursor`, ADR-0007 Decision 4): the kinds `Insert`, `Update`, `Delete` in that order, each across all trackers (ascending rank for inserts and updates, descending for deletes). A loaded root's `UPDATE` therefore follows every child `INSERT` and precedes every child `DELETE`: the first user's two orders.
+- **Updates after every insert is load-bearing.** A rank knows only `ManyToOne` references and key-owning collections (`FlushRanks`). A foreign key mapped as a plain field is not in the graph, and Torpor recommends exactly that to break a cycle: "Map the key of a reference as a plain field instead" (`FlushRanks`' cycle message; ADR-0008). Such a key may point at a row inserted in the same flush, and that is safe only because every insert precedes every update.
 - **The update decision** (`EntityTracker.NeedsWrite`): a loaded entry is updated when `TPersistence.Changes` is not empty; the collection is not consulted. `EntityStatementSyntax.Update` and the generated `BindUpdate` both reject an empty change set.
-- **The collection signal** (`CollectionCascadePass.CascadeMembership`): for a new or loaded owner, a bag with `Modified` false is skipped; a modified one is touched, persisted and orphan-checked. `Modified` is set by every mutation of the bag (and for a bag wrapped around a new owner's list), and cleared by `Accepted` after a successful flush.
+- **The collection signal** (`CollectionCascadePass.CascadeMembership`): for a new or loaded owner, a bag with `Modified` false is skipped; a modified one is touched, persisted and orphan-checked. `Modified` is set by every mutation of the bag, and for a bag wrapped around a list (`PersistentBag.Adopt`). It is cleared by `Accepted` after a successful flush.
+- **The executions** (`WriteExecutionFactory.Pick`):
+  - one write outside a transaction: `AutocommitStatement`;
+  - one write in a transaction, or several on `WriteBatching.None`: `StatementsInTransaction`, which verifies each statement before preparing the next;
+  - several writes in a transaction, or several with an update or a delete outside one (ADR-0019 Decision 6): `BatchInTransaction`, which runs the whole batch and only then captures and verifies the affected rows;
+  - several insert-only writes outside a transaction: `AtomicBatch`.
+  
+  Npgsql batches by default (`WriteBatching.Atomic`).
 
 ## Decision 1: which changes increment the owner's version
 
-- **A membership change of a collection of a loaded, versioned owner increments and checks the owner's version in the same flush** (H1, H2, H8): the owner's bag is `Modified` when the cascade pass visits it in `CascadeMode.Loaded`. This covers additions (a new or a tracked child), removals (orphans), `Clear`, a re-added member (H8: no net change, still a write, as NHibernate), a member queued on an uninitialized bag, and a replaced list that the pass adopts where ADR-0009 allows it (`PersistentBag.Adopt` wraps it as modified; under orphan deletion a replaced list of a loaded owner is refused, as today).
+- **A membership change of a collection of a loaded, versioned owner increments and checks the owner's version in the same flush** (H1, H2, H8). The trigger is that the owner's bag is `Modified` when the cascade pass visits it in `CascadeMode.Loaded`. This covers:
+  - additions (a new or a tracked child);
+  - removals (orphans) and `Clear`;
+  - a re-added member (H8: no net change, still a write, as NHibernate does);
+  - a member queued on an uninitialized bag;
+  - a replaced list that the pass adopts where ADR-0009 allows it. Under orphan deletion, a replaced list of a loaded owner is refused, as today.
 - **Both forms of one-to-many** trigger it:
   - **key-owning** (ADR-0019): the first user's case;
-  - **inverse** (ADR-0009/0013): NHibernate parity (H1–H3 identical for both). The version guards the aggregate, whichever table holds the key, and the cost per flush is the same statement. A model whose inverse collection should not contend on its root opts out per collection (Decision 5).
+  - **inverse** (ADR-0009/0013): NHibernate parity (H1–H3 are identical for both forms). The version guards the aggregate whichever table holds the key, and the cost is the same statement. A model whose inverse collection should not contend on its root opts out per collection (Decision 5).
 - **Not triggered by:**
   - a **new owner** (`CascadeMode.Added`): its `INSERT` creates the version (H4);
   - a **removed owner**: its `DELETE` checks its version, after its children's deletes (ADR-0007), as today;
   - a **child's own change** (a renamed child, H5): the bag is not modified. Open question 3 holds the alternative;
   - a collection mapped with `.OptimisticLock(false)` (Decision 5, H9);
-  - an **unversioned owner**: there is no version to increment (H11). **No guard `UPDATE`** is sent for ordering or locking: it would be a write NHibernate does not send, to an owner that asked for no concurrency control, on every collection change. Decision 3's order still puts an unversioned root's own `UPDATE` first when it has one; a unit of work that must serialize on an unversioned root locks it (`LockMode.UpgradeNoKey`, ADR-0020). Open question 2.
-- **The owner's own changes and the collection's share one `UPDATE`** (H3): when `Changes` is not empty the ordinary versioned update is sent, which already increments and checks the version (ADR-0010 Decision 2, ADR-0016 Decision 2); only an owner with no changed column gets the version-only update of Decision 2. Never two statements for one owner in one flush.
-- **Every flush counts separately** (H7): two flushes in one transaction, each with a membership change, send two version writes (counter 5 → 7; for `xmin` the second matches the transaction's own value and returns it again, P1).
+  - an **unversioned owner**: there is no version to increment (H11). **No guard is sent** for ordering or locking. It would be a write NHibernate does not send, on every collection change, to an owner that asked for no concurrency control. A unit of work that must serialize on an unversioned root locks it (`LockMode.UpgradeNoKey`, ADR-0020). Open question 2.
+- **The owner's own changes are a separate, ordinary update** (a deviation from H3's single statement, D4):
+  - The guard (Decision 2) writes the version only, in the guard phase (Decision 3).
+  - When the owner also changed columns (the first user's `Touch` of `updated_at`), those go in the ordinary update phase as a normal versioned `UPDATE` against **the version the guard just wrote** (Decision 2, "The version after the guard").
+  - So the owner gets two `UPDATE`s in that flush (Decision 7).
+- **Every flush counts separately** (H7): two flushes in one transaction, each with a membership change, send two guards. The counter goes 5 → 7. For `xmin`, the second guard matches the transaction's own value and returns it again (P1).
 
-## Decision 2: the version-only update
+## Decision 2: the guard statement, and the version after it
 
-The statement is `EntityStatementSyntax.Update` with **an empty change set**, which today throws and now means "write the version only" for a versioned shape (it still throws for an unversioned one, which never asks).
+The guard is `EntityStatementSyntax.Update` with **an empty change set**. Today an empty set throws; it now means "write the version only" for a versioned shape, and still throws for an unversioned one, which never asks.
 
 | Version | Statement | Parameters |
 |---|---|---|
@@ -76,68 +102,116 @@ The statement is `EntityStatementSyntax.Update` with **an empty change set**, wh
 | Generated (`xmin`, ADR-0016) | `UPDATE "class_groups" SET "id" = "id" WHERE "id" = $1 AND "xmin" = $2 [AND "tenant_id" = $3] RETURNING "xmin"` | key, current version (`int4`), tenant |
 
 - **The counter's statement** is the ordinary versioned update with no changed column: `WithNextVersion` of an empty assignment list. It is NHibernate's `Force` shape (ADR-0020 L3: `update t set version = ? where id = ? and version = ?`). NHibernate's collection bump rewrites every column (H1: `set version = ?, name = ?`) because its updates are not dynamic; Torpor writes only the version, as it writes only changed columns (D3).
-- **`xmin` cannot be assigned** (ADR-0016: `cannot assign to system column "xmin"`), so the statement rewrites a column to itself, which writes a new row version and with it a new `xmin` (P1). **The column is the first key column of the shape** (`_shape.KeyOrdinals[0]`; today the only one, as the generator emits `_identity.Columns.Single()`; when composite keys arrive any key column would do, and the first is the rule):
-  - it is always mapped and never in `Changes`, so the statement exists for every entity, whatever its other columns;
-  - `SET "id" = "id"` is valid SQL (a target may be assigned an expression over the row's own columns, here itself); PostgreSQL sees the key unchanged, so it takes `FOR NO KEY UPDATE` and other transactions' inserts of rows that reference the root are not blocked (P2), the update is HOT (P3), and an `ON UPDATE CASCADE` foreign key does nothing (P4);
-  - what it costs that a non-key column would not: an `UPDATE OF "id"` trigger fires (**documented**), and a role with column-level `UPDATE` privileges that exclude the key cannot send it (**documented**, PostgreSQL *GRANT*; not probed). Both are recorded in the XML docs.
-  - **Rejected: a lock instead of a write** (`SELECT key … WHERE key AND xmin FOR NO KEY UPDATE`). It verifies the version and serializes this flush, but leaves `xmin` unchanged (ADR-0020 N3), so a second session that loaded the same `xmin` still matches after this one commits: no increment, no conflict for the other side. NHibernate's semantics is an increment.
-- **Binding.** The generated `BindUpdate` binds what it binds after the changed columns today (the counter's next version, the key, the current version), so an empty change set needs no new member: the generated code drops its "needs at least one changed column" guard for a versioned shape and keeps it for an unversioned one. The tracker appends the tenant as for every update. `EntityStatements.Update(ColumnSet)` renders and caches the text of the empty set like any other set (first use, per-set cache).
-- **After the write**, nothing new: the entry goes through `Updating` like any update, so `AcceptWrites` advances the counter (`AdvanceVersion`) or accepts the returned `xmin` (`AcceptGeneratedVersion`, ADR-0016 Decision 4), then captures the snapshot. `ReturnsVersion(Update)` is already true for a generated version.
-- **Affected rows: 0 rows is `StaleObjectStateException`** (ADR-0019 Decision 6: every update is checked), naming the owner. Because the owner's write is first and, in a batching flush, the batch is cut after it (Decision 3), the stale outcome is raised **before any child statement of that owner is sent**, in every write execution (NHibernate sends the child first, H6). The flush fails as any stale flush does (ADR-0010 Decision 4): writes back to pending, the user's transaction rollback-only (or the supplied session discarded, ADR-0018), the implicit transaction rolled back.
+- **`xmin` cannot be assigned** (ADR-0016: `cannot assign to system column "xmin"`). So the statement rewrites a column to itself, which writes a new row version and with it a new `xmin` (P1).
+  - **The column is the first key column of the shape** (`_shape.KeyOrdinals[0]`). Today that is the only one, as the generator emits `_identity.Columns.Single()`; when composite keys arrive, any key column would do, and the rule is the first.
+  - The key is always mapped and never in `Changes`, so the statement exists for every entity, whatever its other columns.
+  - `SET "id" = "id"` is valid SQL: a target may be assigned an expression over the row's own columns, here itself. PostgreSQL sees the key unchanged, so:
+    - it takes `FOR NO KEY UPDATE`, and other transactions' inserts of rows that reference the root are not blocked (P2);
+    - the update is HOT (P3);
+    - an `ON UPDATE CASCADE` foreign key does nothing (P4).
+  - What it costs that a non-key column would not, both recorded in the XML docs:
+    - an `UPDATE OF "id"` trigger fires (**documented**);
+    - a role whose column-level `UPDATE` privileges exclude the key cannot send it (**documented**, PostgreSQL *GRANT*; not probed).
+  - **Rejected: a lock instead of a write** (`SELECT key … WHERE key AND xmin FOR NO KEY UPDATE`). It verifies the version and serializes this flush, but leaves `xmin` unchanged (ADR-0020 N3). A second session that loaded the same `xmin` would still match after this one commits: no increment, so no conflict for the other side. NHibernate's semantics is an increment.
+- **Binding.** The generated `BindUpdate` binds, after the changed columns, what it binds today: the counter's next version, the key, the current version. An empty change set therefore needs no new member: the generated code drops its "needs at least one changed column" guard for a versioned shape and keeps it for an unversioned one. The tracker appends the tenant as for every update. `EntityStatements.Update(ColumnSet)` renders and caches the empty set's text like any other set (first use, per-set cache).
+- **The version after the guard, within the flush.** ADR-0010 Decision 2 stands: nothing reaches the entity's member before the whole flush is accepted. The owner's later column update must still be checked against the version the guard wrote, so the tracker hands that version to the binding.
+  - **`BindUpdate` gains a parameter:** `BindUpdate(TEntity entity, ColumnSet changes, in GuardedVersion guarded, ParameterSink sink)`.
+  - **`GuardedVersion`** is a public readonly struct, hidden from IntelliSense as `CollectionCascade` is, because generated code names it. It says whether a verified guard of this entry precedes the update in this flush and, for a generated version, the value that guard returned.
+  - **What the generated code binds:**
 
-## Decision 3: where the owner's write goes in the flush
+    | Version | No guard (`default`, every existing call) | Guarded |
+    |---|---|---|
+    | Counter | next `member + 1`, current `member` (today) | next `member + 2`, current `member + 1` |
+    | Generated (`xmin`) | current `member` (today) | current = the guard's returned value (as `int4`) |
 
-- **The flush walks inserts and updates rank by rank** (rank-major), then deletes as today. In ascending tracker order, each tracker writes its inserts, then its updates; then, in descending order, each tracker writes its deletes:
+  - **Where the value comes from:** the tracker builds `GuardedVersion` from the entry's guard state in `EntityEntryTable` (Decision 3) and, for `xmin`, from the pending returned-version slot that the guard's verification filled (`VerifyReturnedVersion`, ADR-0016 Decision 4). The column update is bound only after the guard phase was verified, so the value exists.
+  - **On acceptance** (`AcceptWrites`), the counter advances once per verified write of the entry (`AdvanceVersion`: +1 for a guard alone, +2 for a guard and a column update). A generated version takes the last value returned for the entry, the column update's; within one transaction it equals the guard's (P1).
+  - **On rejection** (`RejectWrites`), nothing was written to the member, so the in-memory version stays the old one, and the returned values are forgotten (`ForgetReturnedVersion`).
+- **Affected rows: 0 rows is `StaleObjectStateException`** (ADR-0019 Decision 6: every update is checked), naming the owner. Because the guard phase is verified before anything else is sent (Decision 3), the stale outcome is raised **before any other statement of the flush**, in every write execution (NHibernate sends the child first, H6). The flush fails as any stale flush does (ADR-0010 Decision 4): writes back to pending, the user's transaction rollback-only (or the supplied session discarded, ADR-0018), the implicit transaction rolled back.
 
-  ```text
-  today:     INSERT r0, INSERT r1, …, UPDATE r0, UPDATE r1, …, DELETE …, DELETE r1, DELETE r0
-  this ADR:  INSERT r0, UPDATE r0, INSERT r1, UPDATE r1, …,       DELETE …, DELETE r1, DELETE r0
-  ```
+## Decision 3: the guard phase
 
-  The owner ranks below its children (ADR-0008 for inverse children, ADR-0019 Decision 3 for key-owning ones), so **its update, version-only or not, precedes its children's inserts, and as before precedes their deletes**. The first user's two orders become: root `UPDATE`, child `INSERT`; root `UPDATE`, child `DELETE`.
-- **Why it keeps ADR-0007/0008 correct (reasoned).** A rank orders the foreign keys between types: a type that references another ranks above it. Under the rank-major walk, every row a statement of rank r can reference (rank < r) has been inserted earlier in the walk, exactly as under the kind-major walk, and an update of rank r can only reference ranks below r. There is no self-reference or cycle to worry about: `FlushRanks` rejects both, through references and key-owning collections alike (TORP0031, and the factory guard for a hand-written catalog), so an update of rank r references only ranks below r. An owner does not reference its children: the key is in the child's table (inverse: the child's `ManyToOne`; key-owning: ADR-0019's column). Types of equal rank share no foreign key, since a type that references another ranks above it. Deletes are unchanged. What changes is only where an update sits relative to the inserts of **higher** ranks, which it cannot reference.
-- **Rejected: a new first step for version-only writes** (`WriteKind.OwnerVersion` before `Insert`). It orders the version-only case, but an owner that also changed a column (the first user: `updated_at`) would keep its `UPDATE` after the children's inserts, and moving that update to the first step would break a foreign key the owner's update points at a row inserted in the same flush (a `ManyToOne` set to a new entity). Splitting it into a version-only write first and a column write later is two statements for one owner (Decision 1).
-- **Rejected: leave the order and only add the version write.** It checks the version but keeps the reported deadlock (P5).
-- **The seams in the code:**
-  - **`FlushOrder`** owns the sequence: today a list of kinds (`Kinds`, `KindAt`), it becomes the sequence of (tracker, kind) steps: an upsert phase (positions ascending, `Insert` then `Update` at each) and a delete phase (positions descending). `TrackerAt(kind, position)` keeps its direction rule; `KindCount`/`KindAt` give way to a phase-and-kind step that the cursor reads. `WriteKind` is unchanged (`Update` with an empty `Changes` is the version-only write; no new kind).
-  - **`PendingWriteCursor`** walks the new sequence in `Next` and in its lookahead (`HasNext`, `HasCheckedWrite`), which keep their meaning. Its state becomes: the **phase** (upsert or delete), the **position** in the tracker list, the **kind within the position** (`Insert` then `Update` in the upsert phase; `Delete` only in the delete phase), and the **next entry** within that tracker (reset to 0 when the kind or the position advances). A tracker placed during the walk (a converter calling `Add` or `Delete`, ADR-0007 Decision 4) shifts the list between the `Insert` and the `Update` of one position as easily as between two kinds today; the invariant stays: no write lost or repeated, the new tracker's writes go in this flush or the next. The cursor also gains a read-only lookahead of the rank of its next write (for the batch cut below).
-  - **The cascade pass tells the owner's tracker** (the pass is ADR-0009 Decision 5's, run before any write is marked): `CollectionCascadePass.CascadeMembership`, for a loaded owner (`ownerIsNew` false) whose bag is `Modified` and whose loader increments the owner's version (`CollectionLoader.OptimisticLock`, from the edge, Decision 5), records that the visited owner's membership changed in a **field of the pass**, reset by each `Enter` and OR-ed across the owner's collections (any one modified collection is enough). The owner's tracker, in `CascadeCollections`, reads it after `TPersistence.CascadeCollections(entity, pass.Enter(…))` returns and, for a versioned type, assigns the entry's **membership flag**. The flag lives in **`EntityEntryTable`**, beside `_unseen` (a `bool[]` grown by `Resize`, written `false` by `Append` and `Forget`), so it follows the entry's life with the table's existing code: it is **cleared by `MarkLoaded`**, when the owner's update is accepted. A failed flush (`RejectWrites`) leaves it set and the bags `Modified`, which is true: the version write is still pending, and the next pass assigns it again. A successful flush clears it at once, so `IFlushTarget.HasPendingWrites()` (`Session.cs`, `PendingWrites().HasNext()` without the cascade pass, used by `RejectPendingThenExecute`) does not report a phantom pending update afterwards.
-  - **`EntityTracker.NeedsWrite(Update)`** returns a write when `Changes` is not empty **or** the entry's flag is set, with the changes it computed (empty for the version-only write). `NextWrite`, `HasWrite` and the lookahead share it, so they cannot diverge. `PrepareWrite` is unchanged: `BindUpdate(entity, changes, sink)` and `_statements.Update(changes)`. A write found through the flag (version-only or merged) is marked as an **owner guard** on `PendingWrite` (one more `bool`), which the batch cut reads.
+### The order
 
-### The batch is cut after the owner's version-checked write
+```text
+today:      INSERT …, UPDATE …, DELETE …
+this ADR:   [GUARD …]  |  INSERT …, UPDATE …, DELETE …        ("|": verified before what follows is sent)
+```
 
-The order alone does not keep the promise of Decision 2 for a batching provider: a 0-row `UPDATE` is not a server error, so a batch goes on with the children's statements and fails, if at all, with whatever they cause (P7: `23505`), and `BatchInTransaction` reads the affected rows only after the whole batch ran (`CaptureAffected`, then `VerifyAndRelease`). Npgsql batches by default (`WriteBatching.Atomic`), and inside a transaction a flush of several writes always goes to `BatchInTransaction` (`WriteExecutionFactory.Pick`).
+- **The flush gains one leading phase, the owner guards.** It yields one version-only update per loaded, versioned entry whose membership flag is set (Decision 1), across the trackers in ascending rank. When the root and a versioned child that owns its own collection both changed membership, both guards are in the phase.
+- **Everything after it is today's flush, unchanged:** every insert, then every update, then every delete, each in rank order (ADR-0007 Decision 4). Inserts still precede every update, so a key mapped as a plain field keeps pointing at rows inserted earlier in the flush.
+- **Why a guard first breaks nothing:** a version-only update changes no column the database could check against another row. The counter's sets the version; `xmin`'s sets the key to itself (P4: no cascade, no key change). So it references no row that a later insert creates, whatever the ranks say.
+- **The order of the owner's statements:**
+  - Adding children: guard, children's `INSERT`s, then the owner's column `UPDATE` if any.
+  - Removing children: guard, the owner's column `UPDATE` if any, then the children's `DELETE`s.
+  
+  Either way, the owner's row is locked and its version verified before any child row is touched.
 
-- **The rule:** a batch that holds an owner guard ends at the first write of a **higher rank** than that guard's tracker. The batch (every write before it, the guard included) is executed, its affected rows captured and verified; only then is the next batch filled from the cursor, in the same transaction. A stale guard throws `StaleObjectStateException` from the verification, and the flush fails before any write of a higher rank (the owner's children) was sent (P7, cut).
-- **Where it lives:** `WriteExecution.Fill` stops before taking the next write from the cursor when the checks it is filling hold a guard (`BatchWriteChecks` records the guard's rank as it records checked writes) and the cursor's lookahead says the next write ranks higher; `Fill` returns with the cursor not advanced past it. `BatchInTransaction.Execute`/`ExecuteAsync` become a loop: fill, execute (or read versions), capture, verify; while the cursor has a write, fill again. No new execution, no new `FlushProfile` member, no change to `WriteExecutionFactory`: the cut is a property of how a batch is filled, so it applies to whichever execution fills batches.
-- **The guarantee per execution:**
+### Where it lives in the code
 
-  | Execution | When it runs | The owner's stale write is found before its children are sent because |
-  |---|---|---|
-  | `AutocommitStatement` | one write, no transaction | there is no other write in the flush |
-  | `StatementsInTransaction` | `WriteBatching.None`, or one write in a transaction | each statement is verified (`VerifyAffected`, `VerifyReturned`) before the next is prepared: no cut needed |
-  | `BatchInTransaction` (and its `ReadingVersions` twin) | several writes in a transaction, or with a checked write outside one (ADR-0019 Decision 6) | the cut: the guard's batch is verified before the next batch is filled |
-  | `AtomicBatch` (and its twin) | several writes outside a transaction with no update or delete | it never holds a guard: a guard is an update, which `RequireNoCheckedWrite` already refuses, and the lookahead sends such a flush to `BatchInTransaction` |
+- **`WriteKind` gains `OwnerGuard`.** It tells a guard apart from the same owner's later column update by kind, not by inspecting changes:
+  - `ChecksRows(OwnerGuard)` is true (it is not an insert);
+  - `ReturnsVersion(OwnerGuard)` is true for a generated version;
+  - `PrepareWrite` binds it as `BindUpdate(entity, ColumnSet.Empty, default, sink)` with `_statements.Update(ColumnSet.Empty)`.
+- **`FlushOrder`**'s kind sequence becomes `OwnerGuard, Insert, Update, Delete`; `OwnerGuard` walks the trackers forwards, like inserts. **`PendingWriteCursor`** needs no new state: it already walks (step, position, next entry), and its lookahead (`HasNext`, `HasCheckedWrite`) sees guards like any checked write.
+- **The membership flag lives in `EntityEntryTable`**, beside `_unseen`: a byte per entry, grown by `Resize`, written `None` by `Append` and `Forget`. It has three values:
+  - `None`;
+  - `Due`: set by the cascade pass;
+  - `Writing`: set when `NextWrite(OwnerGuard)` marks the guard.
+  
+  The table counts the non-`None` entries, so `MayNeed(OwnerGuard)` skips a tracker with none, as `MayNeed(Insert)` does. The entry's `EntryState` is not touched by the guard: the entry stays `Loaded`, so `NeedsWrite(Update)` sees only its column changes (`Changes` not empty), never the flag.
+- **The pass records "this owner's membership changed"** in the **`CollectionCascade` visit, by save and restore**:
+  - `CollectionCascadePass.CascadeMembership` records it for a loaded owner (`ownerIsNew` false) whose bag is `Modified` and whose loader increments the owner's version (`CollectionLoader.OptimisticLock`, from the edge, Decision 5).
+  - The owner's tracker, in `CascadeCollections`, calls `pass.BeginOwner()`, which returns the pass's current record and resets it. It then visits, through `TPersistence.CascadeCollections(entity, pass.Enter(…))`, and calls `pass.EndOwner(saved)`, which returns the record (OR-ed across the owner's collections) and restores the saved one.
+  - A nested visit (`DeleteOrphans` → `Delete` → a forgotten child's `Enter`) therefore cannot reset or leak into its outer owner's record. No allocation is needed: the record is one `bool` field and the saved value lives on the caller's stack.
+  - The tracker assigns `Due` (or `None`) to a versioned entry it visited, unless the entry's guard is already `Writing`.
+- **Accepting and rejecting:**
+  - `AcceptWrites` handles a `Writing` guard like a write: it advances or accepts the version (Decision 2), captures the snapshot through `MarkLoaded`, and **`MarkLoaded` clears the flag**. After a successful flush, `IFlushTarget.HasPendingWrites()` (`PendingWrites().HasNext()`, run without the cascade pass by `RejectPendingThenExecute`) is false.
+  - `RejectWrites` turns `Writing` back into `Due`, which is true: the guard is still pending, and the next pass assigns the flag again from the still-`Modified` bag.
+  - A guard counts in `_pendingWrites` like any write.
+- **The executions send the guard phase first, verify it, then the rest:**
+  - `WriteExecution.Fill` stops when the cursor leaves the guard phase. It reads the next write's `Kind`, with no rank lookahead and no extra dirty check, and returns the batch with that next write still to be sent.
+  - `BatchInTransaction` (and its `ReadingVersions` twin) becomes: fill the guards, execute, capture, verify (`VerifyAndRelease`); then fill and send the rest exactly as today.
+  - The implicit transaction is begun once, before the first batch. Each batch has its own `BatchWriteChecks`, released before the next fill.
 
-- **Cost:** one more round trip per flush **per rank that holds an owner guard and is followed by writes of a higher rank**, typically one (the root). Every owner of that rank goes in the same batch, so a flush that adds lines to 100 orders cuts once, not 100 times. A flush with no guard, or whose guards are followed by nothing of a higher rank (H8: a re-added child), is filled exactly as today.
-- **Alternatives rejected:**
-  - *Read `RecordsAffected` after a failed batch* and report the owner as stale: the children were already sent (with their locks, and possibly with a deadlock of their own), and whether the provider fills `RecordsAffected` of the commands before a failing one is provider behaviour the contract does not promise.
-  - *Turn the 0-row update into a server error in SQL* (a CTE that raises, a division by zero on no row): the failure arrives as a server error, not a stale outcome, so ADR-0004 and ADR-0010 Decision 4 would classify it as an execution failure, and the text is dialect-specific trickery in every versioned update.
-  - *Weaken the promise* to "stale before the children only without batching": the first user's provider batches, and P7 shows they would get `23505` from exactly the race this ADR exists for.
+| Execution | When it runs with a guard | The guard is verified before anything else is sent because |
+|---|---|---|
+| `AutocommitStatement` | the guard is the flush's only write (H8: a child removed and re-added, no child statement) | there is nothing else: one statement, no batch, no transaction |
+| `StatementsInTransaction` | `WriteBatching.None`, or the guard alone in a transaction | each statement is verified before the next is prepared, and the guards come first |
+| `BatchInTransaction` (and twin) | a guard and other writes, in a transaction or outside one (a guard is a checked write, so the lookahead of ADR-0019 Decision 6 picks this execution) | the guard phase is a batch of its own, verified before the rest is filled |
+| `AtomicBatch` (and twin) | never | it holds no checked write (`RequireNoCheckedWrite`), and a guard is one |
+
+- **Comments that stop being true, rewritten in the slice that changes the code:**
+  - `BatchInTransaction`'s summary: "`BEGIN`, the batch, `COMMIT`: three round trips whatever the number of writes" becomes four when a guard phase precedes the rest;
+  - `WriteExecution.Fill`'s summary: "from `first` to the last write `writes` finds" becomes "to the end of the guard phase, or to the last write";
+  - `FlushOrder`'s and `WriteKind`'s summaries: three kinds;
+  - ADR-0007 Decision 4's text, by a header note.
+  
+  `BatchWriteChecks` gains no state; if a segment field is ever added, `Release` must reset it with the others (`_writes`, `_count`, `_checksRows`, `_returnsVersions`).
+
+### Alternatives rejected
+
+- **Walk inserts and updates rank by rank** (round 1 of this ADR). It moves an update of a low rank before inserts of a higher rank, which breaks a foreign key that the rank does not know. The supervisor's counter-example: a cycle A → B broken by mapping `B._aId` as a plain field gives rank(B) = 0 and rank(A) = 1. Load a B, add a new A, set `b._aId = a.Id`, flush: `UPDATE B` would precede `INSERT A` and fail with `23503`. The same happens for two types of equal rank linked by a plain key.
+- **Move the owner's whole update first** (its columns and the version). Its columns may reference a row inserted later in the flush (a `ManyToOne` or a plain key set to a new entity). The guard escapes this only because it changes no referencing column.
+- **Leave the order and only add the version write.** It checks the version but keeps the reported deadlock (P5).
+- **One batch, then read `RecordsAffected` after a failure** and report the owner as stale. The children were already sent, with their locks and possibly their own deadlock (P7: `23505`), and whether the provider fills `RecordsAffected` before a failing command is not in the contract.
+- **Turn the guard's 0 rows into a server error in SQL** (a CTE that raises). It would be classified as an execution failure, not a stale outcome (ADR-0004, ADR-0010 Decision 4), and it is dialect-specific.
+- **Weaken the promise** to "stale before the children only without batching": the first user's provider batches.
+- **A lock-only guard for an owner that also changed columns** (`SELECT key … WHERE key AND version FOR NO KEY UPDATE`, ADR-0020's `VerifyLockedRow`, then one versioned column update). It would give one increment per flush (H3) and need no `GuardedVersion`. It is not taken because it puts a reader into the write pipeline's guard phase, beside writes, and makes the guard's statement depend on the owner's other changes.
 
 ## Decision 4: interactions
 
 | Interaction | Rule |
 |---|---|
-| Atomic batch (ADR-0019 Decision 6) | A flush with a membership change holds at least the child's write and the owner's update: two writes with a checked one, so an owned session in autocommit sends them through the implicit transaction (`BatchInTransaction`), with the cut of Decision 3; the owner's update and the children's writes commit or roll back together. |
-| Round trips | Batching provider: the owner's update joins the batch of its rank, and the batch is cut after that rank when children follow: one more round trip per such flush (Decision 3). `WriteBatching.None`: one more statement. |
-| Tenancy (ADR-0013) and row-level security | The tenant predicate is appended as for every update; a root hidden by row-level security affects 0 rows: stale (ADR-0019 Decision 6), before its children are sent. |
-| Pessimistic locks (ADR-0020) | A root locked by `Get(id, Upgrade)` or `Get(id, UpgradeNoKey)` in the same transaction is updated under its own lock, without waiting; the lock does not change `xmin` (ADR-0020 N3), so the version write matches. |
-| REPEATABLE READ or SERIALIZABLE | The second writer's version write fails with `40001` (a server error, ADR-0016 Decision 5) instead of 0 rows: the flush fails through ADR-0004's failure path (rollback-only, or a supplied session discarded), and the cut means its children were not sent either. |
-| Supplied connection (ADR-0018) | Every flush is in the supplied transaction; a stale owner discards the session, as any stale write. |
-| `FlushMode.Auto`, `HasPendingWrites` | A membership change becomes writes when a flush runs the cascade pass, as a child's insert does today. The flag is cleared when the owner's update is accepted (`MarkLoaded`), so after a successful flush `HasPendingWrites` is false and a stream outside a transaction is allowed; a flag left by a failed flush is a pending update, which is true. |
+| Atomic batch (ADR-0019 Decision 6) | A flush with a guard and another write holds a checked write, so an owned session in autocommit sends it through the implicit transaction (`BatchInTransaction`): the guard batch, then the rest, in one transaction that commits or rolls back as a whole. A flush whose only write is the guard is one autocommit statement. |
+| Round trips | On a batching provider: one more batch (round trip) per flush that has a guard and other writes. On `WriteBatching.None`: one more statement per guarded owner. |
+| Tenancy (ADR-0013) and row-level security | The tenant predicate is appended as for every update. A root hidden by row-level security affects 0 rows: stale (ADR-0019 Decision 6), before anything else is sent. |
+| Pessimistic locks (ADR-0020) | A root locked by `Get(id, Upgrade)` or `Get(id, UpgradeNoKey)` in the same transaction is guarded under its own lock, without waiting. The lock does not change `xmin` (ADR-0020 N3), so the guard matches. |
+| REPEATABLE READ or SERIALIZABLE | The second writer's guard fails with `40001` (a server error, ADR-0016 Decision 5) instead of 0 rows. The flush fails through ADR-0004's failure path (rollback-only, or a supplied session discarded). Nothing after the guard phase was sent. |
+| Supplied connection (ADR-0018) | Every flush is in the supplied transaction. A stale guard discards the session, as any stale write does. |
+| `FlushMode.Auto`, `HasPendingWrites` | A membership change becomes a guard when a flush runs the cascade pass, as a child's insert does today. The flag is cleared on acceptance (`MarkLoaded`), so after a successful flush `HasPendingWrites` is false and a stream outside a transaction is allowed. A flag left by a failed flush is a pending write, which is true. |
 | Session context and repositories (ADR-0023) | Nothing: repositories call the session. |
-| Owned children of owned children | Each owner is decided on its own bag; a grandchild added to a child's bag increments the child's version (if versioned), not the root's (**reasoned** from H5: NHibernate's rule is per collection and its owner; not probed for two levels; Open question 3). |
+| Owned children of owned children | Each owner is decided on its own bag. A grandchild added to a child's bag guards the child (if versioned), not the root (**reasoned** from H5: NHibernate's rule is per collection and its owner; not probed for two levels; Open question 3). |
 
 ## Decision 5: the opt-out, `.OptimisticLock(false)` on the collection
 
@@ -148,27 +222,34 @@ OneToMany<AuditEntry>("_audit")
     .OptimisticLock(false);   // appending an entry neither increments nor checks the group's version
 ```
 
-- **`OneToManyMapping<TChild>.OptimisticLock(bool)`**, NHibernate's name (`optimistic-lock` in hbm, `OptimisticLock(bool)` in mapping by code, H12) and default (`true`). `false` restores today's behaviour for that collection: no version write for its membership changes (H9). The owner's own changes still increment the version (H9, H3).
-- **`OneToManyEdge` gains `bool OptimisticLock = true`**; the generator emits `OptimisticLock: false` as a named argument only when the mapping says so (as `OwnsKey`, ADR-0019 Amendment 10), so existing generated code is unchanged; `CollectionLoader` exposes it beside `Cascade`.
-- **TORP0099** (error, `Torpor.Mapping`): the argument of `.OptimisticLock(...)` is not a compile-time constant (the rule TORP0036 applies to `Cascade`). On an unversioned owner the setting has no effect and is accepted silently (NHibernate accepts it too).
+- **`OneToManyMapping<TChild>.OptimisticLock(bool)`** uses NHibernate's name (`optimistic-lock` in hbm, `OptimisticLock(bool)` in mapping by code, H12) and default (`true`). `false` restores today's behaviour for that collection: no guard for its membership changes (H9). The owner's own changes still increment the version through the ordinary update (H9).
+- **`OneToManyEdge` gains `bool OptimisticLock = true`.** The generator emits `OptimisticLock: false` as a named argument only when the mapping says so (as `OwnsKey`, ADR-0019 Amendment 10). `CollectionLoader` exposes it beside `Cascade`.
+- **TORP0099** (error, `Torpor.Mapping`): the argument of `.OptimisticLock(...)` is not a compile-time constant (the rule TORP0036 applies to `Cascade`). On an unversioned owner the setting has no effect and is accepted silently, as NHibernate accepts it.
 - **No session option.** A per-session switch would make one mapping mean two concurrency contracts depending on who opened the session; the decision belongs to the aggregate's mapping. NHibernate has none.
 
 ## Decision 6: the deadlock, and what remains
 
-- **Removed (observed for the statements, P5 against P6).** Two transactions that add children of the same versioned root now each send the root's version write first. The second waits on the first's row lock (P2) before inserting anything; when the first commits, the second's update affects 0 rows and Torpor throws `StaleObjectStateException` before any of its child statements is sent, also on a batching provider thanks to the cut (P7: without it the outcome is `23505`). The cycle of P5 (each waiting on the other's unique index tuple) needs both to have inserted a child, which the root's lock now prevents. The same holds when the root also changes a column (`updated_at`): its one `UPDATE` comes first (Decision 3).
-- **What changes for the user:** two such transactions are **serialized** by the root's row, and under READ COMMITTED the second one fails as stale and must be retried in a new session (NHibernate's semantics, H6). Under REPEATABLE READ or SERIALIZABLE it fails with `40001` (ADR-0016 Decision 5). Two transactions that **only** add children of the same root, with no root column change, now also contend on the root, by design: that is the version check.
+- **Removed (observed for the statements, P5 against P6 and P7).** Two transactions that add children of the same versioned root each send the root's guard first, alone.
+  - The second waits on the first's row lock (P2) before sending anything else.
+  - When the first commits, the second's guard affects 0 rows, and Torpor throws `StaleObjectStateException` before any of its other statements is sent. That holds on a batching provider too, because the guard phase is its own batch: P7 shows `23505` when the guard shares a batch with the children, and a clean stale outcome when it does not.
+  - The cycle of P5 (each transaction waiting on the other's unique index tuple) needs both to have inserted a child, which the root's lock now prevents.
+- **What changes for the user:**
+  - Two such transactions are **serialized** by the root's row. Under READ COMMITTED the second fails as stale and must be retried in a new session (NHibernate's semantics, H6). Under REPEATABLE READ or SERIALIZABLE it fails with `40001`.
+  - Two transactions that **only** add children of the same root now also contend on the root, by design: that is the version check.
 - **What remains (reasoned, not probed):**
-  - writers that do not take the root's row first: raw SQL, another application, a collection mapped `.OptimisticLock(false)`, an unversioned owner. Among them the deadlock of P5 is still possible;
-  - two transactions that write **two roots** in opposite orders (each tracker writes its entries in tracking order) can still deadlock on the root rows (`40P01`); Open question 4;
-  - deleting a root: its children's deletes come first (the foreign key requires it) and the root's `DELETE` last, with no version write first. Two transactions deleting the same root wait on the first child row and the second gets 0 rows (stale), unless they delete its children in different orders.
-- **Other transactions' inserts of rows that reference the root are not blocked** by the version write (P2: `FOR NO KEY UPDATE`), so a flush that only increments the root does not stop unrelated child inserts that bypass Torpor; they are not serialized either.
+  - **Writers that do not guard the root:** raw SQL, another application, a collection mapped `.OptimisticLock(false)`, an unversioned owner (whose own `UPDATE` stays after the inserts, today's order). Among them, P5's deadlock is still possible.
+  - **Two roots written in opposite orders** (each tracker guards its entries in tracking order) can still deadlock on the root rows (`40P01`); Open question 4.
+  - **Deleting a root:** its children's deletes come first (the foreign key requires it) and the root's `DELETE` last, with no guard. Two transactions deleting the same root wait on the first child row, and the second gets 0 rows (stale), unless they delete its children in different orders.
+- **Other transactions' inserts of rows that reference the root are not blocked** by the guard (P2: `FOR NO KEY UPDATE`). A flush that only guards the root does not stop unrelated child inserts that bypass Torpor; it does not serialize them either.
 
 ## Decision 7: cost
 
-- **One `UPDATE` of one row per flush per loaded versioned owner whose collection membership changed and whose own columns did not**; none when the owner changed a column (merged, Decision 1); none for a new or a removed owner, an unversioned owner, a child-only change or a `.OptimisticLock(false)` collection. For `xmin` it is a HOT update with no index write (P3) and a `RETURNING` read on the path ADR-0016 built.
-- **One more round trip** on a batching provider for a flush whose owner guard is followed by its children (the cut, Decision 3); none otherwise.
-- **The root's row lock is held from the flush to the end of the transaction**: concurrent writers of the same aggregate are serialized. This is the purpose.
-- **CPU:** one flag read per loaded entry of a versioned tracker that owns collections in `NeedsWrite`, one assignment per visited owner in the pass. The rank-major walk reads the same trackers the same number of times. Slice 1 and slice 3 are measured with `scripts/run-benchmarks-cloud.sh --compare main --rounds 3 -- --filter '*UnversionedLoadModifyFlush*' '*InsertMany*' '*CascadePass*' --launchCount 3` and recorded in a `docs/benchmarks/` note; a regression is reported, not blocking.
+- **One `UPDATE` of one row per loaded versioned owner whose collection membership changed**, in every such flush; none for a new or a removed owner, an unversioned owner, a child-only change or a `.OptimisticLock(false)` collection. For `xmin` it is a HOT update with no index write (P3), and its `RETURNING` read uses the path ADR-0016 built.
+- **A second `UPDATE` for an owner that also changed columns:** the guard, then the ordinary versioned update. This is the first user's `Touch` case, so they pay two root updates per such flush. The counter advances by two in that flush (versions are compared for equality only, so the step size does not matter). This is accepted (supervisor, 2026-12-09); the lock-only alternative is recorded in Decision 3.
+- **One more round trip** on a batching provider for a flush that has a guard and other writes (the guard batch is its own); one more statement per guard on `WriteBatching.None`.
+- **The root's row lock is held from the guard to the end of the transaction:** concurrent writers of the same aggregate are serialized. That is the purpose.
+- **CPU:** one assignment per visited owner in the pass; `MayNeed(OwnerGuard)` reads one counter per tracker, so a flush without guards walks the guard phase in one check per tracker.
+- **Measurement:** slices 2 and 3 are measured with `scripts/run-benchmarks-cloud.sh --compare main --rounds 3 -- --filter '*UnversionedLoadModifyFlush*' '*InsertMany*' '*CascadePass*' --launchCount 3` and recorded in a `docs/benchmarks/` note. A regression is reported, not blocking.
 
 ## Decision 8: diagnostics
 
@@ -176,39 +257,145 @@ OneToMany<AuditEntry>("_audit")
 |---|---|
 | TORP0099 | The argument of `OneToMany(...).OptimisticLock(...)` is not a compile-time constant |
 
-Nothing else: whether an owner is versioned is already a fact of its mapping, and the version write is a run-time consequence of a membership change.
+Nothing else: whether an owner is versioned is already a fact of its mapping, and the guard is a run-time consequence of a membership change.
 
 ## Decision 9: implementation slices, in order, with their tests
 
-Each test is written first and seen failing for the stated reason; sync and async for every session call; mutation checks per `tasks/lessons.md` (the mutated text changed, the mutated build at 0 errors, at least one test failing, restored and rebuilt).
+Each test is written first and seen failing for the stated reason. Every session call is tested sync and async. Mutation checks follow `tasks/lessons.md`: the mutated text changed, the mutated build at 0 errors, at least one test failing, then restored and rebuilt. Generator tests assert that `GeneratorRunResult.Exception` is null.
 
-1. **Rank-major flush order (`feat(sessions)!`).** `FlushOrder` and `PendingWriteCursor` (Decision 3). On its own this already fixes the first user's case, whose root changes `updated_at`. Tests: `PendingWriteCursorTests.WalksInsertsThenUpdatesThenDeletesAcrossTheTrackers` becomes the rank-major sequence ("Insert parents:1, Update parents:2, Insert children:2, Update children:0, Delete children:1, Delete parents:0"); the lookahead tests unchanged; a tracker placed mid-walk **between the `Insert` and the `Update` of one position** (a converter that calls `Add` of a new type of a lower rank while an insert binds) leaves no write lost or repeated: exactly one `INSERT` and one `UPDATE` across two flushes. Fake database: a loaded owner with a changed column and a new key-owning child sends the owner's `UPDATE` before the child's `INSERT`, and with an inverse child the same; a loaded owner with a changed column and a removed child sends `UPDATE` then `DELETE`; `SessionDeleteTests.AFlushWritesInsertsThenUpdatesThenDeletesAcrossTypes` keeps its assertions (the label's rank is below the order's, so its statements are the same) and is renamed `AFlushWritesInsertsAndUpdatesRankByRankThenDeletes`; every ADR-0008 ordering test stays green unchanged (a new parent's `INSERT` before a child re-pointed to it). Mutation: restore the kind-major walk → the new order tests fail.
-2. **The version-only update (`feat(sql)!`).** `EntityStatementSyntax.Update(empty)` for a counter and a generated version, still throwing for an unversioned shape; the generator's `BindUpdate` without the empty guard for a versioned shape; `EntityStatements` caches the empty set's text. Golden texts: both rows of Decision 2's table, each with and without a tenant predicate and with a schema-qualified table. Generator tests: `RuntimeContractTests.BindUpdateRejectsAnEmptyColumnSet` is narrowed to an unversioned entity; a versioned entity's `BindUpdate(empty)` binds next version, key, current version (counter) or key, `int4` version (`xmin`). Mutation: render the generated version's empty update without `RETURNING` → the golden test fails.
-3. **The owner's version on a membership change (`feat(collections)!`).** The pass's record, the tracker's flag, `NeedsWrite`; `OneToManyMapping.OptimisticLock`, `OneToManyEdge.OptimisticLock`, `CollectionLoader.OptimisticLock`, TORP0099. `SessionVersioningTests.ChangingACollectionDoesNotWriteOrBumpTheOwner` is inverted. Fake database, for a counter and an `xmin` owner, key-owning and inverse: add a child → owner's version-only `UPDATE` then the child's `INSERT`, in-memory version advanced (counter +1, `xmin` the returned value); remove → `UPDATE` then `DELETE`; `Clear`; remove and re-add the same child → the `UPDATE` alone; add and change a column → one `UPDATE` with the column and the version; a new owner with children → no `UPDATE`; a removed owner → children's `DELETE`s then the owner's, no `UPDATE`; a child's rename → no owner write; an unversioned owner → no owner write; `.OptimisticLock(false)` → no owner write, and with a column change the ordinary update; a stale owner (0 rows) → `StaleObjectStateException` naming the owner, **no child statement sent**, writes back to pending, the user's transaction rollback-only, a supplied session discarded; a retry after the row matches again sends the `UPDATE` and the `INSERT`; two flushes in one transaction → two owner `UPDATE`s; in autocommit on an `Atomic` provider the flush runs as `BatchInTransaction`; a tenant-column owner's update carries the tenant. **The flag:** two loaded owners, only the first one's bag changed → one owner `UPDATE`, for the first; an owner with two collections, only the second changed → the `UPDATE` (the OR); after a membership change and a successful `Flush()`, `HasPendingWrites` is false and a stream outside a transaction runs (`RejectPendingThenExecute` does not refuse it); after a failed flush it is true. **The cut, on a provider with `WriteBatching.Atomic` and with `WriteBatching.InTransaction`, sync and async:** add a child in a user's transaction → two batches, the first holding the owner's update, the second the child's `INSERT`; the owner's update scripted to 0 rows → `StaleObjectStateException` and **the second batch is never sent** (the fake records one batch); the same for a merged update (a column changed too) and for `xmin` (`ReadingVersions`, the empty result set); two owners of one type both bumped → one cut, not two; a re-added child (no child write) → one batch; a flush with no guard → one batch, as today; in autocommit the flush runs as `BatchInTransaction` with the cut inside the implicit transaction. Generator: TORP0099 for a non-constant argument; `OptimisticLock: false` emitted only when mapped; the edge emission of an owner without `.OptimisticLock` is unchanged (its `OneToManyEdge` arguments are the same as before this slice; its `BindUpdate` changed in slice 2); `.OptimisticLock(false)` on an unversioned owner's collection compiles with no diagnostic and its membership change sends no owner write (Open question 5's default, pinned). Mutations: (1) never set the flag → the add/remove tests fail; (2) set it for a new owner → the new-owner test fails; (3) ignore `OptimisticLock` → the opt-out test fails; (4) fill the batch without the cut → the "second batch never sent" tests fail; (5) do not clear the flag in `MarkLoaded` → the `HasPendingWrites` test fails.
-4. **PostgreSQL scenarios, JIT and Native AOT** (`tests/Torpor.Npgsql.Scenarios`, run by the sealed subclasses in `Torpor.Npgsql.IntegrationTests` and `Torpor.Npgsql.AotTests`; two sessions on two connections, `lock_timeout` set so a regression fails instead of hanging). Tables as the first user's: a root versioned by `xmin`, a second root type with a counter, a key-owning child with `UNIQUE (root_id, person)`, and an inverse child. **The reported scenario:** sessions A and B load the same root; A adds children p1 then p2, B adds p2 then p1, each flushes in its own transaction with the steps interleaved as P5's: the outcome is one commit and one `StaleObjectStateException` from B's flush, **never `40P01`**, and the database holds A's children only; the same with the root's column changed in both sessions; the same for the counter root and for the inverse child. **Version movement:** adding a child moves the root's `xmin` (read by raw SQL before and after) and the counter by one; a second session that loaded the root before that commit is stale on its next flush that touches the root or its collection. **The lock strength:** while A holds the root after a version-only update, a raw `INSERT` of a referencing row by connection B succeeds at once (P2). **Batched:** every scenario above runs with the default `NpgsqlProvider` (`WriteBatching.Atomic`) and with `WriteBatching.None`; the reported scenario's outcome is pinned in both: exactly one commit and one `StaleObjectStateException`, never `40P01`, never `23505` from this race. **Row-level security** (the `RowSecurity` fixture: `FORCE ROW LEVEL SECURITY`, `NOBYPASSRLS` role, supplied session): a loaded root made invisible by changing `app.tenant_id`, then a child added → `StaleObjectStateException` naming the root, no child row written. **Pessimistic lock then bump:** `Get(id, LockMode.Upgrade)` and, in a second run, `Get(id, LockMode.UpgradeNoKey)` of the root, add a child, flush → one root `UPDATE` that matches (no wait, `lock_timeout` set), the child inserted, the root's `xmin` moved. **REPEATABLE READ:** the reported scenario with both sessions supplied over `IsolationLevel.RepeatableRead` transactions → B's flush fails with `PostgresException` `40001`, no child row of B, B's session discarded (ADR-0018 Decision 5). **Opt-out:** a `.OptimisticLock(false)` collection leaves the root's `xmin` unchanged. Sync and async.
-5. **Docs.** XML docs on `OptimisticLock`, on `OneToMany` (the version rule), on `StaleObjectStateException` (a collection change can raise it for the owner), on `BindUpdate` (the empty set of a versioned shape); the specification's concurrency paragraph; the headers of ADR-0007, ADR-0008, ADR-0010, ADR-0016 and ADR-0019 point here, and ADR-0010 Decision 5 and its deviations row are marked superseded.
+### Slice 1: the guard statement and the guarded binding (`feat(sql)!`)
+
+- **Code:**
+  - `EntityStatementSyntax.Update(empty)` for a counter and for a generated version; it still throws for an unversioned shape;
+  - `GuardedVersion`, and `BindUpdate`'s new parameter in the contract, the generator and every hand-written persistence in the tests;
+  - `EntityStatements` caches the empty set's text.
+- **Golden texts:** both rows of Decision 2's table, each with and without a tenant predicate, and with a schema-qualified table.
+- **Generator tests:**
+  - `RuntimeContractTests.BindUpdateRejectsAnEmptyColumnSet` is narrowed to an unversioned entity;
+  - a versioned entity's `BindUpdate(empty, default)` binds next version, key and current version (counter), or key and the `int4` version (`xmin`);
+  - with a guarded `GuardedVersion`, it binds `member + 2` and `member + 1` (counter), or the given value (`xmin`);
+  - every existing call passes `default`, and its bindings are unchanged.
+- **Mutations:**
+  1. render the generated version's empty update without `RETURNING` → the golden test fails;
+  2. ignore `GuardedVersion` in the counter binding → the guarded binding test fails.
+
+### Slice 2: the guard phase (`feat(sessions)!`)
+
+- **Code:**
+  - `WriteKind.OwnerGuard`; the guard state in `EntityEntryTable`; `FlushOrder`'s leading kind; `NextWrite`/`NeedsWrite(OwnerGuard)` and `MayNeed`;
+  - `AcceptWrites`/`RejectWrites` for guards;
+  - `Fill` stopping at the end of the phase; the `BatchInTransaction` loop; the comments of Decision 3.
+- **Cursor and table tests:**
+  - `PendingWriteCursorTests` gains a scripted tracker with a due guard. The walk is "OwnerGuard parents:…, Insert parents:…, Insert children:…, Update parents:…, Update children:…, Delete children:…, Delete parents:…".
+  - The existing `WalksInsertsThenUpdatesThenDeletesAcrossTheTrackers` is unchanged.
+  - `MayNeed(OwnerGuard)` is false when no entry is due.
+  - `Append`, `Forget`, `Resize` and `MarkLoaded` leave the flag `None`.
+  - `RejectWrites` turns `Writing` into `Due`.
+- **Execution tests** (`CheckedBatchExecutionTests`, `VersionReadingTests`, `AtomicBatchTests` style), with `WriteBatching.Atomic` and `WriteBatching.InTransaction`, with and without `ReadingVersions`:
+  - a guard followed by an insert → two batches, the first holding the guard alone;
+  - the guard scripted to 0 rows → `StaleObjectStateException`, and **the second batch is never sent** (the fake records one batch);
+  - two guards of two trackers → one guard batch with both;
+  - a guard alone → one statement, autocommit outside a transaction, no batch;
+  - no guard → one batch, as today;
+  - on `WriteBatching.None`, the guard statement is verified before the next is prepared;
+  - `AtomicBatch` never receives a guard.
+- **The guarded column update:**
+  - a guard and a column update of the same entry → the column update binds the guarded versions;
+  - after acceptance, the counter advances by two and `xmin` takes the column update's returned value.
+- **Failure after the guard** (sync and async, `Atomic` and `InTransaction`, with and without `ReadingVersions`): the guard verifies, then a scripted server error on the next batch (the child's `INSERT`) leads to:
+  - every write of the flush, guard included, back to pending;
+  - the returned `xmin` not adopted (the in-memory version is the old one);
+  - the implicit transaction rolled back, the user's made rollback-only, a supplied session discarded;
+  - a retry sending the guard again.
+- **Mutations:**
+  1. let `Fill` run past the guard phase → the "second batch never sent" tests fail;
+  2. do not clear the flag in `MarkLoaded` → the `HasPendingWrites` test of slice 3 fails;
+  3. adopt the returned version before acceptance → the failure-after-guard test fails.
+
+### Slice 3: the guard on a membership change (`feat(collections)!`)
+
+- **Code:** the pass's `BeginOwner`/`EndOwner` record and the tracker's assignment; `OneToManyMapping.OptimisticLock`, `OneToManyEdge.OptimisticLock`, `CollectionLoader.OptimisticLock`; TORP0099. `SessionVersioningTests.ChangingACollectionDoesNotWriteOrBumpTheOwner` is inverted. `SessionDeleteTests.AFlushWritesInsertsThenUpdatesThenDeletesAcrossTypes` and every ADR-0008 ordering test stay unchanged.
+- **Fake database, for a counter and an `xmin` owner, key-owning and inverse:**
+  - add a child → the guard, then the child's `INSERT`; the in-memory version advanced (counter +1, `xmin` the returned value);
+  - remove → the guard, then the child's `DELETE`;
+  - `Clear`;
+  - remove and re-add the same child → the guard alone, **one statement, no batch** (autocommit outside a transaction; one statement inside one);
+  - add a child and change a column → the guard, the child's `INSERT`, then the owner's versioned column `UPDATE` binding the guarded version; the counter +2;
+  - a new owner with children → no guard;
+  - a removed owner → the children's `DELETE`s, then the owner's, no guard;
+  - a child's rename → no guard;
+  - an unversioned owner → no guard;
+  - `.OptimisticLock(false)` → no guard; with a column change, the ordinary update only;
+  - a stale owner (0 rows) → `StaleObjectStateException` naming the owner, **no other statement sent**, the writes back to pending, the user's transaction rollback-only, a supplied session discarded. A retry after the row matches again sends the guard and the `INSERT`;
+  - two flushes in one transaction → two guards;
+  - a tenant-column owner's guard carries the tenant.
+- **Two levels:** a root and a versioned child that owns its own collection, each with a membership change → both guards in the guard phase, before any insert.
+- **The pass's record:**
+  - two loaded owners, only the first one's bag changed → one guard, for the first;
+  - an owner with two collections, only the second changed → a guard (the OR);
+  - a loaded owner whose modified bag orphans a member whose deletion cascades into a nested `Enter` of another owner (a forgotten new child that owns a collection) → the outer owner keeps its guard, and the nested owner gets none.
+- **Pending state:** after a membership change and a successful `Flush()`, `HasPendingWrites` is false and a stream outside a transaction runs (`RejectPendingThenExecute` does not refuse it); after a failed flush it is true.
+- **Generator:**
+  - TORP0099 for a non-constant argument;
+  - `OptimisticLock: false` emitted only when mapped, so the edge emission of an owner without `.OptimisticLock` is unchanged;
+  - `.OptimisticLock(false)` on an unversioned owner's collection compiles with no diagnostic, and its membership change sends no guard (Open question 5's default, pinned).
+- **Mutations:**
+  1. never record the change → the add/remove tests fail;
+  2. record it for a new owner → the new-owner test fails;
+  3. ignore `OptimisticLock` → the opt-out test fails;
+  4. reset the record in `Enter` without save and restore → the nested test fails.
+
+### Slice 4: PostgreSQL scenarios, JIT and Native AOT
+
+- **Setup:** `tests/Torpor.Npgsql.Scenarios`, run by the sealed subclasses in `Torpor.Npgsql.IntegrationTests` and `Torpor.Npgsql.AotTests`. Two sessions on two connections, with `lock_timeout` set so a regression fails instead of hanging. The tables are the first user's: a root versioned by `xmin`, a second root type with a counter, a key-owning child with `UNIQUE (root_id, person)`, and an inverse child.
+- **Batching:** every scenario runs with the default `NpgsqlProvider` (`WriteBatching.Atomic`) and with `WriteBatching.None`.
+- **The reported scenario:**
+  - Sessions A and B load the same root. A adds children p1 then p2, and B adds p2 then p1. Each flushes in its own transaction, with the steps interleaved as in P5.
+  - The outcome, pinned with both batching settings: exactly one commit and one `StaleObjectStateException` from B's flush, **never `40P01`, never `23505` from this race**; the database holds A's children only.
+  - The same with the root's column changed in both sessions (two root `UPDATE`s each), for the counter root, and for the inverse child.
+- **Version movement:** adding a child moves the root's `xmin` (read by raw SQL before and after) and moves the counter by one. A second session that loaded the root before that commit is stale on its next flush that guards or updates the root.
+- **A plain-field key** (the counter-example of Decision 3): a type B with `_aId` mapped as a plain field and a new A inserted and referenced in the same flush, while B's owner is guarded → no `23503`.
+- **The lock strength:** while A holds the root after a guard, a raw `INSERT` of a referencing row by connection B succeeds at once (P2).
+- **Row-level security** (the `RowSecurity` fixture: `FORCE ROW LEVEL SECURITY`, a `NOBYPASSRLS` role, a supplied session): a loaded root made invisible by changing `app.tenant_id`, then a child added → `StaleObjectStateException` naming the root, and no child row written.
+- **Pessimistic lock, then guard:** `Get(id, LockMode.Upgrade)` and, in a second run, `Get(id, LockMode.UpgradeNoKey)` of the root, add a child, flush → the guard matches without waiting (`lock_timeout` set), the child is inserted, and the root's `xmin` moved.
+- **REPEATABLE READ:** the reported scenario with both sessions supplied over `IsolationLevel.RepeatableRead` transactions → B's flush fails with `PostgresException` `40001`, no child row of B is written, and B's session is discarded (ADR-0018 Decision 5).
+- **Opt-out:** a `.OptimisticLock(false)` collection leaves the root's `xmin` unchanged.
+
+### Slice 5: docs
+
+- **XML docs:** on `OptimisticLock`; on `OneToMany` (the version rule); on `StaleObjectStateException` (a collection change can raise it for the owner); on `BindUpdate` (the empty set of a versioned shape and `GuardedVersion`); on `xmin` guards (the key in `SET`, triggers, column privileges).
+- **The specification's concurrency paragraph.**
+- **ADR headers:** ADR-0007, ADR-0010, ADR-0016 and ADR-0019 point here, and ADR-0010 Decision 5 and its deviations row are marked superseded.
 
 ## Deviations from NHibernate
 
 | # | NHibernate | Torpor | Why |
 |---|---|---|---|
-| D1 | An added child is inserted before the owner's version update (H1, H7); a stale owner is found after the child's `INSERT` was sent (H6) | The owner's update, version-only or not, precedes its children's inserts and deletes (rank-major walk) | Removes the reported deadlock (P5, P6); the stale owner fails before any child statement, batched or not (the cut, P7). Decided by the owner (2026-12-09) |
-| D2 | A database-generated version (`xmin`) is not incremented by a collection change, and a stale owner commits undetected (H10) | `UPDATE … SET key = key WHERE key AND xmin RETURNING xmin` | The first user's roots are versioned by `xmin`; the owner decided the increment for both kinds |
+| D1 | An added child is inserted before the owner's version update (H1, H7); a stale owner is found after the child's `INSERT` was sent (H6) | A guard phase first: the owner's version-only update, sent alone and verified before anything else of the flush | Removes the reported deadlock (P5, P6) and finds the stale owner before any other statement, batched or not (P7). Decided by the owner and the supervisor (2026-12-09) |
+| D2 | A database-generated version (`xmin`) is not incremented by a collection change, and a stale owner commits undetected (H10) | `UPDATE … SET <first key> = <first key> WHERE key AND xmin RETURNING xmin` | The first user's roots are versioned by `xmin`; the owner decided the increment for both kinds |
 | D3 | The bump rewrites every column (`set version = ?, name = ?`, H1) | The version only (`SET "version" = $1`), or the key to itself for `xmin` | Torpor's updates write changed columns only |
-| D4 | Flush order: inserts, updates, collection writes, deletes, each across all entities | Inserts and updates rank by rank, then deletes | D1 |
+| D4 | An owner that changed columns and membership gets one `UPDATE`, version +1 (H3) | Two: the guard, then the versioned column update; the counter +2 | The guard must precede the inserts and reference nothing; the column update may reference rows those inserts create (Decision 3) |
 | D5 | Stale owner: `StaleObjectStateException` | The same name, Torpor's type (ADR-0010) | Unchanged |
 
 ## Consequences
 
-- The first user's two flushes send the root first, and on their batching provider verify it before the children; their deadlock becomes a stale outcome for the second transaction, which retries.
-- A change of a collection alone is now a concurrency check on its owner, as in NHibernate: two sessions adding lines to one order conflict, and one adding a line while another changes the order fails one of them.
-- **Breaking:** the flush order of inserts and updates across types changes (visible to triggers and to tests that pin statement order); `IEntityPersistence.BindUpdate` must accept an empty change set for a versioned shape (hand-written persistence throws until it does); `OneToManyEdge` gains a member; a flush that changes only a collection of a versioned owner now sends one more statement and can throw `StaleObjectStateException`.
-- `xmin` roots get a statement that names the key in `SET`: `UPDATE OF "id"` triggers fire and column-level privileges must allow it.
+- The first user's flushes guard the root first, alone, and verify it. Their deadlock becomes a stale outcome for the second transaction, which retries. Their `Touch` costs a second root `UPDATE` per such flush.
+- A change of a collection alone is now a concurrency check on its owner, as in NHibernate: two sessions adding lines to one order conflict, and so do one adding a line and another changing the order; one of them fails.
+- The global order of inserts, updates and deletes is unchanged: plain-field keys, triggers and tests that pin the order are not affected.
+- **Breaking:**
+  - `IEntityPersistence.BindUpdate` takes a `GuardedVersion` and must accept an empty change set for a versioned shape, so hand-written persistence does not compile until it does;
+  - `WriteKind` and `OneToManyEdge` gain members;
+  - a flush that changes only a collection of a versioned owner now sends one more statement and can throw `StaleObjectStateException`.
+- `xmin` roots get a statement that names the key in `SET`: `UPDATE OF "id"` triggers fire, and column-level privileges must allow it.
 
 ## Open questions (for the owner)
 
-1. **`LockMode.Force`** (NHibernate's explicit increment: `Lock(entity, LockMode.Force)` sends `update t set version = ? where id = ? and version = ?` at once, ADR-0020 L3). ADR-0020 D1 left it out because it "cannot apply to `xmin`, which the database owns, and [is] a statement shape the counter version does not have". Both reasons are corrected here: a version-only write of `xmin` exists (Decision 2, P1, P2), and this ADR adds the shape for both kinds. What is left is whether an explicit increment is worth a public `LockMode` value (for a unit of work that changes children only through their own updates, Open question 3, or that wants the root's row and version at once without a column change). **Recommendation:** add it after this ADR, as `LockMode.Force` on `Lock` and on a tracked `Get`, reusing Decision 2's statement and its stale rule; not on a miss or a criteria. **Default:** not built; this ADR does not decide it.
-2. **An unversioned owner: a guard `UPDATE`** (`SET key = key`, no version) on a membership change, to take the root's row lock first. **Recommendation:** no (Decision 1); lock the root with `UpgradeNoKey` where serialization matters, or map `xmin`, which costs no column. **Default:** nothing sent.
+1. **`LockMode.Force`** (NHibernate's explicit increment: `Lock(entity, LockMode.Force)` sends `update t set version = ? where id = ? and version = ?` at once, ADR-0020 L3).
+   - ADR-0020 D1 left it out because it "cannot apply to `xmin`, which the database owns, and [is] a statement shape the counter version does not have". Both reasons are corrected here: a version-only write of `xmin` exists (Decision 2, P1, P2), and this ADR adds the shape for both kinds.
+   - What is left is whether an explicit increment is worth a public `LockMode` value: for a unit of work that changes children only through their own updates (Open question 3), or one that wants the root's row and version at once without a column change.
+   - **Recommendation:** add it after this ADR, as `LockMode.Force` on `Lock` and on a tracked `Get`, reusing Decision 2's statement and its stale rule; not on a miss or a criteria.
+   - **Default:** not built; this ADR does not decide it.
+2. **An unversioned owner: a guard** (`SET key = key`, no version) on a membership change, to take the root's row lock first. **Recommendation:** no (Decision 1); lock the root with `UpgradeNoKey` where serialization matters, or map `xmin`, which costs no column. **Default:** nothing sent.
 3. **A child's own change increments the owner** (aggregate-wide versioning: renaming a `ClassGroupStaff` would increment `ClassGroup`), and a grandchild's change the root. **Recommendation:** no, NHibernate parity (H5); an explicit `Force` (Open question 1) covers the unit of work that needs it. **Default:** only membership changes of the owner's own collections.
-4. **A deterministic order of the rows of one type** (for example by key) so two transactions writing two roots cannot deadlock on them. **Recommendation:** not now: it costs a sort per flush and changes statement order again; revisit if a user reports `40P01` on roots. **Default:** tracking order (ADR-0007).
-5. **A `.OptimisticLock(false)` on an unversioned owner's collection**: a warning instead of silence. **Recommendation:** silence (NHibernate's). **Default:** accepted without a diagnostic, pinned by a slice 3 test.
+4. **A deterministic order of the rows of one type** (for example by key), so two transactions writing two roots cannot deadlock on them. **Recommendation:** not now: it costs a sort per flush and changes the statement order; revisit if a user reports `40P01` on roots. **Default:** tracking order (ADR-0007).
+5. **`.OptimisticLock(false)` on an unversioned owner's collection:** a warning instead of silence. **Recommendation:** silence (NHibernate's). **Default:** accepted without a diagnostic, pinned by a slice 3 test.
