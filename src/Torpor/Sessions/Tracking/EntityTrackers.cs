@@ -110,8 +110,10 @@ internal readonly struct EntityTrackers : ICascadeTrackers
         return false;
     }
 
-    bool ICascadeTrackers.HasValidMembership<TChild>(TChild child) =>
-        _catalog.HasValidMembership(child, _session);
+    bool ICascadeTrackers.RefusesTenant<TChild>(TChild child) =>
+        Existing(EntitySlot<TChild>.Index) is ICascadeMembers<TChild> tracker
+            ? CollectionMembership.RefusesTenant(child, tracker)
+            : !_catalog.HasValidMembership(child, _session);
 
     ICascadeMembers<TChild> ICascadeTrackers.MembersOf<TChild>() => For<TChild>();
 
@@ -153,6 +155,16 @@ internal readonly struct EntityTrackers : ICascadeTrackers
         )
         {
             _flushOrder.CollectionOwnerAt(position).CascadeCollections(visitor);
+        }
+    }
+
+    /// <summary>Runs the sealed write pass without inspection's stop checks.</summary>
+    public void CascadeCollections(CollectionCascadePass pass)
+    {
+        // A cascade can append a child tracker to this same collection-owner list.
+        for (var position = 0; position < _flushOrder.CollectionOwnerCount; position++)
+        {
+            _flushOrder.CollectionOwnerAt(position).CascadeCollections(pass);
         }
     }
 

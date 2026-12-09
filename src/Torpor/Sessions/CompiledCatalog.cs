@@ -84,6 +84,8 @@ internal sealed class CompiledCatalog
         where TEntity : class => EntityAt<TEntity>().Model.Shape;
 
     /// <summary>Queries tenant membership through the compiled mapping, without creating a tracker.</summary>
+    // CollectionEdges.Of refuses unregistered children while compiling the factory, so inspection
+    // of a mapped collection cannot reach EntityAt with an unregistered child type.
     public bool HasValidMembership<TEntity>(TEntity entity, ILoaderSession session)
         where TEntity : class =>
         EntityAt<TEntity>().Model.HasValidMembership(entity, session.TenantIdentifier);

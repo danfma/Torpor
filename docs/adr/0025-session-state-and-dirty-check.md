@@ -76,6 +76,11 @@ not NHibernate's more permissive exception handling (ADR-0018).
 
 ## Consequences
 
+Checks run cheapest-first: pending writes, collection inspection, then tenant ownership. A clean,
+large tenant-scoped session pays one full O(n) tenant ownership scan per `IsDirty()` call; inspection
+does not advance the write pass's verification cursor. Unmodified bags skip per-member standing,
+back-reference and owner-link probes, but still verify tenant membership.
+
 Pure inspection costs a snapshot scan and, when necessary, a collection scan; no performance
 claim or allocation guarantee is made. Unknown database contents of lazy collections are never
 loaded: an owner deletion is already a pending DELETE, and queued additions are available in

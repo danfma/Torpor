@@ -18,11 +18,22 @@ internal sealed class InspectionMembers
 
     public int Links { get; private set; }
 
+    public int StandingReads { get; private set; }
+
+    public int OwnerReads { get; private set; }
+
+    public int UnseenReads { get; private set; }
+
+    public int MembershipReads { get; private set; }
+
+    public bool RefusesMembership { get; init; }
+
     public bool NeedsCascadePass => true;
 
-    public bool RequiresMembershipVerification => false;
+    public bool RequiresMembershipVerification => RefusesMembership;
 
-    bool ICascadeTrackers.HasValidMembership<TChild>(TChild child) => true;
+    bool ICascadeTrackers.RefusesTenant<TChild>(TChild child) =>
+        CollectionMembership.RefusesTenant((object)child, this);
 
     public ICascadeMembers<TChild> MembersOf<TChild>()
         where TChild : class => (ICascadeMembers<TChild>)this;
@@ -42,13 +53,27 @@ internal sealed class InspectionMembers
 
     public void CascadeCollections(ICollectionVisitor visitor) { }
 
-    public EntityStanding StandingOf(object entity) =>
-        Standings.GetValueOrDefault(entity, EntityStanding.Untracked);
+    public EntityStanding StandingOf(object entity)
+    {
+        StandingReads++;
 
-    public bool HasValidMembership(object entity) => true;
+        return Standings.GetValueOrDefault(entity, EntityStanding.Untracked);
+    }
 
-    public void EnsureMembership(object entity, string operation) =>
-        throw new InvalidOperationException("Unexpected global tenant verification.");
+    public bool HasValidMembership(object entity)
+    {
+        MembershipReads++;
+
+        return !RefusesMembership;
+    }
+
+    public void EnsureMembership(object entity, string operation)
+    {
+        if (CollectionMembership.RefusesTenant(entity, this))
+        {
+            throw new InvalidOperationException("Refused tenant membership.");
+        }
+    }
 
     public void Add(object entity)
     {
@@ -62,11 +87,21 @@ internal sealed class InspectionMembers
     public void CascadeForgotten(object entity, CollectionCascadePass pass) =>
         throw new InvalidOperationException("Unexpected forgotten owner.");
 
-    public object? OwnerOf(object entity) => Owners.GetValueOrDefault(entity);
+    public object? OwnerOf(object entity)
+    {
+        OwnerReads++;
+
+        return Owners.GetValueOrDefault(entity);
+    }
 
     public object IdentifierOf(object entity) => "member";
 
-    public bool WasDeletedUnseen(object entity) => false;
+    public bool WasDeletedUnseen(object entity)
+    {
+        UnseenReads++;
+
+        return false;
+    }
 
     public bool TryLinkOwner(
         object entity,

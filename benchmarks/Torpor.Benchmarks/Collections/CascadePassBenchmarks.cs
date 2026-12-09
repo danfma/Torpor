@@ -1,3 +1,4 @@
+using System;
 using BenchmarkDotNet.Attributes;
 using Npgsql;
 using Ordering.Domain.Orders;
@@ -23,6 +24,7 @@ public class CascadePassBenchmarks
     private NpgsqlDataSource _dataSource = null!;
     private ISession _session = null!;
     private CollectionCascadePass _pass = null!;
+    private ISessionTransaction _transaction = null!;
 
     [Params(1, 100, 1000)]
     public int Count { get; set; }
@@ -52,8 +54,33 @@ public class CascadePassBenchmarks
         _dataSource.Dispose();
     }
 
+    [IterationSetup(Target = nameof(FlushWithChanges))]
+    public void PrepareCollectionChange()
+    {
+        Close();
+        LoadOrders();
+
+        _transaction = _session.BeginTransaction();
+
+        var order = _session.Get<Order, OrderId>(SeedOrders.IdAt(SeedOrders.FirstChildlessRow))
+            ?? throw new InvalidOperationException("The seeded childless order is missing.");
+
+        ((PersistentBag<OrderLine>)order.Lines).FillLoaded([]);
+        order.AddLine(new OrderLine(Guid.NewGuid(), "collection flush benchmark", 1));
+    }
+
+    [IterationCleanup(Target = nameof(FlushWithChanges))]
+    public void RollBackCollectionChange()
+    {
+        _transaction.Rollback();
+        _transaction.Dispose();
+    }
+
     [Benchmark(Baseline = true)]
     public void Flush() => _session.Flush();
+
+    [Benchmark]
+    public void FlushWithChanges() => _session.Flush();
 
     [Benchmark]
     public void CascadePass() => _pass.Run();

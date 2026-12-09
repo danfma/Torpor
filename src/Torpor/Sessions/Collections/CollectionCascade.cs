@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Runtime.CompilerServices;
 
 namespace Torpor.Sessions.Collections;
 
@@ -57,7 +58,7 @@ public readonly struct CollectionCascade
     )
         where TChild : class
         where TOwnerId : notnull, IEquatable<TOwnerId> =>
-        _visitor.Visit(in this, index, ref field, ownerId, backReference);
+        VisitCollection(index, ref field, ownerId, backReference);
 
     /// <summary>
     /// Applies the cascade of a key-owning collection (ADR-0019), which has no back-reference to check:
@@ -71,5 +72,26 @@ public readonly struct CollectionCascade
     public void Visit<TChild, TOwnerId>(int index, ref IList<TChild> field, TOwnerId ownerId)
         where TChild : class
         where TOwnerId : notnull, IEquatable<TOwnerId> =>
-        _visitor.Visit(in this, index, ref field, ownerId, backReference: null);
+        VisitCollection(index, ref field, ownerId, backReference: null);
+
+    // Keep the sealed write pass out of generic virtual dispatch. Only inspection uses the port.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private void VisitCollection<TChild, TOwnerId>(
+        int index,
+        ref IList<TChild> field,
+        TOwnerId ownerId,
+        Func<TChild, BackReference<TOwnerId>>? backReference
+    )
+        where TChild : class
+        where TOwnerId : notnull, IEquatable<TOwnerId>
+    {
+        if (_visitor is CollectionCascadePass pass)
+        {
+            pass.Visit(in this, index, ref field, ownerId, backReference);
+        }
+        else
+        {
+            _visitor.Visit(in this, index, ref field, ownerId, backReference);
+        }
+    }
 }

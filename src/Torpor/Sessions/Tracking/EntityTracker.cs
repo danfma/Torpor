@@ -153,6 +153,9 @@ internal abstract class EntityTracker : ICollectionOwnership
     /// <exception cref="InvalidOperationException">The identifier of a loaded or removed entity was altered.</exception>
     public virtual void CascadeCollections(ICollectionVisitor visitor) { }
 
+    /// <summary>Runs the sealed write pass, separately from the inspection visitor's callbacks.</summary>
+    public virtual void CascadeCollections(CollectionCascadePass pass) { }
+
     /// <summary>Re-captures the snapshot of every entry the flush wrote.</summary>
     public abstract void AcceptWrites();
 
@@ -1149,6 +1152,38 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
 
             visitor.BeforeOwner(this, index + 1);
             TPersistence.CascadeCollections(entity, visitor.Enter(entity, mode, _loaders));
+        }
+    }
+
+    public override void CascadeCollections(CollectionCascadePass pass)
+    {
+        // This hot loop deliberately stays separate: a write pass visits every live owner and
+        // verifies ownership directly, without IsComplete/Visits/BeforeOwner dispatch per entry.
+        for (var index = 0; index < _entries.Count; index++)
+        {
+            var state = _entries.StateAt(index);
+
+            if (state is not (EntryState.New or EntryState.Loaded or EntryState.Removed))
+            {
+                continue;
+            }
+
+            if (state == EntryState.Removed)
+            {
+                ThrowIfIdentifierAltered(index);
+            }
+
+            var entity = _entries.EntityAt(index);
+
+            var mode = state switch
+            {
+                EntryState.Removed => CascadeMode.Removed,
+                EntryState.New => CascadeMode.Added,
+                _ => CascadeMode.Loaded,
+            };
+
+            VerifyOwnershipThrough(index + 1);
+            TPersistence.CascadeCollections(entity, pass.Enter(entity, mode, _loaders));
         }
     }
 

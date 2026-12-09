@@ -330,21 +330,24 @@ internal sealed class Session
     {
         ThrowIfUnusable();
 
-        if (((IFlushTarget)this).HasPendingWrites() || _trackers.RefusesOwnership())
+        if (((IFlushTarget)this).HasPendingWrites())
         {
             return true;
         }
 
-        if (!_trackers.NeedsCascadePass)
+        if (_trackers.NeedsCascadePass)
         {
-            return false;
+            var inspection = new CollectionWriteInspection(_trackers);
+
+            _trackers.CascadeCollections(inspection);
+
+            if (inspection.HasWrites)
+            {
+                return true;
+            }
         }
 
-        var inspection = new CollectionWriteInspection(_trackers);
-
-        _trackers.CascadeCollections(inspection);
-
-        return inspection.HasWrites;
+        return _trackers.RefusesOwnership();
     }
 
     public void Add<TEntity>(TEntity entity)

@@ -11,6 +11,90 @@ namespace Torpor.Tests.Sessions;
 public sealed class CollectionInspectionTests
 {
     [Test]
+    [Arguments(EntityStanding.New)]
+    [Arguments(EntityStanding.Loaded)]
+    [Arguments(EntityStanding.Removed)]
+    internal async Task UnmodifiedMembershipSkipsStandingOwnerAndBackReferenceProbes(
+        EntityStanding standing
+    )
+    {
+        var owner = new object();
+        var member = new object();
+        var trackers = new InspectionMembers();
+        var loader = new InspectionLoader(Cascade.Persist, new InspectionOwnerKey());
+        var field =
+            (IList<object>)new PersistentBag<object>(owner, loader, [member], modified: false);
+
+        var references = new List<object>();
+
+        trackers.Standings.Add(member, standing);
+        trackers.Owners.Add(member, owner);
+
+        var inspection = new CollectionWriteInspection(trackers);
+
+        var visit = new CollectionCascade(
+            inspection,
+            owner,
+            CascadeMode.Loaded,
+            new InspectionLoaders(loader)
+        );
+
+        visit.Visit(0, ref field, 1, child =>
+        {
+            references.Add(child);
+
+            return new BackReference<int>(2);
+        });
+
+        await Assert.That(inspection.HasWrites).IsFalse();
+        await Assert.That(references.Count).IsEqualTo(0);
+        await Assert.That(trackers.StandingReads).IsEqualTo(0);
+        await Assert.That(trackers.OwnerReads).IsEqualTo(0);
+        await Assert.That(trackers.UnseenReads).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task InspectionOnlyVisitsLoadedOwners()
+    {
+        var inspection = new CollectionWriteInspection(new InspectionMembers());
+
+        await Assert.That(inspection.Visits(CascadeMode.Loaded)).IsTrue();
+        await Assert.That(inspection.Visits(CascadeMode.Added)).IsFalse();
+        await Assert.That(inspection.Visits(CascadeMode.Removed)).IsFalse();
+        await Assert.That(inspection.Visits(CascadeMode.Forgotten)).IsFalse();
+    }
+
+    [Test]
+    [Arguments(Cascade.None)]
+    [Arguments(Cascade.Persist)]
+    internal async Task WriteMembershipVerifiesARefusedTenantOnlyOnce(Cascade cascade)
+    {
+        var owner = new object();
+        var member = new object();
+        var trackers = new InspectionMembers { RefusesMembership = true };
+        var loader = new InspectionLoader(cascade);
+        var field =
+            (IList<object>)new PersistentBag<object>(owner, loader, [member], modified: true);
+
+        trackers.Standings.Add(member, EntityStanding.Loaded);
+
+        var flush = new CollectionCascade(
+            new CollectionCascadePass(trackers),
+            owner,
+            CascadeMode.Loaded,
+            new InspectionLoaders(loader)
+        );
+
+        await Assert
+            .That(() => flush.Visit(0, ref field, 1))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("Refused tenant membership");
+
+        await Assert.That(trackers.MembershipReads).IsEqualTo(1);
+        await Assert.That(trackers.Admissions).IsEqualTo(0);
+    }
+
+    [Test]
     public async Task LeavingASourceWithoutOrphanDeletionDoesNotMakeAKeyOwnedMoveClean()
     {
         var sourceOwner = new object();

@@ -166,25 +166,13 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
 
         var tracker = _trackers.MembersOf<TChild>();
 
-        if (tracker.RequiresMembershipVerification && MembersOf(field, visit.Owner) is { } members)
+        if (MembersOf(field, visit.Owner) is { } members)
         {
             var operation = MembershipOperation(ownerStays, persists);
 
             foreach (var member in members)
             {
-                if (
-                    CollectionMembership.RefusesMember(
-                        field is not PersistentBag<TChild> { Modified: false },
-                        persists,
-                        tracker.StandingOf(member),
-                        refusesTenant: CollectionMembership.RefusesTenant(member, tracker),
-                        ownerStays: ownerStays,
-                        checks: CollectionMemberRefusal.Tenant
-                    )
-                )
-                {
-                    tracker.EnsureMembership(member, operation);
-                }
+                tracker.EnsureMembership(member, operation);
             }
         }
     }
@@ -279,14 +267,7 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
             switch (standing)
             {
                 case EntityStanding.Removed:
-                    if (
-                        CollectionMembership.RefusesMember(
-                            bag.Modified,
-                            persists: true,
-                            standing,
-                            checks: CollectionMemberRefusal.Removed
-                        )
-                    )
+                    if (CollectionMembership.RefusesRemovedMember(bag.Modified, standing))
                     {
                         throw DeletedMember(loader);
                     }
@@ -297,18 +278,7 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
                     // appears after a new member. Duplicate instances become tracked on admission.
                     break;
                 default:
-                    if (
-                        CollectionMembership.RefusesMember(
-                            bag.Modified,
-                            persists: true,
-                            standing,
-                            refusesTenant: CollectionMembership.RefusesTenant(child, tracker),
-                            checks: CollectionMemberRefusal.Tenant
-                        )
-                    )
-                    {
-                        tracker.EnsureMembership(child, TenantOperations.CascadeMembership);
-                    }
+                    tracker.EnsureMembership(child, TenantOperations.CascadeMembership);
 
                     Link(loader, bag, child);
 
@@ -534,19 +504,17 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
         for (var position = 0; position < members.Count; position++)
         {
             var child = members[position];
-            var key = backReference(child);
 
             if (
-                CollectionMembership.RefusesMember(
+                CollectionMembership.RefusesBackReference(
                     bag.Modified,
-                    (loader.Cascade & Cascade.Persist) != 0,
-                    EntityStanding.Untracked,
-                    pointsBack: CollectionMembership.PointsBack(key, ownerId),
-                    checks: CollectionMemberRefusal.BackReference
+                    child,
+                    ownerId,
+                    backReference
                 )
             )
             {
-                throw BackReferenceMissing(loader, child, ownerId, key);
+                throw BackReferenceMissing(loader, child, ownerId, backReference(child));
             }
         }
     }
@@ -596,54 +564,46 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
         for (var position = 0; position < members.Count; position++)
         {
             var child = members[position];
-            var standing = tracker.StandingOf(child);
-            var linked = links.OwnerOf(child);
 
             if (
-                !CollectionMembership.RefusesMember(
-                    bag.Modified,
-                    (loader.Cascade & Cascade.Persist) != 0,
-                    standing,
-                    refusesOwner: CollectionMembership.RefusesOwner(
-                        child,
-                        bag.Owner,
-                        standing,
-                        links,
-                        linked
-                    ),
-                    ownerStays: ownerStays,
-                    checks: CollectionMemberRefusal.Owner
+                CollectionMembership.RefusesOwnerMember(
+                    bag.Modified || !ownerStays,
+                    child,
+                    bag.Owner,
+                    tracker,
+                    links
                 )
             )
             {
-                continue;
-            }
+                var standing = tracker.StandingOf(child);
+                var linked = links.OwnerOf(child);
 
-            if (standing == EntityStanding.New)
-            {
-                ThrowIfUnseen(loader, links, child, bag.Owner, key);
-            }
+                if (standing == EntityStanding.New)
+                {
+                    ThrowIfUnseen(loader, links, child, bag.Owner, key);
+                }
 
-            if (CollectionMembership.HasUnknownOwner(standing, linked))
-            {
-                // A loaded member with no link was not returned by any load of a collection. In an
-                // uninitialized bag the load to come may still return it; in an initialized one the
-                // load already ran, so its row belongs to another owner.
-                throw bag.IsInitialized
-                    ? Refusal(loader, child, bag.Owner, null, key)
-                    : OwnerChangeRefusal.UnknownOwner(
-                        typeof(TChild).Name,
-                        links.IdentifierOf(child),
-                        loader.OwnerType.Name,
-                        loader.Collection,
-                        bag.Owner,
-                        key
-                    );
-            }
+                if (CollectionMembership.HasUnknownOwner(standing, linked))
+                {
+                    // A loaded member with no link was not returned by any load of a collection. In an
+                    // uninitialized bag the load to come may still return it; in an initialized one the
+                    // load already ran, so its row belongs to another owner.
+                    throw bag.IsInitialized
+                        ? Refusal(loader, child, bag.Owner, null, key)
+                        : OwnerChangeRefusal.UnknownOwner(
+                            typeof(TChild).Name,
+                            links.IdentifierOf(child),
+                            loader.OwnerType.Name,
+                            loader.Collection,
+                            bag.Owner,
+                            key
+                        );
+                }
 
-            if (CollectionMembership.IsAnotherOwner(linked, bag.Owner))
-            {
-                throw Refusal(loader, child, bag.Owner, linked, key);
+                if (CollectionMembership.IsAnotherOwner(linked, bag.Owner))
+                {
+                    throw Refusal(loader, child, bag.Owner, linked, key);
+                }
             }
         }
     }

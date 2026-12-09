@@ -39,31 +39,44 @@ internal static class CollectionMembership
             || IsAnotherOwner(linked, owner)
         );
 
-    /// <summary>Composes when each member refusal applies, shared by inspection and execution guards.</summary>
-    public static bool RefusesMember(
+    public static bool RefusesTenantMember<TChild>(
+        TChild child,
+        bool admits,
+        ICascadeTrackers trackers
+    )
+        where TChild : class =>
+        trackers.RefusesTenant(child)
+        && !(
+            admits
+            && (trackers.ExistingMembersOf<TChild>()?.StandingOf(child) ?? EntityStanding.Untracked)
+                == EntityStanding.Untracked
+        );
+
+    public static bool RefusesBackReference<TChild, TOwnerId>(
         bool modified,
-        bool persists,
-        EntityStanding standing,
-        bool refusesTenant = false,
-        bool pointsBack = true,
-        bool refusesOwner = false,
-        bool ownerStays = true,
-        CollectionMemberRefusal checks = CollectionMemberRefusal.All
-    ) =>
-        (checks & CollectionMemberRefusal.Tenant) != 0
-            && refusesTenant
-            && !(ownerStays && modified && persists && standing == EntityStanding.Untracked)
-        || ownerStays
-            && modified
-            && (
-                (checks & CollectionMemberRefusal.BackReference) != 0 && !pointsBack
-                || (checks & CollectionMemberRefusal.Removed) != 0
-                    && persists
-                    && standing == EntityStanding.Removed
-            )
-        || (checks & CollectionMemberRefusal.Owner) != 0
-            && (modified || !ownerStays)
-            && refusesOwner;
+        TChild child,
+        TOwnerId ownerId,
+        Func<TChild, BackReference<TOwnerId>>? backReference
+    )
+        where TChild : class
+        where TOwnerId : notnull, IEquatable<TOwnerId> =>
+        modified && backReference is not null && !PointsBack(backReference(child), ownerId);
+
+    public static bool RefusesRemovedMember(bool modified, EntityStanding standing) =>
+        modified && standing == EntityStanding.Removed;
+
+    public static bool RefusesOwnerMember<TChild>(
+        bool checksOwner,
+        TChild child,
+        object owner,
+        ICascadeMembers<TChild>? tracker,
+        IOwnerLinks<TChild>? links
+    )
+        where TChild : class =>
+        checksOwner
+        && tracker is not null
+        && links is not null
+        && RefusesOwner(child, owner, tracker.StandingOf(child), links, links.OwnerOf(child));
 
     public static bool RefusesTenant<TChild>(TChild child, ICascadeMembers<TChild>? tracker)
         where TChild : class =>

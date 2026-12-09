@@ -141,8 +141,9 @@ public sealed class TenantMembershipTests
     {
         public bool NeedsCascadePass => true;
 
-        public bool HasValidMembership<TChild>(TChild child)
-            where TChild : class => tracker.HasValidMembership((TenantWidget)(object)child);
+        public bool RefusesTenant<TChild>(TChild child)
+            where TChild : class =>
+            CollectionMembership.RefusesTenant((TenantWidget)(object)child, tracker);
 
         public ICascadeMembers<TChild> MembersOf<TChild>()
             where TChild : class => (ICascadeMembers<TChild>)(object)tracker;
@@ -168,7 +169,7 @@ public sealed class TenantMembershipTests
         public bool NeedsCascadePass => true;
         public bool RequiresMembershipVerification => false;
 
-        bool ICascadeTrackers.HasValidMembership<TChild>(TChild child) => true;
+        bool ICascadeTrackers.RefusesTenant<TChild>(TChild child) => false;
 
         public ICascadeMembers<TChild> MembersOf<TChild>()
             where TChild : class => (ICascadeMembers<TChild>)(object)this;
@@ -194,8 +195,7 @@ public sealed class TenantMembershipTests
         public EntityStanding StandingOf(object entity) =>
             throw new InvalidOperationException("Unexpected standing probe.");
 
-        public void EnsureMembership(object entity, string operation) =>
-            throw new InvalidOperationException("Unexpected global membership probe.");
+        public void EnsureMembership(object entity, string operation) { }
 
         public void Add(object entity) =>
             throw new InvalidOperationException("Unexpected admission.");

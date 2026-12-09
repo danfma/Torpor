@@ -9,8 +9,8 @@ internal interface ICascadeTrackers
     /// </summary>
     bool NeedsCascadePass { get; }
 
-    /// <summary>Queries compiled tenant membership without creating a child tracker.</summary>
-    bool HasValidMembership<TChild>(TChild child)
+    /// <summary>Queries tenant refusal through an existing tracker or the catalog, without creating a tracker.</summary>
+    bool RefusesTenant<TChild>(TChild child)
         where TChild : class;
 
     /// <summary>Finds existing members without creating a tracker.</summary>
@@ -42,4 +42,8 @@ internal interface ICascadeTrackers
     /// <summary>Visits each collection-owning tracker until the visitor is complete.</summary>
     /// <param name="visitor">The visitor the entities hand their collections to.</param>
     void CascadeCollections(ICollectionVisitor visitor);
+
+    /// <summary>Runs a write round without inspection's per-entry visitor callbacks.</summary>
+    void CascadeCollections(CollectionCascadePass pass) =>
+        CascadeCollections((ICollectionVisitor)pass);
 }

@@ -11,8 +11,7 @@ internal sealed class CollectionWriteInspection(ICascadeTrackers trackers) : ICo
 
     public bool IsComplete => HasWrites;
 
-    // Added is defensive: IsDirty already returns true for every pending new entry's INSERT.
-    public bool Visits(CascadeMode mode) => mode is CascadeMode.Loaded or CascadeMode.Added;
+    public bool Visits(CascadeMode mode) => mode == CascadeMode.Loaded;
 
     public void Visit<TChild, TOwnerId>(
         in CollectionCascade visit,
@@ -57,27 +56,26 @@ internal sealed class CollectionWriteInspection(ICascadeTrackers trackers) : ICo
 
             foreach (var member in members)
             {
-                var standing = tracker?.StandingOf(member) ?? EntityStanding.Untracked;
-                var linked = links?.OwnerOf(member);
-
                 if (
-                    CollectionMembership.RefusesMember(
+                    CollectionMembership.RefusesTenantMember(member, modified && persists, trackers)
+                    || CollectionMembership.RefusesBackReference(
                         modified,
-                        persists,
-                        standing,
-                        refusesTenant: tracker is null
-                            ? !trackers.HasValidMembership(member)
-                            : CollectionMembership.RefusesTenant(member, tracker),
-                        pointsBack: backReference is null
-                            || CollectionMembership.PointsBack(backReference(member), ownerId),
-                        refusesOwner: links is not null
-                            && CollectionMembership.RefusesOwner(
-                                member,
-                                visit.Owner,
-                                standing,
-                                links,
-                                linked
-                            )
+                        member,
+                        ownerId,
+                        backReference
+                    )
+                    || modified
+                        && persists
+                        && CollectionMembership.RefusesRemovedMember(
+                            modified,
+                            tracker?.StandingOf(member) ?? EntityStanding.Untracked
+                        )
+                    || CollectionMembership.RefusesOwnerMember(
+                        modified,
+                        member,
+                        visit.Owner,
+                        tracker,
+                        links
                     )
                 )
                 {

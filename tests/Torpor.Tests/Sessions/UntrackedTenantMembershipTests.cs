@@ -23,7 +23,8 @@ public sealed class UntrackedTenantMembershipTests
     [Arguments(false)]
     [Arguments(true)]
     public async Task InitializedNonPersistingBagRefusesForeignMemberWithoutCreatingChildTracker(
-        bool unset
+        bool unset,
+        bool valid = false
     )
     {
         var driver = new ScriptedDriver { ReaderFor = _ => OwnerRow() };
@@ -61,7 +62,12 @@ public sealed class UntrackedTenantMembershipTests
         // Initialize an empty bag in memory: no collection SELECT has created a child tracker.
         bag.FillLoaded([]);
 
-        var member = new NonPersistingItem(7, unset ? Guid.Empty : Foreign);
+        var member = new NonPersistingItem(
+            7,
+            valid ? Tenant
+                : unset ? Guid.Empty
+                : Foreign
+        );
 
         owner.Add(member);
 
@@ -69,13 +75,34 @@ public sealed class UntrackedTenantMembershipTests
 
         await Assert.That(bag.IsInitialized).IsTrue();
         await Assert.That(bag.Modified).IsTrue();
-        await Assert.That(session.IsDirty()).IsTrue();
-        await Assert.That(session.IsDirty()).IsTrue();
-        await Assert.That(member.Tenant).IsEqualTo(unset ? Guid.Empty : Foreign);
+        await Assert.That(session.IsDirty()).IsEqualTo(!valid);
+        await Assert.That(session.IsDirty()).IsEqualTo(!valid);
+        await Assert
+            .That(member.Tenant)
+            .IsEqualTo(
+                valid ? Tenant
+                : unset ? Guid.Empty
+                : Foreign
+            );
+
         await Assert.That(driver.Events).IsEqualTo(events);
+
+        if (valid)
+        {
+            session.Flush();
+
+            await Assert.That(driver.Events).IsEqualTo(events);
+
+            return;
+        }
+
         await Assert.That(session.Flush).ThrowsExactly<TenantMismatchException>();
         await Assert.That(driver.Events).IsEqualTo(events);
     }
+
+    [Test]
+    public Task InitializedNonPersistingBagWithValidTenantAndNoChildTrackerIsClean() =>
+        InitializedNonPersistingBagRefusesForeignMemberWithoutCreatingChildTracker(false, true);
 
     private static DataTableReader OwnerRow()
     {

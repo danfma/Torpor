@@ -298,7 +298,9 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
         CollectionLoader<T> loader
     )
     {
-        var foreignLoader = field is PersistentBag<T> other && other._loader != loader;
+        var foreignLoader =
+            field is PersistentBag<T> other && !ReferenceEquals(other._loader, loader);
+
         var bag = Adopt(ref field, owner, loader);
 
         if (foreignLoader)
