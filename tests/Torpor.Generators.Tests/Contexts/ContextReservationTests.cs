@@ -227,7 +227,7 @@ public sealed class ContextReservationTests
 
         await Assert
             .That(ContextHarness.TextAt(diagnostic!, ContextSources.TradingSession, part))
-            .IsEqualTo("Get");
+            .IsEqualTo(inherited ? "OrderRepository" : "Get");
 
         var (_, output) = ContextHarness.Run(ContextSources.TradingSession, part);
 
@@ -271,7 +271,7 @@ public sealed class ContextReservationTests
 
         await Assert
             .That(ContextHarness.TextAt(diagnostic, ContextSources.TradingSession, part))
-            .IsEqualTo("Get");
+            .IsEqualTo(inherited ? "OrderRepository" : "Get");
 
         var (_, output) = ContextHarness.Run(ContextSources.TradingSession, part);
 
@@ -319,7 +319,7 @@ public sealed class ContextReservationTests
 
         await Assert
             .That(ContextHarness.TextAt(diagnostic, ContextSources.TradingSession, part))
-            .IsEqualTo("Session");
+            .IsEqualTo(inherited ? "OrderRepository" : "Session");
 
         var (_, output) = ContextHarness.Run(ContextSources.TradingSession, part);
 
@@ -350,8 +350,12 @@ public sealed class ContextReservationTests
 
         var source = ContextHarness.ContextSourceOf(run, "TradingSession");
 
-        await Assert.That(source).Contains("global::System.NotSupportedException");
-        await Assert.That(source).Contains($"TORP0099: {reason}");
+        await Assert
+            .That(ContextHarness.ImplementationOf(source, "CountAll"))
+            .Contains(
+                $"throw new global::System.NotSupportedException(\"TradingSession.OrderRepository.CountAll was not generated: TORP0099: {reason}.\")"
+            );
+
         await Assert.That(source).DoesNotContain("sealed partial class OrderRepository");
 
         await Assert

@@ -29,11 +29,9 @@ internal static class AggregateRules
             SharedMember(context, aggregate.Declaration, accepted),
         static (context, aggregate, accepted, _) =>
             SameEntity(context, aggregate.Declaration, accepted),
-        static (context, aggregate, _, _) => RepositoryRules.UnsupportedShape(context, aggregate),
-        static (context, aggregate, _, _) => RepositoryRules.TooVisible(context, aggregate),
     ];
 
-    /// <summary>Why the aggregate gets no repository, or <see langword="null"/> when it gets one.</summary>
+    /// <summary>Why an aggregate cannot reserve its entity and member names, or <see langword="null"/>.</summary>
     public static PipelineDiagnostic? RefusalOf(
         ContextDeclaration context,
         SelectedAggregate aggregate,

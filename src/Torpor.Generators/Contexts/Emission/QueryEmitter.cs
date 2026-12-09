@@ -19,21 +19,31 @@ internal static class QueryEmitter
     )
     {
         var method = query.Method;
-        var modifiers = method.Modifiers.Length == 0 ? "" : method.Modifiers + " ";
         var name = $"{context.Name}.{repository.ClassName}.{method.Name}";
 
         if (query.Plan is not { } plan)
         {
-            var refusal = GeneratedSyntax.Literal(
-                $"{name} was not generated: its declaration has a Torpor build error."
-            );
-
-            code.Line($"{modifiers}partial {method.Signature} =>");
-            code.Line($"    throw new {GeneratedSyntax.NotSupportedException}({refusal});");
+            WriteRefusal(code, name, method, "its declaration has a Torpor build error.");
 
             return;
         }
 
-        plan.Write(code, method, repository, name, modifiers);
+        plan.Write(code, method, repository, name, ModifiersOf(method));
     }
+
+    public static void WriteRefusal(
+        CodeWriter code,
+        string qualifiedName,
+        QueryMethod method,
+        string reason
+    )
+    {
+        var modifiers = ModifiersOf(method);
+        var refusal = GeneratedSyntax.Literal($"{qualifiedName} was not generated: {reason}");
+        code.Line($"{modifiers}partial {method.Signature} =>");
+        code.Line($"    throw new {GeneratedSyntax.NotSupportedException}({refusal});");
+    }
+
+    private static string ModifiersOf(QueryMethod method) =>
+        method.Modifiers.Length == 0 ? "" : method.Modifiers + " ";
 }

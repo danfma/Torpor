@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using Torpor.Generators.Contexts.Queries;
+using Torpor.Generators.Emission;
 using Torpor.Generators.Pipeline;
 
 namespace Torpor.Generators.Contexts.Binding;
@@ -32,7 +33,7 @@ internal static class ContextBinder
         var findings = new List<PipelineDiagnostic>();
         var accepted = new List<AggregateDeclaration>();
         var repositories = new List<BoundRepository>();
-        var refusedParts = new List<RepositoryPart>();
+        var refusedParts = new List<RefusedRepository>();
 
         foreach (var aggregate in selection.Aggregates)
         {
@@ -47,14 +48,27 @@ internal static class ContextBinder
             {
                 findings.Add(refused);
 
-                if (
-                    refused.Descriptor == ContextDiagnostics.NotARepositoryClass
-                    && aggregate.Part is { ImplementationHeader: not null } part
-                    && part.Methods.Count > 0
-                )
+                continue;
+            }
+
+            if (RepositoryRules.UnsupportedShape(declaration, aggregate) is { } shapeRefusal)
+            {
+                findings.Add(shapeRefusal);
+
+                // Refusing implementations does not free the aggregate's entity or member names.
+                accepted.Add(aggregate.Declaration);
+
+                if (BindRefusedRepository(aggregate.Part) is { } part)
                 {
                     refusedParts.Add(part);
                 }
+
+                continue;
+            }
+
+            if (RepositoryRules.TooVisible(declaration, aggregate) is { } visibilityRefusal)
+            {
+                findings.Add(visibilityRefusal);
 
                 continue;
             }
@@ -79,7 +93,7 @@ internal static class ContextBinder
 
         findings.AddRange(
             repositories.SelectMany(repository =>
-                RepositoryRules.LessAccessibleReplacements(declaration, repository)
+                RepositoryRules.UnusableReplacements(declaration, repository)
             )
         );
 
@@ -94,6 +108,17 @@ internal static class ContextBinder
             findings
         );
     }
+
+    /// <summary>Only a shape-refused part that can take implementations gets a bound refusal.</summary>
+    private static RefusedRepository? BindRefusedRepository(RepositoryPart? part) =>
+        part is { CanTakeImplementations: true, ShapeProblem: { } reason, Methods.Count: > 0 }
+            ? new RefusedRepository(
+                part.Name,
+                $"partial {(part.IsRecord ? "record" : "class")} {GeneratedSyntax.Identifier(part.Name)}",
+                part.Methods,
+                $"{ContextDiagnostics.NotARepositoryClass.Id}: {reason}."
+            )
+            : null;
 
     /// <summary>
     /// The repository of an accepted aggregate. A forwarder one of its queries declares again is
@@ -114,7 +139,7 @@ internal static class ContextBinder
         var part = aggregate.Part;
 
         var methods = part?.Methods ?? default;
-        var forwarders = surface.Offered;
+        var forwarders = surface.Offered.ToArray();
 
         return new BoundRepository(
             declaration,

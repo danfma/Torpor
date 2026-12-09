@@ -10,7 +10,7 @@ internal sealed record RepositorySurface
     public RepositorySurface(RepositoryPart? part, IReadOnlyList<Forwarder> offered)
     {
         Part = part;
-        Offered = offered;
+        Offered = EquatableArray.From(offered);
         SessionField = SessionFieldOf(part);
         HasSessionProperty = !(part?.Members.Any(member => IsSessionName(member.Name)) ?? false);
 
@@ -21,7 +21,7 @@ internal sealed record RepositorySurface
 
     public RepositoryPart? Part { get; }
 
-    public IReadOnlyList<Forwarder> Offered { get; }
+    public EquatableArray<Forwarder> Offered { get; }
 
     public string? DeclaredAccessibility => Part?.Accessibility;
 
@@ -33,7 +33,7 @@ internal sealed record RepositorySurface
 
     public static bool IsSessionName(string name) => name == ContextNames.SessionProperty;
 
-    public static string SessionFieldOf(RepositoryPart? part) =>
+    private static string SessionFieldOf(RepositoryPart? part) =>
         Enumerable
             .Range(1, int.MaxValue)
             .Select(attempt => attempt == 1 ? "_session" : $"_session{attempt}")

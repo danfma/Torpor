@@ -12,7 +12,7 @@ internal sealed record SelectedAggregate(
     bool IsMapped,
     ContextEntity? Entity,
     ChildOwner? Owner,
-    RepositoryPart? Part = null
+    RepositoryPart? Part
 )
 {
     /// <summary>What the entity's owner owns of it; nothing when no collection owns it.</summary>

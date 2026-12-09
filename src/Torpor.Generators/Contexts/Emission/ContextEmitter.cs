@@ -51,25 +51,7 @@ internal static class ContextEmitter
             RepositoryEmitter.Write(code, declaration, repository);
         }
 
-        foreach (var part in context.RefusedParts)
-        {
-            code.Line();
-            code.Open(part.ImplementationHeader!);
-
-            foreach (var method in part.Methods)
-            {
-                var modifiers = method.Modifiers.Length == 0 ? "" : method.Modifiers + " ";
-
-                var refusal = GeneratedSyntax.Literal(
-                    $"{declaration.Name}.{part.Name}.{method.Name} was not generated: TORP0099: {part.ShapeProblem}."
-                );
-
-                code.Line($"{modifiers}partial {method.Signature} =>");
-                code.Line($"    throw new {GeneratedSyntax.NotSupportedException}({refusal});");
-            }
-
-            code.Close();
-        }
+        RefusedRepositoryEmitter.Write(code, declaration, context.RefusedParts);
 
         code.Close();
 

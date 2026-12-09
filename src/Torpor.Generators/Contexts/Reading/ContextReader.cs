@@ -240,9 +240,8 @@ internal static class ContextReader
                 EquatableArray.From(MembersOf(nested, compilation)),
                 RepositoryShape.ProblemOf(nested, cancellation),
                 DeclarationVisibility.IsVisibleOutside(nested.DeclaredAccessibility),
-                ContextClassRules.IsPartial(nested, cancellation) && !nested.IsStatic
-                    ? HeaderOf(nested)
-                    : null
+                ContextClassRules.IsPartial(nested, cancellation) && !nested.IsStatic,
+                nested.IsRecord
             );
         }
     }
@@ -339,7 +338,9 @@ internal static class ContextReader
                         method.IsGenericMethod,
                         method.IsStatic,
                         SyntaxFacts.GetText(member.DeclaredAccessibility),
-                        IdentifierOf(member)
+                        SymbolEqualityComparer.Default.Equals(member.ContainingType, type)
+                            ? IdentifierOf(member)
+                            : null
                     )
                     : new RepositoryMember(
                         member.Name,
@@ -347,7 +348,9 @@ internal static class ContextReader
                         false,
                         member.IsStatic,
                         SyntaxFacts.GetText(member.DeclaredAccessibility),
-                        IdentifierOf(member)
+                        SymbolEqualityComparer.Default.Equals(member.ContainingType, type)
+                            ? IdentifierOf(member)
+                            : null
                     )
             );
 

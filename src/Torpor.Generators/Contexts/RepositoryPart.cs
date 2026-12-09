@@ -16,5 +16,6 @@ internal sealed record RepositoryPart(
     EquatableArray<RepositoryMember> Members,
     string? ShapeProblem,
     bool IsVisibleOutsideItsAssembly,
-    string? ImplementationHeader
+    bool CanTakeImplementations,
+    bool IsRecord
 );

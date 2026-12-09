@@ -7,7 +7,8 @@ namespace Torpor.Generators.Contexts.Binding;
 /// <summary>
 /// What the rules of a context say of the repository parts the user declared (ADR-0023, Decisions
 /// 3 and 4): a part that is the repository of no aggregate (TORP0076), a part more visible than
-/// the entity its members expose (TORP0098), and a method left aside for an attribute (TORP0097).
+/// the entity its members expose (TORP0098), a method left aside for an attribute (TORP0097),
+/// an unsupported repository shape (TORP0099), or an unusable forwarder replacement (TORP0100).
 /// </summary>
 internal static class RepositoryRules
 {
@@ -88,7 +89,7 @@ internal static class RepositoryRules
         context.Parts.SelectMany(part => part.SetAside);
 
     /// <summary>A replacement must preserve the public surface offered by the generated member.</summary>
-    public static IEnumerable<PipelineDiagnostic> LessAccessibleReplacements(
+    public static IEnumerable<PipelineDiagnostic> UnusableReplacements(
         ContextDeclaration context,
         BoundRepository repository
     )
