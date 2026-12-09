@@ -11,6 +11,35 @@ namespace Torpor.Generators.Tests.Mapping;
 public sealed class IncrementalCachingTests
 {
     [Test]
+    public async Task UnrelatedEditDoesNotModifyMappingWithComponentsReferencesAndGeneratedVersion()
+    {
+        var compilation = GeneratorHarness.CompilationAgainst(
+            GeneratorHarness.CompileReferenceAssembly(CriteriaColumnSources.Domain),
+            CriteriaColumnSources.Mappings
+        );
+
+        var edited = compilation.AddSyntaxTrees(
+            CSharpSyntaxTree.ParseText(
+                "namespace Other; public sealed class Unrelated : System.Exception { }",
+                (CSharpParseOptions)compilation.SyntaxTrees.First().Options
+            )
+        );
+
+        var outputs = RunAfterEdit(compilation, edited)
+            .TrackedSteps[MappingPipeline.ResolveStep]
+            .SelectMany(step => step.Outputs)
+            .Where(output => output.Value is MappingResult { Map.EntityName: "Order" })
+            .ToList();
+
+        var reused = outputs.All(output =>
+            output.Reason is IncrementalStepRunReason.Cached or IncrementalStepRunReason.Unchanged
+        );
+
+        await Assert.That(outputs.Count).IsEqualTo(1);
+        await Assert.That(reused).IsTrue();
+    }
+
+    [Test]
     public async Task UnrelatedFileDoesNotModifyMapping()
     {
         // A new file changes the compilation, so the semantic transform may re-run (Unchanged)
