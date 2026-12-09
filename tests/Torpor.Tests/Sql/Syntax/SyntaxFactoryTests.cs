@@ -395,6 +395,62 @@ public sealed class SyntaxFactoryTests
     }
 
     [Test]
+    public async Task RejectsANullSelectAndANullLockOnALockingSelect()
+    {
+        var select = SelectStatement.From(TableName.From("orders"), [Id], ById);
+
+        await Assert
+            .That(() => LockingSelectStatement.Of(null!, UpdateLock.Create()))
+            .Throws<ArgumentNullException>()
+            .WithParameterName("select");
+
+        await Assert
+            .That(() => LockingSelectStatement.Of(select, null!))
+            .Throws<ArgumentNullException>()
+            .WithParameterName("rowLock");
+    }
+
+    [Test]
+    public async Task KeepsTheSelectAndTheLockOfALockingSelect()
+    {
+        var select = SelectStatement.From(TableName.From("orders"), [Id], ById);
+        var statement = LockingSelectStatement.Of(select, NoKeyUpdateLock.Create());
+
+        await Assert.That(statement.Select).IsSameReferenceAs(select);
+        await Assert.That(statement.RowLock).IsSameReferenceAs(NoKeyUpdateLock.Create());
+    }
+
+    /// <summary>A lock node has no state: the statement texts are cached by its reference.</summary>
+    [Test]
+    public async Task CreatesEachLockNodeAsOneInstance()
+    {
+        await Assert.That(UpdateLock.Create()).IsSameReferenceAs(UpdateLock.Create());
+        await Assert.That(UpdateLockNoWait.Create()).IsSameReferenceAs(UpdateLockNoWait.Create());
+        await Assert.That(NoKeyUpdateLock.Create()).IsSameReferenceAs(NoKeyUpdateLock.Create());
+    }
+
+    [Test]
+    public async Task RejectsANullWriterInTheAcceptOfALockingSelectAndOfEachLock()
+    {
+        var select = SelectStatement.From(TableName.From("orders"), [Id], ById);
+        var statement = LockingSelectStatement.Of(select, UpdateLock.Create());
+
+        SqlRowLock[] rowLocks =
+        [
+            UpdateLock.Create(),
+            UpdateLockNoWait.Create(),
+            NoKeyUpdateLock.Create(),
+        ];
+
+        await Assert.That(() => statement.Accept(null!)).Throws<ArgumentNullException>();
+
+        foreach (var rowLock in rowLocks)
+        {
+            await Assert.That(() => rowLock.Accept(null!)).Throws<ArgumentNullException>();
+        }
+    }
+
+    [Test]
     public async Task RejectsANullWriterInEveryAccept()
     {
         SqlStatement[] statements =

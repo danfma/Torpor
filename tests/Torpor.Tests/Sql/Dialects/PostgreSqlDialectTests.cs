@@ -396,6 +396,56 @@ public sealed class PostgreSqlDialectTests
     }
 
     [Test]
+    public async Task RejectsANullNodeInEveryWriteOfALock()
+    {
+        var writer = new SqlTextWriter(Dialect, PlaceholderStyle.Positional);
+
+        await Assert
+            .That(() => Dialect.Write((LockingSelectStatement)null!, writer))
+            .Throws<ArgumentNullException>();
+
+        await Assert
+            .That(() => Dialect.Write((UpdateLock)null!, writer))
+            .Throws<ArgumentNullException>();
+
+        await Assert
+            .That(() => Dialect.Write((UpdateLockNoWait)null!, writer))
+            .Throws<ArgumentNullException>();
+
+        await Assert
+            .That(() => Dialect.Write((NoKeyUpdateLock)null!, writer))
+            .Throws<ArgumentNullException>();
+    }
+
+    [Test]
+    public async Task RejectsANullWriterInEveryWriteOfALock()
+    {
+        var select = SelectStatement.From(
+            TableName.From("orders"),
+            [Id],
+            Equality.Of(Id, ParameterReference.At(0))
+        );
+
+        await Assert
+            .That(() =>
+                Dialect.Write(LockingSelectStatement.Of(select, UpdateLock.Create()), null!)
+            )
+            .Throws<ArgumentNullException>();
+
+        await Assert
+            .That(() => Dialect.Write(UpdateLock.Create(), null!))
+            .Throws<ArgumentNullException>();
+
+        await Assert
+            .That(() => Dialect.Write(UpdateLockNoWait.Create(), null!))
+            .Throws<ArgumentNullException>();
+
+        await Assert
+            .That(() => Dialect.Write(NoKeyUpdateLock.Create(), null!))
+            .Throws<ArgumentNullException>();
+    }
+
+    [Test]
     public async Task RendersASelectFromASchemaQualifiedTableWithEachPartQuoted()
     {
         var select = SelectStatement.From(

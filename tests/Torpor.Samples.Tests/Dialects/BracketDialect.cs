@@ -60,6 +60,24 @@ internal sealed class BracketDialect : ISqlDialect
     public void Write(CountStatement expression, SqlTextWriter writer) =>
         Torpor.Sql.Dialects.PostgreSqlDialect.Instance.Write(expression, writer);
 
+    public void Write(LockingSelectStatement statement, SqlTextWriter writer)
+    {
+        statement.Select.Accept(writer);
+        writer.Write(' ');
+        statement.RowLock.Accept(writer);
+    }
+
+    public void Write(UpdateLock rowLock, SqlTextWriter writer) => writer.Write("for update");
+
+    public void Write(UpdateLockNoWait rowLock, SqlTextWriter writer) =>
+        writer.Write("for update nowait");
+
+    /// <summary>
+    /// This dialect's database has no lock that spares the key, so it writes the next stronger lock
+    /// it has, its exclusive one: never a weaker lock than the node asks, and never none.
+    /// </summary>
+    public void Write(NoKeyUpdateLock rowLock, SqlTextWriter writer) => writer.Write("for update");
+
     public string QuoteIdentifier(string identifier) =>
         $"[{identifier.Replace("]", "]]", StringComparison.Ordinal)}]";
 

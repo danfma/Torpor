@@ -398,6 +398,119 @@ public sealed class EntityStatementSyntaxTests
     }
 
     [Test]
+    public async Task SelectsEveryColumnByTheKeyAndLocksTheRowWithEachClause()
+    {
+        const string select =
+            "SELECT \"id\", \"customer_id\", \"total\", \"notes\" FROM \"orders\" WHERE \"id\" = $1";
+
+        var syntax = new EntityStatementSyntax(Orders);
+
+        await Assert
+            .That(Renderer.Render(syntax.SelectByIdLocked(UpdateLock.Create())))
+            .IsEqualTo(select + " FOR UPDATE");
+
+        await Assert
+            .That(Renderer.Render(syntax.SelectByIdLocked(UpdateLockNoWait.Create())))
+            .IsEqualTo(select + " FOR UPDATE NOWAIT");
+
+        await Assert
+            .That(Renderer.Render(syntax.SelectByIdLocked(NoKeyUpdateLock.Create())))
+            .IsEqualTo(select + " FOR NO KEY UPDATE");
+    }
+
+    [Test]
+    public async Task SelectsEveryColumnOfASchemaQualifiedTableByTheKeyAndLocksTheRow()
+    {
+        var shape = EntityShape.Create(TableName.From("sales", "orders"), ["id", "total"], ["id"]);
+
+        await Assert
+            .That(
+                Renderer.Render(
+                    new EntityStatementSyntax(shape).SelectByIdLocked(NoKeyUpdateLock.Create())
+                )
+            )
+            .IsEqualTo(
+                "SELECT \"id\", \"total\" FROM \"sales\".\"orders\" WHERE \"id\" = $1 FOR NO KEY UPDATE"
+            );
+    }
+
+    [Test]
+    public async Task VerifiesALockedUnversionedRowByTheKeyAlone()
+    {
+        await Assert
+            .That(
+                Renderer.Render(
+                    new EntityStatementSyntax(Orders).VerifyLockedRow(UpdateLock.Create())
+                )
+            )
+            .IsEqualTo("SELECT \"id\" FROM \"orders\" WHERE \"id\" = $1 FOR UPDATE");
+    }
+
+    [Test]
+    public async Task VerifiesALockedRowWithACounterVersionByTheKeyAndTheVersionWithEachClause()
+    {
+        const string select =
+            "SELECT \"id\" FROM \"ledgers\" WHERE \"id\" = $1 AND \"version\" = $2";
+
+        var syntax = new EntityStatementSyntax(Ledgers);
+
+        await Assert
+            .That(Renderer.Render(syntax.VerifyLockedRow(UpdateLock.Create())))
+            .IsEqualTo(select + " FOR UPDATE");
+
+        await Assert
+            .That(Renderer.Render(syntax.VerifyLockedRow(UpdateLockNoWait.Create())))
+            .IsEqualTo(select + " FOR UPDATE NOWAIT");
+
+        await Assert
+            .That(Renderer.Render(syntax.VerifyLockedRow(NoKeyUpdateLock.Create())))
+            .IsEqualTo(select + " FOR NO KEY UPDATE");
+    }
+
+    [Test]
+    public async Task VerifiesALockedRowWithAGeneratedVersionByTheKeyAndTheVersionWithEachClause()
+    {
+        const string select = "SELECT \"id\" FROM \"ledgers\" WHERE \"id\" = $1 AND \"xmin\" = $2";
+
+        var syntax = new EntityStatementSyntax(Generated(["id", "xmin", "name"], ["id"]));
+
+        await Assert
+            .That(Renderer.Render(syntax.VerifyLockedRow(UpdateLock.Create())))
+            .IsEqualTo(select + " FOR UPDATE");
+
+        await Assert
+            .That(Renderer.Render(syntax.VerifyLockedRow(UpdateLockNoWait.Create())))
+            .IsEqualTo(select + " FOR UPDATE NOWAIT");
+
+        await Assert
+            .That(Renderer.Render(syntax.VerifyLockedRow(NoKeyUpdateLock.Create())))
+            .IsEqualTo(select + " FOR NO KEY UPDATE");
+    }
+
+    [Test]
+    public async Task VerifiesALockedRowOfACompositeKeyBySelectingTheKeyColumnsInKeyOrder()
+    {
+        await Assert
+            .That(
+                Renderer.Render(
+                    new EntityStatementSyntax(Lines).VerifyLockedRow(UpdateLock.Create())
+                )
+            )
+            .IsEqualTo(
+                "SELECT \"order_id\", \"line\" FROM \"lines\" WHERE \"order_id\" = $1 AND \"line\" = $2 AND \"revision\" = $3 FOR UPDATE"
+            );
+    }
+
+    [Test]
+    public async Task RejectsANullLockInTheLockedStatements()
+    {
+        var syntax = new EntityStatementSyntax(Orders);
+
+        await Assert.That(() => syntax.SelectByIdLocked(null!)).Throws<ArgumentNullException>();
+        await Assert.That(() => syntax.VerifyLockedRow(null!)).Throws<ArgumentNullException>();
+    }
+
+    [Test]
     public async Task RejectsTheGeneratedVersionOrdinalAmongTheChangedColumns()
     {
         var syntax = new EntityStatementSyntax(Generated(["id", "xmin", "name"], ["id"]));

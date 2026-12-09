@@ -78,6 +78,28 @@ public interface ISqlDialect
     /// <summary>Writes a count statement.</summary>
     void Write(CountStatement statement, SqlTextWriter writer);
 
+    /// <summary>Writes a select that locks its rows: the select, then the lock.</summary>
+    /// <remarks>
+    /// The dialect writes both children through their <c>Accept</c>: <see cref="LockingSelectStatement.Select"/>
+    /// and <see cref="LockingSelectStatement.RowLock"/>. It never drops the lock.
+    /// </remarks>
+    void Write(LockingSelectStatement statement, SqlTextWriter writer);
+
+    /// <summary>Writes the exclusive row lock that waits.</summary>
+    /// <remarks>A dialect never writes a weaker lock than the node asks, and never none.</remarks>
+    void Write(UpdateLock rowLock, SqlTextWriter writer);
+
+    /// <summary>Writes the exclusive row lock that fails at once instead of waiting.</summary>
+    /// <remarks>A dialect never writes a weaker lock than the node asks, and never none.</remarks>
+    void Write(UpdateLockNoWait rowLock, SqlTextWriter writer);
+
+    /// <summary>Writes the row lock of an update that changes no key column.</summary>
+    /// <remarks>
+    /// A dialect never writes a weaker lock than the node asks, and never none: a database without
+    /// this strength gets its exclusive row lock.
+    /// </remarks>
+    void Write(NoKeyUpdateLock rowLock, SqlTextWriter writer);
+
     /// <summary>Quotes an identifier, escaping any embedded quote character.</summary>
     /// <param name="identifier">The unquoted identifier; never null, empty or whitespace when called by <see cref="SqlTextWriter"/>.</param>
     /// <returns>The quoted identifier; never null or empty.</returns>

@@ -59,6 +59,28 @@ internal sealed class EntityStatementSyntax
     public SelectStatement SelectById() =>
         SelectStatement.From(_shape.Table, _columns, KeyCondition(firstParameter: 0));
 
+    /// <summary>Builds the statement that loads one row by its key and locks it (ADR-0020).</summary>
+    /// <param name="rowLock">The lock taken on the row.</param>
+    /// <returns><see cref="SelectById"/>, followed by the lock; it binds what <see cref="SelectById"/> binds.</returns>
+    public LockingSelectStatement SelectByIdLocked(SqlRowLock rowLock) =>
+        LockingSelectStatement.Of(SelectById(), rowLock);
+
+    /// <summary>
+    /// Builds the statement that locks the row of a tracked entity and verifies it is still the row
+    /// the session saw (ADR-0020, Decision 3).
+    /// </summary>
+    /// <param name="rowLock">The lock taken on the row.</param>
+    /// <returns>
+    /// The select of the key columns, in key order, by the condition of a delete (the key, the
+    /// current version when the shape has one, the tenant), followed by the lock; it binds what
+    /// <see cref="Delete"/> binds. No row means the row is gone, changed or no longer visible.
+    /// </returns>
+    public LockingSelectStatement VerifyLockedRow(SqlRowLock rowLock) =>
+        LockingSelectStatement.Of(
+            SelectStatement.From(_shape.Table, KeyColumns(), RowCondition(firstParameter: 0)),
+            rowLock
+        );
+
     /// <summary>Builds the statement that loads the rows whose column equals one value, such as the children of an owner.</summary>
     /// <param name="column">The column compared with the parameter.</param>
     /// <returns>The select of every column, in ordinal order, by that column.</returns>
@@ -202,6 +224,20 @@ internal sealed class EntityStatementSyntax
     /// <returns>The delete by the key, which binds the key columns in key order.</returns>
     public DeleteStatement Delete() =>
         DeleteStatement.From(_shape.Table, RowCondition(firstParameter: 0));
+
+    /// <summary>The key columns, in key order.</summary>
+    private ColumnReference[] KeyColumns()
+    {
+        var keys = _shape.KeyOrdinals;
+        var columns = new ColumnReference[keys.Length];
+
+        for (var i = 0; i < columns.Length; i++)
+        {
+            columns[i] = _columns[keys[i]];
+        }
+
+        return columns;
+    }
 
     /// <summary>The columns an insert names: the mapped ones but a generated version, then the owner key (ADR-0019).</summary>
     private ColumnReference[] InsertColumns()

@@ -95,6 +95,30 @@ public sealed class TenantStatementSyntaxTests
     }
 
     [Test]
+    public async Task LockedSelectByIdIncludesTenantAfterTheCompositeKeyThenTheLock()
+    {
+        await Assert
+            .That(Renderer.Render(Syntax().SelectByIdLocked(UpdateLock.Create())))
+            .IsEqualTo(
+                "SELECT \"id\", \"line\", \"tenant\", \"version\", \"name\" FROM \"orders\" WHERE \"id\" = $1 AND \"line\" = $2 AND \"tenant\" = $3 FOR UPDATE"
+            );
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task LockedRowVerificationIncludesTenantAfterKeyAndOptionalVersion(bool versioned)
+    {
+        var expected = versioned
+            ? "SELECT \"id\", \"line\" FROM \"orders\" WHERE \"id\" = $1 AND \"line\" = $2 AND \"version\" = $3 AND \"tenant\" = $4 FOR NO KEY UPDATE"
+            : "SELECT \"id\", \"line\" FROM \"orders\" WHERE \"id\" = $1 AND \"line\" = $2 AND \"tenant\" = $3 FOR NO KEY UPDATE";
+
+        await Assert
+            .That(Renderer.Render(Syntax(versioned).VerifyLockedRow(NoKeyUpdateLock.Create())))
+            .IsEqualTo(expected);
+    }
+
+    [Test]
     public async Task TenantColumnCannotBeUpdated()
     {
         await Assert
