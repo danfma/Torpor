@@ -6,6 +6,7 @@ using Torpor.Sessions.Collections;
 using Torpor.Sessions.Loading;
 using Torpor.Sql;
 using Torpor.Sql.Binding;
+using Torpor.Sql.Syntax;
 
 namespace Torpor.Sessions.Tracking;
 
@@ -178,6 +179,37 @@ internal abstract class EntityTracker<TEntity>
 
     /// <summary>Binds this session's mandatory ownership parameter, if mapped.</summary>
     public abstract void BindTenant(ParameterSink sink);
+
+    /// <summary>
+    /// Finds the entry of an instance as a lock sees it (ADR-0020, Decision 4): by its identifier,
+    /// or, when the identifier was altered in memory, by reference, so the entry is the one the
+    /// instance is tracked under.
+    /// </summary>
+    /// <param name="entity">The instance.</param>
+    /// <param name="index">The entry; meaningful unless the instance is <see cref="EntityStanding.Untracked"/>.</param>
+    /// <returns>How the instance stands in this session.</returns>
+    public abstract EntityStanding EntryOf(TEntity entity, out int index);
+
+    /// <summary>
+    /// Writes into a command the statement that locks the row of a loaded entry and verifies it is
+    /// still the row the session saw (ADR-0020, Decision 3). It binds exactly as a delete does: the
+    /// tracked key, the entity's current version when it has one, then the tenant.
+    /// </summary>
+    /// <param name="index">The entry, as <see cref="EntryOf"/> found it.</param>
+    /// <param name="rowLock">The lock to take.</param>
+    /// <param name="command">A new command with no parameters.</param>
+    /// <param name="binder">The binder of the command's driver.</param>
+    public abstract void PrepareLock(
+        int index,
+        SqlRowLock rowLock,
+        DbCommand command,
+        IParameterBinder binder
+    );
+
+    /// <summary>Creates the failure of a lock whose entry's row did not answer: gone, changed or no longer visible.</summary>
+    /// <param name="index">The entry, as <see cref="EntryOf"/> found it.</param>
+    /// <returns>The exception, naming the entity type and the key the entry is tracked under.</returns>
+    public abstract StaleObjectStateException StaleAt(int index);
 
     /// <summary>
     /// Marks an entity for deletion (ADR-0007, Decision 2): a loaded one is deleted by the next
@@ -360,6 +392,18 @@ internal abstract class EntityTracker<TEntity, TId> : EntityTracker<TEntity>
     /// <param name="binder">The binder of the command's driver.</param>
     public abstract void PrepareSelectById(TId id, DbCommand command, IParameterBinder binder);
 
+    /// <summary>Writes the statement and key parameters that load one row and lock it (ADR-0020) into a command.</summary>
+    /// <param name="id">The identifier.</param>
+    /// <param name="rowLock">The lock to take.</param>
+    /// <param name="command">A new command with no parameters.</param>
+    /// <param name="binder">The binder of the command's driver.</param>
+    public abstract void PrepareSelectByIdLocked(
+        TId id,
+        SqlRowLock rowLock,
+        DbCommand command,
+        IParameterBinder binder
+    );
+
     /// <summary>
     /// Turns the row read for <paramref name="requestedId"/>, which missed the identity map, into a
     /// tracked entity. The key is read once. When it differs from <paramref name="requestedId"/>
@@ -382,6 +426,18 @@ internal abstract class EntityTracker<TEntity, TId> : EntityTracker<TEntity>
     /// </returns>
     /// <exception cref="InvalidOperationException">The row's key reads as null.</exception>
     public abstract TEntity? Load(DbDataReader reader, TId requestedId);
+
+    /// <summary>
+    /// <see cref="Load"/> for a row read with a lock (ADR-0020, Decision 3). When the row's own
+    /// identifier is tracked as loaded, the row is locked already and is never hydrated again, so
+    /// its version is compared with the tracked entity's.
+    /// </summary>
+    /// <param name="reader">The reader positioned on the row.</param>
+    /// <param name="requestedId">The identifier the row was selected by, already missed.</param>
+    /// <returns>The tracked entity; <see langword="null"/> when the row's own identifier is marked for deletion.</returns>
+    /// <exception cref="InvalidOperationException">The row's key reads as null.</exception>
+    /// <exception cref="StaleObjectStateException">The row's own identifier is tracked as loaded with another version.</exception>
+    public abstract TEntity? LoadLocked(DbDataReader reader, TId requestedId);
 }
 
 /// <summary>
@@ -522,27 +578,66 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
         _ownership.Bind(sink);
     }
 
+    public override void PrepareSelectByIdLocked(
+        TId id,
+        SqlRowLock rowLock,
+        DbCommand command,
+        IParameterBinder binder
+    )
+    {
+        command.CommandText = _statements.SelectByIdLocked(rowLock);
+        var sink = new ParameterSink(command.Parameters, binder);
+
+        TPersistence.BindId(id, sink);
+        _ownership.Bind(sink);
+    }
+
     public override TEntity? Load(DbDataReader reader, TId requestedId)
     {
         var columns = default(OrderedColumns);
-        _ownership.VerifyRow(reader, columns);
-        var id = TPersistence.ReadId(reader, columns) ?? throw NullKey();
 
-        // Get already probed requestedId, so only a different key needs a second probe.
-        if (
-            !EqualityComparer<TId>.Default.Equals(id, requestedId)
-            && _entries.TryFindIndex(id, out var index)
-        )
+        return TryFindEntryOfRow(reader, columns, requestedId, out var id, out var index)
+            ? Tracked(index)
+            : TrackLoaded(reader, columns, id);
+    }
+
+    public override TEntity? LoadLocked(DbDataReader reader, TId requestedId)
+    {
+        var columns = default(OrderedColumns);
+
+        if (!TryFindEntryOfRow(reader, columns, requestedId, out var id, out var index))
         {
-            return IsRemoved(_entries.StateAt(index)) ? null : _entries.EntityAt(index);
+            return TrackLoaded(reader, columns, id);
         }
 
-        var entity = Hydrated(reader, columns, id);
+        ThrowIfStaleRow(index, reader, columns);
 
-        _entries.AddLoaded(id, entity, TPersistence.Capture(entity));
-
-        return entity;
+        return Tracked(index);
     }
+
+    public override EntityStanding EntryOf(TEntity entity, out int index) =>
+        TryFindTracked(entity, out index) || _entries.TryFindInstance(entity, out index)
+            ? StandingAt(index)
+            : EntityStanding.Untracked;
+
+    public override void PrepareLock(
+        int index,
+        SqlRowLock rowLock,
+        DbCommand command,
+        IParameterBinder binder
+    )
+    {
+        command.CommandText = _statements.VerifyLockedRow(rowLock);
+        var sink = new ParameterSink(command.Parameters, binder);
+
+        // The tracked id, as a delete binds it: the entity's own may have been altered in memory.
+        TPersistence.BindId(_entries.IdAt(index), sink);
+        TPersistence.BindVersion(_entries.EntityAt(index), sink);
+        _ownership.Bind(sink);
+    }
+
+    public override StaleObjectStateException StaleAt(int index) =>
+        new(typeof(TEntity), _entries.IdAt(index));
 
     public override TEntity Materialize<TColumns>(
         DbDataReader reader,
@@ -768,12 +863,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
             return EntityStanding.Untracked;
         }
 
-        return _entries.StateAt(index) switch
-        {
-            EntryState.New => EntityStanding.New,
-            var state when IsRemoved(state) => EntityStanding.Removed,
-            _ => EntityStanding.Loaded,
-        };
+        return StandingAt(index);
     }
 
     public override void EnsureMembership(TEntity entity, string operation) =>
@@ -851,6 +941,67 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
     private bool TryFindTracked(TEntity entity, out int index) =>
         _entries.TryFindIndex(TPersistence.IdOf(entity), out index)
         && ReferenceEquals(_entries.EntityAt(index), entity);
+
+    private EntityStanding StandingAt(int index) =>
+        _entries.StateAt(index) switch
+        {
+            EntryState.New => EntityStanding.New,
+            var state when IsRemoved(state) => EntityStanding.Removed,
+            _ => EntityStanding.Loaded,
+        };
+
+    /// <summary>
+    /// Reads the key of a row selected by <paramref name="requestedId"/>, once, and finds the entry
+    /// that already tracks the row. <c>Get</c> probed <paramref name="requestedId"/> and missed it,
+    /// so only a different key needs a second probe.
+    /// </summary>
+    /// <returns><see langword="true"/> if the row's own identifier is tracked.</returns>
+    private bool TryFindEntryOfRow(
+        DbDataReader reader,
+        OrderedColumns columns,
+        TId requestedId,
+        out TId id,
+        out int index
+    )
+    {
+        _ownership.VerifyRow(reader, columns);
+        id = TPersistence.ReadId(reader, columns) ?? throw NullKey();
+        index = default;
+
+        return !EqualityComparer<TId>.Default.Equals(id, requestedId)
+            && _entries.TryFindIndex(id, out index);
+    }
+
+    /// <summary>Hydrates a row no entry tracks and tracks it as loaded.</summary>
+    private TEntity TrackLoaded(DbDataReader reader, OrderedColumns columns, TId id)
+    {
+        var entity = Hydrated(reader, columns, id);
+
+        _entries.AddLoaded(id, entity, TPersistence.Capture(entity));
+
+        return entity;
+    }
+
+    /// <summary>The entity of an entry as <c>Get</c> answers it: null when it is marked for deletion.</summary>
+    private TEntity? Tracked(int index) =>
+        IsRemoved(_entries.StateAt(index)) ? null : _entries.EntityAt(index);
+
+    /// <summary>
+    /// Throws when the row of a loaded entry holds another version than its entity (ADR-0020,
+    /// Decisions 3 and 5). An entry that is new has no row of its own to compare, and one marked for
+    /// deletion is answered as an unlocked read answers it.
+    /// </summary>
+    private void ThrowIfStaleRow<TColumns>(int index, DbDataReader reader, TColumns columns)
+        where TColumns : struct, IColumnMap
+    {
+        if (
+            StandingAt(index) == EntityStanding.Loaded
+            && !TPersistence.HasRowVersion(_entries.EntityAt(index), reader, columns)
+        )
+        {
+            throw StaleAt(index);
+        }
+    }
 
     public override void BeginFlush() => _verifiedEntries = 0;
 

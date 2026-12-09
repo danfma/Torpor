@@ -2,6 +2,7 @@ using System.Threading.Tasks;
 using Torpor.Sessions;
 using Torpor.Sql;
 using Torpor.Sql.Dialects;
+using Torpor.Sql.Syntax;
 
 namespace Torpor.Tests.Sessions;
 
@@ -46,6 +47,76 @@ public sealed class EntityStatementsTests
             .IsEqualTo($"UPDATE {Table} SET \"a\" = $1 WHERE \"id\" = $2");
 
         await Assert.That(statements.Delete).IsEqualTo($"DELETE FROM {Table} WHERE \"id\" = $1");
+    }
+
+    [Test]
+    public async Task KeepsOneLockedSelectTextPerLockNode()
+    {
+        var statements = NewStatements();
+
+        const string Select =
+            "SELECT \"id\", \"a\", \"b\", \"c\", \"d\", \"e\", \"f\", \"g\" FROM \"widgets\" WHERE \"id\" = $1";
+
+        var update = statements.SelectByIdLocked(UpdateLock.Create());
+        var noKey = statements.SelectByIdLocked(NoKeyUpdateLock.Create());
+        var noWait = statements.SelectByIdLocked(UpdateLockNoWait.Create());
+
+        await Assert.That(update).IsEqualTo(Select + " FOR UPDATE");
+        await Assert.That(noKey).IsEqualTo(Select + " FOR NO KEY UPDATE");
+        await Assert.That(noWait).IsEqualTo(Select + " FOR UPDATE NOWAIT");
+
+        await Assert
+            .That(ReferenceEquals(update, statements.SelectByIdLocked(UpdateLock.Create())))
+            .IsTrue();
+
+        await Assert
+            .That(ReferenceEquals(noKey, statements.SelectByIdLocked(NoKeyUpdateLock.Create())))
+            .IsTrue();
+    }
+
+    [Test]
+    public async Task KeepsOneLockVerificationTextPerLockNode()
+    {
+        var statements = NewStatements();
+
+        const string Verify = "SELECT \"id\" FROM \"widgets\" WHERE \"id\" = $1";
+
+        var update = statements.VerifyLockedRow(UpdateLock.Create());
+        var noKey = statements.VerifyLockedRow(NoKeyUpdateLock.Create());
+        var noWait = statements.VerifyLockedRow(UpdateLockNoWait.Create());
+
+        await Assert.That(update).IsEqualTo(Verify + " FOR UPDATE");
+        await Assert.That(noKey).IsEqualTo(Verify + " FOR NO KEY UPDATE");
+        await Assert.That(noWait).IsEqualTo(Verify + " FOR UPDATE NOWAIT");
+
+        await Assert
+            .That(ReferenceEquals(update, statements.VerifyLockedRow(UpdateLock.Create())))
+            .IsTrue();
+
+        await Assert
+            .That(ReferenceEquals(noWait, statements.VerifyLockedRow(UpdateLockNoWait.Create())))
+            .IsTrue();
+    }
+
+    /// <summary>An entity that is never locked renders no locked statement when its factory is built.</summary>
+    [Test]
+    public async Task RendersALockedStatementOnFirstUseNotWhenBuilt()
+    {
+        var dialect = new LockCountingDialect();
+
+        var statements = new EntityStatements(Shape, dialect, PlaceholderStyle.Positional);
+
+        await Assert.That(dialect.LockingSelects).IsEqualTo(0);
+
+        statements.SelectByIdLocked(UpdateLock.Create());
+        statements.SelectByIdLocked(UpdateLock.Create());
+
+        await Assert.That(dialect.LockingSelects).IsEqualTo(1);
+
+        statements.VerifyLockedRow(UpdateLock.Create());
+        statements.VerifyLockedRow(UpdateLock.Create());
+
+        await Assert.That(dialect.LockingSelects).IsEqualTo(2);
     }
 
     [Test]

@@ -191,6 +191,144 @@ public interface ISession : IDisposable, IAsyncDisposable
         where TId : notnull, IEquatable<TId>;
 
     /// <summary>
+    /// Gets an entity by its identifier and locks its row until the transaction ends (ADR-0020).
+    /// With <see cref="LockMode.None"/> it is exactly <see cref="Get{TEntity, TId}(TId)"/>.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A locking call always goes to the database, even for an entity the session tracks:
+    /// </para>
+    /// <list type="bullet">
+    /// <item><description>
+    /// An identifier the session does not track is read with the lock, and tracked;
+    /// <see langword="null"/> when no row has it, or the row is not visible to the session (another
+    /// tenant, row-level security).
+    /// </description></item>
+    /// <item><description>
+    /// A tracked, loaded entity is locked by its key and, when it is versioned, its version: the
+    /// tracked instance is returned, and <b>its state is neither compared nor refreshed</b>. When no
+    /// row answers (its version changed, it was deleted, or it is no longer visible) the call throws
+    /// <see cref="StaleObjectStateException"/> and the entity is left as it was. An unversioned
+    /// entity is locked without any comparison, so its state may be older than the row it locked.
+    /// </description></item>
+    /// <item><description>
+    /// An entity added and not yet flushed is returned without a statement: its row does not exist,
+    /// and its <c>INSERT</c> will hold the row's lock until the transaction ends. An entity marked
+    /// for deletion gives <see langword="null"/> without a statement, as <c>Get</c> does.
+    /// </description></item>
+    /// </list>
+    /// <para>
+    /// It never flushes: pending changes of the entity stay pending and are written by the next
+    /// flush, in the same transaction, under the lock.
+    /// </para>
+    /// <para>
+    /// A lock that cannot be taken is the driver's exception, unchanged (PostgreSQL:
+    /// <c>PostgresException</c> with <c>SqlState</c> <c>55P03</c> for
+    /// <see cref="LockMode.UpgradeNoWait"/> and for a <c>lock_timeout</c>). Like any failed driver
+    /// call inside a transaction, and like a <see cref="StaleObjectStateException"/>, it makes the
+    /// session's transaction rollback-only, or discards a session over a supplied transaction.
+    /// </para>
+    /// </remarks>
+    /// <typeparam name="TEntity">The entity type.</typeparam>
+    /// <typeparam name="TId">The identifier type of <typeparamref name="TEntity"/>'s mapping.</typeparam>
+    /// <param name="id">The identifier.</param>
+    /// <param name="lockMode">The lock to take on the row.</param>
+    /// <returns>The entity, or <see langword="null"/> when no visible row has that identifier or it is marked for deletion.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="lockMode"/> is not a defined value; thrown whatever the session's state.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// A lock was asked for and the session has no transaction: begin one, because a lock lasts until
+    /// its transaction ends. Also every reason <see cref="Get{TEntity, TId}(TId)"/> gives.
+    /// </exception>
+    /// <exception cref="StaleObjectStateException">The row of a tracked entity is gone, changed or no longer visible.</exception>
+    /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
+    [SuppressMessage(
+        "Naming",
+        "CA1716:Identifiers should not match keywords",
+        Justification = "ADR-0020 Decision 1 names it Get, as the Get it extends; Torpor targets C# consumers."
+    )]
+    TEntity? Get<TEntity, TId>(TId id, LockMode lockMode)
+        where TEntity : class
+        where TId : notnull, IEquatable<TId>;
+
+    /// <summary>
+    /// Gets an entity by its identifier and locks its row, asynchronously; see
+    /// <see cref="Get{TEntity, TId}(TId, LockMode)"/>.
+    /// </summary>
+    /// <remarks>
+    /// Usage errors (an undefined mode, no transaction, a disposed or discarded session, a call while
+    /// another statement of the session reads) throw synchronously from the call. Any other failure
+    /// faults the returned task. A cancelled token yields a cancelled task and sends nothing.
+    /// </remarks>
+    /// <typeparam name="TEntity">The entity type.</typeparam>
+    /// <typeparam name="TId">The identifier type of <typeparamref name="TEntity"/>'s mapping.</typeparam>
+    /// <param name="id">The identifier.</param>
+    /// <param name="lockMode">The lock to take on the row.</param>
+    /// <param name="cancellationToken">Cancels the statement.</param>
+    /// <returns>The entity, or <see langword="null"/> when no visible row has that identifier or it is marked for deletion.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="lockMode"/> is not a defined value.</exception>
+    /// <exception cref="InvalidOperationException">A lock was asked for and the session has no transaction.</exception>
+    /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
+    ValueTask<TEntity?> GetAsync<TEntity, TId>(
+        TId id,
+        LockMode lockMode,
+        CancellationToken cancellationToken = default
+    )
+        where TEntity : class
+        where TId : notnull, IEquatable<TId>;
+
+    /// <summary>
+    /// Locks the row of an entity this session tracks until the transaction ends (ADR-0020), with
+    /// the statement and the outcomes of <see cref="Get{TEntity, TId}(TId, LockMode)"/> for a
+    /// tracked entity. With <see cref="LockMode.None"/> it does nothing, whatever the entity.
+    /// </summary>
+    /// <remarks>
+    /// The row is locked by its key and, for a versioned entity, its version; the entity's state is
+    /// neither compared nor refreshed. An entity added and not yet flushed needs no statement. Unlike
+    /// NHibernate's <c>Lock</c>, it reattaches nothing: an instance this session does not track, or
+    /// one marked for deletion, is refused. It never flushes.
+    /// </remarks>
+    /// <typeparam name="TEntity">The entity type.</typeparam>
+    /// <param name="entity">The entity.</param>
+    /// <param name="lockMode">The lock to take on the row.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="entity"/> is null.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="lockMode"/> is not a defined value; thrown whatever the session's state.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The session has no transaction, the entity is not tracked by this session or is marked for
+    /// deletion, the entity has no mapping in the factory, or the session must be discarded.
+    /// </exception>
+    /// <exception cref="StaleObjectStateException">The entity's row is gone, changed or no longer visible.</exception>
+    /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
+    [SuppressMessage(
+        "Naming",
+        "CA1716:Identifiers should not match keywords",
+        Justification = "ADR-0020 Decision 1 keeps NHibernate's name, Lock; Torpor targets C# consumers."
+    )]
+    void Lock<TEntity>(TEntity entity, LockMode lockMode)
+        where TEntity : class;
+
+    /// <summary>Locks the row of a tracked entity, asynchronously; see <see cref="Lock{TEntity}(TEntity, LockMode)"/>.</summary>
+    /// <remarks>
+    /// Usage errors (a null entity, an undefined mode, no transaction, an entity that is not tracked,
+    /// a disposed or discarded session) throw synchronously from the call. Any other failure faults
+    /// the returned task. A cancelled token yields a cancelled task and sends nothing.
+    /// </remarks>
+    /// <typeparam name="TEntity">The entity type.</typeparam>
+    /// <param name="entity">The entity.</param>
+    /// <param name="lockMode">The lock to take on the row.</param>
+    /// <param name="cancellationToken">Cancels the statement.</param>
+    /// <returns>A task that completes once the row is locked.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="entity"/> is null.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="lockMode"/> is not a defined value.</exception>
+    /// <exception cref="InvalidOperationException">The session has no transaction, or the entity is not tracked by this session.</exception>
+    /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
+    ValueTask LockAsync<TEntity>(
+        TEntity entity,
+        LockMode lockMode,
+        CancellationToken cancellationToken = default
+    )
+        where TEntity : class;
+
+    /// <summary>
     /// Tracks a new entity so the next flush inserts it. Performs no I/O. Adding the instance the
     /// session already tracks does nothing.
     /// </summary>

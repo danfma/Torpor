@@ -1,6 +1,5 @@
 using System.Threading.Tasks;
 using Torpor.Sql;
-using Torpor.Sql.Dialects;
 using Torpor.Sql.Syntax;
 
 namespace Torpor.Tests.Sql.Syntax;
@@ -82,193 +81,29 @@ public sealed class DecoratingDialectTests
         );
 
     /// <summary>PostgreSQL, except that every column is qualified by the alias <c>t</c>.</summary>
-    private sealed class QualifiedColumnsDialect : ISqlDialect
+    private sealed class QualifiedColumnsDialect : DelegatingDialect
     {
-        private static readonly PostgreSqlDialect Inner = PostgreSqlDialect.Instance;
-
-        public void Write(Inequality expression, SqlTextWriter writer) =>
-            Inner.Write(expression, writer);
-
-        public void Write(LessThan expression, SqlTextWriter writer) =>
-            Inner.Write(expression, writer);
-
-        public void Write(LessThanOrEqual expression, SqlTextWriter writer) =>
-            Inner.Write(expression, writer);
-
-        public void Write(GreaterThan expression, SqlTextWriter writer) =>
-            Inner.Write(expression, writer);
-
-        public void Write(GreaterThanOrEqual expression, SqlTextWriter writer) =>
-            Inner.Write(expression, writer);
-
-        public void Write(Like expression, SqlTextWriter writer) => Inner.Write(expression, writer);
-
-        public void Write(IsNull expression, SqlTextWriter writer) =>
-            Inner.Write(expression, writer);
-
-        public void Write(IsNotNull expression, SqlTextWriter writer) =>
-            Inner.Write(expression, writer);
-
-        public void Write(Negation expression, SqlTextWriter writer) =>
-            Inner.Write(expression, writer);
-
-        public void Write(FalsePredicate expression, SqlTextWriter writer) =>
-            Inner.Write(expression, writer);
-
-        public void Write(Disjunction expression, SqlTextWriter writer) =>
-            Inner.Write(expression, writer);
-
-        public void Write(InPredicate expression, SqlTextWriter writer) =>
-            Inner.Write(expression, writer);
-
-        public void Write(InArrayPredicate expression, SqlTextWriter writer) =>
-            Inner.Write(expression, writer);
-
-        public void Write(AscendingOrder expression, SqlTextWriter writer) =>
-            Inner.Write(expression, writer);
-
-        public void Write(DescendingOrder expression, SqlTextWriter writer) =>
-            Inner.Write(expression, writer);
-
-        public void Write(CountStatement expression, SqlTextWriter writer) =>
-            Inner.Write(expression, writer);
-
-        public void Write(LockingSelectStatement statement, SqlTextWriter writer) =>
-            Inner.Write(statement, writer);
-
-        public void Write(UpdateLock rowLock, SqlTextWriter writer) => Inner.Write(rowLock, writer);
-
-        public void Write(UpdateLockNoWait rowLock, SqlTextWriter writer) =>
-            Inner.Write(rowLock, writer);
-
-        public void Write(NoKeyUpdateLock rowLock, SqlTextWriter writer) =>
-            Inner.Write(rowLock, writer);
-
-        public string QuoteIdentifier(string identifier) => Inner.QuoteIdentifier(identifier);
-
-        public void Write(SelectStatement statement, SqlTextWriter writer) =>
-            Inner.Write(statement, writer);
-
-        public void Write(InsertStatement statement, SqlTextWriter writer) =>
-            Inner.Write(statement, writer);
-
-        public void Write(UpdateStatement statement, SqlTextWriter writer) =>
-            Inner.Write(statement, writer);
-
-        public void Write(DeleteStatement statement, SqlTextWriter writer) =>
-            Inner.Write(statement, writer);
-
-        public void Write(ColumnReference expression, SqlTextWriter writer)
+        public override void Write(ColumnReference expression, SqlTextWriter writer)
         {
             writer.WriteIdentifier("t");
             writer.Write('.');
             writer.WriteIdentifier(expression.Name);
         }
-
-        public void Write(ParameterReference expression, SqlTextWriter writer) =>
-            Inner.Write(expression, writer);
-
-        public void Write(Equality expression, SqlTextWriter writer) =>
-            Inner.Write(expression, writer);
-
-        public void Write(Conjunction expression, SqlTextWriter writer) =>
-            Inner.Write(expression, writer);
     }
 
     /// <summary>PostgreSQL, except that it marks every select and every <see cref="UpdateLock"/> it writes.</summary>
-    private sealed class TracingDialect : ISqlDialect
+    private sealed class TracingDialect : DelegatingDialect
     {
-        private static readonly PostgreSqlDialect Inner = PostgreSqlDialect.Instance;
-
-        public void Write(Inequality expression, SqlTextWriter writer) =>
-            Inner.Write(expression, writer);
-
-        public void Write(LessThan expression, SqlTextWriter writer) =>
-            Inner.Write(expression, writer);
-
-        public void Write(LessThanOrEqual expression, SqlTextWriter writer) =>
-            Inner.Write(expression, writer);
-
-        public void Write(GreaterThan expression, SqlTextWriter writer) =>
-            Inner.Write(expression, writer);
-
-        public void Write(GreaterThanOrEqual expression, SqlTextWriter writer) =>
-            Inner.Write(expression, writer);
-
-        public void Write(Like expression, SqlTextWriter writer) => Inner.Write(expression, writer);
-
-        public void Write(IsNull expression, SqlTextWriter writer) =>
-            Inner.Write(expression, writer);
-
-        public void Write(IsNotNull expression, SqlTextWriter writer) =>
-            Inner.Write(expression, writer);
-
-        public void Write(Negation expression, SqlTextWriter writer) =>
-            Inner.Write(expression, writer);
-
-        public void Write(FalsePredicate expression, SqlTextWriter writer) =>
-            Inner.Write(expression, writer);
-
-        public void Write(Disjunction expression, SqlTextWriter writer) =>
-            Inner.Write(expression, writer);
-
-        public void Write(InPredicate expression, SqlTextWriter writer) =>
-            Inner.Write(expression, writer);
-
-        public void Write(InArrayPredicate expression, SqlTextWriter writer) =>
-            Inner.Write(expression, writer);
-
-        public void Write(AscendingOrder expression, SqlTextWriter writer) =>
-            Inner.Write(expression, writer);
-
-        public void Write(DescendingOrder expression, SqlTextWriter writer) =>
-            Inner.Write(expression, writer);
-
-        public void Write(CountStatement expression, SqlTextWriter writer) =>
-            Inner.Write(expression, writer);
-
-        public void Write(LockingSelectStatement statement, SqlTextWriter writer) =>
-            Inner.Write(statement, writer);
-
-        public void Write(UpdateLock rowLock, SqlTextWriter writer)
-        {
-            writer.Write("/* lock */ ");
-            Inner.Write(rowLock, writer);
-        }
-
-        public void Write(UpdateLockNoWait rowLock, SqlTextWriter writer) =>
-            Inner.Write(rowLock, writer);
-
-        public void Write(NoKeyUpdateLock rowLock, SqlTextWriter writer) =>
-            Inner.Write(rowLock, writer);
-
-        public string QuoteIdentifier(string identifier) => Inner.QuoteIdentifier(identifier);
-
-        public void Write(SelectStatement statement, SqlTextWriter writer)
+        public override void Write(SelectStatement statement, SqlTextWriter writer)
         {
             writer.Write("/* select */ ");
-            Inner.Write(statement, writer);
+            base.Write(statement, writer);
         }
 
-        public void Write(InsertStatement statement, SqlTextWriter writer) =>
-            Inner.Write(statement, writer);
-
-        public void Write(UpdateStatement statement, SqlTextWriter writer) =>
-            Inner.Write(statement, writer);
-
-        public void Write(DeleteStatement statement, SqlTextWriter writer) =>
-            Inner.Write(statement, writer);
-
-        public void Write(ColumnReference expression, SqlTextWriter writer) =>
-            Inner.Write(expression, writer);
-
-        public void Write(ParameterReference expression, SqlTextWriter writer) =>
-            Inner.Write(expression, writer);
-
-        public void Write(Equality expression, SqlTextWriter writer) =>
-            Inner.Write(expression, writer);
-
-        public void Write(Conjunction expression, SqlTextWriter writer) =>
-            Inner.Write(expression, writer);
+        public override void Write(UpdateLock rowLock, SqlTextWriter writer)
+        {
+            writer.Write("/* lock */ ");
+            base.Write(rowLock, writer);
+        }
     }
 }

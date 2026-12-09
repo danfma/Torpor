@@ -291,6 +291,13 @@ public sealed class FlushRanksTests
 
         public static void BindVersion(TEntity entity, ParameterSink sink) { }
 
+        public static bool HasRowVersion<TColumns>(
+            TEntity entity,
+            DbDataReader reader,
+            TColumns columns
+        )
+            where TColumns : struct, IColumnMap => true;
+
         public static void AdvanceVersion(TEntity entity) { }
 
         public static void AcceptGeneratedVersion(TEntity entity, uint version) { }

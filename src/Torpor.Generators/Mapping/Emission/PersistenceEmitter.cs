@@ -136,6 +136,8 @@ internal sealed class PersistenceEmitter
         _code.Line();
         WriteHydrate();
         _code.Line();
+        WriteHasRowVersion();
+        _code.Line();
         WriteCapture();
         _code.Line();
         WriteIdOf();
@@ -326,6 +328,39 @@ internal sealed class PersistenceEmitter
 
         _code.Line();
         _code.Line("return entity;");
+        _code.Close();
+    }
+
+    /// <summary>
+    /// Compares the version column of the current row with the entity's version (ADR-0020), read as
+    /// hydration reads it; an unversioned entity always agrees with its row.
+    /// </summary>
+    private void WriteHasRowVersion()
+    {
+        var parameters = $"{_map.EntityType} entity, {ColumnMapParameters}";
+
+        _code.Line(InheritDoc);
+        _code.Open($"static bool {Contract}.HasRowVersion<TColumns>({parameters})");
+
+        if (_versionColumn is not { } version)
+        {
+            _code.Line("return true;");
+            _code.Close();
+
+            return;
+        }
+
+        var row = ColumnReadExpression.WriteOrdinalAndRead(
+            _code,
+            version.Map,
+            version.Ordinal,
+            _map.Table.Display
+        );
+
+        var comparer =
+            $"global::System.Collections.Generic.EqualityComparer<{version.Map.FieldType}>.Default";
+
+        _code.Line($"return {comparer}.Equals({row}, {version.Value});");
         _code.Close();
     }
 

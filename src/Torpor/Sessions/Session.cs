@@ -10,6 +10,7 @@ using Torpor.Sessions.Collections;
 using Torpor.Sessions.Connections;
 using Torpor.Sessions.Flushing;
 using Torpor.Sessions.Loading;
+using Torpor.Sessions.Locking;
 using Torpor.Sessions.MultiTenancy;
 using Torpor.Sessions.Queries;
 using Torpor.Sessions.Queries.Criteria;
@@ -108,6 +109,9 @@ internal sealed class Session
 
     /// <summary>Gets the session's cascade pass, created when a flush or a delete first needs it.</summary>
     private CollectionCascadePass CascadePass => _cascade ??= new CollectionCascadePass(_trackers);
+
+    /// <summary>Gets the session's pessimistic locks (ADR-0020): a value over its connection, binder and user transaction.</summary>
+    private PessimisticLocks Locks => new(_connection, _binder, this);
 
     /// <summary>Gets what reads the children of a collection, created when the first collection loads.</summary>
     private CollectionChildrenReader Children =>
@@ -250,6 +254,71 @@ internal sealed class Session
         {
             return ValueTask.FromException<TEntity?>(exception);
         }
+    }
+
+    public TEntity? Get<TEntity, TId>(TId id, LockMode lockMode)
+        where TEntity : class
+        where TId : notnull, IEquatable<TId>
+    {
+        if (lockMode.RowLock() is not { } rowLock)
+        {
+            return Get<TEntity, TId>(id);
+        }
+
+        ThrowIfUnusable();
+
+        return Locks.Get(_trackers.For<TEntity, TId>(), id, rowLock);
+    }
+
+    public ValueTask<TEntity?> GetAsync<TEntity, TId>(
+        TId id,
+        LockMode lockMode,
+        CancellationToken cancellationToken = default
+    )
+        where TEntity : class
+        where TId : notnull, IEquatable<TId>
+    {
+        if (lockMode.RowLock() is not { } rowLock)
+        {
+            return GetAsync<TEntity, TId>(id, cancellationToken);
+        }
+
+        ThrowIfUnusable();
+
+        return Locks.GetAsync(_trackers.For<TEntity, TId>(), id, rowLock, cancellationToken);
+    }
+
+    public void Lock<TEntity>(TEntity entity, LockMode lockMode)
+        where TEntity : class
+    {
+        ArgumentNullException.ThrowIfNull(entity);
+
+        if (lockMode.RowLock() is not { } rowLock)
+        {
+            return;
+        }
+
+        ThrowIfUnusable();
+        Locks.Lock(_trackers.For<TEntity>(), entity, rowLock);
+    }
+
+    public ValueTask LockAsync<TEntity>(
+        TEntity entity,
+        LockMode lockMode,
+        CancellationToken cancellationToken = default
+    )
+        where TEntity : class
+    {
+        ArgumentNullException.ThrowIfNull(entity);
+
+        if (lockMode.RowLock() is not { } rowLock)
+        {
+            return ValueTask.CompletedTask;
+        }
+
+        ThrowIfUnusable();
+
+        return Locks.LockAsync(_trackers.For<TEntity>(), entity, rowLock, cancellationToken);
     }
 
     public void Add<TEntity>(TEntity entity)

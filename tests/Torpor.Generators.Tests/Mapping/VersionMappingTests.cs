@@ -198,6 +198,38 @@ public sealed class VersionMappingTests
             .Contains("unchecked { Accessors.Version(entity)++; }");
     }
 
+    /// <summary>A locked read compares the row's version with a tracked entity's instead of overwriting it (ADR-0020).</summary>
+    [Test]
+    public async Task TheVersionColumnOfARowIsComparedWithTheEntitysVersion()
+    {
+        var compare = Between(
+            Persistence(Mappings, "LedgerMapping"),
+            ".HasRowVersion<",
+            ".Capture("
+        );
+
+        await Assert.That(compare).Contains("var ordinal2 = columns[2];");
+
+        await Assert
+            .That(compare)
+            .Contains(
+                "return global::System.Collections.Generic.EqualityComparer<int>.Default.Equals(reader.GetInt32(ordinal2), Accessors.Version(entity));"
+            );
+    }
+
+    [Test]
+    public async Task AnUnversionedEntityAlwaysAgreesWithItsRow()
+    {
+        var compare = Between(
+            Persistence(Mappings, "PlainMapping"),
+            ".HasRowVersion<",
+            ".Capture("
+        );
+
+        await Assert.That(compare).Contains("return true;");
+        await Assert.That(compare).DoesNotContain("reader.");
+    }
+
     [Test]
     public async Task AnUnversionedEntityBindsAndAdvancesNothing()
     {

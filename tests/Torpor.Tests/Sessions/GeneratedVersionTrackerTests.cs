@@ -225,6 +225,13 @@ public sealed class GeneratedVersionTrackerTests
 
         public static void BindVersion(Widget entity, ParameterSink sink) { }
 
+        public static bool HasRowVersion<TColumns>(
+            Widget entity,
+            DbDataReader reader,
+            TColumns columns
+        )
+            where TColumns : struct, IColumnMap => true;
+
         public static void AdvanceVersion(Widget entity) { }
 
         public static void AcceptGeneratedVersion(Widget entity, uint version) =>
