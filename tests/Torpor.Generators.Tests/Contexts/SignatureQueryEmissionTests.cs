@@ -27,7 +27,7 @@ public sealed class SignatureQueryEmissionTests
             .That(ContextHarness.ImplementationOf(source, "FindByStatus"))
             .IsEqualTo(
                 $"public partial {Task}<global::System.Collections.Generic.IList<{Order}>> FindByStatus(global::Shop.OrderStatus status, {Token} cancellationToken) =>\n"
-                    + $"this.Query().Where({Columns}.Status.Eq(@status)).ListAsync(@cancellationToken);"
+                    + $"this._session.Query<{Order}>().Where({Columns}.Status.Eq(@status)).ListAsync(@cancellationToken);"
             );
 
         await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
@@ -44,7 +44,7 @@ public sealed class SignatureQueryEmissionTests
             .That(ContextHarness.ImplementationOf(source, "Find"))
             .IsEqualTo(
                 $"public partial {Task}<global::System.Collections.Generic.IList<{Order}>> Find(string totalCurrency, string notes) =>\n"
-                    + $"this.Query().Where({Columns}.TotalCurrency.Eq(@totalCurrency)).Where({Columns}.Notes.Eq(@notes)).ListAsync();"
+                    + $"this._session.Query<{Order}>().Where({Columns}.TotalCurrency.Eq(@totalCurrency)).Where({Columns}.Notes.Eq(@notes)).ListAsync();"
             );
 
         await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
@@ -59,7 +59,9 @@ public sealed class SignatureQueryEmissionTests
 
         await Assert
             .That(ContextHarness.ImplementationOf(source, "CountAll"))
-            .IsEqualTo($"public partial {Task}<long> CountAll() =>\nthis.Query().CountAsync();");
+            .IsEqualTo(
+                $"public partial {Task}<long> CountAll() =>\nthis._session.Query<{Order}>().CountAsync();"
+            );
 
         await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
     }
@@ -75,7 +77,7 @@ public sealed class SignatureQueryEmissionTests
             .That(ContextHarness.ImplementationOf(source, "CountOf"))
             .IsEqualTo(
                 $"public partial {Task}<long> CountOf(global::System.Guid customerId) =>\n"
-                    + $"this.Query().Where({Columns}.CustomerId.Eq(@customerId)).CountAsync();"
+                    + $"this._session.Query<{Order}>().Where({Columns}.CustomerId.Eq(@customerId)).CountAsync();"
             );
 
         await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
@@ -92,7 +94,7 @@ public sealed class SignatureQueryEmissionTests
             .That(ContextHarness.ImplementationOf(source, "CountWorth"))
             .IsEqualTo(
                 $"public partial {Task}<long> CountWorth(decimal totalAmount) =>\n"
-                    + $"this.Query().Where({Columns}.TotalAmount.Eq(@totalAmount)).CountAsync();"
+                    + $"this._session.Query<{Order}>().Where({Columns}.TotalAmount.Eq(@totalAmount)).CountAsync();"
             );
 
         await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
@@ -109,7 +111,7 @@ public sealed class SignatureQueryEmissionTests
             .That(ContextHarness.ImplementationOf(source, "FindByNumber"))
             .IsEqualTo(
                 $"public partial {Task}<{Order}?> FindByNumber(global::Shop.OrderNumber number, {Token} cancellationToken) =>\n"
-                    + $"this.Query().Where({Columns}.Number.Eq(@number)).UniqueResultAsync(@cancellationToken);"
+                    + $"this._session.Query<{Order}>().Where({Columns}.Number.Eq(@number)).UniqueResultAsync(@cancellationToken);"
             );
 
         await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
@@ -126,7 +128,7 @@ public sealed class SignatureQueryEmissionTests
             .That(ContextHarness.ImplementationOf(source, "GetByNumber"))
             .IsEqualTo(
                 $"public async partial {Task}<{Order}> GetByNumber(global::Shop.OrderNumber number) =>\n"
-                    + $"await this.Query().Where({Columns}.Number.Eq(@number)).UniqueResultAsync().ConfigureAwait(false)\n"
+                    + $"await this._session.Query<{Order}>().Where({Columns}.Number.Eq(@number)).UniqueResultAsync().ConfigureAwait(false)\n"
                     + "?? throw new global::System.InvalidOperationException(\"TradingSession.OrderRepository.GetByNumber found no row, and its return type promises exactly one.\");"
             );
 
@@ -144,7 +146,7 @@ public sealed class SignatureQueryEmissionTests
             .That(ContextHarness.ImplementationOf(source, "AnyWith"))
             .IsEqualTo(
                 $"public async partial {Task}<bool> AnyWith(global::Shop.OrderStatus status, {Token} cancellationToken) =>\n"
-                    + $"await this.Query().Where({Columns}.Status.Eq(@status)).CountAsync(@cancellationToken).ConfigureAwait(false) > 0;"
+                    + $"await this._session.Query<{Order}>().Where({Columns}.Status.Eq(@status)).CountAsync(@cancellationToken).ConfigureAwait(false) > 0;"
             );
 
         await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
@@ -161,7 +163,7 @@ public sealed class SignatureQueryEmissionTests
             .That(ContextHarness.ImplementationOf(source, "FindByNumberOrderByWeight"))
             .IsEqualTo(
                 $"internal partial {Task}<long> FindByNumberOrderByWeight({Token} stop, global::Shop.OrderStatus STATUS) =>\n"
-                    + $"this.Query().Where({Columns}.Status.Eq(@STATUS)).CountAsync(@stop);"
+                    + $"this._session.Query<{Order}>().Where({Columns}.Status.Eq(@STATUS)).CountAsync(@stop);"
             );
 
         await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
@@ -206,7 +208,7 @@ public sealed class SignatureQueryEmissionTests
             .That(ContextHarness.ImplementationOf(source, "CountIn"))
             .IsEqualTo(
                 $"internal partial {Task}<long> CountIn(string @class) =>\n"
-                    + "this.Query().Where(global::Shop.Persistence.LessonColumns.Class.Eq(@class)).CountAsync();"
+                    + "this._session.Query<global::Shop.Persistence.Lesson>().Where(global::Shop.Persistence.LessonColumns.Class.Eq(@class)).CountAsync();"
             );
 
         await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
@@ -253,7 +255,7 @@ public sealed class SignatureQueryEmissionTests
             .That(ContextHarness.ImplementationOf(source, "CountOf"))
             .IsEqualTo(
                 $"internal partial {Task}<long> CountOf(string Query, string Session) =>\n"
-                    + "this.Query().Where(global::Shop.Persistence.SearchColumns.Query.Eq(@Query)).Where(global::Shop.Persistence.SearchColumns.Session.Eq(@Session)).CountAsync();"
+                    + "this._session.Query<global::Shop.Persistence.Search>().Where(global::Shop.Persistence.SearchColumns.Query.Eq(@Query)).Where(global::Shop.Persistence.SearchColumns.Session.Eq(@Session)).CountAsync();"
             );
 
         await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
@@ -317,7 +319,7 @@ public sealed class SignatureQueryEmissionTests
 
         await Assert
             .That(ContextHarness.ContextSourceOf(run, "Web"))
-            .Contains("this.Query().Where(");
+            .Contains("this._session.Query<global::Shop.Persistence.Word>().Where(");
 
         await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
     }

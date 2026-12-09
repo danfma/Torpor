@@ -114,4 +114,22 @@ internal static class ContextDiagnostics
         DiagnosticSeverity.Error,
         isEnabledByDefault: true
     );
+
+    public static readonly DiagnosticDescriptor MethodSetAside = new(
+        "TORP0097",
+        "The partial method is not read as a signature query",
+        "'{0}' carries [{1}], so Torpor does not read it as a signature query; another generator must implement it, or the attribute must be removed",
+        Category,
+        DiagnosticSeverity.Info,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor RepositoryTooVisible = new(
+        "TORP0098",
+        "The repository part is more accessible than what it exposes",
+        "'{0}.{1}' is declared {2}, but its members expose {3}, which is less accessible; declare the part as internal",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
 }

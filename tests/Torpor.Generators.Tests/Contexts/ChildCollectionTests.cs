@@ -1,3 +1,4 @@
+using System.Linq;
 using System.Threading.Tasks;
 using Torpor.Generators.Contexts;
 using Torpor.Generators.Mapping;
@@ -6,27 +7,11 @@ using RuntimeCascade = global::Torpor.Mapping.Cascade;
 namespace Torpor.Generators.Tests.Contexts;
 
 /// <summary>
-/// What a collection owns of its children, as a context reads it from the mapping model, in the
-/// runtime's own cascade flags: the generator reads a cascade as an integer and must mean what
-/// <c>Torpor.Mapping.Cascade</c> means.
+/// What a collection owns of its children, as a context reads it from the mapping model, and the
+/// order of the three states, which the choice of an entity's owner relies on.
 /// </summary>
 public sealed class ChildCollectionTests
 {
-    [Test]
-    [Arguments(RuntimeCascade.All | RuntimeCascade.DeleteOrphans, true)]
-    [Arguments(RuntimeCascade.All, false)]
-    [Arguments(RuntimeCascade.DeleteOrphans, false)]
-    [Arguments(RuntimeCascade.Persist | RuntimeCascade.DeleteOrphans, false)]
-    [Arguments(RuntimeCascade.Remove | RuntimeCascade.DeleteOrphans, false)]
-    [Arguments(RuntimeCascade.None, false)]
-    public async Task ACollectionOwnsItsChildrenWhenItSavesDeletesAndOrphanDeletesThem(
-        RuntimeCascade cascade,
-        bool owns
-    )
-    {
-        await Assert.That(CollectionOf(cascade, null).OwnsItsChildren).IsEqualTo(owns);
-    }
-
     [Test]
     [Arguments(RuntimeCascade.None, null, nameof(ChildOwnership.None))]
     [Arguments(RuntimeCascade.All, null, nameof(ChildOwnership.None))]
@@ -51,6 +36,16 @@ public sealed class ChildCollectionTests
         await Assert.That(collection.Ownership.ToString()).IsEqualTo(ownership);
         await Assert.That(collection.Name).IsEqualTo("Lines");
         await Assert.That(collection.ChildIdentity).IsEqualTo("Shop.OrderLine");
+    }
+
+    [Test]
+    public async Task OwningTheKeyRanksAboveOwningTheRowsAndThatAboveOwningNothing()
+    {
+        var ranked = new[] { ChildOwnership.Rows, ChildOwnership.RowsAndKey, ChildOwnership.None }
+            .OrderByDescending(ownership => ownership)
+            .Select(ownership => ownership.ToString());
+
+        await Assert.That(string.Join(" > ", ranked)).IsEqualTo("RowsAndKey > Rows > None");
     }
 
     private static CollectionMap CollectionOf(RuntimeCascade cascade, string? keyColumn) =>

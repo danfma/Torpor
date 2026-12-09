@@ -21,7 +21,7 @@ internal static class RepositoryEmitter
 
         foreach (var forwarder in repository.Forwarders)
         {
-            WriteForwarder(code, forwarder);
+            WriteForwarder(code, repository, forwarder);
         }
 
         foreach (var query in repository.Queries)
@@ -56,16 +56,27 @@ internal static class RepositoryEmitter
         );
     }
 
-    /// <summary>The constructor the context calls, and the session it gives.</summary>
+    /// <summary>
+    /// The field that holds the session, which every generated body goes through, the constructor
+    /// the context calls, and the property that gives the session, unless a query took its name.
+    /// </summary>
     private static void WriteSession(CodeWriter code, BoundRepository repository)
     {
-        var property = ContextNames.SessionProperty;
+        var field = repository.SessionField;
 
+        code.Line(GeneratedSyntax.Attribute);
+        code.Line($"private readonly {ContextNames.Session} {field};");
+        code.Line();
         code.Line(GeneratedSyntax.Attribute);
 
         code.Line(
-            $"internal {GeneratedSyntax.Identifier(repository.ClassName)}({ContextNames.Session} session) => this.{property} = session;"
+            $"internal {GeneratedSyntax.Identifier(repository.ClassName)}({ContextNames.Session} session) => this.{field} = session;"
         );
+
+        if (!repository.HasSessionProperty)
+        {
+            return;
+        }
 
         code.Line();
 
@@ -74,11 +85,15 @@ internal static class RepositoryEmitter
         );
 
         code.Line(GeneratedSyntax.Attribute);
-        code.Line($"public {ContextNames.Session} {property} {{ get; }}");
+        code.Line($"public {ContextNames.Session} {ContextNames.SessionProperty} => this.{field};");
     }
 
     /// <summary>A forwarder: the session member of its name, closed over its type arguments, given its parameters in order.</summary>
-    private static void WriteForwarder(CodeWriter code, Forwarder forwarder)
+    private static void WriteForwarder(
+        CodeWriter code,
+        BoundRepository repository,
+        Forwarder forwarder
+    )
     {
         var parameters = forwarder.Parameters.Select(parameter =>
             $"{parameter.Type} {parameter.Name}{(parameter.IsOptional ? " = default" : "")}"
@@ -95,8 +110,6 @@ internal static class RepositoryEmitter
             $"public {forwarder.ReturnType} {forwarder.Name}({string.Join(", ", parameters)}) =>"
         );
 
-        code.Line(
-            $"    this.{ContextNames.SessionProperty}.{closed}({string.Join(", ", arguments)});"
-        );
+        code.Line($"    this.{repository.SessionField}.{closed}({string.Join(", ", arguments)});");
     }
 }

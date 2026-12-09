@@ -77,3 +77,5 @@ TORP0080 | Torpor.Context | Error | The parameter matches no mapped member, or n
 TORP0081 | Torpor.Context | Error | The parameter's type does not compare with the member
 TORP0082 | Torpor.Context | Error | The member cannot be compared
 TORP0096 | Torpor.Context | Error | The name given to an aggregate's repository cannot be used
+TORP0097 | Torpor.Context | Info | The partial method is not read as a signature query
+TORP0098 | Torpor.Context | Error | The repository part is more accessible than what it exposes

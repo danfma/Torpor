@@ -90,7 +90,7 @@ internal static class ContextEmitter
         code.Line(GeneratedSyntax.Attribute);
 
         code.Line(
-            $"{repository.Accessibility} {type} {property} => this.{field} ??= new {type}(this.{ContextNames.SessionProperty});"
+            $"{repository.Accessibility} {type} {property} => this.{field} ??= new {type}(base.{ContextNames.SessionProperty});"
         );
     }
 }

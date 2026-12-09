@@ -23,6 +23,7 @@ internal static class ContextClassRules
         ContextClassProblem?
     >[] Rules =
     [
+        static (symbol, _) => symbol.IsRecord ? Problem(ContextClassProblemKind.Record) : null,
         static (symbol, cancellation) =>
             IsPartial(symbol, cancellation) ? null : Problem(ContextClassProblemKind.NotPartial),
         static (symbol, _) =>

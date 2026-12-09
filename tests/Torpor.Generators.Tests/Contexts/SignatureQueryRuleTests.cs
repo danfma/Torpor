@@ -1,3 +1,4 @@
+using System.Linq;
 using System.Threading.Tasks;
 
 namespace Torpor.Generators.Tests.Contexts;
@@ -34,8 +35,6 @@ public sealed class SignatureQueryRuleTests
         """[System.Runtime.InteropServices.LibraryImport("c")] internal static partial int getpid();""",
         "getpid"
     )]
-    [Arguments("[Logged] public partial void Changed(string colour);", "Changed")]
-    [Arguments("[Logged] public partial ValueTask<long> CountAll();", "CountAll")]
     [Arguments("""[Sql("SELECT 1")] public partial ValueTask<long> CountAll();""", "CountAll")]
     [Arguments("public static partial ValueTask<long> CountAll();", "CountAll")]
     [Arguments("public static partial Task<Order> Find<TMarker>(ref string colour);", "Find")]
@@ -84,8 +83,68 @@ public sealed class SignatureQueryRuleTests
 
         await Assert
             .That(ContextHarness.ImplementationOf(generated, "CountAll"))
-            .EndsWith("this.Query().CountAsync();");
+            .EndsWith("this._session.Query<global::Shop.Order>().CountAsync();");
 
         await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
+    }
+
+    [Test]
+    [Arguments("[Logged]", "Logged")]
+    [Arguments("""[System.ComponentModel.Description("every order")]""", "Description")]
+    [Arguments("[CLSCompliant(false)]", "CLSCompliant")]
+    public async Task AMethodLeftAsideForAnAttributeIsSaidSoOnTheAttributeAsInformation(
+        string attribute,
+        string named
+    )
+    {
+        var part = ContextSources.OrderRepositoryPart(
+            $"{attribute} public partial ValueTask<long> CountAll();"
+        );
+
+        var (run, _) = ContextHarness.Run(ContextSources.TradingSession, part, Logged);
+        var generated = ContextHarness.ContextSourceOf(run, "TradingSession");
+
+        var diagnostic = ContextHarness
+            .Reported(ContextSources.TradingSession, part, Logged)
+            .Single();
+
+        await Assert.That(diagnostic.Id).IsEqualTo("TORP0097");
+
+        await Assert
+            .That(diagnostic.Severity)
+            .IsEqualTo(Microsoft.CodeAnalysis.DiagnosticSeverity.Info);
+
+        await Assert
+            .That(diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture))
+            .IsEqualTo(
+                $"'CountAll' carries [{named}], so Torpor does not read it as a signature query; another generator must implement it, or the attribute must be removed"
+            );
+
+        await Assert
+            .That(ContextHarness.TextAt(diagnostic, ContextSources.TradingSession, part, Logged))
+            .IsEqualTo(attribute[1..^1]);
+
+        await Assert.That(ContextHarness.ImplementationOf(generated, "CountAll")).IsEqualTo("");
+    }
+
+    [Test]
+    public async Task AnAttributedMethodOutsideARepositoryIsNotMentioned()
+    {
+        var source = ContextSources.PersistenceFile(
+            """
+            [Aggregate(typeof(Order))]
+            public sealed partial class Ledger
+            {
+                [Logged] public partial ValueTask<long> CountAll();
+
+                private sealed partial class Notes
+                {
+                    [Logged] public partial ValueTask<long> CountAll();
+                }
+            }
+            """
+        );
+
+        await Assert.That(ContextHarness.Reported(source, Logged)).IsEmpty();
     }
 }

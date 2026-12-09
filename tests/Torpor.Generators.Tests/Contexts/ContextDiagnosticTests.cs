@@ -438,30 +438,132 @@ public sealed class ContextDiagnosticTests
     }
 
     [Test]
-    public async Task ARecordThatCarriesTheAttributeGetsNoContextAndNoDiagnostic()
+    [Arguments("public sealed partial record Ledger;")]
+    [Arguments("public sealed record Ledger(int Size);")]
+    public async Task ARecordIsRefused(string declaration)
     {
-        var source = ContextSources.PersistenceFile(
-            "[Aggregate(typeof(Order))]\npublic sealed partial record Ledger;"
-        );
+        var source = ContextSources.PersistenceFile($"[Aggregate(typeof(Order))]\n{declaration}");
 
         var (run, _) = ContextHarness.Run(source);
+        var diagnostic = ContextHarness.Reported(source).Single();
 
-        await Assert.That(ContextHarness.Reported(source)).IsEmpty();
+        await Assert.That(diagnostic.Id).IsEqualTo("TORP0072");
+        await Assert.That(MessageOf(diagnostic)).Contains(": it is a record; declare it as");
+        await Assert.That(ContextHarness.TextAt(diagnostic, source)).IsEqualTo("Ledger");
         await Assert.That(ContextHarness.ContextSourceOf(run, "Ledger")).IsEqualTo("");
     }
 
     [Test]
-    public async Task ANestedClassNamedAsARepositoryWithoutPartialMethodsIsTheUsersOwn()
+    [Arguments("public", "Memo", "the entity 'Memo'")]
+    [Arguments("protected internal", "Memo", "the entity 'Memo'")]
+    [Arguments("public", "Ticket", "the identifier 'Shop.Persistence.TicketId' of 'Ticket'")]
+    public async Task ARepositoryPartMoreVisibleThanWhatItExposesIsRefusedOnItsName(
+        string accessibility,
+        string entity,
+        string lessVisible
+    )
+    {
+        var source = VisibilitySource(
+            $$"""
+            [Aggregate(typeof({{entity}}))]
+            public partial class Ledger
+            {
+                {{accessibility}} sealed partial class {{entity}}Repository;
+            }
+            """
+        );
+
+        var (run, output) = ContextHarness.Run(source);
+        var diagnostic = ContextHarness.Reported(source).Single();
+
+        await Assert.That(diagnostic.Id).IsEqualTo("TORP0098");
+        await Assert.That(diagnostic.Severity).IsEqualTo(DiagnosticSeverity.Error);
+
+        await Assert
+            .That(MessageOf(diagnostic))
+            .IsEqualTo(
+                $"'Ledger.{entity}Repository' is declared {accessibility}, but its members expose {lessVisible}, which is less accessible; declare the part as internal"
+            );
+
+        await Assert
+            .That(ContextHarness.TextAt(diagnostic, source))
+            .IsEqualTo($"{entity}Repository");
+
+        await Assert
+            .That(ContextHarness.ContextSourceOf(run, "Ledger"))
+            .DoesNotContain($"class {entity}Repository");
+
+        await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
+    }
+
+    [Test]
+    [Arguments("public partial class Ledger", "internal")]
+    [Arguments("internal partial class Ledger", "public")]
+    [Arguments("public partial class Ledger", "private protected")]
+    public async Task ARepositoryPartNoMoreVisibleThanWhatItExposesIsAccepted(
+        string context,
+        string accessibility
+    )
+    {
+        var source = VisibilitySource(
+            $$"""
+            [Aggregate(typeof(Memo))]
+            {{context}}
+            {
+                {{accessibility}} sealed partial class MemoRepository;
+            }
+            """
+        );
+
+        var (run, output) = ContextHarness.Run(source);
+
+        await Assert.That(ContextHarness.Reported(source)).IsEmpty();
+
+        await Assert
+            .That(ContextHarness.ContextSourceOf(run, "Ledger"))
+            .Contains("class MemoRepository");
+
+        await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
+    }
+
+    [Test]
+    public async Task ARepositoryPartWithoutAModifierIsPrivateAndSoIsItsProperty()
     {
         var source = ContextSources.PersistenceFile(
             """
             [Aggregate(typeof(Order))]
             public sealed partial class Ledger
             {
-                public sealed class PersonRepository
-                {
-                    public long CountAll() => 0;
-                }
+                sealed partial class OrderRepository;
+
+                public OrderRepository? Exposed => null;
+            }
+            """
+        );
+
+        var (run, output) = ContextHarness.Run(source);
+
+        // What the user wrote: a nested class without a modifier is private. Nothing is reported;
+        // the property is private with it, and the user's own public use of the class is what the
+        // compiler refuses.
+        await Assert.That(ContextHarness.Reported(source)).IsEmpty();
+
+        await Assert
+            .That(ContextHarness.ContextSourceOf(run, "Ledger"))
+            .Contains("private OrderRepository Orders => ");
+
+        await Assert.That(ContextHarness.ErrorsOf(output)).Contains("CS0053");
+    }
+
+    [Test]
+    public async Task AMemberOfTheContextNamedSessionDoesNotReachTheGeneratedBodies()
+    {
+        var source = ContextSources.PersistenceFile(
+            """
+            [Aggregate(typeof(Order))]
+            public sealed partial class Ledger
+            {
+                public new int Session => 1;
             }
             """
         );
@@ -471,6 +573,75 @@ public sealed class ContextDiagnosticTests
         await Assert.That(ContextHarness.Reported(source)).IsEmpty();
         await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
     }
+
+    [Test]
+    public async Task AMemberOfARepositoryPartNamedAsTheSessionFieldDoesNotClashWithIt()
+    {
+        var part = ContextSources.OrderRepositoryPart(
+            """
+            private int _session = 1;
+
+            public int Twice => _session * 2;
+
+            public partial ValueTask<long> CountAll();
+            """
+        );
+
+        var (run, output) = ContextHarness.Run(ContextSources.TradingSession, part);
+
+        await Assert.That(ContextHarness.Reported(ContextSources.TradingSession, part)).IsEmpty();
+
+        await Assert
+            .That(ContextHarness.ContextSourceOf(run, "TradingSession"))
+            .Contains("private readonly global::Torpor.Sessions.ISession _session2;");
+
+        await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
+    }
+
+    /// <summary>The declarations, with an internal entity and a public entity whose identifier is internal.</summary>
+    private static string VisibilitySource(string declarations) =>
+        ContextSources.PersistenceFile(
+            $$"""
+            internal sealed class Memo
+            {
+                private int _id;
+            }
+
+            internal sealed class MemoMapping : Torpor.Mapping.ClassMapping<Memo>
+            {
+                public MemoMapping()
+                {
+                    Table("memos");
+                    Id<int>("_id");
+                }
+            }
+
+            internal readonly record struct TicketId(int Value);
+
+            internal sealed class TicketIdConverter : Torpor.Conversion.IValueConverter<TicketId, int>
+            {
+                public static int ToProvider(TicketId value) => value.Value;
+
+                public static TicketId FromProvider(int value) => new(value);
+            }
+
+            public sealed class Ticket
+            {
+                private TicketId _id;
+            }
+
+            internal sealed class TicketMapping : Torpor.Mapping.ClassMapping<Ticket>
+            {
+                public TicketMapping()
+                {
+                    Table("tickets");
+                    Id<TicketId>("_id").ConvertedBy<TicketIdConverter, int>();
+                }
+            }
+
+            {{declarations}}
+            """
+        );
 
     private static string ChildSession(string child) =>
         ContextSources.PersistenceFile(

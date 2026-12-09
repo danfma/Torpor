@@ -55,7 +55,8 @@ internal static class ContextBinder
             }
         }
 
-        findings.AddRange(RepositoriesWithoutAggregate(declaration));
+        findings.AddRange(RepositoryRules.WithoutAggregate(declaration));
+        findings.AddRange(RepositoryRules.SetAside(declaration));
 
         findings.AddRange(
             repositories
@@ -67,52 +68,10 @@ internal static class ContextBinder
     }
 
     /// <summary>
-    /// TORP0076: a nested class named as a repository, with queries, that is the repository of no
-    /// aggregate. When the entity it is named after is listed, its repository has another name,
-    /// and the message says which.
-    /// </summary>
-    private static IEnumerable<ContextDiagnostic> RepositoriesWithoutAggregate(
-        ContextDeclaration declaration
-    )
-    {
-        var repositories = new HashSet<string>(
-            declaration.Aggregates.Select(aggregate => aggregate.RepositoryName)
-        );
-
-        return declaration
-            .Parts.Where(part => !repositories.Contains(part.Name))
-            .Select(part =>
-                ContextDiagnostic.Of(
-                    ContextDiagnostics.RepositoryWithoutAggregate,
-                    part.Class,
-                    declaration.Name,
-                    part.Name,
-                    WayOutOf(declaration, AggregateDeclaration.EntityNamedBy(part.Name))
-                )
-            );
-    }
-
-    /// <summary>What TORP0076 says of the entity a repository class is named after: where its repository is, or that it is not listed.</summary>
-    private static string WayOutOf(ContextDeclaration declaration, string entity)
-    {
-        var listed = declaration.Aggregates.FirstOrDefault(aggregate =>
-            aggregate.EntityName == entity
-        );
-
-        var aggregates = string.Join(
-            ", ",
-            declaration.Aggregates.Select(aggregate => aggregate.EntityDisplay)
-        );
-
-        return listed is null
-            ? $"'{entity}' is not an aggregate of '{declaration.Name}'; the aggregates are: {aggregates}; add [Aggregate(typeof({entity}))]"
-            : $"the repository of '{entity}' in '{declaration.Name}' is named '{listed.RepositoryName}'; declare the methods in '{listed.RepositoryName}'";
-    }
-
-    /// <summary>
     /// The repository of an accepted aggregate. A forwarder one of its queries declares again is
-    /// left out, so the query's refusal is the only error of the build; the child of a collection
-    /// that owns its key gets no <c>Add</c>.
+    /// left out, and so is the <c>Session</c> property when a query took its name, so the query's
+    /// refusal is the only error of the build; the child of a collection that owns its key gets
+    /// no <c>Add</c>.
     /// </summary>
     private static BoundRepository BindRepository(
         ContextSelection selection,
@@ -136,8 +95,25 @@ internal static class ContextBinder
             declaration.FieldName,
             entity,
             part?.Accessibility,
+            SessionFieldOf(part),
+            methods.All(method => method.Name != ContextNames.SessionProperty),
             [.. forwarders.Where(forwarder => !methods.Any(forwarder.IsRedeclaredBy))],
             [.. methods.Select(queries.Bind)]
         );
+    }
+
+    /// <summary>
+    /// The name of the private field that holds a repository's session: every generated body
+    /// goes through it, so it must be a name no member of the user's part has, whether a member
+    /// written by hand or a query the binder refuses.
+    /// </summary>
+    private static string SessionFieldOf(RepositoryPart? part)
+    {
+        var taken = new HashSet<string>(part?.MemberNames ?? default);
+
+        return Enumerable
+            .Range(1, int.MaxValue)
+            .Select(attempt => attempt == 1 ? "_session" : $"_session{attempt}")
+            .First(name => !taken.Contains(name));
     }
 }

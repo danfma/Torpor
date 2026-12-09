@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Linq;
@@ -48,7 +49,7 @@ public sealed class SignatureQueryDiagnosticTests
         string reason
     )
     {
-        var (diagnostics, source, output) = Run(declaration);
+        var (diagnostics, source) = Run(declaration);
         var diagnostic = diagnostics.Single();
 
         await Assert.That(diagnostic.Id).IsEqualTo("TORP0077");
@@ -63,8 +64,6 @@ public sealed class SignatureQueryDiagnosticTests
         await Assert
             .That(ContextHarness.ImplementationOf(source, "Tally"))
             .Contains(Refusal("Tally"));
-
-        await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
     }
 
     [Test]
@@ -80,7 +79,7 @@ public sealed class SignatureQueryDiagnosticTests
     {
         var declaration = $"public partial {type} Find(OrderStatus status);";
 
-        var (diagnostics, source, output) = Run(declaration);
+        var (diagnostics, source) = Run(declaration);
         var diagnostic = diagnostics.Single();
 
         await Assert.That(diagnostic.Id).IsEqualTo("TORP0078");
@@ -91,8 +90,6 @@ public sealed class SignatureQueryDiagnosticTests
         await Assert
             .That(ContextHarness.ImplementationOf(source, "Find"))
             .Contains(Refusal("Find"));
-
-        await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
     }
 
     [Test]
@@ -104,7 +101,7 @@ public sealed class SignatureQueryDiagnosticTests
             #nullable restore
             """;
 
-        var (diagnostics, source, output) = Run(declaration);
+        var (diagnostics, source) = Run(declaration);
         var diagnostic = diagnostics.Single();
 
         await Assert.That(diagnostic.Id).IsEqualTo("TORP0078");
@@ -120,8 +117,6 @@ public sealed class SignatureQueryDiagnosticTests
         await Assert
             .That(ContextHarness.ImplementationOf(source, "Find"))
             .Contains(Refusal("Find"));
-
-        await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
     }
 
     [Test]
@@ -133,15 +128,13 @@ public sealed class SignatureQueryDiagnosticTests
             #nullable restore
             """;
 
-        var (diagnostics, source, output) = Run(declaration);
+        var (diagnostics, source) = Run(declaration);
 
         await Assert.That(diagnostics).IsEmpty();
 
         await Assert
             .That(ContextHarness.ImplementationOf(source, "Find"))
             .Contains(".ListAsync();");
-
-        await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
     }
 
     [Test]
@@ -156,7 +149,7 @@ public sealed class SignatureQueryDiagnosticTests
     {
         var declaration = $"public partial {type} Find(OrderStatus status);";
 
-        var (diagnostics, source, output) = Run(declaration);
+        var (diagnostics, source) = Run(declaration);
         var diagnostic = diagnostics.Single();
 
         await Assert.That(diagnostic.Id).IsEqualTo("TORP0079");
@@ -171,8 +164,6 @@ public sealed class SignatureQueryDiagnosticTests
         await Assert
             .That(ContextHarness.ImplementationOf(source, "Find"))
             .Contains(Refusal("Find"));
-
-        await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
     }
 
     [Test]
@@ -186,7 +177,7 @@ public sealed class SignatureQueryDiagnosticTests
         var declaration = $"public partial ValueTask<long> Tally({parameter});";
         var name = parameter.Split(' ').Last();
 
-        var (diagnostics, source, output) = Run(declaration);
+        var (diagnostics, source) = Run(declaration);
         var diagnostic = diagnostics.Single();
 
         await Assert.That(diagnostic.Id).IsEqualTo("TORP0080");
@@ -203,8 +194,6 @@ public sealed class SignatureQueryDiagnosticTests
         await Assert
             .That(ContextHarness.ImplementationOf(source, "Tally"))
             .Contains(Refusal("Tally"));
-
-        await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
     }
 
     [Test]
@@ -213,7 +202,7 @@ public sealed class SignatureQueryDiagnosticTests
         const string declaration =
             "public partial ValueTask<long> Tally(OrderStatus status, OrderStatus Status);";
 
-        var (diagnostics, source, output) = Run(declaration);
+        var (diagnostics, source) = Run(declaration);
         var diagnostic = diagnostics.Single();
 
         await Assert.That(diagnostic.Id).IsEqualTo("TORP0080");
@@ -229,8 +218,6 @@ public sealed class SignatureQueryDiagnosticTests
         await Assert
             .That(ContextHarness.ImplementationOf(source, "Tally"))
             .Contains(Refusal("Tally"));
-
-        await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
     }
 
     [Test]
@@ -297,17 +284,13 @@ public sealed class SignatureQueryDiagnosticTests
         string parameter
     )
     {
-        var (diagnostics, source, output) = Run(
-            $"public partial ValueTask<long> Tally({parameter});"
-        );
+        var (diagnostics, source) = Run($"public partial ValueTask<long> Tally({parameter});");
 
         await Assert.That(diagnostics).IsEmpty();
 
         await Assert
             .That(ContextHarness.ImplementationOf(source, "Tally"))
             .Contains(".CountAsync();");
-
-        await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
     }
 
     [Test]
@@ -328,7 +311,7 @@ public sealed class SignatureQueryDiagnosticTests
         var declaration = $"public partial ValueTask<long> Tally({parameter});";
         var name = parameter.Split(' ').Last();
 
-        var (diagnostics, source, output) = Run(declaration);
+        var (diagnostics, source) = Run(declaration);
         var diagnostic = diagnostics.Single();
 
         await Assert.That(diagnostic.Id).IsEqualTo("TORP0081");
@@ -345,8 +328,6 @@ public sealed class SignatureQueryDiagnosticTests
         await Assert
             .That(ContextHarness.ImplementationOf(source, "Tally"))
             .Contains(Refusal("Tally"));
-
-        await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
     }
 
     [Test]
@@ -401,7 +382,11 @@ public sealed class SignatureQueryDiagnosticTests
         string member
     )
     {
-        var (diagnostics, source, output) = Run(declaration);
+        // The forwarder is left out, so the compiler has no second declaration to refuse; and a
+        // valid query beside it goes on working, since no body goes through the member taken.
+        var members = declaration + "\npublic partial ValueTask<long> CountEvery();";
+
+        var (diagnostics, source) = Run(members);
         var diagnostic = diagnostics.First(reported => reported.Id == "TORP0077");
         var name = member.Split('(')[0];
 
@@ -411,17 +396,18 @@ public sealed class SignatureQueryDiagnosticTests
                 $"'{name}' cannot be a repository query: it has the name and the parameters of the generated member '{member}'{QueryRule}"
             );
 
-        await Assert.That(TextAt(diagnostic, declaration)).IsEqualTo(name);
+        await Assert.That(TextAt(diagnostic, members)).IsEqualTo(name);
         await Assert.That(source).Contains(Refusal(name));
 
-        // The forwarder is left out, so the compiler has no second declaration to refuse.
-        await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
+        await Assert
+            .That(ContextHarness.ImplementationOf(source, "CountEvery"))
+            .Contains(".CountAsync();");
     }
 
     [Test]
     public async Task AMethodOfAGeneratedMembersNameAndOtherParametersIsAQuery()
     {
-        var (diagnostics, source, output) = Run(
+        var (diagnostics, source) = Run(
             "public partial ValueTask<Order?> Get(OrderNumber number);"
         );
 
@@ -430,9 +416,7 @@ public sealed class SignatureQueryDiagnosticTests
 
         await Assert
             .That(source)
-            .Contains("this.Session.Get<global::Shop.Order, global::System.Guid>(id);");
-
-        await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
+            .Contains("this._session.Get<global::Shop.Order, global::System.Guid>(id);");
     }
 
     [Test]
@@ -440,7 +424,7 @@ public sealed class SignatureQueryDiagnosticTests
     {
         const string declaration = "public partial ValueTask<long> Session();";
 
-        var (diagnostics, _, _) = Run(declaration);
+        var (diagnostics, _) = Run(declaration);
         var diagnostic = diagnostics.Single();
 
         await Assert.That(diagnostic.Id).IsEqualTo("TORP0077");
@@ -457,30 +441,30 @@ public sealed class SignatureQueryDiagnosticTests
     [Test]
     public async Task TheProblemsOfOneMethodAccumulate()
     {
-        var (diagnostics, _, output) = Run(
+        var (diagnostics, _) = Run(
             "public partial Task<Order> Find<TMarker>(string colour, long? quantity, CancellationToken cancellationToken);"
         );
 
         await Assert
             .That(string.Join(",", diagnostics.Select(diagnostic => diagnostic.Id)))
             .IsEqualTo("TORP0077,TORP0078,TORP0080,TORP0081");
-
-        await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
     }
 
     [Test]
     public async Task APartialMethodThatStatesNoAccessibilityIsNotAQuery()
     {
-        var (diagnostics, source, output) = Run("partial void Changed(string colour);");
+        var (diagnostics, source) = Run("partial void Changed(string colour);");
 
         await Assert.That(diagnostics).IsEmpty();
         await Assert.That(ContextHarness.ImplementationOf(source, "Changed")).IsEqualTo("");
-        await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
     }
 
-    private static (ImmutableArray<Diagnostic> Diagnostics, string Source, Compilation Output) Run(
-        string members
-    )
+    /// <summary>
+    /// Generates the members in the order repository of the trading context. A refusal must leave
+    /// the Torpor error as the only one of the build, so a run whose output does not compile fails
+    /// here, for every test of the class.
+    /// </summary>
+    private static (ImmutableArray<Diagnostic> Diagnostics, string Source) Run(string members)
     {
         var (source, output) = ContextHarness.RunOrderRepository(members);
 
@@ -489,7 +473,9 @@ public sealed class SignatureQueryDiagnosticTests
             ContextSources.OrderRepositoryPart(members)
         );
 
-        return (diagnostics, source, output);
+        return ContextHarness.ErrorsOf(output) is { Length: > 0 } errors
+            ? throw new InvalidOperationException($"The output does not compile:\n{errors}")
+            : (diagnostics, source);
     }
 
     private static string TextAt(Diagnostic diagnostic, string members) =>

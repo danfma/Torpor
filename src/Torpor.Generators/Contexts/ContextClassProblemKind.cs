@@ -6,6 +6,7 @@ namespace Torpor.Generators.Contexts;
 /// </summary>
 internal enum ContextClassProblemKind
 {
+    Record,
     NotPartial,
     FileLocal,
     Static,

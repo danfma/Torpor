@@ -27,6 +27,7 @@ internal static class AggregateRules
             SharedMember(context, aggregate.Declaration, accepted),
         static (context, aggregate, accepted) =>
             SameEntity(context, aggregate.Declaration, accepted),
+        static (context, aggregate, _) => RepositoryRules.TooVisible(context, aggregate),
     ];
 
     /// <summary>Why the aggregate gets no repository, or <see langword="null"/> when it gets one.</summary>

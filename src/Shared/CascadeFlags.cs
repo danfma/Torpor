@@ -23,6 +23,6 @@ internal static class CascadeFlags
     /// </summary>
     public const int Owning = Persist | Remove | DeleteOrphans;
 
-    /// <summary>Every flag there is: a cascade with a bit outside these is not one. Today no flag exists outside the owning cascade.</summary>
-    public const int Defined = Owning;
+    /// <summary>Every flag there is: a cascade with a bit outside these is not one.</summary>
+    public const int Defined = Persist | Remove | DeleteOrphans;
 }

@@ -43,7 +43,7 @@ internal static class ContextPipeline
         var declarations = context
             .SyntaxProvider.ForAttributeWithMetadataName(
                 ContextNames.AggregateAttribute,
-                static (node, _) => node is ClassDeclarationSyntax,
+                static (node, _) => node is ClassDeclarationSyntax or RecordDeclarationSyntax,
                 ContextReader.Read
             )
             .WithTrackingName(ReadStep)

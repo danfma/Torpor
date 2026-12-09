@@ -23,6 +23,7 @@ internal static class ContextClassReasons
             ContextClassProblemKind.PrimaryConstructor => "it declares a primary constructor",
             ContextClassProblemKind.ConstructorTakingTheSession =>
                 "it declares a constructor taking ISession",
+            ContextClassProblemKind.Record => "it is a record",
             _ => "a rule of a session context is broken",
         };
 }

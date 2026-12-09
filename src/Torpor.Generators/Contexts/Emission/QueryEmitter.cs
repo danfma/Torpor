@@ -39,20 +39,29 @@ internal static class QueryEmitter
         var isAwaited = plan.Shape is ReturnShape.Single or ReturnShape.Exists;
 
         code.Line($"{modifiers}{(isAwaited ? "async " : "")}partial {method.Signature} =>");
-        code.Lines(BodyOf(plan, repository.Entity, name).Select(line => "    " + line));
+        code.Lines(BodyOf(plan, repository, name).Select(line => "    " + line));
     }
 
+    /// <summary>
+    /// The criteria calls of a plan. They start from the repository's own session field and not
+    /// from its <c>Query()</c>: a query the binder refused, or a member the user wrote, may have
+    /// taken that name.
+    /// </summary>
     private static IEnumerable<string> BodyOf(
         SignatureQuery plan,
-        ContextEntity entity,
+        BoundRepository repository,
         string name
     )
     {
+        var entity = repository.Entity;
+
         var filters = plan.Filters.Select(filter =>
             $".Where({entity.ColumnsType}.{filter.Column}.Eq(@{filter.Parameter}))"
         );
 
-        var criteria = "this.Query()" + string.Concat(filters);
+        var criteria =
+            $"this.{repository.SessionField}.Query<{entity.Type}>()" + string.Concat(filters);
+
         var token = plan.CancellationToken is { } parameter ? "@" + parameter : "";
 
         var noRow = GeneratedSyntax.Literal(

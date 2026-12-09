@@ -20,6 +20,8 @@ namespace Torpor.Generators.Contexts.Reading;
 /// </summary>
 internal static class ContextReader
 {
+    private const string AttributeSuffix = "Attribute";
+
     private static readonly SymbolDisplayFormat ContainerFormat = new(
         genericsOptions: SymbolDisplayGenericsOptions.IncludeTypeParameters,
         miscellaneousOptions: SymbolDisplayMiscellaneousOptions.EscapeKeywordIdentifiers
@@ -37,7 +39,7 @@ internal static class ContextReader
     {
         if (
             context.TargetSymbol is not INamedTypeSymbol symbol
-            || context.TargetNode is not ClassDeclarationSyntax declaration
+            || context.TargetNode is not TypeDeclarationSyntax declaration
         )
         {
             return null;
@@ -62,6 +64,7 @@ internal static class ContextReader
             EquatableArray.From(ContextClassRules.ContainersOf(symbol).Select(HeaderOf)),
             symbol.Name,
             ContextHintName.Of(symbol),
+            ContextClassRules.ContainersOf(symbol).Append(symbol).All(IsVisibleOutsideItsAssembly),
             ContextClassRules.ProblemOf(symbol, cancellation),
             SourceAnchor.Of(declaration.Identifier),
             EquatableArray.From(aggregates),
@@ -196,7 +199,11 @@ internal static class ContextReader
                 nested.Name,
                 SyntaxFacts.GetText(nested.DeclaredAccessibility),
                 SourceAnchor.Of(first.Identifier),
-                EquatableArray.From(methods)
+                EquatableArray.From(methods),
+                EquatableArray.From(SetAsideOf(nested, cancellation)),
+                EquatableArray.From(
+                    nested.MemberNames.OrderBy(name => name, StringComparer.Ordinal)
+                )
             );
         }
     }
@@ -207,40 +214,98 @@ internal static class ContextReader
         CancellationToken cancellation
     ) =>
         [
-            .. type.GetMembers()
-                .OfType<IMethodSymbol>()
-                .Where(method =>
-                    method is { IsPartialDefinition: true, PartialImplementationPart: null }
-                )
-                .Select(method =>
-                    (
-                        Method: method,
-                        Syntax: DeclarationsOf(method, cancellation)
-                            .OfType<MethodDeclarationSyntax>()
-                            .FirstOrDefault()
-                    )
-                )
-                .Where(query => query.Syntax is not null && IsAQuery(query.Method, query.Syntax))
-                .OrderBy(query => query.Syntax!.SyntaxTree.FilePath, StringComparer.Ordinal)
-                .ThenBy(query => query.Syntax!.SpanStart)
-                .Select(query => QueryMethodReader.Read(query.Method, query.Syntax!)),
+            .. CandidatesOf(type, cancellation)
+                .Where(candidate => candidate.Method.GetAttributes().All(IsInert))
+                .Select(candidate => QueryMethodReader.Read(candidate.Method, candidate.Syntax)),
         ];
 
     /// <summary>
-    /// Whether a partial method without an implementation is the generator's to implement
-    /// (ADR-0023, Decision 4): an instance method that states its accessibility, carries no
-    /// attribute but an inert one, and has a signature the compiler binds. Anything else gets no
-    /// diagnostic and no body from here: a method without accessibility needs no implementation,
-    /// a static one or one with any other attribute is another generator's or a later slice's
-    /// (<c>[GeneratedRegex]</c>, <c>[LibraryImport]</c>, <c>[LoggerMessage]</c>), and a signature
-    /// that does not bind is the compiler's to report.
+    /// The partial methods of a class that would be signature queries but for an attribute that
+    /// is not inert and that the compiler found: each with the first such attribute. A method
+    /// whose only other attributes are names the compiler could not find is left to the compiler.
     /// </summary>
-    private static bool IsAQuery(IMethodSymbol method, MethodDeclarationSyntax syntax) =>
-        !method.IsStatic
-        && syntax.Modifiers.Any(modifier => SyntaxFacts.IsAccessibilityModifier(modifier.Kind()))
-        && method.GetAttributes().All(IsInert)
-        && Binds(method.ReturnType)
-        && method.Parameters.All(parameter => parameter.Name.Length > 0 && Binds(parameter.Type));
+    private static List<SetAsideMethod> SetAsideOf(
+        INamedTypeSymbol type,
+        CancellationToken cancellation
+    ) =>
+        [
+            .. CandidatesOf(type, cancellation)
+                .Select(candidate =>
+                    (
+                        candidate.Method,
+                        Attribute: candidate
+                            .Method.GetAttributes()
+                            .FirstOrDefault(attribute =>
+                                !IsInert(attribute)
+                                && attribute.AttributeClass is { TypeKind: not TypeKind.Error }
+                                && attribute.ApplicationSyntaxReference is not null
+                            )
+                    )
+                )
+                .Where(candidate => candidate.Attribute is not null)
+                .Select(candidate => new SetAsideMethod(
+                    candidate.Method.Name,
+                    NameOf(candidate.Attribute!.AttributeClass!),
+                    SourceAnchor.Of(
+                        candidate.Attribute.ApplicationSyntaxReference!.GetSyntax(cancellation)
+                    )
+                )),
+        ];
+
+    /// <summary>
+    /// The partial methods without an implementation that the generator could implement
+    /// (ADR-0023, Decision 4), in source order: instance methods that state their accessibility
+    /// and whose signature the compiler binds. A method without accessibility needs no
+    /// implementation, a static one is never a query, and a signature that does not bind is the
+    /// compiler's to report. Whether one is a query is then a matter of its attributes: with none
+    /// but inert ones it is; any other hands it to another generator or to a later slice
+    /// (<c>[GeneratedRegex]</c>, <c>[LibraryImport]</c>, <c>[LoggerMessage]</c>).
+    /// </summary>
+    private static IEnumerable<(IMethodSymbol Method, MethodDeclarationSyntax Syntax)> CandidatesOf(
+        INamedTypeSymbol type,
+        CancellationToken cancellation
+    ) =>
+        type.GetMembers()
+            .OfType<IMethodSymbol>()
+            .Where(method =>
+                method
+                    is {
+                        IsPartialDefinition: true,
+                        PartialImplementationPart: null,
+                        IsStatic: false
+                    }
+            )
+            .SelectMany(method =>
+                DeclarationsOf(method, cancellation)
+                    .OfType<MethodDeclarationSyntax>()
+                    .Take(1)
+                    .Select(syntax => (Method: method, Syntax: syntax))
+            )
+            .Where(candidate =>
+                candidate.Syntax.Modifiers.Any(modifier =>
+                    SyntaxFacts.IsAccessibilityModifier(modifier.Kind())
+                )
+                && Binds(candidate.Method.ReturnType)
+                && candidate.Method.Parameters.All(parameter =>
+                    parameter.Name.Length > 0 && Binds(parameter.Type)
+                )
+            )
+            .OrderBy(candidate => candidate.Syntax.SyntaxTree.FilePath, StringComparer.Ordinal)
+            .ThenBy(candidate => candidate.Syntax.SpanStart);
+
+    /// <summary>An attribute as it is usually written: its class name without the <c>Attribute</c> suffix.</summary>
+    private static string NameOf(INamedTypeSymbol attribute) =>
+        attribute.Name.EndsWith(AttributeSuffix, StringComparison.Ordinal)
+        && attribute.Name.Length > AttributeSuffix.Length
+            ? attribute.Name.Substring(0, attribute.Name.Length - AttributeSuffix.Length)
+            : attribute.Name;
+
+    /// <summary>Whether a type can be named from another assembly, as far as its own declaration says.</summary>
+    private static bool IsVisibleOutsideItsAssembly(INamedTypeSymbol type) =>
+        type.DeclaredAccessibility
+            is Accessibility.Public
+                or Accessibility.Protected
+                or Accessibility.ProtectedOrInternal;
 
     /// <summary>Whether an attribute says nothing of who implements the method it is on.</summary>
     private static bool IsInert(AttributeData attribute)

@@ -73,7 +73,7 @@ public sealed class UnfinishedSourceTests
         await Assert
             .That(generated)
             .Contains(
-                "public CustomerRepository Customers => this._customers ??= new CustomerRepository(this.Session);"
+                "public CustomerRepository Customers => this._customers ??= new CustomerRepository(base.Session);"
             );
 
         await Assert.That(MappingsAreGenerated(run)).IsTrue();
