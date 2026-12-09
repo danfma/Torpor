@@ -67,6 +67,17 @@ public sealed class EntityCriteriaColumnsTests
     }
 
     [Test]
+    public async Task MappingVisibilityParticipatesInValueEqualityAndDescriptorVisibility()
+    {
+        var map = OrderMap() with { MappingIsPublic = true };
+        var hidden = map with { MappingIsPublic = false };
+
+        await Assert.That(map.CriteriaIsPublic).IsTrue();
+        await Assert.That(hidden.CriteriaIsPublic).IsFalse();
+        await Assert.That(map.Equals(hidden)).IsFalse();
+    }
+
+    [Test]
     public async Task IdentifierVisibilityFollowsItsMappedValueType()
     {
         var map = OrderMap();

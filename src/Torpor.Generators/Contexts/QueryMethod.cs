@@ -15,5 +15,7 @@ internal sealed record QueryMethod(
     bool ReturnsByReference,
     QueryReturn Return,
     EquatableArray<QueryParameter> Parameters,
-    SourceAnchor Identifier
+    SourceAnchor Identifier,
+    string Kind,
+    string Accessibility
 );

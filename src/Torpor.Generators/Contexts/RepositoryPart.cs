@@ -12,6 +12,10 @@ internal sealed record RepositoryPart(
     string Accessibility,
     SourceAnchor Class,
     EquatableArray<QueryMethod> Methods,
-    EquatableArray<SetAsideMethod> SetAside,
-    EquatableArray<string> MemberNames
+    EquatableArray<PipelineDiagnostic> SetAside,
+    EquatableArray<RepositoryMember> Members,
+    string? ShapeProblem,
+    bool IsVisibleOutsideItsAssembly,
+    bool CanTakeImplementations,
+    bool IsRecord
 );

@@ -22,10 +22,7 @@ internal static class AssociationsEmitter
             code.Line($"namespace {map.Namespace};");
         }
 
-        var visibility =
-            map.EntityIsPublic && map.Collections.All(collection => collection.ChildIsPublic)
-                ? "public"
-                : "internal";
+        var visibility = map.AssociationsArePublic ? "public" : "internal";
 
         code.Line(
             "/// <summary>Generated association descriptors, for query-level fetch.</summary>"

@@ -30,7 +30,12 @@ internal sealed record ContextSelection(
         }
 
         var aggregates = declaration.Aggregates.Select(aggregate =>
-            AggregateOf(aggregate, byIdentity, known)
+            AggregateOf(
+                aggregate,
+                declaration.Parts.FirstOrDefault(part => part.Name == aggregate.RepositoryName),
+                byIdentity,
+                known
+            )
         );
 
         var mappedRows = declaration
@@ -51,13 +56,14 @@ internal sealed record ContextSelection(
     /// <summary>An aggregate with its entity as the mappings know it, and the collection that owns that entity.</summary>
     private static SelectedAggregate AggregateOf(
         AggregateDeclaration aggregate,
+        RepositoryPart? part,
         Dictionary<string, KnownEntity> byIdentity,
         EquatableArray<KnownEntity> known
     )
     {
         if (!byIdentity.TryGetValue(aggregate.EntityIdentity, out var entity))
         {
-            return SelectedAggregate.Unmapped(aggregate);
+            return SelectedAggregate.Unmapped(aggregate, part);
         }
 
         var owner = known
@@ -80,6 +86,6 @@ internal sealed record ContextSelection(
             .ThenBy(owner => owner.Collection, StringComparer.Ordinal)
             .FirstOrDefault();
 
-        return new SelectedAggregate(aggregate, true, entity.Entity, owner);
+        return new SelectedAggregate(aggregate, true, entity.Entity, owner, part);
     }
 }

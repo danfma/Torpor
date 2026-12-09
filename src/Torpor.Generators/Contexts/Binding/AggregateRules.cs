@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Torpor.Generators.Pipeline;
 
 namespace Torpor.Generators.Contexts.Binding;
 
@@ -15,38 +16,39 @@ internal static class AggregateRules
         ContextDeclaration,
         SelectedAggregate,
         IReadOnlyList<AggregateDeclaration>,
-        ContextDiagnostic?
+        RepositorySurface,
+        PipelineDiagnostic?
     >[] Rules =
     [
-        static (context, aggregate, _) => Unmapped(context, aggregate),
-        static (context, aggregate, _) =>
-            NameCheck.OfProperty(context, aggregate.Declaration).Refusal(),
-        static (context, aggregate, _) =>
-            NameCheck.OfRepository(context, aggregate.Declaration).Refusal(),
-        static (context, aggregate, accepted) =>
+        static (context, aggregate, _, _) => Unmapped(context, aggregate),
+        static (context, aggregate, _, surface) =>
+            new NameCheck(context, aggregate, surface, IsProperty: true).Refusal(),
+        static (context, aggregate, _, surface) =>
+            new NameCheck(context, aggregate, surface, IsProperty: false).Refusal(),
+        static (context, aggregate, accepted, _) =>
             SharedMember(context, aggregate.Declaration, accepted),
-        static (context, aggregate, accepted) =>
+        static (context, aggregate, accepted, _) =>
             SameEntity(context, aggregate.Declaration, accepted),
-        static (context, aggregate, _) => RepositoryRules.TooVisible(context, aggregate),
     ];
 
-    /// <summary>Why the aggregate gets no repository, or <see langword="null"/> when it gets one.</summary>
-    public static ContextDiagnostic? RefusalOf(
+    /// <summary>Why an aggregate cannot reserve its entity and member names, or <see langword="null"/>.</summary>
+    public static PipelineDiagnostic? RefusalOf(
         ContextDeclaration context,
         SelectedAggregate aggregate,
-        IReadOnlyList<AggregateDeclaration> accepted
+        IReadOnlyList<AggregateDeclaration> accepted,
+        RepositorySurface surface
     ) =>
         Rules
-            .Select(rule => rule(context, aggregate, accepted))
+            .Select(rule => rule(context, aggregate, accepted, surface))
             .FirstOrDefault(refusal => refusal is not null);
 
     /// <summary>TORP0075: the aggregate is accepted, and is a child of a collection that owns its children.</summary>
-    public static ContextDiagnostic? OwnershipWarningOf(
+    public static PipelineDiagnostic? OwnershipWarningOf(
         ContextDeclaration context,
         SelectedAggregate aggregate
     ) =>
         aggregate.Owner is { } owner
-            ? ContextDiagnostic.Of(
+            ? PipelineDiagnostic.Of(
                 ContextDiagnostics.ChildListedAsAggregate,
                 aggregate.Declaration.Attribute,
                 aggregate.Declaration.EntityDisplay,
@@ -57,13 +59,13 @@ internal static class AggregateRules
             : null;
 
     /// <summary>TORP0073: the entity has no mapping in the compilation.</summary>
-    private static ContextDiagnostic? Unmapped(
+    private static PipelineDiagnostic? Unmapped(
         ContextDeclaration context,
         SelectedAggregate aggregate
     ) =>
         aggregate.IsMapped
             ? null
-            : ContextDiagnostic.Of(
+            : PipelineDiagnostic.Of(
                 ContextDiagnostics.UnmappedAggregate,
                 aggregate.Declaration.Attribute,
                 aggregate.Declaration.EntityDisplay,
@@ -71,7 +73,7 @@ internal static class AggregateRules
             );
 
     /// <summary>TORP0074: an aggregate accepted before produces a member of the same name.</summary>
-    private static ContextDiagnostic? SharedMember(
+    private static PipelineDiagnostic? SharedMember(
         ContextDeclaration context,
         AggregateDeclaration aggregate,
         IReadOnlyList<AggregateDeclaration> accepted
@@ -87,7 +89,7 @@ internal static class AggregateRules
             .FirstOrDefault();
 
     /// <summary>TORP0074: the entity is already listed, under other names.</summary>
-    private static ContextDiagnostic? SameEntity(
+    private static PipelineDiagnostic? SameEntity(
         ContextDeclaration context,
         AggregateDeclaration aggregate,
         IReadOnlyList<AggregateDeclaration> accepted
@@ -101,13 +103,13 @@ internal static class AggregateRules
     private static string[] MembersOf(AggregateDeclaration aggregate) =>
         [aggregate.PropertyName, aggregate.RepositoryName, aggregate.FieldName];
 
-    private static ContextDiagnostic Clash(
+    private static PipelineDiagnostic Clash(
         ContextDeclaration context,
         AggregateDeclaration first,
         AggregateDeclaration second,
         string reason
     ) =>
-        ContextDiagnostic.Of(
+        PipelineDiagnostic.Of(
             ContextDiagnostics.DuplicateAggregateMember,
             second.Attribute,
             first.EntityDisplay,

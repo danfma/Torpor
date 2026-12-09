@@ -61,27 +61,6 @@ internal static class ContextNames
     public const string ListTypeName = "IList";
 
     /// <summary>
-    /// The namespaces whose attributes say nothing of who implements a partial method, their
-    /// nested namespaces included: debugging and code analysis, and JetBrains' annotations.
-    /// </summary>
-    public static readonly IReadOnlyCollection<string> InertNamespaces =
-    [
-        "System.Diagnostics",
-        "JetBrains.Annotations",
-    ];
-
-    /// <summary>
-    /// The attributes outside <see cref="InertNamespaces"/> that say nothing of who implements a
-    /// partial method, by metadata name.
-    /// </summary>
-    public static readonly IReadOnlyCollection<string> InertAttributes =
-    [
-        "System.ObsoleteAttribute",
-        "System.ComponentModel.EditorBrowsableAttribute",
-        "System.Runtime.CompilerServices.MethodImplAttribute",
-    ];
-
-    /// <summary>
     /// The members every context has before the generator adds any: those a class derived from
     /// <c>SessionContext</c> sees of it and of <see cref="object"/>. A repository cannot take one
     /// of these names. A copy of the runtime's, which a test holds against the runtime itself.

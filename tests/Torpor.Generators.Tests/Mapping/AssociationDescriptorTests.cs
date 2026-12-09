@@ -122,6 +122,24 @@ public sealed class AssociationDescriptorTests
     }
 
     [Test]
+    public async Task AnInternalMappingMakesBothDescriptorClassesInternal()
+    {
+        var mappings = Mappings.Replace(
+            "public sealed class ShelfMapping",
+            "internal sealed class ShelfMapping",
+            StringComparison.Ordinal
+        );
+
+        var (run, output) = Run(Domain, mappings);
+
+        var text = string.Join("\n", run.GeneratedTrees.Select(tree => tree.ToString()));
+
+        await Assert.That(text).Contains("internal static class ShelfColumns");
+        await Assert.That(text).Contains("internal static class ShelfAssociations");
+        await Assert.That(Problems(output)).IsEmpty();
+    }
+
+    [Test]
     public async Task AnInternalChildMakesTheClassInternal()
     {
         var domain = Domain

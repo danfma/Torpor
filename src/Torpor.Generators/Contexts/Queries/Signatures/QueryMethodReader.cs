@@ -2,10 +2,11 @@ using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Torpor.Generators.Contexts.Reading;
 using Torpor.Generators.Mapping.Reading;
 using Torpor.Generators.Pipeline;
 
-namespace Torpor.Generators.Contexts.Reading;
+namespace Torpor.Generators.Contexts.Queries.Signatures;
 
 /// <summary>
 /// Reads a partial method that is a signature query into a <see cref="QueryMethod"/>: how its
@@ -30,7 +31,11 @@ internal static class QueryMethodReader
             | SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier
     );
 
-    public static QueryMethod Read(IMethodSymbol method, MethodDeclarationSyntax syntax)
+    public static QueryMethod Read(
+        IMethodSymbol method,
+        MethodDeclarationSyntax syntax,
+        string kind
+    )
     {
         var modifiers = syntax
             .Modifiers.Where(modifier => !modifier.IsKind(SyntaxKind.PartialKeyword))
@@ -48,7 +53,9 @@ internal static class QueryMethodReader
             method.RefKind != RefKind.None,
             ReturnOf(method.ReturnType, syntax.ReturnType),
             EquatableArray.From(parameters),
-            SourceAnchor.Of(syntax.Identifier)
+            SourceAnchor.Of(syntax.Identifier),
+            kind,
+            SyntaxFacts.GetText(method.DeclaredAccessibility)
         );
     }
 
@@ -59,7 +66,7 @@ internal static class QueryMethodReader
         return new QueryParameter(
             parameter.Name,
             type,
-            ClrIdentity.KeyOf(parameter.Type),
+            OverloadIdentity.ParameterOf(parameter.Type, parameter.RefKind != RefKind.None),
             TypeDisplay.Readable(parameter.Type),
             type == ContextNames.CancellationToken,
             parameter.RefKind != RefKind.None,
