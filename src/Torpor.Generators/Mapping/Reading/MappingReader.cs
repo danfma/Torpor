@@ -1799,6 +1799,8 @@ internal sealed class MappingReader
             ? nullable.TypeArguments[0]
             : type;
 
+    // Every query-nameable column, comparable or not: a query names a non-comparable column (the
+    // generated version) to get its refusal, so its name must be unique too.
     private void ReportCriteriaNameConflicts(ClassDeclarationSyntax declaration, EntityMap map)
     {
         var names = new Dictionary<string, string>(StringComparer.Ordinal);

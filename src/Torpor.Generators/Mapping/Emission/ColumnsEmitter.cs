@@ -1,3 +1,4 @@
+using System;
 using Torpor.Generators.Emission;
 
 namespace Torpor.Generators.Mapping.Emission;
@@ -66,6 +67,6 @@ internal static class ColumnsEmitter
         {
             CriteriaDescriptor.Column => "Column",
             CriteriaDescriptor.TextColumn => "TextColumn",
-            _ => throw new global::System.ArgumentOutOfRangeException(nameof(descriptor)),
+            _ => throw new ArgumentOutOfRangeException(nameof(descriptor)),
         };
 }
