@@ -113,10 +113,18 @@ internal sealed class FakeDatabase(bool supportsBatches = false)
     {
         _returnedVersions.Clear();
         ReturnedFieldCount = 1;
+        ReturnedColumnIsText = false;
+        ReturnedValueIsNull = false;
     }
 
     /// <summary>Gets or sets the field count a returning write's reader reports; 1 unless a test says otherwise.</summary>
     public int ReturnedFieldCount { get; set; } = 1;
+
+    /// <summary>Gets or sets whether a returning write's column is text instead of the <c>uint</c> version.</summary>
+    public bool ReturnedColumnIsText { get; set; }
+
+    /// <summary>Gets or sets whether the value of a returning write's row is a database null.</summary>
+    public bool ReturnedValueIsNull { get; set; }
 
     /// <summary>Gets the number of write commands (<c>INSERT</c>, <c>UPDATE</c>, <c>DELETE</c>) run with <c>ExecuteNonQuery</c>.</summary>
     public int WriteNonQueries { get; private set; }
@@ -146,7 +154,13 @@ internal sealed class FakeDatabase(bool supportsBatches = false)
     {
         uint?[] sets = _returnedVersions.TryDequeue(out var version) ? [version] : [];
 
-        return new WriteReturningReader(sets, ReturnedFieldCount, affected);
+        return new WriteReturningReader(
+            sets,
+            ReturnedFieldCount,
+            affected,
+            ReturnedColumnIsText,
+            ReturnedValueIsNull
+        );
     }
 
     /// <summary>The reader of a batch: one result set for each returning command that has a scripted version.</summary>
@@ -162,7 +176,13 @@ internal sealed class FakeDatabase(bool supportsBatches = false)
             }
         }
 
-        return new WriteReturningReader([.. sets], ReturnedFieldCount, affected);
+        return new WriteReturningReader(
+            [.. sets],
+            ReturnedFieldCount,
+            affected,
+            ReturnedColumnIsText,
+            ReturnedValueIsNull
+        );
     }
 
     /// <summary>Whether a statement returns the generated version, which is what the fake reader serves.</summary>

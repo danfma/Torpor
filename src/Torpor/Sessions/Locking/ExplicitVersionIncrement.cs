@@ -27,11 +27,13 @@ namespace Torpor.Sessions.Locking;
 /// <para>
 /// Like <see cref="PessimisticLocks"/> it is a value created per call from the session's own parts,
 /// follows the same <see cref="LockTransactionRule"/> and runs its statement through
-/// <see cref="QueryCommand"/>. Each class of failure has one owner. A failed driver call tells the
-/// user's transaction through the <see cref="QueryCommand"/> reaction, as for every statement. What
-/// happens after the statement returned (the outcome cannot be taken, a stale row) is told here,
-/// around <see cref="EntityTracker{TEntity}.AcceptIncrement"/> alone. A failure before the driver
-/// call (preparing, opening the connection, a cancelled token) is a usage error and tells nothing:
+/// <see cref="QueryCommand"/>. Each class of failure has one owner. Everything from the driver's
+/// invocation to the outcome (the call, reading the result, closing the reader, disposing the
+/// command) is told by the <see cref="UserTransactionOnWriteFailure"/> reaction of
+/// <see cref="QueryCommand"/>, because the update may have written. What happens once the outcome is
+/// in hand (a stale row, a count or a result the provider got wrong) is told here, around
+/// <see cref="EntityTracker{TEntity}.AcceptIncrement"/> alone. A failure before the driver call
+/// (preparing, opening the connection, a cancelled token) is a usage error and tells nothing:
 /// nothing was sent.
 /// </para>
 /// </remarks>
@@ -248,6 +250,55 @@ internal readonly struct ExplicitVersionIncrement
         }
     }
 
+    /// <summary>
+    /// Runs the statement the way its kind of version answers: a generated version is read, a
+    /// counter's rows are counted. The reaction covers the whole statement: once the driver was
+    /// invoked, whatever fails (the call, reading the result, closing, disposing the command) tells
+    /// the user's transaction, because the update may have written.
+    /// </summary>
+    private IncrementOutcome Executed(QueryCommand statement, bool generated)
+    {
+        var reaction = new UserTransactionOnWriteFailure(_transactions);
+
+        if (generated)
+        {
+            return statement.Read<
+                IncrementOutcome,
+                ForcedVersionRow,
+                UserTransactionOnWriteFailure
+            >(default, reaction, CommandBehavior.SingleRow);
+        }
+
+        return IncrementOutcome.ByRows(statement.ExecuteNonQuery(reaction));
+    }
+
+    private async ValueTask<IncrementOutcome> ExecutedAsync(
+        QueryCommand statement,
+        bool generated,
+        CancellationToken cancellationToken
+    )
+    {
+        var reaction = new UserTransactionOnWriteFailure(_transactions);
+
+        if (generated)
+        {
+            return await statement
+                .ReadAsync<IncrementOutcome, ForcedVersionRow, UserTransactionOnWriteFailure>(
+                    default,
+                    reaction,
+                    CommandBehavior.SingleRow,
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
+        }
+
+        var affected = await statement
+            .ExecuteNonQueryAsync(reaction, cancellationToken)
+            .ConfigureAwait(false);
+
+        return IncrementOutcome.ByRows(affected);
+    }
+
     /// <summary>Prepares the version-only update of an entry, CPU only, and hands its command to the <see cref="QueryCommand"/> that executes and disposes it.</summary>
     private QueryCommand Statement<TEntity>(EntityTracker<TEntity> tracker, int index)
         where TEntity : class
@@ -259,44 +310,6 @@ internal readonly struct ExplicitVersionIncrement
         );
 
         return new QueryCommand(_connection, command, _transactions);
-    }
-
-    /// <summary>Runs the statement the way its kind of version answers: a generated version is read, a counter's rows are counted.</summary>
-    private static IncrementOutcome Executed(QueryCommand statement, bool generated)
-    {
-        if (generated)
-        {
-            return statement.Read<IncrementOutcome, ForcedVersionRow>(
-                default,
-                CommandBehavior.SingleRow
-            );
-        }
-
-        return IncrementOutcome.ByRows(statement.ExecuteNonQuery());
-    }
-
-    private static async ValueTask<IncrementOutcome> ExecutedAsync(
-        QueryCommand statement,
-        bool generated,
-        CancellationToken cancellationToken
-    )
-    {
-        if (generated)
-        {
-            return await statement
-                .ReadAsync<IncrementOutcome, ForcedVersionRow>(
-                    default,
-                    CommandBehavior.SingleRow,
-                    cancellationToken
-                )
-                .ConfigureAwait(false);
-        }
-
-        var affected = await statement
-            .ExecuteNonQueryAsync(cancellationToken)
-            .ConfigureAwait(false);
-
-        return IncrementOutcome.ByRows(affected);
     }
 
     /// <summary>Finds the instance the session tracks under an identifier: a miss is refused, a removed entity is <see langword="null"/>.</summary>
