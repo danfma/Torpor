@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Torpor.Generators.Mapping.Reading;
@@ -40,16 +41,19 @@ internal static class ReferenceResolver
         }
 
         var rejected = new HashSet<string>(entities.Rejected);
+        var owners = KeyOwners(known);
 
         var members = map
             .Members.Select(member =>
-                member.IsReference ? Resolved(member, map, known, rejected, diagnostics) : member
+                member.IsReference
+                    ? Resolved(member, map, known, owners, rejected, diagnostics)
+                    : member
             )
             .ToList();
 
         var collections = map
             .Collections.Select(collection =>
-                ResolvedCollection(collection, map, known, rejected, diagnostics)
+                ResolvedCollection(collection, map, known, owners, rejected, diagnostics)
             )
             .ToList();
 
@@ -73,6 +77,7 @@ internal static class ReferenceResolver
         MemberMap member,
         EntityMap map,
         Dictionary<string, ReferenceTarget> known,
+        Dictionary<string, List<string>> owners,
         HashSet<string> rejected,
         List<PipelineDiagnostic> diagnostics
     )
@@ -125,13 +130,13 @@ internal static class ReferenceResolver
             return null;
         }
 
-        if (Reaches(target.Identity, map.EntityIdentity, known))
+        if (Reaches(target.Identity, map.EntityIdentity, known, owners))
         {
             Report(
                 diagnostics,
                 MappingDiagnostics.ReferenceCycle,
                 reference,
-                member.FieldName,
+                $"reference '{member.FieldName}'",
                 map.EntityDisplayName,
                 reference.TargetDisplay
             );
@@ -160,6 +165,7 @@ internal static class ReferenceResolver
         CollectionMap collection,
         EntityMap map,
         Dictionary<string, ReferenceTarget> known,
+        Dictionary<string, List<string>> owners,
         HashSet<string> rejected,
         List<PipelineDiagnostic> diagnostics
     )
@@ -169,7 +175,7 @@ internal static class ReferenceResolver
             if (!rejected.Contains(collection.ChildIdentity))
             {
                 diagnostics.Add(
-                    new PipelineDiagnostic(
+                    PipelineDiagnostic.OfSpan(
                         MappingDiagnostics.CollectionChildNotMapped,
                         collection.Call,
                         EquatableArray.From([collection.FieldName, collection.ChildDisplay])
@@ -180,14 +186,17 @@ internal static class ReferenceResolver
             return null;
         }
 
-        var inverse = child.BackReferences.FirstOrDefault(back =>
-            back.FieldName == collection.InverseField && back.TargetIdentity == map.EntityIdentity
-        );
+        var inverse = collection.IsKeyOwning
+            ? null
+            : child.BackReferences.FirstOrDefault(back =>
+                back.FieldName == collection.InverseField
+                && back.TargetIdentity == map.EntityIdentity
+            );
 
         if (map.Tenant is null && child.IsTenantScoped)
         {
             diagnostics.Add(
-                new PipelineDiagnostic(
+                PipelineDiagnostic.OfSpan(
                     MappingDiagnostics.GlobalToTenantAssociation,
                     collection.Call,
                     EquatableArray.From([map.EntityDisplayName, child.Display])
@@ -197,15 +206,20 @@ internal static class ReferenceResolver
             return null;
         }
 
+        if (collection.IsKeyOwning)
+        {
+            return KeyOwningCollection(collection, map, child, known, owners, diagnostics);
+        }
+
         if (inverse is null)
         {
             diagnostics.Add(
-                new PipelineDiagnostic(
+                PipelineDiagnostic.OfSpan(
                     MappingDiagnostics.CollectionInverseNotAReference,
                     collection.Call,
                     EquatableArray.From([
                         collection.FieldName,
-                        collection.InverseField,
+                        collection.InverseField!,
                         collection.ChildDisplay,
                         map.EntityDisplayName,
                     ])
@@ -220,6 +234,124 @@ internal static class ReferenceResolver
             InverseColumn = inverse.ColumnName,
             BackReferenceType = inverse.LazyRefType,
         };
+    }
+
+    /// <summary>
+    /// A key-owning collection (ADR-0019) checked against its child: the key column is no column of
+    /// the child (TORP0006, TORP0026), the child has no other owner of its key (TORP0063) and the
+    /// collection closes no cycle (TORP0031). <see langword="null"/> when it is reported.
+    /// </summary>
+    private static CollectionMap? KeyOwningCollection(
+        CollectionMap collection,
+        EntityMap map,
+        ReferenceTarget child,
+        Dictionary<string, ReferenceTarget> known,
+        Dictionary<string, List<string>> owners,
+        List<PipelineDiagnostic> diagnostics
+    )
+    {
+        var key = collection.KeyColumn!;
+
+        // Ignoring case, unlike the neighbouring comparisons: a key that differs from a column only in
+        // case is TORP0026's, because query results are matched ignoring case.
+        if (
+            child.ColumnNames.FirstOrDefault(name =>
+                string.Equals(name, key, StringComparison.OrdinalIgnoreCase)
+            ) is
+            { } clash
+        )
+        {
+            diagnostics.Add(
+                clash == key
+                    ? PipelineDiagnostic.OfSpan(
+                        MappingDiagnostics.DuplicateColumn,
+                        collection.Call,
+                        EquatableArray.From([key])
+                    )
+                    : PipelineDiagnostic.OfSpan(
+                        MappingDiagnostics.ColumnsDifferOnlyInCase,
+                        collection.Call,
+                        EquatableArray.From([$"'{clash}', '{key}'"])
+                    )
+            );
+
+            return null;
+        }
+
+        if (SharedOwner(collection, map, child, known) is { } reason)
+        {
+            diagnostics.Add(
+                PipelineDiagnostic.OfSpan(
+                    MappingDiagnostics.CollectionKeyChildShared,
+                    collection.Call,
+                    EquatableArray.From([collection.FieldName, collection.ChildDisplay, reason])
+                )
+            );
+
+            return null;
+        }
+
+        if (Reaches(map.EntityIdentity, collection.ChildIdentity, known, owners))
+        {
+            diagnostics.Add(
+                PipelineDiagnostic.OfSpan(
+                    MappingDiagnostics.ReferenceCycle,
+                    collection.Call,
+                    EquatableArray.From([
+                        $"collection '{collection.FieldName}'",
+                        map.EntityDisplayName,
+                        collection.ChildDisplay,
+                    ])
+                )
+            );
+
+            return null;
+        }
+
+        return collection;
+    }
+
+    /// <summary>What makes a second member name the owner of the child's key, or <see langword="null"/>: a reference of the child to this entity, or another key-owning collection.</summary>
+    private static string? SharedOwner(
+        CollectionMap collection,
+        EntityMap map,
+        ReferenceTarget child,
+        Dictionary<string, ReferenceTarget> known
+    )
+    {
+        if (child.References.Contains(map.EntityIdentity))
+        {
+            return $"a many-to-one reference to '{map.EntityDisplayName}'";
+        }
+
+        var collections = known.Values.Sum(target =>
+            target.KeyedChildren.Count(identity => identity == collection.ChildIdentity)
+        );
+
+        return collections > 1 ? "the child of another key-owning collection" : null;
+    }
+
+    /// <summary>For each entity, the entities that own the key of a collection holding it, which it ranks above.</summary>
+    private static Dictionary<string, List<string>> KeyOwners(
+        Dictionary<string, ReferenceTarget> known
+    )
+    {
+        var owners = new Dictionary<string, List<string>>();
+
+        foreach (var target in known.Values)
+        {
+            foreach (var child in target.KeyedChildren)
+            {
+                if (!owners.TryGetValue(child, out var list))
+                {
+                    owners[child] = list = [];
+                }
+
+                list.Add(target.Identity);
+            }
+        }
+
+        return owners;
     }
 
     /// <summary>
@@ -242,8 +374,13 @@ internal static class ReferenceResolver
         };
     }
 
-    /// <summary>Whether <paramref name="goal"/> is <paramref name="from"/> or is reachable through references.</summary>
-    private static bool Reaches(string from, string goal, Dictionary<string, ReferenceTarget> known)
+    /// <summary>Whether <paramref name="goal"/> is <paramref name="from"/> or is reachable through references and the owners of key-owning collections.</summary>
+    private static bool Reaches(
+        string from,
+        string goal,
+        Dictionary<string, ReferenceTarget> known,
+        Dictionary<string, List<string>> owners
+    )
     {
         var visited = new HashSet<string>();
         var pending = new Stack<string>();
@@ -268,6 +405,14 @@ internal static class ReferenceResolver
             {
                 pending.Push(next);
             }
+
+            if (owners.TryGetValue(current, out var keyOwners))
+            {
+                foreach (var next in keyOwners)
+                {
+                    pending.Push(next);
+                }
+            }
         }
 
         return false;
@@ -280,6 +425,6 @@ internal static class ReferenceResolver
         params string[] arguments
     ) =>
         diagnostics.Add(
-            new PipelineDiagnostic(descriptor, reference.Call, EquatableArray.From(arguments))
+            PipelineDiagnostic.OfSpan(descriptor, reference.Call, EquatableArray.From(arguments))
         );
 }

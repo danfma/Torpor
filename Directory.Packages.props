@@ -15,14 +15,14 @@
   </ItemGroup>
 
   <ItemGroup Label="Hosting">
-    <PackageVersion Include="Microsoft.Extensions.DependencyInjection" Version="11.0.0" />
+    <PackageVersion Include="Microsoft.Extensions.DependencyInjection" Version="11.0.1" />
     <PackageVersion
       Include="Microsoft.Extensions.DependencyInjection.Abstractions"
-      Version="11.0.0"
+      Version="11.0.1"
     />
-    <PackageVersion Include="Microsoft.Extensions.Hosting" Version="11.0.0" />
-    <PackageVersion Include="Microsoft.Extensions.Hosting.Abstractions" Version="11.0.0" />
-    <PackageVersion Include="Microsoft.Extensions.Options" Version="11.0.0" />
+    <PackageVersion Include="Microsoft.Extensions.Hosting" Version="11.0.1" />
+    <PackageVersion Include="Microsoft.Extensions.Hosting.Abstractions" Version="11.0.1" />
+    <PackageVersion Include="Microsoft.Extensions.Options" Version="11.0.1" />
   </ItemGroup>
 
   <PropertyGroup Label="Testing">

@@ -6,6 +6,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Torpor.Generators.Pipeline;
+using Torpor.Layout;
 
 namespace Torpor.Generators.Mapping.Reading;
 
@@ -106,13 +107,16 @@ internal sealed class MappingReader
         ReportUnusableComponentAccessors(declaration);
         ReportGeneratedTypeConflicts(declaration, mapping, typeStem);
 
-        if (!HasBlockingDiagnostics)
+        if (HasBlockingDiagnostics)
         {
-            ReportCriteriaNameConflicts(declaration, typeStem);
+            return Result(null);
         }
 
-        // The only decision point: any blocking diagnostic above rejects the mapping.
-        return Result(HasBlockingDiagnostics ? null : MapOf(mapping, typeStem));
+        var map = MapOf(mapping, typeStem);
+        ReportCriteriaNameConflicts(declaration, map);
+
+        // Any blocking diagnostic above rejects the mapping.
+        return Result(HasBlockingDiagnostics ? null : map);
     }
 
     /// <summary>The map of a mapping read without diagnostics, so its single table is known.</summary>
@@ -132,7 +136,8 @@ internal sealed class MappingReader
             EquatableArray.From(_members),
             IdentityKeyOf(_idType),
             EquatableArray.From(_collections),
-            PublicType(_entity)
+            PublicType(_entity),
+            PublicType(mapping)
         );
 
     /// <summary>
@@ -575,8 +580,12 @@ internal sealed class MappingReader
 
         var inverse = (string?)null;
         var inverseAttempted = false;
+        var key = (string?)null;
+        var keyAttempted = false;
         var cascade = 0;
+        var cascadeDeclared = false;
         var batchSize = 1;
+        var optimisticLock = true;
 
         foreach (var modifier in modifiers)
         {
@@ -588,13 +597,25 @@ internal sealed class MappingReader
 
                     break;
 
+                case TorporNames.Key:
+                    keyAttempted = true;
+                    key = ConstantName(modifier, TorporNames.ColumnParameter);
+
+                    break;
+
                 case TorporNames.Cascade:
+                    cascadeDeclared = true;
                     cascade = CascadeOf(modifier, fieldName) ?? cascade;
 
                     break;
 
                 case TorporNames.BatchSize:
                     batchSize = BatchSizeOf(modifier, fieldName) ?? batchSize;
+
+                    break;
+
+                case TorporNames.OptimisticLock:
+                    optimisticLock = OptimisticLockOf(modifier, fieldName) ?? optimisticLock;
 
                     break;
 
@@ -609,12 +630,26 @@ internal sealed class MappingReader
             }
         }
 
-        if (!inverseAttempted)
+        if (!inverseAttempted && !keyAttempted)
         {
             Report(MappingDiagnostics.CollectionWithoutInverse, root.Call, fieldName);
         }
 
-        if (inverse is null || HasBlockingDiagnostics)
+        if (inverseAttempted && keyAttempted)
+        {
+            Report(MappingDiagnostics.CollectionKeyAndInverse, root.Call, fieldName);
+        }
+
+        if (
+            keyAttempted
+            && !inverseAttempted
+            && !(cascadeDeclared && cascade == CascadeFlags.Owning)
+        )
+        {
+            Report(MappingDiagnostics.CollectionKeyCascade, root.Call, fieldName);
+        }
+
+        if ((inverse is null && key is null) || HasBlockingDiagnostics)
         {
             return;
         }
@@ -631,7 +666,9 @@ internal sealed class MappingReader
                 cascade,
                 SourceSpan.Of(root.Call),
                 batchSize,
-                ChildIsPublic: PublicType(child)
+                ChildIsPublic: PublicType(child),
+                KeyColumn: key,
+                OptimisticLock: optimisticLock
             )
         );
     }
@@ -662,20 +699,44 @@ internal sealed class MappingReader
     /// </summary>
     private int? CascadeOf(DslCall modifier, string collection)
     {
-        const int DefinedStyles = 0b111;
-
         var argument = DslArgument.For(modifier.Call, modifier.Method, TorporNames.StylesParameter);
 
         var constant = argument is null
             ? default
             : _model.GetConstantValue(argument, _cancellation);
 
-        if (constant is { HasValue: true, Value: int styles } && (styles & ~DefinedStyles) == 0)
+        if (
+            constant is { HasValue: true, Value: int styles }
+            && (styles & ~CascadeFlags.Defined) == 0
+        )
         {
             return styles;
         }
 
         Report(MappingDiagnostics.CollectionCascadeNotConstant, modifier.Call, collection);
+
+        return null;
+    }
+
+    /// <summary>The flag of an <c>OptimisticLock</c> call; none (reported, TORP0101) when it is not a compile-time constant.</summary>
+    private bool? OptimisticLockOf(DslCall modifier, string collection)
+    {
+        var argument = DslArgument.For(
+            modifier.Call,
+            modifier.Method,
+            TorporNames.EnabledParameter
+        );
+
+        var constant = argument is null
+            ? default
+            : _model.GetConstantValue(argument, _cancellation);
+
+        if (constant is { HasValue: true, Value: bool enabled })
+        {
+            return enabled;
+        }
+
+        Report(MappingDiagnostics.CollectionOptimisticLockNotConstant, modifier.Call, collection);
 
         return null;
     }
@@ -703,6 +764,7 @@ internal sealed class MappingReader
     private void ReportSharedInverses(ClassDeclarationSyntax declaration)
     {
         var shared = _collections
+            .Where(collection => collection.InverseField is not null)
             .GroupBy(collection => (collection.ChildIdentity, collection.InverseField))
             .Where(group => group.Count() > 1);
 
@@ -715,7 +777,7 @@ internal sealed class MappingReader
                 MappingDiagnostics.CollectionsShareInverse,
                 declaration.Identifier,
                 names,
-                first.InverseField,
+                first.InverseField!,
                 first.ChildDisplay
             );
         }
@@ -1685,7 +1747,11 @@ internal sealed class MappingReader
 
     private void Add(DiagnosticDescriptor descriptor, SourceSpan? span, string[] arguments)
     {
-        var diagnostic = new PipelineDiagnostic(descriptor, span, EquatableArray.From(arguments));
+        var diagnostic = PipelineDiagnostic.OfSpan(
+            descriptor,
+            span,
+            EquatableArray.From(arguments)
+        );
 
         _diagnostics.Add(diagnostic);
 
@@ -1768,34 +1834,33 @@ internal sealed class MappingReader
             ? nullable.TypeArguments[0]
             : type;
 
-    private void ReportCriteriaNameConflicts(ClassDeclarationSyntax declaration, string typeStem)
+    // Every query-nameable column, comparable or not: a query names a non-comparable column (the
+    // generated version) to get its refusal, so its name must be unique too.
+    private void ReportCriteriaNameConflicts(ClassDeclarationSyntax declaration, EntityMap map)
     {
         var names = new Dictionary<string, string>(StringComparer.Ordinal);
-        var reserved = GeneratedCodeNames.ReservedCriteriaNames(typeStem);
+        var reserved = GeneratedCodeNames.ReservedCriteriaNames(map.TypeStem);
 
-        foreach (var member in _members)
+        foreach (var criteria in map.CriteriaColumns)
         {
-            foreach (var column in member.Columns)
-            {
-                var name = member.CriteriaNameOf(column);
-                var source = member.FieldName + (member.IsComponent ? "." + column.FieldName : "");
+            var name = criteria.Name;
+            var member = criteria.Member;
+            var source =
+                member.FieldName + (member.IsComponent ? "." + criteria.Column.FieldName : "");
 
-                if (reserved.Contains(name) || names.ContainsKey(name))
-                {
-                    Report(
-                        MappingDiagnostics.CriteriaMemberConflict,
-                        declaration.Identifier,
-                        name,
-                        source,
-                        names.TryGetValue(name, out var first)
-                            ? first
-                            : "generated column container"
-                    );
-                }
-                else
-                {
-                    names.Add(name, source);
-                }
+            if (reserved.Contains(name) || names.ContainsKey(name))
+            {
+                Report(
+                    MappingDiagnostics.CriteriaMemberConflict,
+                    declaration.Identifier,
+                    name,
+                    source,
+                    names.TryGetValue(name, out var first) ? first : "generated column container"
+                );
+            }
+            else
+            {
+                names.Add(name, source);
             }
         }
     }

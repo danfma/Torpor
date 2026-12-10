@@ -34,11 +34,12 @@ internal readonly struct EntityTrackers : ICascadeTrackers
     /// <summary>Gets the value conversions of the session factory, which native queries bind and read through.</summary>
     public ValueConversions Conversions => _catalog.Conversions;
 
-    /// <summary>Gets whether any tracker of the session owns collections, so a flush needs a cascade pass.</summary>
-    public bool HasCollectionOwners => _flushOrder.CollectionOwnerCount > 0;
-
-    /// <summary>Gets whether any tracker checks version or tenant ownership, so a flush of several writes must be able to roll back (ADR-0010/0013).</summary>
-    public bool HasCheckedRows => _flushOrder.HasCheckedRows;
+    /// <summary>
+    /// Gets whether a flush needs a cascade pass: a tracker owns collections, or one is the child of a
+    /// key-owning collection (ADR-0019), whose new entries must be linked to an owner.
+    /// </summary>
+    public bool NeedsCascadePass =>
+        _flushOrder.CollectionOwnerCount > 0 || _flushOrder.OwnedChildCount > 0;
 
     /// <summary>Gets whether any tracker has a database-generated version, so a flush reads the versions its writes return (ADR-0016).</summary>
     public bool HasGeneratedVersions => _flushOrder.HasGeneratedVersions;
@@ -79,6 +80,15 @@ internal readonly struct EntityTrackers : ICascadeTrackers
     /// <returns>A cursor before the first pending write.</returns>
     public PendingWriteCursor PendingWrites() => new(_flushOrder);
 
+    /// <summary>
+    /// Starts walking the pending writes of a flush whose cascade pass has run. It must run after the
+    /// pass in every flush: whether a guard is due is what the pass recorded (ADR-0024).
+    /// </summary>
+    /// <param name="guardsDue">Whether the pass made an owner guard due; without one the guard phase is skipped.</param>
+    /// <returns>A cursor before the first pending write.</returns>
+    public PendingWriteCursor PendingWritesAfterCascade(bool guardsDue) =>
+        guardsDue ? new(_flushOrder) : PendingWriteCursor.WithoutGuards(_flushOrder);
+
     public void BeginFlush()
     {
         foreach (var tracker in _flushOrder)
@@ -95,13 +105,102 @@ internal readonly struct EntityTrackers : ICascadeTrackers
         }
     }
 
+    /// <summary>Queries all tracked ownership refusals without updating verification bookkeeping.</summary>
+    public bool RefusesOwnership()
+    {
+        foreach (var tracker in _flushOrder)
+        {
+            if (tracker.RefusesOwnership())
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    bool ICascadeTrackers.RefusesTenant<TChild>(TChild child) =>
+        Existing(EntitySlot<TChild>.Index) is ICascadeMembers<TChild> tracker
+            ? CollectionMembership.RefusesTenant(child, tracker)
+            : !_catalog.HasValidMembership(child, _session);
+
     ICascadeMembers<TChild> ICascadeTrackers.MembersOf<TChild>() => For<TChild>();
 
-    /// <summary>Runs one round of the cascade pass over the trackers that own collections.</summary>
-    /// <param name="pass">The session's pass.</param>
-    public void CascadeCollections(CollectionCascadePass pass)
+    ICascadeMembers<TChild>? ICascadeTrackers.ExistingMembersOf<TChild>() =>
+        Existing(EntitySlot<TChild>.Index) as ICascadeMembers<TChild>;
+
+    IOwnerLinks<TChild> ICascadeTrackers.OwnerLinksOf<TChild>() => For<TChild>();
+
+    IOwnerLinks<TChild>? ICascadeTrackers.ExistingOwnerLinksOf<TChild>() =>
+        Existing(EntitySlot<TChild>.Index) as IOwnerLinks<TChild>;
+
+    /// <summary>Makes due the guard of a loaded, versioned owner whose collection changed (ADR-0024).</summary>
+    /// <param name="owner">The owner.</param>
+    /// <returns><see langword="true"/> if a tracker has it as a loaded entity with a version.</returns>
+    public bool MarkVersionDue(object owner)
+    {
+        for (var position = 0; position < _flushOrder.CollectionOwnerCount; position++)
+        {
+            if (_flushOrder.CollectionOwnerAt(position).MarkVersionDue(owner))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Forgets the owner of every new child of a key-owning collection.</summary>
+    public void ResetNewOwnerLinks()
+    {
+        for (var position = 0; position < _flushOrder.OwnedChildCount; position++)
+        {
+            _flushOrder.OwnedChildAt(position).ResetNewOwnerLinks();
+        }
+    }
+
+    /// <summary>Refuses a new child of a key-owning collection that no owner's collection holds, before any write.</summary>
+    public void VerifyOwnerLinks()
+    {
+        for (var position = 0; position < _flushOrder.OwnedChildCount; position++)
+        {
+            _flushOrder.OwnedChildAt(position).VerifyOwnerLinks();
+        }
+    }
+
+    /// <summary>Walks the collection-owning trackers until the visitor is complete.</summary>
+    /// <param name="visitor">The visitor the entities hand their collections to.</param>
+    public void CascadeCollections(ICollectionVisitor visitor)
     {
         // By position: a visited tracker may create trackers of child types, which join the list.
+        for (
+            var position = 0;
+            position < _flushOrder.CollectionOwnerCount && !visitor.IsComplete;
+            position++
+        )
+        {
+            _flushOrder.CollectionOwnerAt(position).CascadeCollections(visitor);
+        }
+    }
+
+    /// <summary>Walks the collection-owning trackers for the dirty check until the inspection is complete.</summary>
+    /// <param name="inspection">The inspection the entities hand their collections to.</param>
+    public void CascadeCollections(ICollectionInspection inspection)
+    {
+        for (
+            var position = 0;
+            position < _flushOrder.CollectionOwnerCount && !inspection.IsComplete;
+            position++
+        )
+        {
+            _flushOrder.CollectionOwnerAt(position).CascadeCollections(inspection);
+        }
+    }
+
+    /// <summary>Runs the sealed write pass without inspection's stop checks.</summary>
+    public void CascadeCollections(CollectionCascadePass pass)
+    {
+        // A cascade can append a child tracker to this same collection-owner list.
         for (var position = 0; position < _flushOrder.CollectionOwnerCount; position++)
         {
             _flushOrder.CollectionOwnerAt(position).CascadeCollections(pass);

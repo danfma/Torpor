@@ -484,13 +484,15 @@ public sealed class DiagnosticTests
     }
 
     [Test]
-    public async Task ReportsNestedMappings()
+    [Arguments("Mappings")]
+    [Arguments("Mappings<T>")]
+    public async Task ReportsNestedMappings(string container)
     {
         await AssertRejected(
             "TORP0010",
             ShopSources.PersistenceFile(
-                """
-                public static class Mappings
+                $$"""
+                public static class {{container}}
                 {
                     public sealed class OrderMapping : ClassMapping<Order>
                     {
@@ -500,6 +502,32 @@ public sealed class DiagnosticTests
                 """
             )
         );
+
+        var (run, output) = GeneratorHarness.Run(
+            ShopSources.PersistenceFile(
+                $$"""
+                public static class {{container}}
+                {
+                    public sealed class OrderMapping : ClassMapping<Order>
+                    {
+                        public OrderMapping() { Table("orders"); Id<Guid>("_id"); }
+                    }
+                }
+                """
+            )
+        );
+
+        await Assert.That(run.GeneratedTrees).IsEmpty();
+
+        await Assert
+            .That(
+                output
+                    .GetDiagnostics()
+                    .Where(diagnostic =>
+                        diagnostic.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error
+                    )
+            )
+            .IsEmpty();
     }
 
     [Test]

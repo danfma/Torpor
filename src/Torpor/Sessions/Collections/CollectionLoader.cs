@@ -17,11 +17,17 @@ namespace Torpor.Sessions.Collections;
 public abstract class CollectionLoader<TChild>
     where TChild : class
 {
-    internal CollectionLoader(Type ownerType, string collection, Cascade cascade)
+    internal CollectionLoader(
+        Type ownerType,
+        string collection,
+        Cascade cascade,
+        bool optimisticLock
+    )
     {
         OwnerType = ownerType;
         Collection = collection;
         Cascade = cascade;
+        OptimisticLock = optimisticLock;
     }
 
     /// <summary>Gets the type of the entity that owns the collection.</summary>
@@ -32,6 +38,23 @@ public abstract class CollectionLoader<TChild>
 
     /// <summary>Gets what the collection cascades at the flush.</summary>
     internal Cascade Cascade { get; }
+
+    /// <summary>Gets whether a change of the collection's membership increments and checks its owner's version (ADR-0024).</summary>
+    internal bool OptimisticLock { get; }
+
+    /// <summary>
+    /// Gets how the owner's key is bound when the collection owns it (ADR-0019, <c>.Key</c>), or
+    /// <see langword="null"/> for an inverse collection, whose children write the key themselves.
+    /// </summary>
+    internal virtual ICollectionOwnerKey? OwnedKey => null;
+
+    /// <summary>
+    /// Links the children a load returned to the owner, when the collection owns the key, so their
+    /// inserts and the cascade know whose they are. Does nothing for an inverse collection.
+    /// </summary>
+    /// <param name="members">The loaded children.</param>
+    /// <param name="owner">The entity that owns the collection.</param>
+    internal virtual void LinkLoaded(IList<TChild> members, object owner) { }
 
     /// <summary>Gets whether a loaded collection keeps a snapshot of its members, to find orphans.</summary>
     internal bool KeepsSnapshot => (Cascade & Cascade.DeleteOrphans) != 0;

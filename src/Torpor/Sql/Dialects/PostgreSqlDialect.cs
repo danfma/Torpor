@@ -346,6 +346,48 @@ public sealed class PostgreSqlDialect : ISqlDialect
         }
     }
 
+    /// <inheritdoc />
+    /// <remarks>
+    /// The lock follows the whole select, <c>LIMIT</c> and <c>OFFSET</c> included: PostgreSQL locks
+    /// the rows the statement returns. There is no <c>OF</c>: the select reads one table.
+    /// </remarks>
+    public void Write(LockingSelectStatement statement, SqlTextWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(statement);
+        ArgumentNullException.ThrowIfNull(writer);
+
+        statement.Select.Accept(writer);
+        writer.Write(' ');
+        statement.RowLock.Accept(writer);
+    }
+
+    /// <inheritdoc />
+    public void Write(UpdateLock rowLock, SqlTextWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(rowLock);
+        ArgumentNullException.ThrowIfNull(writer);
+
+        writer.Write("FOR UPDATE");
+    }
+
+    /// <inheritdoc />
+    public void Write(UpdateLockNoWait rowLock, SqlTextWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(rowLock);
+        ArgumentNullException.ThrowIfNull(writer);
+
+        writer.Write("FOR UPDATE NOWAIT");
+    }
+
+    /// <inheritdoc />
+    public void Write(NoKeyUpdateLock rowLock, SqlTextWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(rowLock);
+        ArgumentNullException.ThrowIfNull(writer);
+
+        writer.Write("FOR NO KEY UPDATE");
+    }
+
     private static void WriteComparison(
         SqlExpression left,
         SqlExpression right,

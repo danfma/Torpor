@@ -79,9 +79,21 @@ public sealed class EntityTrackerLoadTests
 
         public static void BindInsert(Widget entity, ParameterSink sink) { }
 
-        public static void BindUpdate(Widget entity, ColumnSet changes, ParameterSink sink) { }
+        public static void BindUpdate(
+            Widget entity,
+            ColumnSet changes,
+            VersionWrite version,
+            ParameterSink sink
+        ) { }
 
         public static void BindVersion(Widget entity, ParameterSink sink) { }
+
+        public static bool HasRowVersion<TColumns>(
+            Widget entity,
+            DbDataReader reader,
+            TColumns columns
+        )
+            where TColumns : struct, IColumnMap => true;
 
         public static void AdvanceVersion(Widget entity) { }
 

@@ -2,6 +2,7 @@ using System;
 using System.Threading.Tasks;
 using Torpor.Samples.Tests.Contract;
 using Torpor.Samples.Tests.Sessions;
+using Torpor.Sessions;
 using Torpor.Sql;
 using InvoiceContract = Torpor.Samples.Tests.Contract.PersistenceContract<
     Torpor.Samples.Tests.Invoices.InvoicePersistence,
@@ -46,7 +47,7 @@ public sealed class InvoicePersistenceTests
         var binder = new RecordingBinder();
         var changes = new ColumnSet().With(2).With(0);
 
-        InvoiceContract.BindUpdate(invoice, changes, binder.Sink());
+        InvoiceContract.BindUpdate(invoice, changes, VersionWrite.Checked, binder.Sink());
 
         await Assert.That(binder.ToString()).IsEqualTo($"String:A-2 | Int32:20 | Guid:{id}");
     }
@@ -58,7 +59,14 @@ public sealed class InvoicePersistenceTests
         var invoice = new Invoice("A-1", Guid.NewGuid(), 10);
 
         await Assert
-            .That(() => InvoiceContract.BindUpdate(invoice, new ColumnSet().With(1), binder.Sink()))
+            .That(() =>
+                InvoiceContract.BindUpdate(
+                    invoice,
+                    new ColumnSet().With(1),
+                    VersionWrite.Checked,
+                    binder.Sink()
+                )
+            )
             .Throws<ArgumentOutOfRangeException>();
     }
 

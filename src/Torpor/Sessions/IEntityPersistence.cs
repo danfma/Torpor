@@ -105,16 +105,29 @@ public interface IEntityPersistence<TEntity, TId, TSnapshot>
 
     /// <summary>
     /// Binds the changed columns in ascending ordinal order, then the key. For a versioned shape
-    /// (ADR-0010) it binds the next version after the changed columns and the current version after the
-    /// key, in the order <c>EntityStatementSyntax.Update</c> numbers them.
+    /// (ADR-0010) and <see cref="VersionWrite.Checked"/> it binds the next version after the changed
+    /// columns and the current version after the key, in the order <c>EntityStatementSyntax.Update</c>
+    /// numbers them; a generated version binds only the current one, after the key. An empty
+    /// <paramref name="changes"/> is valid for a versioned shape and <see cref="VersionWrite.Checked"/>:
+    /// it binds the version alone, for the statement that only writes the version (ADR-0024). With
+    /// <see cref="VersionWrite.AlreadyWritten"/> no version is bound, because the version was already
+    /// written in this transaction.
     /// Tenant ownership is never updatable; the tracker appends its canonical tenant after this method.
     /// </summary>
     /// <param name="entity">The entity.</param>
-    /// <param name="changes">The columns to bind; must not be empty and never holds a key column.</param>
+    /// <param name="changes">The columns to bind; never holds a key column.</param>
+    /// <param name="version">Whether the update still writes and checks the version.</param>
     /// <param name="sink">Where to add the parameters.</param>
-    /// <exception cref="System.ArgumentException"><paramref name="changes"/> is empty.</exception>
+    /// <exception cref="System.ArgumentException">
+    /// <paramref name="changes"/> is empty for an unversioned shape, or with <see cref="VersionWrite.AlreadyWritten"/>.
+    /// </exception>
     /// <exception cref="System.ArgumentOutOfRangeException"><paramref name="changes"/> holds a key ordinal or one outside the shape.</exception>
-    static abstract void BindUpdate(TEntity entity, ColumnSet changes, ParameterSink sink);
+    static abstract void BindUpdate(
+        TEntity entity,
+        ColumnSet changes,
+        VersionWrite version,
+        ParameterSink sink
+    );
 
     /// <summary>
     /// Binds the current version of an entity of a versioned shape, for the <c>DELETE</c> predicate
@@ -124,6 +137,24 @@ public interface IEntityPersistence<TEntity, TId, TSnapshot>
     /// <param name="entity">The entity.</param>
     /// <param name="sink">Where to add the parameter.</param>
     static abstract void BindVersion(TEntity entity, ParameterSink sink);
+
+    /// <summary>
+    /// Tells whether the current row holds the version the entity has (ADR-0020, Decisions 3 and 5):
+    /// a locked read that returns the row of an entity the session already tracks compares the two,
+    /// because it never overwrites the entity. It reads the version column and nothing else, and is
+    /// always <see langword="true"/> for an unversioned entity.
+    /// </summary>
+    /// <typeparam name="TColumns">The column map; a struct, so the code is specialized per map.</typeparam>
+    /// <param name="entity">The tracked entity.</param>
+    /// <param name="reader">The reader positioned on the entity's row.</param>
+    /// <param name="columns">Where each shape column is in the reader.</param>
+    /// <returns><see langword="true"/> if the row's version is the entity's, or the entity has no version.</returns>
+    static abstract bool HasRowVersion<TColumns>(
+        TEntity entity,
+        DbDataReader reader,
+        TColumns columns
+    )
+        where TColumns : struct, IColumnMap;
 
     /// <summary>
     /// Moves the version of an entity to the value its accepted <c>UPDATE</c> stored, the old value

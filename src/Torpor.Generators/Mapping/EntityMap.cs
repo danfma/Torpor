@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Torpor.Generators.Pipeline;
+using Torpor.Layout;
 
 namespace Torpor.Generators.Mapping;
 
@@ -27,7 +28,8 @@ internal sealed record EntityMap(
     EquatableArray<MemberMap> Members,
     string IdIdentity,
     EquatableArray<CollectionMap> Collections,
-    bool EntityIsPublic
+    bool EntityIsPublic,
+    bool MappingIsPublic
 )
 {
     /// <summary>Suffix every mapping name ends with; the rest of the name is the type stem.</summary>
@@ -44,11 +46,34 @@ internal sealed record EntityMap(
     /// <summary>The persistence type with its namespace, as other generated code names it.</summary>
     public string QualifiedPersistenceType => $"global::{NamespacePrefix}{PersistenceType}";
 
+    /// <summary>The criteria columns type with its namespace, as other generated code names it.</summary>
+    public string QualifiedCriteriaType => $"global::{NamespacePrefix}{CriteriaType}";
+
     /// <summary>The snapshot type with its namespace, as other generated code names it.</summary>
     public string QualifiedSnapshotType => $"global::{NamespacePrefix}{SnapshotType}";
 
     /// <summary>The identifier member; the reader requires exactly one (TORP0004).</summary>
     public MemberMap Identity => Members.First(member => member.IsIdentity);
+
+    /// <summary>Whether a public repository may expose the mapped identifier's value type.</summary>
+    public bool IdentifierIsPublic => Identity.Columns[0].ValueIsPublic;
+
+    /// <summary>Whether the generated columns class may expose every mapped value type.</summary>
+    public bool CriteriaIsPublic =>
+        MappingIsPublic && EntityIsPublic && Columns.All(column => column.ValueIsPublic);
+
+    /// <summary>Whether the generated associations class may expose every collection's child type.</summary>
+    public bool AssociationsArePublic =>
+        MappingIsPublic
+        && EntityIsPublic
+        && Collections.All(collection => collection.ChildIsPublic);
+
+    /// <summary>
+    /// Every physical column a query can name, in physical ordinal order, derived from this
+    /// value-equal mapping. A null descriptor means the column exists but is not comparable.
+    /// </summary>
+    public EquatableArray<CriteriaColumn> CriteriaColumns =>
+        EquatableArray.From(PhysicalColumns.Select(CriteriaColumn.Of));
 
     /// <summary>The many-to-one members, ordered by their reference index, which is declaration order (ADR-0008).</summary>
     public IEnumerable<MemberMap> References =>
@@ -83,7 +108,13 @@ internal sealed record EntityMap(
                 ))
             ),
             Tenant is not null,
-            Tenant
+            Tenant,
+            EquatableArray.From(Columns.Select(column => column.ColumnName)),
+            EquatableArray.From(
+                Collections
+                    .Where(collection => collection.IsKeyOwning)
+                    .Select(collection => collection.ChildIdentity)
+            )
         );
 
     /// <summary>What the per-assembly registry needs to register this mapping.</summary>
@@ -278,7 +309,8 @@ internal sealed record TargetIdAccessor(string DeclaringType, string FieldName, 
 /// <summary>
 /// What a mapping that references an entity needs to know about it: the entity, its identifier type
 /// and key column (to convert the foreign key the way the target converts its key) and the entities
-/// it references in turn (to find cycles). Only strings and value types, so the pipeline compares it by value.
+/// it references in turn (to find cycles), its column names (a key-owning collection's key must not be
+/// one, ADR-0019) and the children of its key-owning collections (one owner per child, and ranks). Only strings and value types, so the pipeline compares it by value.
 /// </summary>
 internal sealed record ReferenceTarget(
     string Identity,
@@ -289,7 +321,9 @@ internal sealed record ReferenceTarget(
     EquatableArray<string> References,
     EquatableArray<BackReferenceTarget> BackReferences,
     bool IsTenantScoped = false,
-    MemberMap? Tenant = null
+    MemberMap? Tenant = null,
+    EquatableArray<string> ColumnNames = default,
+    EquatableArray<string> KeyedChildren = default
 );
 
 /// <summary>
@@ -318,22 +352,40 @@ internal sealed record CollectionMap(
     string ChildType,
     string ChildIdentity,
     string ChildDisplay,
-    string InverseField,
+    string? InverseField,
     int Cascade,
     SourceSpan? Call,
     int BatchSize = 1,
     string? InverseColumn = null,
     string? BackReferenceType = null,
-    bool ChildIsPublic = true
+    bool ChildIsPublic = true,
+    string? KeyColumn = null,
+    bool OptimisticLock = true
 )
 {
+    /// <summary>Whether the collection owns the key column (<c>.Key</c>, ADR-0019) instead of the child's <c>ManyToOne</c> (<c>.Inverse</c>).</summary>
+    public bool IsKeyOwning => KeyColumn is not null;
+
+    /// <summary>
+    /// Whether the collection owns its children: its cascade saves them with their owner, deletes
+    /// them with it and deletes the ones removed from it (<c>Cascade.All | Cascade.DeleteOrphans</c>).
+    /// A key-owning collection always does (TORP0062).
+    /// </summary>
+    public bool OwnsItsChildren => (Cascade & CascadeFlags.Owning) == CascadeFlags.Owning;
+
+    /// <summary>The child's column that holds the owner's key: the one declared by <c>.Key</c>, or the inverse reference's.</summary>
+    public string? ForeignKeyColumn => KeyColumn ?? InverseColumn;
+
     /// <summary>The accessors of a collection: its field, the child's key field and the reader of that key.</summary>
     public IEnumerable<string> AccessorNames =>
-        [
-            Name,
-            Name + GeneratedCodeNames.CollectionInverse,
-            Name + GeneratedCodeNames.CollectionBackReference,
-        ];
+        IsKeyOwning
+            ? [Name]
+            :
+            [
+                Name,
+                Name + GeneratedCodeNames.CollectionInverse,
+                Name + GeneratedCodeNames.CollectionBackReference,
+            ];
 }
 
 /// <summary>Whether a column is read into a named field or into an auto-property's backing field.</summary>

@@ -95,6 +95,45 @@ public sealed class GeneratedVersionMappingTests
     }
 
     [Test]
+    public async Task TheCurrentVersionIsBoundOnlyWhenTheUpdateChecksIt()
+    {
+        var update = Between(PersistenceOf(FieldVersion), ".BindUpdate(", ".BindVersion(");
+        var key = update.IndexOf("Accessors.Id(entity)", System.StringComparison.Ordinal);
+
+        var checkedVersion = update.IndexOf(
+            "if (version == global::Torpor.Sql.VersionWrite.Checked)",
+            System.StringComparison.Ordinal
+        );
+
+        var version = update.IndexOf("(int)Accessors.RowVersion", System.StringComparison.Ordinal);
+
+        await Assert.That(update).Contains("global::Torpor.Sql.VersionWrite version, ");
+        await Assert.That(checkedVersion).IsGreaterThan(key);
+        await Assert.That(version).IsGreaterThan(checkedVersion);
+
+        await Assert
+            .That(update)
+            .Contains(
+                "if (changes.IsEmpty && version == global::Torpor.Sql.VersionWrite.AlreadyWritten)"
+            );
+    }
+
+    /// <summary>The row's <c>xmin</c> is read as hydration reads it, a <c>uint</c>, and compared as one (ADR-0020).</summary>
+    [Test]
+    public async Task TheVersionColumnOfARowIsComparedAsAUInt()
+    {
+        var compare = Between(PersistenceOf(FieldVersion), ".HasRowVersion<", ".Capture(");
+
+        await Assert
+            .That(compare)
+            .Contains("global::System.Collections.Generic.EqualityComparer<uint>.Default.Equals(");
+
+        await Assert.That(compare).Contains("reader.GetFieldValue<uint>(");
+        await Assert.That(compare).Contains("Accessors.RowVersion(entity));");
+        await Assert.That(compare).DoesNotContain("(int)");
+    }
+
+    [Test]
     public async Task TheDeleteBindsTheVersionAsAnInt4()
     {
         var bind = Between(PersistenceOf(FieldVersion), ".BindVersion(", ".AdvanceVersion(");

@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.Data.Common;
 using System.Linq;
 using System.Threading.Tasks;
+using Torpor.Mapping;
 using Torpor.Sessions;
 using Torpor.Sessions.Associations;
 using Torpor.Sessions.Collections;
@@ -39,9 +41,11 @@ public sealed class FlushRanksTests
         await Assert
             .That(compiled.CreateTracker<Publisher, int>(Fakes.NoLoaderSession.Instance).FlushRank)
             .IsEqualTo(0);
+
         await Assert
             .That(compiled.CreateTracker<Imprint, int>(Fakes.NoLoaderSession.Instance).FlushRank)
             .IsEqualTo(1);
+
         await Assert
             .That(compiled.CreateTracker<Book, int>(Fakes.NoLoaderSession.Instance).FlushRank)
             .IsEqualTo(2);
@@ -104,6 +108,70 @@ public sealed class FlushRanksTests
     }
 
     [Test]
+    public async Task AKeyOwningCollectionRanksItsChildAboveItsOwner()
+    {
+        Graph<Invoice>.Associations = Owning<Invoice, InvoiceLine>();
+        Graph<InvoiceLine>.Associations = EntityAssociations.None;
+
+        var catalog = new MappingCatalog();
+
+        // Registered child first, so the rank cannot come from registration order.
+        catalog.Add<Persistence<InvoiceLine>, InvoiceLine, int, Snapshot>();
+        catalog.Add<Persistence<Invoice>, Invoice, int, Snapshot>();
+
+        var compiled = Compile(catalog);
+
+        await Assert
+            .That(compiled.CreateTracker<Invoice, int>(Fakes.NoLoaderSession.Instance).FlushRank)
+            .IsEqualTo(0);
+
+        await Assert
+            .That(
+                compiled.CreateTracker<InvoiceLine, int>(Fakes.NoLoaderSession.Instance).FlushRank
+            )
+            .IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task AKeyOwningCollectionThatClosesACycleThroughAReferenceFailsTheBuild()
+    {
+        Graph<Ledger>.Associations = EntityAssociations.Create(
+            [new ManyToOneEdge(typeof(Posting), "posting_id")],
+            [Collection<Ledger, Posting>(ownsKey: true)]
+        );
+
+        Graph<Posting>.Associations = EntityAssociations.None;
+
+        var catalog = new MappingCatalog();
+
+        catalog.Add<Persistence<Ledger>, Ledger, int, Snapshot>();
+        catalog.Add<Persistence<Posting>, Posting, int, Snapshot>();
+
+        await Assert
+            .That(() => Compile(catalog))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("key-owning collections form a cycle")
+            .And.WithMessageContaining(nameof(Ledger))
+            .And.WithMessageContaining(nameof(Posting));
+    }
+
+    [Test]
+    public async Task AKeyOwningCollectionOfItsOwnTypeFailsTheBuild()
+    {
+        Graph<Tree>.Associations = Owning<Tree, Tree>();
+
+        var catalog = new MappingCatalog();
+
+        catalog.Add<Persistence<Tree>, Tree, int, Snapshot>();
+
+        await Assert
+            .That(() => Compile(catalog))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("cycle")
+            .And.WithMessageContaining(nameof(Tree));
+    }
+
+    [Test]
     public async Task AnUnmappedTargetFailsTheBuildNamingBothTypes()
     {
         Graph<Orphan>.Associations = Associations(typeof(Missing));
@@ -123,6 +191,24 @@ public sealed class FlushRanksTests
         EntityAssociations.Create([
             .. targets.Select(target => new ManyToOneEdge(target, "target_id")),
         ]);
+
+    private static EntityAssociations Owning<TOwner, TChild>()
+        where TOwner : class
+        where TChild : class =>
+        EntityAssociations.Create([], [Collection<TOwner, TChild>(ownsKey: true)]);
+
+    private static OneToManyEdge Collection<TOwner, TChild>(bool ownsKey)
+        where TOwner : class
+        where TChild : class =>
+        new(
+            typeof(TChild),
+            "owner_id",
+            Cascade.All | Cascade.DeleteOrphans,
+            "_children",
+            BatchSize.One,
+            CollectionFieldReader.For<TOwner, TChild>(static _ => new List<TChild>()),
+            ownsKey
+        );
 
     private static CompiledCatalog Compile(MappingCatalog catalog) =>
         CompiledCatalog.Compile(
@@ -147,6 +233,16 @@ public sealed class FlushRanksTests
     private sealed class Left;
 
     private sealed class Right;
+
+    private sealed class Invoice;
+
+    private sealed class InvoiceLine;
+
+    private sealed class Ledger;
+
+    private sealed class Posting;
+
+    private sealed class Tree;
 
     private sealed class Orphan;
 
@@ -191,9 +287,21 @@ public sealed class FlushRanksTests
 
         public static void BindInsert(TEntity entity, ParameterSink sink) { }
 
-        public static void BindUpdate(TEntity entity, ColumnSet changes, ParameterSink sink) { }
+        public static void BindUpdate(
+            TEntity entity,
+            ColumnSet changes,
+            VersionWrite version,
+            ParameterSink sink
+        ) { }
 
         public static void BindVersion(TEntity entity, ParameterSink sink) { }
+
+        public static bool HasRowVersion<TColumns>(
+            TEntity entity,
+            DbDataReader reader,
+            TColumns columns
+        )
+            where TColumns : struct, IColumnMap => true;
 
         public static void AdvanceVersion(TEntity entity) { }
 

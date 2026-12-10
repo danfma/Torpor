@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Sessions;
 using Torpor.Sessions.Associations;
+using Torpor.Sessions.Collections;
 using Torpor.Sessions.Loading;
 using Torpor.Sessions.Tracking;
 
@@ -114,6 +115,10 @@ public sealed class AssociationLoadersTests
         public bool IsDisposed { get; set; }
 
         public Torpor.Sessions.MultiTenancy.TenantIdentifier? TenantIdentifier => null;
+
+        public IOwnerLinks<TChild> OwnerLinksOf<TChild>()
+            where TChild : class =>
+            throw new NotSupportedException("This session loads no collection.");
 
         public void EnsureChild<TChild>(TChild child)
             where TChild : class =>

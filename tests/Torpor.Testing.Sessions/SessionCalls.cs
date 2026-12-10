@@ -21,6 +21,38 @@ public static class SessionCalls
             ? session.Get<TEntity, TId>(id)
             : await session.GetAsync<TEntity, TId>(id, cancellationToken);
 
+    public static async ValueTask<TEntity?> Get<TEntity, TId>(
+        this ISession session,
+        SessionApi api,
+        TId id,
+        LockMode lockMode,
+        CancellationToken cancellationToken = default
+    )
+        where TEntity : class
+        where TId : notnull, IEquatable<TId> =>
+        api == SessionApi.Sync
+            ? session.Get<TEntity, TId>(id, lockMode)
+            : await session.GetAsync<TEntity, TId>(id, lockMode, cancellationToken);
+
+    public static async ValueTask Lock<TEntity>(
+        this ISession session,
+        SessionApi api,
+        TEntity entity,
+        LockMode lockMode,
+        CancellationToken cancellationToken = default
+    )
+        where TEntity : class
+    {
+        if (api == SessionApi.Sync)
+        {
+            session.Lock(entity, lockMode);
+
+            return;
+        }
+
+        await session.LockAsync(entity, lockMode, cancellationToken);
+    }
+
     public static async ValueTask Initialize<TElement>(
         this ISession session,
         SessionApi api,

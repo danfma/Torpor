@@ -83,6 +83,15 @@ internal sealed class CompiledCatalog
     public EntityShape ShapeOf<TEntity>()
         where TEntity : class => EntityAt<TEntity>().Model.Shape;
 
+    /// <summary>Queries tenant membership through the compiled mapping, without creating a tracker.</summary>
+    /// <remarks>
+    /// <c>CollectionEdges.Of</c> refuses unregistered children while compiling the factory, so the
+    /// inspection of a mapped collection cannot reach <c>EntityAt</c> with an unregistered child type.
+    /// </remarks>
+    public bool HasValidMembership<TEntity>(TEntity entity, ILoaderSession session)
+        where TEntity : class =>
+        EntityAt<TEntity>().Model.HasValidMembership(entity, session.TenantIdentifier);
+
     /// <summary>Creates the error for a caller that named another identifier type for a registered entity.</summary>
     /// <returns>The exception, naming both identifier types.</returns>
     public InvalidOperationException WrongIdentifier<TEntity, TId>()
@@ -144,7 +153,7 @@ internal sealed class CompiledCatalog
         VerifyAssociationOwnership(registrations);
 
         var ranks = FlushRanks.Of(registrations);
-        var collections = CollectionEdges.Of(registrations);
+        var edges = CollectionEdges.Of(registrations);
         var entities = new CompiledEntity?[registrations.Length];
 
         for (var index = 0; index < registrations.Length; index++)
@@ -154,10 +163,11 @@ internal sealed class CompiledCatalog
                 entities[index] = new CompiledEntity(
                     model,
                     new EntityStatements(
-                        model.Shape,
+                        edges.OwnerKeys[index]?.Shape ?? model.Shape,
                         provider.Dialect,
                         provider.Binder.Placeholders,
-                        collections[index]
+                        edges.Selections[index],
+                        edges.OwnerKeys[index]
                     ),
                     ranks[index]
                 );

@@ -191,13 +191,25 @@ internal sealed class TenantWidgetPersistence
         sink.Add(entity.Name);
     }
 
-    public static void BindUpdate(TenantWidget entity, ColumnSet changes, ParameterSink sink)
+    public static void BindUpdate(
+        TenantWidget entity,
+        ColumnSet changes,
+        VersionWrite version,
+        ParameterSink sink
+    )
     {
         sink.Add(entity.Name);
         sink.Add(entity.Id);
     }
 
     public static void BindVersion(TenantWidget entity, ParameterSink sink) { }
+
+    public static bool HasRowVersion<TColumns>(
+        TenantWidget entity,
+        DbDataReader reader,
+        TColumns columns
+    )
+        where TColumns : struct, IColumnMap => true;
 
     public static void AdvanceVersion(TenantWidget entity) { }
 

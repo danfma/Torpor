@@ -24,6 +24,9 @@ public sealed class SessionVersioningTests
     private const string UpdateOrder =
         "UPDATE \"orders\" SET \"notes\" = $1, \"version\" = $2 WHERE \"id\" = $3 AND \"version\" = $4";
 
+    private const string GuardOrder =
+        "UPDATE \"orders\" SET \"version\" = $1 WHERE \"id\" = $2 AND \"version\" = $3";
+
     private const string DeleteOrder =
         "DELETE FROM \"orders\" WHERE \"id\" = $1 AND \"version\" = $2";
 
@@ -462,7 +465,7 @@ public sealed class SessionVersioningTests
     [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
-    public async Task AnUnversionedEntityThatAffectsNoRowStaysSilent(SessionApi api)
+    public async Task AnUnversionedEntityThatAffectsNoRowThrows(SessionApi api)
     {
         var scenario = new SessionScenario(register: catalog =>
         {
@@ -478,25 +481,28 @@ public sealed class SessionVersioningTests
         page!.Retitle("Start");
         scenario.Database.AffectsRows(0);
 
-        await session.Flush(api);
+        await Assert.That(async () => await session.Flush(api)).Throws<StaleObjectStateException>();
 
         await Assert.That(scenario.Database.Commands[1].Sql).StartsWith("UPDATE \"pages\"");
         await Assert.That(scenario.Database.Commands[1].Sql).DoesNotContain("version");
 
+        // The update stays pending, so a flush that finds the row sends it again; then the delete.
+        await session.Flush(api);
+
         session.Delete(page);
         scenario.Database.AffectsRows(0);
 
-        await session.Flush(api);
+        await Assert.That(async () => await session.Flush(api)).Throws<StaleObjectStateException>();
 
         await Assert
-            .That(scenario.Database.Commands[2].Sql)
+            .That(scenario.Database.Commands[3].Sql)
             .IsEqualTo("DELETE FROM \"pages\" WHERE \"slug\" = $1");
     }
 
     [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
-    public async Task ChangingACollectionDoesNotWriteOrBumpTheOwner(SessionApi api)
+    public async Task ChangingACollectionGuardsAndIncrementsTheOwner(SessionApi api)
     {
         var scenario = new SessionScenario();
 
@@ -511,8 +517,9 @@ public sealed class SessionVersioningTests
 
         var writes = scenario.Database.Commands.Skip(1).ToList();
 
-        await Assert.That(writes).Count().IsEqualTo(1);
-        await Assert.That(writes[0].Sql).StartsWith("INSERT INTO \"order_lines\"");
-        await Assert.That(order.Version).IsEqualTo(0);
+        await Assert.That(writes).Count().IsEqualTo(2);
+        await Assert.That(writes[0].Sql).IsEqualTo(GuardOrder);
+        await Assert.That(writes[1].Sql).StartsWith("INSERT INTO \"order_lines\"");
+        await Assert.That(order.Version).IsEqualTo(1);
     }
 }

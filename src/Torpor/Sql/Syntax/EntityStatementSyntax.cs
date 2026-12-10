@@ -24,6 +24,10 @@ namespace Torpor.Sql.Syntax;
 /// it binds the changed columns, the key and the current version. Both return the version.
 /// </para>
 /// <para>
+/// A shape with an owner key column (ADR-0019) adds one parameter to the insert, after every mapped
+/// column's, and one column to the array select of its collection; update and delete never name it.
+/// </para>
+/// <para>
 /// Tenant metadata adds the ownership predicate after the key and optional current version.
 /// Collection selects bind ownership after their owner key. The core must bind the canonical
 /// tenant value in this trailing slot; generated entity binders do not own that parameter.
@@ -55,6 +59,28 @@ internal sealed class EntityStatementSyntax
     public SelectStatement SelectById() =>
         SelectStatement.From(_shape.Table, _columns, KeyCondition(firstParameter: 0));
 
+    /// <summary>Builds the statement that loads one row by its key and locks it (ADR-0020).</summary>
+    /// <param name="rowLock">The lock taken on the row.</param>
+    /// <returns><see cref="SelectById"/>, followed by the lock; it binds what <see cref="SelectById"/> binds.</returns>
+    public LockingSelectStatement SelectByIdLocked(SqlRowLock rowLock) =>
+        LockingSelectStatement.Of(SelectById(), rowLock);
+
+    /// <summary>
+    /// Builds the statement that locks the row of a tracked entity and verifies it is still the row
+    /// the session saw (ADR-0020, Decision 3).
+    /// </summary>
+    /// <param name="rowLock">The lock taken on the row.</param>
+    /// <returns>
+    /// The select of the key columns, in key order, by the condition of a delete (the key, the
+    /// current version when the shape has one, the tenant), followed by the lock; it binds what
+    /// <see cref="Delete"/> binds. No row means the row is gone, changed or no longer visible.
+    /// </returns>
+    public LockingSelectStatement VerifyLockedRow(SqlRowLock rowLock) =>
+        LockingSelectStatement.Of(
+            SelectStatement.From(_shape.Table, KeyColumns(), RowCondition(firstParameter: 0)),
+            rowLock
+        );
+
     /// <summary>Builds the statement that loads the rows whose column equals one value, such as the children of an owner.</summary>
     /// <param name="column">The column compared with the parameter.</param>
     /// <returns>The select of every column, in ordinal order, by that column.</returns>
@@ -67,11 +93,15 @@ internal sealed class EntityStatementSyntax
 
     /// <summary>Builds the statement that loads the rows whose column equals any element of one array parameter.</summary>
     /// <param name="column">The column compared with the array.</param>
-    /// <returns>The select of every column, in ordinal order; the array is the first parameter, the tenant (if any) the second.</returns>
+    /// <returns>
+    /// The select of every column, in ordinal order, and, when <paramref name="column"/> is the owner key
+    /// column of the shape (ADR-0019), that column last, so the loader can stitch each row to its owner;
+    /// the array is the first parameter, the tenant (if any) the second.
+    /// </returns>
     public SelectStatement SelectByColumnIn(string column) =>
         SelectStatement.From(
             _shape.Table,
-            _columns,
+            SelectedColumns(column),
             WithTenant(
                 InArrayPredicate.Of(ColumnReference.Named(column), ParameterReference.At(0)),
                 1
@@ -96,11 +126,12 @@ internal sealed class EntityStatementSyntax
     /// <summary>Builds the statement that inserts one row with every column.</summary>
     /// <returns>
     /// The insert of every column, in ordinal order; for a generated version (ADR-0016) every column
-    /// but the version, which the statement returns.
+    /// but the version, which the statement returns. A shape with an owner key column (ADR-0019) adds
+    /// it last, with the parameter after the last mapped column's.
     /// </returns>
     public InsertStatement Insert()
     {
-        var columns = _shape.IsVersionGenerated ? ColumnsWithoutVersion() : _columns;
+        var columns = InsertColumns();
         var values = new SqlExpression[columns.Length];
 
         for (var i = 0; i < values.Length; i++)
@@ -115,11 +146,29 @@ internal sealed class EntityStatementSyntax
     /// <param name="changed">The ordinals of the columns to set.</param>
     /// <returns>The update of the changed columns, in ascending ordinal order, by the key.</returns>
     /// <exception cref="ArgumentException">
-    /// <paramref name="changed"/> is empty, holds an ordinal outside the shape, or holds a key ordinal.
+    /// <paramref name="changed"/> is empty and the shape is unversioned, holds an ordinal outside the shape, or holds a key ordinal.
     /// </exception>
-    public UpdateStatement Update(ColumnSet changed)
+    public UpdateStatement Update(ColumnSet changed) => Update(changed, VersionWrite.Checked);
+
+    /// <summary>Builds the statement that updates one row by its key, writing the version as <paramref name="version"/> says.</summary>
+    /// <param name="changed">The ordinals of the columns to set.</param>
+    /// <param name="version">
+    /// <see cref="VersionWrite.Checked"/>: a versioned shape sets the next counter value and checks the
+    /// current version; an empty <paramref name="changed"/> then writes the version alone (ADR-0024). A
+    /// generated version has no assignable column, so the empty set writes the first key column to
+    /// itself, which makes the database write a new row version. <see cref="VersionWrite.AlreadyWritten"/>:
+    /// no version assignment and no version predicate; a generated version is still returned.
+    /// </param>
+    /// <returns>The update by the key.</returns>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="changed"/> is empty and the shape is unversioned or <paramref name="version"/> is
+    /// <see cref="VersionWrite.AlreadyWritten"/>, holds an ordinal outside the shape, or holds a key ordinal.
+    /// </exception>
+    public UpdateStatement Update(ColumnSet changed, VersionWrite version)
     {
-        if (changed.IsEmpty)
+        var checksVersion = _shape.IsVersioned && version == VersionWrite.Checked;
+
+        if (changed.IsEmpty && !checksVersion)
         {
             throw new ArgumentException(
                 "An UPDATE needs at least one changed column.",
@@ -172,18 +221,14 @@ internal sealed class EntityStatementSyntax
             parameter++;
         }
 
-        var nextVersion = parameter;
-        var versioned = _shape.IsVersioned;
+        var setsNextVersion = checksVersion && !_shape.IsVersionGenerated;
 
         return UpdateStatement.Of(
             _shape.Table,
-            versioned && !_shape.IsVersionGenerated
-                ? WithNextVersion(assignments, nextVersion)
-                : assignments,
-            RowCondition(
-                firstParameter: versioned && !_shape.IsVersionGenerated
-                    ? nextVersion + 1
-                    : nextVersion
+            AssignmentsOf(assignments, setsNextVersion),
+            Condition(
+                firstParameter: setsNextVersion ? parameter + 1 : parameter,
+                withVersion: checksVersion
             ),
             VersionReturned()
         );
@@ -193,6 +238,30 @@ internal sealed class EntityStatementSyntax
     /// <returns>The delete by the key, which binds the key columns in key order.</returns>
     public DeleteStatement Delete() =>
         DeleteStatement.From(_shape.Table, RowCondition(firstParameter: 0));
+
+    /// <summary>The key columns, in key order.</summary>
+    private ColumnReference[] KeyColumns()
+    {
+        var keys = _shape.KeyOrdinals;
+        var columns = new ColumnReference[keys.Length];
+
+        for (var i = 0; i < columns.Length; i++)
+        {
+            columns[i] = _columns[keys[i]];
+        }
+
+        return columns;
+    }
+
+    /// <summary>The columns an insert names: the mapped ones but a generated version, then the owner key (ADR-0019).</summary>
+    private ColumnReference[] InsertColumns()
+    {
+        var mapped = _shape.IsVersionGenerated ? ColumnsWithoutVersion() : _columns;
+
+        return _shape.OwnerKeyColumn is { } ownerKey
+            ? [.. mapped, ColumnReference.Named(ownerKey)]
+            : mapped;
+    }
 
     /// <summary>Every column but the generated version, in ordinal order.</summary>
     private ColumnReference[] ColumnsWithoutVersion()
@@ -214,6 +283,28 @@ internal sealed class EntityStatementSyntax
     /// <summary>The columns an insert or update returns: the generated version, or none.</summary>
     private ColumnReference[] VersionReturned() =>
         _shape.IsVersionGenerated ? [_columns[_shape.VersionOrdinal]] : [];
+
+    /// <summary>
+    /// The assignments of an update: with the next counter value appended, or, when nothing else is
+    /// set and the version is generated, the first key column set to itself (ADR-0024).
+    /// </summary>
+    private Assignment[] AssignmentsOf(Assignment[] assignments, bool setsNextVersion)
+    {
+        if (setsNextVersion)
+        {
+            return WithNextVersion(assignments, assignments.Length);
+        }
+
+        return assignments.Length == 0 ? [KeyToItself()] : assignments;
+    }
+
+    /// <summary>The first key column assigned to itself, the write that moves a version the database owns.</summary>
+    private Assignment KeyToItself()
+    {
+        var key = _columns[_shape.KeyOrdinals[0]];
+
+        return Assignment.Of(key, key);
+    }
 
     /// <summary>The assignments followed by the version set to the parameter holding its next value.</summary>
     private Assignment[] WithNextVersion(Assignment[] assignments, int parameter)
@@ -278,6 +369,20 @@ internal sealed class EntityStatementSyntax
         _shape.IsTenantScoped
             ? Conjunction.Of([condition, ColumnEquality(_shape.TenantOrdinal, parameter)])
             : condition;
+
+    /// <summary>The columns the select by <paramref name="column"/> reads: the mapped ones, and the owner key last when that is the column.</summary>
+    private ColumnReference[] SelectedColumns(string column)
+    {
+        if (
+            _shape.OwnerKeyColumn is not { } ownerKey
+            || !string.Equals(ownerKey, column, StringComparison.Ordinal)
+        )
+        {
+            return _columns;
+        }
+
+        return [.. _columns, ColumnReference.Named(ownerKey)];
+    }
 
     private Equality ColumnEquality(int ordinal, int parameter) =>
         Equality.Of(_columns[ordinal], ParameterReference.At(parameter));

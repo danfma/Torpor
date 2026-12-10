@@ -1,0 +1,145 @@
+using System;
+using System.Collections.Generic;
+using Torpor.Mapping;
+
+namespace Torpor.Sessions.Collections;
+
+/// <summary>Inspects collection writes without loading, attaching, admitting or deleting members.</summary>
+internal sealed class CollectionWriteInspection(ICascadeTrackers trackers) : ICollectionInspection
+{
+    private bool _membershipChanged;
+
+    public bool HasWrites { get; private set; }
+
+    public bool IsComplete => HasWrites;
+
+    public void CountOwnerVersionWrite(bool ownerIsVersioned)
+    {
+        if (_membershipChanged && ownerIsVersioned)
+        {
+            HasWrites = true;
+        }
+
+        _membershipChanged = false;
+    }
+
+    public void Visit<TChild, TOwnerId>(
+        in CollectionCascade visit,
+        int index,
+        ref IList<TChild> field,
+        TOwnerId ownerId,
+        Func<TChild, BackReference<TOwnerId>>? backReference
+    )
+        where TChild : class
+        where TOwnerId : notnull, IEquatable<TOwnerId>
+    {
+        if (HasWrites)
+        {
+            return;
+        }
+
+        var fieldState = CollectionField.Classify(visit, index, field);
+
+        // A flush that refuses the field cannot settle it. Check before the clean fast path,
+        // and never reinterpret another owner's snapshot as this owner's orphans.
+        if (fieldState == CollectionFieldState.Refused)
+        {
+            HasWrites = true;
+
+            return;
+        }
+
+        if (fieldState == CollectionFieldState.Untouched)
+        {
+            return;
+        }
+
+        var loader = visit.Loaders.Collection<TChild>(index);
+
+        // A membership change of a loaded, versioned owner writes its version (ADR-0024): the same
+        // query the write pass records the owner with, so a collection edit that adds or removes no row
+        // of its own is still a pending write. The tracker knows whether the owner has a version.
+        _membershipChanged |= OwnerVersionChange.IsDue(visit.Mode, loader, field);
+
+        var members = field is PersistentBag<TChild> own ? own.Members : field;
+        var tracker = trackers.ExistingMembersOf<TChild>();
+        var persists = (loader.Cascade & Cascade.Persist) != 0;
+
+        if (members is not null)
+        {
+            var modified = field is not PersistentBag<TChild> { Modified: false };
+            var links = loader.OwnedKey is null ? null : trackers.ExistingOwnerLinksOf<TChild>();
+
+            foreach (var member in members)
+            {
+                if (
+                    RefusesMember(
+                        visit,
+                        modified,
+                        persists,
+                        member,
+                        ownerId,
+                        backReference,
+                        tracker,
+                        links
+                    )
+                )
+                {
+                    HasWrites = true;
+
+                    return;
+                }
+            }
+        }
+
+        if (field is PersistentBag<TChild> { Modified: false })
+        {
+            return;
+        }
+
+        if (persists)
+        {
+            var candidates = new NewMemberCandidates<TChild>(members, tracker);
+
+            if (candidates.Next() is not null)
+            {
+                HasWrites = true;
+
+                return;
+            }
+        }
+
+        if (
+            loader.KeepsSnapshot
+            && tracker is not null
+            && field is PersistentBag<TChild> bag
+            && !bag.Snapshot().IsEmpty
+        )
+        {
+            var orphans = new OrphanCandidates<TChild>(bag, tracker);
+
+            HasWrites = orphans.Next() is not null;
+        }
+    }
+
+    private bool RefusesMember<TChild, TOwnerId>(
+        in CollectionCascade visit,
+        bool modified,
+        bool persists,
+        TChild member,
+        TOwnerId ownerId,
+        Func<TChild, BackReference<TOwnerId>>? backReference,
+        ICascadeMembers<TChild>? tracker,
+        IOwnerLinks<TChild>? links
+    )
+        where TChild : class
+        where TOwnerId : notnull, IEquatable<TOwnerId> =>
+        CollectionMembership.RefusesTenantMember(member, modified && persists, trackers)
+        || CollectionMembership.RefusesBackReference(modified, member, ownerId, backReference)
+        || modified
+            && persists
+            && CollectionMembership.RefusesRemovedMember(
+                tracker?.StandingOf(member) ?? EntityStanding.Untracked
+            )
+        || CollectionMembership.RefusesOwnerMember(modified, member, visit.Owner, tracker, links);
+}

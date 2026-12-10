@@ -27,7 +27,16 @@ internal struct EntityList<TEntity, TRows> : IFetchingMaterializer<IList<TEntity
         _entities = [];
     }
 
-    public readonly IList<TEntity> Result => _entities;
+    /// <summary>Gets the entities, once the row source ended its reading.</summary>
+    public IList<TEntity> Result
+    {
+        get
+        {
+            _rows.End();
+
+            return _entities;
+        }
+    }
 
     public readonly IEntityStaging Staging => _rows.Staging;
 

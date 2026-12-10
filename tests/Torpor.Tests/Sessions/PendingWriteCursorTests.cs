@@ -42,6 +42,88 @@ public sealed class PendingWriteCursorTests
     }
 
     [Test]
+    public async Task WalksTheGuardsFirstAcrossTheTrackersThenInsertsUpdatesAndDeletes()
+    {
+        var parents = new ScriptedTracker(
+            "parents",
+            WriteKind.VersionOnly,
+            WriteKind.Insert,
+            WriteKind.Update,
+            WriteKind.Delete
+        );
+
+        var children = new ScriptedTracker(
+            "children",
+            WriteKind.Update,
+            WriteKind.Insert,
+            WriteKind.Delete,
+            WriteKind.VersionOnly
+        );
+
+        var walked = Walk(Order(parents, children));
+
+        await Assert
+            .That(string.Join(", ", walked))
+            .IsEqualTo(
+                "VersionOnly parents:0, VersionOnly children:3, Insert parents:1, Insert children:1, "
+                    + "Update parents:2, Update children:0, Delete children:2, Delete parents:3"
+            );
+    }
+
+    [Test]
+    public async Task AFlushThatFoundNoGuardDueSkipsTheGuardPhase()
+    {
+        var owner = new ScriptedTracker(
+            "owner",
+            WriteKind.VersionOnly,
+            WriteKind.Insert,
+            WriteKind.Update
+        );
+
+        var cursor = PendingWriteCursor.WithoutGuards(Order(owner));
+        var walked = new List<string>();
+
+        for (var write = cursor.Next(); write.Exists; write = cursor.Next())
+        {
+            walked.Add($"{write.Kind}:{write.Index}");
+        }
+
+        await Assert.That(string.Join(", ", walked)).IsEqualTo("Insert:1, Update:2");
+    }
+
+    [Test]
+    public async Task TheStepAfterTheGuardsIsTheOneAfterTheGuardKindAndBeforeTheInserts()
+    {
+        await Assert.That(FlushOrder.KindAt(0)).IsEqualTo(WriteKind.VersionOnly);
+
+        await Assert
+            .That(FlushOrder.KindAt(FlushOrder.StepAfterGuards - 1))
+            .IsEqualTo(WriteKind.VersionOnly);
+        await Assert
+            .That(FlushOrder.KindAt(FlushOrder.StepAfterGuards))
+            .IsEqualTo(WriteKind.Insert);
+    }
+
+    [Test]
+    public async Task ALookaheadSeesAGuardAsACheckedWrite()
+    {
+        var cursor = new PendingWriteCursor(
+            Order(new ScriptedTracker("owner", WriteKind.VersionOnly, WriteKind.Insert))
+        );
+
+        _ = cursor.Next();
+
+        await Assert.That(cursor.HasNext()).IsTrue();
+        await Assert.That(cursor.HasCheckedWrite()).IsFalse();
+
+        var guarded = new PendingWriteCursor(
+            Order(new ScriptedTracker("owner", WriteKind.Insert, WriteKind.VersionOnly))
+        );
+
+        await Assert.That(guarded.HasCheckedWrite()).IsTrue();
+    }
+
+    [Test]
     public async Task TellsWhetherAWriteIsLeftWithoutMarkingIt()
     {
         var parents = new ScriptedTracker("parents", WriteKind.Insert);

@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Torpor.Generators.Emission;
@@ -135,6 +136,8 @@ internal sealed class PersistenceEmitter
         WriteReadId();
         _code.Line();
         WriteHydrate();
+        _code.Line();
+        WriteHasRowVersion();
         _code.Line();
         WriteCapture();
         _code.Line();
@@ -329,6 +332,39 @@ internal sealed class PersistenceEmitter
         _code.Close();
     }
 
+    /// <summary>
+    /// Compares the version column of the current row with the entity's version (ADR-0020), read as
+    /// hydration reads it; an unversioned entity always agrees with its row.
+    /// </summary>
+    private void WriteHasRowVersion()
+    {
+        var parameters = $"{_map.EntityType} entity, {ColumnMapParameters}";
+
+        _code.Line(InheritDoc);
+        _code.Open($"static bool {Contract}.HasRowVersion<TColumns>({parameters})");
+
+        if (_versionColumn is not { } version)
+        {
+            _code.Line("return true;");
+            _code.Close();
+
+            return;
+        }
+
+        var row = ColumnReadExpression.WriteOrdinalAndRead(
+            _code,
+            version.Map,
+            version.Ordinal,
+            _map.Table.Display
+        );
+
+        var comparer =
+            $"global::System.Collections.Generic.EqualityComparer<{version.Map.FieldType}>.Default";
+
+        _code.Line($"return {comparer}.Equals({row}, {version.Value});");
+        _code.Close();
+    }
+
     private void WriteCapture()
     {
         var arguments = string.Join(", ", _members.Select(member => member.Writer.SnapshotValue()));
@@ -416,13 +452,17 @@ internal sealed class PersistenceEmitter
 
     /// <summary>
     /// Binds in the order <c>EntityStatementSyntax.Update</c> numbers placeholders: the changed columns in
-    /// ascending ordinal order (the <c>ColumnSet</c> enumerator's order), then, for a versioned entity,
-    /// the next version, then the key, then the current version (ADR-0010). A generated version
-    /// (ADR-0016) has no next value: the key is followed by the current version, bound as <c>int4</c>.
+    /// ascending ordinal order (the <c>ColumnSet</c> enumerator's order), then, for a versioned entity
+    /// that is not <c>VersionWrite.AlreadyWritten</c>, the next version, then the key, then the current
+    /// version (ADR-0010). A generated version (ADR-0016) has no next value: the key is followed by the
+    /// current version, bound as <c>int4</c>. A versioned entity accepts an empty set, which writes the
+    /// version alone (ADR-0024).
     /// </summary>
     private void WriteBindUpdate()
     {
-        var parameters = $"{_map.EntityType} entity, {TorporRuntime.ColumnSet} changes, {Sink}";
+        var parameters =
+            $"{_map.EntityType} entity, {TorporRuntime.ColumnSet} changes, {TorporRuntime.VersionWrite} version, {Sink}";
+
         var key = _identity.Columns.Single();
 
         var outOfRange = GeneratedSyntax.Literal(
@@ -431,9 +471,13 @@ internal sealed class PersistenceEmitter
 
         var noChanges = GeneratedSyntax.Literal("An UPDATE needs at least one changed column.");
 
+        var emptySet = _versionColumn is null
+            ? "changes.IsEmpty"
+            : $"changes.IsEmpty && version == {TorporRuntime.VersionWrite}.AlreadyWritten";
+
         _code.Line(InheritDoc);
         _code.Open($"static void {Contract}.BindUpdate({parameters})");
-        _code.Open("if (changes.IsEmpty)");
+        _code.Open($"if ({emptySet})");
         _code.Line($"throw new {GeneratedSyntax.ArgumentException}({noChanges}, nameof(changes));");
         _code.Close();
         _code.Line();
@@ -462,17 +506,34 @@ internal sealed class PersistenceEmitter
 
         if (_versionColumn is { IsGenerated: false } version)
         {
-            ColumnBinding.Write(
-                _code,
-                version.Map,
-                $"unchecked({version.Value} + 1)",
-                version.Ordinal,
-                _map.Table.Display
+            WriteWhenChecked(() =>
+                ColumnBinding.Write(
+                    _code,
+                    version.Map,
+                    $"unchecked({version.Value} + 1)",
+                    version.Ordinal,
+                    _map.Table.Display
+                )
             );
+
+            _code.Line();
         }
 
         ColumnBinding.Write(_code, key.Map, key.Value, key.Ordinal, _map.Table.Display);
-        WriteCurrentVersion();
+
+        if (_versionColumn is not null)
+        {
+            WriteWhenChecked(WriteCurrentVersion);
+        }
+
+        _code.Close();
+    }
+
+    /// <summary>Writes what <paramref name="write"/> emits under <c>if (version == VersionWrite.Checked)</c>.</summary>
+    private void WriteWhenChecked(Action write)
+    {
+        _code.Open($"if (version == {TorporRuntime.VersionWrite}.Checked)");
+        write();
         _code.Close();
     }
 

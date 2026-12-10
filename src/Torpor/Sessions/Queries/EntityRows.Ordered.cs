@@ -25,4 +25,6 @@ internal struct EntityRows<TEntity, TColumns>(
         _staged
             ? tracker.MaterializeStaged(reader, columns, out _)
             : tracker.Materialize(reader, columns, out _);
+
+    public readonly void End() { }
 }

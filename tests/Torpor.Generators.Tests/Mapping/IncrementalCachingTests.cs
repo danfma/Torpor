@@ -11,6 +11,35 @@ namespace Torpor.Generators.Tests.Mapping;
 public sealed class IncrementalCachingTests
 {
     [Test]
+    public async Task UnrelatedEditDoesNotModifyMappingWithComponentsReferencesAndGeneratedVersion()
+    {
+        var compilation = GeneratorHarness.CompilationAgainst(
+            GeneratorHarness.CompileReferenceAssembly(CriteriaColumnSources.Domain),
+            CriteriaColumnSources.Mappings
+        );
+
+        var edited = compilation.AddSyntaxTrees(
+            CSharpSyntaxTree.ParseText(
+                "namespace Other; public sealed class Unrelated : System.Exception { }",
+                (CSharpParseOptions)compilation.SyntaxTrees.First().Options
+            )
+        );
+
+        var outputs = RunAfterEdit(compilation, edited)
+            .TrackedSteps[MappingPipeline.ResolveStep]
+            .SelectMany(step => step.Outputs)
+            .Where(output => output.Value is MappingResult { Map.EntityName: "Order" })
+            .ToList();
+
+        var reused = outputs.All(output =>
+            output.Reason is IncrementalStepRunReason.Cached or IncrementalStepRunReason.Unchanged
+        );
+
+        await Assert.That(outputs.Count).IsEqualTo(1);
+        await Assert.That(reused).IsTrue();
+    }
+
+    [Test]
     public async Task UnrelatedFileDoesNotModifyMapping()
     {
         // A new file changes the compilation, so the semantic transform may re-run (Unchanged)
@@ -178,7 +207,7 @@ public sealed class IncrementalCachingTests
         var result = RunAfterEdit(compilation, edited);
 
         var registryReasons = result
-            .TrackedSteps[MappingGenerator.RegistryStep]
+            .TrackedSteps[MappingPipeline.RegistryStep]
             .SelectMany(step => step.Outputs)
             .Select(output => output.Reason)
             .ToList();
@@ -197,7 +226,7 @@ public sealed class IncrementalCachingTests
         // Without duplicate entities the TORP0023 step has nothing to pair with the compilation.
         await Assert
             .That(
-                result.TrackedSteps.TryGetValue(MappingGenerator.DuplicateStep, out var duplicates)
+                result.TrackedSteps.TryGetValue(MappingPipeline.DuplicateStep, out var duplicates)
                     ? duplicates.SelectMany(step => step.Outputs).Count()
                     : 0
             )
@@ -247,7 +276,7 @@ public sealed class IncrementalCachingTests
         );
 
         var registryReasons = RunAfterEdit(compilation, edited)
-            .TrackedSteps[MappingGenerator.RegistryStep]
+            .TrackedSteps[MappingPipeline.RegistryStep]
             .SelectMany(step => step.Outputs)
             .Select(output => output.Reason);
 
@@ -321,7 +350,7 @@ public sealed class IncrementalCachingTests
         );
 
         var registryReasons = RunAfterEdit(compilation, edited)
-            .TrackedSteps[MappingGenerator.RegistryStep]
+            .TrackedSteps[MappingPipeline.RegistryStep]
             .SelectMany(step => step.Outputs)
             .Select(output => output.Reason);
 
@@ -346,13 +375,13 @@ public sealed class IncrementalCachingTests
 
     /// <summary>The outputs of the diagnostics step; none when it never ran.</summary>
     private static List<IncrementalGeneratorRunStep> ReportingStepsOf(GeneratorRunResult result) =>
-        result.TrackedSteps.TryGetValue(MappingGenerator.DiagnosticStep, out var steps)
+        result.TrackedSteps.TryGetValue(MappingPipeline.DiagnosticStep, out var steps)
             ? [.. steps]
             : [];
 
     private static List<IncrementalStepRunReason> ReadReasons(GeneratorRunResult result) =>
         result
-            .TrackedSteps[MappingGenerator.ReadStep]
+            .TrackedSteps[MappingPipeline.ReadStep]
             .SelectMany(step => step.Outputs)
             .Where(output => output.Value is not null)
             .Select(output => output.Reason)

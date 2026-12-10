@@ -990,6 +990,40 @@ public abstract class NativeSqlScenarios
     }
 
     [Test]
+    public async Task RoutingSessionIncludesTheCreatingSessionsPendingWritesAndClosedState()
+    {
+        await using var scenario = NpgsqlScenario.Open(_database);
+        await using var prepares = scenario.Factory.OpenSession();
+        await using var creates = scenario.Factory.OpenSession();
+        var routing = new RoutingSession(prepares, creates);
+
+        await Assert.That(routing.IsDirty()).IsFalse();
+
+        creates.Add(NewOrder(Guid.NewGuid()));
+
+        await Assert.That(routing.IsDirty()).IsTrue();
+
+        creates.Dispose();
+
+        await Assert.That(routing.State).IsEqualTo(SessionState.Closed);
+    }
+
+    [Test]
+    public async Task RoutingSessionIncludesTheCreatingSessionsFaultedState()
+    {
+        await using var scenario = NpgsqlScenario.Open(_database);
+        await using var prepares = scenario.Factory.OpenSession();
+        await using var creates = scenario.Factory.OpenSession();
+        var routing = new RoutingSession(prepares, creates);
+
+        using var transaction = creates.BeginTransaction();
+
+        transaction.Rollback();
+
+        await Assert.That(routing.State).IsEqualTo(SessionState.Faulted);
+    }
+
+    [Test]
     public async Task AHandlerWithNoPreparedQueryIsRejected()
     {
         await using var scenario = NpgsqlScenario.Open(_database);

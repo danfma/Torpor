@@ -276,7 +276,7 @@ internal static class MappingDiagnostics
     public static readonly DiagnosticDescriptor ReferenceCycle = new(
         "TORP0031",
         "Self-reference or cycle of ManyToOne references",
-        "The reference '{0}' of '{1}' to '{2}' closes a cycle of references (a self-reference is one); a flush rank cannot order it. Map the key as a plain field instead.",
+        "The {0} of '{1}' to '{2}' closes a cycle of many-to-one references and key-owning collections (a self-reference is one); a flush rank cannot order it. Map the key of a reference as a plain field instead.",
         Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true
@@ -294,7 +294,7 @@ internal static class MappingDiagnostics
     public static readonly DiagnosticDescriptor CollectionWithoutInverse = new(
         "TORP0034",
         "OneToMany has no Inverse",
-        "The collection '{0}' must name the child's ManyToOne field that holds the key with .Inverse(\"...\"); only the inverse side is supported",
+        "The collection '{0}' must declare who owns the key: .Key(\"column\") (the collection owns the key) or .Inverse(\"childField\") (the child's reference owns it)",
         Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true
@@ -322,6 +322,33 @@ internal static class MappingDiagnostics
         "TORP0037",
         "Two collections name the same child back-reference",
         "The collections {0} name the same back-reference '{1}' of '{2}'; they would load the same rows",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor CollectionKeyAndInverse = new(
+        "TORP0061",
+        "OneToMany has both Key and Inverse",
+        "The collection '{0}' declares both .Key(...) and .Inverse(...); the collection owns the key or the child's reference does, not both",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor CollectionKeyCascade = new(
+        "TORP0062",
+        "A key-owning OneToMany must cascade All and DeleteOrphans",
+        "The collection '{0}' owns its key, so removing a child deletes it and a child cannot outlive its owner: declare .Cascade(Cascade.All | Cascade.DeleteOrphans), exactly",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor CollectionKeyChildShared = new(
+        "TORP0063",
+        "A child has more than one owner of its key",
+        "The child '{1}' of the key-owning collection '{0}' is also {2}; two members would say who the parent is; use .Inverse for the bidirectional model, or give each child type one key-owning collection",
         Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true
@@ -412,6 +439,15 @@ internal static class MappingDiagnostics
         "TORP0059",
         "The OneToMany BatchSize is not a constant of at least 1",
         "The batch size of the collection '{0}' must be a compile-time constant int of at least 1",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor CollectionOptimisticLockNotConstant = new(
+        "TORP0101",
+        "The OneToMany OptimisticLock is not a constant",
+        "The OptimisticLock of the collection '{0}' must be a compile-time constant bool",
         Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true

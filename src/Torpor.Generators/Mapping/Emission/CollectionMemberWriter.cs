@@ -8,7 +8,8 @@ namespace Torpor.Generators.Mapping.Emission;
 /// A <c>OneToMany</c> member (ADR-0009): a private <c>IList&lt;TChild&gt;</c> field that Torpor swaps for
 /// a <c>PersistentBag</c> through an <c>[UnsafeAccessor]</c>, whose key is held by the child's own
 /// <c>ManyToOne</c>. The key a child's back-reference holds is read through the public
-/// <c>HasValue</c> and <c>Id</c> of its <c>LazyRef</c>, for the cascade's "set both sides" check.
+/// <c>HasValue</c> and <c>Id</c> of its <c>LazyRef</c>, for the cascade's "set both sides" check. A
+/// key-owning collection (ADR-0019) has no such field in its child: only its own field is accessed.
 /// </summary>
 internal sealed class CollectionMemberWriter(CollectionMap collection, EntityMap owner)
     : ICollectionWriter
@@ -33,7 +34,7 @@ internal sealed class CollectionMemberWriter(CollectionMap collection, EntityMap
 
     public string Edge() =>
         $"new {TorporRuntime.OneToManyEdge}(typeof({Child}), "
-        + $"{GeneratedSyntax.Literal(collection.InverseColumn!)}, "
+        + $"{GeneratedSyntax.Literal(collection.ForeignKeyColumn!)}, "
         + $"({TorporRuntime.Cascade}){collection.Cascade}, "
         + $"{GeneratedSyntax.Literal(collection.FieldName)}, "
         + (
@@ -41,7 +42,10 @@ internal sealed class CollectionMemberWriter(CollectionMap collection, EntityMap
                 ? $"{TorporRuntime.BatchSize}.From({collection.BatchSize}), "
                 : $"{TorporRuntime.BatchSize}.One, "
         )
-        + $"{TorporRuntime.CollectionFieldReader}.For<{owner.EntityType}, {Child}>(static entity => {Accessor()}(entity)))";
+        + $"{TorporRuntime.CollectionFieldReader}.For<{owner.EntityType}, {Child}>(static entity => {Accessor()}(entity))"
+        + (collection.IsKeyOwning ? ", OwnsKey: true" : "")
+        + (collection.OptimisticLock ? "" : ", OptimisticLock: false")
+        + ")";
 
     private string LoaderName => $"collection{Index}";
 
@@ -58,11 +62,22 @@ internal sealed class CollectionMemberWriter(CollectionMap collection, EntityMap
             $"{TorporRuntime.CollectionAttachment}.Attach(ref {Accessor()}(entity), entity, {LoaderName}, origin);"
         );
 
-    public void WriteCascade(CodeWriter code) =>
+    public void WriteCascade(CodeWriter code)
+    {
+        if (collection.IsKeyOwning)
+        {
+            code.Line(
+                $"cascade.Visit({Index}, ref {Accessor()}(entity), {AccessorsClass}.{owner.Identity.AccessorName}(entity));"
+            );
+
+            return;
+        }
+
         code.Line(
             $"cascade.Visit({Index}, ref {Accessor()}(entity), {AccessorsClass}.{owner.Identity.AccessorName}(entity), "
                 + $"static child => {Accessor(CollectionBackReference)}(child));"
         );
+    }
 
     public void WriteVerification(CodeWriter code)
     {
@@ -71,6 +86,11 @@ internal sealed class CollectionMemberWriter(CollectionMap collection, EntityMap
         );
 
         code.Line($"{ProbeField}(problems, {field}, static () => {{ _ = {Accessor()}(null!); }});");
+
+        if (collection.IsKeyOwning)
+        {
+            return;
+        }
 
         var inverse = GeneratedSyntax.Literal(
             $"field {collection.InverseField} of {collection.ChildDisplay}, the back-reference of the collection {collection.FieldName}"
@@ -86,8 +106,14 @@ internal sealed class CollectionMemberWriter(CollectionMap collection, EntityMap
         code.Line();
         code.Line(GeneratedSyntax.FieldAccessorAttribute(collection.FieldName));
         code.Line($"public static extern ref {FieldType} {Name}({owner.EntityType} entity);");
+
+        if (collection.IsKeyOwning)
+        {
+            return;
+        }
+
         code.Line();
-        code.Line(GeneratedSyntax.FieldAccessorAttribute(collection.InverseField));
+        code.Line(GeneratedSyntax.FieldAccessorAttribute(collection.InverseField!));
         code.Line(
             $"public static extern ref {BackReferenceType} {Name}{CollectionInverse}({Child} child);"
         );

@@ -3,6 +3,7 @@ using System.Threading.Tasks;
 using Ordering.Domain.Orders;
 using Torpor.Samples.Tests.Orders;
 using Torpor.Samples.Tests.Sessions;
+using Torpor.Sessions;
 
 namespace Torpor.Samples.Tests.Dialects;
 
@@ -55,5 +56,38 @@ public sealed class BracketDialectSessionTests
         await Assert
             .That(commands[1].ParameterText)
             .IsEqualTo($"String:fragile | Int32:4 | Guid:{Id} | Int32:3");
+    }
+
+    /// <summary>
+    /// The session writes a lock through the provider's dialect: this one has no lock that spares
+    /// the key, so it writes its exclusive lock for <see cref="LockMode.UpgradeNoKey"/>.
+    /// </summary>
+    [Test]
+    public async Task LocksThroughTheDialect()
+    {
+        var scenario = new SessionScenario(dialect: new BracketDialect());
+
+        scenario.Database.ReturnsRow(OrderRows.Columns(Id, "draft", notes: null, placedAt: null));
+        scenario.Database.ReturnsRow([("id", Id)]);
+
+        await using var session = scenario.Factory.OpenSession();
+        await using var transaction = await session.BeginTransactionAsync();
+
+        var order = await session.GetAsync<Order, OrderId>(
+            OrderId.From(Id),
+            LockMode.UpgradeNoWait
+        );
+
+        await session.LockAsync(order!, LockMode.UpgradeNoKey);
+
+        var commands = scenario.Database.Commands;
+
+        await Assert
+            .That(commands[0].Sql)
+            .IsEqualTo($"select {Columns} from [orders] where [id]=$1 for update nowait");
+
+        await Assert
+            .That(commands[1].Sql)
+            .IsEqualTo("select [id] from [orders] where ([id]=$1 and [version]=$2) for update");
     }
 }

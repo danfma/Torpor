@@ -17,4 +17,10 @@ internal enum WriteKind : byte
 
     /// <summary>A <c>DELETE</c> by key.</summary>
     Delete = 3,
+
+    /// <summary>
+    /// An <c>UPDATE</c> that writes only the version of a loaded owner whose collection changed
+    /// (ADR-0024): the owner guard, sent before every other write.
+    /// </summary>
+    VersionOnly = 4,
 }

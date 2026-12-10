@@ -10,6 +10,7 @@ using Torpor.Sessions.Collections;
 using Torpor.Sessions.Connections;
 using Torpor.Sessions.Flushing;
 using Torpor.Sessions.Loading;
+using Torpor.Sessions.Locking;
 using Torpor.Sessions.MultiTenancy;
 using Torpor.Sessions.Queries;
 using Torpor.Sessions.Queries.Criteria;
@@ -80,6 +81,11 @@ internal sealed class Session
 
     public TenantIdentifier? TenantIdentifier { get; }
 
+    public SessionState State =>
+        _disposed ? SessionState.Closed
+        : _discarded ? SessionState.Faulted
+        : SessionState.Open;
+
     bool ICollectionSource.IsDisposed => _disposed;
 
     SessionConnection IWriteTarget.Connection => _connection;
@@ -108,6 +114,16 @@ internal sealed class Session
 
     /// <summary>Gets the session's cascade pass, created when a flush or a delete first needs it.</summary>
     private CollectionCascadePass CascadePass => _cascade ??= new CollectionCascadePass(_trackers);
+
+    /// <summary>
+    /// Whether the cascade pass of this flush made an owner guard due (ADR-0024). Valid only after
+    /// <see cref="CascadeCollections"/> or its async twin has run in the same flush: it reads what that
+    /// pass recorded, which is why every flush runs the pass before it walks its writes.
+    /// </summary>
+    private bool GuardsDue => _cascade is { HasDueOwners: true };
+
+    /// <summary>Gets the session's pessimistic locks (ADR-0020): a value over its connection, binder and user transaction.</summary>
+    private PessimisticLocks Locks => new(_connection, _binder, this);
 
     /// <summary>Gets what reads the children of a collection, created when the first collection loads.</summary>
     private CollectionChildrenReader Children =>
@@ -252,6 +268,95 @@ internal sealed class Session
         }
     }
 
+    public TEntity? Get<TEntity, TId>(TId id, LockMode lockMode)
+        where TEntity : class
+        where TId : notnull, IEquatable<TId>
+    {
+        if (lockMode.RowLock() is not { } rowLock)
+        {
+            return Get<TEntity, TId>(id);
+        }
+
+        ThrowIfUnusable();
+
+        return Locks.Get(_trackers.For<TEntity, TId>(), id, rowLock);
+    }
+
+    public ValueTask<TEntity?> GetAsync<TEntity, TId>(
+        TId id,
+        LockMode lockMode,
+        CancellationToken cancellationToken = default
+    )
+        where TEntity : class
+        where TId : notnull, IEquatable<TId>
+    {
+        if (lockMode.RowLock() is not { } rowLock)
+        {
+            return GetAsync<TEntity, TId>(id, cancellationToken);
+        }
+
+        ThrowIfUnusable();
+
+        return Locks.GetAsync(_trackers.For<TEntity, TId>(), id, rowLock, cancellationToken);
+    }
+
+    public void Lock<TEntity>(TEntity entity, LockMode lockMode)
+        where TEntity : class
+    {
+        ArgumentNullException.ThrowIfNull(entity);
+
+        if (lockMode.RowLock() is not { } rowLock)
+        {
+            return;
+        }
+
+        ThrowIfUnusable();
+        Locks.Lock(_trackers.For<TEntity>(), entity, rowLock);
+    }
+
+    public ValueTask LockAsync<TEntity>(
+        TEntity entity,
+        LockMode lockMode,
+        CancellationToken cancellationToken = default
+    )
+        where TEntity : class
+    {
+        ArgumentNullException.ThrowIfNull(entity);
+
+        if (lockMode.RowLock() is not { } rowLock)
+        {
+            return ValueTask.CompletedTask;
+        }
+
+        ThrowIfUnusable();
+
+        return Locks.LockAsync(_trackers.For<TEntity>(), entity, rowLock, cancellationToken);
+    }
+
+    public bool IsDirty()
+    {
+        ThrowIfUnusable();
+
+        if (((IFlushTarget)this).HasPendingWrites())
+        {
+            return true;
+        }
+
+        if (_trackers.NeedsCascadePass)
+        {
+            var inspection = new CollectionWriteInspection(_trackers);
+
+            _trackers.CascadeCollections(inspection);
+
+            if (inspection.HasWrites)
+            {
+                return true;
+            }
+        }
+
+        return _trackers.RefusesOwnership();
+    }
+
     public void Add<TEntity>(TEntity entity)
         where TEntity : class
     {
@@ -376,10 +481,7 @@ internal sealed class Session
         ThrowIfUnusable();
 
         return new SessionCriteria<TEntity>(
-            this,
-            _trackers.For<TEntity>(),
-            _dialect,
-            _binder,
+            new(this, _trackers.For<TEntity>(), _dialect, _binder),
             new(_catalog.ShapeOf<TEntity>())
         );
     }
@@ -513,13 +615,13 @@ internal sealed class Session
 
     void IFlushTarget.RollBackImplicitTransaction()
     {
-        _trackers.RejectWrites();
+        RejectFlush();
         _implicitTransaction.TryRollback();
     }
 
     ValueTask IFlushTarget.RollBackImplicitTransactionAsync()
     {
-        _trackers.RejectWrites();
+        RejectFlush();
 
         return _implicitTransaction.TryRollbackAsync();
     }
@@ -675,7 +777,7 @@ internal sealed class Session
         // the session while a write binds is refused, so it cannot end the writes' transaction.
         _connection.Guard.Enter();
 
-        var writes = _trackers.PendingWrites();
+        var writes = _trackers.PendingWritesAfterCascade(GuardsDue);
 
         try
         {
@@ -725,7 +827,7 @@ internal sealed class Session
 
         _connection.Guard.Enter();
 
-        var writes = _trackers.PendingWrites();
+        var writes = _trackers.PendingWritesAfterCascade(GuardsDue);
 
         try
         {
@@ -770,8 +872,8 @@ internal sealed class Session
 
     /// <summary>
     /// Describes the flush for <see cref="WriteExecutionFactory"/>. The lookahead for a checked write
-    /// runs only when it can matter: several writes, no transaction yet, a checked tracker and a
-    /// provider whose factory would pick an atomic batch.
+    /// (an update or a delete, ADR-0019) runs only when it can matter: several writes, no transaction
+    /// yet and a provider whose factory would pick an atomic batch.
     /// </summary>
     private FlushProfile ProfileOf(
         in PendingWriteCursor writes,
@@ -783,10 +885,7 @@ internal sealed class Session
         var inTransaction = intoImplicitTransaction || _transaction is not null;
 
         var mayHaveCheckedWrite =
-            several
-            && !inTransaction
-            && _writeExecutions.NeedsCheckedWriteLookahead
-            && _trackers.HasCheckedRows;
+            several && !inTransaction && _writeExecutions.NeedsCheckedWriteLookahead;
 
         return new FlushProfile(
             Several: several,
@@ -796,9 +895,9 @@ internal sealed class Session
         );
     }
 
-    /// <summary>Whether the flush has a checked update or delete, the first write included.</summary>
+    /// <summary>Whether the flush has an update or a delete, the first write included (every one is checked, ADR-0019).</summary>
     private static bool HasCheckedWrite(in PendingWriteCursor writes, in PendingWrite first) =>
-        first.Tracker.ChecksRows(first.Kind) || writes.HasCheckedWrite();
+        first.Kind.ChecksRows() || writes.HasCheckedWrite();
 
     /// <summary>
     /// The collection cascade pass of a flush (ADR-0009, Decision 5), before the statement guard is
@@ -807,7 +906,7 @@ internal sealed class Session
     /// </summary>
     private void CascadeCollections()
     {
-        if (_trackers.HasCollectionOwners)
+        if (_trackers.NeedsCascadePass)
         {
             CascadePass.Run();
         }
@@ -815,7 +914,7 @@ internal sealed class Session
 
     /// <summary>The cascade pass of a flush, asynchronously; see <see cref="CascadeCollections"/>.</summary>
     private ValueTask CascadeCollectionsAsync(CancellationToken cancellationToken) =>
-        _trackers.HasCollectionOwners
+        _trackers.NeedsCascadePass
             ? CascadePass.RunAsync(cancellationToken)
             : ValueTask.CompletedTask;
 
@@ -853,6 +952,8 @@ internal sealed class Session
         CancellationToken cancellationToken
     ) => Children.FetchChildrenAsync<TChild>(request, staging, cancellationToken);
 
+    IOwnerLinks<TChild> ICollectionSource.OwnerLinksOf<TChild>() => _trackers.For<TChild>();
+
     void ICollectionSource.EnsureChild<TChild>(TChild child) =>
         _trackers.For<TChild>().EnsureMembership(child, TenantOperations.QueuedMembership);
 
@@ -870,8 +971,18 @@ internal sealed class Session
     /// </summary>
     private void FailFlush()
     {
-        _trackers.RejectWrites();
+        RejectFlush();
         _transaction?.FailedInside();
+    }
+
+    /// <summary>
+    /// Returns every entry the flush wrote to pending, clears every guard it flagged, and makes the
+    /// cascade pass forget the owners it recorded (ADR-0024): nothing stays flagged after a failed flush.
+    /// </summary>
+    private void RejectFlush()
+    {
+        _trackers.RejectWrites();
+        _cascade?.Rejected();
     }
 
     private void Discard() => _discarded = true;

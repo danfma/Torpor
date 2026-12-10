@@ -78,4 +78,7 @@ internal struct EntityRows<TEntity> : IEntityRows<TEntity>
         _staged
             ? _tracker.MaterializeStaged(reader, _columns, out _)
             : _tracker.Materialize(reader, _columns, out _);
+
+    /// <summary>Does nothing: these rows verify nothing after they are read.</summary>
+    public readonly void End() { }
 }

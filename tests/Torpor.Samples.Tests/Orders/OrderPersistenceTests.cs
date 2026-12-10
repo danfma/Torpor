@@ -323,7 +323,12 @@ public sealed class OrderPersistenceTests
         var order = Loaded();
         var binder = new RecordingBinder();
 
-        OrderContract.BindUpdate(order, default(ColumnSet).With(7).With(6), binder.Sink());
+        OrderContract.BindUpdate(
+            order,
+            default(ColumnSet).With(7).With(6),
+            VersionWrite.Checked,
+            binder.Sink()
+        );
 
         await Assert
             .That(binder.ToString())
@@ -337,7 +342,12 @@ public sealed class OrderPersistenceTests
 
         await Assert
             .That(() =>
-                OrderContract.BindUpdate(Loaded(), default(ColumnSet).With(0), binder.Sink())
+                OrderContract.BindUpdate(
+                    Loaded(),
+                    default(ColumnSet).With(0),
+                    VersionWrite.Checked,
+                    binder.Sink()
+                )
             )
             .Throws<ArgumentOutOfRangeException>();
     }
@@ -349,7 +359,12 @@ public sealed class OrderPersistenceTests
 
         await Assert
             .That(() =>
-                OrderContract.BindUpdate(Loaded(), default(ColumnSet).With(5), binder.Sink())
+                OrderContract.BindUpdate(
+                    Loaded(),
+                    default(ColumnSet).With(5),
+                    VersionWrite.Checked,
+                    binder.Sink()
+                )
             )
             .Throws<ArgumentOutOfRangeException>();
     }
@@ -365,6 +380,45 @@ public sealed class OrderPersistenceTests
 
         await Assert.That(binder.ToString()).IsEqualTo("Int32:3");
         await Assert.That(order.Version).IsEqualTo(4);
+    }
+
+    /// <summary>A locked read compares the row of a tracked entity with it instead of hydrating it again (ADR-0020).</summary>
+    [Test]
+    public async Task ComparesTheVersionColumnOfARowWithTheEntitysVersionAndReadsNothingElse()
+    {
+        var order = Loaded();
+
+        using var same = OrderRows.Single(Id, "placed", "changed elsewhere", PlacedAt);
+
+        await Assert
+            .That(OrderContract.HasRowVersion(order, same, default(OrderedColumns)))
+            .IsTrue();
+
+        await Assert.That(same.TypedReads).IsEqualTo("GetInt32(5)");
+        await Assert.That(same.FieldValueReads).IsEqualTo("");
+
+        OrderContract.AdvanceVersion(order);
+
+        using var behind = OrderRows.Single(Id, "draft", notes: null, placedAt: null);
+
+        await Assert
+            .That(OrderContract.HasRowVersion(order, behind, default(OrderedColumns)))
+            .IsFalse();
+    }
+
+    [Test]
+    public async Task ComparesTheVersionColumnWhereTheColumnMapPutsIt()
+    {
+        var order = Loaded();
+
+        using var reader = new RowReader([("version", 3), ("id", Id)]);
+
+        reader.Read();
+
+        var columns = new ReversedColumns(count: 6);
+
+        await Assert.That(OrderContract.HasRowVersion(order, reader, columns)).IsTrue();
+        await Assert.That(reader.TypedReads).IsEqualTo("GetInt32(0)");
     }
 
     [Test]

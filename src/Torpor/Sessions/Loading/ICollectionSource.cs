@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using Torpor.Sessions.Collections;
 using Torpor.Sessions.Tracking;
 
 namespace Torpor.Sessions.Loading;
@@ -15,6 +16,12 @@ internal interface ICollectionSource
     /// <typeparam name="TChild">The member entity.</typeparam>
     /// <param name="child">The queued member.</param>
     void EnsureChild<TChild>(TChild child)
+        where TChild : class;
+
+    /// <summary>Finds or creates the tracker of a child of a key-owning collection (ADR-0019), as the port that links it to its owner.</summary>
+    /// <typeparam name="TChild">The member entity.</typeparam>
+    /// <returns>The tracker's owner links.</returns>
+    IOwnerLinks<TChild> OwnerLinksOf<TChild>()
         where TChild : class;
 
     /// <summary>Throws what a load would throw first: a session that cannot be used, or a statement that is reading.</summary>

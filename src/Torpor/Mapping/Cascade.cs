@@ -1,4 +1,5 @@
 using System;
+using Torpor.Layout;
 
 namespace Torpor.Mapping;
 
@@ -17,19 +18,19 @@ public enum Cascade
     /// A member of a modified collection that the session does not track is added, so its row is
     /// inserted at the flush (NHibernate's <c>save-update</c> for <c>Add</c>).
     /// </summary>
-    Persist = 1,
+    Persist = CascadeFlags.Persist,
 
     /// <summary>
     /// Deleting the owner deletes its members: an uninitialized collection is loaded first, and the
     /// members are deleted before the owner.
     /// </summary>
-    Remove = 2,
+    Remove = CascadeFlags.Remove,
 
     /// <summary>
     /// A member removed from the collection since it was loaded or last flushed is deleted
     /// (NHibernate's <c>delete-orphan</c>). Independent of <see cref="Persist"/> and <see cref="Remove"/>.
     /// </summary>
-    DeleteOrphans = 4,
+    DeleteOrphans = CascadeFlags.DeleteOrphans,
 
     /// <summary><see cref="Persist"/> and <see cref="Remove"/>; add <see cref="DeleteOrphans"/> for <c>all-delete-orphan</c>.</summary>
     All = Persist | Remove,

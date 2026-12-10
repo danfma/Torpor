@@ -138,6 +138,12 @@ public abstract class ClassMapping<TEntity>
     /// Torpor replaces with a lazy <c>PersistentBag&lt;TChild&gt;</c>. The children hold the key
     /// (<see cref="OneToManyMapping{TChild}.Inverse"/>), so the collection writes no column.
     /// </summary>
+    /// <remarks>
+    /// Adding, removing or clearing members of a loaded owner that has a version increments and
+    /// checks that version, in a version-only <c>UPDATE</c> sent first and alone (ADR-0024), whichever
+    /// side owns the key. A new owner, a removed one, an unversioned one and a child's own change do not
+    /// trigger it; <see cref="OneToManyMapping{TChild}.OptimisticLock"/> opts a collection out.
+    /// </remarks>
     /// <typeparam name="TChild">The member entity, mapped in the same compilation.</typeparam>
     /// <param name="field">Field name, as a literal or constant; declared <c>IList&lt;TChild&gt;</c>.</param>
     /// <returns>Modifiers for the collection.</returns>

@@ -54,7 +54,7 @@ public sealed class CollectionFetchTests
     private sealed class Child;
 
     private sealed class Loader()
-        : CollectionLoader<Child>(typeof(Parent), "Children", Cascade.None)
+        : CollectionLoader<Child>(typeof(Parent), "Children", Cascade.None, optimisticLock: true)
     {
         internal override bool IsLoadedBy(object session) => false;
 
@@ -71,6 +71,8 @@ public sealed class CollectionFetchTests
     private sealed class OwnerKey : ICollectionOwnerKey
     {
         public void Bind(object owner, ParameterSink sink) => sink.Add(1);
+
+        public void BindForInsert(object owner, ParameterSink sink) => sink.Add(1);
 
         public object Identify(object owner) => 1;
     }

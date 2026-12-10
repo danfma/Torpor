@@ -17,6 +17,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- The values of the Cascade flags, one source for the runtime's enum and the generator (see the file). -->
+    <Compile Include="..\Shared\CascadeFlags.cs" Link="Shared\CascadeFlags.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- Session internals (catalog, statements, entry table) are exercised directly by the unit tests. -->
     <InternalsVisibleTo Include="Torpor.Tests" />
     <InternalsVisibleTo Include="Torpor.Allocations.Tests" />

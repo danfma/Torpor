@@ -138,6 +138,10 @@ Implemented (ADR-0004; measured in
   autocommit, and two or more go in one `DbBatch`. Over PostgreSQL that batch needs no
   transaction, since Npgsql runs it as one implicit transaction. Over another driver it is
   wrapped in one, and one command per write is used when the driver cannot batch (ADR-0004).
+- `ISession.IsDirty()` inspects pending inserts, updates, deletes and collection cascades without
+  I/O or tracking mutations. `ISession.State` always reports `SessionState.Open`, `Faulted` or
+  `Closed`, even after disposal. Faulted dirty checks throw `InvalidOperationException`; closed
+  checks throw `ObjectDisposedException` (ADR-0025). Implementers must supply both members.
 - Provider ports beyond the dialect and the binder: `WriteBatching` and a failure classifier
   (`IFailureClassifier`, by default the SQLSTATE of a `DbException`) that decides whether a failed
   write outside a transaction stays pending or discards the session.
@@ -189,6 +193,11 @@ await transaction.CommitAsync(ct); // the application ends what it began
   transaction.
 - Dispose never writes: call `Flush()` before committing, in every flush mode (`Commit` behaves like
   `Manual` there). Under `Auto`, Torpor's own statements flush first, inside the transaction.
+- Before the application's commit, refuse it without writing unless
+  `session.State == SessionState.Open` and `!session.IsDirty()`. Check state first, since a faulted
+  session's dirty check throws; disposal must not replace this explicit guard (ADR-0025).
+  `Open` alone never means committable: a failed flush inside the session's own transaction marks
+  it rollback-only without faulting the session, and these guards do not override that refusal.
 - **After a failed flush or a failed driver call the session must be discarded and the application
   must roll back.** Either PostgreSQL has aborted the transaction, and Npgsql's `Commit()` of an
   aborted transaction reports success while committing nothing, or the transaction is intact with
@@ -201,6 +210,56 @@ await transaction.CommitAsync(ct); // the application ends what it began
   supplied connection; the column model works, and keeping `app.tenant_id` equal to the session's
   tenant is the application's job.
 - Hosting (`AddTorpor`) is unchanged: its scoped session owns its connection.
+
+### 4.3 Pessimistic locking (`LockMode`)
+
+A unit of work that reads a row, decides and writes can lock the row until its transaction ends
+([ADR-0020](adr/0020-pessimistic-locking.md)). The names are NHibernate's; `UpgradeNoKey` is
+Torpor's addition:
+
+```csharp
+using var transaction = session.BeginTransaction();          // or a supplied session (§4.2)
+
+var invoice = session.Get<Invoice, Guid>(id, LockMode.Upgrade);            // FOR UPDATE
+await session.LockAsync(other, LockMode.UpgradeNoWait, ct);                // FOR UPDATE NOWAIT
+var person = await session.GetAsync<Person, PersonId>(personId, LockMode.UpgradeNoKey, ct);
+                                                                           // FOR NO KEY UPDATE
+var page = await session.Query<Job>()
+    .Where(JobColumns.State.Eq(JobState.Ready))
+    .OrderBy(JobColumns.CreatedAt)
+    .Take(10)
+    .SetLockMode(LockMode.Upgrade)
+    .ListAsync(ct);
+```
+
+- **A lock needs a transaction.** Every locking call (a mode other than `None`) throws
+  `InvalidOperationException` before any I/O in a session without a transaction of its own or a
+  supplied one: in autocommit the lock would be released before the caller saw the row. NHibernate
+  sends it there; Torpor refuses.
+- **A locked `Get` always goes to the database.** An identifier the session does not track is read
+  with the lock (`null` when no visible row has it, another tenant or row-level security included).
+  An entity it already tracks is locked by its key and, when it is versioned, its version
+  (`SELECT key … WHERE key AND version [AND tenant] FOR UPDATE`): no row is a
+  `StaleObjectStateException`. `Lock(entity, mode)` sends the same statement and refuses an instance
+  the session does not track.
+- **A lock verifies, it never refreshes.** The tracked instance keeps its state; only a versioned
+  entity is known to hold the state of the row it locked. Map a version (`xmin` costs nothing) when
+  that matters.
+- **A locked criteria** writes the clause after the paging and locks the rows it returns, no other:
+  `Count` ignores the lock, and a `Fetch` statement, like every lazy load, is not locked. A returned
+  row whose tracked entity has another version is a `StaleObjectStateException`, thrown once the rows
+  were read and before any fetch.
+- **`UpgradeNoKey`** takes the lock of an update that changes no key. On PostgreSQL other
+  transactions may still insert rows that reference the locked one, so it does not freeze the
+  root's children; and a later delete of the root, or an update of a column of its primary key or of
+  a full unique constraint or index, needs the stronger lock and waits for those transactions (a
+  column that is only in a partial or an expression unique index does not). A unit of work that may
+  do either locks with `Upgrade`.
+- **Failures.** A lock that cannot be taken is the driver's exception, unchanged (PostgreSQL
+  `55P03` for `NOWAIT` and for `lock_timeout`, `40P01` for a deadlock). It, and a stale lock, make
+  the session's transaction rollback-only, or discard a session over a supplied transaction.
+- Not offered: NHibernate's `Read`, `Write` and `Force`; `FOR SHARE`, `FOR KEY SHARE` and
+  `SKIP LOCKED` (raw SQL covers them); `Refresh`.
 
 ---
 
@@ -228,7 +287,11 @@ point: Torpor's dialects live in the core, and a third party may ship its own. T
 entity statements (get by id, insert, update) are built by the core from `EntityShape` when the
 `SessionFactory` is built, not by the generator. Later compiled query styles can build the public
 nodes directly in generated code. Native SQL (`session.CreateSQLQuery($"...")`) does not go
-through the AST ([ADR-0006](adr/0006-query-runtime-contract.md), Decisions 1 and 2).
+through the AST ([ADR-0006](adr/0006-query-runtime-contract.md), Decisions 1 and 2). A select that
+locks its rows is a `LockingSelectStatement` around the select, with one sealed lock node per
+clause under `SqlRowLock` (`UpdateLock`, `UpdateLockNoWait`, `NoKeyUpdateLock`), so a dialect
+cannot drop a lock, or write a strength it does not know, without failing to compile
+([ADR-0020](adr/0020-pessimistic-locking.md), Decision 6).
 
 ### 5.2 Zero-boxing parameter transport
 
@@ -265,6 +328,13 @@ through the AST ([ADR-0006](adr/0006-query-runtime-contract.md), Decisions 1 and
 - **1:N collections** use `DbBatch` (several `SELECT`s in a single network round-trip), stitched in
   memory through `IdentityMap<TEntity, TId>`, so `Take`/`Skip` pagination stays exact in the
   database.
+
+> A collection can own its key column ([ADR-0019](adr/0019-unidirectional-one-to-many.md)):
+> `OneToMany<T>(field).Key("parent_id").Cascade(Cascade.All | Cascade.DeleteOrphans)` maps a child
+> that has no member for its parent. Its INSERT carries the parent's key (one statement, never a
+> NULL-then-UPDATE), removal from the collection deletes the row, and a child cannot change owner.
+> The same ADR makes every UPDATE and DELETE check its affected rows (`StaleObjectStateException`
+> when none), versioned or not.
 
 > Superseded by [ADR-0017](adr/0017-fetch-strategies.md): a lazy collection with
 > `OneToMany(...).BatchSize(n)` loads up to n bags with one `fk = ANY($1)` statement (shipped);
@@ -445,7 +515,11 @@ corresponding feature is implemented.
    version and `StaleObjectStateException` are in [ADR-0010](adr/0010-optimistic-concurrency.md);
    a version the database generates, PostgreSQL's `xmin`, is in
    [ADR-0016](adr/0016-database-generated-version.md); timestamp versions, soft delete and global
-   filters remain open.*
+   filters remain open. A change of a collection's membership increments and checks the version of
+   its loaded, versioned owner, in a version-only `UPDATE` sent first and verified before the rest of
+   the flush, so two transactions that add children of one root conflict as a stale write instead of
+   deadlocking; `OneToMany(...).OptimisticLock(false)` opts a collection out
+   ([ADR-0024](adr/0024-owner-version-on-collection-change.md)).*
 3. **Mapping DSL in the infrastructure.** A static fluent syntax (`ClassMapping<T>` style) that
    Roslyn can extract without executing code (see risk 2). *First version in
    [ADR-0002](adr/0002-mapping-dsl.md)* (`Table`, `Id`, `Field`, `Property`, `Component`,
@@ -499,28 +573,29 @@ corresponding feature is implemented.
    - the API shape (a separate `IStatelessSession` from `SessionFactory`, as in NHibernate);
    - whether explicit batching is offered on top of immediate execution;
    - how lazy references behave on detached entities.
-6. **Pessimistic locking and isolation level (NHibernate parity).** Torpor's transactions are
-   implicit by default and explicit for control (ADR-0006, Decision 9). Control is limited today:
-   `ISession.BeginTransaction()` takes no isolation level, and there is no row locking.
-   NHibernate offers both:
-   - `ISession.BeginTransaction(IsolationLevel)`;
-   - `LockMode` (`Read`, `Upgrade`, `UpgradeNoWait`, `Write`) through `Get(id, LockMode.Upgrade)`,
-     `ISession.Lock(entity, LockMode)` and a query's `SetLockMode`, rendered per dialect (PostgreSQL
-     `SELECT … FOR UPDATE` / `FOR UPDATE NOWAIT`).
-
-   Planned: both, with NHibernate's names. Open, decide in its ADR:
-   - how a lock mode reaches the AST and the dialect (a clause node, so a dialect must render it);
-   - what `Lock` does to an entity that is already loaded (re-select with the lock, or check the
-     version);
-   - whether a lock outside an explicit transaction is an error, since an implicit transaction
-     would release it at once.
+6. **Isolation level (NHibernate parity); pessimistic locking is built.** Torpor's transactions
+   are implicit by default and explicit for control (ADR-0006, Decision 9).
+   - **Built ([ADR-0020](adr/0020-pessimistic-locking.md), §4.3):** row locking through
+     `Get(id, LockMode)`, `ISession.Lock(entity, LockMode)` and `ICriteria<T>.SetLockMode`, with
+     `LockMode { None, Upgrade, UpgradeNoWait, UpgradeNoKey }` (PostgreSQL `FOR UPDATE`,
+     `FOR UPDATE NOWAIT`, `FOR NO KEY UPDATE`). The three questions this item left open are
+     answered there: the lock is one syntax node per clause, wrapped around the select, so a dialect
+     must render each; a lock of an entity already loaded selects its key by its key and version
+     under the lock, and never refreshes it; a lock outside the user's transaction is refused.
+     NHibernate's `Read`, `Write` and `Force` are not offered.
+   - **Still planned:** `ISession.BeginTransaction(IsolationLevel)`, with NHibernate's name.
+   - **Later, each when a model needs it** (ADR-0020, Open question 1): `FOR SHARE`,
+     `FOR KEY SHARE`, `SKIP LOCKED` and a no-wait form of the no-key lock, each a new lock node;
+     `Refresh(entity, LockMode)`; a `LockAcquisitionException` over the driver's `55P03`.
 7. **Typed entity accessors (owner direction, 2026-12-05).** `ISession.Get<TEntity, TId>(id)`
    compiles with any `TId`. A type that is not the entity's key fails only at run time
    (`InvalidOperationException` from the session's tracker lookup). The owner wants typed access
    per entity as the main path: something like EF Core's `DbSet<T>`, but flexible, likely through
    generated extensions, so `Get`, `GetAsync` and the future query entry points take the entity's
-   own key type. The generic calls stay available as the secondary, untyped path. To be designed
-   with the owner before any implementation. Inputs for that discussion:
+   own key type. The generic calls stay available as the secondary, untyped path. **Designed in
+   [ADR-0023](adr/0023-session-context-and-repositories.md)** as a property on a generated session
+   context, and slice 1 shipped: a typed repository per aggregate root, whose `Get` takes the
+   mapping's key type. The inputs that discussion started from:
    - The accessors live in the mapping assembly, where the generator knows each entity's key.
      Callers in other projects see them as ordinary public members, with no generator needed on
      their side.
@@ -585,6 +660,7 @@ corresponding feature is implemented.
      generates.
    - Recorded in ADR-0006, Decision 8 (outcome of Phase 5's first item).
 
-Items that need new AST nodes (JSON paths and predicates in item 4, the lock clause in item 6)
-break every third-party dialect, because each node adds an `ISqlDialect.Write` overload
-(ADR-0006, Decision 1). After 1.0 they ship only in a major release.
+Items that need new AST nodes (JSON paths and predicates in item 4, a further lock clause of
+item 6) break every third-party dialect, because each node adds an `ISqlDialect.Write` overload
+(ADR-0006, Decision 1), as the three lock nodes and the locking select of ADR-0020 did. After 1.0
+they ship only in a major release.

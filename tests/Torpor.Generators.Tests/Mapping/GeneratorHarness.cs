@@ -5,7 +5,6 @@ using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Emit;
-using Torpor.Generators.Mapping;
 using Torpor.Mapping;
 
 namespace Torpor.Generators.Tests.Mapping;

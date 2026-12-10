@@ -5,7 +5,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using Ordering.App;
 using Ordering.Domain.Orders;
-using Ordering.Persistence.Orders;
+using Ordering.Persistence;
 using Torpor.Hosting;
 using Torpor.Samples.Tests.Orders;
 using Torpor.Sessions;
@@ -38,7 +38,9 @@ public sealed class PagedDraftWalkthroughTests
         var scenario = new SessionScenario();
         var services = ServicesFor(scenario);
 
-        services.AddScoped<IDraftOrders, DraftOrders>();
+        services.AddScoped<IDraftOrders>(scope =>
+            new OrderingSession(scope.GetRequiredService<ISession>()).Orders
+        );
 
         await using var provider = services.BuildServiceProvider();
         var state = provider.GetRequiredService<PagedDraftState>();

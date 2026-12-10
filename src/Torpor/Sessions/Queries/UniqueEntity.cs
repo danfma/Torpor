@@ -9,7 +9,8 @@ namespace Torpor.Sessions.Queries;
 /// The materializer of <see cref="ISQLQuery{TResult}.UniqueResult"/> for an entity (ADR-0006,
 /// Decision 6): no row gives <see langword="null"/>; rows that all give the same instance give it,
 /// as NHibernate's <c>UniqueElement</c> compares by reference; the first row of a different
-/// instance throws <see cref="NonUniqueResultException"/>. It reads until then or the end.
+/// instance throws <see cref="NonUniqueResultException"/>, unless the row source ends by throwing
+/// first (a stale locked row, ADR-0020), which wins. It reads until then or the end.
 /// </summary>
 /// <typeparam name="TEntity">The entity type.</typeparam>
 /// <typeparam name="TRows">The execution's native or ordered row source.</typeparam>
@@ -25,7 +26,16 @@ internal struct UniqueEntity<TEntity, TRows> : IFetchingMaterializer<TEntity?>
 
     public UniqueEntity(TRows rows) => _rows = rows;
 
-    public readonly TEntity? Result => _entity;
+    /// <summary>Gets the entity, once the row source ended its reading.</summary>
+    public TEntity? Result
+    {
+        get
+        {
+            _rows.End();
+
+            return _entity;
+        }
+    }
 
     public readonly IEntityStaging Staging => _rows.Staging;
 
@@ -42,6 +52,9 @@ internal struct UniqueEntity<TEntity, TRows> : IFetchingMaterializer<TEntity?>
 
         if (_entity is not null && !ReferenceEquals(entity, _entity))
         {
+            // A stale row read so far outranks the non-uniqueness: the session must hear of it.
+            _rows.End();
+
             throw new NonUniqueResultException(
                 $"UniqueResult() expected at most one {TypeNames.Of<TEntity>()}, but the query returned rows of different entities."
             );

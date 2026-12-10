@@ -185,6 +185,59 @@ public sealed class VersionMappingTests
     }
 
     [Test]
+    public async Task AnUpdateTakesTheVersionWriteAndBindsTheVersionOnlyWhenItIsChecked()
+    {
+        var ledger = Persistence(Mappings, "LedgerMapping");
+        var update = Between(ledger, ".BindUpdate(", "AttachLoaders");
+
+        const string checkedVersion = "if (version == global::Torpor.Sql.VersionWrite.Checked)";
+
+        await Assert
+            .That(update)
+            .Contains("ColumnSet changes, global::Torpor.Sql.VersionWrite version, ");
+
+        var key = update.IndexOf("Accessors.Id(entity)", System.StringComparison.Ordinal);
+
+        var first = update.IndexOf(checkedVersion, System.StringComparison.Ordinal);
+        var last = update.LastIndexOf(checkedVersion, System.StringComparison.Ordinal);
+
+        await Assert.That(CountOf(update, checkedVersion)).IsEqualTo(2);
+        await Assert.That(first).IsLessThan(key);
+        await Assert.That(last).IsGreaterThan(key);
+    }
+
+    [Test]
+    public async Task AnEmptySetIsRefusedOnlyAfterTheVersionWasWritten()
+    {
+        var ledger = Persistence(Mappings, "LedgerMapping");
+        var plain = Persistence(Mappings, "PlainMapping");
+
+        await Assert
+            .That(Between(ledger, ".BindUpdate(", "AttachLoaders"))
+            .Contains(
+                "if (changes.IsEmpty && version == global::Torpor.Sql.VersionWrite.AlreadyWritten)"
+            );
+
+        await Assert
+            .That(Between(plain, ".BindUpdate(", "AttachLoaders"))
+            .Contains("if (changes.IsEmpty)");
+    }
+
+    private static int CountOf(string text, string part)
+    {
+        var count = 0;
+        var at = text.IndexOf(part, System.StringComparison.Ordinal);
+
+        while (at >= 0)
+        {
+            count++;
+            at = text.IndexOf(part, at + part.Length, System.StringComparison.Ordinal);
+        }
+
+        return count;
+    }
+
+    [Test]
     public async Task TheVersionIsBoundForADeleteAndIncrementedWhenTheWriteIsAccepted()
     {
         var ledger = Persistence(Mappings, "LedgerMapping");
@@ -196,6 +249,38 @@ public sealed class VersionMappingTests
         await Assert
             .That(Between(ledger, ".AdvanceVersion(", "Verify"))
             .Contains("unchecked { Accessors.Version(entity)++; }");
+    }
+
+    /// <summary>A locked read compares the row's version with a tracked entity's instead of overwriting it (ADR-0020).</summary>
+    [Test]
+    public async Task TheVersionColumnOfARowIsComparedWithTheEntitysVersion()
+    {
+        var compare = Between(
+            Persistence(Mappings, "LedgerMapping"),
+            ".HasRowVersion<",
+            ".Capture("
+        );
+
+        await Assert.That(compare).Contains("var ordinal2 = columns[2];");
+
+        await Assert
+            .That(compare)
+            .Contains(
+                "return global::System.Collections.Generic.EqualityComparer<int>.Default.Equals(reader.GetInt32(ordinal2), Accessors.Version(entity));"
+            );
+    }
+
+    [Test]
+    public async Task AnUnversionedEntityAlwaysAgreesWithItsRow()
+    {
+        var compare = Between(
+            Persistence(Mappings, "PlainMapping"),
+            ".HasRowVersion<",
+            ".Capture("
+        );
+
+        await Assert.That(compare).Contains("return true;");
+        await Assert.That(compare).DoesNotContain("reader.");
     }
 
     [Test]

@@ -5,7 +5,7 @@ namespace Torpor.Sessions.Tracking;
 /// <summary>
 /// The order of a flush (ADR-0007, Decision 4), in one place: the trackers of a session, placed by
 /// <see cref="EntityTracker.FlushRank"/> and by creation within a rank, and the sequence of write
-/// kinds the flush walks them with. Inserts and updates walk the trackers forwards, so a type that
+/// kinds the flush walks them with. Guards, inserts and updates walk the trackers forwards, so a type that
 /// others reference is written first; deletes walk them backwards, so it is deleted last.
 /// </summary>
 /// <remarks>
@@ -32,6 +32,7 @@ internal sealed class FlushOrder
 {
     private static readonly WriteKind[] Kinds =
     [
+        WriteKind.VersionOnly,
         WriteKind.Insert,
         WriteKind.Update,
         WriteKind.Delete,
@@ -40,6 +41,7 @@ internal sealed class FlushOrder
     private readonly List<EntityTracker> _trackers = [];
 
     private List<EntityTracker>? _collectionOwners;
+    private List<EntityTracker>? _ownedChildren;
 
     /// <summary>Gets the number of trackers.</summary>
     public int Count => _trackers.Count;
@@ -47,11 +49,18 @@ internal sealed class FlushOrder
     /// <summary>Gets the number of trackers whose entity type owns collections (ADR-0009, Decision 5).</summary>
     public int CollectionOwnerCount => _collectionOwners?.Count ?? 0;
 
-    /// <summary>Gets whether any tracker checks affected rows for version or tenant ownership.</summary>
-    public bool HasCheckedRows { get; private set; }
+    /// <summary>Gets the number of trackers whose entity type is the child of a key-owning collection (ADR-0019).</summary>
+    public int OwnedChildCount => _ownedChildren?.Count ?? 0;
 
     /// <summary>Gets whether any tracker has a database-generated version (ADR-0016), so a flush reads the versions its writes return.</summary>
     public bool HasGeneratedVersions { get; private set; }
+
+    /// <summary>
+    /// Gets the step a flush starts at when the cascade pass found no guard due, which skips the
+    /// guard phase (ADR-0024): the guards are step 0 of <see cref="KindAt"/> and this is the step after
+    /// them, a constant a unit test keeps in step with the kinds.
+    /// </summary>
+    public const int StepAfterGuards = 1;
 
     /// <summary>Gets the number of write kinds a flush walks.</summary>
     public static int KindCount => Kinds.Length;
@@ -68,14 +77,23 @@ internal sealed class FlushOrder
         }
 
         _trackers.Insert(position, tracker);
-        HasCheckedRows |= tracker.HasCheckedRows;
         HasGeneratedVersions |= tracker.HasGeneratedVersion;
 
         if (tracker.HasCollections)
         {
             (_collectionOwners ??= []).Add(tracker);
         }
+
+        if (tracker.IsOwnedChild)
+        {
+            (_ownedChildren ??= []).Add(tracker);
+        }
     }
+
+    /// <summary>Gets a tracker whose entity type is the child of a key-owning collection.</summary>
+    /// <param name="position">The position, below <see cref="OwnedChildCount"/>.</param>
+    /// <returns>The tracker.</returns>
+    public EntityTracker OwnedChildAt(int position) => _ownedChildren![position];
 
     /// <summary>
     /// Gets a tracker whose entity type owns collections. The cascade pass walks these by position,
@@ -98,6 +116,6 @@ internal sealed class FlushOrder
 
     /// <summary>Gets the write kind of a step of the flush.</summary>
     /// <param name="step">The step, from zero to <see cref="KindCount"/> exclusive.</param>
-    /// <returns>The write kind: inserts first, then updates, then deletes.</returns>
+    /// <returns>The write kind: owner guards first (ADR-0024), then inserts, updates and deletes.</returns>
     public static WriteKind KindAt(int step) => Kinds[step];
 }

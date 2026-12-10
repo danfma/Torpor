@@ -240,7 +240,7 @@ Recorded while implementing; none changes a decision's behaviour.
 ## Open questions (for the owner; none blocks the implementation)
 
 1. A supplied connection without a transaction (NHibernate's common case): autocommit and implicit transactions on a borrowed connection, `BeginTransaction` allowed and owned by Torpor.
-2. `ISession.IsDirty()` (NHibernate's name), so the application can assert that nothing is pending before it commits.
+2. **Resolved by [ADR-0025](0025-session-state-and-dirty-check.md):** `ISession.IsDirty()` (NHibernate's name), so the application can assert that nothing is pending before it commits, together with `ISession.State` for the lifecycle guard.
 3. `FlushMode` on the builder (NHibernate has it), and whether hosting's `DefaultFlushMode` should apply to builder sessions.
 4. Wrapped connections (profilers): accept any `DbConnection` and let the binder fail, or unwrap.
 5. Savepoints as a nested rule, with the session rolled back to a snapshot.

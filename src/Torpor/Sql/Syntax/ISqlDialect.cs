@@ -78,6 +78,57 @@ public interface ISqlDialect
     /// <summary>Writes a count statement.</summary>
     void Write(CountStatement statement, SqlTextWriter writer);
 
+    /// <summary>Writes a select that locks the rows it returns: the select, then the lock (ADR-0020).</summary>
+    /// <remarks>
+    /// The dialect writes both children through their <c>Accept</c>
+    /// (<see cref="LockingSelectStatement.Select"/>, then <see cref="LockingSelectStatement.RowLock"/>),
+    /// so a decorator of either overload sees its node, and it never drops the lock: an unlocked
+    /// statement that should have locked is a defect no test of the dialect would see.
+    /// </remarks>
+    /// <param name="statement">The statement.</param>
+    /// <param name="writer">The writer that collects the text; its dialect is this one or a decorator of it.</param>
+    /// <exception cref="System.ArgumentNullException"><paramref name="statement"/> or <paramref name="writer"/> is null.</exception>
+    void Write(LockingSelectStatement statement, SqlTextWriter writer);
+
+    /// <summary>Writes the exclusive row lock that waits (PostgreSQL: <c>FOR UPDATE</c>).</summary>
+    /// <remarks>
+    /// A dialect never writes a weaker lock than the node asks, and never none: what a lock node
+    /// guarantees is what it excludes, here every other writer and locker of the row.
+    /// </remarks>
+    /// <param name="rowLock">The lock.</param>
+    /// <param name="writer">The writer that collects the text.</param>
+    /// <exception cref="System.ArgumentNullException"><paramref name="rowLock"/> or <paramref name="writer"/> is null.</exception>
+    void Write(UpdateLock rowLock, SqlTextWriter writer);
+
+    /// <summary>
+    /// Writes the exclusive row lock that fails at once instead of waiting (PostgreSQL:
+    /// <c>FOR UPDATE NOWAIT</c>).
+    /// </summary>
+    /// <remarks>
+    /// A dialect never writes a weaker lock than the node asks, and never none. It does not write
+    /// the waiting lock either: the caller asked not to wait.
+    /// </remarks>
+    /// <param name="rowLock">The lock.</param>
+    /// <param name="writer">The writer that collects the text.</param>
+    /// <exception cref="System.ArgumentNullException"><paramref name="rowLock"/> or <paramref name="writer"/> is null.</exception>
+    void Write(UpdateLockNoWait rowLock, SqlTextWriter writer);
+
+    /// <summary>
+    /// Writes the row lock of an update that changes no key column (PostgreSQL:
+    /// <c>FOR NO KEY UPDATE</c>).
+    /// </summary>
+    /// <remarks>
+    /// A dialect never writes a weaker lock than the node asks, and never none: the node excludes
+    /// every other writer and locker of the row's columns. A dialect whose database lacks this
+    /// strength writes the next stronger lock it has, its exclusive row lock. That other
+    /// transactions' inserts of referencing rows do not wait is PostgreSQL's behaviour under this
+    /// lock, not a guarantee of the node: under the stronger lock they wait.
+    /// </remarks>
+    /// <param name="rowLock">The lock.</param>
+    /// <param name="writer">The writer that collects the text.</param>
+    /// <exception cref="System.ArgumentNullException"><paramref name="rowLock"/> or <paramref name="writer"/> is null.</exception>
+    void Write(NoKeyUpdateLock rowLock, SqlTextWriter writer);
+
     /// <summary>Quotes an identifier, escaping any embedded quote character.</summary>
     /// <param name="identifier">The unquoted identifier; never null, empty or whitespace when called by <see cref="SqlTextWriter"/>.</param>
     /// <returns>The quoted identifier; never null or empty.</returns>

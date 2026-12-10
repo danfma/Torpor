@@ -14,7 +14,11 @@ namespace Torpor.Sessions.Flushing;
 /// Known limit: the check is <see cref="IFlushTarget.HasPendingWrites"/>, which does not see a
 /// change that only collection membership holds (a new child in a <c>Persist</c> collection of a
 /// loaded owner, an orphan under <c>DeleteOrphans</c>), so a stream may start with such a change
-/// unflushed. Fix direction: run the cascade pass before the check (ADR-0009, Consequences).
+/// unflushed. ADR-0025's pure inspection is now available to detect these changes without
+/// running the mutating cascade pass; adopting it here is a follow-up, not an Auto-flush change.
+/// The version-only guard of an owner whose collection changed (ADR-0024) is no exception: its flag
+/// lives only between the cascade pass and the writes of one flush, so
+/// <see cref="IFlushTarget.HasPendingWrites"/> never sees it.
 /// </remarks>
 internal sealed class RejectPendingThenExecute : QueryExecution
 {
