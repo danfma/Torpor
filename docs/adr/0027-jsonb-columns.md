@@ -1,4 +1,4 @@
-# ADR-0026: JSONB columns through System.Text.Json source generation
+# ADR-0027: JSONB columns through System.Text.Json source generation
 
 - **Status:** Proposed. The recommended defaults are implementable.
 - **Date:** 2026-12-10
