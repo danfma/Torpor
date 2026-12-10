@@ -294,7 +294,7 @@ public sealed class EntityTrackerVersionGuardTests
         PendingWrite write
     ) => tracker.PrepareWrite(write, new InertParameters(), new NoopBinder());
 
-    private static (
+    internal static (
         EntityTracker<
             Ledger,
             string,
@@ -316,7 +316,7 @@ public sealed class EntityTrackerVersionGuardTests
         return (tracker, Row(tracker, "a", "first"));
     }
 
-    private static (
+    internal static (
         EntityTracker<
             Ledger,
             string,

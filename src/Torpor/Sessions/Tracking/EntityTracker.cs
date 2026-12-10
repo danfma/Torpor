@@ -152,6 +152,13 @@ internal abstract class EntityTracker : ICollectionOwnership
     /// <param name="visitor">The visitor the entities hand their collections to.</param>
     public virtual void CascadeCollections(ICollectionVisitor visitor) { }
 
+    /// <summary>
+    /// Visits the loaded entities for the dirty check, which also learns, owner by owner, whether a
+    /// membership change would write the owner's version (ADR-0024); shaped like the write pass's overload.
+    /// </summary>
+    /// <param name="inspection">The inspection the entities hand their collections to.</param>
+    public virtual void CascadeCollections(ICollectionInspection inspection) { }
+
     /// <summary>Runs the sealed write pass, separately from the inspection visitor's callbacks.</summary>
     /// <exception cref="InvalidOperationException">The identifier of a removed entity was altered.</exception>
     public virtual void CascadeCollections(CollectionCascadePass pass) { }
@@ -1141,12 +1148,27 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
                 entity,
                 visitor.Enter(entity, CascadeMode.Loaded, _loaders)
             );
+        }
+    }
+
+    public override void CascadeCollections(ICollectionInspection inspection)
+    {
+        for (var index = 0; index < _entries.Count && !inspection.IsComplete; index++)
+        {
+            if (_entries.StateAt(index) != EntryState.Loaded)
+            {
+                continue;
+            }
+
+            var entity = _entries.EntityAt(index);
+
+            TPersistence.CascadeCollections(
+                entity,
+                inspection.Enter(entity, CascadeMode.Loaded, _loaders)
+            );
 
             // A membership change writes the owner's version, if it has one (ADR-0024).
-            if (visitor is ICollectionInspection inspection)
-            {
-                inspection.CountOwnerVersionWrite(_isVersioned);
-            }
+            inspection.CountOwnerVersionWrite(_isVersioned);
         }
     }
 
@@ -1443,7 +1465,13 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
 
     public override void RejectWrites()
     {
-        for (var index = 0; _pendingWrites > 0 && index < _entries.Count; index++)
+        // A guard that was due but never found (a failure before or in the guard phase) is forgotten
+        // too, though no pending write counts it: nothing stays flagged after a failed flush.
+        for (
+            var index = 0;
+            (_pendingWrites > 0 || _guards.AnyDue) && index < _entries.Count;
+            index++
+        )
         {
             var state = _entries.StateAt(index);
 

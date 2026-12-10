@@ -130,7 +130,7 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
         _snapshots[index] = default;
         _ids[index] = default!;
         _unseen[index] = false;
-        SetVersionDue(index, VersionDue.None);
+        ClearVersionDue(index);
         _states[index] = EntryState.Gone;
     }
 
@@ -173,6 +173,15 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
         _versionDue[index] = due;
     }
 
+    /// <summary>Forgets the guard of an entry; one count read for the common case where no guard is flagged. <see cref="VersionDue.None"/> is zero, so a new slot needs no write.</summary>
+    private void ClearVersionDue(int index)
+    {
+        if (_versionDueCount != 0)
+        {
+            SetVersionDue(index, VersionDue.None);
+        }
+    }
+
     /// <summary>Gets the entity of an entry.</summary>
     /// <param name="index">The entry index.</param>
     /// <returns>The entity.</returns>
@@ -210,7 +219,7 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
         _snapshots[index] = snapshot;
         _states[index] = EntryState.Loaded;
         _unseen[index] = false;
-        SetVersionDue(index, VersionDue.None);
+        ClearVersionDue(index);
     }
 
     private int Append(TId id, TEntity entity, in TSnapshot snapshot, EntryState state)
@@ -232,7 +241,6 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
         _states[_count] = state;
         _ids[_count] = id;
         _unseen[_count] = false;
-        _versionDue[_count] = VersionDue.None;
         Enter(state);
 
         return _count++;

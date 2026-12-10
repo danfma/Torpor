@@ -166,7 +166,7 @@ this ADR:   [GUARD …]  |  INSERT …, UPDATE …, DELETE …        ("|": veri
   2. **`NextWrite`** gets its own branch for the guard: it sets the flag to `Writing` and increments `_pendingWrites`, and leaves `EntryState` alone. `StateWhileWriting` throws for any kind but the three it knows, and is not called for it.
   3. **`PrepareWrite`** binds the guard (above), and passes `VersionWrite.AlreadyWritten` to an `Update` of an entry whose flag is `Writing`.
   4. **`AcceptWrites`** handles a `Writing` entry that is still `Loaded` (a guard with no column update) like an accepted update: `AdvanceVersion` or the returned `xmin`, then `MarkLoaded` with a new capture. **`MarkLoaded` clears the flag**, for that entry and for one that was also `Updating`.
-  5. **`RejectWrites`** returns `Writing` to `None` (fix round 2; first it returned `Due`). Nothing stays flagged after a failed flush: the bags are still `Modified`, so the next flush's cascade pass recomputes the guard, and `IsDirty` stays true through the inspection.
+  5. **`RejectWrites`** returns every guard that is not `None` to `None`, `Writing` or merely `Due` (fix rounds 2 and 3; first it returned `Due`), and releases a pending write only for a guard that was `Writing`; it walks the entries while a write is pending or a guard is flagged, so a failure before the guard phase or inside it leaves nothing behind. The pass makes guards due last, after `VerifyOwnerLinks`, and `FailFlush` makes it forget its recorded owners. Nothing stays flagged after a failed flush: the bags are still `Modified`, so the next flush's cascade pass recomputes the guard, and `IsDirty` stays true through the inspection.
   6. **`MayNeed(VersionOnly)`** reads the table's count, so a tracker with nothing due is skipped, as `MayNeed(Insert)` skips one with no new entry.
   7. **`RequireReturnedVersions`** also requires a returned value for every `Writing` entry of a generated-version tracker, not only for `Inserting` and `Updating` ones (a guard-only entry stays `Loaded`).
 
@@ -221,7 +221,7 @@ this ADR:   [GUARD …]  |  INSERT …, UPDATE …, DELETE …        ("|": veri
 | Pessimistic locks (ADR-0020) | A root locked by `Get(id, Upgrade)` or `Get(id, UpgradeNoKey)` in the same transaction is guarded under its own lock, without waiting. The lock does not change `xmin` (ADR-0020 N3), so the guard matches. |
 | REPEATABLE READ or SERIALIZABLE | The second writer's guard fails with `40001` (a server error, ADR-0016 Decision 5) instead of 0 rows. The flush fails through ADR-0004's failure path (rollback-only, or a supplied session discarded). Nothing after the guard phase was sent. |
 | Supplied connection (ADR-0018) | Every flush is in the supplied transaction. A stale guard discards the session, as any stale write does. |
-| `FlushMode.Auto`, `HasPendingWrites` | A membership change becomes a guard when a flush runs the cascade pass, as a child's insert does today. The flag is cleared on acceptance (`MarkLoaded`), so after a successful flush `HasPendingWrites` is false and a stream outside a transaction is allowed. A flag left by a failed flush is a pending write, which is true. |
+| `FlushMode.Auto`, `HasPendingWrites` | A membership change becomes a guard when a flush runs the cascade pass, as a child's insert does today. The flag is cleared on acceptance (`MarkLoaded`), so after a successful flush `HasPendingWrites` is false and a stream outside a transaction is allowed. After a failed flush nothing is flagged (a rejected flush forgets every guard), so the guard alone is not a pending write; `IsDirty` stays true through the inspection. |
 | Session context and repositories (ADR-0023) | Nothing: repositories call the session. |
 | Owned children of owned children | Each owner is decided on its own bag. A grandchild added to a child's bag guards the child (if versioned), not the root (**reasoned** from H5: NHibernate's rule is per collection and its owner; not probed for two levels; Open question 3). |
 
@@ -357,7 +357,7 @@ Each test is written first and seen failing for the stated reason. Every session
   - two loaded owners, only the first one's bag changed → one guard, for the first;
   - an owner with two collections, only the second changed → a guard (the OR);
   - a loaded owner whose modified bag orphans a member whose deletion cascades into a nested `Enter` of another owner (a forgotten new child that owns a collection) → the outer owner keeps its guard, and the nested owner gets none.
-- **Pending state:** after a membership change and a successful `Flush()`, `HasPendingWrites` is false and a stream outside a transaction runs (`RejectPendingThenExecute` does not refuse it); after a failed flush it is true.
+- **Pending state:** after a membership change and a successful `Flush()`, `HasPendingWrites` is false and a stream outside a transaction runs (`RejectPendingThenExecute` does not refuse it); after a failed flush the guard alone is not a pending write (nothing stays flagged), so `HasPendingWrites` is true only if other column or child writes remain.
 - **Generator:**
   - TORP0101 for a non-constant argument;
   - `OptimisticLock: false` emitted only when mapped, so the edge emission of an owner without `.OptimisticLock` is unchanged;

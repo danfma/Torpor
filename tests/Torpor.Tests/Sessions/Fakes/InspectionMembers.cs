@@ -49,11 +49,33 @@ internal sealed class InspectionMembers
 
     public void ResetNewOwnerLinks() { }
 
-    public void VerifyOwnerLinks() { }
+    /// <summary>Gets or sets the failure <see cref="VerifyOwnerLinks"/> throws, as an unowned new child does.</summary>
+    public Exception? VerificationFailure { get; set; }
+
+    /// <summary>Gets or sets what the write pass's round does: visits an owner's collections by hand.</summary>
+    public Action<CollectionCascadePass>? OnWritePass { get; set; }
+
+    /// <summary>Gets the owners the pass asked to make due, in order.</summary>
+    public List<object> DueOwners { get; } = [];
+
+    public void VerifyOwnerLinks()
+    {
+        if (VerificationFailure is { } failure)
+        {
+            throw failure;
+        }
+    }
+
+    public void CascadeCollections(CollectionCascadePass pass) => OnWritePass?.Invoke(pass);
 
     public void CascadeCollections(ICollectionVisitor visitor) { }
 
-    public bool MarkVersionDue(object owner) => false;
+    public bool MarkVersionDue(object owner)
+    {
+        DueOwners.Add(owner);
+
+        return true;
+    }
 
     public EntityStanding StandingOf(object entity)
     {

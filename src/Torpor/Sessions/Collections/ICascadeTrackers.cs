@@ -43,6 +43,11 @@ internal interface ICascadeTrackers
     /// <param name="visitor">The visitor the entities hand their collections to.</param>
     void CascadeCollections(ICollectionVisitor visitor);
 
+    /// <summary>Visits each collection-owning tracker for the dirty check until the inspection is complete (ADR-0024).</summary>
+    /// <param name="inspection">The inspection the entities hand their collections to.</param>
+    void CascadeCollections(ICollectionInspection inspection) =>
+        CascadeCollections((ICollectionVisitor)inspection);
+
     /// <summary>Makes due the guard of a loaded, versioned owner whose collection changed (ADR-0024).</summary>
     /// <param name="owner">The owner.</param>
     /// <returns><see langword="true"/> if a tracker has the owner as a loaded entity with a version.</returns>

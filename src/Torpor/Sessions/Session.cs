@@ -972,6 +972,7 @@ internal sealed class Session
     private void FailFlush()
     {
         _trackers.RejectWrites();
+        _cascade?.Rejected();
         _transaction?.FailedInside();
     }
 

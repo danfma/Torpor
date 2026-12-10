@@ -74,20 +74,18 @@ internal sealed class OwnerGuards<TEntity, TId, TSnapshot>(
     public bool RequiresReturnedVersion(int index) => IsWriting(index);
 
     /// <summary>
-    /// Forgets a guard that was being written when its flush failed. Nothing stays due: the cascade
-    /// pass of the next flush recomputes the guards from the collections, which are still modified.
+    /// Forgets a guard when its flush failed, whether it was being written or only due (a failure can
+    /// come before the guard phase, or stop it before the later guards are found). Nothing stays due: the
+    /// cascade pass of the next flush recomputes the guards from the collections, which are still modified.
     /// </summary>
     /// <param name="index">The entry index.</param>
-    /// <returns><see langword="true"/> if the entry's guard was being written, so a pending write is released.</returns>
+    /// <returns><see langword="true"/> only if the guard was being written, so a pending write is released.</returns>
     public bool Reject(int index)
     {
-        if (!IsWriting(index))
-        {
-            return false;
-        }
+        var wasWriting = IsWriting(index);
 
         entries.SetVersionDue(index, VersionDue.None);
 
-        return true;
+        return wasWriting;
     }
 }

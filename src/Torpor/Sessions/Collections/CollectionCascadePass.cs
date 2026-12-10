@@ -52,12 +52,7 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
             }
         }
 
-        if (_recordedOwners)
-        {
-            MakeGuardsDue();
-        }
-
-        _trackers.VerifyOwnerLinks();
+        VerifyThenMakeGuardsDue();
     }
 
     /// <summary>Runs the pass asynchronously; see <see cref="Run"/>.</summary>
@@ -74,12 +69,7 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
             }
         }
 
-        if (_recordedOwners)
-        {
-            MakeGuardsDue();
-        }
-
-        _trackers.VerifyOwnerLinks();
+        VerifyThenMakeGuardsDue();
     }
 
     /// <summary>
@@ -280,6 +270,29 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
     }
 
     /// <summary>
+    /// Ends a run: the verification that can throw comes first, so a failed run has marked nothing, and
+    /// the guards are made due last (ADR-0024).
+    /// </summary>
+    private void VerifyThenMakeGuardsDue()
+    {
+        try
+        {
+            _trackers.VerifyOwnerLinks();
+        }
+        catch
+        {
+            ForgetDueOwners();
+
+            throw;
+        }
+
+        if (_recordedOwners)
+        {
+            MakeGuardsDue();
+        }
+    }
+
+    /// <summary>
     /// Makes the guard of each recorded owner due, once the rounds are over and the owners' states are
     /// settled, and keeps only the owners a tracker took: an unversioned owner has no guard.
     /// </summary>
@@ -299,6 +312,9 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
 
         _dueOwners.RemoveRange(kept, _dueOwners.Count - kept);
     }
+
+    /// <summary>Lets go of the owners recorded by a flush that failed.</summary>
+    public void Rejected() => ForgetDueOwners();
 
     /// <summary>Lets go of the owners recorded by the last run: nothing is retained between flushes.</summary>
     private void ForgetDueOwners()

@@ -94,6 +94,8 @@ public sealed class PendingWriteCursorTests
     [Test]
     public async Task TheStepAfterTheGuardsIsTheOneAfterTheGuardKindAndBeforeTheInserts()
     {
+        await Assert.That(FlushOrder.KindAt(0)).IsEqualTo(WriteKind.VersionOnly);
+
         await Assert
             .That(FlushOrder.KindAt(FlushOrder.StepAfterGuards - 1))
             .IsEqualTo(WriteKind.VersionOnly);

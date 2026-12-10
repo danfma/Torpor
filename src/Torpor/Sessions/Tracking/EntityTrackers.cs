@@ -183,6 +183,20 @@ internal readonly struct EntityTrackers : ICascadeTrackers
         }
     }
 
+    /// <summary>Walks the collection-owning trackers for the dirty check until the inspection is complete.</summary>
+    /// <param name="inspection">The inspection the entities hand their collections to.</param>
+    public void CascadeCollections(ICollectionInspection inspection)
+    {
+        for (
+            var position = 0;
+            position < _flushOrder.CollectionOwnerCount && !inspection.IsComplete;
+            position++
+        )
+        {
+            _flushOrder.CollectionOwnerAt(position).CascadeCollections(inspection);
+        }
+    }
+
     /// <summary>Runs the sealed write pass without inspection's stop checks.</summary>
     public void CascadeCollections(CollectionCascadePass pass)
     {
