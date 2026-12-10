@@ -122,7 +122,7 @@ public sealed class GeneratedVersionMappingTests
     [Test]
     public async Task TheVersionColumnOfARowIsComparedAsAUInt()
     {
-        var compare = Between(PersistenceOf(FieldVersion), ".HasRowVersion<", ".Capture(");
+        var compare = Between(PersistenceOf(FieldVersion), ".MatchesRowVersion<", ".Capture(");
 
         await Assert
             .That(compare)

@@ -220,7 +220,7 @@ public sealed class MappingCatalogTests
 
         public static void BindVersion(Widget entity, ParameterSink sink) { }
 
-        public static bool HasRowVersion<TColumns>(
+        public static bool MatchesRowVersion<TColumns>(
             Widget entity,
             DbDataReader reader,
             TColumns columns
@@ -282,7 +282,7 @@ public sealed class MappingCatalogTests
 
         public static void BindVersion(Gadget entity, ParameterSink sink) { }
 
-        public static bool HasRowVersion<TColumns>(
+        public static bool MatchesRowVersion<TColumns>(
             Gadget entity,
             DbDataReader reader,
             TColumns columns
@@ -345,7 +345,7 @@ public sealed class MappingCatalogTests
 
         public static void BindVersion(Gadget entity, ParameterSink sink) { }
 
-        public static bool HasRowVersion<TColumns>(
+        public static bool MatchesRowVersion<TColumns>(
             Gadget entity,
             DbDataReader reader,
             TColumns columns
@@ -408,7 +408,7 @@ public sealed class MappingCatalogTests
 
         public static void BindVersion(Sprocket entity, ParameterSink sink) { }
 
-        public static bool HasRowVersion<TColumns>(
+        public static bool MatchesRowVersion<TColumns>(
             Sprocket entity,
             DbDataReader reader,
             TColumns columns
@@ -471,7 +471,7 @@ public sealed class MappingCatalogTests
 
         public static void BindVersion(Widget entity, ParameterSink sink) { }
 
-        public static bool HasRowVersion<TColumns>(
+        public static bool MatchesRowVersion<TColumns>(
             Widget entity,
             DbDataReader reader,
             TColumns columns
@@ -539,7 +539,7 @@ public sealed class MappingCatalogTests
 
         public static void BindVersion(Gizmo entity, ParameterSink sink) { }
 
-        public static bool HasRowVersion<TColumns>(
+        public static bool MatchesRowVersion<TColumns>(
             Gizmo entity,
             DbDataReader reader,
             TColumns columns

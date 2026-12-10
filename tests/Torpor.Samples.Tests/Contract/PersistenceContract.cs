@@ -58,12 +58,13 @@ internal static class PersistenceContract<TPersistence, TEntity, TId, TSnapshot>
     public static void BindVersion(TEntity entity, ParameterSink sink) =>
         TPersistence.BindVersion(entity, sink);
 
-    public static bool HasRowVersion<TColumns>(
+    public static bool MatchesRowVersion<TColumns>(
         TEntity entity,
         DbDataReader reader,
         TColumns columns
     )
-        where TColumns : struct, IColumnMap => TPersistence.HasRowVersion(entity, reader, columns);
+        where TColumns : struct, IColumnMap =>
+        TPersistence.MatchesRowVersion(entity, reader, columns);
 
     public static void AdvanceVersion(TEntity entity) => TPersistence.AdvanceVersion(entity);
 

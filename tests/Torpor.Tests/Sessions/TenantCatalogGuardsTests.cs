@@ -262,7 +262,7 @@ public sealed class TenantCatalogGuardsTests
 
         public static void BindVersion(TenantWidget entity, ParameterSink sink) { }
 
-        public static bool HasRowVersion<TColumns>(
+        public static bool MatchesRowVersion<TColumns>(
             TenantWidget entity,
             DbDataReader reader,
             TColumns columns
