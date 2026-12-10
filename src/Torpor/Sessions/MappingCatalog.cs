@@ -1,5 +1,8 @@
 using System;
+using System.Collections.Generic;
 using Torpor.Conversion;
+using Torpor.Mapping;
+using Torpor.Sql.Syntax;
 
 namespace Torpor.Sessions;
 
@@ -31,6 +34,7 @@ namespace Torpor.Sessions;
 public sealed class MappingCatalog
 {
     private readonly ValueConversionsBuilder _conversions = new();
+    private readonly List<EnumColumnDefinition> _enumColumns = [];
     private EntityModel?[] _models;
 
     /// <summary>Initializes an empty catalog.</summary>
@@ -60,6 +64,66 @@ public sealed class MappingCatalog
         where TProvider : notnull
         where TConverter : IValueConverter<TDomain, TProvider> =>
         _conversions.AddStruct<TDomain, TProvider, TConverter>();
+
+    /// <summary>
+    /// Registers an enum stored as an integer or as text, and its <see cref="Nullable{T}"/> together,
+    /// so a parameter, a scalar or a projection member of either type goes through
+    /// <typeparamref name="TConverter"/> (ADR-0021). The claim is the enum and <paramref name="storageKey"/>,
+    /// not the converter: two mapping assemblies that store the enum the same way register it once
+    /// each, though each has its own generated converter. A different key, or a converter of
+    /// <typeparamref name="TEnum"/>, makes both types ambiguous.
+    /// </summary>
+    /// <typeparam name="TEnum">The enum.</typeparam>
+    /// <typeparam name="TProvider">The type the driver reads and writes: an integer or <see cref="string"/>.</typeparam>
+    /// <typeparam name="TConverter">The generated converter.</typeparam>
+    /// <param name="storageKey">What identifies the storage: its kind and, for text, every stored name.</param>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="storageKey"/> is blank, or <typeparamref name="TProvider"/> is a <see cref="Nullable{T}"/>.
+    /// </exception>
+    public void AddEnumConversion<TEnum, TProvider, TConverter>(string storageKey)
+        where TEnum : struct, Enum
+        where TProvider : notnull
+        where TConverter : IValueConverter<TEnum, TProvider> =>
+        _conversions.AddEnum<TEnum, TProvider, TConverter>(storageKey);
+
+    /// <summary>
+    /// Registers an enum stored as a native database enum, and its <see cref="Nullable{T}"/>: reads
+    /// take the label as text, and binds name <paramref name="databaseType"/> (ADR-0021).
+    /// </summary>
+    /// <typeparam name="TEnum">The enum.</typeparam>
+    /// <typeparam name="TConverter">The generated converter, to and from the label.</typeparam>
+    /// <param name="storageKey">What identifies the storage: its kind, the type and every label.</param>
+    /// <param name="databaseType">The unquoted database type name, optionally schema-qualified.</param>
+    /// <exception cref="ArgumentException"><paramref name="storageKey"/> or <paramref name="databaseType"/> is blank.</exception>
+    public void AddNativeEnumConversion<TEnum, TConverter>(string storageKey, string databaseType)
+        where TEnum : struct, Enum
+        where TConverter : IValueConverter<TEnum, string> =>
+        _conversions.AddNativeEnum<TEnum, TConverter>(storageKey, databaseType);
+
+    /// <summary>
+    /// Registers an enum column, so <see cref="EnumDdl"/> can give the DDL that keeps it to the values
+    /// its mapping accepts (ADR-0021, Decision 9). The generated <c>AddTo</c> calls it once per enum column.
+    /// </summary>
+    /// <param name="column">The column.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="column"/> is null.</exception>
+    public void AddEnumColumn(EnumColumnDefinition column)
+    {
+        ArgumentNullException.ThrowIfNull(column);
+
+        _enumColumns.Add(column);
+    }
+
+    /// <summary>
+    /// Gives the DDL of the enum columns registered so far: every native <c>CREATE TYPE</c>, then
+    /// every check constraint, with identifiers quoted by <paramref name="dialect"/>. Torpor runs
+    /// none of it; the application's migrations do. It needs no database and no session factory.
+    /// </summary>
+    /// <param name="dialect">The dialect that quotes the identifiers.</param>
+    /// <returns>The statements, types first, in a stable order.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="dialect"/> is null.</exception>
+    /// <exception cref="InvalidOperationException">Two columns declare one native type or constraint differently.</exception>
+    public IReadOnlyList<EnumDdlStatement> EnumDdl(ISqlDialect dialect) =>
+        EnumDdlWriter.Write(_enumColumns, dialect);
 
     /// <summary>
     /// Registers a class value object, so a parameter, a scalar or a projection member of that type
@@ -92,6 +156,9 @@ public sealed class MappingCatalog
     /// <summary>Builds the value conversions registered so far; later registrations do not reach them.</summary>
     /// <returns>The registry of the session factory.</returns>
     internal ValueConversions BuildConversions() => _conversions.Build();
+
+    /// <summary>Gets a copy of the enum columns registered so far.</summary>
+    internal IReadOnlyList<EnumColumnDefinition> EnumColumns => [.. _enumColumns];
 
     /// <summary>Registers the persistence of one entity.</summary>
     /// <typeparam name="TPersistence">The generated persistence type.</typeparam>

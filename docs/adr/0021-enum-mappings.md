@@ -217,7 +217,7 @@ Mutations: (1) drop the defined-value check → the undeclared-integer test fail
 - `EnumDdlStatement` (`Torpor.Mapping`): a record of `Kind` (`EnumDdlKind.CreateType` or `EnumDdlKind.AddCheckConstraint`), `Table` (the `TableName`, null for a type), `Name` (the constraint or type name, unquoted) and `Sql`.
 - `MappingCatalog.EnumDdl(ISqlDialect dialect)` returns every statement of the catalog, types first. A migration that cannot build a session factory (no connection yet) calls `TorporMappings.AddTo(catalog)` and then this.
 - `SessionFactory.EnumDdl()` returns the same for the factory's own dialect (`Provider.Dialect`).
-- Both read definitions the generated `AddTo` registers: `catalog.AddEnumColumn(EnumColumnDefinition.Text(...))`, `.Integer(...)`, `.Flags(...)` or `.Native(...)`. The definition holds the table, the column, the constraint name, and the values or labels, all computed at compile time.
+- Both read definitions the generated `AddTo` registers: `catalog.AddEnumColumn(EnumColumnDefinition.Text(...))`, `.Numeric(...)`, `.Flags(...)` or `.Native(...)`. The definition holds the table, the column, the constraint name, and the values or labels, all computed at compile time.
 
 **Chosen over** a generated member of `<Stem>Columns` (that class describes criteria; the text depends on the dialect, which only the catalog or the factory knows, so a member there would need the dialect as a parameter and a second copy of the rule) and over a Torpor-run migration (Torpor runs no DDL).
 

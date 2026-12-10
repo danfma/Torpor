@@ -40,6 +40,39 @@ internal sealed class ValueConversionsBuilder
         Claim(new NullableStructConversion<TDomain, TProvider, TConverter>());
     }
 
+    /// <summary>
+    /// Registers an enum stored as an integer or as text, and its nullable, by <paramref name="storageKey"/>.
+    /// </summary>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="storageKey"/> is blank, or <typeparamref name="TProvider"/> is a <see cref="Nullable{T}"/>.
+    /// </exception>
+    public void AddEnum<TEnum, TProvider, TConverter>(string storageKey)
+        where TEnum : struct, Enum
+        where TProvider : notnull
+        where TConverter : IValueConverter<TEnum, TProvider>
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(storageKey);
+        RejectNullableProvider<TProvider, TConverter>();
+
+        Claim(new EnumConversion<TEnum, TProvider, TConverter>(storageKey));
+        Claim(new NullableEnumConversion<TEnum, TProvider, TConverter>(storageKey));
+    }
+
+    /// <summary>
+    /// Registers an enum stored as a native database enum, and its nullable, by <paramref name="storageKey"/>.
+    /// </summary>
+    /// <exception cref="ArgumentException"><paramref name="storageKey"/> or <paramref name="databaseType"/> is blank.</exception>
+    public void AddNativeEnum<TEnum, TConverter>(string storageKey, string databaseType)
+        where TEnum : struct, Enum
+        where TConverter : IValueConverter<TEnum, string>
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(storageKey);
+        ArgumentException.ThrowIfNullOrWhiteSpace(databaseType);
+
+        Claim(new NativeEnumConversion<TEnum, TConverter>(storageKey, databaseType));
+        Claim(new NullableNativeEnumConversion<TEnum, TConverter>(storageKey, databaseType));
+    }
+
     /// <summary>Registers a class value object.</summary>
     /// <exception cref="ArgumentException">
     /// <typeparamref name="TDomain"/> is a provider type, or <typeparamref name="TProvider"/> is a
