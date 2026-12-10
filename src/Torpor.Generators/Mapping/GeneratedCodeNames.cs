@@ -55,6 +55,12 @@ internal static class GeneratedCodeNames
     /// <summary>Suffix of the accessor of a reference's key as it is written, the member name plus this.</summary>
     public const string ReferenceKey = "Key";
 
+    /// <summary>Suffix of the accessor that reads the key of a key-only reference, which the reference's field hands to the session.</summary>
+    public const string ReferenceReadKey = "ReadKey";
+
+    /// <summary>Suffix of the accessor that writes a loaded target into a reference, which the reference's field hands to the session.</summary>
+    public const string ReferenceWriteTarget = "WriteTarget";
+
     /// <summary>Suffix of the accessor of the constructor of a reference's target, which the startup probe of the reference type calls.</summary>
     public const string ReferenceProbeTarget = "ProbeTarget";
 

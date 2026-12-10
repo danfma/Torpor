@@ -179,19 +179,19 @@ public sealed class TenantCatalogGuardsTests
     private readonly struct ReferenceAssociation : IAssociation
     {
         public static EntityAssociations Edges =>
-            EntityAssociations.Create([new(typeof(Widget), "name")]);
+            EntityAssociations.Create([ManyToOneEdge.KeyOnly(typeof(Widget), "name")]);
     }
 
     private readonly struct TenantColumnAssociation : IAssociation
     {
         public static EntityAssociations Edges =>
-            EntityAssociations.Create([new(typeof(Widget), "tenant_id")]);
+            EntityAssociations.Create([ManyToOneEdge.KeyOnly(typeof(Widget), "tenant_id")]);
     }
 
     private readonly struct UpperTenantColumnAssociation : IAssociation
     {
         public static EntityAssociations Edges =>
-            EntityAssociations.Create([new(typeof(Widget), "TENANT_ID")]);
+            EntityAssociations.Create([ManyToOneEdge.KeyOnly(typeof(Widget), "TENANT_ID")]);
     }
 
     private readonly struct CollectionAssociation : IAssociation

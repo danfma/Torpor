@@ -11,7 +11,9 @@ namespace Torpor.Generators.Mapping.Emission;
 /// them. Generated code never matches with <c>switch</c>, reads <c>Value</c> or calls a convenience
 /// member, so it needs no C# 15 and never boxes. No private member of the reference type is named.
 /// </summary>
-internal sealed class ReferenceMemberWriter(MemberMap member) : IMemberWriter, IAssociationWriter
+internal sealed class ReferenceMemberWriter(MemberMap member, string entityType)
+    : IMemberWriter,
+        IAssociationWriter
 {
     private const string ProbeText = "\"probe\"";
 
@@ -78,7 +80,9 @@ internal sealed class ReferenceMemberWriter(MemberMap member) : IMemberWriter, I
     public int Index => Reference.Index;
 
     public string Edge() =>
-        $"new {TorporRuntime.ManyToOneEdge}(typeof({Reference.TargetType}), {GeneratedSyntax.Literal(Column.ColumnName)})";
+        $"{TorporRuntime.ManyToOneEdge}.Reference(typeof({Reference.TargetType}), {GeneratedSyntax.Literal(Column.ColumnName)}, "
+        + $"{TorporRuntime.ReferenceField}.For<{entityType}, {Reference.TargetType}, {Reference.IdType}>("
+        + $"{Accessor(ReferenceReadKey)}, {Accessor(ReferenceWriteTarget)}))";
 
     public void WriteVerification(CodeWriter code)
     {
@@ -129,6 +133,27 @@ internal sealed class ReferenceMemberWriter(MemberMap member) : IMemberWriter, I
             $"return reference.TryGetValue(out {States.UnloadedType} unloaded) ? unloaded.{States.UnloadedProperty} : default({member.FieldType});"
         );
         code.Close();
+        code.Line();
+        code.Open(
+            $"public static bool {Name}{ReferenceReadKey}({Entity} entity, [{GeneratedSyntax.MaybeNullWhen}(false)] out {Reference.IdType} key)"
+        );
+        code.Open($"if ({Name}(entity).TryGetValue(out {States.UnloadedType} unloaded))");
+        code.Line($"key = unloaded.{States.UnloadedProperty};");
+        code.Line();
+        code.Line("return true;");
+        code.Close();
+        code.Line();
+        code.Line("key = default!;");
+        code.Line();
+        code.Line("return false;");
+        code.Close();
+        code.Line();
+        code.Line(
+            $"public static void {Name}{ReferenceWriteTarget}({Entity} entity, {Reference.TargetType} target) =>"
+        );
+        code.Line(
+            $"    {Name}(entity) = new {States.ReferenceType}(new {States.LoadedType}(target));"
+        );
         code.Line();
         code.Line(GeneratedSyntax.FieldAccessorAttribute(TargetId.FieldName));
         code.Line(

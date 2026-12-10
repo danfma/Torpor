@@ -59,7 +59,7 @@ public sealed class EntityAssociations
             if (edge.Target is null || string.IsNullOrWhiteSpace(edge.Column))
             {
                 throw new ArgumentException(
-                    "An association edge must name its target and the column that holds the key.",
+                    "An association edge must name its target and the column that holds the key; create it with ManyToOneEdge.Reference or ManyToOneEdge.KeyOnly.",
                     nameof(manyToOne)
                 );
             }

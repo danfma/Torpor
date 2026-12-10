@@ -469,16 +469,25 @@ public sealed class LoadCustomer(ISession session, WalkthroughState state) : IOr
         Expect.That(order.Customer.HasValue, "The order has no customer reference.");
         Expect.That(!order.Customer.IsLoaded, "Reading an order loaded its customer implicitly.");
 
-        // The customer is loaded by the caller, with the key the reference holds.
-        var loaded = await session.GetAsync<Customer, CustomerId>(
+        // Loading the customer is a session call, never a getter: one statement, then the reference
+        // holds the target.
+        await session.InitializeAsync(order, OrderAssociations.Customer, cancellationToken);
+
+        Expect.That(order.Customer.IsLoaded, "The customer was not loaded.");
+        Expect.That(order.Customer.Target.Name == "Ana", "The customer was not hydrated.");
+
+        var tracked = await session.GetAsync<Customer, CustomerId>(
             order.Customer.Key,
             cancellationToken
         );
 
-        Expect.That(loaded?.Name == "Ana", "The customer was not hydrated.");
+        Expect.That(
+            ReferenceEquals(order.Customer.Target, tracked),
+            "The reference loaded another instance than the one the session tracks."
+        );
 
         Report.Write(
-            "Reloaded the order: its customer id read without a query, and the customer loaded by its key"
+            "Reloaded the order: its customer id read without a query, and the customer loaded with InitializeAsync"
         );
     }
 }

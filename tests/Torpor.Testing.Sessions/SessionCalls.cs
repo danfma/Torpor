@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Sessions;
+using Torpor.Sessions.Associations;
 
 namespace Torpor.Testing.Sessions;
 
@@ -69,6 +70,44 @@ public static class SessionCalls
         }
 
         await session.InitializeAsync(collection, cancellationToken);
+    }
+
+    public static async ValueTask Initialize<TEntity>(
+        this ISession session,
+        SessionApi api,
+        TEntity owner,
+        Association<TEntity> association,
+        CancellationToken cancellationToken = default
+    )
+        where TEntity : class
+    {
+        if (api == SessionApi.Sync)
+        {
+            session.Initialize(owner, association);
+
+            return;
+        }
+
+        await session.InitializeAsync(owner, association, cancellationToken);
+    }
+
+    public static async ValueTask Initialize<TEntity>(
+        this ISession session,
+        SessionApi api,
+        IEnumerable<TEntity> owners,
+        Association<TEntity> association,
+        CancellationToken cancellationToken = default
+    )
+        where TEntity : class
+    {
+        if (api == SessionApi.Sync)
+        {
+            session.Initialize(owners, association);
+
+            return;
+        }
+
+        await session.InitializeAsync(owners, association, cancellationToken);
     }
 
     public static async ValueTask Flush(

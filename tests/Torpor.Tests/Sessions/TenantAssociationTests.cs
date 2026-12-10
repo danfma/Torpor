@@ -33,6 +33,35 @@ public sealed class TenantAssociationTests
     }
 
     [Test]
+    public async Task InitializingAReferenceCannotLoadATargetOfAnotherTenantAndSaysSo()
+    {
+        var database = new TenantRows();
+        using var session = database.Factory.OpenSession(TenantIdentifier.From(Tenant));
+        var item = session.Get<TenantItem, int>(3)!;
+
+        await Assert
+            .That(() => session.Initialize(item, TenantItemAssociations.Basket))
+            .ThrowsExactly<ObjectNotFoundException>()
+            .WithMessageContaining("is visible to this session")
+            .And.WithMessageContaining(Tenant.ToString());
+        await Assert.That(database.Texts[^1]).Contains("\"tenant_id\" = $2");
+        await Assert.That(item.Basket.IsLoaded).IsFalse();
+    }
+
+    [Test]
+    public async Task InitializingAReferenceToAGlobalLookupIsUnfiltered()
+    {
+        var database = new TenantRows();
+        using var session = database.Factory.OpenSession(TenantIdentifier.From(Tenant));
+        var basket = session.Get<TenantBasket, int>(1)!;
+
+        session.Initialize(basket, TenantBasketAssociations.Lookup);
+
+        await Assert.That(basket.Lookup.Target.Name).IsEqualTo("global");
+        await Assert.That(database.Texts[^1]).DoesNotContain("tenant_id");
+    }
+
+    [Test]
     public async Task ScopedToGlobalLookupIsUnfiltered()
     {
         var database = new TenantRows();

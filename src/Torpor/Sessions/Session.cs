@@ -51,6 +51,7 @@ internal sealed class Session
     private FlushPolicy _flushPolicy = AutoFlushPolicy.Instance;
     private CollectionCascadePass? _cascade;
     private CollectionChildrenReader? _children;
+    private ReferenceTargetsReader? _targets;
     private IUserTransaction? _transaction;
     private bool _disposed;
     private bool _discarded;
@@ -129,6 +130,10 @@ internal sealed class Session
     /// <summary>Gets what reads the children of a collection, created when the first collection loads.</summary>
     private CollectionChildrenReader Children =>
         _children ??= new CollectionChildrenReader(this, _trackers, _binder);
+
+    /// <summary>Gets what reads the targets of references, created when the first reference initializes.</summary>
+    private ReferenceTargetsReader Targets =>
+        _targets ??= new ReferenceTargetsReader(this, _trackers, _binder);
 
     public FlushMode FlushMode
     {
@@ -463,6 +468,56 @@ internal sealed class Session
         return cancellationToken.IsCancellationRequested
             ? ValueTask.FromCanceled(cancellationToken)
             : persistent.InitializeAsync(cancellationToken);
+    }
+
+    public void Initialize<TEntity>(TEntity owner, Association<TEntity> association)
+        where TEntity : class
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+
+        Initialize([owner], association);
+    }
+
+    public ValueTask InitializeAsync<TEntity>(
+        TEntity owner,
+        Association<TEntity> association,
+        CancellationToken cancellationToken = default
+    )
+        where TEntity : class
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+
+        return InitializeAsync([owner], association, cancellationToken);
+    }
+
+    public void Initialize<TEntity>(IEnumerable<TEntity> owners, Association<TEntity> association)
+        where TEntity : class
+    {
+        var checkedOwners = OwnersToInitialize(owners, association);
+
+        if (checkedOwners.Count > 0)
+        {
+            InitializerOf(checkedOwners, association).Run();
+        }
+    }
+
+    public ValueTask InitializeAsync<TEntity>(
+        IEnumerable<TEntity> owners,
+        Association<TEntity> association,
+        CancellationToken cancellationToken = default
+    )
+        where TEntity : class
+    {
+        var checkedOwners = OwnersToInitialize(owners, association);
+
+        if (checkedOwners.Count == 0)
+        {
+            return ValueTask.CompletedTask;
+        }
+
+        return cancellationToken.IsCancellationRequested
+            ? ValueTask.FromCanceled(cancellationToken)
+            : InitializerOf(checkedOwners, association).RunAsync(cancellationToken);
     }
 
     public ISessionTransaction BeginTransaction()
@@ -1017,6 +1072,80 @@ internal sealed class Session
     }
 
     private void Discard() => _discarded = true;
+
+    /// <summary>
+    /// The distinct owners of an <c>Initialize</c> call, checked before any statement: the call is
+    /// usable and no statement of the session reads, the descriptor describes the entity, each owner
+    /// is tracked by this session and owned by its tenant (ADR-0022, Decision 4).
+    /// </summary>
+    private List<TEntity> OwnersToInitialize<TEntity>(
+        IEnumerable<TEntity> owners,
+        Association<TEntity> association
+    )
+        where TEntity : class
+    {
+        ArgumentNullException.ThrowIfNull(owners);
+        ArgumentNullException.ThrowIfNull(association);
+        ThrowIfUnusable();
+        _connection.Guard.ThrowIfReading();
+
+        var tracker = _trackers.For<TEntity>();
+
+        association.Validate(_catalog.ShapeOf<TEntity>(), tracker.Loaders.Associations);
+
+        var distinct = new List<TEntity>();
+        var seen = new HashSet<object>(ReferenceEqualityComparer.Instance);
+        var position = 0;
+
+        foreach (var owner in owners)
+        {
+            if (owner is null)
+            {
+                throw new ArgumentException(
+                    $"The owner at position {position} is null.",
+                    nameof(owners)
+                );
+            }
+
+            if (tracker.StandingOf(owner) == EntityStanding.Untracked)
+            {
+                throw new ArgumentException(
+                    $"The {typeof(TEntity).Name} at position {position} is not tracked by this session: only an entity this session loaded or added can have its association initialized.",
+                    nameof(owners)
+                );
+            }
+
+            position++;
+
+            if (seen.Add(owner))
+            {
+                tracker.EnsureMembership(owner, "initialize");
+                distinct.Add(owner);
+            }
+        }
+
+        return distinct;
+    }
+
+    private AssociationInitializer InitializerOf<TEntity>(
+        List<TEntity> owners,
+        Association<TEntity> association
+    )
+        where TEntity : class
+    {
+        var loaders = _trackers.For<TEntity>().Loaders;
+
+        var scope = new InitializationScope(
+            _trackers,
+            Targets,
+            loaders,
+            loaders.Associations,
+            InUserTransaction,
+            TenantIdentifier
+        );
+
+        return association.Accept(new AssociationInitializers<TEntity>(owners, scope));
+    }
 
     private void ThrowIfUnusable()
     {

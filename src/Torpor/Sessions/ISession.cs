@@ -170,7 +170,7 @@ public interface ISession : IDisposable, IAsyncDisposable
     /// <summary>
     /// Gets an entity by identifier with one association loaded (ADR-0017, Decision 5): <c>Get</c>,
     /// then what the first access of <paramref name="fetch"/> would do, done eagerly. A tracked
-    /// entity's uninitialized collection is initialized as <see cref="Initialize{TElement}"/> does;
+    /// entity's uninitialized collection is initialized as <see cref="Initialize{TElement}(IEnumerable{TElement})"/> does;
     /// an untracked entity is read with its collection in one call, and neither is tracked unless
     /// both statements succeeded. It never flushes.
     /// </summary>
@@ -507,7 +507,7 @@ public interface ISession : IDisposable, IAsyncDisposable
     void Initialize<TElement>(IEnumerable<TElement> collection)
         where TElement : class;
 
-    /// <summary>Loads a lazy collection asynchronously; see <see cref="Initialize{TElement}"/>.</summary>
+    /// <summary>Loads a lazy collection asynchronously; see <see cref="Initialize{TElement}(IEnumerable{TElement})"/>.</summary>
     /// <typeparam name="TElement">The member entity.</typeparam>
     /// <param name="collection">The collection of an entity this session loaded.</param>
     /// <param name="cancellationToken">Cancels the operation.</param>
@@ -525,6 +525,69 @@ public interface ISession : IDisposable, IAsyncDisposable
         CancellationToken cancellationToken = default
     )
         where TElement : class;
+
+    /// <summary>
+    /// Loads an association of an entity now (ADR-0022, Decision 4): the target of a many-to-one
+    /// reference, written into the owner's field as a loaded target, or the collection of a one-to-many.
+    /// This is the one way a reference loads: reading it never runs a query. Prefer
+    /// <see cref="InitializeAsync{TEntity}(TEntity, Association{TEntity}, CancellationToken)"/>; this form blocks the
+    /// thread on I/O, which is the caller's explicit choice, never a getter's.
+    /// </summary>
+    /// <remarks>
+    /// A reference that holds no target or a loaded one is left alone. A key whose target the session
+    /// tracks costs no statement. The call never flushes and is refused while a statement of the
+    /// session reads. A key with no row visible to the session throws
+    /// <see cref="ObjectNotFoundException"/> and leaves every field as it was.
+    /// </remarks>
+    /// <typeparam name="TEntity">The entity that owns the association.</typeparam>
+    /// <param name="owner">An entity this session tracks.</param>
+    /// <param name="association">The generated descriptor, such as <c>OrderAssociations.Customer</c>.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="owner"/> or <paramref name="association"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException">The owner is not tracked by this session, or the descriptor describes another entity.</exception>
+    /// <exception cref="ObjectNotFoundException">A key has no row visible to the session, or its target is marked for deletion.</exception>
+    /// <exception cref="InvalidOperationException">The session must be discarded, or a statement of it is reading.</exception>
+    void Initialize<TEntity>(TEntity owner, Association<TEntity> association)
+        where TEntity : class;
+
+    /// <summary>Loads an association asynchronously; see <see cref="Initialize{TEntity}(TEntity, Association{TEntity})"/>.</summary>
+    /// <typeparam name="TEntity">The entity that owns the association.</typeparam>
+    /// <param name="owner">An entity this session tracks.</param>
+    /// <param name="association">The generated descriptor.</param>
+    /// <param name="cancellationToken">Cancels the operation.</param>
+    /// <returns>A task that completes when the field is written.</returns>
+    ValueTask InitializeAsync<TEntity>(
+        TEntity owner,
+        Association<TEntity> association,
+        CancellationToken cancellationToken = default
+    )
+        where TEntity : class;
+
+    /// <summary>
+    /// Loads an association of many entities in one statement (ADR-0022, Decision 4): the distinct keys
+    /// no tracked target answers load with one <c>id = ANY($1)</c>, or the collections of every owner with
+    /// one <c>fk = ANY($1)</c>. The same owner twice counts once. See
+    /// <see cref="Initialize{TEntity}(TEntity, Association{TEntity})"/>.
+    /// </summary>
+    /// <typeparam name="TEntity">The entity that owns the association.</typeparam>
+    /// <param name="owners">Entities this session tracks.</param>
+    /// <param name="association">The generated descriptor.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="owners"/> or <paramref name="association"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException">An owner is <see langword="null"/>, or not tracked by this session.</exception>
+    void Initialize<TEntity>(IEnumerable<TEntity> owners, Association<TEntity> association)
+        where TEntity : class;
+
+    /// <summary>Loads an association of many entities asynchronously; see <see cref="Initialize{TEntity}(IEnumerable{TEntity}, Association{TEntity})"/>.</summary>
+    /// <typeparam name="TEntity">The entity that owns the association.</typeparam>
+    /// <param name="owners">Entities this session tracks.</param>
+    /// <param name="association">The generated descriptor.</param>
+    /// <param name="cancellationToken">Cancels the operation.</param>
+    /// <returns>A task that completes when every field is written.</returns>
+    ValueTask InitializeAsync<TEntity>(
+        IEnumerable<TEntity> owners,
+        Association<TEntity> association,
+        CancellationToken cancellationToken = default
+    )
+        where TEntity : class;
 
     /// <summary>
     /// Begins a transaction that every command of the session joins until it completes. Its commit

@@ -41,7 +41,7 @@ internal sealed class PersistenceEmitter
         _members = map
             .Members.Select(member => new MemberEmission(
                 member,
-                MemberWriter.For(member),
+                MemberWriter.For(member, map),
                 map.PhysicalOrdinalOf(member)
             ))
             .ToList();

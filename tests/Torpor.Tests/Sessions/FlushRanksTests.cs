@@ -136,7 +136,7 @@ public sealed class FlushRanksTests
     public async Task AKeyOwningCollectionThatClosesACycleThroughAReferenceFailsTheBuild()
     {
         Graph<Ledger>.Associations = EntityAssociations.Create(
-            [new ManyToOneEdge(typeof(Posting), "posting_id")],
+            [ManyToOneEdge.KeyOnly(typeof(Posting), "posting_id")],
             [Collection<Ledger, Posting>(ownsKey: true)]
         );
 
@@ -189,7 +189,7 @@ public sealed class FlushRanksTests
 
     private static EntityAssociations Associations(params Type[] targets) =>
         EntityAssociations.Create([
-            .. targets.Select(target => new ManyToOneEdge(target, "target_id")),
+            .. targets.Select(target => ManyToOneEdge.KeyOnly(target, "target_id")),
         ]);
 
     private static EntityAssociations Owning<TOwner, TChild>()

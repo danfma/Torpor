@@ -68,7 +68,8 @@ internal sealed record EntityMap(
     public bool AssociationsArePublic =>
         MappingIsPublic
         && EntityIsPublic
-        && Collections.All(collection => collection.ChildIsPublic);
+        && Collections.All(collection => collection.ChildIsPublic)
+        && References.All(member => member.Reference!.TargetIsPublic);
 
     /// <summary>
     /// Every physical column a query can name, in physical ordinal order, derived from this
@@ -86,6 +87,9 @@ internal sealed record EntityMap(
 
     /// <summary>Whether the entity owns collections, whose children and back-references only the other mappings know.</summary>
     public bool HasCollections => Collections.Count > 0;
+
+    /// <summary>Whether the entity has anything the generated associations class describes: a reference or a collection (ADR-0017, ADR-0022).</summary>
+    public bool HasAssociations => HasReferences || HasCollections;
 
     /// <summary>The version member (ADR-0010, ADR-0016), or <see langword="null"/> for an unversioned entity.</summary>
     public MemberMap? Version => Members.FirstOrDefault(member => member.IsVersion);
@@ -324,6 +328,7 @@ internal sealed record ReferenceMap(
     string IdDisplay,
     bool IdIsValueType,
     bool IsNullable,
+    bool TargetIsPublic,
     ReferenceStates States,
     SourceSpan? Call,
     TargetIdAccessor? TargetId = null,

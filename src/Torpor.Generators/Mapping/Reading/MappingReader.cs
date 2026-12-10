@@ -858,6 +858,7 @@ internal sealed class MappingReader
             TypeDisplay.Readable(id),
             id.IsValueType,
             isNullable,
+            PublicType(notNull),
             states,
             SourceSpan.Of(root.Call)
         );
@@ -1861,7 +1862,7 @@ internal sealed class MappingReader
         }
     }
 
-    /// <summary>The types the mapping generates; the association descriptors only for an entity with a collection (ADR-0017, Decision 5).</summary>
+    /// <summary>The types the mapping generates; the association descriptors only for an entity with a reference or a collection (ADR-0017, Decision 5; ADR-0022).</summary>
     private string[] GeneratedTypesOf(string typeStem)
     {
         string[] generated =
@@ -1871,7 +1872,7 @@ internal sealed class MappingReader
             GeneratedCodeNames.CriteriaTypeOf(typeStem),
         ];
 
-        return _collections.Count > 0
+        return _collections.Count > 0 || _members.Any(member => member.IsReference)
             ? [.. generated, GeneratedCodeNames.AssociationsTypeOf(typeStem)]
             : generated;
     }

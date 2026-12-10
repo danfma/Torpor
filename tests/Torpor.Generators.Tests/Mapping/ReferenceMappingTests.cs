@@ -128,8 +128,12 @@ public sealed class ReferenceMappingTests
                 "private static readonly global::Torpor.Sessions.Associations.EntityAssociations CachedAssociations =\n"
                     + "        global::Torpor.Sessions.Associations.EntityAssociations.Create(\n"
                     + "            new global::Torpor.Sessions.Associations.ManyToOneEdge[] { "
-                    + "new global::Torpor.Sessions.Associations.ManyToOneEdge(typeof(global::Shop.Customer), \"customer_id\"), "
-                    + "new global::Torpor.Sessions.Associations.ManyToOneEdge(typeof(global::Shop.Customer), \"referrer_customer\") });"
+                    + "global::Torpor.Sessions.Associations.ManyToOneEdge.Reference(typeof(global::Shop.Customer), \"customer_id\", "
+                    + "global::Torpor.Sessions.Associations.ReferenceField.For<global::Shop.Order, global::Shop.Customer, global::Shop.CustomerId>("
+                    + "Accessors.CustomerReadKey, Accessors.CustomerWriteTarget)), "
+                    + "global::Torpor.Sessions.Associations.ManyToOneEdge.Reference(typeof(global::Shop.Customer), \"referrer_customer\", "
+                    + "global::Torpor.Sessions.Associations.ReferenceField.For<global::Shop.Order, global::Shop.Customer, global::Shop.CustomerId>("
+                    + "Accessors.ReferrerReadKey, Accessors.ReferrerWriteTarget)) });"
             );
 
         await Assert.That(source).Contains(".Associations => CachedAssociations;");
@@ -270,6 +274,69 @@ public sealed class ReferenceMappingTests
         await Assert
             .That(source)
             .Contains("the loaded state does not read back the target it was built with");
+    }
+
+    [Test]
+    public async Task EachReferenceGetsADescriptorAtItsEdgeIndexInTheAssociationsClass()
+    {
+        var (run, output) = Run(Mappings, OrderMapping);
+
+        var associations = run
+            .GeneratedTrees.Single(tree => tree.FilePath.Contains("OrderMapping.Associations"))
+            .ToString();
+
+        await Assert
+            .That(associations)
+            .Contains("ManyToOneAssociation<global::Shop.Order, global::Shop.Customer> Customer =");
+        await Assert
+            .That(associations)
+            .Contains(".Generated(OrderPersistence.CriteriaShape, 0, \"Customer\");");
+        await Assert
+            .That(associations)
+            .Contains(".Generated(OrderPersistence.CriteriaShape, 1, \"Referrer\");");
+        await Assert.That(Problems(output)).IsEmpty();
+    }
+
+    [Test]
+    public async Task AnEntityWithNeitherAReferenceNorACollectionGetsNoAssociationsClassAndItsNameIsFree()
+    {
+        var conflicting =
+            "namespace Shop.Persistence; internal sealed class CustomerAssociations { }";
+
+        var (run, _) = Run(Mappings, OrderMapping, conflicting);
+
+        await Assert
+            .That(
+                run.GeneratedTrees.Any(tree =>
+                    tree.FilePath.Contains("CustomerMapping.Associations")
+                )
+            )
+            .IsFalse();
+        await Assert.That(Ids(run)).IsEmpty();
+    }
+
+    [Test]
+    public async Task EachReferenceWritesItsOwnerFieldThroughTwoStaticMethodsOverItsAccessor()
+    {
+        var source = Persistence(Mappings, OrderMapping, "OrderPersistence");
+
+        await Assert
+            .That(source)
+            .Contains(
+                "public static bool CustomerReadKey(global::Shop.Order entity, [global::System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out global::Shop.CustomerId key)"
+            );
+
+        await Assert
+            .That(source)
+            .Contains(
+                "public static void CustomerWriteTarget(global::Shop.Order entity, global::Shop.Customer target) =>"
+            );
+
+        await Assert
+            .That(source)
+            .Contains(
+                "Customer(entity) = new global::Shop.Kernel.Reference<global::Shop.Customer, global::Shop.CustomerId>(new global::Shop.Kernel.Loaded<global::Shop.Customer>(target));"
+            );
     }
 
     [Test]

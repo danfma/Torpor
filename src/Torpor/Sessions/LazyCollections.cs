@@ -5,7 +5,7 @@ namespace Torpor.Sessions;
 /// <summary>
 /// Asks about the lazy collections Torpor puts in mapped fields (ADR-0009, Decision 3), as NHibernate's
 /// <c>NHibernateUtil.IsInitialized</c> does. Loading one is a session call:
-/// <see cref="ISession.Initialize{TElement}"/> and <see cref="ISession.InitializeAsync{TElement}"/>.
+/// <see cref="ISession.Initialize{TElement}(System.Collections.Generic.IEnumerable{TElement})"/> and <see cref="ISession.InitializeAsync{TElement}(System.Collections.Generic.IEnumerable{TElement}, System.Threading.CancellationToken)"/>.
 /// </summary>
 public static class LazyCollections
 {

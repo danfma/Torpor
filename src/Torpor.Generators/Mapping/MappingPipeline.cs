@@ -183,7 +183,7 @@ internal static class MappingPipeline
                 ColumnsEmitter.Emit(map)
             );
 
-            if (map.HasCollections)
+            if (map.HasAssociations)
             {
                 production.AddSource(
                     map.MappingMetadataName + ".Associations.g.cs",
