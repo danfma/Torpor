@@ -318,7 +318,7 @@ public sealed class NativeSqlEntityReentrancyTests
             .That(async () =>
                 await session.CreateSQLQuery($"SELECT * FROM orders").AddEntity<Order>().List(api)
             )
-            .Throws<ArgumentOutOfRangeException>();
+            .Throws<InvalidOperationException>();
 
         await Assert.That(scenario.Database.Events).IsEqualTo("open,begin,rollback-failed");
 

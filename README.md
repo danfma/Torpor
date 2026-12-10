@@ -19,6 +19,10 @@ spec §4.1 for the detailed list and
 [the first benchmark report](https://github.com/danfma/Torpor/blob/main/docs/benchmarks/0001-walking-skeleton.md)
 for measured numbers against EF Core, Dapper and NHibernate.
 
+Enum columns work without a converter: an integer by default, text by name or a native PostgreSQL
+enum on request, with a naming policy and the `CHECK` constraint and `CREATE TYPE` text for your
+migrations (`factory.EnumDdl()`, ADR-0021).
+
 A session can also run over a connection and a transaction the application owns
 (`factory.WithOptions().Connection(c).Transaction(t).OpenSession()`, ADR-0018): Torpor never commits
 or disposes them, and the application flushes before its commit. See spec §4.2.

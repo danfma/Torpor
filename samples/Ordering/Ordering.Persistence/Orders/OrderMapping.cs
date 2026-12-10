@@ -15,7 +15,8 @@ public sealed class OrderMapping : ClassMapping<Order>
         Table("orders");
         Id<OrderId>("_id").ConvertedBy<OrderIdConverter, Guid>();
         Property(order => order.Number).ConvertedBy<OrderNumberConverter, string>();
-        Field<OrderStatus>("_status").ConvertedBy<OrderStatusConverter, string>();
+        // Text in snake_case ("draft", "placed"), by the names the generator computes at compile time.
+        Field<OrderStatus>("_status").AsString(EnumNaming.SnakeCase);
         Field<string?>("_notes");
         Field<DateTimeOffset?>("_placedAt");
         Version<int>("_version").DeclaredOn<VersionedEntity>();
