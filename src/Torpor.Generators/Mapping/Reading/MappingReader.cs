@@ -58,7 +58,11 @@ internal sealed class MappingReader
 
     private bool HasBlockingDiagnostics => _blockingCount > 0;
 
-    private MappingResult ReadMapping(ClassDeclarationSyntax declaration, INamedTypeSymbol mapping)
+    private MappingResult ReadMapping(
+        ClassDeclarationSyntax declaration,
+        INamedTypeSymbol mapping,
+        bool checkGeneratedTypes = true
+    )
     {
         if (
             mapping.IsGenericType
@@ -105,7 +109,11 @@ internal sealed class MappingReader
         ReportDuplicateMembers(declaration);
         ReportSharedInverses(declaration);
         ReportUnusableComponentAccessors(declaration);
-        ReportGeneratedTypeConflicts(declaration, mapping, typeStem);
+
+        if (checkGeneratedTypes)
+        {
+            ReportGeneratedTypeConflicts(declaration, mapping, typeStem);
+        }
 
         if (HasBlockingDiagnostics)
         {
@@ -1155,7 +1163,12 @@ internal sealed class MappingReader
 
         if (info.Symbol is IMethodSymbol bound)
         {
-            return bound;
+            return call
+                .Expression.DescendantNodesAndSelf()
+                .OfType<OmittedTypeArgumentSyntax>()
+                .Any()
+                ? null
+                : bound;
         }
 
         var isSingleCandidate =
@@ -1789,6 +1802,26 @@ internal sealed class MappingReader
 
         return reader.ReadMapping(declaration, mapping);
     }
+
+    /// <summary>
+    /// Reads field use after generators have run. Generated sibling names already exist then;
+    /// their names do not affect which domain fields the mapping uses.
+    /// </summary>
+    public static EntityMap? ReadFieldUse(
+        SemanticModel model,
+        ClassDeclarationSyntax declaration,
+        INamedTypeSymbol mapping,
+        INamedTypeSymbol entity,
+        CancellationToken cancellation
+    ) =>
+        new MappingReader(
+            model,
+            entity,
+            EntityMap.TypeStemOf(mapping.Name) ?? mapping.Name,
+            cancellation
+        )
+            .ReadMapping(declaration, mapping, checkGeneratedTypes: false)
+            .Map;
 
     private static MappedColumn Column(
         FieldTarget target,
