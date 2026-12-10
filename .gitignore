@@ -490,3 +490,6 @@ $RECYCLE.BIN/
 
 # Agent worktrees (Claude Code)
 /.claude/worktrees/
+
+# Claude Code: per-user permissions
+/.claude/settings.local.json
