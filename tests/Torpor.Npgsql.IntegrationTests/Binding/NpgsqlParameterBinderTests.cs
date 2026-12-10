@@ -63,6 +63,35 @@ public sealed class NpgsqlParameterBinderTests
     }
 
     [Test]
+    public async Task ADatabaseTypedValueBindsAStringParameterNamingItsType()
+    {
+        var parameters = new NpgsqlCommand().Parameters;
+
+        NpgsqlParameterBinder.Instance.AddWithDatabaseType(
+            parameters,
+            "Draft",
+            "billing.order_status"
+        );
+
+        var parameter = await Assert.That(parameters[0]).IsTypeOf<NpgsqlParameter<string>>();
+
+        await Assert.That(((NpgsqlParameter<string>)parameters[0]).TypedValue).IsEqualTo("Draft");
+        await Assert.That(parameters[0].DataTypeName).IsEqualTo("billing.order_status");
+    }
+
+    [Test]
+    public async Task ADatabaseTypedNullBindsAStringParameterNamingItsTypeWithoutAValue()
+    {
+        var parameters = new NpgsqlCommand().Parameters;
+
+        NpgsqlParameterBinder.Instance.AddNullWithDatabaseType(parameters, "order_status");
+
+        await Assert.That(parameters[0]).IsTypeOf<NpgsqlParameter<string>>();
+        await Assert.That(((NpgsqlParameter<string>)parameters[0]).TypedValue).IsNull();
+        await Assert.That(parameters[0].DataTypeName).IsEqualTo("order_status");
+    }
+
+    [Test]
     public async Task AddRejectsANullableValueType()
     {
         var parameters = new NpgsqlCommand().Parameters;

@@ -39,6 +39,22 @@ public sealed class KeyCollectorTests
     }
 
     [Test]
+    public async Task RejectsAKeyBoundWithADatabaseType()
+    {
+        var collector = new KeyCollector(new RecordingBinder());
+        var sink = collector.Sink();
+
+        await Assert
+            .That(() => sink.AddWithDatabaseType("Draft", "order_status"))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("single-column key");
+        await Assert
+            .That(() => sink.AddNullWithDatabaseType("order_status"))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("single-column key");
+    }
+
+    [Test]
     public async Task RejectsAKeyThatBindsTwoValues()
     {
         var collector = new KeyCollector(new RecordingBinder());

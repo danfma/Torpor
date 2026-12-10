@@ -37,4 +37,15 @@ public readonly struct ParameterSink
     /// <typeparam name="T">The provider type of the column the NULL is written to; never nullable.</typeparam>
     public void AddNull<T>()
         where T : notnull => _binder.AddNull<T>(_parameters);
+
+    /// <summary>Appends a text parameter written as a named database type, such as a native enum.</summary>
+    /// <param name="value">The text; never null.</param>
+    /// <param name="databaseType">The unquoted database type name, optionally schema-qualified.</param>
+    public void AddWithDatabaseType(string value, string databaseType) =>
+        _binder.AddWithDatabaseType(_parameters, value, databaseType);
+
+    /// <summary>Appends a NULL parameter for a column of a named database type.</summary>
+    /// <param name="databaseType">The unquoted database type name, optionally schema-qualified.</param>
+    public void AddNullWithDatabaseType(string databaseType) =>
+        _binder.AddNullWithDatabaseType(_parameters, databaseType);
 }

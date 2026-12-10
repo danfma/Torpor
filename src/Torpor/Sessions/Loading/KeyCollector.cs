@@ -105,6 +105,17 @@ internal sealed class KeyCollector : IParameterBinder
         where T : notnull =>
         throw new InvalidOperationException("A key collector does not bind arrays.");
 
+    /// <inheritdoc />
+    public void AddWithDatabaseType(
+        DbParameterCollection parameters,
+        string value,
+        string databaseType
+    ) => throw SingleColumn();
+
+    /// <inheritdoc />
+    public void AddNullWithDatabaseType(DbParameterCollection parameters, string databaseType) =>
+        throw SingleColumn();
+
     private static InvalidOperationException SingleColumn() =>
         new("Batch and fetch loading need a single-column key with a value.");
 
