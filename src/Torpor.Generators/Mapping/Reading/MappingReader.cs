@@ -556,7 +556,10 @@ internal sealed class MappingReader
 
         var settings = ReadModifiers(modifiers, written, allowDeclaredOn: false, root.Call);
 
-        if (StatesOf(root.Call, written.Name, target, id) is not { } states)
+        var isKeyOnly = modifiers.Any(modifier => modifier.Method.Name == TorporNames.KeyOnly);
+        var states = isKeyOnly ? null : StatesOf(root.Call, written.Name, target, id);
+
+        if (!isKeyOnly && states is null)
         {
             return;
         }
@@ -843,7 +846,7 @@ internal sealed class MappingReader
         ITypeSymbol target,
         ITypeSymbol id,
         bool isNullable,
-        ReferenceStates states
+        ReferenceStates? states
     )
     {
         var notNull = target.WithNullableAnnotation(NullableAnnotation.NotAnnotated);
@@ -1351,6 +1354,10 @@ internal sealed class MappingReader
             case EnumStorageReader.AsString:
             case EnumStorageReader.AsNativeEnum:
                 return EnumStored(settings, modifier, target);
+
+            // Read by AddReference, which needs it before the reference type is looked for.
+            case TorporNames.KeyOnly when !allowDeclaredOn:
+                return settings;
 
             case TorporNames.DeclaredOn when allowDeclaredOn:
                 return settings with
@@ -1872,7 +1879,9 @@ internal sealed class MappingReader
             GeneratedCodeNames.CriteriaTypeOf(typeStem),
         ];
 
-        return _collections.Count > 0 || _members.Any(member => member.IsReference)
+        return
+            _collections.Count > 0
+            || _members.Any(member => member.IsReference && !member.Reference!.IsKeyOnly)
             ? [.. generated, GeneratedCodeNames.AssociationsTypeOf(typeStem)]
             : generated;
     }

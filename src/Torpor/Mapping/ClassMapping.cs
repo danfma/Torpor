@@ -122,6 +122,7 @@ public abstract class ClassMapping<TEntity>
     /// implicitly: load it with <c>ISession.InitializeAsync</c> or a query's <c>Fetch</c>.
     /// </summary>
     /// <remarks>
+    /// <see cref="ReferenceMapping{TTarget, TId}.KeyOnly"/> maps the key alone instead, with no reference type.
     /// The assembly names the reference type once with
     /// <c>[assembly: ReferenceType(typeof(Reference&lt;,&gt;))]</c> (<see cref="ReferenceTypeAttribute"/>).
     /// The nullability of <typeparamref name="TTarget"/> decides whether the column is nullable:

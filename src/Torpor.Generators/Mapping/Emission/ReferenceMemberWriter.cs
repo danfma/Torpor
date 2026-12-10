@@ -19,7 +19,16 @@ internal sealed class ReferenceMemberWriter(MemberMap member, string entityType)
 
     private ReferenceMap Reference => member.Reference!;
 
-    private ReferenceStates States => Reference.States;
+    private bool IsKeyOnly => Reference.IsKeyOnly;
+
+    private ReferenceStates States =>
+        Reference.States
+        ?? throw new System.InvalidOperationException(
+            $"The key-only member '{member.FieldName}' has no reference states."
+        );
+
+    /// <summary>The type of the field of a key-only member: the key, nullable when the target is.</summary>
+    private string KeyFieldType => Reference.IsNullable ? member.FieldType : Reference.IdType;
 
     private MappedColumn Column => member.Columns[0];
 
@@ -41,6 +50,13 @@ internal sealed class ReferenceMemberWriter(MemberMap member, string entityType)
         var key = "key" + firstOrdinal;
 
         code.Line($"var {key} = {value};");
+
+        if (IsKeyOnly)
+        {
+            code.Line($"{Accessor()}(entity) = {key};");
+
+            return;
+        }
 
         if (!Reference.IsNullable)
         {
@@ -80,12 +96,30 @@ internal sealed class ReferenceMemberWriter(MemberMap member, string entityType)
     public int Index => Reference.Index;
 
     public string Edge() =>
+        IsKeyOnly
+            ? $"{TorporRuntime.ManyToOneEdge}.KeyOnly(typeof({Reference.TargetType}), {GeneratedSyntax.Literal(Column.ColumnName)})"
+            : FullEdge();
+
+    private string FullEdge() =>
         $"{TorporRuntime.ManyToOneEdge}.Reference(typeof({Reference.TargetType}), {GeneratedSyntax.Literal(Column.ColumnName)}, "
         + $"{TorporRuntime.ReferenceField}.For<{entityType}, {Reference.TargetType}, {Reference.IdType}>("
         + $"{Accessor(ReferenceReadKey)}, {Accessor(ReferenceWriteTarget)}))";
 
     public void WriteVerification(CodeWriter code)
     {
+        if (IsKeyOnly)
+        {
+            var keyField = GeneratedSyntax.Literal(
+                $"field {member.FieldName} ({Reference.IdDisplay}{(Reference.IsNullable ? "?" : "")}), the key-only member of the reference to {Reference.TargetDisplay}"
+            );
+
+            code.Line(
+                $"{ProbeField}(problems, {keyField}, static () => {{ _ = {Accessor()}(null!); }});"
+            );
+
+            return;
+        }
+
         var field = GeneratedSyntax.Literal(member.Description);
         var fieldProbe = $"static () => {{ _ = {Accessor()}(null!); }}";
 
@@ -115,6 +149,13 @@ internal sealed class ReferenceMemberWriter(MemberMap member, string entityType)
 
     public void WriteAccessors(CodeWriter code)
     {
+        if (IsKeyOnly)
+        {
+            WriteKeyOnlyAccessors(code);
+
+            return;
+        }
+
         var field = $"public static extern ref {States.ReferenceType} {Name}({Entity} entity);";
         var key = $"public static {member.FieldType} {KeyName}({Entity} entity)";
 
@@ -174,6 +215,21 @@ internal sealed class ReferenceMemberWriter(MemberMap member, string entityType)
     }
 
     /// <summary>
+    /// The accessors of a key-only member: the field typed as the key, and its value as the key the
+    /// row writes. Nothing else: there is no reference type, target or state to reach.
+    /// </summary>
+    private void WriteKeyOnlyAccessors(CodeWriter code)
+    {
+        code.Line();
+        code.Line(GeneratedSyntax.FieldAccessorAttribute(member.FieldName));
+        code.Line($"public static extern ref {KeyFieldType} {Name}({Entity} entity);");
+        code.Line();
+        code.Line(
+            $"public static {member.FieldType} {KeyName}({Entity} entity) => {Name}(entity);"
+        );
+    }
+
+    /// <summary>
     /// Checks a held target without loading anything. A target whose tenant is still unset is a new
     /// entity that was not admitted yet: an Add accepts it (<c>AcceptPendingTargets</c>), so the
     /// order of the Add calls does not matter, and every other check refuses it, so the flush
@@ -182,7 +238,7 @@ internal sealed class ReferenceMemberWriter(MemberMap member, string entityType)
     /// </summary>
     public void WriteTenantVerification(CodeWriter code)
     {
-        if (Reference.TargetTenant is not { } tenant)
+        if (IsKeyOnly || Reference.TargetTenant is not { } tenant)
         {
             return;
         }

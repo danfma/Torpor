@@ -269,7 +269,7 @@ internal static class MappingDiagnostics
     public static readonly DiagnosticDescriptor ReferenceTypeNotDeclared = new(
         "TORP0068",
         "The assembly names no reference type",
-        "The reference '{0}' needs the domain's reference type, which this assembly names once with [assembly: ReferenceType(typeof(Reference<,>))] (ADR-0022)",
+        "The reference '{0}' needs the domain's reference type, which this assembly names once with [assembly: ReferenceType(typeof(Reference<,>))] (ADR-0022); or map the member as the key alone with .KeyOnly()",
         Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true

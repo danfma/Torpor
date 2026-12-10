@@ -113,6 +113,14 @@ internal sealed class CollectionMemberWriter(CollectionMap collection, EntityMap
 
         code.Line();
         code.Line(GeneratedSyntax.FieldAccessorAttribute(collection.InverseField!));
+
+        if (collection.BackReferenceKeyType is { } keyType)
+        {
+            WriteKeyOnlyBackReference(code, keyType);
+
+            return;
+        }
+
         code.Line(
             $"public static extern ref {BackReference.ReferenceType} {Name}{CollectionInverse}({Child} child);"
         );
@@ -131,6 +139,32 @@ internal sealed class CollectionMemberWriter(CollectionMap collection, EntityMap
         code.Line(
             $"return reference.TryGetValue(out {BackReference.UnloadedType} unloaded) ? new {TorporRuntime.BackReference}<{OwnerId}>(unloaded.{BackReference.UnloadedProperty}) : default;"
         );
+        code.Close();
+    }
+
+    /// <summary>
+    /// The back-reference of a child whose reference to the owner is a key-only member (ADR-0022,
+    /// Decision 3): the field is the key itself, nullable when the reference is.
+    /// </summary>
+    private void WriteKeyOnlyBackReference(CodeWriter code, string keyType)
+    {
+        var holder = $"{TorporRuntime.BackReference}<{OwnerId}>";
+
+        code.Line($"public static extern ref {keyType} {Name}{CollectionInverse}({Child} child);");
+        code.Line();
+        code.Open($"public static {holder} {Name}{CollectionBackReference}({Child} child)");
+        code.Line($"var key = {Name}{CollectionInverse}(child);");
+        code.Line();
+
+        if (keyType.EndsWith("?", System.StringComparison.Ordinal))
+        {
+            code.Line($"return key is {{ }} present ? new {holder}(present) : default;");
+        }
+        else
+        {
+            code.Line($"return new {holder}(key);");
+        }
+
         code.Close();
     }
 

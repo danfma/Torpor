@@ -6,6 +6,8 @@
     <IsAotCompatible>true</IsAotCompatible>
     <!-- Fields written only by the ORM look never-assigned (CS0649) and readonly-able (IDE0044). -->
     <NoWarn>$(NoWarn);CS0649;IDE0044</NoWarn>
+    <!-- A mapped collection field is declared IList<T> because Torpor swaps it for a persistent bag; CA1859 would ask for List<T>. -->
+    <NoWarn>$(NoWarn);CA1859</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>

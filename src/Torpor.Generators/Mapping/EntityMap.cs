@@ -69,7 +69,7 @@ internal sealed record EntityMap(
         MappingIsPublic
         && EntityIsPublic
         && Collections.All(collection => collection.ChildIsPublic)
-        && References.All(member => member.Reference!.TargetIsPublic);
+        && LoadableReferences.All(member => member.Reference!.TargetIsPublic);
 
     /// <summary>
     /// Every physical column a query can name, in physical ordinal order, derived from this
@@ -89,7 +89,11 @@ internal sealed record EntityMap(
     public bool HasCollections => Collections.Count > 0;
 
     /// <summary>Whether the entity has anything the generated associations class describes: a reference or a collection (ADR-0017, ADR-0022).</summary>
-    public bool HasAssociations => HasReferences || HasCollections;
+    public bool HasAssociations => LoadableReferences.Any() || HasCollections;
+
+    /// <summary>The references an association descriptor can name: a key-only member has none (ADR-0022, Decision 3).</summary>
+    public IEnumerable<MemberMap> LoadableReferences =>
+        References.Where(member => !member.Reference!.IsKeyOnly);
 
     /// <summary>The version member (ADR-0010, ADR-0016), or <see langword="null"/> for an unversioned entity.</summary>
     public MemberMap? Version => Members.FirstOrDefault(member => member.IsVersion);
@@ -110,7 +114,8 @@ internal sealed record EntityMap(
                     member.FieldName,
                     member.Reference!.TargetIdentity,
                     member.Columns[0].ColumnName,
-                    member.Reference.States
+                    member.Reference.States,
+                    member.Reference.IsNullable ? member.FieldType : member.Reference.IdType
                 ))
             ),
             Tenant is not null,
@@ -287,6 +292,8 @@ internal sealed record MemberMap(
                 Name + GeneratedCodeNames.ReferenceKey,
                 Name + GeneratedCodeNames.ReferenceTargetId,
                 Name + GeneratedCodeNames.ReferenceProbeTarget,
+                Name + GeneratedCodeNames.ReferenceReadKey,
+                Name + GeneratedCodeNames.ReferenceWriteTarget,
             ]
             : [];
 
@@ -329,11 +336,15 @@ internal sealed record ReferenceMap(
     bool IdIsValueType,
     bool IsNullable,
     bool TargetIsPublic,
-    ReferenceStates States,
+    ReferenceStates? States,
     SourceSpan? Call,
     TargetIdAccessor? TargetId = null,
     MemberMap? TargetTenant = null
-);
+)
+{
+    /// <summary>Whether the member holds only the key (<c>.KeyOnly()</c>, ADR-0022): it has no reference type and no states.</summary>
+    public bool IsKeyOnly => States is null;
+}
 
 /// <summary>
 /// The domain's reference type closed over one association, as generated code names it (ADR-0022,
@@ -388,7 +399,8 @@ internal sealed record BackReferenceTarget(
     string FieldName,
     string TargetIdentity,
     string ColumnName,
-    ReferenceStates States
+    ReferenceStates? States,
+    string KeyFieldType
 );
 
 /// <summary>
@@ -411,6 +423,7 @@ internal sealed record CollectionMap(
     int BatchSize = 1,
     string? InverseColumn = null,
     ReferenceStates? BackReference = null,
+    string? BackReferenceKeyType = null,
     bool ChildIsPublic = true,
     string? KeyColumn = null,
     bool OptimisticLock = true

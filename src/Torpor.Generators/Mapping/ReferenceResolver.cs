@@ -233,6 +233,7 @@ internal static class ReferenceResolver
         {
             InverseColumn = inverse.ColumnName,
             BackReference = inverse.States,
+            BackReferenceKeyType = inverse.States is null ? inverse.KeyFieldType : null,
         };
     }
 

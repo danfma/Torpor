@@ -31,7 +31,7 @@ internal static class AssociationsEmitter
         code.Line(GeneratedSyntax.Attribute);
         code.Open($"{visibility} static class {map.AssociationsType}");
 
-        foreach (var member in map.References)
+        foreach (var member in map.LoadableReferences)
         {
             var reference = member.Reference!;
 
