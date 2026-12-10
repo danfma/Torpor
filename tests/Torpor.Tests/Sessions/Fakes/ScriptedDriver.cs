@@ -96,6 +96,9 @@ internal sealed class ScriptedDriver
     /// <summary>Gets or sets a value indicating whether closing a reader throws.</summary>
     public bool FailsClose { get; set; }
 
+    /// <summary>Gets or sets a value indicating whether disposing a command throws, after it counts as disposed.</summary>
+    public bool FailsCommandDispose { get; set; }
+
     /// <summary>
     /// Gets or sets a value indicating whether an opened connection reports itself broken, as after
     /// a network failure.
@@ -104,7 +107,15 @@ internal sealed class ScriptedDriver
 
     public void ConnectionCreated() => Interlocked.Increment(ref _connectionsCreated);
 
-    public void CommandDisposed() => CommandsDisposed++;
+    public void CommandDisposed()
+    {
+        CommandsDisposed++;
+
+        if (FailsCommandDispose)
+        {
+            throw Failure("command dispose");
+        }
+    }
 
     public void Open()
     {

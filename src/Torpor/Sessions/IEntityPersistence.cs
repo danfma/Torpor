@@ -159,7 +159,9 @@ public interface IEntityPersistence<TEntity, TId, TSnapshot>
     /// <summary>
     /// Moves the version of an entity to the value its accepted <c>UPDATE</c> stored, the old value
     /// plus one (ADR-0010). The session calls it once the whole flush succeeded, before it captures the
-    /// snapshot. Empty for an unversioned entity.
+    /// snapshot. <c>LockMode.Force</c> (ADR-0020, Amendment 4) also calls it, right after its
+    /// statement, and changes only the version: it captures no snapshot, so a column change still
+    /// pending stays pending. Empty for an unversioned entity.
     /// </summary>
     /// <param name="entity">The entity.</param>
     static abstract void AdvanceVersion(TEntity entity);
@@ -167,7 +169,9 @@ public interface IEntityPersistence<TEntity, TId, TSnapshot>
     /// <summary>
     /// Stores the version a database-generated version (ADR-0016) got from its accepted <c>INSERT</c>
     /// or <c>UPDATE</c>, which returned it. The session calls it once the whole flush succeeded, before
-    /// it captures the snapshot. Empty for an entity without a generated version.
+    /// it captures the snapshot. <c>LockMode.Force</c> (ADR-0020, Amendment 4) also calls it, right
+    /// after its statement, and changes only the version, with no snapshot captured. Empty for an
+    /// entity without a generated version.
     /// </summary>
     /// <param name="entity">The entity.</param>
     /// <param name="version">The value the statement returned.</param>

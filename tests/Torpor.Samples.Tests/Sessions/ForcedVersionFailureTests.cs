@@ -344,11 +344,11 @@ public sealed class ForcedVersionFailureTests
         await AssertDiscarded(session, api);
     }
 
-    /// <summary>A database null is no version: the row did not answer, which is stale.</summary>
+    /// <summary>A row whose version is a database null matched but the provider broke its contract: unreadable, not stale.</summary>
     [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
-    public async Task AnXminNullIsNoVersionAndFailsAnOwnedTransaction(SessionApi api)
+    public async Task AnXminNullIsUnreadableAndFailsAnOwnedTransaction(SessionApi api)
     {
         var scenario = Scenario();
         await using var session = scenario.Factory.OpenSession();
@@ -358,7 +358,10 @@ public sealed class ForcedVersionFailureTests
         scenario.Database.ReturnedValueIsNull = true;
         scenario.Database.ReturnsVersions(Loaded + 1);
 
-        await Assert.That(async () => await forced.Force(api)).Throws<StaleObjectStateException>();
+        await Assert
+            .That(async () => await forced.Force(api))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("returned no readable generated version");
 
         await Assert.That(forced.VersionIsUnchanged()).IsTrue();
 
@@ -371,7 +374,7 @@ public sealed class ForcedVersionFailureTests
     [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
-    public async Task AnXminNullDiscardsASuppliedSession(SessionApi api)
+    public async Task AnXminNullIsUnreadableAndDiscardsASuppliedSession(SessionApi api)
     {
         var scenario = Scenario();
         var (session, _) = OpenSupplied(scenario);
@@ -383,7 +386,10 @@ public sealed class ForcedVersionFailureTests
         scenario.Database.ReturnedValueIsNull = true;
         scenario.Database.ReturnsVersions(Loaded + 1);
 
-        await Assert.That(async () => await forced.Force(api)).Throws<StaleObjectStateException>();
+        await Assert
+            .That(async () => await forced.Force(api))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("returned no readable generated version");
 
         await Assert.That(forced.VersionIsUnchanged()).IsTrue();
         await AssertDiscarded(session, api);

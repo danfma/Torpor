@@ -31,12 +31,12 @@ internal readonly struct IncrementOutcome
         new(IncrementOutcomeKind.Rows, affected, null);
 
     /// <summary>Reports a generated version's update.</summary>
-    /// <param name="returned">The version it returned, or <see langword="null"/> when no row matched (or its value was a database null).</param>
+    /// <param name="returned">The version it returned, or <see langword="null"/> when no row matched.</param>
     /// <returns>The outcome.</returns>
     public static IncrementOutcome ByVersion(uint? returned) =>
         new(IncrementOutcomeKind.Version, 0, returned);
 
-    /// <summary>Reports a generated version's update whose result is not one column of the version's type.</summary>
+    /// <summary>Reports a generated version's update whose result is not one non-null column of the version's type.</summary>
     /// <returns>The outcome.</returns>
     public static IncrementOutcome Unreadable() =>
         new(IncrementOutcomeKind.UnreadableVersion, 0, null);

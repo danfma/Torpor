@@ -33,8 +33,8 @@ namespace Torpor.Sessions.Locking;
 /// <see cref="QueryCommand"/>, because the update may have written. What happens once the outcome is
 /// in hand (a stale row, a count or a result the provider got wrong) is told here, around
 /// <see cref="EntityTracker{TEntity}.AcceptIncrement"/> alone. A failure before the driver call
-/// (preparing, opening the connection, a cancelled token) is a usage error and tells nothing:
-/// nothing was sent.
+/// (preparing, opening the connection, <c>Guard.Enter</c>, the last token check) sent nothing and
+/// tells nothing.
 /// </para>
 /// </remarks>
 internal readonly struct ExplicitVersionIncrement
@@ -59,6 +59,9 @@ internal readonly struct ExplicitVersionIncrement
 
     /// <summary>Gets what a lock asks of the user's transaction, read from the session's source at each use.</summary>
     private LockTransactionRule Rule => new(_transactions);
+
+    /// <summary>Gets the reaction of the statement, which covers it whole (see <see cref="Executed"/>).</summary>
+    private UserTransactionOnWriteFailure Reaction => new(_transactions);
 
     /// <summary>Gets an entity the session tracks by identifier, after incrementing its version.</summary>
     /// <param name="tracker">The session's tracker of the entity.</param>
@@ -172,7 +175,7 @@ internal readonly struct ExplicitVersionIncrement
         }
 
         var statement = Statement(tracker, index);
-        var outcome = Executed(statement, tracker.HasGeneratedVersion);
+        var outcome = Executed(statement, tracker.HasGeneratedVersion, Reaction);
 
         Accept(tracker, index, outcome);
     }
@@ -199,7 +202,12 @@ internal readonly struct ExplicitVersionIncrement
     {
         var statement = Statement(tracker, index);
 
-        var outcome = await ExecutedAsync(statement, tracker.HasGeneratedVersion, cancellationToken)
+        var outcome = await ExecutedAsync(
+                statement,
+                tracker.HasGeneratedVersion,
+                Reaction,
+                cancellationToken
+            )
             .ConfigureAwait(false);
 
         Accept(tracker, index, outcome);
@@ -250,16 +258,31 @@ internal readonly struct ExplicitVersionIncrement
         }
     }
 
+    /// <summary>Prepares the version-only update of an entry, CPU only, and hands its command to the <see cref="QueryCommand"/> that executes and disposes it.</summary>
+    private QueryCommand Statement<TEntity>(EntityTracker<TEntity> tracker, int index)
+        where TEntity : class
+    {
+        var command = _connection.CreatePrepared(
+            (tracker, index, binder: _binder),
+            static (command, state) =>
+                state.tracker.PrepareIncrement(state.index, command, state.binder)
+        );
+
+        return new QueryCommand(_connection, command, _transactions);
+    }
+
     /// <summary>
     /// Runs the statement the way its kind of version answers: a generated version is read, a
     /// counter's rows are counted. The reaction covers the whole statement: once the driver was
     /// invoked, whatever fails (the call, reading the result, closing, disposing the command) tells
     /// the user's transaction, because the update may have written.
     /// </summary>
-    private IncrementOutcome Executed(QueryCommand statement, bool generated)
+    private static IncrementOutcome Executed(
+        QueryCommand statement,
+        bool generated,
+        UserTransactionOnWriteFailure reaction
+    )
     {
-        var reaction = new UserTransactionOnWriteFailure(_transactions);
-
         if (generated)
         {
             return statement.Read<
@@ -272,14 +295,13 @@ internal readonly struct ExplicitVersionIncrement
         return IncrementOutcome.ByRows(statement.ExecuteNonQuery(reaction));
     }
 
-    private async ValueTask<IncrementOutcome> ExecutedAsync(
+    private static async ValueTask<IncrementOutcome> ExecutedAsync(
         QueryCommand statement,
         bool generated,
+        UserTransactionOnWriteFailure reaction,
         CancellationToken cancellationToken
     )
     {
-        var reaction = new UserTransactionOnWriteFailure(_transactions);
-
         if (generated)
         {
             return await statement
@@ -297,19 +319,6 @@ internal readonly struct ExplicitVersionIncrement
             .ConfigureAwait(false);
 
         return IncrementOutcome.ByRows(affected);
-    }
-
-    /// <summary>Prepares the version-only update of an entry, CPU only, and hands its command to the <see cref="QueryCommand"/> that executes and disposes it.</summary>
-    private QueryCommand Statement<TEntity>(EntityTracker<TEntity> tracker, int index)
-        where TEntity : class
-    {
-        var command = _connection.CreatePrepared(
-            (tracker, index, binder: _binder),
-            static (command, state) =>
-                state.tracker.PrepareIncrement(state.index, command, state.binder)
-        );
-
-        return new QueryCommand(_connection, command, _transactions);
     }
 
     /// <summary>Finds the instance the session tracks under an identifier: a miss is refused, a removed entity is <see langword="null"/>.</summary>
