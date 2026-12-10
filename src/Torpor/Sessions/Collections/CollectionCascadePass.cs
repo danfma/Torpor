@@ -28,8 +28,10 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
     private readonly List<IPersistentCollection> _toLoad = [];
 
     private readonly List<object> _dueOwners = [];
+    private readonly HashSet<object> _dueSeen = new(ReferenceEqualityComparer.Instance);
 
     private bool _changed;
+    private bool _recordedOwners;
 
     public CollectionCascadePass(ICascadeTrackers trackers) => _trackers = trackers;
 
@@ -50,7 +52,11 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
             }
         }
 
-        MakeGuardsDue();
+        if (_recordedOwners)
+        {
+            MakeGuardsDue();
+        }
+
         _trackers.VerifyOwnerLinks();
     }
 
@@ -68,7 +74,11 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
             }
         }
 
-        MakeGuardsDue();
+        if (_recordedOwners)
+        {
+            MakeGuardsDue();
+        }
+
         _trackers.VerifyOwnerLinks();
     }
 
@@ -83,6 +93,8 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
     /// <summary>Settles the collections the pass touched after a successful flush.</summary>
     public void Accepted()
     {
+        ForgetDueOwners();
+
         foreach (var collection in _touched)
         {
             collection.Accepted();
@@ -188,14 +200,7 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
     /// <summary>Forgets what the previous pass touched, then starts this one.</summary>
     private void Begin()
     {
-        // Guards can be flagged only for the owners the last run recorded, so a pass after a clean one
-        // has nothing stale to forget.
-        if (_dueOwners.Count != 0)
-        {
-            _dueOwners.Clear();
-            _trackers.ClearStaleGuards();
-        }
-
+        ForgetDueOwners();
         _trackers.ResetNewOwnerLinks();
 
         foreach (var collection in _touched)
@@ -239,7 +244,7 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
             return;
         }
 
-        RecordOwnerWhenVersionDue(visit.Mode, loader, field, visit.Owner);
+        RecordOwnerWhenVersionDue(visit.Mode, loader, field, owner);
         Touch(bag);
         CheckBackReferences(bag, loader, ownerId, backReference);
         CheckOwners(bag, loader);
@@ -267,12 +272,10 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
     )
         where TChild : class
     {
-        if (
-            OwnerVersionChange.IsDue(mode, loader, field)
-            && (_dueOwners.Count == 0 || !ReferenceEquals(_dueOwners[^1], owner))
-        )
+        if (OwnerVersionChange.IsDue(mode, loader, field) && _dueSeen.Add(owner))
         {
             _dueOwners.Add(owner);
+            _recordedOwners = true;
         }
     }
 
@@ -282,13 +285,32 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
     /// </summary>
     private void MakeGuardsDue()
     {
-        for (var position = _dueOwners.Count - 1; position >= 0; position--)
+        var kept = 0;
+
+        for (var position = 0; position < _dueOwners.Count; position++)
         {
-            if (!_trackers.MarkVersionDue(_dueOwners[position]))
+            var owner = _dueOwners[position];
+
+            if (_trackers.MarkVersionDue(owner))
             {
-                _dueOwners.RemoveAt(position);
+                _dueOwners[kept++] = owner;
             }
         }
+
+        _dueOwners.RemoveRange(kept, _dueOwners.Count - kept);
+    }
+
+    /// <summary>Lets go of the owners recorded by the last run: nothing is retained between flushes.</summary>
+    private void ForgetDueOwners()
+    {
+        if (!_recordedOwners)
+        {
+            return;
+        }
+
+        _recordedOwners = false;
+        _dueOwners.Clear();
+        _dueSeen.Clear();
     }
 
     private void Touch<TChild>(PersistentBag<TChild> bag)

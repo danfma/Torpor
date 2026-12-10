@@ -147,7 +147,7 @@ public sealed class EntityTrackerVersionGuardTests
     }
 
     [Test]
-    public async Task ARejectedGuardIsDueAgainAndTheVersionStaysTheOldOne()
+    public async Task ARejectedGuardLeavesNothingDueAndTheNextPassMakesItDueAgain()
     {
         var (tracker, ledger) = Counter();
 
@@ -156,6 +156,10 @@ public sealed class EntityTrackerVersionGuardTests
         tracker.RejectWrites();
 
         await Assert.That(ledger.Version).IsEqualTo(0);
+        await Assert.That(tracker.HasWrite(WriteKind.VersionOnly, 0)).IsFalse();
+
+        // The cascade pass of the next flush recomputes it from the bag, which is still modified.
+        await Assert.That(tracker.MarkVersionDue(ledger)).IsTrue();
         await Assert.That(tracker.NextWrite(WriteKind.VersionOnly, 0).Exists).IsTrue();
 
         tracker.AcceptWrites();
@@ -164,7 +168,7 @@ public sealed class EntityTrackerVersionGuardTests
     }
 
     [Test]
-    public async Task ARejectedGuardAndColumnUpdateArePendingAgainAndBalanceTheCount()
+    public async Task ARejectedGuardLeavesTheColumnUpdatePendingAndBalancesTheCount()
     {
         var (tracker, ledger) = Counter();
 
@@ -174,8 +178,9 @@ public sealed class EntityTrackerVersionGuardTests
         tracker.NextWrite(WriteKind.Update, 0);
         tracker.RejectWrites();
 
-        await Assert.That(tracker.HasWrite(WriteKind.VersionOnly, 0)).IsTrue();
+        await Assert.That(tracker.HasWrite(WriteKind.VersionOnly, 0)).IsFalse();
         await Assert.That(tracker.HasWrite(WriteKind.Update, 0)).IsTrue();
+        await Assert.That(tracker.MarkVersionDue(ledger)).IsTrue();
 
         tracker.NextWrite(WriteKind.VersionOnly, 0);
         tracker.NextWrite(WriteKind.Update, 0);
@@ -271,6 +276,7 @@ public sealed class EntityTrackerVersionGuardTests
         );
 
         tracker.RejectWrites();
+        await Assert.That(tracker.MarkVersionDue(ledger)).IsTrue();
         tracker.NextWrite(WriteKind.VersionOnly, 0);
 
         await Assert.That(() => tracker.AcceptWrites()).Throws<InvalidOperationException>();

@@ -59,31 +59,36 @@ batch: one more round trip) and base does not. Its rows are database-bound and n
 - `UnversionedLoadModifyFlush` and `InsertMany` have no collection change and no guard; their moves
   (-23% to +31%) are the noise of the database round trips: the hand-written control moved by +7%.
 
-## Table 2: the clean flush after the last change, head `fix round 1` (final tree)
+## Table 2: the clean flush on the final tree (fix round 2)
 
 `'*CascadePassBenchmarks.Flush' '*CascadePassBenchmarks.CascadePass' '*InitializedBagFlushBenchmarks*'`,
-a pass that records nothing when no membership changed and a cursor that skips the guard step.
+re-run after fix round 2 (a lazy list of due owners, each recorded once and forgotten when the flush is
+accepted; no stale-guard step; a failed flush leaves nothing flagged). The machine was quiet this time
+(the spread between launches is under 1% in most rows), which is why small differences show.
 Section 0 is `CascadePassBenchmarks` by N; section 1 is `InitializedBagFlushBenchmarks` by N/members.
 
 | Section | Method / params | base mean ns +/- sd (launches) | head mean ns +/- sd (launches) | delta |
 |---|---|---|---|---|
-| 0 | CascadePass/1 | 16.2 +/- 1.4 (15, 17, 17) | 16.6 +/- 1.5 (15, 17, 18) | +2.8% |
-| 0 | CascadePass/100 | 460.5 +/- 38.3 (416, 480, 485) | 467.4 +/- 41.0 (420, 491, 491) | +1.5% |
-| 0 | CascadePass/1000 | 6319.1 +/- 532.2 (5705, 6630, 6622) | 6383.0 +/- 540.6 (5760, 6724, 6666) | +1.0% |
-| 0 | Flush/1 | 56.8 +/- 5.3 (51, 57, 62) | 57.7 +/- 4.8 (52, 61, 60) | +1.7% |
-| 0 | Flush/100 | 1547.0 +/- 131.8 (1395, 1614, 1632) | 1595.1 +/- 124.7 (1451, 1669, 1665) | +3.1% |
-| 0 | Flush/1000 | 19405.5 +/- 2020.4 (17252, 19704, 21260) | 18996.8 +/- 1701.3 (17034, 20041, 19916) | -2.1% |
-| 1 | Flush/1/10 | 182.1 +/- 23.9 (156, 203, 187) | 194.5 +/- 20.0 (173, 198, 212) | +6.8% |
-| 1 | Flush/1/100 | 806.4 +/- 75.5 (719, 853, 847) | 810.8 +/- 66.9 (734, 850, 849) | +0.5% |
-| 1 | Flush/100/10 | 10725.4 +/- 1013.2 (9604, 10999, 11574) | 10773.6 +/- 994.0 (9632, 11450, 11239) | +0.4% |
-| 1 | Flush/100/100 | 76839.6 +/- 9293.1 (67320, 85888, 77311) | 74999.1 +/- 6250.3 (67782, 78648, 78567) | -2.4% |
-| 1 | Flush/1000/10 | 106897.8 +/- 9231.1 (96270, 112919, 111504) | 107372.8 +/- 8015.5 (98148, 112638, 111333) | +0.4% |
-| 1 | Flush/1000/100 | 862046.8 +/- 78008.8 (778516, 874617, 933007) | 873654.8 +/- 82730.8 (783309, 945710, 891946) | +1.3% |
+| 0 | CascadePass/1 | 17.1 +/- 0.2 (17, 17, 17) | 17.4 +/- 0.1 (17, 17, 18) | +1.9% |
+| 0 | CascadePass/100 | 481.6 +/- 3.2 (485, 479, 481) | 497.2 +/- 4.5 (492, 499, 500) | +3.2% |
+| 0 | CascadePass/1000 | 6708.7 +/- 21.6 (6734, 6697, 6696) | 6737.5 +/- 13.5 (6752, 6725, 6735) | +0.4% |
+| 0 | Flush/1 | 58.3 +/- 0.4 (58, 58, 59) | 62.5 +/- 0.2 (62, 63, 62) | +7.1% |
+| 0 | Flush/100 | 1619.5 +/- 6.3 (1627, 1615, 1616) | 1676.8 +/- 9.4 (1666, 1679, 1685) | +3.5% |
+| 0 | Flush/1000 | 19820.0 +/- 109.3 (19917, 19702, 19841) | 20629.2 +/- 1567.8 (19858, 19596, 22433) | +4.1% |
+| 1 | Flush/1/10 | 187.7 +/- 3.4 (184, 188, 191) | 215.1 +/- 1.8 (217, 214, 214) | +14.6% |
+| 1 | Flush/1/100 | 831.5 +/- 5.9 (825, 834, 836) | 854.9 +/- 4.2 (859, 850, 856) | +2.8% |
+| 1 | Flush/100/10 | 11282.5 +/- 328.1 (11075, 11112, 11661) | 11337.9 +/- 140.9 (11496, 11292, 11226) | +0.5% |
+| 1 | Flush/100/100 | 78389.3 +/- 888.3 (78089, 77690, 79389) | 78116.8 +/- 111.6 (78028, 78242, 78080) | -0.3% |
+| 1 | Flush/1000/10 | 112913.9 +/- 896.5 (111894, 113269, 113578) | 113812.7 +/- 1132.7 (113305, 115110, 113022) | +0.8% |
+| 1 | Flush/1000/100 | 884324.7 +/- 21316.7 (860402, 891268, 901304) | 885583.3 +/- 8926.8 (877833, 895344, 883574) | +0.1% |
 
 ## Reading
 
-- A clean flush is within the noise of this machine of `7fbec32` (+0.4% to +6.8%, with a spread of
-  about 10% between launches of the same side), allocating nothing. The first version of the guard
-  walked the guard phase and saved and restored a record per owner: it cost +4% to +10%
-  (`REPORT-r0`); the lazy record and the skipped phase brought it back.
+- A clean flush of one order costs about 4 ns more than at `7fbec32` (58.3 to 62.5 ns, +7%); the
+  cascade pass itself costs +0.3 ns (17.1 to 17.4). From 100 owners up the difference is +0.5% to
+  +4%, and it vanishes into the noise of the larger rows. Nothing is allocated. The cost is the one the
+  flush pays outside the pass: the choice of cursor and the flag it reads.
+- Earlier versions of the same change cost more: +9% to +10% (a guard phase walked on every flush),
+  +4% to +6% (a record saved and restored around every owner), then +2% to +3% (a stale-guard step
+  per tracker). Their tables are in `REPORT-r0` and `REPORT-r1`.
 - A flush with a guard pays one `UPDATE` and one round trip by design (ADR-0024, Decision 7).

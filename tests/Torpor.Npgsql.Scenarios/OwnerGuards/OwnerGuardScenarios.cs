@@ -59,13 +59,20 @@ public abstract class OwnerGuardScenarios(ScenarioDatabase database)
 
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(20);
 
+    /// <summary>
+    /// A sequential race, not the interleaving of the reported deadlock (P5): the first session
+    /// flushes both children in an open transaction, then the second adds the same persons in the
+    /// opposite order. Before ADR-0024 the second wrote its children and failed with <c>23505</c>; now
+    /// its guard waits for the first's row lock and it is stale before sending a child. Both batching
+    /// settings are covered.
+    /// </summary>
     [Test]
     [NotInParallel(Races)]
     [Arguments(SessionApi.Sync, WriteBatching.Atomic)]
     [Arguments(SessionApi.Async, WriteBatching.Atomic)]
     [Arguments(SessionApi.Sync, WriteBatching.None)]
     [Arguments(SessionApi.Async, WriteBatching.None)]
-    public async Task TwoTransactionsAddingChildrenInOppositeOrdersCommitOnceAndTheOtherIsStale(
+    public async Task ASecondWriterAddingTheSameChildrenInTheOppositeOrderWaitsForTheFirstAndIsStale(
         SessionApi api,
         WriteBatching batching
     )
@@ -261,6 +268,7 @@ public abstract class OwnerGuardScenarios(ScenarioDatabase database)
         var id = await SeedRosterAsync();
 
         await using var session = Factory().OpenSession();
+        var before = await XminAsync("rosters", id);
         var roster = (await session.Get<Roster, Guid>(api, id))!;
         var transaction = await session.Begin(api);
 
@@ -286,6 +294,8 @@ public abstract class OwnerGuardScenarios(ScenarioDatabase database)
 
         await transaction.Commit(api);
 
+        // The guard was sent: the root's row moved although none of its columns changed.
+        await Assert.That(await XminAsync("rosters", id)).IsNotEqualTo(before);
         await Assert.That(await CountAsync("roster_staff", "roster_id", id)).IsEqualTo(2L);
     }
 

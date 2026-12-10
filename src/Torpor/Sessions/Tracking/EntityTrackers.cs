@@ -134,15 +134,6 @@ internal readonly struct EntityTrackers : ICascadeTrackers
     IOwnerLinks<TChild>? ICascadeTrackers.ExistingOwnerLinksOf<TChild>() =>
         Existing(EntitySlot<TChild>.Index) as IOwnerLinks<TChild>;
 
-    /// <summary>Forgets the owner guards a previous flush left due, in the trackers of types that own collections (ADR-0024).</summary>
-    public void ClearStaleGuards()
-    {
-        for (var position = 0; position < _flushOrder.CollectionOwnerCount; position++)
-        {
-            _flushOrder.CollectionOwnerAt(position).ClearStaleGuards();
-        }
-    }
-
     /// <summary>Makes due the guard of a loaded, versioned owner whose collection changed (ADR-0024).</summary>
     /// <param name="owner">The owner.</param>
     /// <returns><see langword="true"/> if a tracker has it as a loaded entity with a version.</returns>

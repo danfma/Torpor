@@ -210,6 +210,9 @@ public sealed class OwnerGuardStateTests
         await Assert.That(binder.Version).IsEqualTo(5);
         await Assert.That(scenario.Database.Events).Contains("rollback");
 
+        // Nothing is left flagged: the bag is still modified, so it is dirty and the next flush's pass makes the guard due again.
+        await Assert.That(session.IsDirty()).IsTrue();
+
         await session.Flush(api);
 
         await Assert.That(Written(scenario).Count(sql => sql == GuardBinder)).IsEqualTo(2);

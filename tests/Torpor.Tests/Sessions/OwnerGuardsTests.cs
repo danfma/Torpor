@@ -55,43 +55,18 @@ public sealed class OwnerGuardsTests
     }
 
     [Test]
-    public async Task RejectingAGuardBeingWrittenMakesItDueAndReleasesItsPendingWrite()
+    public async Task RejectingAGuardBeingWrittenLeavesNothingDueAndReleasesItsPendingWrite()
     {
-        var (_, guards) = Tracked(2);
+        var (table, guards) = Tracked(2);
 
         guards.MarkDue(0);
         guards.StartWriting(0);
 
         await Assert.That(guards.Reject(0)).IsTrue();
-        await Assert.That(guards.NeedsGuard(0, EntryState.Loaded)).IsTrue();
+        await Assert.That(guards.NeedsGuard(0, EntryState.Loaded)).IsFalse();
+        await Assert.That(table.VersionDueCount).IsEqualTo(0);
         await Assert.That(guards.Reject(0)).IsFalse();
         await Assert.That(guards.Reject(1)).IsFalse();
-    }
-
-    [Test]
-    public async Task ClearingTheStaleGuardsKeepsTheOnesBeingWritten()
-    {
-        var (table, guards) = Tracked(3);
-
-        guards.MarkDue(0);
-        guards.MarkDue(1);
-        guards.StartWriting(1);
-        guards.ClearStale();
-
-        await Assert.That(guards.NeedsGuard(0, EntryState.Loaded)).IsFalse();
-        await Assert.That(guards.IsWriting(1)).IsTrue();
-        await Assert.That(table.VersionDueCount).IsEqualTo(1);
-    }
-
-    [Test]
-    public async Task ClearingWhenNothingIsFlaggedLeavesTheTableAlone()
-    {
-        var (table, guards) = Tracked(2);
-
-        guards.ClearStale();
-
-        await Assert.That(guards.AnyDue).IsFalse();
-        await Assert.That(table.VersionDueCount).IsEqualTo(0);
     }
 
     private static (

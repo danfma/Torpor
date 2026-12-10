@@ -100,5 +100,7 @@ instead of a mutating cascade preflight. Its Auto-flush behavior is deliberately
 ADR-0024 is implemented: `OwnerVersionChange.IsDue`, next to `NewMemberCandidates` and
 `OrphanCandidates` in `src/Torpor/Sessions/Collections/`, is the one pure query. The write pass
 sets the owner's version-due mark with it and `CollectionWriteInspection` answers `IsDirty()` with it,
-so a membership change that would set the mark is dirty before any cascade has run; the mark itself
-is visible to pending-write lookahead (`IFlushTarget.HasPendingWrites()`) after a failed flush.
+so a membership change that would set the mark is dirty before any cascade has run. The mark lives
+only between the pass and the writes of one flush (a failed flush leaves nothing flagged and the next
+pass recomputes it), so `IFlushTarget.HasPendingWrites()` does not see it: a collection-only change stays
+the known limit of `RejectPendingThenExecute`.

@@ -15,7 +15,7 @@
     - `src/Torpor/Sessions/Writes/{WriteExecutionFactory,WriteExecution,BatchWriteChecks,BatchInTransaction,AtomicBatch,StatementsInTransaction,AutocommitStatement}.cs`;
     - `src/Torpor.Npgsql/NpgsqlProvider.cs` (`WriteBatching.Atomic` by default), `src/Torpor/Sessions/Associations/OneToManyEdge.cs`, `src/Torpor/Mapping/OneToManyMapping.cs`;
     - `src/Torpor/Sql/Syntax/{EntityStatementSyntax,UpdateStatement}.cs`, `src/Torpor/Sessions/{Session,EntityStatements,IEntityPersistence}.cs`, `src/Torpor.Generators/Mapping/Emission/PersistenceEmitter.cs` (`WriteBindUpdate`).
-  - **Diagnostic ids:** from both `AnalyzerReleases.Unshipped.md` and the open ADRs, TORP0064 to TORP0098 are taken or reserved. TORP0060 was never allocated (ADR-0017, "TORP0060 is not allocated") and stays free. This ADR took TORP0099; by the time it was implemented ADR-0023 had used TORP0099 and TORP0100 (`Torpor.Context`), so the implementation uses **TORP0101**. Every "TORP0099" below reads TORP0101.
+  - **Diagnostic ids:** from both `AnalyzerReleases.Unshipped.md` and the open ADRs, TORP0064 to TORP0098 are taken or reserved. TORP0060 was never allocated (ADR-0017, "TORP0060 is not allocated") and stays free. This ADR took TORP0099; by the time it was implemented ADR-0023 had used TORP0099 and TORP0100 (`Torpor.Context`), so the implementation uses **TORP0101**.
   - **NHibernate 5.7.1, observed** with throwaway probes (not committed) in `tests/Torpor.Reference.NHibernate`: `postgres:18-alpine`, Npgsql 11.0.0, `PostgreSQL83Dialect`, hbm mapping by field, assigned `Guid` ids. The project's `StatementLog` interceptor recorded the statements, and each variant had its own two tables.
   - **PostgreSQL, observed** with throwaway two-connection `psql` probes on `postgres:18-alpine` (18.4; the first user measured 18.7). The batched path was observed with a throwaway console app on Npgsql 11.0.0 that sends `NpgsqlBatch`es on two connections (P7).
   - Facts are marked **observed** (probe item), **documented** or **reasoned**.
@@ -166,17 +166,17 @@ this ADR:   [GUARD …]  |  INSERT …, UPDATE …, DELETE …        ("|": veri
   2. **`NextWrite`** gets its own branch for the guard: it sets the flag to `Writing` and increments `_pendingWrites`, and leaves `EntryState` alone. `StateWhileWriting` throws for any kind but the three it knows, and is not called for it.
   3. **`PrepareWrite`** binds the guard (above), and passes `VersionWrite.AlreadyWritten` to an `Update` of an entry whose flag is `Writing`.
   4. **`AcceptWrites`** handles a `Writing` entry that is still `Loaded` (a guard with no column update) like an accepted update: `AdvanceVersion` or the returned `xmin`, then `MarkLoaded` with a new capture. **`MarkLoaded` clears the flag**, for that entry and for one that was also `Updating`.
-  5. **`RejectWrites`** turns `Writing` back into `Due`, which is true: the guard is still pending, and the next pass assigns the flag again from the still-`Modified` bag.
+  5. **`RejectWrites`** returns `Writing` to `None` (fix round 2; first it returned `Due`). Nothing stays flagged after a failed flush: the bags are still `Modified`, so the next flush's cascade pass recomputes the guard, and `IsDirty` stays true through the inspection.
   6. **`MayNeed(VersionOnly)`** reads the table's count, so a tracker with nothing due is skipped, as `MayNeed(Insert)` skips one with no new entry.
   7. **`RequireReturnedVersions`** also requires a returned value for every `Writing` entry of a generated-version tracker, not only for `Inserting` and `Updating` ones (a guard-only entry stays `Loaded`).
 
   After a successful flush, `IFlushTarget.HasPendingWrites()` (`PendingWrites().HasNext()`, run without the cascade pass by `RejectPendingThenExecute`) is false.
 - **The pass records the owners whose membership changed, lazily** (fix round 1; the first version saved and restored a per-owner record around every visit and cost a clean flush 4–6%):
   - `CollectionCascadePass.CascadeMembership` asks the one shared predicate `OwnerVersionChange.IsDue(mode, loader, field)` (loaded owner, `OptimisticLock`, the field as the visit found or adopted it: a modified bag, or a replaced plain list) and, when it says due, appends the owner to a list of the pass. In a flush with no membership change the list stays empty and nothing else runs per owner. `CollectionWriteInspection` asks the same predicate and answers `IsDirty`; the tracker, which knows whether its type has a version, turns that into a write.
-  - When the rounds are over the pass hands each recorded owner to the trackers (`ICascadeTrackers.MarkVersionDue`), which make its guard `Due` if they track it as a loaded entity with a version, and the pass keeps in the list only the owners a tracker took. Before the rounds it calls `ClearStaleGuards`, one count read per tracker, so a guard a failed flush left `Due` is recomputed from the bags (retry, or a change that no longer holds) instead of trusted.
+  - When the rounds are over the pass hands each recorded owner to the trackers (`ICascadeTrackers.MarkVersionDue`), which make its guard `Due` if they track it as a loaded entity with a version, and the pass keeps in the list only the owners a tracker took. The pass forgets its list when the flush is accepted and when it starts again, so no owner is retained between flushes, and it records each owner once per pass.
   - There is no per-owner record to save or restore: a nested visit (`DeleteOrphans` → `Delete` → a forgotten child's `Enter`) runs in `CascadeMode.Forgotten`, which never asks the predicate.
   - The guard bookkeeping is one component over the entry table (`OwnerGuards`): due, writing, the pending-write count a guard adds beside the entry's own, the version write of the update after it, the returned version it requires.
-- **A flush with no guard due does not walk the guard phase.** What the pass recorded is the single source: `Session` starts the cursor after the guard step (`PendingWriteCursor.WithoutGuards`) when the pass's list is empty, so a clean flush pays nothing for the phase. The invariant: **the cascade pass runs before the writes are walked in every flush** (`WriteAll` and its async twin, after `CascadeCollections`); a lookahead with no pass (`HasPendingWrites`) walks the guard phase and sees a guard only if an earlier pass marked it `Due`, which makes it history-dependent.
+- **A flush with no guard due does not walk the guard phase.** What the pass recorded is the single source: `Session` starts the cursor after the guard step (`PendingWriteCursor.WithoutGuards`) when the pass's list is empty, so a clean flush pays nothing for the phase. The invariant: **the cascade pass runs before the writes are walked in every flush** (`WriteAll` and its async twin, after `CascadeCollections`); a lookahead with no pass (`HasPendingWrites`) walks the guard phase but finds nothing, because the `Due` flag lives only between the pass and the writes of one flush; as before this ADR, a collection-only change is not a pending write for `HasPendingWrites` (the known limit of `RejectPendingThenExecute`).
 - **The executions send the guard phase first, verify it, then the rest:**
   - **`WriteExecution.Fill`** must call `writes.Next()` to find where the phase ends, and that call marks the first write that is not a guard. So `Fill`'s signature changes to return that write: `Fill(batch, binder, ref writes, first, readsVersions, out PendingWrite next)`. The next batch starts from it as its `first`.
   - **The stop rule:** stop when `first` is a guard and the next write is not. There is no rank lookahead and no extra dirty check.
@@ -236,7 +236,7 @@ OneToMany<AuditEntry>("_audit")
 
 - **`OneToManyMapping<TChild>.OptimisticLock(bool)`** uses NHibernate's name (`optimistic-lock` in hbm, `OptimisticLock(bool)` in mapping by code, H12) and default (`true`). `false` restores today's behaviour for that collection: no guard for its membership changes (H9). The owner's own changes still increment the version through the ordinary update (H9).
 - **`OneToManyEdge` gains `bool OptimisticLock = true`.** The generator emits `OptimisticLock: false` as a named argument only when the mapping says so (as `OwnsKey`, ADR-0019 Amendment 10). `CollectionLoader` exposes it beside `Cascade`.
-- **TORP0099** (error, `Torpor.Mapping`): the argument of `.OptimisticLock(...)` is not a compile-time constant (the rule TORP0036 applies to `Cascade`). On an unversioned owner the setting has no effect and is accepted silently, as NHibernate accepts it.
+- **TORP0101** (error, `Torpor.Mapping`): the argument of `.OptimisticLock(...)` is not a compile-time constant (the rule TORP0036 applies to `Cascade`). On an unversioned owner the setting has no effect and is accepted silently, as NHibernate accepts it.
 - **No session option.** A per-session switch would make one mapping mean two concurrency contracts depending on who opened the session; the decision belongs to the aggregate's mapping. NHibernate has none.
 
 ## Decision 6: the deadlock, and what remains
@@ -262,14 +262,14 @@ OneToMany<AuditEntry>("_audit")
 - **A second `UPDATE` for an owner that also changed columns:** the guard, then the column update without a version check (Decision 2). This is the first user's `Touch` case, so they pay two root statements per such flush, with **one** increment (H3 parity for the version, not for the statement count).
 - **One more round trip** on a batching provider for a flush that has a guard and other writes (the guard batch is its own); one more statement per guard on `WriteBatching.None`.
 - **The root's row lock is held from the guard to the end of the transaction:** concurrent writers of the same aggregate are serialized. That is the purpose.
-- **CPU:** one assignment per visited owner in the pass; `MayNeed(VersionOnly)` reads one counter per tracker, so a flush without guards walks the guard phase in one check per tracker.
+- **CPU:** an owner is recorded only when its membership changed (one predicate on the field, nothing per owner otherwise), and a flush whose pass recorded no owner skips the guard phase altogether (`PendingWriteCursor.WithoutGuards`), so a clean flush pays two field reads for the feature; `MayNeed(VersionOnly)` reads one counter per tracker only when the phase is walked.
 - **Measurement:** the ADR's filters (`*UnversionedLoadModifyFlush*`, `*InsertMany*`, `*CascadePass*`) plus `InitializedBagFlushBenchmarks` and a flush with one guard, three launches each, interleaved with the base. The cloud sandbox (`scripts/run-benchmarks-cloud.sh --compare`) costs credits, so the implementation ran them locally, A/B against `7fbec32` in a temporary worktree, and says so in `docs/benchmarks/0017-owner-guard.md`. A regression is reported, not blocking.
 
 ## Decision 8: diagnostics
 
 | Id | Rule |
 |---|---|
-| TORP0099 | The argument of `OneToMany(...).OptimisticLock(...)` is not a compile-time constant |
+| TORP0101 | The argument of `OneToMany(...).OptimisticLock(...)` is not a compile-time constant |
 
 Nothing else: whether an owner is versioned is already a fact of its mapping, and the guard is a run-time consequence of a membership change.
 
@@ -331,7 +331,7 @@ Each test is written first and seen failing for the stated reason. Every session
 
 ### Slice 3: the guard on a membership change (`feat(collections)!`)
 
-- **Code:** the pass's lazy list of due owners and the trackers' `MarkVersionDue` (fix round 1; first built as a `BeginOwner`/`EndOwner` record); `OneToManyMapping.OptimisticLock`, `OneToManyEdge.OptimisticLock`, `CollectionLoader.OptimisticLock`; TORP0099. `SessionVersioningTests.ChangingACollectionDoesNotWriteOrBumpTheOwner` is inverted. `SessionDeleteTests.AFlushWritesInsertsThenUpdatesThenDeletesAcrossTypes` and every ADR-0008 ordering test stay unchanged.
+- **Code:** the pass's lazy list of due owners and the trackers' `MarkVersionDue` (fix round 1; first built as a `BeginOwner`/`EndOwner` record); `OneToManyMapping.OptimisticLock`, `OneToManyEdge.OptimisticLock`, `CollectionLoader.OptimisticLock`; TORP0101. `SessionVersioningTests.ChangingACollectionDoesNotWriteOrBumpTheOwner` is inverted. `SessionDeleteTests.AFlushWritesInsertsThenUpdatesThenDeletesAcrossTypes` and every ADR-0008 ordering test stay unchanged.
 - **Fake database, for a counter and an `xmin` owner, key-owning and inverse:**
   - add a child → the guard, then the child's `INSERT`; the in-memory version advanced (counter +1, `xmin` the returned value);
   - remove → the guard, then the child's `DELETE`;
@@ -359,7 +359,7 @@ Each test is written first and seen failing for the stated reason. Every session
   - a loaded owner whose modified bag orphans a member whose deletion cascades into a nested `Enter` of another owner (a forgotten new child that owns a collection) → the outer owner keeps its guard, and the nested owner gets none.
 - **Pending state:** after a membership change and a successful `Flush()`, `HasPendingWrites` is false and a stream outside a transaction runs (`RejectPendingThenExecute` does not refuse it); after a failed flush it is true.
 - **Generator:**
-  - TORP0099 for a non-constant argument;
+  - TORP0101 for a non-constant argument;
   - `OptimisticLock: false` emitted only when mapped, so the edge emission of an owner without `.OptimisticLock` is unchanged;
   - `.OptimisticLock(false)` on an unversioned owner's collection compiles with no diagnostic, and its membership change sends no guard (Open question 5's default, pinned).
 - **Mutations:**
@@ -422,6 +422,7 @@ Each test is written first and seen failing for the stated reason. Every session
    - ADR-0020 D1 left it out because it "cannot apply to `xmin`, which the database owns, and [is] a statement shape the counter version does not have". Both reasons are corrected here: a version-only write of `xmin` exists (Decision 2, P1, P2), and this ADR adds the shape for both kinds.
    - What is left is whether an explicit increment is worth a public `LockMode` value: for a unit of work that changes children only through their own updates (Open question 3), or one that wants the root's row and version at once without a column change.
    - **Recommendation:** add it after this ADR, as `LockMode.Force` on `Lock` and on a tracked `Get`, reusing Decision 2's statement and its stale rule; not on a miss or a criteria.
+   - **How it would be built:** `LockMode.Force` is immediate, as NHibernate's is: on `Lock` and on a tracked `Get` it sends the version-only statement at once and applies the same stale rule, reusing Decision 2's statement and the `AlreadyWritten` seam for later column updates. It does not use the deferred `OwnerGuards` flags: "guards due" stays a fact owned by the collection pass.
    - **Default:** not built; this ADR does not decide it.
 2. **An unversioned owner: a guard** (`SET key = key`, no version) on a membership change, to take the root's row lock first. **Recommendation:** no (Decision 1); lock the root with `UpgradeNoKey` where serialization matters, or map `xmin`, which costs no column. **Default:** nothing sent.
 3. **A child's own change increments the owner** (aggregate-wide versioning: renaming a `ClassGroupStaff` would increment `ClassGroup`), and a grandchild's change the root. **Recommendation:** no, NHibernate parity (H5); an explicit `Force` (Open question 1) covers the unit of work that needs it. **Default:** only membership changes of the owner's own collections.

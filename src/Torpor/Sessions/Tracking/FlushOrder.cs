@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 
 namespace Torpor.Sessions.Tracking;
@@ -59,7 +60,7 @@ internal sealed class FlushOrder
     /// Gets the step a flush starts at when the cascade pass found no guard due, which skips the
     /// guard phase (ADR-0024): the guards are the first step of <see cref="KindAt"/>.
     /// </summary>
-    public const int StepAfterGuards = 1;
+    public static readonly int StepAfterGuards = Array.IndexOf(Kinds, WriteKind.VersionOnly) + 1;
 
     /// <summary>Gets the number of write kinds a flush walks.</summary>
     public static int KindCount => Kinds.Length;

@@ -47,27 +47,6 @@ internal sealed class OwnerGuards<TEntity, TId, TSnapshot>(
         }
     }
 
-    /// <summary>
-    /// Forgets the guards the last flush left due (a failed flush returns them to due, and the owner's
-    /// change may since have been reverted): the cascade pass makes due again the ones that still are.
-    /// One count read when nothing is flagged.
-    /// </summary>
-    public void ClearStale()
-    {
-        if (entries.VersionDueCount == 0)
-        {
-            return;
-        }
-
-        for (var index = 0; index < entries.Count; index++)
-        {
-            if (entries.VersionDueAt(index) == VersionDue.Due)
-            {
-                entries.SetVersionDue(index, VersionDue.None);
-            }
-        }
-    }
-
     /// <summary>Marks the guard of an entry as being written.</summary>
     /// <param name="index">The entry index.</param>
     public void StartWriting(int index) => entries.SetVersionDue(index, VersionDue.Writing);
@@ -94,7 +73,10 @@ internal sealed class OwnerGuards<TEntity, TId, TSnapshot>(
     /// <returns><see langword="true"/> while the guard is being written.</returns>
     public bool RequiresReturnedVersion(int index) => IsWriting(index);
 
-    /// <summary>Turns a guard being written back into due, which is true: it is still pending.</summary>
+    /// <summary>
+    /// Forgets a guard that was being written when its flush failed. Nothing stays due: the cascade
+    /// pass of the next flush recomputes the guards from the collections, which are still modified.
+    /// </summary>
     /// <param name="index">The entry index.</param>
     /// <returns><see langword="true"/> if the entry's guard was being written, so a pending write is released.</returns>
     public bool Reject(int index)
@@ -104,7 +86,7 @@ internal sealed class OwnerGuards<TEntity, TId, TSnapshot>(
             return false;
         }
 
-        entries.SetVersionDue(index, VersionDue.Due);
+        entries.SetVersionDue(index, VersionDue.None);
 
         return true;
     }

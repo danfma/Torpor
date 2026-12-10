@@ -188,6 +188,8 @@ public sealed class TenantMembershipTests
 
         public void CascadeCollections(ICollectionVisitor visitor) { }
 
+        public bool MarkVersionDue(object owner) => false;
+
         public void VerifyOwnerLinks() { }
 
         public void ResetNewOwnerLinks() { }
@@ -213,6 +215,8 @@ public sealed class TenantMembershipTests
             where TChild : class => MembersOf<TChild>();
 
         public void CascadeCollections(ICollectionVisitor visitor) { }
+
+        public bool MarkVersionDue(object owner) => false;
 
         public void VerifyOwnerLinks() { }
 

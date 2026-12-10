@@ -156,18 +156,12 @@ internal abstract class EntityTracker : ICollectionOwnership
     /// <exception cref="InvalidOperationException">The identifier of a removed entity was altered.</exception>
     public virtual void CascadeCollections(CollectionCascadePass pass) { }
 
-    /// <summary>Re-captures the snapshot of every entry the flush wrote.</summary>
-    /// <summary>
-    /// Forgets the owner guards a previous flush left due, before the cascade pass makes due again the
-    /// ones that still are (ADR-0024). A tracker with none flagged does nothing.
-    /// </summary>
-    public virtual void ClearStaleGuards() { }
-
     /// <summary>Makes the guard of a loaded, versioned owner due, because the cascade pass found its collection changed (ADR-0024).</summary>
     /// <param name="owner">The owner the pass visited.</param>
     /// <returns><see langword="true"/> if this tracker tracks the owner as a loaded entity with a version.</returns>
     public virtual bool MarkVersionDue(object owner) => false;
 
+    /// <summary>Re-captures the snapshot of every entry the flush wrote.</summary>
     public abstract void AcceptWrites();
 
     /// <summary>Returns every entry the failed flush wrote to the state it had before.</summary>
@@ -1149,9 +1143,9 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
             );
 
             // A membership change writes the owner's version, if it has one (ADR-0024).
-            if (visitor.TakeMembershipChange() && _isVersioned)
+            if (visitor is ICollectionInspection inspection)
             {
-                visitor.FoundWrite();
+                inspection.CountOwnerVersionWrite(_isVersioned);
             }
         }
     }
@@ -1187,8 +1181,6 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
             TPersistence.CascadeCollections(entity, pass.Enter(entity, mode, _loaders));
         }
     }
-
-    public override void ClearStaleGuards() => _guards.ClearStale();
 
     public override bool MarkVersionDue(object owner)
     {

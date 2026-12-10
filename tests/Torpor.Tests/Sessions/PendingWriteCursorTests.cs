@@ -92,6 +92,17 @@ public sealed class PendingWriteCursorTests
     }
 
     [Test]
+    public async Task TheStepAfterTheGuardsIsTheOneAfterTheGuardKindAndBeforeTheInserts()
+    {
+        await Assert
+            .That(FlushOrder.KindAt(FlushOrder.StepAfterGuards - 1))
+            .IsEqualTo(WriteKind.VersionOnly);
+        await Assert
+            .That(FlushOrder.KindAt(FlushOrder.StepAfterGuards))
+            .IsEqualTo(WriteKind.Insert);
+    }
+
+    [Test]
     public async Task ALookaheadSeesAGuardAsACheckedWrite()
     {
         var cursor = new PendingWriteCursor(

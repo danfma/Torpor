@@ -5,7 +5,7 @@ using Torpor.Mapping;
 namespace Torpor.Sessions.Collections;
 
 /// <summary>Inspects collection writes without loading, attaching, admitting or deleting members.</summary>
-internal sealed class CollectionWriteInspection(ICascadeTrackers trackers) : ICollectionVisitor
+internal sealed class CollectionWriteInspection(ICascadeTrackers trackers) : ICollectionInspection
 {
     private bool _membershipChanged;
 
@@ -13,16 +13,15 @@ internal sealed class CollectionWriteInspection(ICascadeTrackers trackers) : ICo
 
     public bool IsComplete => HasWrites;
 
-    public bool TakeMembershipChange()
+    public void CountOwnerVersionWrite(bool ownerIsVersioned)
     {
-        var changed = _membershipChanged;
+        if (_membershipChanged && ownerIsVersioned)
+        {
+            HasWrites = true;
+        }
 
         _membershipChanged = false;
-
-        return changed;
     }
-
-    public void FoundWrite() => HasWrites = true;
 
     public void Visit<TChild, TOwnerId>(
         in CollectionCascade visit,

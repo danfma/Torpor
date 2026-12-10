@@ -53,6 +53,8 @@ internal sealed class InspectionMembers
 
     public void CascadeCollections(ICollectionVisitor visitor) { }
 
+    public bool MarkVersionDue(object owner) => false;
+
     public EntityStanding StandingOf(object entity)
     {
         StandingReads++;
