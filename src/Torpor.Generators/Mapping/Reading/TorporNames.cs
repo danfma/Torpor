@@ -25,6 +25,8 @@ internal static class TorporNames
 
     public const string Component = "Component";
 
+    public const string ComponentAsId = "ComponentAsId";
+
     public const string ManyToOne = "ManyToOne";
 
     public const string OneToMany = "OneToMany";

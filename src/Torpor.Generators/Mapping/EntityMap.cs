@@ -203,6 +203,7 @@ internal enum MemberKind
     GeneratedVersion,
     Tenant,
     Component,
+    ComponentId,
     Reference,
 }
 
@@ -225,7 +226,7 @@ internal sealed record MemberMap(
 )
 {
     /// <summary>The identifier is never compared for dirty checking.</summary>
-    public bool IsIdentity => Kind == MemberKind.Id;
+    public bool IsIdentity => Kind is MemberKind.Id or MemberKind.ComponentId;
 
     /// <summary>A counter or a database-generated version (ADR-0010, ADR-0016).</summary>
     public bool IsVersion => Kind is MemberKind.Version or MemberKind.GeneratedVersion;
@@ -235,7 +236,7 @@ internal sealed record MemberMap(
 
     public bool IsTenant => Kind == MemberKind.Tenant;
 
-    public bool IsComponent => Kind == MemberKind.Component;
+    public bool IsComponent => Kind is MemberKind.Component or MemberKind.ComponentId;
 
     public bool IsReference => Kind == MemberKind.Reference;
 

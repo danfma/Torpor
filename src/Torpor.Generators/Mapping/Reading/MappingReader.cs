@@ -232,6 +232,11 @@ internal sealed class MappingReader
 
                 break;
 
+            case TorporNames.ComponentAsId:
+                AddComponent(root, identity: true);
+
+                break;
+
             case TorporNames.ManyToOne:
                 AddReference(root, chain.Modifiers);
 
@@ -916,11 +921,16 @@ internal sealed class MappingReader
     private IReadOnlyList<INamedTypeSymbol> LazyRefCandidates() =>
         _lazyRefCandidates ??= LazyRefs.In(_entity.ContainingAssembly);
 
-    private void AddComponent(DslCall root)
+    private void AddComponent(DslCall root, bool identity = false)
     {
         var (call, method) = root;
 
-        if (ConstantName(root, TorporNames.FieldParameter) is not { } fieldName)
+        var target =
+            identity && method.Parameters[0].Name == TorporNames.PropertyParameter
+                ? PropertyTargetOf(root, _entity)
+                : FieldTargetOf(root);
+
+        if (target is null)
         {
             return;
         }
@@ -940,14 +950,25 @@ internal sealed class MappingReader
 
         var componentType = method.TypeArguments[0];
 
-        if (componentType is not INamedTypeSymbol component || !IsEquatableStruct(component))
+        if (
+            componentType is not INamedTypeSymbol component
+            || !IsEquatableStruct(component)
+            || (identity && !component.IsReadOnly)
+        )
         {
-            Report(MappingDiagnostics.InvalidComponent, call, componentType.ToDisplayString());
+            Report(
+                identity
+                    ? MappingDiagnostics.InvalidComponentIdentifier
+                    : MappingDiagnostics.InvalidComponent,
+                call,
+                componentType.ToDisplayString()
+            );
 
             return;
         }
 
-        var name = GeneratedMemberNames.Of(fieldName);
+        var fieldName = target.FieldName;
+        var name = target.Name;
 
         if (!AcceptsMemberName(call, name, fieldName))
         {
@@ -980,9 +1001,23 @@ internal sealed class MappingReader
 
         ReportUnmappedFields(call, component, fields, columns);
 
+        if (identity)
+        {
+            _idType = component;
+
+            foreach (
+                var column in columns.Where(column =>
+                    column.NullHandling == NullHandling.ReadAsNull
+                )
+            )
+            {
+                Report(MappingDiagnostics.NullableIdentifierLeaf, call, column.Name);
+            }
+        }
+
         _members.Add(
             new MemberMap(
-                MemberKind.Component,
+                identity ? MemberKind.ComponentId : MemberKind.Component,
                 name,
                 TypeDisplay.Qualified(_entity),
                 fieldName,
@@ -1553,7 +1588,12 @@ internal sealed class MappingReader
         var count = constructor
             .DescendantNodes()
             .OfType<InvocationExpressionSyntax>()
-            .Count(call => IsEntityMappingCall(call, method));
+            .Count(call =>
+                IsEntityMappingCall(call, method)
+                || (
+                    method == TorporNames.Id && IsEntityMappingCall(call, TorporNames.ComponentAsId)
+                )
+            );
 
         if (count != 1)
         {

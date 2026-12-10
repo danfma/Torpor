@@ -82,3 +82,5 @@ TORP0098 | Torpor.Context | Error | The repository part is more accessible than 
 TORP0099 | Torpor.Context | Error | The repository part cannot be generated
 TORP0100 | Torpor.Context | Error | The member cannot replace a public instance forwarder
 TORP0101 | Torpor.Mapping | Error | The OneToMany OptimisticLock is not a constant
+TORP0102 | Torpor.Mapping | Error | Invalid component identifier
+TORP0103 | Torpor.Mapping | Error | Nullable component identifier leaf

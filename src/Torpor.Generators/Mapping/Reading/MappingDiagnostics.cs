@@ -453,6 +453,24 @@ internal static class MappingDiagnostics
         isEnabledByDefault: true
     );
 
+    public static readonly DiagnosticDescriptor InvalidComponentIdentifier = new(
+        "TORP0102",
+        "Invalid component identifier",
+        "Component identifier '{0}' must be a readonly non-nullable struct implementing IEquatable<T> for itself",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor NullableIdentifierLeaf = new(
+        "TORP0103",
+        "Nullable component identifier leaf",
+        "Component identifier leaf '{0}' must not be nullable",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
     public static readonly DiagnosticDescriptor MultipleSchemas = new(
         "TORP0044",
         "More than one Schema",

@@ -52,6 +52,23 @@ public abstract class ClassMapping<TEntity>
     /// <returns>Modifiers for the column.</returns>
     protected ColumnMapping<TField> Id<TField>(string field) => throw MappingIsCompiled.Error();
 
+    /// <summary>Declares a client-assigned identifier flattened into ordered key columns.</summary>
+    /// <typeparam name="TKey">A readonly equatable value-object struct.</typeparam>
+    /// <param name="field">The private identifier field.</param>
+    /// <param name="map">The key's columns, in key order.</param>
+    protected void ComponentAsId<TKey>(string field, Action<ComponentMapping<TKey>> map)
+        where TKey : struct => throw MappingIsCompiled.Error();
+
+    /// <summary>Declares an auto-property as a client-assigned component identifier.</summary>
+    /// <typeparam name="TKey">A readonly equatable value-object struct.</typeparam>
+    /// <param name="property">A direct identifier property selector.</param>
+    /// <param name="map">The key's columns, in key order.</param>
+    protected void ComponentAsId<TKey>(
+        Func<TEntity, TKey> property,
+        Action<ComponentMapping<TKey>> map
+    )
+        where TKey : struct => throw MappingIsCompiled.Error();
+
     /// <summary>Declares a mapped private field.</summary>
     /// <typeparam name="TField">Declared type of the field.</typeparam>
     /// <param name="field">Field name, as a literal or constant.</param>
