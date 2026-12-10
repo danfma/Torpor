@@ -451,6 +451,7 @@ internal sealed record CollectionMap(
                 Name,
                 Name + GeneratedCodeNames.CollectionInverse,
                 Name + GeneratedCodeNames.CollectionBackReference,
+                Name + GeneratedCodeNames.CollectionAdoption,
             ];
 }
 

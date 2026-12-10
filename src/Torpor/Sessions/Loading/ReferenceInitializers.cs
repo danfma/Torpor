@@ -23,12 +23,7 @@ internal sealed class ReferenceInitializers<TOwner, TWanted>(
         where TTarget : class
         where TId : notnull, IEquatable<TId>
     {
-        if (typeof(TEntity) != typeof(TOwner) || typeof(TTarget) != typeof(TWanted))
-        {
-            throw new InvalidOperationException(
-                $"The reference field belongs to '{typeof(TEntity)}' and '{typeof(TTarget)}', not to '{typeof(TOwner)}' and '{typeof(TWanted)}': the persistence names a different entity or target than the descriptor."
-            );
-        }
+        ReferenceFieldGuard.EnsureOf<TEntity, TTarget, TOwner, TWanted>();
 
         return new ReferenceInitializer<TEntity, TTarget, TId>(
             field,

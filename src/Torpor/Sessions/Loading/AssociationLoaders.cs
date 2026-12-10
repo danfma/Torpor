@@ -86,7 +86,7 @@ public sealed class AssociationLoaders : ICollectionLoaders
     }
 
     /// <summary>Creates the fetch of the collection at <paramref name="index"/> for one query call (ADR-0017).</summary>
-    internal CollectionFetch Fetch<TChild>(int index)
+    internal FetchedAssociation Fetch<TChild>(int index)
         where TChild : class => CollectionOf<TChild>(index).Fetch();
 
     bool ICollectionLoaders.Holds(int index, object loader) =>

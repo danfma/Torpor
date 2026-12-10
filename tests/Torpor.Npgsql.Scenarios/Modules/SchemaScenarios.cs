@@ -99,7 +99,9 @@ public abstract class SchemaScenarios(ScenarioDatabase database)
             )
             .IsTrue();
 
-        await Assert.That(loaded.Charges.All(charge => charge.CourseId == course)).IsTrue();
+        await Assert
+            .That(loaded.Charges.All(charge => ReferenceEquals(charge.Course, loaded)))
+            .IsTrue();
     }
 
     [Test]
@@ -248,7 +250,9 @@ public abstract class SchemaScenarios(ScenarioDatabase database)
 
         foreach (var course in courses)
         {
-            await Assert.That(course.Charges.All(charge => charge.CourseId == course.Id)).IsTrue();
+            await Assert
+                .That(course.Charges.All(charge => ReferenceEquals(charge.Course, course)))
+                .IsTrue();
         }
 
         await session.Flush(api);

@@ -26,6 +26,9 @@ public sealed class Track : IIdentified<Guid>
 
     public Guid AlbumId => _album.HasValue ? _album.Key : default;
 
+    /// <summary>Gets the reference to the album: empty, key only, or loaded.</summary>
+    public Reference<Album, Guid> Album => _album;
+
     public IEnumerable<Credit> Credits => _credits;
 
     public void PlaceOn(Album album) => _album = album;

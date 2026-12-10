@@ -213,7 +213,7 @@ internal sealed class Session
         // A miss is a statement: refused before the command is created or a converter binds the key.
         _connection.Guard.ThrowIfReading();
 
-        var collectionFetch = fetch.Accept(new AssociationFetch<TEntity>(tracker.Loaders));
+        var collectionFetch = fetch.Accept(new AssociationFetch<TEntity>(ScopeOf<TEntity>()));
         var command = SelectByIdCommand(tracker, id);
 
         return FetchingQueryRun.Run<TEntity, TEntity?, UniqueEntity<TEntity, EntityRows<TEntity>>>(
@@ -253,7 +253,7 @@ internal sealed class Session
 
         try
         {
-            var collectionFetch = fetch.Accept(new AssociationFetch<TEntity>(tracker.Loaders));
+            var collectionFetch = fetch.Accept(new AssociationFetch<TEntity>(ScopeOf<TEntity>()));
             var command = SelectByIdCommand(tracker, id);
 
             return FetchingQueryRun.RunAsync<
@@ -566,7 +566,7 @@ internal sealed class Session
         ThrowIfUnusable();
 
         return new SessionCriteria<TEntity>(
-            new(this, _trackers.For<TEntity>(), _dialect, _binder),
+            new(this, _trackers.For<TEntity>(), _dialect, _binder, ScopeOf<TEntity>()),
             new(_catalog.ShapeOf<TEntity>())
         );
     }
@@ -1127,15 +1127,13 @@ internal sealed class Session
         return distinct;
     }
 
-    private AssociationInitializer InitializerOf<TEntity>(
-        List<TEntity> owners,
-        Association<TEntity> association
-    )
+    /// <summary>What an <c>Initialize</c> call or a query's fetch takes from the session for an entity type.</summary>
+    private InitializationScope ScopeOf<TEntity>()
         where TEntity : class
     {
         var loaders = _trackers.For<TEntity>().Loaders;
 
-        var scope = new InitializationScope(
+        return new InitializationScope(
             _trackers,
             Targets,
             loaders,
@@ -1143,6 +1141,15 @@ internal sealed class Session
             InUserTransaction,
             TenantIdentifier
         );
+    }
+
+    private AssociationInitializer InitializerOf<TEntity>(
+        List<TEntity> owners,
+        Association<TEntity> association
+    )
+        where TEntity : class
+    {
+        var scope = ScopeOf<TEntity>();
 
         return association.Accept(new AssociationInitializers<TEntity>(owners, scope));
     }

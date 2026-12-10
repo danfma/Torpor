@@ -11,12 +11,12 @@ namespace Torpor.Sessions.Loading;
 /// </summary>
 internal sealed class CollectionInitializer : AssociationInitializer
 {
-    private readonly CollectionFetch _fetch;
+    private readonly FetchedAssociation _fetch;
     private readonly IReadOnlyList<object> _owners;
     private readonly InitializationScope _scope;
 
     public CollectionInitializer(
-        CollectionFetch fetch,
+        FetchedAssociation fetch,
         IReadOnlyList<object> owners,
         InitializationScope scope
     )

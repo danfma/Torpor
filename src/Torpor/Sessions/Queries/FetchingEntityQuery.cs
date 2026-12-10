@@ -31,7 +31,7 @@ internal readonly struct FetchingEntityQuery<TEntity, TResult, TMaterializer>
     private readonly MaterializedRows<TResult, TMaterializer> _rows;
     private readonly IEntityStaging _parents;
     private readonly CallStaging? _staging;
-    private readonly CollectionFetch[] _fetches;
+    private readonly FetchedAssociation[] _fetches;
 
     /// <param name="materializer">The parents' materializer, built to stage when <paramref name="staging"/> is set.</param>
     /// <param name="staging">The call's staging outside an explicit transaction; otherwise <see langword="null"/>.</param>
@@ -39,7 +39,7 @@ internal readonly struct FetchingEntityQuery<TEntity, TResult, TMaterializer>
     public FetchingEntityQuery(
         TMaterializer materializer,
         CallStaging? staging,
-        CollectionFetch[] fetches
+        FetchedAssociation[] fetches
     )
     {
         _materializer = materializer;
@@ -122,7 +122,7 @@ internal readonly struct FetchingEntityQuery<TEntity, TResult, TMaterializer>
         TMaterializer materializer,
         QueryCommand command,
         CallStaging? staging,
-        CollectionFetch[] fetches,
+        FetchedAssociation[] fetches,
         CancellationToken cancellationToken
     )
     {

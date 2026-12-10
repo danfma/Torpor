@@ -47,11 +47,10 @@ internal sealed class ReferenceInitializer<TEntity, TTarget, TId> : AssociationI
         }
 
         var staging = _scope.Staging();
-        List<TTarget> rows;
 
         try
         {
-            rows = _scope.Targets.Read<TTarget, TId>(plan.Missing, staging);
+            Resolve(plan, _scope.Targets.Read<TTarget, TId>(plan.Missing, staging));
         }
         catch
         {
@@ -60,7 +59,8 @@ internal sealed class ReferenceInitializer<TEntity, TTarget, TId> : AssociationI
             throw;
         }
 
-        Complete(plan, rows, staging);
+        staging?.Publish();
+        Write(plan);
     }
 
     public override ValueTask RunAsync(CancellationToken cancellationToken)
@@ -80,13 +80,15 @@ internal sealed class ReferenceInitializer<TEntity, TTarget, TId> : AssociationI
     private async ValueTask ReadAndComplete(ReferencePlan plan, CancellationToken cancellationToken)
     {
         var staging = _scope.Staging();
-        List<TTarget> rows;
 
         try
         {
-            rows = await _scope
-                .Targets.ReadAsync<TTarget, TId>(plan.Missing, staging, cancellationToken)
-                .ConfigureAwait(false);
+            Resolve(
+                plan,
+                await _scope
+                    .Targets.ReadAsync<TTarget, TId>(plan.Missing, staging, cancellationToken)
+                    .ConfigureAwait(false)
+            );
         }
         catch
         {
@@ -95,7 +97,8 @@ internal sealed class ReferenceInitializer<TEntity, TTarget, TId> : AssociationI
             throw;
         }
 
-        Complete(plan, rows, staging);
+        staging?.Publish();
+        Write(plan);
     }
 
     /// <summary>
@@ -103,7 +106,7 @@ internal sealed class ReferenceInitializer<TEntity, TTarget, TId> : AssociationI
     /// distinct keys left to read, in the owners' order. A tracked target marked for deletion is a
     /// dangling reference.
     /// </summary>
-    private ReferencePlan Plan()
+    internal ReferencePlan Plan()
     {
         var tracker = _scope.Trackers.For<TTarget, TId>();
         var holders = new List<(TEntity Owner, TId Key)>();
@@ -143,10 +146,10 @@ internal sealed class ReferenceInitializer<TEntity, TTarget, TId> : AssociationI
     }
 
     /// <summary>
-    /// Matches the rows to the keys asked for: a key with no row fails the call, drops the staging so
-    /// nothing is tracked outside an explicit transaction, and writes no field.
+    /// Matches the rows to the keys asked for: a key with no row fails the call. It stages and
+    /// publishes nothing, so the caller drops its staging and no field was written.
     /// </summary>
-    private void Complete(ReferencePlan plan, List<TTarget> rows, CallStaging? staging)
+    internal void Resolve(ReferencePlan plan, List<TTarget> rows)
     {
         var tracker = _scope.Trackers.For<TTarget, TId>();
 
@@ -159,18 +162,13 @@ internal sealed class ReferenceInitializer<TEntity, TTarget, TId> : AssociationI
         {
             if (!plan.Resolved.ContainsKey(key))
             {
-                staging?.Drop();
-
                 throw NotFound(key);
             }
         }
-
-        staging?.Publish();
-
-        Write(plan);
     }
 
-    private void Write(ReferencePlan plan)
+    /// <summary>Writes each owner's loaded target, once every key resolved.</summary>
+    internal void Write(ReferencePlan plan)
     {
         foreach (var (owner, key) in plan.Holders)
         {
@@ -183,7 +181,7 @@ internal sealed class ReferenceInitializer<TEntity, TTarget, TId> : AssociationI
             ? new ObjectNotFoundException(typeof(TTarget), key, tenant)
             : new ObjectNotFoundException(typeof(TTarget), key);
 
-    private sealed record ReferencePlan(
+    internal sealed record ReferencePlan(
         List<(TEntity Owner, TId Key)> Holders,
         Dictionary<TId, TTarget> Resolved,
         List<TId> Missing

@@ -73,6 +73,9 @@ internal static class GeneratedCodeNames
     /// <summary>Suffix of the accessor of the child's field that holds the key of a collection's owner: the member name plus this.</summary>
     public const string CollectionInverse = "Inverse";
 
+    /// <summary>Suffix of the accessor that gives a child the collection loaded its owner as the loaded target of its reference.</summary>
+    public const string CollectionAdoption = "Adopt";
+
     /// <summary>Suffix of the accessor that reads the key a child's back-reference holds.</summary>
     public const string CollectionBackReference = "BackReference";
 

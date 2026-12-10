@@ -26,6 +26,19 @@ public static class SessionCalls
         this ISession session,
         SessionApi api,
         TId id,
+        Association<TEntity> fetch,
+        CancellationToken cancellationToken = default
+    )
+        where TEntity : class
+        where TId : notnull, IEquatable<TId> =>
+        api == SessionApi.Sync
+            ? session.Get(id, fetch)
+            : await session.GetAsync(id, fetch, cancellationToken);
+
+    public static async ValueTask<TEntity?> Get<TEntity, TId>(
+        this ISession session,
+        SessionApi api,
+        TId id,
         LockMode lockMode,
         CancellationToken cancellationToken = default
     )

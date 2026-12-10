@@ -41,10 +41,20 @@ internal sealed class CollectionMemberWriter(CollectionMap collection, EntityMap
                 ? $"{TorporRuntime.BatchSize}.From({collection.BatchSize}), "
                 : $"{TorporRuntime.BatchSize}.One, "
         )
-        + $"{TorporRuntime.CollectionFieldReader}.For<{owner.EntityType}, {Child}>(static entity => {Accessor()}(entity))"
+        + $"{TorporRuntime.CollectionFieldReader}.For<{owner.EntityType}, {Child}>(static entity => {Accessor()}(entity){AdoptionArgument()})"
         + (collection.IsKeyOwning ? ", OwnsKey: true" : "")
         + (collection.OptimisticLock ? "" : ", OptimisticLock: false")
         + ")";
+
+    /// <summary>
+    /// The second argument of the field reader: gives a child the collection loaded its owner as the
+    /// loaded target of its reference (ADR-0022, Decision 4). A key-owning collection has no such
+    /// reference, and a key-only one stays a key, so neither passes it.
+    /// </summary>
+    private string AdoptionArgument() =>
+        collection.IsKeyOwning || collection.BackReference is null
+            ? ""
+            : $", static (child, owner) => {Accessor(CollectionAdoption)}(child, owner)";
 
     private string LoaderName => $"collection{Index}";
 
@@ -125,6 +135,8 @@ internal sealed class CollectionMemberWriter(CollectionMap collection, EntityMap
             $"public static extern ref {BackReference.ReferenceType} {Name}{CollectionInverse}({Child} child);"
         );
         code.Line();
+        WriteAdoption(code);
+        code.Line();
         code.Open(
             $"public static {TorporRuntime.BackReference}<{OwnerId}> {Name}{CollectionBackReference}({Child} child)"
         );
@@ -165,6 +177,30 @@ internal sealed class CollectionMemberWriter(CollectionMap collection, EntityMap
             code.Line($"return new {holder}(key);");
         }
 
+        code.Close();
+    }
+
+    /// <summary>
+    /// Writes the owner into a child's reference when the reference holds only that owner's key
+    /// (ADR-0022, Decision 4); the key is unchanged, so the snapshot and the dirty state are not touched.
+    /// </summary>
+    private void WriteAdoption(CodeWriter code)
+    {
+        var comparer = $"{GeneratedSyntax.EqualityComparer}<{OwnerId}>.Default";
+        var ownerKey = $"{AccessorsClass}.{owner.Identity.AccessorName}(owner)";
+
+        code.Open(
+            $"public static void {Name}{CollectionAdoption}({Child} child, {owner.EntityType} owner)"
+        );
+        code.Line($"ref var reference = ref {Name}{CollectionInverse}(child);");
+        code.Line();
+        code.Open(
+            $"if (reference.TryGetValue(out {BackReference.UnloadedType} unloaded) && {comparer}.Equals(unloaded.{BackReference.UnloadedProperty}, {ownerKey}))"
+        );
+        code.Line(
+            $"reference = new {BackReference.ReferenceType}(new {BackReference.LoadedType}(owner));"
+        );
+        code.Close();
         code.Close();
     }
 

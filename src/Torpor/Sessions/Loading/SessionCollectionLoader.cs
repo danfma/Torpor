@@ -56,6 +56,8 @@ internal sealed class SessionCollectionLoader<TChild> : CollectionLoader<TChild>
     {
         if (!_ownsKey)
         {
+            AdoptOwner(members, owner);
+
             return;
         }
 
@@ -78,9 +80,28 @@ internal sealed class SessionCollectionLoader<TChild> : CollectionLoader<TChild>
         }
     }
 
+    /// <summary>
+    /// Gives each member the owner it was read through as the loaded target of its reference, when
+    /// that reference holds only the owner's key (ADR-0022, Decision 4): the owner is in hand, so it
+    /// costs a store and no lookup. A member whose reference is loaded, empty or names another key is
+    /// left as it is.
+    /// </summary>
+    private void AdoptOwner(IList<TChild> members, object owner)
+    {
+        if (!_field.AdoptsOwner)
+        {
+            return;
+        }
+
+        foreach (var member in members)
+        {
+            _field.Adopt(member, owner);
+        }
+    }
+
     /// <summary>Creates the fetch of this edge for one query call (ADR-0017, Decision 5).</summary>
     /// <returns>A fetch whose bags are this loader's.</returns>
-    internal CollectionFetch Fetch() =>
+    internal FetchedAssociation Fetch() =>
         new CollectionFetch<TChild>(
             _source,
             this,

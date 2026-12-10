@@ -93,7 +93,7 @@ public sealed class SchemaQualifiedSessionTests
         var charges = course.Charges.ToList();
 
         await Assert.That(charges).Count().IsEqualTo(1);
-        await Assert.That(charges[0].CourseId).IsEqualTo(CourseId);
+        await Assert.That(ReferenceEquals(charges[0].Course, course)).IsTrue();
         await Assert.That(Sql(scenario)).IsEqualTo(Lines(SelectCourse, SelectChargesOfCourse));
         await Assert
             .That(scenario.Database.Commands[1].ParameterText)
