@@ -188,8 +188,14 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
     /// <summary>Forgets what the previous pass touched, then starts this one.</summary>
     private void Begin()
     {
-        _dueOwners.Clear();
-        _trackers.ClearStaleGuards();
+        // Guards can be flagged only for the owners the last run recorded, so a pass after a clean one
+        // has nothing stale to forget.
+        if (_dueOwners.Count != 0)
+        {
+            _dueOwners.Clear();
+            _trackers.ClearStaleGuards();
+        }
+
         _trackers.ResetNewOwnerLinks();
 
         foreach (var collection in _touched)
