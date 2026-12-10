@@ -1,6 +1,6 @@
 # ADR-0022: A many-to-one reference whose load state is explicit in the domain
 
-- **Status:** Proposed (awaiting the owner on the open questions; the recommended defaults are implementable). Revised on 2026-12-08 after the owner's first answers (see "Owner decisions").
+- **Status:** Accepted (2026-12-10; every open question takes its recommended default, see "Owner decisions (2026-12-10)"). Revised on 2026-12-08 after the owner's first answers (see "Owner decisions").
 - **Date:** 2026-12-08
 - **Replaces** `LazyRef<T, TId>` and the `Torpor.Domain` package (owner decision). **Amends** [ADR-0008](0008-many-to-one.md) (Decisions 2, 3, 4, 5, 7 and 9; Open questions 2, 3, 7 and 8), [ADR-0017](0017-fetch-strategies.md) (Decision 4's reference half, the amended loader; Decision 5's reference half; Decision 6's `ReferenceKeyReader`; Amendment 2's unconfirmed "readable after dispose"), [ADR-0009](0009-one-to-many.md) (Decision 4: the "set both sides" check reads the child's reference through its public shape), [ADR-0019](0019-unidirectional-one-to-many.md) (Open question 1), [ADR-0001](0001-aot-member-access.md) (option B's generated lazy types) and [ADR-0003](0003-generator-placement.md) (the separate domain generator). `ManyToOneEdge`, `AssociationLoaders`, the generated persistence and `ISession` change, and every domain that holds a `LazyRef` changes: the commits are marked `!`.
 - **Why now:** the owner (2026-12-08): "A filha referenciar o pai por uma chave escalar é algo que sempre me incomodou no EF, pois força uma propriedade no domínio para satisfazer um problema do EF (intromissão indireta) … Se quisermos deixar mais explícito, eu geraria alguns tipos imutáveis como union ou closed types, onde teríamos explicitamente no domínio a ideia de que uma referência ou coleção pode estar num estado diferente do estado normal em memória (Unloaded, Empty, Loaded, etc...; algo assim). Estaríamos forçando uma decisão no domínio também, mas me parece algo mais correto do que uma propriedade artificial que pode, inclusive, ficar em dessincronia com o ID da associação, se ambas forem definidas." And the first user's rule: its domain assemblies reference no Torpor package, analyzers included (ADR-0019, "Why now"), so they cannot hold today's generated `LazyRef`.
@@ -26,6 +26,18 @@ Answers to the first version of this ADR:
 2. **Explicit, named states**: "Eu iria de estados explícitos, já que o C# já possui mecanismo de decomposição e extração de valores internos. No entanto, a parte chata seria ter que forçar o pattern matching em todo uso da variável. Correto, mas trabalhoso. Além disso, como a desreferência seria feita? Através do uso da Session para resolver valores com métodos async? Outra opção que vejo é a possibilidade de definirmos convenções e deixar o usuário escolher o que trabalhar do tipo. Internamente, trataríamos todos os estados, se houver o tipo de destino (case), o sistema usa ele; senão, lança uma exceção." Decision 1 (named states with optional matching), Decision 3 (the readings of "convenções") and Decision 4 (the dereference) answer it.
 3. **A dangling key throws** when it is loaded (`ObjectNotFoundException`).
 4. **The name is `Initialize`**, not `Load`; to his "seria Initialize ou InitializeAsync?": both, as every session operation is paired (Decision 4).
+
+## Owner decisions (2026-12-10)
+
+The owner accepted the ADRs ("ADRs OK"). Every remaining open question takes its recommended default:
+
+1. **How a loaded value knows its key: K2.** The kernel's own `IIdentified<TId>` constraint on every target entity; `Key` reads `Target.Id`. Torpor's contract never reads `Key`.
+2. **No generator writes the type into the user's assembly.** Recognition by shape plus the startup probe; `Torpor.Domain` is removed (slice 1).
+3. **A target-only member is not offered.** The DSL has no form for it; a field of the target's type mapped as a full reference fails `Verify()` naming the expected type.
+4. **Children read through their owner's collection hold the owner as loaded** (slice 4).
+5. **net10.0 domains: both forms are recognized and documented**, the polyfill with `LangVersion` 15 shown in the sample; domains move to net11.0 when they can.
+6. **`Target`'s exception names the target type and key**, not the owner and association; it stays a property.
+7. **Key-only members (`.KeyOnly()`) are built** (slice 3).
 
 ## Decision 1: the type, its named states, and matching made optional
 
@@ -465,7 +477,7 @@ Not verified: a net10.0 *application* published with Native AOT; Roslyn's `ForAt
 
 ## Open questions (for the owner)
 
-Closed by the owner on 2026-12-08: replace `LazyRef` (yes); a dangling key throws (yes); the name is `Initialize` (both `Initialize` and `InitializeAsync`); named, explicit states (yes).
+Closed by the owner on 2026-12-08: replace `LazyRef` (yes); a dangling key throws (yes); the name is `Initialize` (both `Initialize` and `InitializeAsync`); named, explicit states (yes). Closed on 2026-12-10: all seven below take their stated default (see "Owner decisions (2026-12-10)"); the text is kept as the record of the options.
 
 1. **How a loaded value knows its key** (Decision 1): K2, the kernel's own `IIdentified<TId>` on every target entity, or K1 (key stored, the domain passes both, a flush check returns) or K3 (`Key` only for key-only values). **Recommendation:** K2. **Default:** K2 in the documented source; Torpor's contract works with all three.
 2. **A generator that writes the type into the user's assembly** (`Torpor.Domain` kept as an analyzer-only package completing a user-declared `partial struct`). **Recommendation:** not now; recognition by shape plus the startup probe already guards hand-written types, and the first user cannot use an analyzer in its domain. Build it when the documented source first changes or a second user asks. **Default:** not built; `Torpor.Domain` is removed (slice 1).
