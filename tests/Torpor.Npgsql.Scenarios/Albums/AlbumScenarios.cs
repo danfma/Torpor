@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using Torpor.Npgsql.Scenarios.Database;
 using Torpor.Sessions;
 using Torpor.Testing.Albums;
+using Torpor.Testing.Publishing.Keys;
 using Torpor.Testing.Sessions;
 
 namespace Torpor.Npgsql.Scenarios.Albums;
@@ -432,5 +433,95 @@ public abstract class AlbumScenarios
         await session.Flush(api);
 
         await Assert.That(await scenario.Albums.AlbumOfTrackAsync(track)).IsNull();
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task InitializingATracksAlbumLoadsItAndAFetchedPageLoadsEveryAlbumOnce(
+        SessionApi api
+    )
+    {
+        await using var scenario = NpgsqlScenario.Open(_database);
+        var first = new Album(Guid.NewGuid(), "Kind of Blue");
+        var second = new Album(Guid.NewGuid(), "Blue Train");
+        var tracks = new[]
+        {
+            new Track(Guid.NewGuid(), "A"),
+            new Track(Guid.NewGuid(), "B"),
+            new Track(Guid.NewGuid(), "C"),
+        };
+
+        first.AddTrack(tracks[0]);
+        first.AddTrack(tracks[1]);
+        second.AddTrack(tracks[2]);
+
+        await using (var session = scenario.Factory.OpenSession())
+        {
+            session.Add(first);
+            session.Add(second);
+            await session.Flush(api);
+        }
+
+        await using (var fetching = scenario.Factory.OpenSession())
+        {
+            var query = fetching
+                .Query<Track>()
+                .Where(TrackColumns.Id.In(tracks.Select(track => track.Id).ToArray()))
+                .OrderBy(TrackColumns.Title)
+                .Take(3)
+                .Fetch(TrackAssociations.Album);
+
+            var page = api == SessionApi.Async ? await query.ListAsync() : query.List();
+
+            await Assert.That(page.All(track => track.Album.IsLoaded)).IsTrue();
+            await Assert
+                .That(page.Select(track => track.Album.Target).Distinct().Count())
+                .IsEqualTo(2);
+            await Assert.That(page[0].Album.Target).IsSameReferenceAs(page[1].Album.Target);
+        }
+
+        await using var initializing = scenario.Factory.OpenSession();
+        var track = (await initializing.Get<Track, Guid>(api, tracks[2].Id))!;
+
+        await Assert.That(track.Album.IsLoaded).IsFalse();
+
+        await initializing.Initialize(api, track, TrackAssociations.Album);
+
+        await Assert.That(track.Album.Target.Id).IsEqualTo(second.Id);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AKeyOnlyMemberIsWrittenUnderARealForeignKeyAndTheVoucherIsInsertedFirst(
+        SessionApi api
+    )
+    {
+        await using var scenario = NpgsqlScenario.Open(_database);
+        var voucher = new Voucher(Guid.NewGuid(), "WELCOME");
+        var redemption = new Redemption(Guid.NewGuid());
+
+        voucher.Redeem(redemption);
+
+        await using (var session = scenario.Factory.OpenSession())
+        {
+            // The child first: only the flush order keeps the foreign key satisfied.
+            session.Add(redemption);
+            session.Add(voucher);
+            await session.Flush(api);
+        }
+
+        await using var reload = scenario.Factory.OpenSession();
+        var loaded = (await reload.Get<Redemption, Guid>(api, redemption.Id))!;
+
+        await Assert.That(loaded.VoucherId).IsEqualTo(voucher.Id);
+
+        // A key-only member loads through its key; the collection of the voucher names the member.
+        var target = (await reload.Get<Voucher, Guid>(api, loaded.VoucherId!.Value))!;
+
+        await reload.Initialize(api, target.Redemptions);
+
+        await Assert.That(target.Redemptions.Single()).IsSameReferenceAs(loaded);
     }
 }

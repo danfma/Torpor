@@ -250,6 +250,54 @@ public abstract class TenantScenarios(ScenarioDatabase database)
     [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
+    public async Task InitializingAnIdOnlyReferenceToAForeignTenantIsNotFoundAndSaysSo(
+        SessionApi api
+    )
+    {
+        var fixture = await SeedAsync();
+        var foreignOnly = Guid.NewGuid();
+        await ExecuteAsync(
+            "INSERT INTO tenant_folders VALUES ($1, $2, $3, 0)",
+            foreignOnly,
+            fixture.B,
+            "foreign only"
+        );
+        await using var session = Factory().OpenSession(TenantIdentifier.From(fixture.A));
+        session.FlushMode = FlushMode.Manual;
+        var document = new TenantDocument(Guid.NewGuid(), "unflushed");
+        document.PointAt(foreignOnly);
+        session.Add(document);
+
+        await Assert
+            .That(async () =>
+                await session.Initialize(api, document, TenantDocumentAssociations.Folder)
+            )
+            .ThrowsExactly<ObjectNotFoundException>()
+            .WithMessageContaining("is visible to this session");
+        await Assert.That(document.Folder.IsLoaded).IsFalse();
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task InitializingAReferenceUsesTheSessionsFixedTenant(SessionApi api)
+    {
+        var fixture = await SeedAsync();
+        var factory = Factory();
+        foreach (var tenant in new[] { fixture.A, fixture.B })
+        {
+            await using var session = factory.OpenSession(TenantIdentifier.From(tenant));
+            var document = (await session.Get<TenantDocument, Guid>(api, fixture.Document))!;
+
+            await session.Initialize(api, document, TenantDocumentAssociations.Folder);
+
+            await Assert.That(document.Folder.Target.Tenant).IsEqualTo(tenant);
+        }
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
     public async Task ARowMovedToAnotherTenantRefusesThePendingUpdate(SessionApi api)
     {
         var fixture = await SeedAsync();

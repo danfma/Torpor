@@ -1,6 +1,7 @@
 using System;
 using Torpor.Mapping;
 using Torpor.Testing.Albums;
+using Torpor.Testing.Publishing.Keys;
 
 namespace Torpor.Npgsql.Scenarios.Albums;
 
@@ -59,5 +60,28 @@ public sealed class GuestMapping : ClassMapping<Guest>
         Id<Guid>("_id");
         Field<string>("_name");
         ManyToOne<Album, Guid>("_album");
+    }
+}
+
+public sealed class VoucherMapping : ClassMapping<Voucher>
+{
+    public VoucherMapping()
+    {
+        Table("vouchers");
+        Id<Guid>("_id");
+        Field<string>("_code");
+        OneToMany<Redemption>("_redemptions").Inverse("_voucherId");
+    }
+}
+
+public sealed class RedemptionMapping : ClassMapping<Redemption>
+{
+    public RedemptionMapping()
+    {
+        Table("redemptions");
+        Id<Guid>("_id");
+
+        // The voucher is the key alone, under a real FOREIGN KEY: no reference type, nothing to load.
+        ManyToOne<Voucher?, Guid>("_voucherId").KeyOnly().Column("voucher_id");
     }
 }

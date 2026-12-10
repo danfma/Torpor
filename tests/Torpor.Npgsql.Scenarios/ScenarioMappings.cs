@@ -7,6 +7,7 @@ using Torpor.Npgsql.Scenarios.SqlQueries;
 using Torpor.Npgsql.Scenarios.Topics;
 using Torpor.Sessions;
 using Torpor.Testing.Albums;
+using Torpor.Testing.Publishing.Keys;
 
 namespace Torpor.Npgsql.Scenarios;
 
@@ -27,6 +28,8 @@ public static class ScenarioMappings
         catalog.Add<CreditPersistence, Credit, Guid, CreditSnapshot>();
         catalog.Add<ReviewPersistence, Review, Guid, ReviewSnapshot>();
         catalog.Add<GuestPersistence, Guest, Guid, GuestSnapshot>();
+        catalog.Add<VoucherPersistence, Voucher, Guid, VoucherSnapshot>();
+        catalog.Add<RedemptionPersistence, Redemption, Guid, RedemptionSnapshot>();
         catalog.AddStructConversion<OrderId, Guid, CountingOrderIdConverter>();
     }
 }
