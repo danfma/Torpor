@@ -1,8 +1,8 @@
 # ADR-0021: Enum mappings: integer, text and native PostgreSQL enum
 
-- **Status:** Proposed (awaiting the owner on the open questions; the recommended defaults are implementable).
-- **Date:** 2026-12-08
-- **Amends** [ADR-0002](0002-mapping-dsl.md) (the column DSL gains enum storage), [ADR-0004](0004-dialect-binding-and-runtime-contract.md) (`IParameterBinder` and `ParameterSink` gain a database-typed binding) and [ADR-0011](0011-criteria-queries.md) (an enum column's criteria values bind through its storage) and [ADR-0006](0006-query-runtime-contract.md) (Decision 5: value conversions gain an enum registration keyed by storage). `IParameterBinder` gains required members: the commits are marked `!`.
+- **Status:** Accepted (2026-12-10: the owner answered the open questions; his answers are recorded under "Owner decisions" and shape the decisions below).
+- **Date:** 2026-12-08, amended 2026-12-10
+- **Amends** [ADR-0002](0002-mapping-dsl.md) (the column DSL gains enum storage), [ADR-0004](0004-dialect-binding-and-runtime-contract.md) (`IParameterBinder` and `ParameterSink` gain a database-typed binding) and [ADR-0011](0011-criteria-queries.md) (an enum column's criteria values bind through its storage) and [ADR-0006](0006-query-runtime-contract.md) (Decision 5: value conversions gain an enum registration keyed by storage). `IParameterBinder` gains required members, and the catalog and the factory gain registration and DDL members: the commits are marked `!`.
 - **Why now:** the owner (2026-12-08): "Enums, assim como no NH, podem ir como inteiro, texto ou enumeração nativa (acho que no NH isso não existe, mas seria interessante)." The first user stores enums as `text` holding the C# member name exactly (PascalCase), `[Flags]` enums as `int`, and uses no native PostgreSQL enum.
 - **Evidence:** the code at `4b13012`: `src/Torpor/Mapping/{ColumnMapping,ComponentMapping}.cs`, `src/Torpor/Conversion/{IValueConverter,ValueConversions,AmbiguousConversion}.cs`, `src/Torpor/Sql/Binding/{IParameterBinder,ParameterSink}.cs`, `src/Torpor.Npgsql/Binding/NpgsqlParameterBinder.cs`, `src/Torpor.Generators/Mapping/Reading/MappingReader.cs` (`RequireUnboxedComparison`), `src/Torpor.Generators/Mapping/{EntityMap,Emission/ColumnReadExpression}.cs`, `src/Torpor.Generators/Projections/Emission/ProjectionEmitter.cs`, `src/Torpor/Sessions/Queries/Criteria/Column.cs`, `samples/Ordering/Ordering.Persistence/Orders/OrderStatusConverter.cs`. NHibernate 5.7.1 and Npgsql 11.0.0 were **observed** with throwaway probes (not committed) in `tests/Torpor.Reference.NHibernate` against `postgres:18-alpine`; one micro-measurement (a `Stopwatch` loop, JIT, .NET 11.0.0, 20 million calls, three rounds, not a BenchmarkDotNet run). Facts are marked **observed**, **measured**, **documented** or **reasoned**.
 
@@ -48,36 +48,79 @@ So a native enum can be written as a string parameter that names its database ty
 
 On the micro-measurement above (five members): `Enum.ToString()` 8.4–11.6 ns and **24 B allocated** per call; a generated `switch` returning literals 2.5–3.0 ns, 0 B. `Enum.Parse<T>` 9.8–14.0 ns; a generated `switch` on the string 3.1–9.1 ns (first round warm-up), 0 B. Rough numbers, but the direction is clear and the generated form needs no enum metadata at run time.
 
+## Owner decisions (2026-12-10)
+
+The owner answered the five open questions. What each answer changes:
+
+1. **Explicit storage is not required.** An enum column with no storage method is stored as an integer (NHibernate parity). Decision 1 keeps its default.
+2. **The naming policy is configurable, and the default is PascalCase.** `.AsString()` and `.AsNativeEnum()` take a policy: `PascalCase` (default), `SnakeCase`, `KebabCase`, `UpperSnakeCase`, `AsDeclared` and `Custom` (Decision 1b). **Interpretation recorded:** the owner called the exact C# member name "nativo"; this ADR reads it as `AsDeclared`, the member name with no transformation, kept apart from `PascalCase`, which re-splits and re-joins the words (`HTTPError` becomes `HttpError`). The policy also names the labels of a native PostgreSQL enum (Decision 1). Every name is computed by the generator at compile time.
+3. **An unknown value is never tolerated, and Torpor provides the database constraint.** Reading an undeclared value throws (Decision 4). Torpor also gives the application the `CHECK` constraint that enforces the accepted values in the stored format, and the `CREATE TYPE` text of a native enum (Decision 9). Torpor runs no DDL and still requires none: the application's migrations read the text from a public API.
+4. **Projecting an enum that no entity maps is not built** (default kept). It fails in the driver as today; documented.
+5. **The factory-build check of unsupported member types is not built** in this ADR (default kept).
+
 ## Decision 1: the mapping DSL
 
 ```csharp
-Field<OrderStatus>("_status");                                 // integer: NHibernate's default
-Field<OrderStatus>("_status").AsInteger();                     // the same, stated
-Field<OrderStatus>("_status").AsString();                      // text, the member's name: NHibernate's EnumStringType
-Field<OrderStatus?>("_previousStatus").AsString();             // nullable: NULL <-> null
-Field<OrderStatus>("_status").AsNativeEnum("order_status");     // a PostgreSQL CREATE TYPE … AS ENUM
-Field<Permissions>("_permissions");                            // [Flags]: integer only
+Field<OrderStatus>("_status");                                       // integer: NHibernate's default
+Field<OrderStatus>("_status").AsInteger();                           // the same, stated
+Field<OrderStatus>("_status").AsString();                            // text, PascalCase names: NHibernate's EnumStringType
+Field<OrderStatus>("_status").AsString(EnumNaming.SnakeCase);        // order_placed
+Field<OrderStatus>("_status").AsString(names => names             // per-member names
+    .Name(OrderStatus.Draft, "draft")
+    .Name(OrderStatus.Placed, "placed"));
+Field<OrderStatus?>("_previousStatus").AsString();                   // nullable: NULL <-> null
+Field<OrderStatus>("_status").AsNativeEnum("order_status");          // a PostgreSQL CREATE TYPE ... AS ENUM
+Field<OrderStatus>("_status").AsNativeEnum("billing.order_status", EnumNaming.SnakeCase);
+Field<Permissions>("_permissions");                                  // [Flags]: integer only
 ```
 
-- **Three extension methods in `Torpor.Mapping`** (`EnumColumnMapping`), each with two overloads, for `ColumnMapping<TEnum>` and `ColumnMapping<TEnum?>` where `TEnum : struct, Enum`: `AsInteger()`, `AsString()`, `AsNativeEnum(string typeName)`. Extensions, so they appear only on enum columns and the compiler rejects them elsewhere. They work wherever a `ColumnMapping` is returned: `Field`, `Property`, and the same inside `Component` (`ComponentMapping.Field`/`Property`). Like every DSL member they throw `MappingIsCompiled` when run: the generator reads them.
-- **Names.** `AsString` is NHibernate's `EnumStringType` (the "String" of its name, and `string` is the provider type); `AsInteger` its default `EnumType`; `AsNativeEnum` has no NHibernate counterpart: "native" is the owner's word and the type is the database's own enum type; the argument is the database type name, a compile-time constant (TORP0002), non-empty (TORP0019), unquoted, optionally schema-qualified (`"billing.order_status"`).
-- **Nothing declared means integer** (NHibernate's default, kept): Open question 1 holds the alternative of requiring a choice.
-- **Not combinable** with `ConvertedBy` (a converter is the other way to say how a value is stored) or with another storage method: **TORP0066**. A hand-written converter remains valid for anything else (lower-case names, legacy codes).
-- **No naming policy now**: the stored name is exactly the C# member name (the first user's requirement, and NHibernate's `EnumStringType`, observed `Closed`). A policy (`snake_case`, or a per-member name attribute) is Open question 2.
+- **Three extension methods in `Torpor.Mapping`** (`EnumColumnMapping`), for `ColumnMapping<TEnum>` and `ColumnMapping<TEnum?>` where `TEnum : struct, Enum`: `AsInteger()`; `AsString(EnumNaming naming = EnumNaming.PascalCase)` and `AsString(Action<EnumNames<TEnum>> names)`; `AsNativeEnum(string typeName, EnumNaming naming = EnumNaming.PascalCase)` and `AsNativeEnum(string typeName, Action<EnumNames<TEnum>> names)`. Extensions, so they appear only on enum columns and the compiler rejects them elsewhere. They work wherever a `ColumnMapping` is returned: `Field`, `Property`, and the same inside `Component`. Like every DSL member they throw `MappingIsCompiled` when run: the generator reads them.
+- **Names of the methods.** `AsString` is NHibernate's `EnumStringType`; `AsInteger` its default `EnumType`; `AsNativeEnum` has no NHibernate counterpart ("native" is the owner's word). The type name argument is a compile-time constant (TORP0002), non-empty (TORP0019), unquoted, optionally schema-qualified (`"billing.order_status"`); TORP0068 refuses any other shape.
+- **Nothing declared means integer** (Owner decision 1).
+- **Not combinable** with `ConvertedBy` or with another storage method: **TORP0066**. A hand-written converter remains valid for anything else (legacy codes).
+- **The policy argument is read at compile time.** `EnumNaming` is a constant; `names` is a lambda whose body is a chain of `names.Name(member, "text")` calls, each member an enum constant and each text a string constant. The generator reads the syntax of the lambda; a shape it cannot read is **TORP0070**.
+
+## Decision 1b: the stored names
+
+All names are computed by the generator and written into the generated code as string literals. No `Enum.ToString`, no reflection and no string transformation runs at run time.
+
+| Policy | Rule | `OrderPlaced` | `HTTPError` | `Version2` |
+|---|---|---|---|---|
+| `PascalCase` (default) | the words, each with its first letter upper-case and the rest lower-case, joined | `OrderPlaced` | `HttpError` | `Version2` |
+| `SnakeCase` | the words lower-case, joined with `_` | `order_placed` | `http_error` | `version2` |
+| `KebabCase` | the words lower-case, joined with `-` | `order-placed` | `http-error` | `version2` |
+| `UpperSnakeCase` | the words upper-case, joined with `_` | `ORDER_PLACED` | `HTTP_ERROR` | `VERSION2` |
+| `AsDeclared` | the C# member name, unchanged | `OrderPlaced` | `HTTPError` | `Version2` |
+| `Custom` | the text given in `names.Name(member, "text")`, unchanged | | | |
+
+**Splitting a member name into words** (all case tests are `char.IsUpper`/`char.IsLower`, and all case changes use the invariant culture):
+
+1. An underscore ends a word and is dropped; repeated, leading and trailing underscores produce no empty word.
+2. A word ends before an upper-case letter that follows a lower-case letter or a digit (`orderPlaced` gives `order`, `Placed`; `Version2Beta` gives `Version2`, `Beta`).
+3. Inside a run of upper-case letters, a word ends before the last upper-case letter of the run when a lower-case letter follows it (`HTTPError` gives `HTTP`, `Error`; `XMLHttpRequest` gives `XML`, `Http`, `Request`). A run followed by nothing, a digit or an underscore stays whole (`IO`, `UTF8`).
+4. A digit belongs to the word before it, so `Version2` is one word and `Http2Error` gives `Http2`, `Error`. A lower-case letter after a digit stays in the word (`V2beta` is one word). Digits after an underscore start a word of their own (`Value_2` gives `Value`, `2`).
+5. A name that yields no word (only underscores) cannot be named by a policy: TORP0069.
+
+Policy results that the tests pin: `HTTPError` gives `http_error`; `Version2` gives `version2`; `XMLHttpRequest` gives `xml_http_request`, `XmlHttpRequest` (Pascal); `ORDER_PLACED` gives `order_placed`, `OrderPlaced` (Pascal); `Draft` gives `draft`; `Http2Error` gives `http2_error`; `V2beta` gives `v2beta`; `_Hidden` gives `hidden`.
+
+- **Names must be unique and non-empty.** Two members that map to one name (`FooBar` and `Foo_Bar` under `SnakeCase`) are TORP0069; so is an empty or white-space custom name. A member with the same value as another is TORP0065 (Decision 3), before any naming.
+- **`Custom` must name every member, once.** An unnamed member, a member named twice or a member the lambda does not name (a name for a value that is not a member) is TORP0070; a shape the generator cannot read is TORP0070 too.
+- **Native labels** are limited to 63 bytes by PostgreSQL: a longer name under `AsNativeEnum` is TORP0071. A text column has no such limit.
+- **What is stored is the identity of the storage.** Two columns whose computed names are identical share one generated type and one registration, whatever policy produced them (`AsString()` and `AsString(EnumNaming.AsDeclared)` on a PascalCase enum are the same storage).
 
 ## Decision 2: what is generated, and the four places enum storage is not just a converter
 
 The storage is **modelled as `MappedColumn.EnumStorage`** in the generator (kind: integer, string or native; the enum's fully qualified name; the provider type; for native, the database type name), not disguised as a `ColumnConversion`. It reuses the converter path where that path fits (the `IValueConverter<TEnum, TProvider>` shape, nullable lifting, dirty checking) and adds enum-specific emission in exactly four places, listed so the implementation cannot miss one (found by the architecture review):
 
-1. **The generated type.** One class per enum type and storage used in the mapping assembly, `internal`, implementing `IValueConverter<TEnum, TProvider>`, named and filed by the enum's **fully qualified name, sanitised** (`Ordering_Domain_Orders_OrderStatus_AsString`, file `Ordering.Domain.Orders.OrderStatus.AsString.g.cs`), so two `Status` enums of two namespaces never collide.
-   - `AsString`/`AsNativeEnum`: `TProvider = string`. `ToProvider` is `value switch { OrderStatus.Draft => "Draft", … }`; `FromProvider` is `text switch { "Draft" => OrderStatus.Draft, … }` (ordinal, case-sensitive). No `Enum.ToString`, `Enum.Parse` or `Enum.GetNames` (measured above).
+1. **The generated type.** One class per distinct **storage** used in the mapping assembly, `internal`, implementing `IValueConverter<TEnum, TProvider>`, named and filed by the enum's **fully qualified name, sanitised, the storage kind and the first eight hex digits of a stable hash of the storage identity** (`Ordering_Domain_Orders_OrderStatus_AsString_1a2b3c4d`, file `Ordering.Domain.Orders.OrderStatus.AsString.1a2b3c4d.g.cs`), so two `Status` enums of two namespaces never collide, and one enum stored two ways (two policies) gets two types. The **storage identity** is the kind (`int16`, `int32`, `int64`, `string`, `native`), the native type name, and the stored value of every declared member in declaration order: `string:Draft,Placed`, `native:order_status:Draft,Placed`, `int32:`. Identity is computed from the names, not from the policy that produced them (Decision 1b).
+   - `AsString`/`AsNativeEnum`: `TProvider = string`. `ToProvider` is `value switch { OrderStatus.Draft => "Draft", … }` with the names Decision 1b computed; `FromProvider` is `text switch { "Draft" => OrderStatus.Draft, … }` (ordinal, case-sensitive). No `Enum.ToString`, `Enum.Parse` or `Enum.GetNames` (measured above).
    - `AsInteger` (and the default): `TProvider` is the integer of the underlying type (table below), `ToProvider` a cast, `FromProvider` a cast after a **defined-value check**: a `switch` over the declared values for a plain enum; `(value & ~AllDeclaredBits) == 0` for a `[Flags]` enum.
    - A third, **static, non-interface** member `FromProviderOrThrow(TProvider value, string column, string table)` that throws Decision 4's message. `IValueConverter<,>` gains nothing (hand-written converters are untouched).
 2. **Hydration.** For a column with `EnumStorage`, `ColumnReadExpression` emits a call to the concrete generated type, `Generated.FromProviderOrThrow(reader.GetString(ordinal), "status", "orders")` (an expression, so it fits the current emitter), instead of the `FromProvider<TConverter, TDomain, TProvider>` helper.
 3. **Binding.** `ColumnBinding` (insert, update) and the criteria bind delegate of `ColumnsEmitter` emit `sink.Add<TProvider>(Generated.ToProvider(value))` for integer and string, and `sink.AddWithDatabaseType(Generated.ToProvider(value), "order_status")` / `AddNullWithDatabaseType("order_status")` for native. `MappedColumn.DatabaseType` is the only discriminator.
 4. **Criteria descriptor type.** `ProviderIsText` is **false** for every enum storage, so `ColumnsEmitter` emits `Column<Order, OrderStatus>`, never `TextColumn` (which would offer `Like(string)`, failing on a native enum with `enum ~~ text`).
 
-**Registration (`AddTo`, for DTO projections and native SQL holes).** The enum is registered by **(enum, storage, database type) identity**, not by converter type: a new registration kind, `GeneratedEnumConversion`, whose `IsSameRegistrationAs` compares those three values. Two mapping assemblies of one factory that map `OrderStatus` with the same storage therefore make one claim, though each has its own `internal` generated type; two different storages (or a storage in one mapping and a hand-written `ConvertedBy` in another, the integer default included, since it is a storage) are two claims and keep today's `AmbiguousConversion` failure at the read or bind, which a runtime test pins. **For a native enum the entry binds with its database type** (`ValueConversions.Bind`/`BindNullable` call `AddWithDatabaseType`), so a native SQL hole (`$"… where mood = {Mood.Happy}"`, through `SqlQuery.Bind`) binds correctly.
+**Registration (`AddTo`, for DTO projections and native SQL holes).** The enum is registered by **(enum, storage identity)**, not by converter type: `MappingCatalog.AddEnumConversion<TEnum, TProvider, TConverter>(string storageKey, string? databaseType)`, a new registration kind (`EnumConversion`, with a nullable twin), whose `IsSameRegistrationAs` compares the enum and the storage key (Decision 2 defines it; it contains the native type name, so the database type needs no separate comparison). The call is `public` and generated, like `AddStructConversion`. Two mapping assemblies of one factory that map `OrderStatus` with the same storage therefore make one claim, though each has its own `internal` generated type (the first registered one serves reads and binds; both are equivalent by their key); two different storages (or a storage in one mapping and a hand-written `ConvertedBy` in another, the integer default included, since it is a storage) are two claims and keep today's `AmbiguousConversion` failure at the read or bind, which a runtime test pins. **For a native enum the entry binds with its database type** (`ValueConversions.Bind`/`BindNullable` call `AddWithDatabaseType`), so a native SQL hole (`$"… where mood = {Mood.Happy}"`, through `SqlQuery.Bind`) binds correctly.
 
 | Underlying type | Provider type | PostgreSQL column |
 |---|---|---|
@@ -90,13 +133,14 @@ The storage is **modelled as `MappedColumn.EnumStorage`** in the generator (kind
   - **a cast in the SQL** (`$1::order_status`): a cast node in the public AST and per-column type information in every statement builder, criteria included;
   - **`NpgsqlDbType.Unknown`** (also observed to work): the server infers the type from context, which fails where there is none (`$1 IS NULL`) and accepts a wrong mapping silently;
   - **`MapEnum<T>()` on the data source**: a registration the application must keep in step with the mappings, Npgsql's own name translation, and unverified under Native AOT.
-- **Not verified:** a schema-qualified (`billing.order_status`) or mixed-case (`"OrderStatus"`) `DataTypeName`; only an unqualified lower-case type was probed. Slice 1 probes both before TORP0011's rule for the name is frozen; if either fails, `AsNativeEnum` accepts only what works.
+- **`DataTypeName` forms (observed 2026-12-10, Npgsql 11.0.0, slim data source, PostgreSQL 18).** The unquoted name, exact case, optionally schema-qualified, works for INSERT and WHERE: `mood` (on the search path), `probe_s.mood`, `public.low_pub`, `MixedPub` and `probe_s.OrderStatus` (a type created as `"OrderStatus"`). A **quoted** name (`"MixedPub"`, `probe_s."OrderStatus"`) fails with `NotSupportedException: The data type name ... could not be found in the types that were loaded by Npgsql`. So the argument of `AsNativeEnum` is exactly the unquoted form, which is also what the DSL already requires, and the dialect quotes it only when Torpor writes DDL (Decision 9).
+- **A type must exist when the data source first connects.** Npgsql loads the database's types on its first connection; a type created later is unknown to it and the same `NotSupportedException` follows, until a new data source is built (or the application calls `ReloadTypes`). This is a fact of the driver, not of Torpor: a migration that creates the type runs before the application's data source opens. Documented on `AsNativeEnum`.
 - **Restriction:** `In(...)` binds one parameter per value (ADR-0011). If it ever moves to `AddArray`/`InArrayPredicate`, a native enum needs the array type (`order_status[]`).
 - **Reading a native enum** is reading a string (`GetString`; observed with no mapping).
 
 ## Decision 3: `[Flags]`, nullable, components, duplicates
 
-- **`[Flags]` enums are integer only.** `AsString` or `AsNativeEnum` on a `[Flags]` enum is **TORP0064**. NHibernate stores `"A, B"` (observed), a format no other reader of the table expects, and a native enum holds one label.
+- **`[Flags]` enums are integer only.** `AsString` or `AsNativeEnum` on a `[Flags]` enum is **TORP0064** (so the first user's `[Flags]` columns need no call at all). NHibernate stores `"A, B"` (observed), a format no other reader of the table expects, and a native enum holds one label.
 - **Nullable enums** (`TEnum?`): NULL ↔ `null` through the existing nullable conversion; a non-nullable enum member reading NULL throws today's "Column … is NULL but … is not nullable".
 - **Enums inside components**: the same methods and rules; the generated type is shared with entity columns of the same enum and storage.
 - **Two members with the same value** (`Active = 1, Enabled = 1`) under `AsString`/`AsNativeEnum`: `ToProvider` cannot choose a name: **TORP0065**. Under integer storage they are one value, accepted.
@@ -105,22 +149,23 @@ The storage is **modelled as `MappedColumn.EnumStorage`** in the generator (kind
 ## Decision 4: an unknown value read from the database
 
 - **Every storage throws; none returns an undeclared value.** Entity hydration: `InvalidOperationException` generated inline, as the NULL-column error is: "Column status of orders holds 'Nope', which is not a member of Ordering.Domain.Orders.OrderStatus" (integer: "holds 7"; flags: "holds 12, which has bits OrderFlags does not declare"). DTO projections and other callers of `FromProvider`: `InvalidOperationException` naming the enum and the value.
-- **Deviation for integers:** NHibernate returns `(Status)99` silently (observed). An undeclared value means the database holds something the code does not know; carrying it into the domain makes every `switch` over the enum take a branch nobody wrote. A database that legitimately runs ahead of the code (a value added before the deployment) is Open question 3.
+- **Deviation for integers:** NHibernate returns `(Status)99` silently (observed). An undeclared value means the database holds something the code does not know; carrying it into the domain makes every `switch` over the enum take a branch nobody wrote. A database that legitimately runs ahead of the code (a value added before the deployment) is not tolerated either (Owner decision 3): the constraint of Decision 9 keeps the database inside the values the code declares, and a deployment adds the member to the code before it adds the value to the data.
 - A native enum cannot hold an undeclared label in the database, but it can hold one the C# enum lacks (a label added by a migration): the same error.
+- **Why a throw is enough, and where the constraint comes in.** The read is the last line of defence; the `CHECK` constraint (Decision 9) stops the bad value at the write, whoever the writer is. The two use the same list of values, both generated from the same enum.
 
 ## Decision 5: queries and projections
 
 - **Criteria** (`OrderColumns.Status`, typed `Column<Order, OrderStatus>`): `Eq(OrderStatus.Placed)` binds through the column's generated bind delegate: `'Placed'` for `AsString`, `'Placed'` with `DataTypeName = 'order_status'` for `AsNativeEnum`, `1` for integer (NHibernate binds the same values, observed: `Int32 1`, `String Closed`, `Byte 2`). `In(...)` binds one parameter per value (ADR-0011). **Ordering comparisons follow the storage**: `Lt`/`Gt`/`OrderBy` compare names alphabetically for text, the declared label order for a native enum, and numbers for integers; for a `[Flags]` enum the numeric comparison means nothing for flag sets. Documented on the descriptor, which is `Column<TEntity, TEnum>` (no `Like`, Decision 2).
-- **DTO projections** (`AliasToBean<T>`) read an enum member through `ValueConversions.Read<TEnum>`, which now finds the enum's registration (Decision 2), so an enum used by any entity mapping is projected with that storage, from any mapping assembly. An enum mapped with two storages in one factory is the existing two-registration case (`AmbiguousConversion`, `InvalidOperationException` at the read). An enum no entity maps falls back to `GetFieldValue<TEnum>` and fails in the driver (observed E2): Open question 4.
+- **DTO projections** (`AliasToBean<T>`) read an enum member through `ValueConversions.Read<TEnum>`, which now finds the enum's registration (Decision 2), so an enum used by any entity mapping is projected with that storage, from any mapping assembly. An enum mapped with two storages in one factory is the existing two-registration case (`AmbiguousConversion`, `InvalidOperationException` at the read). An enum no entity maps falls back to `GetFieldValue<TEnum>` and fails in the driver (observed E2): not built (Owner decision 4); the XML documentation of `AliasToBean` and the specification say so.
 - **Native SQL** returning entities (`AddEntity`) hydrates through the same generated reader; an enum value in a native SQL hole binds through the registration (a native enum with its database type, Decision 2).
 
 ## Decision 6 (related): members whose type no binder supports
 
-Today the generator reports nothing for a member whose type the provider cannot bind; the failure appears in the driver at the first write or read (observed for enums, E2). This ADR removes the commonest case: no enum reaches the binder raw any more. The general case (a struct value object without `ConvertedBy`, a provider-specific type) is not decided here: the generator does not know which provider a mapping will run on, so the check belongs where both are known. **Recommendation, Open question 5:** a provider declares the CLR types it binds (`DatabaseProvider.Binds(Type)` from a static set, no reflection), each generated shape lists its columns' provider types, and the factory build fails naming every unsupported column.
+Today the generator reports nothing for a member whose type the provider cannot bind; the failure appears in the driver at the first write or read (observed for enums, E2). This ADR removes the commonest case: no enum reaches the binder raw any more. The general case (a struct value object without `ConvertedBy`, a provider-specific type) is not decided here: the generator does not know which provider a mapping will run on, so the check belongs where both are known. **Not built (Owner decision 5).** The design stays here for a later ADR: a provider declares the CLR types it binds (`DatabaseProvider.Binds(Type)` from a static set, no reflection), each generated shape lists its columns' provider types, and the factory build fails naming every unsupported column.
 
 ## Decision 7: diagnostics
 
-Errors, category `Torpor.Mapping`, infrastructure generator. Ids continue after ADR-0019's (TORP0061–0063).
+Errors, category `Torpor.Mapping`, infrastructure generator. Ids continue after ADR-0019's (TORP0061–0063); TORP0072 onwards belong to the session contexts.
 
 | Id | Rule |
 |---|---|
@@ -128,19 +173,55 @@ Errors, category `Torpor.Mapping`, infrastructure generator. Ids continue after 
 | TORP0065 | `AsString` or `AsNativeEnum` on an enum with two members of the same value |
 | TORP0066 | Enum storage combined with `ConvertedBy`, or two different storage methods on one column (the same method twice stays TORP0013) |
 | TORP0067 | Integer storage of a `ulong`-backed enum (no PostgreSQL integer holds it) |
+| TORP0068 | The native type name is not an identifier, or `schema.identifier` (no quotes, white space, empty part or more than one dot) |
+| TORP0069 | A naming policy gives a member no name, or two members one name; or a custom name is empty or white space, or repeated |
+| TORP0070 | `Custom` names are incomplete (a member without a name, or named twice) or the lambda is not a chain of `names.Name(constantMember, "constant")` calls |
+| TORP0071 | A native enum label is longer than 63 bytes |
 
-TORP0002 (constant name), TORP0019 (empty name) and TORP0011 (invalid name, extended to the native type name: an identifier, optionally `schema.identifier`) apply to `AsNativeEnum`'s argument.
+TORP0002 (constant name) and TORP0019 (empty name) apply to `AsNativeEnum`'s type name. The earlier draft of this ADR extended TORP0011; that rule is the `Mapping` suffix of a mapping class name and does not fit, so TORP0068 is its own rule.
 
 ## Decision 8: implementation slices, in order, with their tests
 
 Each test first and seen failing; mutation checks per `tasks/lessons.md`.
 
-1. **Binding (`feat(sql)!`).** First a throwaway probe of `DataTypeName` with a schema-qualified and a mixed-case type name (Decision 2). `IParameterBinder.AddWithDatabaseType`/`AddNullWithDatabaseType`, `ParameterSink` forwarding, `NpgsqlParameterBinder` (the parameter's type, value and `DataTypeName` asserted), `KeyCollector` throws, the six test binders updated. PostgreSQL scenario (shared set, JIT and AOT): a raw command bound this way writes and filters a native enum column on a slim data source.
-2. **Generator (`feat(mapping)!`).** The extension methods; `MappedColumn.EnumStorage`/`DatabaseType`; the generated types (golden source for each storage, an `int`, a `byte` and a `long` enum, a nullable member, a component member, two `Status` enums of two namespaces in one assembly); the four emission points of Decision 2 (golden: the hydration call to `FromProviderOrThrow`; the native binding with `AddWithDatabaseType` in insert, update and the criteria delegate; the descriptor `Column<Order, OrderStatus>`, not `TextColumn`, for a string and a native storage); the `GeneratedEnumConversion` registration; the inline unknown-value errors; TORP0064–0067 and the extended TORP0011, one test each; a mapping with no storage call emits the integer type; emitted code compiles; incremental caching unchanged.
-3. **Runtime tests (fake database).** Insert, update and `Eq`/`In` bind `"Draft"`/`1`/typed native strings; hydration of each storage; an unknown text, an undeclared integer and undeclared flag bits throw naming column and value; nullable round trip; a projection reads an enum registered by a mapping; two mapping assemblies with the same storage of one enum register one claim and project; two storages (or a storage and a `ConvertedBy`) make the projection fail with the ambiguity message.
-4. **PostgreSQL scenarios, JIT and Native AOT.** A table with `status text`, `kind smallint`, `flags int`, `mood <native enum type>` in a schema-qualified table; round trip of each; criteria `Eq` and `In` (several values) on each; a native SQL hole binding a native enum value; a native enum type in a non-`public` schema (`billing.mood`) if slice 1's probe allowed it; a `'Nope'` row read throws the named error; a native label missing from the C# enum throws; a `[Flags]` combination round-trips. AOT: 0 IL warnings.
-5. **Sample and docs.** `OrderStatusConverter` is replaced by `.AsString()` only if the stored names stay the same (the sample stores `draft`/`placed`, lower case, so it keeps its converter until Open question 2 decides a naming policy); XML docs; spec paragraph; README status line.
-   Mutations: (1) drop the defined-value check → the undeclared-integer test fails; (2) bind a native enum without `DataTypeName` → the PostgreSQL native scenario fails with `42804`; (3) let `ProviderIsText` be true for an enum storage → the descriptor golden test fails; (4) register by converter type instead of storage identity → the two-assembly projection test fails.
+1. **Binding (`feat(sql)!`).** `IParameterBinder.AddWithDatabaseType`/`AddNullWithDatabaseType`, `ParameterSink` forwarding, `NpgsqlParameterBinder` (the parameter's type, value and `DataTypeName` asserted), `KeyCollector` throws, the test binders updated. PostgreSQL scenario (shared set, JIT and AOT): a raw command bound this way writes and filters a native enum column on a slim data source, in a schema-qualified type and a mixed-case type (the probe of Decision 2).
+2. **Runtime registration and DDL (`feat(conversion)!`).** `EnumConversion` and its nullable twin, `MappingCatalog.AddEnumConversion`, the registration identity (same key one claim; a different key, or a `ConvertedBy`, `AmbiguousConversion`); a native enum's entry binds with its database type; `EnumNaming`, `EnumNames<TEnum>` and the DSL extensions (compile-only); `EnumColumnDefinition`, `MappingCatalog.AddEnumColumn`, `MappingCatalog.EnumDdl(dialect)`, `SessionFactory.EnumDdl()`, `EnumDdlStatement` (Decision 9). Unit tests on a fake binder and a fake reader.
+3. **Generator (`feat(mapping)!`).** `MappedColumn.EnumStorage`; the naming algorithm (Decision 1b), tested in isolation with every row of its table; the generated types (golden source for each storage, an `int`, a `byte` and a `long` enum, a nullable member, a component member, two `Status` enums of two namespaces in one assembly, one enum stored two ways); the four emission points of Decision 2 (golden: the hydration call to `FromProviderOrThrow`; the native binding with `AddWithDatabaseType` in insert, update and the criteria delegate; the descriptor `Column<Order, OrderStatus>`, not `TextColumn`, for a string and a native storage); the `AddEnumConversion` and `AddEnumColumn` registrations; the inline unknown-value errors; TORP0064–0071, one test each; a mapping with no storage call emits the integer type; emitted code compiles; incremental caching unchanged; a refused input still compiles the rest.
+4. **Runtime tests (fake database, `test(mapping)`).** Insert, update and `Eq`/`In` bind `"Draft"`/`1`/typed native strings; hydration of each storage; an unknown text, an undeclared integer and undeclared flag bits throw naming column and value; nullable round trip; a projection reads an enum registered by a mapping; two mapping assemblies with the same storage of one enum register one claim and project; two storages (or a storage and a `ConvertedBy`) make the projection fail with the ambiguity message.
+5. **PostgreSQL scenarios, JIT and Native AOT.** A table with `status text`, `kind smallint`, `flags int`, `mood <native enum type>` in a schema-qualified table; round trip of each; criteria `Eq` and `In` (several values) on each; a native SQL hole binding a native enum value; a native enum type in a non-`public` schema; a `'Nope'` row read throws the named error; a native label missing from the C# enum throws; a `[Flags]` combination round-trips; **the emitted DDL is applied to the scenario's tables, an out-of-range insert by plain SQL fails with `23514`, and a valid one succeeds** (text, integer, flags, native). AOT: 0 IL warnings.
+6. **Sample and docs.** The sample's `OrderStatusConverter` (lower-case names, `draft`/`placed`) is replaced by `.AsString(EnumNaming.SnakeCase)`, with the stored values unchanged; XML docs; spec paragraph; README status line.
+
+Mutations: (1) drop the defined-value check → the undeclared-integer test fails; (2) bind a native enum without `DataTypeName` → the PostgreSQL native scenario fails with `42804`; (3) let `ProviderIsText` be true for an enum storage → the descriptor golden test fails; (4) register by converter type instead of storage key → the two-assembly projection test fails; (5) stop splitting an acronym (`HTTPError` as one word) → the naming test fails; (6) drop the flags mask from the constraint → the flags DDL scenario accepts an out-of-range value and fails.
+
+## Decision 9: the database constraint (Owner decision 3)
+
+**Torpor still runs no DDL and requires none.** It gives the application the text; the application's migration tool (or a hand-written migration) runs it, or ignores it. Reading an undeclared value throws either way (Decision 4).
+
+**What is emitted, per enum column, in the stored format:**
+
+| Storage | Statement |
+|---|---|
+| `AsString` | `ALTER TABLE "schema"."orders" ADD CONSTRAINT "orders_status_check" CHECK ("status" IN ('Draft', 'Placed'))` |
+| integer (a plain enum) | `... CHECK ("kind" IN (0, 1, 2))`: the distinct declared values, ascending |
+| integer (`[Flags]`) | `... CHECK (("flags" & ~7) = 0)`: the bitwise OR of every declared value is the mask |
+| `AsNativeEnum` | no constraint: the type enforces it. The statement is the type: `CREATE TYPE "billing"."order_status" AS ENUM ('Draft', 'Placed')` |
+
+- **NULL.** A nullable enum column is not made `NOT NULL`: a `CHECK` passes on NULL, so the constraint is the same for `TEnum` and `TEnum?`. NOT NULL is the table's business.
+- **Quoting.** Identifiers (schema, table, column, constraint, type) are quoted by the session's dialect (`ISqlDialect.QuoteIdentifier`); string values are single-quoted with `'` doubled. The syntax of the statements (`CREATE TYPE ... AS ENUM`, `~`, `&`) is PostgreSQL's, the only database Torpor targets.
+- **The constraint name is deterministic and within PostgreSQL's 63-byte limit.** `<table>_<column>_check`, where the table is the mapped table name without its schema. If that is more than 63 UTF-8 bytes, the generator shortens it to a prefix of `<table>_<column>` cut at a character boundary, then `_`, then eight hex digits of a stable hash of the full `<table>_<column>`, then `_check`, so the result is at most 63 bytes. The generator computes it; the runtime only quotes it. Two columns of one table have different names because column names are unique (TORP0006).
+- **Order.** A native `CREATE TYPE` comes before any statement that uses it; constraints follow, ordered by table, then name. The same native type named by several columns appears once; two columns that give one native type name different labels are an `InvalidOperationException` when the statements are read.
+- **A flags constraint needs no `IN` list** because the declared mask bounds the column; a `[Flags]` enum with no declared member has the mask `0` and allows only 0.
+
+**The API (small, public, no database needed):**
+
+- `EnumDdlStatement` (`Torpor.Mapping`): a record of `Kind` (`EnumDdlKind.CreateType` or `EnumDdlKind.AddCheckConstraint`), `Table` (the `TableName`, null for a type), `Name` (the constraint or type name, unquoted) and `Sql`.
+- `MappingCatalog.EnumDdl(ISqlDialect dialect)` returns every statement of the catalog, types first. A migration that cannot build a session factory (no connection yet) calls `TorporMappings.AddTo(catalog)` and then this.
+- `SessionFactory.EnumDdl()` returns the same for the factory's own dialect (`Provider.Dialect`).
+- Both read definitions the generated `AddTo` registers: `catalog.AddEnumColumn(EnumColumnDefinition.Text(...))`, `.Integer(...)`, `.Flags(...)` or `.Native(...)`. The definition holds the table, the column, the constraint name, and the values or labels, all computed at compile time.
+
+**Chosen over** a generated member of `<Stem>Columns` (that class describes criteria; the text depends on the dialect, which only the catalog or the factory knows, so a member there would need the dialect as a parameter and a second copy of the rule) and over a Torpor-run migration (Torpor runs no DDL).
+
+**Proved by** a PostgreSQL scenario (Decision 8, slice 5) that applies the emitted text to its tables, inserts an out-of-range value with plain SQL (`23514` for the constraint, `22P02` for a native label), and inserts a valid one.
 
 ## Deviations from NHibernate
 
@@ -152,18 +233,24 @@ Each test first and seen failing; mutation checks per `tasks/lessons.md`.
 | D4 | `[Flags]` as text stored `"A, B"` (observed) | Refused (TORP0064) | A format nobody else reads |
 | D5 | `byte` enum bound as `Byte` into `smallint` (observed) | Bound as `short` | Npgsql's type for `smallint`; same column |
 | D6 | Names parsed by `Enum.Parse` at run time | Generated `switch` | No metadata at run time, no allocation (measured) |
+| D7 | The stored name is the C# member name | A naming policy (default `PascalCase`), per-member names | Owner decision 2 |
+| D8 | No constraint on an enum column | The constraint text is generated and exposed (Decision 9) | Owner decision 3 |
 
 ## Consequences
 
 - Narrower than "just a converter": four generator emission points and one registration kind are enum-specific (Decision 2); the runtime gains `GeneratedEnumConversion` and the database-typed binding, nothing else.
 - An enum member works end to end without a hand-written converter, in every storage, under Native AOT; the first user writes `.AsString()` for its text columns and nothing for its `[Flags]` integers.
 - **Breaking:** `IParameterBinder` gains two required members (`KeyCollector` and the test binders change). An enum member mapped today without a converter changes from "fails at the driver" to "integer storage", which is a fix, not a break.
-- The hand-written converters of existing mappings keep working.
+- The hand-written converters of existing mappings keep working; the sample's lower-case converter becomes `.AsString(EnumNaming.SnakeCase)`.
+- **Breaking, also:** `MappingCatalog` gains `AddEnumConversion`, `AddEnumColumn` and `EnumDdl`, `SessionFactory` gains `EnumDdl`, and generated `AddTo` calls the first two: user assemblies are rebuilt, as every contract with generated code allows before 1.0.
+- A column whose names change (a different policy) changes the stored text: Torpor does not migrate data. The constraint text of the new policy is what a migration then needs.
 
-## Open questions (for the owner)
+## Resolved questions (owner, 2026-12-10)
 
-1. **Require an explicit storage** (a diagnostic when an enum column has neither a storage method nor a converter) instead of NHibernate's integer default. Forgetting `.AsString()` on a text column fails at the first write with `42804`, loudly but late. **Recommendation:** keep the integer default (parity). **Default:** integer.
-2. **A naming policy** (`AsString(EnumNaming.SnakeCase)`, or a per-member name). **Recommendation:** add the per-mapping policy when a model needs it (the sample's lower-case names would use it). **Default:** exact member names only.
-3. **Tolerating undeclared values** for databases that run ahead of the code. **Recommendation:** no; throw (Decision 4). **Default:** throw.
-4. **Projecting an enum that no entity maps** (no registered conversion). **Recommendation:** a projection-side default (integer, like the mapping default), generated by the projection generator. **Default:** not built; it fails in the driver as today, documented.
-5. **A factory-build check of unsupported member types** (Decision 6). **Recommendation:** build it as described. **Default:** not built in this ADR.
+| # | Question | Answer |
+|---|---|---|
+| 1 | Require an explicit storage? | No: integer by default (Owner decision 1) |
+| 2 | A naming policy? | Yes, configurable; PascalCase default; Custom per member (Owner decision 2, Decision 1b) |
+| 3 | Tolerate undeclared values? | No; throw, and provide the database constraint (Owner decision 3, Decisions 4 and 9) |
+| 4 | Project an enum no entity maps? | Not built; documented (Owner decision 4) |
+| 5 | Factory-build check of unsupported member types? | Not built in this ADR (Owner decision 5) |
