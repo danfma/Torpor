@@ -1,4 +1,5 @@
 using Torpor.Generators.Emission;
+using Torpor.Generators.Mapping.Enums;
 using static Torpor.Generators.Mapping.GeneratedCodeNames;
 
 namespace Torpor.Generators.Mapping.Emission;
@@ -24,6 +25,13 @@ internal static class ColumnBinding
     )
     {
         var add = $"sink.Add<{column.ProviderType}>";
+
+        if (column.Conversion?.Enum is { Kind: EnumStorageKind.Native } native)
+        {
+            WriteNative(code, column, value, ordinal, native.DatabaseType!);
+
+            return;
+        }
 
         switch (column.NullHandling)
         {
@@ -56,10 +64,42 @@ internal static class ColumnBinding
         }
     }
 
+    /// <summary>A native enum binds its label with the database type, and a NULL as the typed NULL of that type.</summary>
+    private static void WriteNative(
+        CodeWriter code,
+        MappedColumn column,
+        string value,
+        int ordinal,
+        string databaseType
+    )
+    {
+        var type = GeneratedSyntax.Literal(databaseType);
+
+        if (column.NullHandling != NullHandling.ReadAsNull)
+        {
+            code.Line($"sink.AddWithDatabaseType({Provided(column, value)}, {type});");
+
+            return;
+        }
+
+        var local = "value" + ordinal;
+
+        code.Open($"if ({value} is {{ }} {local})");
+        code.Line($"sink.AddWithDatabaseType({Provided(column, local)}, {type});");
+        code.Close();
+        code.Open("else");
+        code.Line($"sink.AddNullWithDatabaseType({type});");
+        code.Close();
+    }
+
     private static string Provided(MappedColumn column, string value) =>
-        column.Conversion is { } conversion
-            ? $"{ToProvider}<{conversion.Converter}, {conversion.Domain}, {conversion.Provider}>({value})"
-            : value;
+        column.Conversion switch
+        {
+            { Enum: not null } conversion => $"{conversion.Converter}.ToProvider({value})",
+            { } conversion =>
+                $"{ToProvider}<{conversion.Converter}, {conversion.Domain}, {conversion.Provider}>({value})",
+            _ => value,
+        };
 
     private static string NullFieldError(MappedColumn column, string table)
     {

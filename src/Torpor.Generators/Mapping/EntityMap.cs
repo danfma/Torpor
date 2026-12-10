@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Torpor.Generators.Mapping.Enums;
 using Torpor.Generators.Pipeline;
 using Torpor.Layout;
 
@@ -128,7 +129,8 @@ internal sealed record EntityMap(
             Identity.FieldType,
             QualifiedSnapshotType,
             EquatableArray.From(ValueConversions),
-            EquatableArray.From(ComponentTypes)
+            EquatableArray.From(ComponentTypes),
+            EquatableArray.From(EnumColumns)
         );
 
     /// <summary>The mapping with its namespace, unique per compilation.</summary>
@@ -148,8 +150,23 @@ internal sealed record EntityMap(
                 conversion.Registration,
                 conversion.Domain,
                 conversion.Provider,
-                conversion.Converter
+                conversion.Converter,
+                conversion.Enum?.StorageKey,
+                conversion.Enum?.DatabaseType
             ))
+            .Distinct();
+
+    /// <summary>The distinct enum storages of this mapping's columns, each of which has a generated converter.</summary>
+    public IEnumerable<EnumStorage> EnumStorages =>
+        Columns.Select(column => column.Conversion?.Enum).OfType<EnumStorage>().Distinct();
+
+    /// <summary>The enum columns of this mapping, as the DDL registration of <c>AddTo</c> needs them (ADR-0021, Decision 9).</summary>
+    public IEnumerable<EnumColumnEntry> EnumColumns =>
+        Columns
+            .Where(column => column.Conversion?.Enum is not null)
+            .Select(column =>
+                EnumColumnEntry.Of(Table, column.ColumnName, column.Conversion!.Enum!)
+            )
             .Distinct();
 
     /// <summary>The component types of this mapping, each once, never a provider type.</summary>
@@ -474,7 +491,8 @@ internal sealed record ColumnConversion(
     string Converter,
     string Domain,
     string Provider,
-    DomainRegistration Registration
+    DomainRegistration Registration,
+    EnumStorage? Enum = null
 );
 
 /// <summary>How <c>AddTo</c> registers a converter's domain type (ADR-0006, Decision 5).</summary>
@@ -491,6 +509,9 @@ internal enum DomainRegistration
 
     /// <summary>A reference type: <c>MappingCatalog.AddClassConversion</c>.</summary>
     Class,
+
+    /// <summary>An enum stored by the generator (ADR-0021): <c>AddEnumConversion</c> or <c>AddNativeEnumConversion</c>, claimed by its storage key.</summary>
+    Enum,
 }
 
 /// <summary>
@@ -501,7 +522,9 @@ internal sealed record ValueConversionEntry(
     DomainRegistration Registration,
     string Domain,
     string Provider,
-    string Converter
+    string Converter,
+    string? StorageKey = null,
+    string? DatabaseType = null
 );
 
 /// <summary>
@@ -520,7 +543,8 @@ internal sealed record RegistryEntry(
     string Id,
     string Snapshot,
     EquatableArray<ValueConversionEntry> ValueConversions,
-    EquatableArray<string> ComponentTypes
+    EquatableArray<string> ComponentTypes,
+    EquatableArray<EnumColumnEntry> EnumColumns
 );
 
 /// <summary>

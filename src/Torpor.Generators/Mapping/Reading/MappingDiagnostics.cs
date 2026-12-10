@@ -461,4 +461,76 @@ internal static class MappingDiagnostics
         DiagnosticSeverity.Error,
         isEnabledByDefault: true
     );
+
+    public static readonly DiagnosticDescriptor FlagsAsText = new(
+        "TORP0064",
+        "A [Flags] enum cannot be stored as text or as a native enum",
+        "'{0}' is a [Flags] enum, so '{1}' cannot store it: a combination of flags is one integer. Store it as an integer (the default).",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor SameValueMembers = new(
+        "TORP0065",
+        "Two enum members have the same value",
+        "'{0}' has members that share one value ({1}), so '{2}' cannot choose a name for it. Store it as an integer, or give the members distinct values.",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor ConflictingEnumStorage = new(
+        "TORP0066",
+        "The enum storage is declared twice",
+        "{0} declares how its value is stored more than once: use one of AsInteger, AsString, AsNativeEnum or ConvertedBy",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor UnsignedLongEnum = new(
+        "TORP0067",
+        "A ulong enum has no integer storage",
+        "'{0}' is backed by ulong, which no PostgreSQL integer holds. Store it as text with AsString, or give it a smaller underlying type.",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor InvalidNativeTypeName = new(
+        "TORP0068",
+        "Invalid native enum type name",
+        "'{0}' is not a native enum type name: use an unquoted identifier or schema.identifier, with no white space or quotes",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor UnusableEnumName = new(
+        "TORP0069",
+        "An enum member name cannot be used",
+        "'{0}' stores {1}; every member needs one non-empty name, unique among the members",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor UnreadableEnumNames = new(
+        "TORP0070",
+        "The custom enum names cannot be read",
+        "The custom names are not usable: {0}",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor LongNativeLabel = new(
+        "TORP0071",
+        "A native enum label is too long",
+        "'{0}' would store the label '{1}' in a native enum, and PostgreSQL limits a label to 63 bytes",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
 }

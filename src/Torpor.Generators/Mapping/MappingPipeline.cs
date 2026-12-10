@@ -1,8 +1,10 @@
 using System;
+using System.Collections.Immutable;
 using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Torpor.Generators.Mapping.Emission;
+using Torpor.Generators.Mapping.Enums;
 using Torpor.Generators.Mapping.Reading;
 using Torpor.Generators.Pipeline;
 
@@ -28,6 +30,9 @@ internal static class MappingPipeline
 
     /// <summary>Tracking name of the diagnostics paired with the compilation; used by caching tests.</summary>
     public const string DiagnosticStep = "Diagnostics";
+
+    /// <summary>Tracking name of the distinct enum storages of the compilation; used by caching tests.</summary>
+    public const string EnumStorageStep = "EnumStorages";
 
     /// <summary>Tracking name of the entities mapped more than once (TORP0023); used by caching tests.</summary>
     public const string DuplicateStep = "DuplicateMappings";
@@ -75,6 +80,18 @@ internal static class MappingPipeline
             .WithTrackingName(ResolveStep);
 
         context.RegisterSourceOutput(results, Produce);
+
+        // One converter per distinct storage of the whole compilation, however many columns use it.
+        var storages = results
+            .Where(static result => result.Map is not null)
+            .SelectMany(static (result, _) => result.Map!.EnumStorages.ToImmutableArray())
+            .Collect()
+            .SelectMany(static (all, _) => all.Distinct().ToImmutableArray())
+            .WithTrackingName(EnumStorageStep);
+
+        context.RegisterSourceOutput(storages, static (production, storage) =>
+            production.AddSource(storage.HintName, EnumConverterEmitter.Emit(storage))
+        );
 
         // Diagnostics need the compilation to find their syntax tree, so only mappings that have
         // some are combined with it; the rest never re-run on an unrelated edit.

@@ -5,6 +5,7 @@ using System.Threading;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Torpor.Generators.Mapping.Enums;
 using Torpor.Generators.Pipeline;
 using Torpor.Layout;
 
@@ -30,6 +31,7 @@ internal sealed class MappingReader
     private readonly INamedTypeSymbol? _equatable;
     private readonly GeneratedMemberNames _memberNames;
     private readonly CancellationToken _cancellation;
+    private readonly EnumStorageReader _enums;
     private readonly List<PipelineDiagnostic> _diagnostics = [];
     private readonly List<MemberMap> _members = [];
     private readonly List<CollectionMap> _collections = [];
@@ -46,6 +48,7 @@ internal sealed class MappingReader
         SemanticModel model,
         INamedTypeSymbol entity,
         string typeStem,
+        string? assemblyName,
         CancellationToken cancellation
     )
     {
@@ -54,6 +57,13 @@ internal sealed class MappingReader
         _equatable = model.Compilation.GetTypeByMetadataName(EquatableMetadataName);
         _memberNames = new GeneratedMemberNames(typeStem);
         _cancellation = cancellation;
+
+        _enums = new EnumStorageReader(
+            model,
+            GeneratedCodeNames.NamespaceOf(assemblyName),
+            (descriptor, node, arguments) => Report(descriptor, node, arguments),
+            cancellation
+        );
     }
 
     private bool HasBlockingDiagnostics => _blockingCount > 0;
@@ -465,7 +475,7 @@ internal sealed class MappingReader
             RequireUnboxedComparison(read.FieldType, root.Call);
         }
 
-        var settings = ReadModifiers(modifiers, read, allowDeclaredOn: true);
+        var settings = ReadModifiers(modifiers, read, allowDeclaredOn: true, root.Call);
         var columnName = settings.Column
             ?? (kind == MemberKind.Tenant ? "tenant_id" : ColumnNaming.ColumnName(read.Name));
         var column = Column(read, columnName, settings);
@@ -543,7 +553,7 @@ internal sealed class MappingReader
         RequireVisible(id, root.Call);
         RequireKnownNullability(written, root.Call);
 
-        var settings = ReadModifiers(modifiers, written, allowDeclaredOn: false);
+        var settings = ReadModifiers(modifiers, written, allowDeclaredOn: false, root.Call);
 
         if (LazyRefOf(root.Call, written.Name, target, id) is not { } lazyRef)
         {
@@ -1016,7 +1026,7 @@ internal sealed class MappingReader
         RequireVisible(target.FieldType, root.Call);
         RequireKnownNullability(target, root.Call);
 
-        var settings = ReadModifiers(chain.Modifiers, target, allowDeclaredOn: false);
+        var settings = ReadModifiers(chain.Modifiers, target, allowDeclaredOn: false, root.Call);
         var columnName = settings.Column ?? ColumnNaming.ColumnName(ownerName + target.Name);
 
         return Column(target, columnName, settings);
@@ -1176,14 +1186,96 @@ internal sealed class MappingReader
     private ColumnSettings ReadModifiers(
         IReadOnlyList<DslCall> modifiers,
         FieldTarget target,
-        bool allowDeclaredOn
+        bool allowDeclaredOn,
+        SyntaxNode at
     )
     {
         ReportRepeatedSettings(modifiers);
 
-        return modifiers.Aggregate(ColumnSettings.Defaults, (settings, modifier) =>
+        var settings = modifiers.Aggregate(ColumnSettings.Defaults, (settings, modifier) =>
             ApplyModifier(settings, modifier, target, allowDeclaredOn)
         );
+
+        return WithEnumDefault(settings, target, at);
+    }
+
+    /// <summary>
+    /// An enum column that names no storage and no converter is stored as an integer (ADR-0021,
+    /// NHibernate's default). A column whose storage call was refused is not given one on top.
+    /// </summary>
+    private ColumnSettings WithEnumDefault(
+        ColumnSettings settings,
+        FieldTarget target,
+        SyntaxNode at
+    )
+    {
+        if (
+            settings.Conversion is not null
+            || settings.StorageMethod is not null
+            || EnumStorageReader.EnumOf(target.FieldType) is not { } enumType
+        )
+        {
+            return settings;
+        }
+
+        return _enums.Default(enumType, at) is { } conversion
+            ? WithEnumConversion(settings, conversion, enumType)
+            : settings;
+    }
+
+    private static ColumnSettings WithEnumConversion(
+        ColumnSettings settings,
+        ColumnConversion conversion,
+        INamedTypeSymbol enumType
+    ) =>
+        settings with
+        {
+            Conversion = conversion,
+            ProviderGetter = conversion.Provider switch
+            {
+                "short" => TypedGetter.Int16,
+                "int" => TypedGetter.Int32,
+                "long" => TypedGetter.Int64,
+                _ => TypedGetter.String,
+            },
+            ValueIsPublic = PublicType(enumType),
+            ProviderIsText = false,
+        };
+
+    private ColumnSettings EnumStored(ColumnSettings settings, DslCall modifier, FieldTarget target)
+    {
+        var (call, method) = modifier;
+
+        if (EnumStorageReader.EnumOf(target.FieldType) is not { } enumType)
+        {
+            Report(MappingDiagnostics.UnsupportedStatement, call, call.ToString());
+
+            return settings;
+        }
+
+        if (settings.StorageMethod is { } previous)
+        {
+            // The same method twice is TORP0013's; a different one is a second storage.
+            if (previous != method.Name)
+            {
+                Report(MappingDiagnostics.ConflictingEnumStorage, call, target.Description);
+            }
+
+            return settings;
+        }
+
+        var marked = settings with { StorageMethod = method.Name };
+
+        if (settings.Conversion is not null)
+        {
+            Report(MappingDiagnostics.ConflictingEnumStorage, call, target.Description);
+
+            return marked;
+        }
+
+        return _enums.Read(call, method, enumType) is { } conversion
+            ? WithEnumConversion(marked, conversion, enumType)
+            : marked;
     }
 
     private void ReportRepeatedSettings(IReadOnlyList<DslCall> modifiers)
@@ -1215,6 +1307,11 @@ internal sealed class MappingReader
             case TorporNames.ConvertedBy:
                 return Converted(settings, modifier, target);
 
+            case EnumStorageReader.AsInteger:
+            case EnumStorageReader.AsString:
+            case EnumStorageReader.AsNativeEnum:
+                return EnumStored(settings, modifier, target);
+
             case TorporNames.DeclaredOn when allowDeclaredOn:
                 return settings with
                 {
@@ -1234,6 +1331,13 @@ internal sealed class MappingReader
         FieldTarget target
     )
     {
+        if (settings.StorageMethod is not null)
+        {
+            Report(MappingDiagnostics.ConflictingEnumStorage, convertedBy.Call, target.Description);
+
+            return settings;
+        }
+
         var (converter, domain, provider) = ConversionTypesOf(convertedBy, target.FieldType);
 
         RequireVisible(converter, convertedBy.Call);
@@ -1785,7 +1889,13 @@ internal sealed class MappingReader
         // An invalid mapping name is reported before any member is named, so the fallback stem
         // never reaches generated code.
         var typeStem = EntityMap.TypeStemOf(mapping.Name) ?? mapping.Name;
-        var reader = new MappingReader(context.SemanticModel, entity, typeStem, cancellation);
+        var reader = new MappingReader(
+            context.SemanticModel,
+            entity,
+            typeStem,
+            context.SemanticModel.Compilation.AssemblyName,
+            cancellation
+        );
 
         return reader.ReadMapping(declaration, mapping);
     }
@@ -1935,7 +2045,8 @@ internal sealed class MappingReader
         TypedGetter? ProviderGetter,
         string? DeclaringType,
         bool? ValueIsPublic,
-        bool? ProviderIsText
+        bool? ProviderIsText,
+        string? StorageMethod = null
     )
     {
         public static ColumnSettings Defaults { get; } = new(null, null, null, null, null, null);

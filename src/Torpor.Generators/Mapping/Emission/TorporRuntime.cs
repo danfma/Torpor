@@ -9,6 +9,8 @@ internal static class TorporRuntime
     public const string MappingMismatchException =
         "global::Torpor.Mapping.MappingMismatchException";
 
+    public const string EnumColumnDefinition = "global::Torpor.Mapping.EnumColumnDefinition";
+
     public const string ValueConverter = "global::Torpor.Conversion.IValueConverter";
 
     /// <summary>The generic runtime contract; generated code closes it with three type arguments.</summary>

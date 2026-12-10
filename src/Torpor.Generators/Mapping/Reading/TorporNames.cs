@@ -97,6 +97,10 @@ internal static class TorporNames
         type.MetadataName == "NullableColumnConversion"
         && IsMappingNamespace(type.ContainingNamespace);
 
+    /// <summary>The static class of the <c>AsInteger</c>, <c>AsString</c> and <c>AsNativeEnum</c> extensions for enum columns.</summary>
+    public static bool IsEnumColumnMapping(INamedTypeSymbol type) =>
+        type.MetadataName == "EnumColumnMapping" && IsMappingNamespace(type.ContainingNamespace);
+
     public static bool IsVersionMapping(INamedTypeSymbol type) =>
         IsMappingType(type, "VersionMapping`1");
 
@@ -111,6 +115,7 @@ internal static class TorporNames
         IsColumnMapping(type)
         || IsVersionMapping(type)
         || IsNullableColumnConversion(type)
+        || IsEnumColumnMapping(type)
         || IsReferenceMapping(type)
         || IsOneToManyMapping(type);
 
