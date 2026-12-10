@@ -19,13 +19,20 @@ namespace Torpor.Sessions.Locking;
 /// <remarks>
 /// <para>
 /// It remembers nothing: the entity ends as an entity loaded at the new version, so a later flush
-/// of a column change is an ordinary checked update, which increments again, and two calls
-/// increment twice. A stale row (no row answered) throws and leaves the entity as it was.
+/// of a column change is an ordinary checked update. With a counter that update increments again,
+/// and two calls increment twice. With <c>xmin</c> the version is the id of the writing
+/// transaction, so a later write of the same transaction returns the same value and the version
+/// stays equal within it. A stale row (no row answered) throws and leaves the entity as it was.
 /// </para>
 /// <para>
 /// Like <see cref="PessimisticLocks"/> it is a value created per call from the session's own parts,
 /// follows the same <see cref="LockTransactionRule"/> and runs its statement through
-/// <see cref="QueryCommand"/>, so a failed driver call tells the user's transaction.
+/// <see cref="QueryCommand"/>. Each class of failure has one owner. A failed driver call tells the
+/// user's transaction through the <see cref="QueryCommand"/> reaction, as for every statement. What
+/// happens after the statement returned (the outcome cannot be taken, a stale row) is told here,
+/// around <see cref="EntityTracker{TEntity}.AcceptIncrement"/> alone. A failure before the driver
+/// call (preparing, opening the connection, a cancelled token) is a usage error and tells nothing:
+/// nothing was sent.
 /// </para>
 /// </remarks>
 internal readonly struct ExplicitVersionIncrement
@@ -101,17 +108,10 @@ internal readonly struct ExplicitVersionIncrement
 
         var tracked = TrackedBy(tracker, id);
 
-        if (
-            tracked is null
-            || !LockTargets.NeedsStatement(tracker, tracked, LockTargets.ForceAdvice, out var index)
-        )
+        if (tracked is null || !Admits(tracker, tracked, out var index))
         {
             return new ValueTask<TEntity?>(tracked);
         }
-
-        // Usage errors, so they throw from the call itself.
-        tracker.EnsureIdentifierUnaltered(index);
-        _connection.Guard.ThrowIfReading();
 
         return IncrementedAsync(tracker, tracked, index, cancellationToken);
     }
@@ -153,14 +153,10 @@ internal readonly struct ExplicitVersionIncrement
 
         RequireVersion(tracker);
 
-        if (!LockTargets.NeedsStatement(tracker, entity, LockTargets.ForceAdvice, out var index))
+        if (!Admits(tracker, entity, out var index))
         {
             return ValueTask.CompletedTask;
         }
-
-        // Usage errors, so they throw from the call itself.
-        tracker.EnsureIdentifierUnaltered(index);
-        _connection.Guard.ThrowIfReading();
 
         return IncrementAsync(tracker, index, cancellationToken);
     }
@@ -168,26 +164,15 @@ internal readonly struct ExplicitVersionIncrement
     private void Increment<TEntity>(EntityTracker<TEntity> tracker, TEntity entity)
         where TEntity : class
     {
-        if (!LockTargets.NeedsStatement(tracker, entity, LockTargets.ForceAdvice, out var index))
+        if (!Admits(tracker, entity, out var index))
         {
             return;
         }
 
-        tracker.EnsureIdentifierUnaltered(index);
-        _connection.Guard.ThrowIfReading();
-
         var statement = Statement(tracker, index);
+        var outcome = Executed(statement, tracker.HasGeneratedVersion);
 
-        try
-        {
-            tracker.AcceptIncrement(index, Executed(statement, tracker.HasGeneratedVersion));
-        }
-        catch
-        {
-            Rule.FailTransactionOfFailedStatement();
-
-            throw;
-        }
+        Accept(tracker, index, outcome);
     }
 
     private async ValueTask<TEntity?> IncrementedAsync<TEntity>(
@@ -212,20 +197,52 @@ internal readonly struct ExplicitVersionIncrement
     {
         var statement = Statement(tracker, index);
 
+        var outcome = await ExecutedAsync(statement, tracker.HasGeneratedVersion, cancellationToken)
+            .ConfigureAwait(false);
+
+        Accept(tracker, index, outcome);
+    }
+
+    /// <summary>
+    /// The checks that come before any statement, in their one order, so no entry point can skip
+    /// one: the instance must be a loaded entity (a new one needs no statement), its identifier must
+    /// be the one it is tracked under, and no other statement of the session may be reading. All are
+    /// usage errors, so the async twins throw them from the call itself.
+    /// </summary>
+    /// <returns><see langword="true"/> when a statement is to be sent for the entry at <paramref name="index"/>.</returns>
+    private bool Admits<TEntity>(EntityTracker<TEntity> tracker, TEntity entity, out int index)
+        where TEntity : class
+    {
+        if (!LockTargets.IsLoaded(tracker, entity, LockTargets.ForceAdvice, out index))
+        {
+            return false;
+        }
+
+        tracker.EnsureIdentifierUnaltered(index);
+        _connection.Guard.ThrowIfReading();
+
+        return true;
+    }
+
+    /// <summary>
+    /// Takes the outcome of a statement that returned. Whatever it throws (the stale rule, a
+    /// contract violation) comes after the statement ran, which may have written, so the user's
+    /// transaction is told.
+    /// </summary>
+    private void Accept<TEntity>(
+        EntityTracker<TEntity> tracker,
+        int index,
+        IncrementOutcome outcome
+    )
+        where TEntity : class
+    {
         try
         {
-            var outcome = await ExecutedAsync(
-                    statement,
-                    tracker.HasGeneratedVersion,
-                    cancellationToken
-                )
-                .ConfigureAwait(false);
-
             tracker.AcceptIncrement(index, outcome);
         }
         catch
         {
-            Rule.FailTransactionOfFailedStatement();
+            Rule.FailTransaction();
 
             throw;
         }
@@ -245,31 +262,42 @@ internal readonly struct ExplicitVersionIncrement
     }
 
     /// <summary>Runs the statement the way its kind of version answers: a generated version is read, a counter's rows are counted.</summary>
-    private static IncrementOutcome Executed(QueryCommand statement, bool generated) =>
-        generated
-            ? IncrementOutcome.ByVersion(
-                statement.Read<uint?, ForcedVersionRow>(default, CommandBehavior.SingleRow)
-            )
-            : IncrementOutcome.ByRows(statement.ExecuteNonQuery());
+    private static IncrementOutcome Executed(QueryCommand statement, bool generated)
+    {
+        if (generated)
+        {
+            return statement.Read<IncrementOutcome, ForcedVersionRow>(
+                default,
+                CommandBehavior.SingleRow
+            );
+        }
+
+        return IncrementOutcome.ByRows(statement.ExecuteNonQuery());
+    }
 
     private static async ValueTask<IncrementOutcome> ExecutedAsync(
         QueryCommand statement,
         bool generated,
         CancellationToken cancellationToken
-    ) =>
-        generated
-            ? IncrementOutcome.ByVersion(
-                await statement
-                    .ReadAsync<uint?, ForcedVersionRow>(
-                        default,
-                        CommandBehavior.SingleRow,
-                        cancellationToken
-                    )
-                    .ConfigureAwait(false)
-            )
-            : IncrementOutcome.ByRows(
-                await statement.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false)
-            );
+    )
+    {
+        if (generated)
+        {
+            return await statement
+                .ReadAsync<IncrementOutcome, ForcedVersionRow>(
+                    default,
+                    CommandBehavior.SingleRow,
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
+        }
+
+        var affected = await statement
+            .ExecuteNonQueryAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        return IncrementOutcome.ByRows(affected);
+    }
 
     /// <summary>Finds the instance the session tracks under an identifier: a miss is refused, a removed entity is <see langword="null"/>.</summary>
     /// <exception cref="InvalidOperationException">The session does not track the identifier.</exception>

@@ -1,32 +1,29 @@
-using System;
 using System.Data.Common;
 using Torpor.Sessions.Queries;
+using Torpor.Sessions.Tracking;
 
 namespace Torpor.Sessions.Locking;
 
 /// <summary>
 /// The materializer of the statement of <see cref="LockMode.Force"/> over a version the database
 /// generates (ADR-0020, Amendment 4): the version the update returned. An update that matched no row
-/// returns none, which is how a stale entity shows. It reads the one field and stops at the first row.
+/// returns none, which is how a stale entity shows. It reads the one field and stops at the first
+/// row. It judges nothing: a statement without the version column is reported as such, and the
+/// tracker, which owns the outcome, refuses it.
 /// </summary>
-internal struct ForcedVersionRow : IMaterializer<uint?>
+internal struct ForcedVersionRow : IMaterializer<IncrementOutcome>
 {
+    private bool _hasVersionColumn;
     private uint? _version;
 
-    /// <summary>Gets the version the row held, or <see langword="null"/> when no row answered.</summary>
-    public readonly uint? Result => _version;
+    /// <summary>Gets what the statement returned.</summary>
+    public readonly IncrementOutcome Result =>
+        _hasVersionColumn
+            ? IncrementOutcome.ByVersion(_version)
+            : IncrementOutcome.WithoutVersionColumn();
 
-    /// <summary>Checks the statement returns one field, as the dialect must render it (ADR-0016).</summary>
-    /// <exception cref="InvalidOperationException">The statement returns no version: the dialect did not render the <c>RETURNING</c> list.</exception>
-    public readonly void Begin(DbDataReader reader)
-    {
-        if (reader.FieldCount != 1)
-        {
-            throw new InvalidOperationException(
-                "LockMode.Force returned no generated version, so the entity cannot learn the new one. The dialect must render the RETURNING list of the statement (ADR-0016)."
-            );
-        }
-    }
+    /// <summary>Notes whether the statement returns one field, as the dialect must render it (ADR-0016).</summary>
+    public void Begin(DbDataReader reader) => _hasVersionColumn = reader.FieldCount == 1;
 
     /// <summary>
     /// Takes the version of the one returned row. A generated version is read as <see cref="uint"/>,
@@ -36,7 +33,10 @@ internal struct ForcedVersionRow : IMaterializer<uint?>
     /// <returns><see langword="false"/>: one row is all the statement can return.</returns>
     public bool Take(DbDataReader reader)
     {
-        _version = reader.GetFieldValue<uint>(0);
+        if (_hasVersionColumn)
+        {
+            _version = reader.GetFieldValue<uint>(0);
+        }
 
         return false;
     }

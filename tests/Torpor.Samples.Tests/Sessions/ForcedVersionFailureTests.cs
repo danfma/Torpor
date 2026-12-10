@@ -1,8 +1,10 @@
 using System;
+using System.Threading;
 using System.Threading.Tasks;
 using Ordering.Domain.Orders;
 using Torpor.Npgsql.Scenarios.RowVersions;
 using Torpor.Samples.Tests.Orders;
+using Torpor.Samples.Tests.Sessions.Fakes;
 using Torpor.Sessions;
 using Torpor.Testing.Publishing.RowVersions;
 using Torpor.Testing.Sessions;
@@ -154,6 +156,73 @@ public sealed class ForcedVersionFailureTests
             .Throws<InvalidOperationException>();
 
         await transaction.Commit(api);
+    }
+
+    /// <summary>
+    /// A token cancelled while the statement is prepared fails before anything is sent, outside the
+    /// driver call: the transaction is not told, and the session goes on (ADR-0006, Decision 10).
+    /// </summary>
+    [Test]
+    public async Task ACancellationDuringPreparationLeavesAnOwnedTransactionUsable()
+    {
+        var scenario = new SessionScenario(SessionDeleteReentrancyTests.RegisterHookedOrders);
+        await using var session = scenario.Factory.OpenSession();
+        await using var transaction = await session.BeginTransactionAsync();
+
+        scenario.Database.ReturnsRow(OrderRows.Columns(Id, "draft", "fragile", null));
+
+        var order = (await session.GetAsync<Order, OrderId>(OrderId.From(Id)))!;
+
+        await CancelledWhilePrepared(session, order);
+
+        await Assert.That(scenario.Database.Commands).Count().IsEqualTo(1);
+        await Assert.That(order.Version).IsEqualTo(3);
+
+        await session.LockAsync(order, LockMode.Force);
+
+        await Assert.That(order.Version).IsEqualTo(4);
+
+        await transaction.CommitAsync();
+    }
+
+    [Test]
+    public async Task ACancellationDuringPreparationLeavesASuppliedSessionUsable()
+    {
+        var scenario = new SessionScenario(SessionDeleteReentrancyTests.RegisterHookedOrders);
+        var (session, _) = OpenSupplied(scenario);
+
+        await using var disposable = session;
+
+        scenario.Database.ReturnsRow(OrderRows.Columns(Id, "draft", "fragile", null));
+
+        var order = (await session.GetAsync<Order, OrderId>(OrderId.From(Id)))!;
+
+        await CancelledWhilePrepared(session, order);
+
+        await Assert.That(scenario.Database.Commands).Count().IsEqualTo(1);
+        await Assert.That(order.Version).IsEqualTo(3);
+
+        await session.LockAsync(order, LockMode.Force);
+
+        await Assert.That(order.Version).IsEqualTo(4);
+    }
+
+    private static async Task CancelledWhilePrepared(ISession session, Order order)
+    {
+        using var source = new CancellationTokenSource();
+
+        HookedOrderPersistence.DuringBindUpdate = source.Cancel;
+
+        try
+        {
+            await Assert
+                .That(async () => await session.LockAsync(order, LockMode.Force, source.Token))
+                .Throws<OperationCanceledException>();
+        }
+        finally
+        {
+            HookedOrderPersistence.DuringBindUpdate = null;
+        }
     }
 
     private static async Task AssertDiscarded(ISession session, SessionApi api) =>

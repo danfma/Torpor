@@ -28,18 +28,12 @@ internal readonly struct LockTransactionRule(IUserTransactionSource transactions
     }
 
     /// <summary>
-    /// Fails the user's transaction because a lock found a stale entity (ADR-0020, Decision 7):
-    /// nothing was written, but the session holds an instance it knows is stale, so the unit of work
-    /// restarts as after a stale write (rollback-only, or the discard of a supplied session). Does
-    /// nothing outside a user transaction.
+    /// Fails the user's transaction (rollback-only, or the discard of a supplied session), for one of
+    /// two reasons. A lock found a stale entity (ADR-0020, Decision 7): nothing was written, but the
+    /// session holds an instance it knows is stale, so the unit of work restarts as after a stale
+    /// write. Or the statement of <see cref="LockMode.Force"/> ran and its outcome cannot be taken
+    /// (Amendment 4): it may have written, so the unit of work cannot go on. A failure before the
+    /// statement ran is a usage error and does not call it. Does nothing outside a user transaction.
     /// </summary>
-    public void FailTransactionOfStaleRow() => transactions.Current?.FailedInside();
-
-    /// <summary>
-    /// Fails the user's transaction because a statement failed after it started (ADR-0020,
-    /// Amendment 4): the statement may have written, so the unit of work cannot go on, whatever the
-    /// failure was (rollback-only, or the discard of a supplied session). Does nothing outside a user
-    /// transaction. A failure before the statement ran is a usage error and does not call it.
-    /// </summary>
-    public void FailTransactionOfFailedStatement() => transactions.Current?.FailedInside();
+    public void FailTransaction() => transactions.Current?.FailedInside();
 }

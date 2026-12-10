@@ -19,9 +19,9 @@ internal static class LockTargets
         "Get it in this session with LockMode.Upgrade, then Lock(entity, LockMode.Force).";
 
     /// <summary>
-    /// Tells whether locking an instance sends a statement, and finds its entry: a loaded entity
-    /// does; one added and not flushed does not, because its row does not exist yet and its
-    /// <c>INSERT</c> will hold the row's lock until the transaction ends.
+    /// Tells whether an instance is a loaded entity, and finds its entry. Locking a loaded one sends
+    /// a statement; locking one added and not flushed does not, because its row does not exist yet and
+    /// its <c>INSERT</c> will hold the row's lock until the transaction ends.
     /// </summary>
     /// <param name="tracker">The session's tracker of the entity.</param>
     /// <param name="entity">The instance.</param>
@@ -29,7 +29,7 @@ internal static class LockTargets
     /// <param name="index">The entry; meaningful when the instance is loaded.</param>
     /// <returns><see langword="true"/> for a loaded entity, <see langword="false"/> for a new one.</returns>
     /// <exception cref="InvalidOperationException">The instance is not tracked by this session, or is marked for deletion.</exception>
-    public static bool NeedsStatement<TEntity>(
+    public static bool IsLoaded<TEntity>(
         EntityTracker<TEntity> tracker,
         TEntity entity,
         string advice,

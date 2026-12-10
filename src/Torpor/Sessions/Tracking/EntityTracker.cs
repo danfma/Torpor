@@ -274,7 +274,10 @@ internal abstract class EntityTracker<TEntity>
     /// <param name="index">The entry, as <see cref="EntryOf"/> found it.</param>
     /// <param name="outcome">What the statement reported.</param>
     /// <exception cref="StaleObjectStateException">The statement found no row.</exception>
-    /// <exception cref="InvalidOperationException">The provider did not report affected rows for a counter's update.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The provider did not report affected rows for a counter's update, or the statement of a
+    /// generated version returned no version column (a contract violation).
+    /// </exception>
     public abstract void AcceptIncrement(int index, IncrementOutcome outcome);
 
     /// <summary>
@@ -760,6 +763,13 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
             TPersistence.AdvanceVersion(entity);
 
             return;
+        }
+
+        if (!outcome.HasVersionColumn)
+        {
+            throw new InvalidOperationException(
+                $"LockMode.Force returned no generated version for {typeof(TEntity)}, so its entity cannot learn the new one. The dialect must render the RETURNING list of the statement (ADR-0016)."
+            );
         }
 
         if (outcome.Returned is not { } version)

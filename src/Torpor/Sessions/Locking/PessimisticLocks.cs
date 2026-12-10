@@ -115,12 +115,7 @@ internal readonly struct PessimisticLocks
 
         if (
             tracked is null
-            || !LockTargets.NeedsStatement(
-                tracker,
-                tracked,
-                LockTargets.UpgradeAdvice,
-                out var index
-            )
+            || !LockTargets.IsLoaded(tracker, tracked, LockTargets.UpgradeAdvice, out var index)
         )
         {
             return new ValueTask<TEntity?>(tracked);
@@ -168,7 +163,7 @@ internal readonly struct PessimisticLocks
             return ValueTask.FromCanceled(cancellationToken);
         }
 
-        if (!LockTargets.NeedsStatement(tracker, entity, LockTargets.UpgradeAdvice, out var index))
+        if (!LockTargets.IsLoaded(tracker, entity, LockTargets.UpgradeAdvice, out var index))
         {
             return ValueTask.CompletedTask;
         }
@@ -204,7 +199,7 @@ internal readonly struct PessimisticLocks
         }
         catch (StaleObjectStateException)
         {
-            Rule.FailTransactionOfStaleRow();
+            Rule.FailTransaction();
 
             throw;
         }
@@ -231,7 +226,7 @@ internal readonly struct PessimisticLocks
         }
         catch (StaleObjectStateException)
         {
-            Rule.FailTransactionOfStaleRow();
+            Rule.FailTransaction();
 
             throw;
         }
@@ -245,7 +240,7 @@ internal readonly struct PessimisticLocks
     )
         where TEntity : class
     {
-        if (!LockTargets.NeedsStatement(tracker, entity, LockTargets.UpgradeAdvice, out var index))
+        if (!LockTargets.IsLoaded(tracker, entity, LockTargets.UpgradeAdvice, out var index))
         {
             return;
         }
@@ -298,7 +293,7 @@ internal readonly struct PessimisticLocks
     private StaleObjectStateException Stale<TEntity>(EntityTracker<TEntity> tracker, int index)
         where TEntity : class
     {
-        Rule.FailTransactionOfStaleRow();
+        Rule.FailTransaction();
 
         return tracker.StaleAt(index);
     }

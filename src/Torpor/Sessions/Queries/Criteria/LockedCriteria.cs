@@ -75,7 +75,7 @@ internal sealed class LockedCriteria<TEntity>(
         }
         catch (StaleObjectStateException)
         {
-            Rule.FailTransactionOfStaleRow();
+            Rule.FailTransaction();
 
             throw;
         }
@@ -128,7 +128,7 @@ internal sealed class LockedCriteria<TEntity>(
         }
         catch (StaleObjectStateException)
         {
-            Rule.FailTransactionOfStaleRow();
+            Rule.FailTransaction();
 
             throw;
         }
@@ -186,7 +186,7 @@ internal sealed class LockedCriteria<TEntity>(
         }
         catch (StaleObjectStateException)
         {
-            Rule.FailTransactionOfStaleRow();
+            Rule.FailTransaction();
 
             throw;
         }
