@@ -70,6 +70,8 @@ internal sealed class InspectionMembers
 
     public void CascadeCollections(ICollectionVisitor visitor) { }
 
+    public void CascadeCollections(ICollectionInspection inspection) { }
+
     public bool MarkVersionDue(object owner)
     {
         DueOwners.Add(owner);

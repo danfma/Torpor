@@ -615,13 +615,13 @@ internal sealed class Session
 
     void IFlushTarget.RollBackImplicitTransaction()
     {
-        _trackers.RejectWrites();
+        RejectFlush();
         _implicitTransaction.TryRollback();
     }
 
     ValueTask IFlushTarget.RollBackImplicitTransactionAsync()
     {
-        _trackers.RejectWrites();
+        RejectFlush();
 
         return _implicitTransaction.TryRollbackAsync();
     }
@@ -971,9 +971,18 @@ internal sealed class Session
     /// </summary>
     private void FailFlush()
     {
+        RejectFlush();
+        _transaction?.FailedInside();
+    }
+
+    /// <summary>
+    /// Returns every entry the flush wrote to pending, clears every guard it flagged, and makes the
+    /// cascade pass forget the owners it recorded (ADR-0024): nothing stays flagged after a failed flush.
+    /// </summary>
+    private void RejectFlush()
+    {
         _trackers.RejectWrites();
         _cascade?.Rejected();
-        _transaction?.FailedInside();
     }
 
     private void Discard() => _discarded = true;

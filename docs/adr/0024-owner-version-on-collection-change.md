@@ -155,7 +155,7 @@ this ADR:   [GUARD …]  |  INSERT …, UPDATE …, DELETE …        ("|": veri
   - `ReturnsVersion(VersionOnly)` is true for a generated version;
   - `PrepareWrite` binds it as `BindUpdate(entity, ColumnSet.Empty, VersionWrite.Checked, sink)` with `_statements.Update(ColumnSet.Empty, VersionWrite.Checked)`.
 - **`FlushOrder`**'s kind sequence becomes `VersionOnly, Insert, Update, Delete`; `VersionOnly` walks the trackers forwards, like inserts. **`PendingWriteCursor`** needs no new state: it already walks (step, position, next entry), and its lookahead (`HasNext`, `HasCheckedWrite`) sees guards like any checked write.
-- **The "version due" flag lives in `EntityEntryTable`**, beside `_unseen`: a byte per entry, grown by `Resize`, written `None` by `Append` and `Forget`. It has three values:
+- **The "version due" flag lives in `EntityEntryTable`**, beside `_unseen`: a byte per entry, grown by `Resize`, which leaves new slots `None` (entry indexes are never reused, so `Append` relies on the zeroed slot), and cleared by `Forget` and `MarkLoaded` only while some flag is set. It has three values:
   - `None`;
   - `Due`: set by the cascade pass;
   - `Writing`: set when `NextWrite(VersionOnly)` marks the guard.
@@ -173,7 +173,7 @@ this ADR:   [GUARD …]  |  INSERT …, UPDATE …, DELETE …        ("|": veri
   After a successful flush, `IFlushTarget.HasPendingWrites()` (`PendingWrites().HasNext()`, run without the cascade pass by `RejectPendingThenExecute`) is false.
 - **The pass records the owners whose membership changed, lazily** (fix round 1; the first version saved and restored a per-owner record around every visit and cost a clean flush 4–6%):
   - `CollectionCascadePass.CascadeMembership` asks the one shared predicate `OwnerVersionChange.IsDue(mode, loader, field)` (loaded owner, `OptimisticLock`, the field as the visit found or adopted it: a modified bag, or a replaced plain list) and, when it says due, appends the owner to a list of the pass. In a flush with no membership change the list stays empty and nothing else runs per owner. `CollectionWriteInspection` asks the same predicate and answers `IsDirty`; the tracker, which knows whether its type has a version, turns that into a write.
-  - When the rounds are over the pass hands each recorded owner to the trackers (`ICascadeTrackers.MarkVersionDue`), which make its guard `Due` if they track it as a loaded entity with a version, and the pass keeps in the list only the owners a tracker took. The pass forgets its list when the flush is accepted and when it starts again, so no owner is retained between flushes, and it records each owner once per pass.
+  - When the rounds are over the pass hands each recorded owner to the trackers (`ICascadeTrackers.MarkVersionDue`), which make its guard `Due` if they track it as a loaded entity with a version, and the pass keeps in the list only the owners a tracker took. The pass forgets its list when the flush is accepted, when it fails (`Rejected`, called by every rejection path of the session) and when it starts again, so no owner is retained between flushes, and it records each owner once per pass.
   - There is no per-owner record to save or restore: a nested visit (`DeleteOrphans` → `Delete` → a forgotten child's `Enter`) runs in `CascadeMode.Forgotten`, which never asks the predicate.
   - The guard bookkeeping is one component over the entry table (`OwnerGuards`): due, writing, the pending-write count a guard adds beside the entry's own, the version write of the update after it, the returned version it requires.
 - **A flush with no guard due does not walk the guard phase.** What the pass recorded is the single source: `Session` starts the cursor after the guard step (`PendingWriteCursor.WithoutGuards`) when the pass's list is empty, so a clean flush pays nothing for the phase. The invariant: **the cascade pass runs before the writes are walked in every flush** (`WriteAll` and its async twin, after `CascadeCollections`); a lookahead with no pass (`HasPendingWrites`) walks the guard phase but finds nothing, because the `Due` flag lives only between the pass and the writes of one flush; as before this ADR, a collection-only change is not a pending write for `HasPendingWrites` (the known limit of `RejectPendingThenExecute`).
@@ -304,7 +304,7 @@ Each test is written first and seen failing for the stated reason. Every session
   - The existing `WalksInsertsThenUpdatesThenDeletesAcrossTheTrackers` is unchanged.
   - `MayNeed(VersionOnly)` is false when no entry is due.
   - `Append`, `Forget`, `Resize` and `MarkLoaded` leave the flag `None`.
-  - `RejectWrites` turns `Writing` into `Due`;
+  - `RejectWrites` returns `Writing` or `Due` to `None` and releases a pending write only for `Writing`;
   - `NeedsWrite(VersionOnly)` is false for a `Removed` entry whose flag is `Due`;
   - `RequireReturnedVersions` throws for a `Writing` guard-only entry of an `xmin` tracker that got no returned value.
 - **Execution tests** (`CheckedBatchExecutionTests`, `VersionReadingTests`, `AtomicBatchTests` style), with `WriteBatching.Atomic` and `WriteBatching.InTransaction`, with and without `ReadingVersions`:

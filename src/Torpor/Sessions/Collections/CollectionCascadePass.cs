@@ -94,6 +94,9 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
         _touched.Clear();
     }
 
+    /// <summary>Lets go of the owners recorded by a flush that failed.</summary>
+    public void Rejected() => ForgetDueOwners();
+
     /// <summary>
     /// Marks an entity for deletion for the session, and when it was new and is forgotten, cancels
     /// the inserts of the members of its collections at once, because the forgotten entity is never
@@ -312,9 +315,6 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
 
         _dueOwners.RemoveRange(kept, _dueOwners.Count - kept);
     }
-
-    /// <summary>Lets go of the owners recorded by a flush that failed.</summary>
-    public void Rejected() => ForgetDueOwners();
 
     /// <summary>Lets go of the owners recorded by the last run: nothing is retained between flushes.</summary>
     private void ForgetDueOwners()
