@@ -146,11 +146,29 @@ internal sealed class EntityStatementSyntax
     /// <param name="changed">The ordinals of the columns to set.</param>
     /// <returns>The update of the changed columns, in ascending ordinal order, by the key.</returns>
     /// <exception cref="ArgumentException">
-    /// <paramref name="changed"/> is empty, holds an ordinal outside the shape, or holds a key ordinal.
+    /// <paramref name="changed"/> is empty and the shape is unversioned, holds an ordinal outside the shape, or holds a key ordinal.
     /// </exception>
-    public UpdateStatement Update(ColumnSet changed)
+    public UpdateStatement Update(ColumnSet changed) => Update(changed, VersionWrite.Checked);
+
+    /// <summary>Builds the statement that updates one row by its key, writing the version as <paramref name="version"/> says.</summary>
+    /// <param name="changed">The ordinals of the columns to set.</param>
+    /// <param name="version">
+    /// <see cref="VersionWrite.Checked"/>: a versioned shape sets the next counter value and checks the
+    /// current version; an empty <paramref name="changed"/> then writes the version alone (ADR-0024). A
+    /// generated version has no assignable column, so the empty set writes the first key column to
+    /// itself, which makes the database write a new row version. <see cref="VersionWrite.AlreadyWritten"/>:
+    /// no version assignment and no version predicate; a generated version is still returned.
+    /// </param>
+    /// <returns>The update by the key.</returns>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="changed"/> is empty and the shape is unversioned or <paramref name="version"/> is
+    /// <see cref="VersionWrite.AlreadyWritten"/>, holds an ordinal outside the shape, or holds a key ordinal.
+    /// </exception>
+    public UpdateStatement Update(ColumnSet changed, VersionWrite version)
     {
-        if (changed.IsEmpty)
+        var checksVersion = _shape.IsVersioned && version == VersionWrite.Checked;
+
+        if (changed.IsEmpty && !checksVersion)
         {
             throw new ArgumentException(
                 "An UPDATE needs at least one changed column.",
@@ -203,18 +221,14 @@ internal sealed class EntityStatementSyntax
             parameter++;
         }
 
-        var nextVersion = parameter;
-        var versioned = _shape.IsVersioned;
+        var setsNextVersion = checksVersion && !_shape.IsVersionGenerated;
 
         return UpdateStatement.Of(
             _shape.Table,
-            versioned && !_shape.IsVersionGenerated
-                ? WithNextVersion(assignments, nextVersion)
-                : assignments,
-            RowCondition(
-                firstParameter: versioned && !_shape.IsVersionGenerated
-                    ? nextVersion + 1
-                    : nextVersion
+            AssignmentsOf(assignments, setsNextVersion),
+            Condition(
+                firstParameter: setsNextVersion ? parameter + 1 : parameter,
+                withVersion: checksVersion
             ),
             VersionReturned()
         );
@@ -269,6 +283,28 @@ internal sealed class EntityStatementSyntax
     /// <summary>The columns an insert or update returns: the generated version, or none.</summary>
     private ColumnReference[] VersionReturned() =>
         _shape.IsVersionGenerated ? [_columns[_shape.VersionOrdinal]] : [];
+
+    /// <summary>
+    /// The assignments of an update: with the next counter value appended, or, when nothing else is
+    /// set and the version is generated, the first key column set to itself (ADR-0024).
+    /// </summary>
+    private Assignment[] AssignmentsOf(Assignment[] assignments, bool setsNextVersion)
+    {
+        if (setsNextVersion)
+        {
+            return WithNextVersion(assignments, assignments.Length);
+        }
+
+        return assignments.Length == 0 ? [KeyToItself()] : assignments;
+    }
+
+    /// <summary>The first key column assigned to itself, the write that moves a version the database owns.</summary>
+    private Assignment KeyToItself()
+    {
+        var key = _columns[_shape.KeyOrdinals[0]];
+
+        return Assignment.Of(key, key);
+    }
 
     /// <summary>The assignments followed by the version set to the parameter holding its next value.</summary>
     private Assignment[] WithNextVersion(Assignment[] assignments, int parameter)

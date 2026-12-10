@@ -61,7 +61,12 @@ internal sealed class WidgetPersistence : IEntityPersistence<Widget, string, Wid
 
     public static void BindInsert(Widget entity, ParameterSink sink) { }
 
-    public static void BindUpdate(Widget entity, ColumnSet changes, ParameterSink sink) { }
+    public static void BindUpdate(
+        Widget entity,
+        ColumnSet changes,
+        VersionWrite version,
+        ParameterSink sink
+    ) { }
 
     public static void BindVersion(Widget entity, ParameterSink sink) { }
 
@@ -135,7 +140,12 @@ internal sealed class HookedWidgetPersistence : IEntityPersistence<Widget, strin
 
     public static void BindInsert(Widget entity, ParameterSink sink) { }
 
-    public static void BindUpdate(Widget entity, ColumnSet changes, ParameterSink sink) { }
+    public static void BindUpdate(
+        Widget entity,
+        ColumnSet changes,
+        VersionWrite version,
+        ParameterSink sink
+    ) { }
 
     public static void BindVersion(Widget entity, ParameterSink sink) { }
 
@@ -200,7 +210,12 @@ internal sealed class GadgetPersistence : IEntityPersistence<Gadget, int, Widget
 
     public static void BindInsert(Gadget entity, ParameterSink sink) { }
 
-    public static void BindUpdate(Gadget entity, ColumnSet changes, ParameterSink sink) { }
+    public static void BindUpdate(
+        Gadget entity,
+        ColumnSet changes,
+        VersionWrite version,
+        ParameterSink sink
+    ) { }
 
     public static void BindVersion(Gadget entity, ParameterSink sink) { }
 

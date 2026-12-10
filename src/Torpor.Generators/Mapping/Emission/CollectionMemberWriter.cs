@@ -43,7 +43,9 @@ internal sealed class CollectionMemberWriter(CollectionMap collection, EntityMap
                 : $"{TorporRuntime.BatchSize}.One, "
         )
         + $"{TorporRuntime.CollectionFieldReader}.For<{owner.EntityType}, {Child}>(static entity => {Accessor()}(entity))"
-        + (collection.IsKeyOwning ? ", OwnsKey: true)" : ")");
+        + (collection.IsKeyOwning ? ", OwnsKey: true" : "")
+        + (collection.OptimisticLock ? "" : ", OptimisticLock: false")
+        + ")";
 
     private string LoaderName => $"collection{Index}";
 

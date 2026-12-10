@@ -7,6 +7,7 @@
 - **Amends** [ADR-0006](0006-query-runtime-contract.md), Decision 1: `ISqlDialect` gains
   `Write(DeleteStatement, SqlTextWriter)`. A third-party dialect fails to compile until it adds it.
   `ISession` gains `Delete`, so a third-party implementer of `ISession` breaks the same way.
+- **Amended by** [ADR-0024](0024-owner-version-on-collection-change.md), Decision 3 (2026-12-09): the flush gains a leading guard phase, the version-only updates of the owners whose collection changed, verified before the inserts, updates and deletes, which are unchanged.
 - **Amended by** [ADR-0010](0010-optimistic-concurrency.md), Decision 3 (versioned deletes): a
   `DELETE` of a versioned entity checks the version and throws `StaleObjectStateException` when it
   affects no row; an unversioned entity keeps the silent 0-row delete described here.
@@ -58,6 +59,8 @@ Phase 4 (optimistic concurrency) adds the check where it matters: a versioned en
 per-statement counts of a batch, so it is designed there, not guessed here.
 
 ## Decision 4: flush order is inserts, updates, then deletes
+
+> Header note ([ADR-0024](0024-owner-version-on-collection-change.md), implemented): a leading guard phase now precedes this order, one version-only update per loaded, versioned owner whose collection changed, sent alone and verified before anything below. The order below is unchanged.
 
 - The flush walks every entity type for inserts, then every type for updates, then every type for
   deletes. Within one type, entries are written in the order they were tracked. `DbBatch`

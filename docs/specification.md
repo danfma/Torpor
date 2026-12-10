@@ -515,7 +515,11 @@ corresponding feature is implemented.
    version and `StaleObjectStateException` are in [ADR-0010](adr/0010-optimistic-concurrency.md);
    a version the database generates, PostgreSQL's `xmin`, is in
    [ADR-0016](adr/0016-database-generated-version.md); timestamp versions, soft delete and global
-   filters remain open.*
+   filters remain open. A change of a collection's membership increments and checks the version of
+   its loaded, versioned owner, in a version-only `UPDATE` sent first and verified before the rest of
+   the flush, so two transactions that add children of one root conflict as a stale write instead of
+   deadlocking; `OneToMany(...).OptimisticLock(false)` opts a collection out
+   ([ADR-0024](adr/0024-owner-version-on-collection-change.md)).*
 3. **Mapping DSL in the infrastructure.** A static fluent syntax (`ClassMapping<T>` style) that
    Roslyn can extract without executing code (see risk 2). *First version in
    [ADR-0002](adr/0002-mapping-dsl.md)* (`Table`, `Id`, `Field`, `Property`, `Component`,

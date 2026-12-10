@@ -323,7 +323,12 @@ public sealed class OrderPersistenceTests
         var order = Loaded();
         var binder = new RecordingBinder();
 
-        OrderContract.BindUpdate(order, default(ColumnSet).With(7).With(6), binder.Sink());
+        OrderContract.BindUpdate(
+            order,
+            default(ColumnSet).With(7).With(6),
+            VersionWrite.Checked,
+            binder.Sink()
+        );
 
         await Assert
             .That(binder.ToString())
@@ -337,7 +342,12 @@ public sealed class OrderPersistenceTests
 
         await Assert
             .That(() =>
-                OrderContract.BindUpdate(Loaded(), default(ColumnSet).With(0), binder.Sink())
+                OrderContract.BindUpdate(
+                    Loaded(),
+                    default(ColumnSet).With(0),
+                    VersionWrite.Checked,
+                    binder.Sink()
+                )
             )
             .Throws<ArgumentOutOfRangeException>();
     }
@@ -349,7 +359,12 @@ public sealed class OrderPersistenceTests
 
         await Assert
             .That(() =>
-                OrderContract.BindUpdate(Loaded(), default(ColumnSet).With(5), binder.Sink())
+                OrderContract.BindUpdate(
+                    Loaded(),
+                    default(ColumnSet).With(5),
+                    VersionWrite.Checked,
+                    binder.Sink()
+                )
             )
             .Throws<ArgumentOutOfRangeException>();
     }

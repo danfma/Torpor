@@ -24,6 +24,9 @@ public sealed class SessionVersioningTests
     private const string UpdateOrder =
         "UPDATE \"orders\" SET \"notes\" = $1, \"version\" = $2 WHERE \"id\" = $3 AND \"version\" = $4";
 
+    private const string GuardOrder =
+        "UPDATE \"orders\" SET \"version\" = $1 WHERE \"id\" = $2 AND \"version\" = $3";
+
     private const string DeleteOrder =
         "DELETE FROM \"orders\" WHERE \"id\" = $1 AND \"version\" = $2";
 
@@ -499,7 +502,7 @@ public sealed class SessionVersioningTests
     [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
-    public async Task ChangingACollectionDoesNotWriteOrBumpTheOwner(SessionApi api)
+    public async Task ChangingACollectionGuardsAndIncrementsTheOwner(SessionApi api)
     {
         var scenario = new SessionScenario();
 
@@ -514,8 +517,9 @@ public sealed class SessionVersioningTests
 
         var writes = scenario.Database.Commands.Skip(1).ToList();
 
-        await Assert.That(writes).Count().IsEqualTo(1);
-        await Assert.That(writes[0].Sql).StartsWith("INSERT INTO \"order_lines\"");
-        await Assert.That(order.Version).IsEqualTo(0);
+        await Assert.That(writes).Count().IsEqualTo(2);
+        await Assert.That(writes[0].Sql).IsEqualTo(GuardOrder);
+        await Assert.That(writes[1].Sql).StartsWith("INSERT INTO \"order_lines\"");
+        await Assert.That(order.Version).IsEqualTo(1);
     }
 }

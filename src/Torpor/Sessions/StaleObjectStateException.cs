@@ -14,6 +14,12 @@ namespace Torpor.Sessions;
 /// rollback-only. The session is not discarded for the caller (ADR-0010, Decision 4): dispose it
 /// and redo the work in a new session, which loads the row at its current version.
 /// </summary>
+/// <remarks>
+/// A change of a collection's membership can raise it for the collection's owner, not only for the
+/// entity that changed: a loaded, versioned owner is guarded by a version-only <c>UPDATE</c> sent
+/// before every other write of the flush (ADR-0024), so a stale owner is found before any child is
+/// sent. Two transactions that add children of the same root conflict here instead of deadlocking.
+/// </remarks>
 public sealed class StaleObjectStateException : InvalidOperationException
 {
     /// <summary>Initializes the exception for a stale write.</summary>

@@ -45,9 +45,16 @@ internal sealed class AtomicBatch : WriteExecution
         {
             try
             {
-                checks = Fill(batch, target.Binder, ref writes, first, _readsVersions);
-
+                checks = Fill(
+                    batch,
+                    target.Binder,
+                    ref writes,
+                    first,
+                    _readsVersions,
+                    out var next
+                );
                 RequireNoCheckedWrite(in checks);
+                RequireNoFollowingWrite(in next);
 
                 target.Connection.OpenFor(batch);
                 sent = true;
@@ -98,9 +105,16 @@ internal sealed class AtomicBatch : WriteExecution
         {
             try
             {
-                checks = Fill(batch, target.Binder, ref writes, first, _readsVersions);
-
+                checks = Fill(
+                    batch,
+                    target.Binder,
+                    ref writes,
+                    first,
+                    _readsVersions,
+                    out var next
+                );
                 RequireNoCheckedWrite(in checks);
+                RequireNoFollowingWrite(in next);
 
                 await target
                     .Connection.OpenForAsync(batch, cancellationToken)
@@ -171,6 +185,17 @@ internal sealed class AtomicBatch : WriteExecution
         {
             throw new InvalidOperationException(
                 "A write whose affected rows must be checked reached an atomic batch outside a transaction; the session must send it in the implicit transaction."
+            );
+        }
+    }
+
+    private static void RequireNoFollowingWrite(in PendingWrite next)
+    {
+        // Fill stops early only after a guard phase, and a guard is a checked write: nothing is left behind here.
+        if (next.Exists)
+        {
+            throw new InvalidOperationException(
+                "A write was left unsent by an atomic batch: only a guard phase ends a batch early, and a guard never reaches an atomic batch."
             );
         }
     }

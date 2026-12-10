@@ -598,7 +598,7 @@ public sealed class RuntimeContractTests
     }
 
     [Test]
-    public async Task BindUpdateRejectsAnEmptyColumnSet()
+    public async Task BindUpdateOfAnUnversionedEntityRejectsAnEmptyColumnSet()
     {
         var source = PersistenceSource(ShopSources.ValidBody);
 

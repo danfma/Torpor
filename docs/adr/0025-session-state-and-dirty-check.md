@@ -17,10 +17,12 @@ when the session has unsaved writes or must be discarded, without performing a f
 2. `IsDirty()` answers whether a flush would send at least one INSERT, UPDATE or DELETE. It
    includes new/deleted entities, generated snapshot differences, and collection cascades:
    untracked children admitted by Persist, and removed snapshot members deleted as orphans.
-   A change reverted to its snapshot is clean. Until [ADR-0024](0024-owner-version-on-collection-change.md)
-   is implemented, an inverse collection edit that produces no row write is not dirty merely
-   because its modified flag is set. Once it lands, membership changes of a loaded, versioned
-   owner can produce a version-only UPDATE, and that write must make `IsDirty()` true too.
+   A change reverted to its snapshot is clean. A membership change of a loaded, versioned owner
+   produces a version-only UPDATE ([ADR-0024](0024-owner-version-on-collection-change.md),
+   implemented), so it makes `IsDirty()` true even when no child row is written (a member removed
+   and added back, an inverse edit with no child row write), unless the collection says
+   `OptimisticLock(false)`. An unversioned owner's collection edit that writes no row is still not
+   dirty merely because its modified flag is set.
 3. No I/O or observable mutation. Reuse pending-write lookahead (never `Next()`, which marks
    entries) through `IFlushTarget.HasPendingWrites()` and generated collection visits through a
    **separate inspection visitor**, not a mode of the mutating pass. The visitor reads
@@ -95,9 +97,10 @@ drift between the two paths. Only the write visitor advances the tracker's owner
 Follow-up: use this pure inspection for `RejectPendingThenExecute`'s collection-only changes
 instead of a mutating cascade preflight. Its Auto-flush behavior is deliberately unchanged here.
 
-When ADR-0024 lands, its per-entry **version due** mark must be visible to `IsDirty()` through
-pending-write lookahead. Collection inspection must also detect a membership change that would
-set that mark before a cascade has run, including inverse edits with no child row write. Add that
-predicate as one pure query next to `NewMemberCandidates` and `OrphanCandidates`, consumed by the
-write pass (which sets the mark) and inspection (which answers true). ADR-0024 is not implemented
-by this ADR.
+ADR-0024 is implemented: `OwnerVersionChange.IsDue`, next to `NewMemberCandidates` and
+`OrphanCandidates` in `src/Torpor/Sessions/Collections/`, is the one pure query. The write pass
+sets the owner's version-due mark with it and `CollectionWriteInspection` answers `IsDirty()` with it,
+so a membership change that would set the mark is dirty before any cascade has run. The mark lives
+only between the pass and the writes of one flush (a failed flush leaves nothing flagged and the next
+pass recomputes it), so `IFlushTarget.HasPendingWrites()` does not see it: a collection-only change stays
+the known limit of `RejectPendingThenExecute`.

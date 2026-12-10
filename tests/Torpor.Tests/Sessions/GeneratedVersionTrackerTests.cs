@@ -221,7 +221,12 @@ public sealed class GeneratedVersionTrackerTests
 
         public static void BindInsert(Widget entity, ParameterSink sink) { }
 
-        public static void BindUpdate(Widget entity, ColumnSet changes, ParameterSink sink) { }
+        public static void BindUpdate(
+            Widget entity,
+            ColumnSet changes,
+            VersionWrite version,
+            ParameterSink sink
+        ) { }
 
         public static void BindVersion(Widget entity, ParameterSink sink) { }
 

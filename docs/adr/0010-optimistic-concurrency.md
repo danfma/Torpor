@@ -7,6 +7,7 @@
 - **Amends** ADR-0004 (the header of ADR-0004 points back here): a write execution learns how many rows each versioned write affected. `IEntityPersistence` gains two `static abstract` members, `BindVersion` and `AdvanceVersion`, and `EntityShape.Create` an optional version column, so every implementer changes and the commits are marked `!`. `EntityStatementSyntax.Update` and `Delete` gain the version predicate; no AST node and no `ISqlDialect` member is added.
 - **Amended by [ADR-0016](0016-database-generated-version.md) (2026-12-08):** a database-generated version (`Version<uint>("_rowVersion").Column("xmin").Generated(VersionGeneration.Always)`) beside the counter; `Version` returns `VersionMapping<T>` (no `ConvertedBy`), TORP0038 loses its converter branch, and writes of such a version return it through `RETURNING`. It answers Open question 1 for `xmin`.
 - **Amended by [ADR-0020](0020-pessimistic-locking.md) (2026-12-08):** Open question 5, the `Lock` half: `ISession.Lock(entity, LockMode)` and `Get(id, LockMode)` verify a tracked entity's version under a row lock (`SELECT key … WHERE key AND version … FOR UPDATE`), and `IEntityPersistence` gains `HasRowVersion`, which compares a row's version column with the entity's.
+**Amended by [ADR-0024](0024-owner-version-on-collection-change.md) (2026-12-09): Decision 5 and its deviations row "Collection change of a versioned owner" are **superseded**: a membership change of a loaded, versioned owner now increments and checks the owner's version, in a guard sent before the rest of the flush; its Open question 2 is answered.
 - **Risks addressed:** specification §8 item 2 (`Version` without polluting the domain).
 - **Evidence:** the code at `4be3533`: `src/Torpor/Mapping/ClassMapping.cs`, `src/Torpor/Sql/EntityShape.cs`, `src/Torpor/Sql/Syntax/EntityStatementSyntax.cs`, `src/Torpor/Sessions/EntityStatements.cs`, `src/Torpor/Sessions/Writes/*`, `src/Torpor/Sessions/Tracking/EntityTracker.cs`, `src/Torpor/Sessions/Session.cs` (`WriteAll`, `FailFlush`), `src/Torpor.Generators/Mapping/*`, both `AnalyzerReleases.Unshipped.md` (highest id in use: TORP0037 in the mapping generator, TORP0032 in the domain one), `samples/Ordering/*`, `tests/Torpor.Samples.Tests/Sessions/Fakes/*`. NHibernate behaviour was observed with `tests/Torpor.Reference.NHibernate` (a `Ledger` with an `int` version by field and an inverse bag of `Entry`, statements recorded through an `IInterceptor`).
 
@@ -71,7 +72,7 @@ ADR-0004's rules apply unchanged, with one classification:
   - **The recovery is a new session**, which reloads the row at its current version; the exception's documentation says so.
 - **The only discard** would be an `AtomicBatch` with a checked write, which cannot happen (Decision 3).
 
-## Decision 5: collections do not bump the owner's version (a deviation, observed)
+## Decision 5: collections do not bump the owner's version (a deviation, observed) — superseded by [ADR-0024](0024-owner-version-on-collection-change.md)
 
 NHibernate **observed**: adding an entry to, or removing one from, an inverse bag of a versioned owner updates the owner (`update ledgers set version = ? … where id = ? and version = ?`), because `optimistic-lock` defaults to true for a collection, and it bumps it in memory (5 → 6) and in the database. Torpor does **not**: a membership change writes the children's rows only. Reasons: the owner row is unchanged, so a version bump is an extra `UPDATE` per flush, and an owner-only `UPDATE` with no changed column needs a statement shape the entity statements do not have; the children's foreign keys already protect integrity. The cost: two sessions adding lines to one order do not conflict, and neither does one adding a line while another reads the order's total. An owner that needs the check changes a column of its own in the same unit of work. It is recorded here and in the Phase 4 summary; Open question 2 holds the bump for later.
 
@@ -98,7 +99,7 @@ Both are mapping-generator errors, added to `AnalyzerReleases.Unshipped.md`. `Ve
 |---|---|---|
 | Initial version | seeds `1` | the member's current value (`0` by default) |
 | `SET version` | the new value bound | the new value bound (same); `old + 1` computed by the session |
-| Collection change of a versioned owner | bumps the owner (**observed**) | does not (Decision 5) |
+| Collection change of a versioned owner | bumps the owner (**observed**) | ~~does not (Decision 5)~~ superseded: it does, in a guard (ADR-0024) |
 | After a stale exception | the session is unusable | the same in effect: not discarded by Torpor, but its writes stay pending and fail again; the recovery is a new session (Decision 4) |
 | Version types | `int`, `long`, `short`, timestamps, `byte[]` | `int` and `long` |
 | Flush of several writes with a versioned update or delete | batch per the driver | in the implicit transaction (Decision 3) |

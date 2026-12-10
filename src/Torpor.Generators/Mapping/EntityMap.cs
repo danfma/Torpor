@@ -359,7 +359,8 @@ internal sealed record CollectionMap(
     string? InverseColumn = null,
     string? BackReferenceType = null,
     bool ChildIsPublic = true,
-    string? KeyColumn = null
+    string? KeyColumn = null,
+    bool OptimisticLock = true
 )
 {
     /// <summary>Whether the collection owns the key column (<c>.Key</c>, ADR-0019) instead of the child's <c>ManyToOne</c> (<c>.Inverse</c>).</summary>

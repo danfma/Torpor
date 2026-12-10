@@ -17,11 +17,17 @@ namespace Torpor.Sessions.Collections;
 public abstract class CollectionLoader<TChild>
     where TChild : class
 {
-    internal CollectionLoader(Type ownerType, string collection, Cascade cascade)
+    internal CollectionLoader(
+        Type ownerType,
+        string collection,
+        Cascade cascade,
+        bool optimisticLock
+    )
     {
         OwnerType = ownerType;
         Collection = collection;
         Cascade = cascade;
+        OptimisticLock = optimisticLock;
     }
 
     /// <summary>Gets the type of the entity that owns the collection.</summary>
@@ -32,6 +38,9 @@ public abstract class CollectionLoader<TChild>
 
     /// <summary>Gets what the collection cascades at the flush.</summary>
     internal Cascade Cascade { get; }
+
+    /// <summary>Gets whether a change of the collection's membership increments and checks its owner's version (ADR-0024).</summary>
+    internal bool OptimisticLock { get; }
 
     /// <summary>
     /// Gets how the owner's key is bound when the collection owns it (ADR-0019, <c>.Key</c>), or

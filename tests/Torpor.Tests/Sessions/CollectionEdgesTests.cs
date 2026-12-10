@@ -370,7 +370,12 @@ public sealed class CollectionEdgesTests
 
         public static void BindInsert(TEntity entity, ParameterSink sink) { }
 
-        public static void BindUpdate(TEntity entity, ColumnSet changes, ParameterSink sink) { }
+        public static void BindUpdate(
+            TEntity entity,
+            ColumnSet changes,
+            VersionWrite version,
+            ParameterSink sink
+        ) { }
 
         public static void BindVersion(TEntity entity, ParameterSink sink) { }
 

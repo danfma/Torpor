@@ -40,6 +40,8 @@ internal static class TorporNames
 
     public const string BatchSize = "BatchSize";
 
+    public const string OptimisticLock = "OptimisticLock";
+
     public const string Column = "Column";
 
     public const string ConvertedBy = "ConvertedBy";
@@ -68,6 +70,9 @@ internal static class TorporNames
 
     /// <summary>Parameter of <c>BatchSize</c>.</summary>
     public const string SizeParameter = "size";
+
+    /// <summary>Parameter of <c>OptimisticLock</c>.</summary>
+    public const string EnabledParameter = "enabled";
 
     /// <summary>Parameter of <c>Cascade</c>.</summary>
     public const string StylesParameter = "styles";

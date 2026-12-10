@@ -7,8 +7,9 @@ namespace Torpor.Sessions.Tracking;
 /// </summary>
 /// <remarks>
 /// <para>
-/// The order is owned by <see cref="FlushOrder"/> (ADR-0007, Decision 4): every insert, then every
-/// update, then every delete, each kind across the trackers in the direction the order gives it.
+/// The order is owned by <see cref="FlushOrder"/> (ADR-0007, Decision 4, which ADR-0024 prefixes with
+/// the owner guards): every guard, then every insert, then every update, then every delete, each kind
+/// across the trackers in the direction the order gives it.
 /// The cursor only navigates through it.
 /// </para>
 /// <para>
@@ -25,7 +26,27 @@ internal struct PendingWriteCursor
     private int _position;
     private int _nextEntry;
 
-    public PendingWriteCursor(FlushOrder order) => _order = order;
+    /// <summary>Starts a walk that begins with the guard phase (ADR-0024).</summary>
+    /// <param name="order">The order of the flush.</param>
+    public PendingWriteCursor(FlushOrder order)
+    {
+        _order = order;
+    }
+
+    private PendingWriteCursor(FlushOrder order, int step)
+    {
+        _order = order;
+        _step = step;
+    }
+
+    /// <summary>
+    /// Starts a walk that skips the guard phase: for a flush whose cascade pass made no guard due, so a
+    /// clean flush pays nothing for it.
+    /// </summary>
+    /// <param name="order">The order of the flush.</param>
+    /// <returns>A cursor before the first insert.</returns>
+    public static PendingWriteCursor WithoutGuards(FlushOrder order) =>
+        new(order, FlushOrder.StepAfterGuards);
 
     /// <summary>Finds the next pending write and marks it as being written.</summary>
     /// <returns>The write, or <c>default</c> when no write is left.</returns>

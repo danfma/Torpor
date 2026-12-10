@@ -1,6 +1,7 @@
 using System;
 using System.Threading.Tasks;
 using Torpor.Samples.Tests.Contract;
+using Torpor.Sessions;
 using Torpor.Sql;
 using LabelContract = Torpor.Samples.Tests.Contract.PersistenceContract<
     Torpor.Samples.Tests.Labels.LabelPersistence,
@@ -33,6 +34,7 @@ public sealed class LabelPersistenceTests
                 LabelContract.BindUpdate(
                     new Label(Guid.NewGuid()),
                     default(ColumnSet),
+                    VersionWrite.Checked,
                     binder.Sink()
                 )
             )

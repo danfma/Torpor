@@ -210,6 +210,73 @@ public sealed class KeyOwningCollectionMappingTests
     }
 
     [Test]
+    public async Task TheEdgeSaysOptimisticLockFalseOnlyWhenTheMappingDoes()
+    {
+        var optedOut = InvoiceMapping.Replace(
+            """.Cascade(Cascade.All | Cascade.DeleteOrphans)""",
+            """.Cascade(Cascade.All | Cascade.DeleteOrphans).OptimisticLock(false)"""
+        );
+
+        var opted = Persistence("InvoicePersistence", optedOut, QuoteMapping, LineMapping);
+        var plain = Persistence("InvoicePersistence", InvoiceMapping, QuoteMapping, LineMapping);
+
+        await Assert.That(opted).Contains(", OwnsKey: true, OptimisticLock: false)");
+        await Assert.That(plain).DoesNotContain("OptimisticLock");
+    }
+
+    [Test]
+    public async Task AnOptimisticLockThatIsTrueIsTheDefaultAndEmitsNothing()
+    {
+        var explicitTrue = InvoiceMapping.Replace(
+            """.Cascade(Cascade.All | Cascade.DeleteOrphans)""",
+            """.Cascade(Cascade.All | Cascade.DeleteOrphans).OptimisticLock(true)"""
+        );
+
+        var (run, _) = Run(explicitTrue, QuoteMapping, LineMapping);
+
+        await Assert.That(run.Diagnostics).IsEmpty();
+        await Assert.That(run.Results.All(result => result.Exception is null)).IsTrue();
+
+        await Assert
+            .That(Persistence("InvoicePersistence", explicitTrue, QuoteMapping, LineMapping))
+            .DoesNotContain("OptimisticLock");
+    }
+
+    [Test]
+    public async Task AnOptimisticLockThatIsNotAConstantIsTorp0101()
+    {
+        var variable = InvoiceMapping
+            .Replace(
+                """.Cascade(Cascade.All | Cascade.DeleteOrphans)""",
+                """.Cascade(Cascade.All | Cascade.DeleteOrphans).OptimisticLock(Enabled)"""
+            )
+            .Replace(
+                "public InvoiceMapping()",
+                "private static readonly bool Enabled = false;\n    public InvoiceMapping()"
+            );
+
+        var (run, _) = Run(variable, QuoteMapping, LineMapping);
+
+        await Assert.That(Ids(run)).Contains("TORP0101");
+        await Assert.That(run.Results.All(result => result.Exception is null)).IsTrue();
+    }
+
+    [Test]
+    public async Task AnOptOutOnACollectionOfAnUnversionedOwnerCompilesWithNoDiagnostic()
+    {
+        var optedOut = InvoiceMapping.Replace(
+            """.Cascade(Cascade.All | Cascade.DeleteOrphans)""",
+            """.Cascade(Cascade.All | Cascade.DeleteOrphans).OptimisticLock(false)"""
+        );
+
+        var (run, output) = Run(optedOut, QuoteMapping, LineMapping);
+
+        await Assert.That(run.Diagnostics).IsEmpty();
+        await Assert.That(run.Results.All(result => result.Exception is null)).IsTrue();
+        await Assert.That(Problems(output)).IsEmpty();
+    }
+
+    [Test]
     public async Task KeyAndInverseTogetherIsTorp0061()
     {
         var both = InvoiceMapping.Replace(

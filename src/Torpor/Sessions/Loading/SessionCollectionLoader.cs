@@ -37,7 +37,7 @@ internal sealed class SessionCollectionLoader<TChild> : CollectionLoader<TChild>
         int index,
         ICollectionOwners? owners
     )
-        : base(ownerType, edge.Collection, edge.Cascade)
+        : base(ownerType, edge.Collection, edge.Cascade, edge.OptimisticLock)
     {
         _source = source;
         _select = support.Selects[index];

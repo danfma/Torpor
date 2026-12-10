@@ -5,11 +5,23 @@ using Torpor.Mapping;
 namespace Torpor.Sessions.Collections;
 
 /// <summary>Inspects collection writes without loading, attaching, admitting or deleting members.</summary>
-internal sealed class CollectionWriteInspection(ICascadeTrackers trackers) : ICollectionVisitor
+internal sealed class CollectionWriteInspection(ICascadeTrackers trackers) : ICollectionInspection
 {
+    private bool _membershipChanged;
+
     public bool HasWrites { get; private set; }
 
     public bool IsComplete => HasWrites;
+
+    public void CountOwnerVersionWrite(bool ownerIsVersioned)
+    {
+        if (_membershipChanged && ownerIsVersioned)
+        {
+            HasWrites = true;
+        }
+
+        _membershipChanged = false;
+    }
 
     public void Visit<TChild, TOwnerId>(
         in CollectionCascade visit,
@@ -43,6 +55,12 @@ internal sealed class CollectionWriteInspection(ICascadeTrackers trackers) : ICo
         }
 
         var loader = visit.Loaders.Collection<TChild>(index);
+
+        // A membership change of a loaded, versioned owner writes its version (ADR-0024): the same
+        // query the write pass records the owner with, so a collection edit that adds or removes no row
+        // of its own is still a pending write. The tracker knows whether the owner has a version.
+        _membershipChanged |= OwnerVersionChange.IsDue(visit.Mode, loader, field);
+
         var members = field is PersistentBag<TChild> own ? own.Members : field;
         var tracker = trackers.ExistingMembersOf<TChild>();
         var persists = (loader.Cascade & Cascade.Persist) != 0;
@@ -79,7 +97,6 @@ internal sealed class CollectionWriteInspection(ICascadeTrackers trackers) : ICo
             return;
         }
 
-        // ADR-0024's shared membership-change predicate belongs next to OrphanCandidates.
         if (persists)
         {
             var candidates = new NewMemberCandidates<TChild>(members, tracker);

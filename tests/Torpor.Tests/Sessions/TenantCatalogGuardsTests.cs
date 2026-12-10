@@ -253,8 +253,12 @@ public sealed class TenantCatalogGuardsTests
         public static void BindInsert(TenantWidget entity, ParameterSink sink) =>
             TenantWidgetPersistence.BindInsert(entity, sink);
 
-        public static void BindUpdate(TenantWidget entity, ColumnSet changes, ParameterSink sink) =>
-            TenantWidgetPersistence.BindUpdate(entity, changes, sink);
+        public static void BindUpdate(
+            TenantWidget entity,
+            ColumnSet changes,
+            VersionWrite version,
+            ParameterSink sink
+        ) => TenantWidgetPersistence.BindUpdate(entity, changes, version, sink);
 
         public static void BindVersion(TenantWidget entity, ParameterSink sink) { }
 

@@ -86,6 +86,8 @@ internal static class ScenarioSchema
                 + OwnedCollections.OwnedCollectionScenarios.Ddl
                 + "\n"
                 + Locking.PessimisticLockScenarios.Ddl
+                + "\n"
+                + OwnerGuards.OwnerGuardScenarios.Ddl
         );
 
         await command.ExecuteNonQueryAsync();

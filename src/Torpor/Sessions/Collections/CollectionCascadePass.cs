@@ -27,7 +27,11 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
     private readonly List<IPersistentCollection> _touched = [];
     private readonly List<IPersistentCollection> _toLoad = [];
 
+    private readonly List<object> _dueOwners = [];
+    private readonly HashSet<object> _dueSeen = new(ReferenceEqualityComparer.Instance);
+
     private bool _changed;
+    private bool _recordedOwners;
 
     public CollectionCascadePass(ICascadeTrackers trackers) => _trackers = trackers;
 
@@ -48,7 +52,7 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
             }
         }
 
-        _trackers.VerifyOwnerLinks();
+        VerifyThenMakeGuardsDue();
     }
 
     /// <summary>Runs the pass asynchronously; see <see cref="Run"/>.</summary>
@@ -65,12 +69,22 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
             }
         }
 
-        _trackers.VerifyOwnerLinks();
+        VerifyThenMakeGuardsDue();
     }
+
+    /// <summary>
+    /// Gets whether the last run made the guard of any owner due (ADR-0024). It is the one source of
+    /// that fact: the flush walks the guard phase only when it is <see langword="true"/>, so a clean
+    /// flush pays nothing for it. Valid only after <see cref="Run"/> or <see cref="RunAsync"/> in the
+    /// same flush.
+    /// </summary>
+    public bool HasDueOwners => _dueOwners.Count != 0;
 
     /// <summary>Settles the collections the pass touched after a successful flush.</summary>
     public void Accepted()
     {
+        ForgetDueOwners();
+
         foreach (var collection in _touched)
         {
             collection.Accepted();
@@ -79,6 +93,9 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
 
         _touched.Clear();
     }
+
+    /// <summary>Lets go of the owners recorded by a flush that failed.</summary>
+    public void Rejected() => ForgetDueOwners();
 
     /// <summary>
     /// Marks an entity for deletion for the session, and when it was new and is forgotten, cancels
@@ -131,6 +148,7 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
                 break;
             default:
                 CascadeMembership(
+                    in visit,
                     loader,
                     ref field,
                     visit.Owner,
@@ -175,6 +193,7 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
     /// <summary>Forgets what the previous pass touched, then starts this one.</summary>
     private void Begin()
     {
+        ForgetDueOwners();
         _trackers.ResetNewOwnerLinks();
 
         foreach (var collection in _touched)
@@ -200,6 +219,7 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
 
     /// <summary>The cascade of an owner that is new or loaded: persist what was added, delete the orphans.</summary>
     private void CascadeMembership<TChild, TOwnerId>(
+        in CollectionCascade visit,
         CollectionLoader<TChild> loader,
         ref IList<TChild> field,
         object owner,
@@ -217,6 +237,7 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
             return;
         }
 
+        RecordOwnerWhenVersionDue(visit.Mode, loader, field, owner);
         Touch(bag);
         CheckBackReferences(bag, loader, ownerId, backReference);
         CheckOwners(bag, loader);
@@ -230,6 +251,82 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
         {
             DeleteOrphans(bag);
         }
+    }
+
+    /// <summary>
+    /// Records an owner whose collection changed membership (ADR-0024): the list stays empty for a
+    /// flush with no such change, so nothing is paid for it.
+    /// </summary>
+    private void RecordOwnerWhenVersionDue<TChild>(
+        CascadeMode mode,
+        CollectionLoader<TChild> loader,
+        IList<TChild> field,
+        object owner
+    )
+        where TChild : class
+    {
+        if (OwnerVersionChange.IsDue(mode, loader, field) && _dueSeen.Add(owner))
+        {
+            _dueOwners.Add(owner);
+            _recordedOwners = true;
+        }
+    }
+
+    /// <summary>
+    /// Ends a run: the verification that can throw comes first, so a failed run has marked nothing, and
+    /// the guards are made due last (ADR-0024).
+    /// </summary>
+    private void VerifyThenMakeGuardsDue()
+    {
+        try
+        {
+            _trackers.VerifyOwnerLinks();
+        }
+        catch
+        {
+            ForgetDueOwners();
+
+            throw;
+        }
+
+        if (_recordedOwners)
+        {
+            MakeGuardsDue();
+        }
+    }
+
+    /// <summary>
+    /// Makes the guard of each recorded owner due, once the rounds are over and the owners' states are
+    /// settled, and keeps only the owners a tracker took: an unversioned owner has no guard.
+    /// </summary>
+    private void MakeGuardsDue()
+    {
+        var kept = 0;
+
+        for (var position = 0; position < _dueOwners.Count; position++)
+        {
+            var owner = _dueOwners[position];
+
+            if (_trackers.MarkVersionDue(owner))
+            {
+                _dueOwners[kept++] = owner;
+            }
+        }
+
+        _dueOwners.RemoveRange(kept, _dueOwners.Count - kept);
+    }
+
+    /// <summary>Lets go of the owners recorded by the last run: nothing is retained between flushes.</summary>
+    private void ForgetDueOwners()
+    {
+        if (!_recordedOwners)
+        {
+            return;
+        }
+
+        _recordedOwners = false;
+        _dueOwners.Clear();
+        _dueSeen.Clear();
     }
 
     private void Touch<TChild>(PersistentBag<TChild> bag)

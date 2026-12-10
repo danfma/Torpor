@@ -115,6 +115,13 @@ internal sealed class Session
     /// <summary>Gets the session's cascade pass, created when a flush or a delete first needs it.</summary>
     private CollectionCascadePass CascadePass => _cascade ??= new CollectionCascadePass(_trackers);
 
+    /// <summary>
+    /// Whether the cascade pass of this flush made an owner guard due (ADR-0024). Valid only after
+    /// <see cref="CascadeCollections"/> or its async twin has run in the same flush: it reads what that
+    /// pass recorded, which is why every flush runs the pass before it walks its writes.
+    /// </summary>
+    private bool GuardsDue => _cascade is { HasDueOwners: true };
+
     /// <summary>Gets the session's pessimistic locks (ADR-0020): a value over its connection, binder and user transaction.</summary>
     private PessimisticLocks Locks => new(_connection, _binder, this);
 
@@ -608,13 +615,13 @@ internal sealed class Session
 
     void IFlushTarget.RollBackImplicitTransaction()
     {
-        _trackers.RejectWrites();
+        RejectFlush();
         _implicitTransaction.TryRollback();
     }
 
     ValueTask IFlushTarget.RollBackImplicitTransactionAsync()
     {
-        _trackers.RejectWrites();
+        RejectFlush();
 
         return _implicitTransaction.TryRollbackAsync();
     }
@@ -770,7 +777,7 @@ internal sealed class Session
         // the session while a write binds is refused, so it cannot end the writes' transaction.
         _connection.Guard.Enter();
 
-        var writes = _trackers.PendingWrites();
+        var writes = _trackers.PendingWritesAfterCascade(GuardsDue);
 
         try
         {
@@ -820,7 +827,7 @@ internal sealed class Session
 
         _connection.Guard.Enter();
 
-        var writes = _trackers.PendingWrites();
+        var writes = _trackers.PendingWritesAfterCascade(GuardsDue);
 
         try
         {
@@ -964,8 +971,18 @@ internal sealed class Session
     /// </summary>
     private void FailFlush()
     {
-        _trackers.RejectWrites();
+        RejectFlush();
         _transaction?.FailedInside();
+    }
+
+    /// <summary>
+    /// Returns every entry the flush wrote to pending, clears every guard it flagged, and makes the
+    /// cascade pass forget the owners it recorded (ADR-0024): nothing stays flagged after a failed flush.
+    /// </summary>
+    private void RejectFlush()
+    {
+        _trackers.RejectWrites();
+        _cascade?.Rejected();
     }
 
     private void Discard() => _discarded = true;
