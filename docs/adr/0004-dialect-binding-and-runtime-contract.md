@@ -22,9 +22,9 @@
   implicit transaction, not an atomic batch. A provider must report the affected rows of such a
   write; a missing count (-1) is a contract violation and throws `InvalidOperationException`.
 - **Amended by [ADR-0020](0020-pessimistic-locking.md), Amendment 3 (2026-12-08):**
-  `IEntityPersistence` gains `HasRowVersion<TColumns>(entity, reader, columns)`, which tells
+  `IEntityPersistence` gains `MatchesRowVersion<TColumns>(entity, reader, columns)`, which tells
   whether a returned row carries the version the entity is tracked with (an unversioned entity
-  answers `true`); a hand-written persistence must add it.
+  answers `true`); a hand-written persistence must add it *(renamed from `HasRowVersion` on 2026-12-10)*.
 - **Risks addressed:** specification §7 risks 11 and 12; risk 13 only as a constraint (no lazy
   loading here)
 - **Closes ADR-0002 open items:** the provisional read path, NULL and converters, the

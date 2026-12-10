@@ -379,7 +379,7 @@ public sealed class CollectionEdgesTests
 
         public static void BindVersion(TEntity entity, ParameterSink sink) { }
 
-        public static bool HasRowVersion<TColumns>(
+        public static bool MatchesRowVersion<TColumns>(
             TEntity entity,
             DbDataReader reader,
             TColumns columns

@@ -1082,7 +1082,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
     private bool IsStaleRow<TColumns>(int index, DbDataReader reader, TColumns columns)
         where TColumns : struct, IColumnMap =>
         StandingAt(index) == EntityStanding.Loaded
-        && !TPersistence.HasRowVersion(_entries.EntityAt(index), reader, columns);
+        && !TPersistence.MatchesRowVersion(_entries.EntityAt(index), reader, columns);
 
     public override void BeginFlush() => _verifiedEntries = 0;
 

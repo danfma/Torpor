@@ -88,7 +88,7 @@ public sealed class EntityTrackerLoadTests
 
         public static void BindVersion(Widget entity, ParameterSink sink) { }
 
-        public static bool HasRowVersion<TColumns>(
+        public static bool MatchesRowVersion<TColumns>(
             Widget entity,
             DbDataReader reader,
             TColumns columns

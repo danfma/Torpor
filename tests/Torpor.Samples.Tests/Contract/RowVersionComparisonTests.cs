@@ -18,7 +18,7 @@ using PageContract = Torpor.Samples.Tests.Contract.PersistenceContract<
 namespace Torpor.Samples.Tests.Contract;
 
 /// <summary>
-/// <c>HasRowVersion</c> of generated persistence (ADR-0020): a database-generated version is a
+/// <c>MatchesRowVersion</c> of generated persistence (ADR-0020): a database-generated version is a
 /// <c>uint</c> compared as one, at the bounds of its range, and an unversioned entity always agrees with
 /// its row. A board has <c>xmin</c>; a page has no version.
 /// </summary>
@@ -40,7 +40,7 @@ public sealed class RowVersionComparisonTests
         using var row = BoardRow(version);
 
         await Assert
-            .That(BoardContract.HasRowVersion(board, row, default(OrderedColumns)))
+            .That(BoardContract.MatchesRowVersion(board, row, default(OrderedColumns)))
             .IsTrue();
 
         await Assert.That(row.FieldValueReads).IsEqualTo("2");
@@ -63,7 +63,7 @@ public sealed class RowVersionComparisonTests
         using var row = BoardRow(inRow);
 
         await Assert
-            .That(BoardContract.HasRowVersion(board, row, default(OrderedColumns)))
+            .That(BoardContract.MatchesRowVersion(board, row, default(OrderedColumns)))
             .IsFalse();
     }
 
@@ -75,7 +75,10 @@ public sealed class RowVersionComparisonTests
 
         using var row = PageRow("Changed elsewhere");
 
-        await Assert.That(PageContract.HasRowVersion(page, row, default(OrderedColumns))).IsTrue();
+        await Assert
+            .That(PageContract.MatchesRowVersion(page, row, default(OrderedColumns)))
+            .IsTrue();
+
         await Assert.That(row.TypedReads).IsEqualTo("");
         await Assert.That(row.FieldValueReads).IsEqualTo("");
         await Assert.That(row.ValueReads).IsEqualTo(0);

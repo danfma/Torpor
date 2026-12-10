@@ -257,7 +257,7 @@ public sealed class VersionMappingTests
     {
         var compare = Between(
             Persistence(Mappings, "LedgerMapping"),
-            ".HasRowVersion<",
+            ".MatchesRowVersion<",
             ".Capture("
         );
 
@@ -275,7 +275,7 @@ public sealed class VersionMappingTests
     {
         var compare = Between(
             Persistence(Mappings, "PlainMapping"),
-            ".HasRowVersion<",
+            ".MatchesRowVersion<",
             ".Capture("
         );
 

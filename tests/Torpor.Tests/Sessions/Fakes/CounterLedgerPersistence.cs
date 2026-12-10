@@ -52,7 +52,11 @@ internal sealed class CounterLedgerPersistence : IEntityPersistence<Ledger, stri
 
     public static void BindVersion(Ledger entity, ParameterSink sink) { }
 
-    public static bool HasRowVersion<TColumns>(Ledger entity, DbDataReader reader, TColumns columns)
+    public static bool MatchesRowVersion<TColumns>(
+        Ledger entity,
+        DbDataReader reader,
+        TColumns columns
+    )
         where TColumns : struct, IColumnMap => true;
 
     public static void AdvanceVersion(Ledger entity) => entity.Version++;

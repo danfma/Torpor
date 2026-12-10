@@ -149,7 +149,7 @@ public interface IEntityPersistence<TEntity, TId, TSnapshot>
     /// <param name="reader">The reader positioned on the entity's row.</param>
     /// <param name="columns">Where each shape column is in the reader.</param>
     /// <returns><see langword="true"/> if the row's version is the entity's, or the entity has no version.</returns>
-    static abstract bool HasRowVersion<TColumns>(
+    static abstract bool MatchesRowVersion<TColumns>(
         TEntity entity,
         DbDataReader reader,
         TColumns columns

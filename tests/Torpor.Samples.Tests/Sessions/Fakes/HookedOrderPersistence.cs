@@ -116,9 +116,13 @@ internal sealed class HookedOrderPersistence : IEntityPersistence<Order, OrderId
     public static void BindVersion(Order entity, ParameterSink sink) =>
         Generated<OrderPersistence>.BindVersion(entity, sink);
 
-    public static bool HasRowVersion<TColumns>(Order entity, DbDataReader reader, TColumns columns)
+    public static bool MatchesRowVersion<TColumns>(
+        Order entity,
+        DbDataReader reader,
+        TColumns columns
+    )
         where TColumns : struct, IColumnMap =>
-        Generated<OrderPersistence>.HasRowVersion(entity, reader, columns);
+        Generated<OrderPersistence>.MatchesRowVersion(entity, reader, columns);
 
     public static void AdvanceVersion(Order entity) =>
         Generated<OrderPersistence>.AdvanceVersion(entity);
@@ -173,13 +177,13 @@ internal sealed class HookedOrderPersistence : IEntityPersistence<Order, OrderId
         public static void BindVersion(Order entity, ParameterSink sink) =>
             TPersistence.BindVersion(entity, sink);
 
-        public static bool HasRowVersion<TColumns>(
+        public static bool MatchesRowVersion<TColumns>(
             Order entity,
             DbDataReader reader,
             TColumns columns
         )
             where TColumns : struct, IColumnMap =>
-            TPersistence.HasRowVersion(entity, reader, columns);
+            TPersistence.MatchesRowVersion(entity, reader, columns);
 
         public static void AdvanceVersion(Order entity) => TPersistence.AdvanceVersion(entity);
 

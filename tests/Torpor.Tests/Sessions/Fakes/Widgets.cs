@@ -70,7 +70,11 @@ internal sealed class WidgetPersistence : IEntityPersistence<Widget, string, Wid
 
     public static void BindVersion(Widget entity, ParameterSink sink) { }
 
-    public static bool HasRowVersion<TColumns>(Widget entity, DbDataReader reader, TColumns columns)
+    public static bool MatchesRowVersion<TColumns>(
+        Widget entity,
+        DbDataReader reader,
+        TColumns columns
+    )
         where TColumns : struct, IColumnMap => true;
 
     public static void AdvanceVersion(Widget entity) { }
@@ -149,7 +153,11 @@ internal sealed class HookedWidgetPersistence : IEntityPersistence<Widget, strin
 
     public static void BindVersion(Widget entity, ParameterSink sink) { }
 
-    public static bool HasRowVersion<TColumns>(Widget entity, DbDataReader reader, TColumns columns)
+    public static bool MatchesRowVersion<TColumns>(
+        Widget entity,
+        DbDataReader reader,
+        TColumns columns
+    )
         where TColumns : struct, IColumnMap => true;
 
     public static void AdvanceVersion(Widget entity) { }
@@ -219,7 +227,11 @@ internal sealed class GadgetPersistence : IEntityPersistence<Gadget, int, Widget
 
     public static void BindVersion(Gadget entity, ParameterSink sink) { }
 
-    public static bool HasRowVersion<TColumns>(Gadget entity, DbDataReader reader, TColumns columns)
+    public static bool MatchesRowVersion<TColumns>(
+        Gadget entity,
+        DbDataReader reader,
+        TColumns columns
+    )
         where TColumns : struct, IColumnMap => true;
 
     public static void AdvanceVersion(Gadget entity) { }

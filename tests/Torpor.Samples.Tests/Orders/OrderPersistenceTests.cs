@@ -391,7 +391,7 @@ public sealed class OrderPersistenceTests
         using var same = OrderRows.Single(Id, "placed", "changed elsewhere", PlacedAt);
 
         await Assert
-            .That(OrderContract.HasRowVersion(order, same, default(OrderedColumns)))
+            .That(OrderContract.MatchesRowVersion(order, same, default(OrderedColumns)))
             .IsTrue();
 
         await Assert.That(same.TypedReads).IsEqualTo("GetInt32(5)");
@@ -402,7 +402,7 @@ public sealed class OrderPersistenceTests
         using var behind = OrderRows.Single(Id, "draft", notes: null, placedAt: null);
 
         await Assert
-            .That(OrderContract.HasRowVersion(order, behind, default(OrderedColumns)))
+            .That(OrderContract.MatchesRowVersion(order, behind, default(OrderedColumns)))
             .IsFalse();
     }
 
@@ -417,7 +417,7 @@ public sealed class OrderPersistenceTests
 
         var columns = new ReversedColumns(count: 6);
 
-        await Assert.That(OrderContract.HasRowVersion(order, reader, columns)).IsTrue();
+        await Assert.That(OrderContract.MatchesRowVersion(order, reader, columns)).IsTrue();
         await Assert.That(reader.TypedReads).IsEqualTo("GetInt32(0)");
     }
 
