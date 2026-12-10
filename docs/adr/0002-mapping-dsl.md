@@ -178,6 +178,64 @@ The behaviour is the same under JIT and Native AOT (verified on 2026-12-03). `Ve
 at startup (Phase 3). The constructor probe calls the private parameterless constructor, which must
 therefore have no side effects.
 
+## Amendment: diagnostics on mapped fields (2026-12-10)
+
+### Context
+
+ADR-0001 promised a suppressor for fields that hydration writes through `UnsafeAccessor`.
+C# does not count those writes as assignments or uses of the domain field. Warnings as errors
+therefore reject a valid domain. IDE0044 can also suggest `readonly` on a mutable lazy field.
+
+### Decisions
+
+Ship `MappedFieldSuppressor` in `Torpor.Generators`, the analyzer assembly of the mapping package.
+Suppress only diagnostics located on an instance field that a local `ClassMapping<TEntity>`
+names. Reuse the static DSL reader. Require the real declaring type, field name and field type
+to match the accessor. Include component columns, collection fields and `DeclaredOn<TBase>`.
+Property selectors identify only their auto-property backing field, never a hand-written field.
+Unmapped fields, static fields, wrong types, unresolved calls and refused DSL remain reported.
+Generated sibling type-name conflicts are irrelevant to this field-use check.
+
+| Suppression id | Diagnostic | Justification message |
+|---|---|---|
+| TORPS0001 | CS0649 | Torpor hydration assigns this mapped field through a generated accessor. |
+| TORPS0002 | CS0169 | Torpor persistence uses this mapped field through a generated accessor. |
+| TORPS0003 | IDE0044 | Torpor hydration writes this mapped field; readonly can break lazy state. |
+| TORPS0004 | IDE0051 | Torpor persistence uses this mapped field through a generated accessor. |
+| TORPS0005 | IDE0052 | Torpor persistence reads this mapped field through a generated accessor. |
+
+Roslyn suppressors see one compilation. They cannot change diagnostics from an already-built
+referenced project, or inspect a future project that references the current one. Installing the
+mapping package in Infrastructure cannot suppress Core's warnings. Even installing the analyzer
+alone in Core cannot prove a mapping that lives only in Infrastructure. This narrows ADR-0001's
+promise: automatic suppression requires domain source and mappings in the same compilation,
+with the mapping package's analyzer enabled there. Separate namespaces are sufficient.
+
+A persistence-ignorant Core with mappings in Infrastructure remains supported. In that layout,
+initialize ORM-written fields explicitly or use narrowly scoped compiler pragmas and editor
+configuration in Core. Do not add a reverse project reference. There is no cross-project
+automatic suppression or generated manifest in this amendment. Roslyn can suppress warnings
+promoted by `TreatWarningsAsErrors`; diagnostics explicitly configured as errors are not
+suppressible. Disabled suppression descriptors remain under the user's control.
+
+### Deviations from NHibernate
+
+NHibernate's runtime mappings cannot establish field use to the compiler. Torpor's local static
+mappings can. Neither changes diagnostics already emitted by another project.
+
+### Consequences and implementation slice
+
+The suppressor adds no runtime reflection or AOT code. It does not infer mappings from field
+naming conventions. Tests run the existing generator harness and Roslyn's analyzer driver:
+mapped and unmapped fields with warnings as errors; every supported diagnostic; declaring-type
+and type mismatches; components and collections; property expressions; malformed and half-typed
+input; generated output compilation; and the separate-project boundary.
+
+### Open questions
+
+Should a domain-side mapping manifest enable suppression in a separate Core build? Recommend
+waiting for a concrete need. The default is the local-compilation rule above.
+
 ## Generated code (per mapping, in the mapping's namespace)
 
 The runtime contract of this code is decided in ADR-0004 (Decision 4); this is its shape.
