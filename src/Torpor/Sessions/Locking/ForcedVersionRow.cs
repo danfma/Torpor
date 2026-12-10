@@ -28,6 +28,12 @@ internal struct ForcedVersionRow : IMaterializer<uint?>
         }
     }
 
+    /// <summary>
+    /// Takes the version of the one returned row. A generated version is read as <see cref="uint"/>,
+    /// the type the driver gives PostgreSQL's <c>xid</c> (the same read as <c>ReturnedVersion</c>).
+    /// </summary>
+    /// <param name="reader">The reader, positioned on the row.</param>
+    /// <returns><see langword="false"/>: one row is all the statement can return.</returns>
     public bool Take(DbDataReader reader)
     {
         _version = reader.GetFieldValue<uint>(0);

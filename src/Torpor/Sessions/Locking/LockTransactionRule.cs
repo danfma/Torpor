@@ -34,4 +34,12 @@ internal readonly struct LockTransactionRule(IUserTransactionSource transactions
     /// nothing outside a user transaction.
     /// </summary>
     public void FailTransactionOfStaleRow() => transactions.Current?.FailedInside();
+
+    /// <summary>
+    /// Fails the user's transaction because a statement failed after it started (ADR-0020,
+    /// Amendment 4): the statement may have written, so the unit of work cannot go on, whatever the
+    /// failure was (rollback-only, or the discard of a supplied session). Does nothing outside a user
+    /// transaction. A failure before the statement ran is a usage error and does not call it.
+    /// </summary>
+    public void FailTransactionOfFailedStatement() => transactions.Current?.FailedInside();
 }

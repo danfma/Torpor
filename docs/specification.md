@@ -260,11 +260,16 @@ var page = await session.Query<Job>()
   `Get` of an entity the session already tracks ([ADR-0020](adr/0020-pessimistic-locking.md),
   Amendment 4). It sends at once the version-only update an owner guard sends (counter:
   `SET version = next WHERE key AND version`; `xmin`: `SET key = key WHERE key AND xmin RETURNING xmin`), which takes the row's lock and
-  increments its version. The entity moves to the new version, so a column change flushed later in the same transaction is an ordinary checked update and increments
-  again, as in NHibernate. A stale row throws and leaves the version as it was. It is refused, before
-  any I/O, for an entity without a version (use `Upgrade` or `UpgradeNoKey`), for a `Get` of an
+  increments its version. The entity moves to the new version, so a column change flushed later in the same transaction is an ordinary checked update.
+  With a counter it increments again, as in NHibernate, and two calls increment twice; with `xmin`
+  the version becomes the id of the writing transaction and stays equal across rewrites of the same
+  transaction. A stale row throws and leaves the version as it was. It is refused, before
+  any I/O, for an entity without a version (use `Upgrade` or `UpgradeNoKey`), for an entity whose
+  identifier was altered in memory, for a `Get` of an
   identifier the session does not track (load the entity first, then `Lock(entity, Force)`), and for
-  a criteria.
+  a criteria. Any failure after the statement started fails the transaction. After a rollback
+  the version in memory is ahead of the row, as after an accepted flush whose commit fails, so the
+  unit of work restarts with a new session.
 - **Failures.** A lock that cannot be taken is the driver's exception, unchanged (PostgreSQL
   `55P03` for `NOWAIT` and for `lock_timeout`, `40P01` for a deadlock). It, and a stale lock, make
   the session's transaction rollback-only, or discard a session over a supplied transaction.

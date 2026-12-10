@@ -256,23 +256,26 @@ internal abstract class EntityTracker<TEntity>
     public abstract void PrepareIncrement(int index, DbCommand command, IParameterBinder binder);
 
     /// <summary>
-    /// Checks the rows the statement of <see cref="LockMode.Force"/> affected, as a flush checks an
-    /// update: none is a stale entity.
+    /// Refuses an entry whose instance was given another identifier in memory (ADR-0020, Amendment 4),
+    /// as a flush refuses it: the statement of <see cref="LockMode.Force"/> binds the instance's
+    /// current key, so it would increment another row.
     /// </summary>
     /// <param name="index">The entry, as <see cref="EntryOf"/> found it.</param>
-    /// <param name="affected">The rows the statement affected.</param>
-    /// <exception cref="StaleObjectStateException">The statement found no row.</exception>
-    /// <exception cref="InvalidOperationException">The provider did not report affected rows.</exception>
-    public abstract void VerifyIncrement(int index, int affected);
+    /// <exception cref="InvalidOperationException">The instance's identifier is not the one it is tracked under.</exception>
+    public abstract void EnsureIdentifierUnaltered(int index);
 
     /// <summary>
-    /// Moves the entity to the version the accepted statement of <see cref="LockMode.Force"/> wrote,
-    /// as an accepted flush does, and nothing else: the snapshot is untouched, so a column change
-    /// still pending is still pending and its update checks the new version.
+    /// Takes what the statement of <see cref="LockMode.Force"/> reported and moves the entity to the
+    /// version the row now holds, as an accepted flush does, and nothing else: the snapshot is
+    /// untouched, so a column change still pending is still pending and its update checks the new
+    /// version. It owns the stale rule of both kinds of version: a counter's update that affected no
+    /// row, or a generated version's that returned none, throws and leaves the entity as it was.
     /// </summary>
     /// <param name="index">The entry, as <see cref="EntryOf"/> found it.</param>
-    /// <param name="returned">The version the statement returned; read only when the database generates the version.</param>
-    public abstract void AcceptIncrement(int index, uint returned);
+    /// <param name="outcome">What the statement reported.</param>
+    /// <exception cref="StaleObjectStateException">The statement found no row.</exception>
+    /// <exception cref="InvalidOperationException">The provider did not report affected rows for a counter's update.</exception>
+    public abstract void AcceptIncrement(int index, IncrementOutcome outcome);
 
     /// <summary>
     /// Marks an entity for deletion (ADR-0007, Decision 2): a loaded one is deleted by the next
@@ -741,21 +744,30 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
             binder
         );
 
-    public override void VerifyIncrement(int index, int affected) =>
-        VerifyAffected(new PendingWrite(this, index, WriteKind.VersionOnly, default), affected);
+    public override void EnsureIdentifierUnaltered(int index) => ThrowIfIdentifierAltered(index);
 
-    public override void AcceptIncrement(int index, uint returned)
+    public override void AcceptIncrement(int index, IncrementOutcome outcome)
     {
         var entity = _entries.EntityAt(index);
 
-        if (_isVersionGenerated)
+        if (!_isVersionGenerated)
         {
-            TPersistence.AcceptGeneratedVersion(entity, returned);
+            VerifyAffected(
+                new PendingWrite(this, index, WriteKind.VersionOnly, default),
+                outcome.Affected
+            );
+
+            TPersistence.AdvanceVersion(entity);
 
             return;
         }
 
-        TPersistence.AdvanceVersion(entity);
+        if (outcome.Returned is not { } version)
+        {
+            throw StaleAt(index);
+        }
+
+        TPersistence.AcceptGeneratedVersion(entity, version);
     }
 
     public override TEntity Materialize<TColumns>(

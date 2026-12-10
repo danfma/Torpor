@@ -16,7 +16,9 @@ namespace Torpor.Sessions;
 /// A lock verifies, it does not refresh: an entity the session already tracks keeps the state it
 /// has. When it is versioned, its version is compared with the locked row's, and a difference is a
 /// <see cref="StaleObjectStateException"/>; when it is not, nothing is compared, so only a versioned
-/// entity is known to hold the state of the row it locked.
+/// entity is known to hold the state of the row it locked. <see cref="Force"/> makes the same
+/// comparison in the statement that writes the version: the row must still have the version the
+/// entity holds, or the call throws.
 /// </para>
 /// <para>
 /// A lock that cannot be taken surfaces as the driver's exception, unchanged: on PostgreSQL a
@@ -91,17 +93,27 @@ public enum LockMode
     /// <para>
     /// It applies to <see cref="ISession.Lock"/> and to a <c>Get</c> of an entity the session
     /// already tracks, and to nothing else. It is refused, before any I/O, for an entity without a
-    /// version (use <see cref="Upgrade"/> or <see cref="UpgradeNoKey"/>), for a <c>Get</c> of an
-    /// identifier the session does not track (load the entity first, with <see cref="Upgrade"/> if
-    /// the row must be locked, then lock it with this mode) and for
+    /// version (use <see cref="Upgrade"/> or <see cref="UpgradeNoKey"/>), for an entity whose
+    /// identifier was altered in memory (as a flush refuses it), for a <c>Get</c> of an identifier
+    /// the session does not track (load the entity first, with <see cref="Upgrade"/> if the row must
+    /// be locked, then lock it with this mode) and for
     /// <see cref="Queries.Criteria.ICriteria{TEntity}.SetLockMode"/>.
     /// </para>
     /// <para>
     /// A stale row (one that changed or vanished since the entity was loaded) throws, and the
     /// version in memory stays as it was. On success the in-memory version is the one the row now
-    /// holds, so a later flush of a column change in the same transaction is an ordinary checked
-    /// update that increments again, as in NHibernate. Nothing is remembered once the call returns:
-    /// calling it twice increments twice.
+    /// holds, and nothing else about the entity moves: a column change still pending stays pending.
+    /// </para>
+    /// <para>
+    /// With a counter version, a later flush of a column change in the same transaction is an
+    /// ordinary checked update that increments again, as in NHibernate, and calling this twice
+    /// increments twice. With a version the database generates (<c>xmin</c>), the version becomes the
+    /// id of the writing transaction, and a second write of the same transaction (another call of
+    /// this, or a flush) returns the same value, so the version does not change again.
+    /// </para>
+    /// <para>
+    /// If the transaction rolls back, the version in memory is ahead of the row, as after any
+    /// accepted flush whose transaction later fails: the unit of work restarts with a new session.
     /// </para>
     /// </remarks>
     Force = 4,

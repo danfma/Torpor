@@ -121,6 +121,7 @@ public sealed class ForcedVersionTests
         await Assert
             .That(force.ParameterText)
             .IsEqualTo($"Guid:{Id} | Int32:{unchecked((int)Loaded)}");
+
         await Assert.That(board!.RowVersion).IsEqualTo(Loaded + 1);
         await Assert.That(scenario.Database.WriteReaders).IsEqualTo(1);
         await Assert.That(scenario.Database.WriteNonQueries).IsEqualTo(0);
@@ -168,9 +169,11 @@ public sealed class ForcedVersionTests
         var force = scenario.Database.Commands[1];
 
         await Assert.That(force.Sql).IsEqualTo(ForceCabinet);
+
         await Assert
             .That(force.ParameterText)
             .IsEqualTo($"Int32:3 | Guid:{Id} | Int32:2 | Guid:{Tenant}");
+
         await Assert.That(cabinet!.Version).IsEqualTo(3);
     }
 
@@ -267,7 +270,9 @@ public sealed class ForcedVersionTests
     [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
-    public async Task AnXminColumnChangeFlushedAfterTheForceChecksTheReturnedVersion(SessionApi api)
+    public async Task AnXminColumnChangeFlushedAfterTheForceChecksTheVersionTheForceReturned(
+        SessionApi api
+    )
     {
         var scenario = Scenario();
         await using var session = scenario.Factory.OpenSession();
@@ -278,7 +283,8 @@ public sealed class ForcedVersionTests
         var board = (await session.Get<Board, Guid>(api, Id))!;
 
         board.Rename("Plan");
-        scenario.Database.ReturnsVersions(Loaded + 1, Loaded + 2);
+        // Both writes are of one transaction: PostgreSQL returns the same xmin for each.
+        scenario.Database.ReturnsVersions(Loaded + 1, Loaded + 1);
         await session.Lock(api, board, LockMode.Force);
         await session.Flush(api);
 
@@ -290,7 +296,7 @@ public sealed class ForcedVersionTests
             .That(update.ParameterText)
             .IsEqualTo($"String:Plan | Guid:{Id} | Int32:{unchecked((int)(Loaded + 1))}");
 
-        await Assert.That(board.RowVersion).IsEqualTo(Loaded + 2);
+        await Assert.That(board.RowVersion).IsEqualTo(Loaded + 1);
     }
 
     /// <summary>Nothing is remembered between calls (no transaction-scoped state): each Force increments.</summary>

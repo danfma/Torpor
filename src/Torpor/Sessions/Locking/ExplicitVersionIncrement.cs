@@ -101,12 +101,16 @@ internal readonly struct ExplicitVersionIncrement
 
         var tracked = TrackedBy(tracker, id);
 
-        if (tracked is null || !PessimisticLocks.NeedsStatement(tracker, tracked, out var index))
+        if (
+            tracked is null
+            || !LockTargets.NeedsStatement(tracker, tracked, LockTargets.ForceAdvice, out var index)
+        )
         {
             return new ValueTask<TEntity?>(tracked);
         }
 
-        // A usage error, so it throws from the call itself.
+        // Usage errors, so they throw from the call itself.
+        tracker.EnsureIdentifierUnaltered(index);
         _connection.Guard.ThrowIfReading();
 
         return IncrementedAsync(tracker, tracked, index, cancellationToken);
@@ -149,12 +153,13 @@ internal readonly struct ExplicitVersionIncrement
 
         RequireVersion(tracker);
 
-        if (!PessimisticLocks.NeedsStatement(tracker, entity, out var index))
+        if (!LockTargets.NeedsStatement(tracker, entity, LockTargets.ForceAdvice, out var index))
         {
             return ValueTask.CompletedTask;
         }
 
-        // A usage error, so it throws from the call itself.
+        // Usage errors, so they throw from the call itself.
+        tracker.EnsureIdentifierUnaltered(index);
         _connection.Guard.ThrowIfReading();
 
         return IncrementAsync(tracker, index, cancellationToken);
@@ -163,35 +168,23 @@ internal readonly struct ExplicitVersionIncrement
     private void Increment<TEntity>(EntityTracker<TEntity> tracker, TEntity entity)
         where TEntity : class
     {
-        if (!PessimisticLocks.NeedsStatement(tracker, entity, out var index))
+        if (!LockTargets.NeedsStatement(tracker, entity, LockTargets.ForceAdvice, out var index))
         {
             return;
         }
 
+        tracker.EnsureIdentifierUnaltered(index);
         _connection.Guard.ThrowIfReading();
+
+        var statement = Statement(tracker, index);
 
         try
         {
-            var statement = Statement(tracker, index);
-
-            if (tracker.HasGeneratedVersion)
-            {
-                var returned = statement.Read<uint?, ForcedVersionRow>(
-                    default,
-                    CommandBehavior.SingleRow
-                );
-
-                Accept(tracker, index, returned);
-
-                return;
-            }
-
-            tracker.VerifyIncrement(index, statement.ExecuteNonQuery());
-            tracker.AcceptIncrement(index, 0);
+            tracker.AcceptIncrement(index, Executed(statement, tracker.HasGeneratedVersion));
         }
-        catch (StaleObjectStateException)
+        catch
         {
-            Rule.FailTransactionOfStaleRow();
+            Rule.FailTransactionOfFailedStatement();
 
             throw;
         }
@@ -217,35 +210,22 @@ internal readonly struct ExplicitVersionIncrement
     )
         where TEntity : class
     {
+        var statement = Statement(tracker, index);
+
         try
         {
-            var statement = Statement(tracker, index);
-
-            if (tracker.HasGeneratedVersion)
-            {
-                var returned = await statement
-                    .ReadAsync<uint?, ForcedVersionRow>(
-                        default,
-                        CommandBehavior.SingleRow,
-                        cancellationToken
-                    )
-                    .ConfigureAwait(false);
-
-                Accept(tracker, index, returned);
-
-                return;
-            }
-
-            var affected = await statement
-                .ExecuteNonQueryAsync(cancellationToken)
+            var outcome = await ExecutedAsync(
+                    statement,
+                    tracker.HasGeneratedVersion,
+                    cancellationToken
+                )
                 .ConfigureAwait(false);
 
-            tracker.VerifyIncrement(index, affected);
-            tracker.AcceptIncrement(index, 0);
+            tracker.AcceptIncrement(index, outcome);
         }
-        catch (StaleObjectStateException)
+        catch
         {
-            Rule.FailTransactionOfStaleRow();
+            Rule.FailTransactionOfFailedStatement();
 
             throw;
         }
@@ -264,17 +244,32 @@ internal readonly struct ExplicitVersionIncrement
         return new QueryCommand(_connection, command, _transactions);
     }
 
-    /// <summary>Moves the entity to the version the database returned, or throws when no row answered.</summary>
-    private static void Accept<TEntity>(EntityTracker<TEntity> tracker, int index, uint? returned)
-        where TEntity : class
-    {
-        if (returned is not { } version)
-        {
-            throw tracker.StaleAt(index);
-        }
+    /// <summary>Runs the statement the way its kind of version answers: a generated version is read, a counter's rows are counted.</summary>
+    private static IncrementOutcome Executed(QueryCommand statement, bool generated) =>
+        generated
+            ? IncrementOutcome.ByVersion(
+                statement.Read<uint?, ForcedVersionRow>(default, CommandBehavior.SingleRow)
+            )
+            : IncrementOutcome.ByRows(statement.ExecuteNonQuery());
 
-        tracker.AcceptIncrement(index, version);
-    }
+    private static async ValueTask<IncrementOutcome> ExecutedAsync(
+        QueryCommand statement,
+        bool generated,
+        CancellationToken cancellationToken
+    ) =>
+        generated
+            ? IncrementOutcome.ByVersion(
+                await statement
+                    .ReadAsync<uint?, ForcedVersionRow>(
+                        default,
+                        CommandBehavior.SingleRow,
+                        cancellationToken
+                    )
+                    .ConfigureAwait(false)
+            )
+            : IncrementOutcome.ByRows(
+                await statement.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false)
+            );
 
     /// <summary>Finds the instance the session tracks under an identifier: a miss is refused, a removed entity is <see langword="null"/>.</summary>
     /// <exception cref="InvalidOperationException">The session does not track the identifier.</exception>

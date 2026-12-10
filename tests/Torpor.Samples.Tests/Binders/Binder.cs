@@ -40,6 +40,9 @@ public sealed class Binder
 
     public void Rename(string name) => _name = name;
 
+    /// <summary>Alters the identifier after the instance was tracked, which the session refuses to write.</summary>
+    public void ChangeIdTo(Guid id) => _id = id;
+
     /// <summary>Changes a column of the root, as a domain's <c>Touch</c> of <c>updated_at</c> does.</summary>
     public void Touch(string stamp) => _stamp = stamp;
 }

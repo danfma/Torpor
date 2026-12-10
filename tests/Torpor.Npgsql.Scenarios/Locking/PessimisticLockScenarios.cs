@@ -35,6 +35,9 @@ public abstract class PessimisticLockScenarios(ScenarioDatabase database)
             account_id uuid NOT NULL REFERENCES lock_accounts (id),
             memo text NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS lock_tickets (
+            id uuid PRIMARY KEY, label text NOT NULL, version int NOT NULL DEFAULT 0
+        );
         """;
 
     private const string RollbackOnly = "rollback-only";
@@ -823,10 +826,87 @@ public abstract class PessimisticLockScenarios(ScenarioDatabase database)
         await Assert.That(await HolderAsync(id)).IsEqualTo("rival");
     }
 
+    /// <summary>
+    /// Two <c>xmin</c> writes of one transaction return the same value, so a second force does not
+    /// move the version again: both succeed and agree, and a session that loaded the old version is
+    /// still stale.
+    /// </summary>
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task TwoForcesOfAnXminEntityInOneTransactionReturnTheSameVersion(SessionApi api)
+    {
+        var id = await SeedAccountAsync("loaded");
+
+        await using var session = Factory(database.DataSource).OpenSession();
+        await using var other = Factory(database.DataSource).OpenSession();
+        var transaction = await session.Begin(api);
+
+        var account = (await session.Get<Account, Guid>(api, id))!;
+        var behind = (await other.Get<Account, Guid>(api, id))!;
+        var loaded = account.RowVersion;
+
+        await session.Lock(api, account, LockMode.Force);
+
+        var first = account.RowVersion;
+
+        await session.Lock(api, account, LockMode.Force);
+
+        await Assert.That(first).IsNotEqualTo(loaded);
+        await Assert.That(account.RowVersion).IsEqualTo(first);
+
+        await transaction.Commit(api);
+
+        await Assert.That(await XminAsync(id)).IsEqualTo(first);
+
+        behind.Rename("late");
+
+        await Assert.That(async () => await other.Flush(api)).Throws<StaleObjectStateException>();
+    }
+
+    /// <summary>
+    /// An identifier altered in memory is refused before any statement: the statement would bind
+    /// the entity's current key and increment another row. Two rows share a version, so a write to
+    /// the wrong one would not even be stale.
+    /// </summary>
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ForceOfAnEntityWhoseIdentifierWasAlteredTouchesNoRow(SessionApi api)
+    {
+        var (first, second) = (Guid.NewGuid(), Guid.NewGuid());
+
+        await SeedTicketAsync(first);
+        await SeedTicketAsync(second);
+
+        await using var session = Factory(database.DataSource).OpenSession();
+        await using var transaction = await session.Begin(api);
+
+        var ticket = (await session.Get<Ticket, Guid>(api, first))!;
+
+        ticket.ChangeIdTo(second);
+
+        await Assert
+            .That(async () => await session.Lock(api, ticket, LockMode.Force))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("was altered");
+
+        await Assert
+            .That(async () => await session.Get<Ticket, Guid>(api, first, LockMode.Force))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("was altered");
+
+        await Assert.That(ticket.Version).IsEqualTo(0);
+        await Assert.That(await TicketVersionAsync(first)).IsEqualTo(0);
+        await Assert.That(await TicketVersionAsync(second)).IsEqualTo(0);
+    }
+
     private static SessionFactory Factory(NpgsqlDataSource dataSource) =>
         SessionFactory.Create(NpgsqlProvider.Create(dataSource), static catalog =>
-            catalog.Add<AccountPersistence, Account, Guid, AccountSnapshot>()
-        );
+        {
+            catalog.Add<AccountPersistence, Account, Guid, AccountSnapshot>();
+            catalog.Add<TicketPersistence, Ticket, Guid, TicketSnapshot>();
+        });
 
     private static ISession Supplied(
         NpgsqlDataSource dataSource,
@@ -922,6 +1002,20 @@ public abstract class PessimisticLockScenarios(ScenarioDatabase database)
         }
 
         await command.ExecuteNonQueryAsync();
+    }
+
+    private async Task SeedTicketAsync(Guid id) =>
+        await ExecuteAsync("INSERT INTO lock_tickets (id, label) VALUES ($1, 'ticket')", id);
+
+    private async Task<int> TicketVersionAsync(Guid id)
+    {
+        await using var command = database.DataSource.CreateCommand(
+            "SELECT version FROM lock_tickets WHERE id = $1"
+        );
+
+        command.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = id });
+
+        return (int)(await command.ExecuteScalarAsync())!;
     }
 
     private async Task<string?> HolderAsync(Guid id)
