@@ -63,7 +63,10 @@ public interface ICriteria<TEntity>
     /// </remarks>
     /// <param name="lockMode">The lock to take on every returned row.</param>
     /// <returns>A new criteria with the lock.</returns>
-    /// <exception cref="System.ArgumentOutOfRangeException"><paramref name="lockMode"/> is not a defined value.</exception>
+    /// <exception cref="System.ArgumentOutOfRangeException">
+    /// <paramref name="lockMode"/> is not a defined value, or is <see cref="LockMode.Force"/>, which
+    /// increments the version of a loaded entity and locks no rows of a query.
+    /// </exception>
     ICriteria<TEntity> SetLockMode(LockMode lockMode);
 
     /// <summary>Returns tracked entities in database row order.</summary>

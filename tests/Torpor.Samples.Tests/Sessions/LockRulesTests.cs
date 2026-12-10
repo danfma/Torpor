@@ -20,7 +20,7 @@ namespace Torpor.Samples.Tests.Sessions;
 /// </summary>
 public sealed class LockRulesTests
 {
-    private const LockMode Undefined = (LockMode)4;
+    private const LockMode Undefined = (LockMode)5;
 
     private static readonly Guid Id = Guid.Parse("6f9619ff-8b86-d011-b42d-00c04fc964ff");
 

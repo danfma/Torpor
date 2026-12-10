@@ -5,6 +5,7 @@
 - **Amends** [ADR-0006](0006-query-runtime-contract.md) (Decision 1: one more public AST statement, a fourth node base `SqlRowLock` with three lock nodes, and four more required `ISqlDialect` overloads), [ADR-0011](0011-criteria-queries.md) (Decision 2: `ICriteria<T>` gains `SetLockMode`), [ADR-0010](0010-optimistic-concurrency.md) (Open question 5, the `Lock` half) and [ADR-0004](0004-dialect-binding-and-runtime-contract.md) (`IEntityPersistence` gains `MatchesRowVersion`, Amendment 3). `ISession` and `ICriteria<T>` gain members and `ISqlDialect` required overloads: the commits are marked `!`.
 - **Why now:** the owner (2026-12-08): "Precisamos de trava pessimista suportada também." The first user's requirement 5: `Get(id, LockMode.Upgrade)` of an entity **already tracked** goes to the database with `FOR UPDATE` and verifies the version (a changed `xmin` is a stale-object error) instead of returning the instance in memory without locking; a row invisible to row-level security returns null, as `Get` does.
 - **Amended 2026-12-08** (owner decision, Amendment 1 at the end): `LockMode.UpgradeNoKey` (`FOR NO KEY UPDATE`) is part of the first implementation, and the lock is a node of the syntax tree per clause instead of a struct of two enums. PostgreSQL's behaviour under the new mode was **observed** with throwaway two-connection probes on `postgres:18-alpine` (18.4), cited as N1 to N6 in Decision 1.
+- **Amended 2026-12-10** (owner decision, Amendment 4 at the end): `LockMode.Force`, NHibernate's explicit increment, is offered for `Lock` and for `Get` of a tracked, versioned entity. Decision 1's "Not offered" and deviation D1 no longer list it.
 - **Evidence:** the code at `4b13012`: `src/Torpor/Sessions/{ISession,Session,EntityStatements}.cs`, `src/Torpor/Sessions/Queries/Criteria/{ICriteria,CriteriaDefinition,SelectShape,CriteriaRenderContext}.cs`, `src/Torpor/Sql/Syntax/{SelectStatement,ISqlDialect,EntityStatementSyntax}.cs`, `src/Torpor/Sessions/Tracking/EntityTracker.cs`, `src/Torpor/Sessions/Connections/OpenReaderGuard.cs`, ADR-0016 (`xmin` bound as `int4`). NHibernate 5.7.1 was **observed** with throwaway probes (not committed) in `tests/Torpor.Reference.NHibernate`, `postgres:18-alpine`, Npgsql 11.0.0, `PostgreSQL83Dialect`, a versioned entity (`int` `<version>`) and an unversioned one, statements recorded by a recording `NpgsqlDriver`, contention created by a second Npgsql connection holding `SELECT … FOR UPDATE` in an open transaction. Facts are marked **observed** (probe), **documented** or **reasoned**.
 
 ## Context
@@ -44,7 +45,7 @@ var person = await session.GetAsync<Person, PersonId>(id, LockMode.UpgradeNoKey,
 ```
 
 - **`LockMode`**, NHibernate's name, as a public enum in `Torpor.Sessions` with the four values that have a meaning Torpor can deliver: `None` (no lock; the default), `Upgrade` (`FOR UPDATE`), `UpgradeNoWait` (`FOR UPDATE NOWAIT`) and `UpgradeNoKey` (`FOR NO KEY UPDATE`). An enum, not NHibernate's class of static instances: callers write `LockMode.Upgrade` either way, and the session's public API names the mode without exposing the syntax tree (Decision 6 turns it into a lock node at the entry point).
-- **Not offered:** `Read` (on PostgreSQL NHibernate sends nothing for it, L1–L3: a no-op with a promising name), `Write` (NHibernate refuses it as an argument, L2, L5), `Force` (a version-only `UPDATE`; impossible for `xmin`, which the database owns, and a statement shape the counter version does not have, ADR-0010 Decision 5).
+- **Not offered:** `Read` (on PostgreSQL NHibernate sends nothing for it, L1–L3: a no-op with a promising name), `Write` (NHibernate refuses it as an argument, L2, L5). `Force` was left out here (a version-only `UPDATE`; impossible for `xmin`, which the database owns, and a statement shape the counter version does not have, ADR-0010 Decision 5); **Amendment 4 offers it**, because ADR-0024 gave both versions that statement.
 - **Entry points** (sync and async, as every session call):
   - `TEntity? Get<TEntity, TId>(TId id, LockMode lockMode)` and `ValueTask<TEntity?> GetAsync<TEntity, TId>(TId id, LockMode lockMode, CancellationToken = default)`;
   - `void Lock<TEntity>(TEntity entity, LockMode lockMode)` and `ValueTask LockAsync<TEntity>(TEntity entity, LockMode lockMode, CancellationToken = default)`;
@@ -145,7 +146,7 @@ Each test is written first and seen failing; sync and async for every entry poin
 
 | # | NHibernate | Torpor | Why |
 |---|---|---|---|
-| D1 | `LockMode` has `None`, `Read`, `Upgrade`, `UpgradeNoWait`, `Write`, `Force` (a class) | An enum with `None`, `Upgrade`, `UpgradeNoWait` and one addition (D7) | `Read` sends nothing on PostgreSQL (L1–L3), `Write` is refused as an argument (L2), `Force` cannot apply to `xmin` |
+| D1 | `LockMode` has `None`, `Read`, `Upgrade`, `UpgradeNoWait`, `Write`, `Force` (a class) | An enum with `None`, `Upgrade`, `UpgradeNoWait`, one addition (D7) and, since Amendment 4, `Force` | `Read` sends nothing on PostgreSQL (L1–L3), `Write` is refused as an argument (L2). `Force` was left out because it "cannot apply to `xmin`"; ADR-0024 removed that reason |
 | D2 | A lock in autocommit is sent and released at once (L7) | Refused in an owned session without a user's transaction | A silent no-op is a correctness trap |
 | D3 | Criteria lock renders `for update of this_` (L6) | The mode's clause with no `OF` (`FOR UPDATE`, `FOR UPDATE NOWAIT`, `FOR NO KEY UPDATE`) | One table per statement |
 | D4 | `Lock` reassociates a detached instance (**documented**) | Refused for an untracked instance | Torpor has no reattachment |
@@ -202,3 +203,49 @@ Each test is written first and seen failing; sync and async for every entry poin
 - **Mutation 2 of slice 2a** ("drop the version predicate → the stale test fails"): over the fake database, which scripts its rows, the tests that fail are those of the statement text and of its parameters; the stale scenarios of slice 3 fail under it on PostgreSQL.
 - **Slice 3 has three scenarios the list did not name:** each mode locks a tracked entity nobody changed (the verification finds its row, and a rival's update is refused); a lock without a transaction sends nothing and leaves the row free; `Lock` with `UpgradeNoWait` on a tracked entity. The counter-version half of the stale scenario uses the order of the Ordering sample.
 - **Not built, as planned:** the session context's forwarders for `LockMode` (ADR-0023). A generated repository needs `Get(id, LockMode)` and `GetAsync(id, LockMode, CancellationToken)` beside its `Get`, a `Lock`/`LockAsync` of its root, and nothing for criteria, since `Query()` already returns the `ICriteria<T>` that has `SetLockMode`.
+
+### Amendment 4 (2026-12-10): `LockMode.Force`, the explicit increment
+
+This amendment is numbered 4 because Amendments 1 to 3 already exist. It answers [ADR-0024](0024-owner-version-on-collection-change.md) Open question 1 with the owner's approval ("ok com as construa", 2026-12-10).
+
+- **What changed.** `LockMode` gains `Force = 4`. It is NHibernate's `LockMode.Force`: of a tracked, versioned entity it sends at once a statement that writes only the version. That statement takes the row's lock and increments the version. D1 and the "Not offered" line of Decision 1 no longer list it.
+- **Why now.** D1 gave two reasons: `xmin` cannot be assigned, and the counter had no such statement. ADR-0024 Decision 2 removed both. It added a version-only `UPDATE` for each kind. Force reuses it as it is.
+- **The statements.** They are the guard statements of ADR-0024 Decision 2, rendered by the same `EntityStatementSyntax.Update` with an empty change set and bound by the same generated `BindUpdate`. The tenant predicate is appended as for any update.
+
+| Version | Statement | Parameters |
+|---|---|---|
+| Counter | `UPDATE t SET version = $1 WHERE key = $2 AND version = $3 [AND tenant = $4]` | next version, key, current version, tenant |
+| `xmin` | `UPDATE t SET key = key WHERE key = $1 AND xmin = $2 [AND tenant = $3] RETURNING xmin` | key, current version (`int4`), tenant |
+
+- **Where it applies.**
+  - `Lock(entity, Force)` and `LockAsync`, for an entity the session tracks as loaded.
+  - `Get(id, Force)` and `GetAsync`, for an identifier the session tracks as loaded. It returns the tracked instance.
+  - A new entity (added, not flushed) sends nothing, as for every other mode: its `INSERT` will write the first version. A `Get` of an entity marked for deletion returns `null`, as for every other mode.
+  - It does not flush first, as no lock does.
+- **What it does on success.**
+  - The row was found: one row for the counter, one returned row for `xmin`.
+  - The entity moves to the version the row now holds, as an accepted guard does. The counter takes the next value. For `xmin` the entity takes the returned value. Only the version member moves.
+  - The snapshot is not touched, so a column change that was pending stays pending.
+  - A later flush in the same transaction of a column change is an ordinary checked update. It checks the new version and increments again. This is NHibernate's behaviour too, and the counter ends at plus two.
+- **The stale rule.** No row is a `StaleObjectStateException` naming the entity type and key. The row changed after the entity was loaded, was deleted, or is not visible to the session. The version in memory is left as it was, as in L4 and L5. The session's transaction follows the stale-lock rule of Decision 7: rollback-only for an owned session, a discarded session for a supplied one. A driver failure follows the existing rule for a failed statement.
+- **No `AlreadyWritten`, no guard flags.** ADR-0024's note suggested that Force reuse `VersionWrite.AlreadyWritten` for later column updates. This amendment does not do that, and the owner's brief said so.
+  - `AlreadyWritten` and the `OwnerGuards` flags are state that lives for one flush. Something would have to reset them when the transaction ends, or when it rolls back.
+  - Force has no such state. Its effect is the version in memory, which is already correct. The next flush simply checks it.
+  - NHibernate also increments twice here: once for the lock, once for the update. Torpor matches it.
+  - "Guards due" stays a fact owned by the collection pass, as ADR-0024 says.
+- **What it refuses, before any I/O.** The exception types are the ones the other locking modes use: `InvalidOperationException` for a state, `ArgumentOutOfRangeException` for a mode.
+
+| Case | Outcome |
+|---|---|
+| No user transaction | `InvalidOperationException`, the message of Decision 2. It is checked first, as for every locking mode. |
+| An entity type without a version | `InvalidOperationException`: nothing to increment, use `Upgrade` or `UpgradeNoKey`. NHibernate sends a plain lock here. The owner chose versioned only. |
+| `Get(id, Force)` of an identifier the session does not track | `InvalidOperationException`: Force applies to a loaded entity. Load it first, with `Upgrade` if the row must be locked, then `Lock(entity, Force)`. |
+| `Lock` of an instance the session does not track, or marked for deletion | `InvalidOperationException`, the message of Decision 4. |
+| `SetLockMode(Force)` on a criteria | `ArgumentOutOfRangeException` at the call. A query locks rows and increments nothing. |
+
+- **Order of the checks.** The transaction rule first, as for every mode. Then, for the async twins, a cancelled token gives a cancelled task and sends nothing. Then the missing version, because it depends on the entity type only. Then the identity map. The async twins throw every usage error from the call itself, as the other locking members do.
+- **The dialect never sees Force.** `LockModeExtensions.RowLock` is the only place a mode becomes a lock node. Force has no node, so that method throws `ArgumentOutOfRangeException` for it, and never maps it to `FOR UPDATE`. The session handles Force before it asks for a node. A criteria asks, and is refused.
+- **Where it lives.** `ExplicitVersionIncrement` (internal, `Torpor.Sessions.Locking`) is a value like `PessimisticLocks`, with the same transaction rule. The tracker gains three members: `PrepareIncrement`, which binds exactly as a guard does, `VerifyIncrement`, which checks the affected rows as a flush does, and `AcceptIncrement`, which moves the version. The `xmin` statement runs as a read, through `QueryCommand`, with a one-field materializer. No returned row means stale.
+- **Costs and limits it inherits from ADR-0024 Decision 2.** On `xmin` the statement rewrites the key to itself. An `UPDATE OF key` trigger fires, and a role without column-level `UPDATE` on the key cannot send it. The lock is the one of an update that changes no key, so another transaction's insert of a referencing row does not wait (pinned by a scenario). A transaction that rolls back leaves the version in memory ahead of the row, as every state of a rolled-back session is. The unit of work restarts with a new session.
+- **Alternative not taken: a lock instead of a write** (`SELECT … FOR NO KEY UPDATE`). It leaves `xmin` unchanged, so a session that loaded the same version would still match after this one commits. NHibernate's Force is an increment.
+- **Tests.** Fake database, counter and `xmin`: the text and parameters, the tenant predicate, the version after one row, no change and `StaleObjectStateException` after none, every refusal sending nothing. PostgreSQL scenarios, under JIT and Native AOT: an increment seen by a second session as stale; a row changed or deleted behind the session; a column change flushed after the force; the lock held until commit while a referencing insert is not blocked.

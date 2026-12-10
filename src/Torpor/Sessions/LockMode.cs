@@ -2,8 +2,8 @@ namespace Torpor.Sessions;
 
 /// <summary>
 /// The pessimistic lock a call takes on the rows it reads (ADR-0020). NHibernate's name and its
-/// <c>None</c>, <c>Upgrade</c> and <c>UpgradeNoWait</c>; <see cref="UpgradeNoKey"/> is Torpor's.
-/// NHibernate's <c>Read</c>, <c>Write</c> and <c>Force</c> are not offered.
+/// <c>None</c>, <c>Upgrade</c>, <c>UpgradeNoWait</c> and <c>Force</c>; <see cref="UpgradeNoKey"/> is
+/// Torpor's. NHibernate's <c>Read</c> and <c>Write</c> are not offered.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -80,4 +80,29 @@ public enum LockMode
     /// </list>
     /// </remarks>
     UpgradeNoKey = 3,
+
+    /// <summary>
+    /// NHibernate's explicit increment: at once, a statement that writes only the version of a
+    /// tracked, versioned entity. It takes the row's lock (on PostgreSQL the lock of an update that
+    /// changes no key) and increments the version, so a session that loaded the old version fails
+    /// its own write with a <see cref="StaleObjectStateException"/>.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// It applies to <see cref="ISession.Lock"/> and to a <c>Get</c> of an entity the session
+    /// already tracks, and to nothing else. It is refused, before any I/O, for an entity without a
+    /// version (use <see cref="Upgrade"/> or <see cref="UpgradeNoKey"/>), for a <c>Get</c> of an
+    /// identifier the session does not track (load the entity first, with <see cref="Upgrade"/> if
+    /// the row must be locked, then lock it with this mode) and for
+    /// <see cref="Queries.Criteria.ICriteria{TEntity}.SetLockMode"/>.
+    /// </para>
+    /// <para>
+    /// A stale row (one that changed or vanished since the entity was loaded) throws, and the
+    /// version in memory stays as it was. On success the in-memory version is the one the row now
+    /// holds, so a later flush of a column change in the same transaction is an ordinary checked
+    /// update that increments again, as in NHibernate. Nothing is remembered once the call returns:
+    /// calling it twice increments twice.
+    /// </para>
+    /// </remarks>
+    Force = 4,
 }

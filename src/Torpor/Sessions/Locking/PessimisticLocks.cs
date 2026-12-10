@@ -344,7 +344,7 @@ internal readonly struct PessimisticLocks
     /// <c>INSERT</c> will hold the row's lock until the transaction ends.
     /// </summary>
     /// <exception cref="InvalidOperationException">The instance is not tracked by this session, or is marked for deletion.</exception>
-    private static bool NeedsStatement<TEntity>(
+    internal static bool NeedsStatement<TEntity>(
         EntityTracker<TEntity> tracker,
         TEntity entity,
         out int index

@@ -260,7 +260,7 @@ public sealed class LockedCriteriaTests
         var locked = plain.SetLockMode(LockMode.Upgrade);
 
         await Assert
-            .That(() => plain.SetLockMode((LockMode)4))
+            .That(() => plain.SetLockMode((LockMode)5))
             .Throws<ArgumentOutOfRangeException>()
             .WithParameterName("lockMode");
 

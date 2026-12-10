@@ -232,6 +232,12 @@ public interface ISession : IDisposable, IAsyncDisposable
     /// </description></item>
     /// </list>
     /// <para>
+    /// <see cref="LockMode.Force"/> is the exception to the first item: it applies to a tracked
+    /// entity only and sends the statement that increments its version (see
+    /// <see cref="LockMode.Force"/>), so a <c>Get</c> of an identifier the session does not track is
+    /// refused with <see cref="InvalidOperationException"/>, and so is an entity without a version.
+    /// </para>
+    /// <para>
     /// It never flushes: pending changes of the entity stay pending and are written by the next
     /// flush, in the same transaction, under the lock.
     /// </para>
@@ -301,7 +307,8 @@ public interface ISession : IDisposable, IAsyncDisposable
     /// NHibernate's <c>Lock</c>, it reattaches nothing: an instance this session does not track, or
     /// one marked for deletion, is refused. An instance whose identifier was altered in memory is
     /// locked by the key it is tracked under, and the next flush still refuses the altered
-    /// identifier. It never flushes.
+    /// identifier. It never flushes. With <see cref="LockMode.Force"/> the statement is the
+    /// version-only update of the explicit increment, and an entity without a version is refused.
     /// </remarks>
     /// <typeparam name="TEntity">The entity type.</typeparam>
     /// <param name="entity">The entity.</param>
@@ -310,7 +317,8 @@ public interface ISession : IDisposable, IAsyncDisposable
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="lockMode"/> is not a defined value; thrown whatever the session's state.</exception>
     /// <exception cref="InvalidOperationException">
     /// The session has no transaction, the entity is not tracked by this session or is marked for
-    /// deletion, the entity has no mapping in the factory, or the session must be discarded.
+    /// deletion, the entity has no mapping in the factory, the mode is <see cref="LockMode.Force"/>
+    /// and the entity has no version, or the session must be discarded.
     /// </exception>
     /// <exception cref="StaleObjectStateException">The entity's row is gone, changed or no longer visible.</exception>
     /// <exception cref="ObjectDisposedException"><paramref name="lockMode"/> is not <see cref="LockMode.None"/> and the session is disposed; with <see cref="LockMode.None"/> the call returns before any check of the session.</exception>
