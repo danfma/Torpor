@@ -6,7 +6,7 @@ internal static class ContextSources
     public const string Domain = """
         using System;
         using System.Collections.Generic;
-        using Shop.LazyLoading;
+        using Shop.Kernel;
 
         namespace Shop;
 
@@ -43,7 +43,7 @@ internal static class ContextSources
         public sealed class Attachment
         {
             private Guid _id;
-            private LazyRef<Customer, Guid> _customer;
+            private Reference<Customer, Guid> _customer;
         }
 
         public sealed class Order
@@ -56,7 +56,7 @@ internal static class ContextSources
             private int _priority;
             private string? _notes;
             private Money _total;
-            private LazyRef<Customer, Guid> _customer;
+            private Reference<Customer, Guid> _customer;
             private readonly IList<OrderLine> _lines = new List<OrderLine>();
             private readonly IList<OrderEvent> _events = new List<OrderEvent>();
             private readonly IList<OrderRemark> _remarks = new List<OrderRemark>();
@@ -72,14 +72,14 @@ internal static class ContextSources
         public sealed class OrderLine
         {
             private Guid _id;
-            private LazyRef<Order, Guid> _order;
+            private Reference<Order, Guid> _order;
             private string _orderid = "";
         }
 
         public sealed class OrderEvent
         {
             private Guid _id;
-            private LazyRef<Order, Guid> _order;
+            private Reference<Order, Guid> _order;
         }
 
         public sealed class Person

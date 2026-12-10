@@ -232,7 +232,7 @@ internal static class ReferenceResolver
         return collection with
         {
             InverseColumn = inverse.ColumnName,
-            BackReferenceType = inverse.LazyRefType,
+            BackReference = inverse.States,
         };
     }
 

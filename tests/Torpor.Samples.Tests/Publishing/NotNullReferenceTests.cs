@@ -14,9 +14,6 @@ namespace Torpor.Samples.Tests.Publishing;
 public sealed class NotNullReferenceTests
 {
     private static readonly Guid PublisherId = Guid.Parse("1f9619ff-8b86-d011-b42d-00c04fc964ff");
-    private static readonly Guid OtherPublisherId = Guid.Parse(
-        "4f9619ff-8b86-d011-b42d-00c04fc964ff"
-    );
     private static readonly Guid ImprintId = Guid.Parse("2f9619ff-8b86-d011-b42d-00c04fc964ff");
     private static readonly Guid BookId = Guid.Parse("3f9619ff-8b86-d011-b42d-00c04fc964ff");
 
@@ -60,48 +57,22 @@ public sealed class NotNullReferenceTests
     }
 
     [Test]
-    public async Task AnInstanceSetUnderAnotherKeyIsRefusedBeforeTheInsert()
+    public async Task ALoadedTargetWritesItsOwnMappedIdentifierAndHasNoSecondKeyToDisagreeWith()
     {
         var scenario = Scenario();
 
         await using var session = scenario.Factory.OpenSession();
         var imprint = new Imprint(ImprintId, "Pocket", new Publisher(PublisherId, "Acme"));
 
-        imprint.PointAtWithKey(new Publisher(PublisherId, "Acme"), OtherPublisherId);
         session.Add(imprint);
+        scenario.Database.ReturnsVersions(1);
+        session.Flush();
 
-        await Assert
-            .That(() => session.Flush())
-            .Throws<InvalidOperationException>()
-            .WithMessageContaining("Imprint")
-            .And.WithMessageContaining("_publisher")
-            .And.WithMessageContaining(PublisherId.ToString())
-            .And.WithMessageContaining(OtherPublisherId.ToString());
-        await Assert.That(scenario.Database.Commands).IsEmpty();
-    }
-
-    [Test]
-    public async Task AnInstanceSetUnderAnotherKeyIsRefusedBeforeTheUpdate()
-    {
-        var scenario = Scenario();
-
-        scenario.Database.ReturnsRow([
-            ("id", ImprintId),
-            ("name", "Pocket"),
-            ("publisher_id", PublisherId),
-        ]);
-
-        await using var session = scenario.Factory.OpenSession();
-        var imprint = session.Get<Imprint, Guid>(ImprintId)!;
-
-        imprint.PointAtWithKey(new Publisher(PublisherId, "Acme"), OtherPublisherId);
-
-        await Assert
-            .That(() => session.Flush())
-            .Throws<InvalidOperationException>()
-            .WithMessageContaining("_publisher")
-            .And.WithMessageContaining(OtherPublisherId.ToString());
+        // The key written is the target's identifier: a loaded reference holds no key of its own.
         await Assert.That(scenario.Database.Commands).Count().IsEqualTo(1);
+        await Assert
+            .That(scenario.Database.Commands[0].ParameterText)
+            .Contains(PublisherId.ToString());
     }
 
     [Test]
@@ -171,31 +142,6 @@ public sealed class NotNullReferenceTests
         await Assert.That(sql[0]).StartsWith("DELETE FROM \"books\"");
         await Assert.That(sql[1]).StartsWith("DELETE FROM \"imprints\"");
         await Assert.That(sql[2]).StartsWith("DELETE FROM \"publishers\"");
-    }
-
-    [Test]
-    public async Task AddOfANewChildAttachesTheLoaderToAnIdOnlyReference()
-    {
-        var scenario = Scenario();
-
-        scenario.Database.ReturnsRow([("id", PublisherId), ("name", "Acme")]);
-
-        await using var session = scenario.Factory.OpenSession();
-        var imprint = new Imprint(ImprintId, "Pocket", new Publisher(PublisherId, "Other"));
-
-        imprint.PointAt(PublisherId);
-
-        // No session has seen the entity yet, so nothing can load the key it points at.
-        await Assert
-            .That(() => imprint.Publisher)
-            .Throws<InvalidOperationException>()
-            .WithMessageContaining("not tracked by a session");
-
-        session.Add(imprint);
-
-        await Assert.That(imprint.Publisher.Name).IsEqualTo("Acme");
-        await Assert.That(scenario.Database.Commands).Count().IsEqualTo(1);
-        await Assert.That(scenario.Database.Commands[0].Sql).StartsWith("SELECT");
     }
 
     private static void Add(ISession session, object entity)

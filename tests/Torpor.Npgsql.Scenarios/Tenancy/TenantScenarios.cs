@@ -229,7 +229,7 @@ public abstract class TenantScenarios(ScenarioDatabase database)
     }
 
     [Test]
-    public async Task AnIdOnlyLazyReferenceToAForeignTenantIsNotFound()
+    public async Task AnIdOnlyReferenceToAForeignTenantIsNotFound()
     {
         var fixture = await SeedAsync();
         var foreignOnly = Guid.NewGuid();
@@ -244,7 +244,7 @@ public abstract class TenantScenarios(ScenarioDatabase database)
         var document = new TenantDocument(Guid.NewGuid(), "unflushed");
         document.PointAt(foreignOnly);
         session.Add(document);
-        await Assert.That(() => document.Folder).ThrowsExactly<ObjectNotFoundException>();
+        await Assert.That(await session.GetAsync<TenantFolder, Guid>(document.Folder.Key)).IsNull();
     }
 
     [Test]
@@ -273,7 +273,7 @@ public abstract class TenantScenarios(ScenarioDatabase database)
     [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
-    public async Task LazyReferencesAndCollectionsUseTheSameFixedTenant(SessionApi api)
+    public async Task ReferencesAndCollectionsUseTheSameFixedTenant(SessionApi api)
     {
         var fixture = await SeedAsync();
         var factory = Factory();
@@ -281,7 +281,7 @@ public abstract class TenantScenarios(ScenarioDatabase database)
         {
             await using var session = factory.OpenSession(TenantIdentifier.From(tenant));
             var document = (await session.Get<TenantDocument, Guid>(api, fixture.Document))!;
-            var folder = document.Folder;
+            var folder = (await session.Get<TenantFolder, Guid>(api, document.Folder.Key))!;
             await Assert.That(folder.Tenant).IsEqualTo(tenant);
             if (api == SessionApi.Async)
                 await session.InitializeAsync(folder.Documents);

@@ -328,10 +328,10 @@ public sealed class CriteriaColumnsTests
         var domain = GeneratorHarness.CompileReferenceAssembly(
             """
             using System;
-            using Shop.LazyLoading;
+            using Shop.Kernel;
             namespace Probe;
             public sealed class Customer { private string _id; }
-            public sealed class Order { private Guid _id; private LazyRef<Customer, string> _customer; }
+            public sealed class Order { private Guid _id; private Reference<Customer, string> _customer; }
             """
         );
 

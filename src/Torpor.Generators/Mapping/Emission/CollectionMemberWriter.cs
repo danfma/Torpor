@@ -1,5 +1,4 @@
 using Torpor.Generators.Emission;
-using Torpor.Layout;
 using static Torpor.Generators.Mapping.GeneratedCodeNames;
 
 namespace Torpor.Generators.Mapping.Emission;
@@ -7,8 +6,8 @@ namespace Torpor.Generators.Mapping.Emission;
 /// <summary>
 /// A <c>OneToMany</c> member (ADR-0009): a private <c>IList&lt;TChild&gt;</c> field that Torpor swaps for
 /// a <c>PersistentBag</c> through an <c>[UnsafeAccessor]</c>, whose key is held by the child's own
-/// <c>ManyToOne</c>. The key a child's back-reference holds is read through the public
-/// <c>HasValue</c> and <c>Id</c> of its <c>LazyRef</c>, for the cascade's "set both sides" check. A
+/// <c>ManyToOne</c>. The key a child's back-reference will write is read through the public shape of
+/// its reference type (ADR-0022), for the cascade's "set both sides" check. A
 /// key-owning collection (ADR-0019) has no such field in its child: only its own field is accessed.
 /// </summary>
 internal sealed class CollectionMemberWriter(CollectionMap collection, EntityMap owner)
@@ -24,8 +23,8 @@ internal sealed class CollectionMemberWriter(CollectionMap collection, EntityMap
 
     private string OwnerId => owner.Identity.FieldType;
 
-    private string BackReferenceType =>
-        collection.BackReferenceType
+    private ReferenceStates BackReference =>
+        collection.BackReference
         ?? throw new System.InvalidOperationException(
             $"The collection '{collection.FieldName}' reached emission without its child's back-reference: the ReferenceResolver completes it."
         );
@@ -115,7 +114,7 @@ internal sealed class CollectionMemberWriter(CollectionMap collection, EntityMap
         code.Line();
         code.Line(GeneratedSyntax.FieldAccessorAttribute(collection.InverseField!));
         code.Line(
-            $"public static extern ref {BackReferenceType} {Name}{CollectionInverse}({Child} child);"
+            $"public static extern ref {BackReference.ReferenceType} {Name}{CollectionInverse}({Child} child);"
         );
         code.Line();
         code.Open(
@@ -123,8 +122,14 @@ internal sealed class CollectionMemberWriter(CollectionMap collection, EntityMap
         );
         code.Line($"ref var reference = ref {Name}{CollectionInverse}(child);");
         code.Line();
+        code.Open($"if (reference.TryGetValue(out {BackReference.LoadedType} loaded))");
         code.Line(
-            $"return reference.{LazyRefLayout.HasValueProperty} ? new {TorporRuntime.BackReference}<{OwnerId}>(reference.{LazyRefLayout.IdProperty}) : default;"
+            $"return new {TorporRuntime.BackReference}<{OwnerId}>({AccessorsClass}.{owner.Identity.AccessorName}(loaded.{BackReference.LoadedProperty}));"
+        );
+        code.Close();
+        code.Line();
+        code.Line(
+            $"return reference.TryGetValue(out {BackReference.UnloadedType} unloaded) ? new {TorporRuntime.BackReference}<{OwnerId}>(unloaded.{BackReference.UnloadedProperty}) : default;"
         );
         code.Close();
     }

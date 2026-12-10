@@ -16,7 +16,7 @@ public sealed class AssociationDescriptorTests
     private const string Domain = """
         using System;
         using System.Collections.Generic;
-        using Shop.LazyLoading;
+        using Shop.Kernel;
 
         namespace Shop;
 
@@ -30,13 +30,13 @@ public sealed class AssociationDescriptorTests
         public sealed class Book
         {
             private Guid _id;
-            private LazyRef<Shelf, Guid> _shelf;
+            private Reference<Shelf, Guid> _shelf;
         }
 
         public sealed class Note
         {
             private Guid _id;
-            private LazyRef<Shelf, Guid> _shelf;
+            private Reference<Shelf, Guid> _shelf;
         }
         """;
 
@@ -243,8 +243,8 @@ public sealed class AssociationDescriptorTests
     public async Task AnOrdinaryColumnNamedLikeAnAbsentAssociationContainerRemainsValid()
     {
         var domain = Domain.Replace(
-            "private LazyRef<Shelf, Guid> _shelf;",
-            "private LazyRef<Shelf, Guid> _shelf; private Guid _bookAssociations;",
+            "private Reference<Shelf, Guid> _shelf;",
+            "private Reference<Shelf, Guid> _shelf; private Guid _bookAssociations;",
             StringComparison.Ordinal
         );
 

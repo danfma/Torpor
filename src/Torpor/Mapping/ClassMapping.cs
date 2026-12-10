@@ -117,10 +117,13 @@ public abstract class ClassMapping<TEntity>
         where TVersion : struct => throw MappingIsCompiled.Error();
 
     /// <summary>
-    /// Declares a many-to-one association (ADR-0008): a private <c>LazyRef&lt;TTarget, TId&gt;</c>
-    /// field whose key is stored in one foreign key column and whose target loads lazily.
+    /// Declares a many-to-one association (ADR-0008, ADR-0022): a private field of the domain's own
+    /// reference type, whose key is stored in one foreign key column. The target is never loaded
+    /// implicitly: load it with <c>ISession.InitializeAsync</c> or a query's <c>Fetch</c>.
     /// </summary>
     /// <remarks>
+    /// The assembly names the reference type once with
+    /// <c>[assembly: ReferenceType(typeof(Reference&lt;,&gt;))]</c> (<see cref="ReferenceTypeAttribute"/>).
     /// The nullability of <typeparamref name="TTarget"/> decides whether the column is nullable:
     /// <c>Customer</c> is NOT NULL, <c>Customer?</c> allows an empty reference. <typeparamref name="TId"/>
     /// must be the identifier type of the target, which converts the key.

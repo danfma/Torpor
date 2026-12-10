@@ -2,13 +2,13 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using Ordering.Domain.Customers;
-using Ordering.Domain.LazyLoading;
+using Ordering.Domain.Kernel;
 using Ordering.Domain.Pricing;
 using Ordering.Domain.Versioning;
 
 namespace Ordering.Domain.Orders;
 
-public sealed class Order : VersionedEntity
+public sealed class Order : VersionedEntity, IIdentified<OrderId>
 {
     private readonly OrderId _id;
 
@@ -25,8 +25,8 @@ public sealed class Order : VersionedEntity
     private string? _notes;
     private DateTimeOffset? _placedAt;
 
-    // Plain, never readonly: Value caches the customer in the struct (TORP0032).
-    private LazyRef<Customer, CustomerId> _customer;
+    // Default: no customer. Torpor writes the key when it loads the order, and the loaded customer on request.
+    private Reference<Customer, CustomerId> _customer;
 
     public Order(OrderId id, OrderNumber number, Money total)
     {
@@ -50,11 +50,14 @@ public sealed class Order : VersionedEntity
 
     public DateTimeOffset? PlacedAt => _placedAt;
 
-    /// <summary>Gets the customer, loaded on first access; null while no customer is set.</summary>
-    public Customer? Customer => _customer.Value;
+    /// <summary>
+    /// Gets the customer reference: empty, key only (a loaded order) or loaded. Reading it never runs a
+    /// query; load it with <c>InitializeAsync(order, OrderAssociations.Customer)</c>.
+    /// </summary>
+    public Reference<Customer, CustomerId> Customer => _customer;
 
     /// <summary>Gets the customer's id without loading the customer; null while no customer is set.</summary>
-    public CustomerId? CustomerId => _customer.HasValue ? _customer.Id : null;
+    public CustomerId? CustomerId => _customer.HasValue ? _customer.Key : null;
 
     /// <summary>
     /// Gets the lines, loaded on first enumeration. It returns the list itself, not a wrapper, so a
@@ -72,9 +75,12 @@ public sealed class Order : VersionedEntity
     /// <summary>Removes a line; the mapping deletes its row (an orphan).</summary>
     public void RemoveLine(OrderLine line) => _lines.Remove(line);
 
-    public void PlaceFor(Customer customer) => _customer.Set(customer, customer.Id);
+    public void PlaceFor(Customer customer) => _customer = customer;
 
-    public void ClearCustomer() => _customer.Clear();
+    /// <summary>Points at a customer by key alone, as a caller that has not loaded it does.</summary>
+    public void PlaceFor(CustomerId customer) => _customer = customer;
+
+    public void ClearCustomer() => _customer = default;
 
     public void Annotate(string notes) => _notes = notes;
 

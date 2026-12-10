@@ -5,11 +5,11 @@ using Torpor.Sessions.Collections;
 namespace Torpor.Sessions.Loading;
 
 /// <summary>
-/// The loaders of the lazy associations of one entity type in one session (ADR-0008, Decision 3): the
-/// one handle the generated persistence receives to wire an entity. Each many-to-one reference gets
-/// one <see cref="Func{TId, TTarget}"/>, created when it is first asked for and shared by every
-/// entity of the session, so hydrating an entity allocates no delegate. Each collection edge gets one
-/// <see cref="CollectionLoader{TChild}"/> the same way (ADR-0009).
+/// The loaders of the lazy collections of one entity type in one session (ADR-0009): the one handle
+/// the generated persistence receives to wire an entity. Each collection edge gets one
+/// <see cref="CollectionLoader{TChild}"/>, created when it is first asked for and shared by every
+/// entity of the session, so hydrating an entity allocates no delegate. A many-to-one reference has
+/// no loader (ADR-0022): loading it is an explicit session call.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -17,17 +17,14 @@ namespace Torpor.Sessions.Loading;
 /// that uses the session.
 /// </para>
 /// <para>
-/// A reference loader gets the target through the session's identity map first, then by a
-/// get-by-id. It throws <see cref="LazyInitializationException"/> when the session is disposed, and
-/// <see cref="ObjectNotFoundException"/> when no row exists. Part of the binary contract with
-/// generated code, which breaks before 1.0 as <see cref="MappingCatalog"/> documents.
+/// Part of the binary contract with generated code, which breaks before 1.0 as
+/// <see cref="MappingCatalog"/> documents.
 /// </para>
 /// </remarks>
 public sealed class AssociationLoaders : ICollectionLoaders
 {
     private readonly ILoaderSession? _session;
     private readonly Type _owner;
-    private readonly object?[] _references;
     private readonly object?[] _collections;
     private readonly EntityAssociations _associations;
     private readonly CollectionSupport? _support;
@@ -45,7 +42,6 @@ public sealed class AssociationLoaders : ICollectionLoaders
         _owner = owner;
         _associations = associations;
         _support = support;
-        _references = new object?[associations.ManyToOne.Length];
         _collections =
             associations.OneToMany.Length == 0 ? [] : new object?[associations.OneToMany.Length];
     }
@@ -58,32 +54,6 @@ public sealed class AssociationLoaders : ICollectionLoaders
 
     /// <summary>Tells the loaders which tracker holds the owners they batch over; the tracker calls it as it is created.</summary>
     internal void BindOwners(ICollectionOwners owners) => _owners = owners;
-
-    /// <summary>Gets the loader of one many-to-one reference of the entity, creating it on first use.</summary>
-    /// <typeparam name="TTarget">The target entity.</typeparam>
-    /// <typeparam name="TId">The identifier of the target.</typeparam>
-    /// <param name="index">The position of the reference among the entity's many-to-one edges, in declaration order.</param>
-    /// <returns>The loader, the same instance for the whole session.</returns>
-    /// <exception cref="InvalidOperationException">
-    /// The entity has no reference at <paramref name="index"/>, or its loader was created for another
-    /// target or identifier type.
-    /// </exception>
-    public Func<TId, TTarget?> Reference<TTarget, TId>(int index)
-        where TTarget : class
-        where TId : notnull, IEquatable<TId>
-    {
-        if (_session is not { } session || (uint)index >= (uint)_references.Length)
-        {
-            throw NoReference(index);
-        }
-
-        return _references[index] switch
-        {
-            null => Create<TTarget, TId>(session, index),
-            Func<TId, TTarget?> loader => loader,
-            var other => throw WrongType<TTarget, TId>(index, other),
-        };
-    }
 
     /// <summary>Gets the loader of one collection of the entity, creating it on first use (ADR-0009).</summary>
     /// <typeparam name="TChild">The member entity.</typeparam>
@@ -149,41 +119,6 @@ public sealed class AssociationLoaders : ICollectionLoaders
 
         return loader;
     }
-
-    private Func<TId, TTarget?> Create<TTarget, TId>(IReferenceSource session, int index)
-        where TTarget : class
-        where TId : notnull, IEquatable<TId>
-    {
-        var owner = _owner;
-
-        Func<TId, TTarget?> loader = id =>
-        {
-            if (session.IsDisposed)
-            {
-                throw new LazyInitializationException(typeof(TTarget), id, owner);
-            }
-
-            return session.Get<TTarget, TId>(id)
-                ?? throw new ObjectNotFoundException(typeof(TTarget), id);
-        };
-
-        _references[index] = loader;
-
-        return loader;
-    }
-
-    private InvalidOperationException NoReference(int index) =>
-        new(
-            $"Entity '{_owner.FullName}' has no many-to-one reference at index {index}: "
-                + $"it declares {_references.Length}, or these loaders belong to no session."
-        );
-
-    private InvalidOperationException WrongType<TTarget, TId>(int index, object existing) =>
-        new(
-            $"The many-to-one reference at index {index} of entity '{_owner.FullName}' already has a loader of type "
-                + $"'{existing.GetType()}', but '{typeof(Func<TId, TTarget?>)}' was asked for: "
-                + "the persistence names a different target or identifier than it did first."
-        );
 
     private InvalidOperationException NoCollection(int index) =>
         new(

@@ -465,20 +465,20 @@ public sealed class LoadCustomer(ISession session, WalkthroughState state) : IOr
 
         Expect.That(order.CustomerId == state.AnaId, "The order did not keep its customer id.");
 
-        // Pre-loading without blocking makes the next lazy access an identity-map hit.
+        // Reading a reference never runs a query: a loaded order holds its customer's key only.
+        Expect.That(order.Customer.HasValue, "The order has no customer reference.");
+        Expect.That(!order.Customer.IsLoaded, "Reading an order loaded its customer implicitly.");
+
+        // The customer is loaded by the caller, with the key the reference holds.
         var loaded = await session.GetAsync<Customer, CustomerId>(
-            order.CustomerId!.Value,
+            order.Customer.Key,
             cancellationToken
         );
 
-        Expect.That(
-            ReferenceEquals(order.Customer, loaded),
-            "The lazy reference loaded another instance."
-        );
-        Expect.That(order.Customer?.Name == "Ana", "The customer was not hydrated.");
+        Expect.That(loaded?.Name == "Ana", "The customer was not hydrated.");
 
         Report.Write(
-            "Reloaded the order: its customer id read without a query and the customer loaded lazily"
+            "Reloaded the order: its customer id read without a query, and the customer loaded by its key"
         );
     }
 }

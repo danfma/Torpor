@@ -789,9 +789,8 @@ internal sealed class PersistenceEmitter
     }
 
     /// <summary>
-    /// Gives every lazy association the session's loader, in the order of its index. An entity
-    /// without associations gets an empty body, which the JIT inlines away: the others pay nothing
-    /// (ADR-0008, Decision 3).
+    /// Gives every collection the session's loader (ADR-0009). A many-to-one reference has none
+    /// (ADR-0022): an entity without collections gets an empty body, which the JIT inlines away.
     /// </summary>
     private void WriteAttachLoaders()
     {
@@ -802,11 +801,6 @@ internal sealed class PersistenceEmitter
         _code.Open($"static void {Contract}.AttachLoaders({parameters})");
 
         WriteCollectionChecks();
-
-        foreach (var association in AssociationWriters())
-        {
-            association.WriteLoaderAttachment(_code);
-        }
 
         WriteCollectionAttachments();
 
@@ -920,11 +914,6 @@ internal sealed class PersistenceEmitter
         foreach (var collection in _collections)
         {
             collection.WriteAccessors(_code);
-        }
-
-        if (_map.References.FirstOrDefault() is { } first)
-        {
-            LazyRefState.Write(_code, first.Reference!.LazyRefDefinition);
         }
 
         _code.Close();

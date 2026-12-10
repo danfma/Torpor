@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Torpor.Testing.Kernel;
 
 namespace Torpor.Testing.Publishing.Modules;
 
@@ -8,7 +9,7 @@ namespace Torpor.Testing.Publishing.Modules;
 /// its own table with the same name in its own schema (<see cref="BilledEnrollment"/>), as a modular
 /// monolith with one schema per module does.
 /// </summary>
-public sealed class CourseEnrollment
+public sealed class CourseEnrollment : IIdentified<Guid>
 {
     // Replaced by a persistent bag when attached to a session.
 #pragma warning disable CA1859

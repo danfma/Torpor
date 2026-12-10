@@ -65,7 +65,7 @@ public sealed class SchemaQualifiedSessionTests
     }
 
     [Test]
-    public async Task ALazyManyToOneAcrossSchemasLoadsFromTheTargetsSchema()
+    public async Task LoadingTheTargetOfAManyToOneAcrossSchemasReadsTheTargetsSchema()
     {
         var scenario = Open();
 
@@ -74,8 +74,9 @@ public sealed class SchemaQualifiedSessionTests
 
         await using var session = scenario.Factory.OpenSession();
         var billed = session.Get<BilledEnrollment, Guid>(BilledId)!;
+        var course = session.Get<CourseEnrollment, Guid>(billed.CourseId)!;
 
-        await Assert.That(billed.Course.Student).IsEqualTo("Ana");
+        await Assert.That(course.Student).IsEqualTo("Ana");
         await Assert.That(Sql(scenario)).IsEqualTo(Lines(SelectBilled, SelectCourse));
     }
 
@@ -92,7 +93,7 @@ public sealed class SchemaQualifiedSessionTests
         var charges = course.Charges.ToList();
 
         await Assert.That(charges).Count().IsEqualTo(1);
-        await Assert.That(ReferenceEquals(charges[0].Course, course)).IsTrue();
+        await Assert.That(charges[0].CourseId).IsEqualTo(CourseId);
         await Assert.That(Sql(scenario)).IsEqualTo(Lines(SelectCourse, SelectChargesOfCourse));
         await Assert
             .That(scenario.Database.Commands[1].ParameterText)

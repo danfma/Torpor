@@ -18,7 +18,7 @@ public sealed class OneToManyMappingTests
     private const string Domain = """
         using System;
         using System.Collections.Generic;
-        using Shop.LazyLoading;
+        using Shop.Kernel;
 
         namespace Shop;
 
@@ -33,15 +33,15 @@ public sealed class OneToManyMappingTests
         {
             private Guid _id;
             private string _title = "";
-            private LazyRef<Shelf, Guid> _shelf;
-            private LazyRef<Shelf, Guid> _spare;
-            private LazyRef<Author, Guid> _author;
+            private Reference<Shelf, Guid> _shelf;
+            private Reference<Shelf, Guid> _spare;
+            private Reference<Author, Guid> _author;
         }
 
         public sealed class Note
         {
             private Guid _id;
-            private LazyRef<Shelf, Guid> _shelf;
+            private Reference<Shelf, Guid> _shelf;
         }
 
         public sealed class Author
@@ -215,7 +215,7 @@ public sealed class OneToManyMappingTests
         await Assert
             .That(source)
             .Contains(
-                "public static extern ref global::Shop.LazyLoading.LazyRef<global::Shop.Shelf, global::System.Guid> BooksInverse(global::Shop.Book child);"
+                "public static extern ref global::Shop.Kernel.Reference<global::Shop.Shelf, global::System.Guid> BooksInverse(global::Shop.Book child);"
             );
     }
 

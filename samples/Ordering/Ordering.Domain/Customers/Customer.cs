@@ -1,8 +1,9 @@
 using System;
+using Ordering.Domain.Kernel;
 
 namespace Ordering.Domain.Customers;
 
-public sealed class Customer
+public sealed class Customer : IIdentified<CustomerId>
 {
     private readonly CustomerId _id;
     private string _name;

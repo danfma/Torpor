@@ -3,7 +3,7 @@ using System;
 namespace Torpor.Testing.Publishing.Trees;
 
 /// <summary>
-/// A node of a tree whose parent is a plain nullable key, not a <c>LazyRef</c>: the scalar foreign
+/// A node of a tree whose parent is a plain nullable key, not a <c>Reference</c>: the scalar foreign
 /// key ADR-0008 gives as the workaround for a self-reference (TORP0031).
 /// </summary>
 public sealed class OrgUnit

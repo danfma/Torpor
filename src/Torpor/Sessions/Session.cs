@@ -77,8 +77,6 @@ internal sealed class Session
         _transaction = ownership.InitialTransaction(discard);
     }
 
-    bool IReferenceSource.IsDisposed => _disposed;
-
     public TenantIdentifier? TenantIdentifier { get; }
 
     public SessionState State =>

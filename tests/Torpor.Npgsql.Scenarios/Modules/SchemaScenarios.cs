@@ -76,9 +76,12 @@ public abstract class SchemaScenarios(ScenarioDatabase database)
         {
             var charge = (await fromChild.Get<BilledEnrollment, Guid>(api, first))!;
 
-            // The lazy many-to-one: a get by id in academic, from a row of billing.
+            // The many-to-one holds the key only; a get by id in academic loads the target, from a row of billing.
             await Assert.That(charge.CourseId).IsEqualTo(course);
-            await Assert.That(charge.Course.Student).IsEqualTo("Bruno");
+
+            var target = (await fromChild.Get<CourseEnrollment, Guid>(api, charge.CourseId))!;
+
+            await Assert.That(target.Student).IsEqualTo("Bruno");
         }
 
         await using var fromParent = factory.OpenSession();
@@ -96,9 +99,7 @@ public abstract class SchemaScenarios(ScenarioDatabase database)
             )
             .IsTrue();
 
-        await Assert
-            .That(loaded.Charges.All(charge => ReferenceEquals(charge.Course, loaded)))
-            .IsTrue();
+        await Assert.That(loaded.Charges.All(charge => charge.CourseId == course)).IsTrue();
     }
 
     [Test]
@@ -247,9 +248,7 @@ public abstract class SchemaScenarios(ScenarioDatabase database)
 
         foreach (var course in courses)
         {
-            await Assert
-                .That(course.Charges.All(charge => ReferenceEquals(charge.Course, course)))
-                .IsTrue();
+            await Assert.That(course.Charges.All(charge => charge.CourseId == course.Id)).IsTrue();
         }
 
         await session.Flush(api);
@@ -274,16 +273,19 @@ public abstract class SchemaScenarios(ScenarioDatabase database)
             .Where(BilledEnrollmentColumns.CourseId.In(first.Course, second.Course));
 
         var charges = api == SessionApi.Async ? await query.ListAsync() : query.List();
-        var courses = charges.Select(charge => charge.Course).Distinct().ToList();
+        var keys = charges.Select(charge => charge.CourseId).Distinct().ToList();
 
         await Assert.That(charges.Count).IsEqualTo(4);
-        await Assert.That(courses.Count).IsEqualTo(2);
+        await Assert.That(keys.Count).IsEqualTo(2);
 
-        foreach (var charge in charges)
+        // Each course loads once and is the one instance every charge's key resolves to.
+        foreach (var key in keys)
         {
+            var course = (await session.Get<CourseEnrollment, Guid>(api, key))!;
+
             await Assert
-                .That(courses.Single(course => course.Id == charge.CourseId))
-                .IsSameReferenceAs(charge.Course);
+                .That(await session.Get<CourseEnrollment, Guid>(api, key))
+                .IsSameReferenceAs(course);
         }
     }
 

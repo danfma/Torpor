@@ -8,6 +8,7 @@ using Torpor.Generators.Contexts.Binding;
 using Torpor.Generators.Contexts.Queries;
 using Torpor.Generators.Contexts.Queries.Signatures;
 using Torpor.Generators.Pipeline;
+using Torpor.Generators.Tests.Mapping;
 
 namespace Torpor.Generators.Tests.Contexts;
 
@@ -261,7 +262,7 @@ public sealed class QueryKindDispatchTests
         );
 
         var compilation = ContextHarness.Compilation(source);
-        var tree = compilation.SyntaxTrees.Last();
+        var tree = GeneratorHarness.SourceTrees(compilation).Last();
         var syntax = tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single();
         var method = (IMethodSymbol)compilation.GetSemanticModel(tree).GetDeclaredSymbol(syntax)!;
 

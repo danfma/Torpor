@@ -106,7 +106,7 @@ internal sealed record EntityMap(
                     member.FieldName,
                     member.Reference!.TargetIdentity,
                     member.Columns[0].ColumnName,
-                    member.Reference.LazyRefType
+                    member.Reference.States
                 ))
             ),
             Tenant is not null,
@@ -275,14 +275,14 @@ internal sealed record MemberMap(
     public IEnumerable<string> AccessorNames =>
         ComponentAccessorNames.Concat(ReferenceAccessorNames).Prepend(AccessorName);
 
-    /// <summary>The accessors of a reference: its key, the key as it is written, and its target's identifier.</summary>
+    /// <summary>The accessors of a reference: its written key, its target's identifier and the constructor of a probe target.</summary>
     public IEnumerable<string> ReferenceAccessorNames =>
         IsReference
             ?
             [
                 Name + GeneratedCodeNames.ReferenceKey,
-                Name + GeneratedCodeNames.ReferenceWrittenKey,
                 Name + GeneratedCodeNames.ReferenceTargetId,
+                Name + GeneratedCodeNames.ReferenceProbeTarget,
             ]
             : [];
 
@@ -308,11 +308,11 @@ internal sealed record MemberMap(
 /// <summary>
 /// A many-to-one reference of a mapping, as the reader found it: its <see cref="Index"/> among the
 /// mapping's references, the target and its identifier type (identities compare CLR types, display
-/// strings are for messages), whether it is nullable, and the closed generated <c>LazyRef</c> the
-/// field holds. <see cref="Call"/> locates the diagnostics of the resolution (TORP0028, TORP0029,
+/// strings are for messages), whether it is nullable, and the names of the reference type the field
+/// holds and its states (ADR-0022). <see cref="Call"/> locates the diagnostics of the resolution (TORP0028, TORP0029,
 /// TORP0031); <see cref="TargetId"/> is what that resolution learns of the target's identifier field. The index is the position of the reference in declaration order, and the one place
-/// that order lives: the edge of the persistence's associations, the loader it attaches and the
-/// count of loaders all follow it.
+/// that order lives: the edge of the persistence's associations and the descriptor of the
+/// association both follow it.
 /// </summary>
 internal sealed record ReferenceMap(
     int Index,
@@ -322,12 +322,30 @@ internal sealed record ReferenceMap(
     string IdType,
     string IdIdentity,
     string IdDisplay,
+    bool IdIsValueType,
     bool IsNullable,
-    string LazyRefType,
-    string LazyRefDefinition,
+    ReferenceStates States,
     SourceSpan? Call,
     TargetIdAccessor? TargetId = null,
     MemberMap? TargetTenant = null
+);
+
+/// <summary>
+/// The domain's reference type closed over one association, as generated code names it (ADR-0022,
+/// Decision 2): the reference, its loaded and key-only states and the property that reads each one's
+/// content. Strings only, so the pipeline compares it by value.
+/// </summary>
+/// <param name="ReferenceType">The closed reference type, <c>Reference&lt;Customer, CustomerId&gt;</c>.</param>
+/// <param name="LoadedType">The closed loaded state, <c>Loaded&lt;Customer&gt;</c>.</param>
+/// <param name="LoadedProperty">The property of the loaded state that reads the target.</param>
+/// <param name="UnloadedType">The closed key-only state, <c>Unloaded&lt;CustomerId&gt;</c>.</param>
+/// <param name="UnloadedProperty">The property of the key-only state that reads the key.</param>
+internal sealed record ReferenceStates(
+    string ReferenceType,
+    string LoadedType,
+    string LoadedProperty,
+    string UnloadedType,
+    string UnloadedProperty
 );
 
 /// <summary>
@@ -359,13 +377,13 @@ internal sealed record ReferenceTarget(
 /// <summary>
 /// A <c>ManyToOne</c> of an entity as the collection of another entity sees it (ADR-0009): the field
 /// the collection's <c>Inverse</c> names, the entity it points to, the foreign key column and the
-/// closed <c>LazyRef</c> type of the field, which the owner's persistence reads the key through.
+/// reference type of the field and its states, which the owner's persistence reads the key through.
 /// </summary>
 internal sealed record BackReferenceTarget(
     string FieldName,
     string TargetIdentity,
     string ColumnName,
-    string LazyRefType
+    ReferenceStates States
 );
 
 /// <summary>
@@ -373,7 +391,7 @@ internal sealed record BackReferenceTarget(
 /// and the child's field named by <c>Inverse</c>, and the cascade as the integer of the flags.
 /// <see cref="Index"/> is the position among the mapping's collections in declaration order, the one
 /// place that order lives (edge, loader and cascade call all follow it). The resolver completes
-/// <see cref="InverseColumn"/> and <see cref="BackReferenceType"/> from the child's mapping.
+/// <see cref="InverseColumn"/> and <see cref="BackReference"/> from the child's mapping.
 /// </summary>
 internal sealed record CollectionMap(
     int Index,
@@ -387,7 +405,7 @@ internal sealed record CollectionMap(
     SourceSpan? Call,
     int BatchSize = 1,
     string? InverseColumn = null,
-    string? BackReferenceType = null,
+    ReferenceStates? BackReference = null,
     bool ChildIsPublic = true,
     string? KeyColumn = null,
     bool OptimisticLock = true

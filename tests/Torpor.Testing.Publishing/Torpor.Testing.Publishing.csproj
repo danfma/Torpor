@@ -1,15 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <Import Project="..\..\src\Torpor.Domain\build\Torpor.Domain.props" />
-
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
-    <!--
-      The assembly name differs from the root namespace on purpose: Torpor.Domain generates LazyRef into
-      <RootNamespace>.LazyLoading and falls back to the assembly name only when the compiler cannot see the
-      property, so this project builds only if RootNamespace reaches the generator. A ProjectReference with
-      OutputItemType="Analyzer" does not import the package's build/Torpor.Domain.props, which a
-      PackageReference does, so the project imports it itself.
-    -->
     <RootNamespace>Torpor.Testing.Publishing</RootNamespace>
     <AssemblyName>Torpor.Testing.Publishing.Domain</AssemblyName>
     <IsAotCompatible>true</IsAotCompatible>
@@ -18,11 +9,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- Analyzer only: generates LazyRef<T, TId> into Torpor.Testing.Publishing.LazyLoading. -->
-    <ProjectReference
-      Include="..\..\src\Torpor.Domain\Torpor.Domain.csproj"
-      OutputItemType="Analyzer"
-      ReferenceOutputAssembly="false"
-    />
+    <!-- The reference type the domain shares with its infrastructure; no Torpor reference at all. -->
+    <ProjectReference Include="..\Torpor.Testing.Kernel\Torpor.Testing.Kernel.csproj" />
   </ItemGroup>
 </Project>

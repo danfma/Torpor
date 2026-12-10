@@ -37,11 +37,12 @@ internal sealed class MappingReader
     private readonly List<CollectionMap> _collections = [];
     private readonly List<string> _tables = [];
     private readonly HashSet<string> _diagnosedVersions = [];
+    private readonly HashSet<string> _diagnosedReferenceTypes = [];
 
     private ITypeSymbol? _idType;
     private string? _schema;
     private bool _schemaDeclared;
-    private IReadOnlyList<INamedTypeSymbol>? _lazyRefCandidates;
+    private ReferenceTypeDeclaration? _referenceType;
     private int _blockingCount;
 
     private MappingReader(
@@ -555,7 +556,7 @@ internal sealed class MappingReader
 
         var settings = ReadModifiers(modifiers, written, allowDeclaredOn: false, root.Call);
 
-        if (LazyRefOf(root.Call, written.Name, target, id) is not { } lazyRef)
+        if (StatesOf(root.Call, written.Name, target, id) is not { } states)
         {
             return;
         }
@@ -563,7 +564,7 @@ internal sealed class MappingReader
         var isNullable = target.NullableAnnotation != NullableAnnotation.NotAnnotated;
         var columnName = settings.Column ?? ColumnNaming.ColumnName(written.Name) + "_id";
         var key = KeyColumnOf(written, id, isNullable, columnName);
-        var reference = ReferenceOf(root, target, id, isNullable, lazyRef);
+        var reference = ReferenceOf(root, target, id, isNullable, states);
 
         _members.Add(ReferenceMember(written, key, reference));
     }
@@ -835,14 +836,14 @@ internal sealed class MappingReader
 
     /// <summary>
     /// What the mapping knows about the reference: its target and identifier, and the index that
-    /// is both its place among the entity's references and the index of its loader.
+    /// is both its place among the entity's references and the index of its descriptor.
     /// </summary>
     private ReferenceMap ReferenceOf(
         DslCall root,
         ITypeSymbol target,
         ITypeSymbol id,
         bool isNullable,
-        (string Closed, string Definition) lazyRef
+        ReferenceStates states
     )
     {
         var notNull = target.WithNullableAnnotation(NullableAnnotation.NotAnnotated);
@@ -855,9 +856,9 @@ internal sealed class MappingReader
             TypeDisplay.Qualified(id),
             ClrIdentity.KeyOf(id),
             TypeDisplay.Readable(id),
+            id.IsValueType,
             isNullable,
-            lazyRef.Closed,
-            lazyRef.Definition,
+            states,
             SourceSpan.Of(root.Call)
         );
     }
@@ -880,51 +881,89 @@ internal sealed class MappingReader
         );
 
     /// <summary>
-    /// The closed <c>LazyRef</c> the reference's field holds, found by metadata in the entity's
-    /// assembly (ADR-0008, Decision 2); reports TORP0030 when there is none, several, or one whose
-    /// private layout is not the one the generated code writes.
+    /// The domain's reference type closed over the association (ADR-0022, Decision 2): TORP0068 when
+    /// the assembly names none, TORP0069 (once per mapping) when it does not have the shape, TORP0071
+    /// (once per mapping) when its states are not nullable, TORP0070 when it cannot be closed over
+    /// this target and key. <see langword="null"/> when reported.
     /// </summary>
-    private (string Closed, string Definition)? LazyRefOf(
+    private ReferenceStates? StatesOf(
         InvocationExpressionSyntax call,
         string member,
         ITypeSymbol target,
         ITypeSymbol id
     )
     {
-        var candidates = LazyRefCandidates();
+        var declaration = ReferenceTypeDeclared();
 
-        var problem = candidates.Count switch
+        if (!declaration.IsDeclared)
         {
-            0 => "none was found; reference the Torpor.Domain package from it",
-            1 when !LazyRefs.HasExpectedLayout(candidates[0]) =>
-                "its layout is not the one this generator writes; build the domain with the matching version of Torpor.Domain",
-            1 => null,
-            _ => "several were found; each domain assembly generates exactly one",
-        };
-
-        if (problem is not null)
-        {
-            var assembly = _entity.ContainingAssembly.Name;
-
-            Report(MappingDiagnostics.LazyRefNotUsable, call, member, assembly, problem);
+            Report(MappingDiagnostics.ReferenceTypeNotDeclared, call, member);
 
             return null;
         }
 
+        if (declaration.Shape is not { } shape)
+        {
+            ReportOnce(
+                MappingDiagnostics.ReferenceTypeShape,
+                call,
+                declaration.Display,
+                declaration.Problem!
+            );
+
+            return null;
+        }
+
+        if (shape is { IsUnion: true, StatesAreNullable: false })
+        {
+            ReportOnce(MappingDiagnostics.ReferenceTypeNullability, call, declaration.Display);
+        }
+
         var notNull = target.WithNullableAnnotation(NullableAnnotation.NotAnnotated);
 
-        var closed = TypeDisplay.Qualified(candidates[0].Construct(notNull, id));
-        var @namespace = candidates[0].ContainingNamespace.ToDisplayString();
+        if (ReferenceTypes.ConstraintProblem(shape.Definition, notNull, id) is { } problem)
+        {
+            Report(
+                MappingDiagnostics.ReferenceTypeConstraint,
+                call,
+                declaration.Display,
+                TypeDisplay.Readable(notNull),
+                TypeDisplay.Readable(id),
+                member,
+                problem
+            );
 
-        return (closed, $"global::{@namespace}.{candidates[0].Name}");
+            return null;
+        }
+
+        return new ReferenceStates(
+            TypeDisplay.Qualified(shape.Definition.Construct(notNull, id)),
+            TypeDisplay.Qualified(shape.Loaded.Construct(notNull)),
+            shape.LoadedProperty,
+            TypeDisplay.Qualified(shape.Unloaded.Construct(id)),
+            shape.UnloadedProperty
+        );
     }
 
+    /// <summary>The reference type the assembly declares, read once per mapping, however many references it has.</summary>
+    private ReferenceTypeDeclaration ReferenceTypeDeclared() =>
+        _referenceType ??= ReferenceTypes.Find(_model.Compilation);
+
     /// <summary>
-    /// The <c>LazyRef</c> structs of the entity's assembly, searched once per mapping, however many
-    /// references it declares: the search walks every namespace of the assembly.
+    /// Reports a diagnostic about the reference type itself on the first reference that meets it:
+    /// the same fault on every <c>ManyToOne</c> of a mapping would say it again, not more.
     /// </summary>
-    private IReadOnlyList<INamedTypeSymbol> LazyRefCandidates() =>
-        _lazyRefCandidates ??= LazyRefs.In(_entity.ContainingAssembly);
+    private void ReportOnce(
+        DiagnosticDescriptor descriptor,
+        SyntaxNode node,
+        params string[] arguments
+    )
+    {
+        if (_diagnosedReferenceTypes.Add(descriptor.Id))
+        {
+            Report(descriptor, node, arguments);
+        }
+    }
 
     private void AddComponent(DslCall root)
     {

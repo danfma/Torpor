@@ -1230,12 +1230,16 @@ public abstract partial class NpgsqlScenarios
         {
             var loaded = await reload.Get<Order, OrderId>(api, orderId);
 
-            // The key reads without a query; the customer loads with one.
+            // The key reads without a query; the customer is a key-only reference until it is loaded.
             await Assert.That(loaded!.CustomerId).IsEqualTo(customerId);
-            await Assert.That(loaded.Customer!.Name).IsEqualTo("Ana");
+            await Assert.That(loaded.Customer.IsLoaded).IsFalse();
+
+            var customerLoaded = await reload.Get<Customer, CustomerId>(api, customerId);
+
+            await Assert.That(customerLoaded!.Name).IsEqualTo("Ana");
 
             reload.Delete(loaded);
-            reload.Delete(loaded.Customer);
+            reload.Delete(customerLoaded);
             await reload.Flush(api);
         }
     }
@@ -1432,7 +1436,7 @@ public abstract partial class NpgsqlScenarios
 
         await using (var session = scenario.Factory.OpenSession())
         {
-            session.Add(order.Customer!);
+            session.Add(order.Customer.Target);
             session.Add(new Customer(secondId, "Bia"));
             session.Add(order);
             await session.Flush(api);

@@ -24,8 +24,8 @@ public sealed class EntityAssociations
     }
 
     /// <summary>
-    /// Gets the many-to-one edges, in declaration order: the position of an edge is the index its
-    /// loader is asked for (<see cref="Loading.AssociationLoaders.Reference{TTarget, TId}"/>).
+    /// Gets the many-to-one edges, in declaration order: the position of an edge is the index of its
+    /// association descriptor.
     /// </summary>
     public ReadOnlySpan<ManyToOneEdge> ManyToOne => _manyToOne;
 

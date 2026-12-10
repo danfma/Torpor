@@ -6,6 +6,7 @@ using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Torpor.Generators.Pipeline;
 using Torpor.Generators.Projections.Reading;
+using Torpor.Generators.Tests.Mapping;
 
 namespace Torpor.Generators.Tests.Contexts;
 
@@ -78,7 +79,7 @@ public sealed class ContextDiagnosticCarrierTests
         );
 
         var compilation = ContextHarness.Compilation(source);
-        var tree = compilation.SyntaxTrees.Last();
+        var tree = GeneratorHarness.SourceTrees(compilation).Last();
 
         var method = tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single();
         var anchor = SourceAnchor.Of(method.ReturnType);

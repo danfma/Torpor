@@ -21,13 +21,14 @@ public sealed class TenantAssociationTests
     private static readonly Guid Foreign = Guid.Parse("22222222-2222-2222-2222-222222222222");
 
     [Test]
-    public async Task LazyReferenceCannotLoadAnotherTenant()
+    public async Task LoadingTheTargetOfAReferenceCannotReadAnotherTenant()
     {
         var database = new TenantRows();
         using var session = database.Factory.OpenSession(TenantIdentifier.From(Tenant));
         var item = session.Get<TenantItem, int>(3)!;
 
-        await Assert.That(() => item.Basket).ThrowsExactly<ObjectNotFoundException>();
+        // The reference holds a key only; the target of another tenant is not visible to this session.
+        await Assert.That(session.Get<TenantBasket, int>(item.Basket.Key)).IsNull();
         await Assert.That(database.Texts[^1]).Contains("\"tenant_id\" = $2");
     }
 
@@ -37,8 +38,9 @@ public sealed class TenantAssociationTests
         var database = new TenantRows();
         using var session = database.Factory.OpenSession(TenantIdentifier.From(Tenant));
         var basket = session.Get<TenantBasket, int>(1)!;
+        var lookup = session.Get<GlobalLookup, int>(basket.Lookup.Key)!;
 
-        await Assert.That(basket.Lookup!.Name).IsEqualTo("global");
+        await Assert.That(lookup.Name).IsEqualTo("global");
         await Assert.That(database.Texts[^1]).DoesNotContain("tenant_id");
     }
 
@@ -148,7 +150,11 @@ public sealed class TenantAssociationTests
         var database = new TenantRows();
         using var session = database.Factory.OpenSession(TenantIdentifier.From(Tenant));
         var item = session.Get<TenantItem, int>(1)!;
-        item.Basket.Tenant = Foreign;
+        var basket = session.Get<TenantBasket, int>(item.Basket.Key)!;
+
+        // The item holds its basket (same key, so the row stays clean) and the basket then changes owner.
+        item.PlaceIn(basket);
+        basket.Tenant = Foreign;
 
         await Assert.That(session.Flush).ThrowsExactly<TenantMismatchException>();
         await Assert.That(database.Deletes.Count).IsEqualTo(0);
@@ -777,7 +783,9 @@ public sealed class TenantAssociationTests
         var reads = database.Texts.Count;
         var item = session.Get<TenantItem, int>(1)!;
         await Assert.That(database.Texts.Count).IsEqualTo(reads + (explicitTransaction ? 0 : 1));
-        await Assert.That(item.Basket.Tenant).IsEqualTo(Tenant);
+        await Assert
+            .That(session.Get<TenantBasket, int>(item.Basket.Key)!.Tenant)
+            .IsEqualTo(Tenant);
     }
 
     [Test]
@@ -798,6 +806,6 @@ public sealed class TenantAssociationTests
 
         await Assert.That(basket.Items.Count()).IsEqualTo(2);
         await Assert.That(queued.Tenant).IsEqualTo(Tenant);
-        await Assert.That(queued.Basket).IsSameReferenceAs(basket);
+        await Assert.That(queued.Basket.Target).IsSameReferenceAs(basket);
     }
 }

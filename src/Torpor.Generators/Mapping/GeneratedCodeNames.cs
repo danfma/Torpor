@@ -52,11 +52,14 @@ internal static class GeneratedCodeNames
     /// <summary>Private static field of the persistence class that holds its <c>EntityShape</c>.</summary>
     public const string CachedShape = "CachedShape";
 
-    /// <summary>Suffix of the accessor of a reference's key: the member name plus this.</summary>
+    /// <summary>Suffix of the accessor of a reference's key as it is written, the member name plus this.</summary>
     public const string ReferenceKey = "Key";
 
-    /// <summary>Suffix of the accessor of a reference's key as it is written: checked against the loaded target.</summary>
-    public const string ReferenceWrittenKey = "WrittenKey";
+    /// <summary>Suffix of the accessor of the constructor of a reference's target, which the startup probe of the reference type calls.</summary>
+    public const string ReferenceProbeTarget = "ProbeTarget";
+
+    /// <summary>Helper of <c>Verify()</c> that checks the shape of one reference type.</summary>
+    public const string ProbeReference = "ProbeReference";
 
     /// <summary>Suffix of the accessor of the identifier field of a reference's target.</summary>
     public const string ReferenceTargetId = "TargetId";
