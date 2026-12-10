@@ -35,6 +35,9 @@ public sealed class Board
 
     public void Rename(string title) => Title = title;
 
+    /// <summary>Alters the identifier after the instance was tracked, which the session refuses to write.</summary>
+    public void ChangeIdTo(Guid id) => Id = id;
+
     public void Add(Card card)
     {
         _cards.Add(card);

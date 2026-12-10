@@ -103,6 +103,12 @@ internal abstract class EntityTracker : ICollectionOwnership
     public virtual bool HasGeneratedVersion => false;
 
     /// <summary>
+    /// Gets whether the entity type has a version of any kind (ADR-0010, ADR-0016): the only types
+    /// whose version <see cref="LockMode.Force"/> can increment.
+    /// </summary>
+    public virtual bool IsVersioned => false;
+
+    /// <summary>
     /// Tells whether a write returns the generated version it stored (<c>RETURNING</c>): an insert or
     /// an update of a type with a generated version. A delete returns nothing.
     /// </summary>
@@ -238,6 +244,41 @@ internal abstract class EntityTracker<TEntity>
     /// <param name="index">The entry, as <see cref="EntryOf"/> found it.</param>
     /// <returns>The exception, naming the entity type and the key the entry is tracked under.</returns>
     public abstract StaleObjectStateException StaleAt(int index);
+
+    /// <summary>
+    /// Writes into a command the statement of <see cref="LockMode.Force"/> (ADR-0020, Amendment 4):
+    /// the version-only update of a loaded entry, the one an owner guard sends (ADR-0024,
+    /// Decision 2), bound as it binds it, with the tenant appended.
+    /// </summary>
+    /// <param name="index">The entry, as <see cref="EntryOf"/> found it.</param>
+    /// <param name="command">A new command with no parameters.</param>
+    /// <param name="binder">The binder of the command's driver.</param>
+    public abstract void PrepareIncrement(int index, DbCommand command, IParameterBinder binder);
+
+    /// <summary>
+    /// Refuses an entry whose instance was given another identifier in memory (ADR-0020, Amendment 4),
+    /// as a flush refuses it: the statement of <see cref="LockMode.Force"/> binds the instance's
+    /// current key, so it would increment another row.
+    /// </summary>
+    /// <param name="index">The entry, as <see cref="EntryOf"/> found it.</param>
+    /// <exception cref="InvalidOperationException">The instance's identifier is not the one it is tracked under.</exception>
+    public abstract void EnsureIdentifierUnaltered(int index);
+
+    /// <summary>
+    /// Takes what the statement of <see cref="LockMode.Force"/> reported and moves the entity to the
+    /// version the row now holds, as an accepted flush does, and nothing else: the snapshot is
+    /// untouched, so a column change still pending is still pending and its update checks the new
+    /// version. It owns the stale rule of both kinds of version: a counter's update that affected no
+    /// row, or a generated version's that returned none, throws and leaves the entity as it was.
+    /// </summary>
+    /// <param name="index">The entry, as <see cref="EntryOf"/> found it.</param>
+    /// <param name="outcome">What the statement reported.</param>
+    /// <exception cref="StaleObjectStateException">The statement found no row.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The provider did not report affected rows for a counter's update, or the statement of a
+    /// generated version returned a result that is not a version (a contract violation).
+    /// </exception>
+    public abstract void AcceptIncrement(int index, IncrementOutcome outcome);
 
     /// <summary>
     /// Marks an entity for deletion (ADR-0007, Decision 2): a loaded one is deleted by the next
@@ -587,6 +628,8 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
 
     public override bool HasGeneratedVersion => _isVersionGenerated;
 
+    public override bool IsVersioned => _isVersioned;
+
     public override bool ReturnsVersion(WriteKind kind) =>
         _isVersionGenerated && kind != WriteKind.Delete;
 
@@ -696,6 +739,46 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
 
     public override StaleObjectStateException StaleAt(int index) =>
         new(typeof(TEntity), _entries.IdAt(index));
+
+    public override void PrepareIncrement(int index, DbCommand command, IParameterBinder binder) =>
+        command.CommandText = PrepareWrite(
+            new PendingWrite(this, index, WriteKind.VersionOnly, default),
+            command.Parameters,
+            binder
+        );
+
+    public override void EnsureIdentifierUnaltered(int index) => ThrowIfIdentifierAltered(index);
+
+    public override void AcceptIncrement(int index, IncrementOutcome outcome)
+    {
+        var entity = _entries.EntityAt(index);
+
+        if (!_isVersionGenerated)
+        {
+            VerifyAffected(
+                new PendingWrite(this, index, WriteKind.VersionOnly, default),
+                outcome.Affected
+            );
+
+            TPersistence.AdvanceVersion(entity);
+
+            return;
+        }
+
+        if (outcome.Kind == IncrementOutcomeKind.UnreadableVersion)
+        {
+            throw new InvalidOperationException(
+                $"LockMode.Force returned no readable generated version for {typeof(TEntity)} (one uint column, as the dialect must render it), so its entity cannot learn the new one (ADR-0016)."
+            );
+        }
+
+        if (outcome.Returned is not { } version)
+        {
+            throw StaleAt(index);
+        }
+
+        TPersistence.AcceptGeneratedVersion(entity, version);
+    }
 
     public override TEntity Materialize<TColumns>(
         DbDataReader reader,

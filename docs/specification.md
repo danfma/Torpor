@@ -215,7 +215,7 @@ await transaction.CommitAsync(ct); // the application ends what it began
 
 A unit of work that reads a row, decides and writes can lock the row until its transaction ends
 ([ADR-0020](adr/0020-pessimistic-locking.md)). The names are NHibernate's; `UpgradeNoKey` is
-Torpor's addition:
+Torpor's addition, and `Force` is NHibernate's explicit increment:
 
 ```csharp
 using var transaction = session.BeginTransaction();          // or a supplied session (§4.2)
@@ -224,6 +224,7 @@ var invoice = session.Get<Invoice, Guid>(id, LockMode.Upgrade);            // FO
 await session.LockAsync(other, LockMode.UpgradeNoWait, ct);                // FOR UPDATE NOWAIT
 var person = await session.GetAsync<Person, PersonId>(personId, LockMode.UpgradeNoKey, ct);
                                                                            // FOR NO KEY UPDATE
+await session.LockAsync(root, LockMode.Force, ct);   // version-only UPDATE: locks the row, increments its version
 var page = await session.Query<Job>()
     .Where(JobColumns.State.Eq(JobState.Ready))
     .OrderBy(JobColumns.CreatedAt)
@@ -255,10 +256,24 @@ var page = await session.Query<Job>()
   a full unique constraint or index, needs the stronger lock and waits for those transactions (a
   column that is only in a partial or an expression unique index does not). A unit of work that may
   do either locks with `Upgrade`.
+- **`Force`** is NHibernate's explicit increment, for a tracked, versioned entity, on `Lock` and on
+  `Get` of an entity the session already tracks ([ADR-0020](adr/0020-pessimistic-locking.md),
+  Amendment 4). It sends at once the version-only update an owner guard sends (counter:
+  `SET version = next WHERE key AND version`; `xmin`: `SET key = key WHERE key AND xmin RETURNING xmin`), which takes the row's lock and
+  increments its version. The entity moves to the new version, so a column change flushed later in the same transaction is an ordinary checked update.
+  With a counter it increments again, as in NHibernate, and two calls increment twice; with `xmin`
+  the version becomes the id of the writing transaction and stays equal across rewrites of the same
+  transaction. A stale row throws and leaves the version as it was. It is refused, before
+  any I/O, for an entity without a version (use `Upgrade` or `UpgradeNoKey`), for an entity whose
+  identifier was altered in memory, for a `Get` of an
+  identifier the session does not track (load the entity first, then `Lock(entity, Force)`), and for
+  a criteria. Any failure after the statement started fails the transaction. After a rollback
+  the version in memory is ahead of the row, as after an accepted flush whose commit fails, so the
+  unit of work restarts with a new session.
 - **Failures.** A lock that cannot be taken is the driver's exception, unchanged (PostgreSQL
   `55P03` for `NOWAIT` and for `lock_timeout`, `40P01` for a deadlock). It, and a stale lock, make
   the session's transaction rollback-only, or discard a session over a supplied transaction.
-- Not offered: NHibernate's `Read`, `Write` and `Force`; `FOR SHARE`, `FOR KEY SHARE` and
+- Not offered: NHibernate's `Read` and `Write`; `FOR SHARE`, `FOR KEY SHARE` and
   `SKIP LOCKED` (raw SQL covers them); `Refresh`.
 
 ---
@@ -577,12 +592,12 @@ corresponding feature is implemented.
    are implicit by default and explicit for control (ADR-0006, Decision 9).
    - **Built ([ADR-0020](adr/0020-pessimistic-locking.md), §4.3):** row locking through
      `Get(id, LockMode)`, `ISession.Lock(entity, LockMode)` and `ICriteria<T>.SetLockMode`, with
-     `LockMode { None, Upgrade, UpgradeNoWait, UpgradeNoKey }` (PostgreSQL `FOR UPDATE`,
-     `FOR UPDATE NOWAIT`, `FOR NO KEY UPDATE`). The three questions this item left open are
+     `LockMode { None, Upgrade, UpgradeNoWait, UpgradeNoKey, Force }` (PostgreSQL `FOR UPDATE`,
+     `FOR UPDATE NOWAIT`, `FOR NO KEY UPDATE`, and the version-only update of `Force`). The three questions this item left open are
      answered there: the lock is one syntax node per clause, wrapped around the select, so a dialect
      must render each; a lock of an entity already loaded selects its key by its key and version
      under the lock, and never refreshes it; a lock outside the user's transaction is refused.
-     NHibernate's `Read`, `Write` and `Force` are not offered.
+     NHibernate's `Read` and `Write` are not offered.
    - **Still planned:** `ISession.BeginTransaction(IsolationLevel)`, with NHibernate's name.
    - **Later, each when a model needs it** (ADR-0020, Open question 1): `FOR SHARE`,
      `FOR KEY SHARE`, `SKIP LOCKED` and a no-wait form of the no-key lock, each a new lock node;

@@ -125,6 +125,9 @@ internal sealed class Session
     /// <summary>Gets the session's pessimistic locks (ADR-0020): a value over its connection, binder and user transaction.</summary>
     private PessimisticLocks Locks => new(_connection, _binder, this);
 
+    /// <summary>Gets the session's explicit version increment (<see cref="LockMode.Force"/>, ADR-0020, Amendment 4): a value over the same parts.</summary>
+    private ExplicitVersionIncrement Increments => new(_connection, _binder, this);
+
     /// <summary>Gets what reads the children of a collection, created when the first collection loads.</summary>
     private CollectionChildrenReader Children =>
         _children ??= new CollectionChildrenReader(this, _trackers, _binder);
@@ -272,6 +275,13 @@ internal sealed class Session
         where TEntity : class
         where TId : notnull, IEquatable<TId>
     {
+        if (lockMode == LockMode.Force)
+        {
+            ThrowIfUnusable();
+
+            return Increments.Get(_trackers.For<TEntity, TId>(), id);
+        }
+
         if (lockMode.RowLock() is not { } rowLock)
         {
             return Get<TEntity, TId>(id);
@@ -290,6 +300,13 @@ internal sealed class Session
         where TEntity : class
         where TId : notnull, IEquatable<TId>
     {
+        if (lockMode == LockMode.Force)
+        {
+            ThrowIfUnusable();
+
+            return Increments.GetAsync(_trackers.For<TEntity, TId>(), id, cancellationToken);
+        }
+
         if (lockMode.RowLock() is not { } rowLock)
         {
             return GetAsync<TEntity, TId>(id, cancellationToken);
@@ -304,6 +321,14 @@ internal sealed class Session
         where TEntity : class
     {
         ArgumentNullException.ThrowIfNull(entity);
+
+        if (lockMode == LockMode.Force)
+        {
+            ThrowIfUnusable();
+            Increments.Lock(_trackers.For<TEntity>(), entity);
+
+            return;
+        }
 
         if (lockMode.RowLock() is not { } rowLock)
         {
@@ -322,6 +347,13 @@ internal sealed class Session
         where TEntity : class
     {
         ArgumentNullException.ThrowIfNull(entity);
+
+        if (lockMode == LockMode.Force)
+        {
+            ThrowIfUnusable();
+
+            return Increments.LockAsync(_trackers.For<TEntity>(), entity, cancellationToken);
+        }
 
         if (lockMode.RowLock() is not { } rowLock)
         {

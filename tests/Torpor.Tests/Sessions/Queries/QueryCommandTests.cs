@@ -401,6 +401,174 @@ public sealed class QueryCommandTests
         await Assert.That(driver.CommandsDisposed).IsEqualTo(1);
     }
 
+    /// <summary>
+    /// A reaction that covers the whole statement also reacts to what fails after the driver was
+    /// invoked (the materializer, its result, the close, the command's disposal): the original
+    /// exception surfaces, the guard is released and the command is disposed.
+    /// </summary>
+    [Test]
+    [Arguments(false, "begin")]
+    [Arguments(true, "begin")]
+    [Arguments(false, "take")]
+    [Arguments(true, "take")]
+    [Arguments(false, "result")]
+    [Arguments(true, "result")]
+    public async Task ACoveringReactionReactsToAMaterializerFailure(
+        bool asynchronous,
+        string failure
+    )
+    {
+        var driver = new ScriptedDriver { Rows = 1 };
+        var log = new ReactionLog();
+        using var connection = NewConnection(driver);
+
+        var materializer = new CountingMaterializer(
+            log,
+            failsAt: failure == "take" ? 1 : 0,
+            failsToBegin: failure == "begin",
+            failsInResult: failure == "result"
+        );
+
+        await Assert
+            .That(async () =>
+                await ReadCovering(NewCommand(connection), materializer, log, asynchronous)
+            )
+            .Throws<FormatException>();
+
+        await Assert.That(log.Reactions).IsGreaterThanOrEqualTo(1);
+        await Assert.That(driver.CommandsDisposed).IsEqualTo(1);
+        await Assert.That(() => connection.Guard.ThrowIfReading()).ThrowsNothing();
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ACoveringReactionReactsToACloseFailure(bool asynchronous)
+    {
+        var driver = new ScriptedDriver { Rows = 1, FailsClose = true };
+        var log = new ReactionLog();
+        using var connection = NewConnection(driver);
+
+        await Assert
+            .That(async () =>
+                await ReadCovering(
+                    NewCommand(connection),
+                    new CountingMaterializer(log),
+                    log,
+                    asynchronous
+                )
+            )
+            .Throws<InvalidOperationException>()
+            .WithMessage("Injected close failure.");
+
+        await Assert.That(log.Reactions).IsGreaterThanOrEqualTo(1);
+        await Assert.That(driver.CommandsDisposed).IsEqualTo(1);
+        await Assert.That(() => connection.Guard.ThrowIfReading()).ThrowsNothing();
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ACoveringReactionReactsToACommandDisposeFailureAfterARead(bool asynchronous)
+    {
+        var driver = new ScriptedDriver { Rows = 1, FailsCommandDispose = true };
+        var log = new ReactionLog();
+        using var connection = NewConnection(driver);
+
+        await Assert
+            .That(async () =>
+                await ReadCovering(
+                    NewCommand(connection),
+                    new CountingMaterializer(log),
+                    log,
+                    asynchronous
+                )
+            )
+            .Throws<InvalidOperationException>()
+            .WithMessage("Injected command dispose failure.");
+
+        await Assert.That(log.Reactions).IsEqualTo(1);
+        await Assert.That(driver.CommandsDisposed).IsEqualTo(1);
+        await Assert.That(() => connection.Guard.ThrowIfReading()).ThrowsNothing();
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ACoveringReactionReactsToACommandDisposeFailureAfterANonQuery(
+        bool asynchronous
+    )
+    {
+        var driver = new ScriptedDriver { FailsCommandDispose = true };
+        var log = new ReactionLog();
+        using var connection = NewConnection(driver);
+        var command = NewCommand(connection);
+
+        await Assert
+            .That(async () =>
+                asynchronous
+                    ? await command.ExecuteNonQueryAsync(
+                        new CoveringRecordingReaction(log),
+                        CancellationToken.None
+                    )
+                    : command.ExecuteNonQuery(new CoveringRecordingReaction(log))
+            )
+            .Throws<InvalidOperationException>()
+            .WithMessage("Injected command dispose failure.");
+
+        await Assert.That(log.Reactions).IsEqualTo(1);
+        await Assert.That(driver.CommandsDisposed).IsEqualTo(1);
+        await Assert.That(() => connection.Guard.ThrowIfReading()).ThrowsNothing();
+    }
+
+    /// <summary>Only a reaction that opts in covers the disposal: the others run the code they always ran.</summary>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task AReactionThatDoesNotCoverTheStatementIgnoresACommandDisposeFailure(
+        bool asynchronous
+    )
+    {
+        var driver = new ScriptedDriver { Rows = 1, FailsCommandDispose = true };
+        var log = new ReactionLog();
+        using var connection = NewConnection(driver);
+
+        await Assert
+            .That(async () =>
+                await Read(NewCommand(connection), new CountingMaterializer(log), log, asynchronous)
+            )
+            .Throws<InvalidOperationException>()
+            .WithMessage("Injected command dispose failure.");
+
+        await Assert.That(log.Reactions).IsEqualTo(0);
+        await Assert.That(driver.CommandsDisposed).IsEqualTo(1);
+    }
+
+    /// <summary>What comes before the driver's invocation is outside the boundary, whatever the reaction.</summary>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ACoveringReactionDoesNotReactToAFailedOpen(bool asynchronous)
+    {
+        var driver = new ScriptedDriver { FailsOpen = true, FailsCommandDispose = true };
+        var log = new ReactionLog();
+        using var connection = NewConnection(driver);
+
+        await Assert
+            .That(async () =>
+                await ReadCovering(
+                    NewCommand(connection),
+                    new CountingMaterializer(log),
+                    log,
+                    asynchronous
+                )
+            )
+            .Throws<InvalidOperationException>();
+
+        await Assert.That(log.Reactions).IsEqualTo(0);
+        await Assert.That(driver.CommandsDisposed).IsEqualTo(1);
+    }
+
     private static OwnedConnection NewConnection(ScriptedDriver driver) =>
         new OwnedConnection(new ScriptedDataSource(driver));
 
@@ -427,6 +595,26 @@ public sealed class QueryCommandTests
             : command.Read<int, CountingMaterializer, RecordingReaction>(
                 materializer,
                 new RecordingReaction(log),
+                CommandBehavior.Default
+            );
+
+    /// <summary>Reads with a recording reaction that covers the whole statement.</summary>
+    private static async ValueTask<int> ReadCovering(
+        QueryCommand command,
+        CountingMaterializer materializer,
+        ReactionLog log,
+        bool asynchronous
+    ) =>
+        asynchronous
+            ? await command.ReadAsync<int, CountingMaterializer, CoveringRecordingReaction>(
+                materializer,
+                new CoveringRecordingReaction(log),
+                CommandBehavior.Default,
+                CancellationToken.None
+            )
+            : command.Read<int, CountingMaterializer, CoveringRecordingReaction>(
+                materializer,
+                new CoveringRecordingReaction(log),
                 CommandBehavior.Default
             );
 

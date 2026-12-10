@@ -113,7 +113,10 @@ internal readonly struct PessimisticLocks
             return LoadAsync(tracker, id, rowLock, cancellationToken);
         }
 
-        if (tracked is null || !NeedsStatement(tracker, tracked, out var index))
+        if (
+            tracked is null
+            || !LockTargets.IsLoaded(tracker, tracked, LockTargets.UpgradeAdvice, out var index)
+        )
         {
             return new ValueTask<TEntity?>(tracked);
         }
@@ -160,7 +163,7 @@ internal readonly struct PessimisticLocks
             return ValueTask.FromCanceled(cancellationToken);
         }
 
-        if (!NeedsStatement(tracker, entity, out var index))
+        if (!LockTargets.IsLoaded(tracker, entity, LockTargets.UpgradeAdvice, out var index))
         {
             return ValueTask.CompletedTask;
         }
@@ -196,7 +199,7 @@ internal readonly struct PessimisticLocks
         }
         catch (StaleObjectStateException)
         {
-            Rule.FailTransactionOfStaleRow();
+            Rule.FailTransaction();
 
             throw;
         }
@@ -223,7 +226,7 @@ internal readonly struct PessimisticLocks
         }
         catch (StaleObjectStateException)
         {
-            Rule.FailTransactionOfStaleRow();
+            Rule.FailTransaction();
 
             throw;
         }
@@ -237,7 +240,7 @@ internal readonly struct PessimisticLocks
     )
         where TEntity : class
     {
-        if (!NeedsStatement(tracker, entity, out var index))
+        if (!LockTargets.IsLoaded(tracker, entity, LockTargets.UpgradeAdvice, out var index))
         {
             return;
         }
@@ -290,7 +293,7 @@ internal readonly struct PessimisticLocks
     private StaleObjectStateException Stale<TEntity>(EntityTracker<TEntity> tracker, int index)
         where TEntity : class
     {
-        Rule.FailTransactionOfStaleRow();
+        Rule.FailTransaction();
 
         return tracker.StaleAt(index);
     }
@@ -337,25 +340,4 @@ internal readonly struct PessimisticLocks
 
         return new QueryCommand(_connection, command, _transactions);
     }
-
-    /// <summary>
-    /// Tells whether locking an instance sends a statement, and finds its entry: a loaded entity
-    /// does; one added and not flushed does not, because its row does not exist yet and its
-    /// <c>INSERT</c> will hold the row's lock until the transaction ends.
-    /// </summary>
-    /// <exception cref="InvalidOperationException">The instance is not tracked by this session, or is marked for deletion.</exception>
-    private static bool NeedsStatement<TEntity>(
-        EntityTracker<TEntity> tracker,
-        TEntity entity,
-        out int index
-    )
-        where TEntity : class =>
-        tracker.EntryOf(entity, out index) switch
-        {
-            EntityStanding.Loaded => true,
-            EntityStanding.New => false,
-            _ => throw new InvalidOperationException(
-                "Lock reattaches nothing: the entity is not tracked by this session, or is marked for deletion. Get it in this session, with the lock mode, instead."
-            ),
-        };
 }

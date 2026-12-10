@@ -24,4 +24,15 @@ internal interface IStatementFailureReaction
     /// </summary>
     /// <returns>Always <see langword="false"/>.</returns>
     bool DriverCallFailed();
+
+    /// <summary>
+    /// Gets whether the reaction also applies to everything that follows the driver's invocation of
+    /// the statement (reading the rows, closing the reader, taking the result, disposing the
+    /// command), not only to the driver I/O calls. It is for a statement that may have written:
+    /// whatever fails once the driver was called, the outcome is unknown. Everything before the
+    /// invocation stays outside, because nothing was sent. A reaction that opts in is applied
+    /// more than once for one failure (a failed call, then the filter around the rest), so it must be
+    /// idempotent.
+    /// </summary>
+    static abstract bool CoversTheWholeStatement { get; }
 }

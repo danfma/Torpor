@@ -35,6 +35,9 @@ public abstract class PessimisticLockScenarios(ScenarioDatabase database)
             account_id uuid NOT NULL REFERENCES lock_accounts (id),
             memo text NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS lock_tickets (
+            id uuid PRIMARY KEY, label text NOT NULL, version int NOT NULL DEFAULT 0
+        );
         """;
 
     private const string RollbackOnly = "rollback-only";
@@ -554,10 +557,356 @@ public abstract class PessimisticLockScenarios(ScenarioDatabase database)
         await transaction.RollbackAsApplication(api);
     }
 
+    /// <summary>
+    /// <c>LockMode.Force</c> of a counter version (ADR-0020, Amendment 4): the explicit increment
+    /// reaches the database and the entity, and a second session that loaded the old version fails
+    /// its own write.
+    /// </summary>
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ForceIncrementsACounterVersionAndASessionThatLoadedTheOldOneIsStale(
+        SessionApi api
+    )
+    {
+        await using var scenario = NpgsqlScenario.Open(database);
+        var id = Guid.NewGuid();
+
+        await scenario.Orders.InsertAsync(id, "draft", "loaded");
+
+        await using var session = scenario.Factory.OpenSession();
+        await using var other = scenario.Factory.OpenSession();
+        var transaction = await session.Begin(api);
+
+        var order = (await session.Get<Order, OrderId>(api, OrderId.From(id)))!;
+        var behind = (await other.Get<Order, OrderId>(api, OrderId.From(id)))!;
+
+        await session.Lock(api, order, LockMode.Force);
+
+        await Assert.That(order.Version).IsEqualTo(1);
+
+        // Another connection sees the row as committed: the increment is the transaction's until it ends.
+        await Assert.That((await scenario.Orders.FindAsync(id))!.Version).IsEqualTo(0);
+
+        await transaction.Commit(api);
+
+        await Assert.That((await scenario.Orders.FindAsync(id))!.Version).IsEqualTo(1);
+
+        behind.Annotate("late");
+
+        await Assert.That(async () => await other.Flush(api)).Throws<StaleObjectStateException>();
+
+        await Assert.That((await scenario.Orders.FindAsync(id))!.Notes).IsEqualTo("loaded");
+    }
+
+    /// <summary>The same for <c>xmin</c>: the version in memory is the one the statement returned, which is the row's.</summary>
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ForceIncrementsAnXminVersionAndASessionThatLoadedTheOldOneIsStale(
+        SessionApi api
+    )
+    {
+        var id = await SeedAccountAsync("loaded");
+
+        await using var session = Factory(database.DataSource).OpenSession();
+        await using var other = Factory(database.DataSource).OpenSession();
+        var transaction = await session.Begin(api);
+
+        var account = (await session.Get<Account, Guid>(api, id))!;
+        var behind = (await other.Get<Account, Guid>(api, id))!;
+        var loaded = account.RowVersion;
+
+        await session.Lock(api, account, LockMode.Force);
+
+        await Assert.That(account.RowVersion).IsNotEqualTo(loaded);
+
+        await transaction.Commit(api);
+
+        await Assert.That(await XminAsync(id)).IsEqualTo(account.RowVersion);
+
+        behind.Rename("late");
+
+        await Assert.That(async () => await other.Flush(api)).Throws<StaleObjectStateException>();
+
+        await Assert.That(await HolderAsync(id)).IsEqualTo("loaded");
+    }
+
+    /// <summary><c>Get</c> of a tracked entity takes the same statement and returns the same instance.</summary>
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ForceThroughGetOfATrackedEntityIncrementsItsVersion(SessionApi api)
+    {
+        var id = await SeedAccountAsync("loaded");
+
+        await using var session = Factory(database.DataSource).OpenSession();
+        var transaction = await session.Begin(api);
+
+        var account = (await session.Get<Account, Guid>(api, id))!;
+        var loaded = account.RowVersion;
+
+        await Assert
+            .That(await session.Get<Account, Guid>(api, id, LockMode.Force))
+            .IsSameReferenceAs(account);
+
+        await Assert.That(account.RowVersion).IsNotEqualTo(loaded);
+
+        await transaction.Commit(api);
+
+        await Assert.That(await XminAsync(id)).IsEqualTo(account.RowVersion);
+    }
+
+    /// <summary>A row a rival updated since the entity was loaded: stale, the version in memory is unchanged and the transaction is rollback-only.</summary>
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ForceOfAnXminRowARivalUpdatedIsStaleAndKeepsTheVersion(SessionApi api)
+    {
+        var id = await SeedAccountAsync("loaded");
+
+        await using var rival = LockRival.Open(database);
+        await using var session = Factory(database.DataSource).OpenSession();
+        var transaction = await session.Begin(api);
+
+        var account = (await session.Get<Account, Guid>(api, id))!;
+        var loaded = account.RowVersion;
+
+        await Assert.That(await rival.RenameAsync(id, "rival")).IsEqualTo(1);
+
+        var stale = await Assert
+            .That(async () => await session.Lock(api, account, LockMode.Force))
+            .Throws<StaleObjectStateException>();
+
+        await Assert.That(stale!.EntityType).IsEqualTo(typeof(Account));
+        await Assert.That(stale.Identifier).IsEqualTo(id);
+        await Assert.That(account.RowVersion).IsEqualTo(loaded);
+        await Assert.That(account.Holder).IsEqualTo("loaded");
+
+        await Assert
+            .That(async () => await transaction.Commit(api))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining(RollbackOnly);
+
+        await Assert.That(await HolderAsync(id)).IsEqualTo("rival");
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ForceOfACounterRowARivalUpdatedIsStaleAndKeepsTheVersion(SessionApi api)
+    {
+        await using var scenario = NpgsqlScenario.Open(database);
+        var id = Guid.NewGuid();
+
+        await scenario.Orders.InsertAsync(id, "draft", "loaded");
+
+        await using var session = scenario.Factory.OpenSession();
+        await using var transaction = await session.Begin(api);
+
+        var order = (await session.Get<Order, OrderId>(api, OrderId.From(id)))!;
+
+        await ExecuteAsync(
+            "UPDATE orders SET notes = 'rival', version = version + 1 WHERE id = $1",
+            id
+        );
+
+        await Assert
+            .That(async () => await session.Lock(api, order, LockMode.Force))
+            .Throws<StaleObjectStateException>();
+
+        await Assert.That(order.Version).IsEqualTo(0);
+        await Assert.That((await scenario.Orders.FindAsync(id))!.Version).IsEqualTo(1);
+    }
+
+    /// <summary>A row a rival deleted: stale too, with the version in memory unchanged.</summary>
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ForceOfARowARivalDeletedIsStaleAndKeepsTheVersion(SessionApi api)
+    {
+        var id = await SeedAccountAsync("doomed");
+
+        await using var session = Factory(database.DataSource).OpenSession();
+        await using var transaction = await session.Begin(api);
+
+        var account = (await session.Get<Account, Guid>(api, id))!;
+        var loaded = account.RowVersion;
+
+        await ExecuteAsync("DELETE FROM lock_accounts WHERE id = $1", id);
+
+        await Assert
+            .That(async () => await session.Get<Account, Guid>(api, id, LockMode.Force))
+            .Throws<StaleObjectStateException>();
+
+        await Assert.That(account.RowVersion).IsEqualTo(loaded);
+    }
+
+    /// <summary>
+    /// A column change flushed after the force in the same transaction is an ordinary checked
+    /// update against the version the force wrote, and increments again: the counter ends at +2.
+    /// </summary>
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AColumnChangeFlushedAfterForceCommitsAndTheCounterEndsTwoAbove(SessionApi api)
+    {
+        await using var scenario = NpgsqlScenario.Open(database);
+        var id = Guid.NewGuid();
+
+        await scenario.Orders.InsertAsync(id, "draft", "loaded");
+
+        await using var session = scenario.Factory.OpenSession();
+        var transaction = await session.Begin(api);
+
+        var order = (await session.Get<Order, OrderId>(api, OrderId.From(id)))!;
+
+        order.Annotate("changed");
+        await session.Lock(api, order, LockMode.Force);
+        await session.Flush(api);
+        await transaction.Commit(api);
+
+        var row = (await scenario.Orders.FindAsync(id))!;
+
+        await Assert.That(row.Notes).IsEqualTo("changed");
+        await Assert.That(row.Version).IsEqualTo(2);
+        await Assert.That(order.Version).IsEqualTo(2);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AColumnChangeFlushedAfterForceOfAnXminEntityCommitsWithTheRowsVersion(
+        SessionApi api
+    )
+    {
+        var id = await SeedAccountAsync("loaded");
+
+        await using var session = Factory(database.DataSource).OpenSession();
+        var transaction = await session.Begin(api);
+
+        var account = (await session.Get<Account, Guid>(api, id))!;
+
+        await session.Lock(api, account, LockMode.Force);
+
+        account.Rename("changed");
+        await session.Flush(api);
+        await transaction.Commit(api);
+
+        await Assert.That(await HolderAsync(id)).IsEqualTo("changed");
+        await Assert.That(await XminAsync(id)).IsEqualTo(account.RowVersion);
+    }
+
+    /// <summary>
+    /// What the lock of a force holds (the update lock of a statement that changes no key): a
+    /// rival's update of the row fails with <c>55P03</c> until the transaction commits, while a
+    /// rival's insert of a row that references it does not wait.
+    /// </summary>
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task TheLockOfAForceRefusesARivalsUpdateButNotAReferencingInsert(SessionApi api)
+    {
+        var id = await SeedAccountAsync("forced");
+
+        await using var rival = LockRival.Open(database);
+        await using var session = Factory(database.DataSource).OpenSession();
+        var transaction = await session.Begin(api);
+
+        var account = (await session.Get<Account, Guid>(api, id))!;
+
+        await session.Lock(api, account, LockMode.Force);
+
+        await AssertLockNotAvailable(() => rival.RenameAsync(id, "rival"));
+        await Assert.That(await rival.InsertMovementAsync(id)).IsEqualTo(1);
+
+        await transaction.Commit(api);
+
+        await Assert.That(await rival.RenameAsync(id, "rival")).IsEqualTo(1);
+        await Assert.That(await HolderAsync(id)).IsEqualTo("rival");
+    }
+
+    /// <summary>
+    /// Two <c>xmin</c> writes of one transaction return the same value, so a second force does not
+    /// move the version again: both succeed and agree, and a session that loaded the old version is
+    /// still stale.
+    /// </summary>
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task TwoForcesOfAnXminEntityInOneTransactionReturnTheSameVersion(SessionApi api)
+    {
+        var id = await SeedAccountAsync("loaded");
+
+        await using var session = Factory(database.DataSource).OpenSession();
+        await using var other = Factory(database.DataSource).OpenSession();
+        var transaction = await session.Begin(api);
+
+        var account = (await session.Get<Account, Guid>(api, id))!;
+        var behind = (await other.Get<Account, Guid>(api, id))!;
+        var loaded = account.RowVersion;
+
+        await session.Lock(api, account, LockMode.Force);
+
+        var first = account.RowVersion;
+
+        await session.Lock(api, account, LockMode.Force);
+
+        await Assert.That(first).IsNotEqualTo(loaded);
+        await Assert.That(account.RowVersion).IsEqualTo(first);
+
+        await transaction.Commit(api);
+
+        await Assert.That(await XminAsync(id)).IsEqualTo(first);
+
+        behind.Rename("late");
+
+        await Assert.That(async () => await other.Flush(api)).Throws<StaleObjectStateException>();
+    }
+
+    /// <summary>
+    /// An identifier altered in memory is refused before any statement: the statement would bind
+    /// the entity's current key and increment another row. Two rows share a version, so a write to
+    /// the wrong one would not even be stale.
+    /// </summary>
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ForceOfAnEntityWhoseIdentifierWasAlteredTouchesNoRow(SessionApi api)
+    {
+        var (first, second) = (Guid.NewGuid(), Guid.NewGuid());
+
+        await SeedTicketAsync(first);
+        await SeedTicketAsync(second);
+
+        await using var session = Factory(database.DataSource).OpenSession();
+        await using var transaction = await session.Begin(api);
+
+        var ticket = (await session.Get<Ticket, Guid>(api, first))!;
+
+        ticket.ChangeIdTo(second);
+
+        await Assert
+            .That(async () => await session.Lock(api, ticket, LockMode.Force))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("was altered");
+
+        await Assert
+            .That(async () => await session.Get<Ticket, Guid>(api, first, LockMode.Force))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("was altered");
+
+        await Assert.That(ticket.Version).IsEqualTo(0);
+        await Assert.That(await TicketVersionAsync(first)).IsEqualTo(0);
+        await Assert.That(await TicketVersionAsync(second)).IsEqualTo(0);
+    }
+
     private static SessionFactory Factory(NpgsqlDataSource dataSource) =>
         SessionFactory.Create(NpgsqlProvider.Create(dataSource), static catalog =>
-            catalog.Add<AccountPersistence, Account, Guid, AccountSnapshot>()
-        );
+        {
+            catalog.Add<AccountPersistence, Account, Guid, AccountSnapshot>();
+            catalog.Add<TicketPersistence, Ticket, Guid, TicketSnapshot>();
+        });
 
     private static ISession Supplied(
         NpgsqlDataSource dataSource,
@@ -653,6 +1002,20 @@ public abstract class PessimisticLockScenarios(ScenarioDatabase database)
         }
 
         await command.ExecuteNonQueryAsync();
+    }
+
+    private async Task SeedTicketAsync(Guid id) =>
+        await ExecuteAsync("INSERT INTO lock_tickets (id, label) VALUES ($1, 'ticket')", id);
+
+    private async Task<int> TicketVersionAsync(Guid id)
+    {
+        await using var command = database.DataSource.CreateCommand(
+            "SELECT version FROM lock_tickets WHERE id = $1"
+        );
+
+        command.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = id });
+
+        return (int)(await command.ExecuteScalarAsync())!;
     }
 
     private async Task<string?> HolderAsync(Guid id)
