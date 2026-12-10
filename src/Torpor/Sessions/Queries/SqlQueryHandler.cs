@@ -149,6 +149,31 @@ public ref struct SqlQueryHandler
     }
 
     /// <summary>
+    /// Appends a mapped table or column, quoted by the session's dialect: text, never a parameter
+    /// (ADR-0023, Decision 7). The compiler prefers this overload to <c>AppendFormatted&lt;T&gt;</c>
+    /// for an argument of this type.
+    /// </summary>
+    /// <param name="name">The name, built from a shape the session's factory compiled.</param>
+    /// <exception cref="InvalidOperationException">
+    /// <paramref name="name"/> is <c>default</c>, or its shape is not one of the session factory's.
+    /// </exception>
+    public void AppendFormatted(MappedName name)
+    {
+        var query = Building();
+
+        try
+        {
+            WriteMappedName(query.Names, name);
+        }
+        catch
+        {
+            Abandon();
+
+            throw;
+        }
+    }
+
+    /// <summary>
     /// Completes the query for <see cref="ISession.CreateSQLQuery"/> and clears the handler, so it
     /// cannot be consumed twice. The caller checked <see cref="IsPrepared"/>.
     /// </summary>
@@ -176,6 +201,57 @@ public ref struct SqlQueryHandler
         query.Ready(commandText);
 
         return query;
+    }
+
+    private void WriteMappedName(MappedNames names, MappedName name)
+    {
+        var shape = name.Shape
+            ?? throw new InvalidOperationException(
+                "default(MappedName) names nothing; create it with MappedName.Table, Column or Columns."
+            );
+
+        switch (name.Kind)
+        {
+            case MappedNameKind.Table:
+                Write(names.TableOf(shape));
+
+                break;
+            case MappedNameKind.Column:
+                WriteQualification(name.Alias);
+                Write(names.ColumnOf(shape, name.Ordinal));
+
+                break;
+            default:
+                WriteColumns(names.ColumnsOf(shape), name.Alias);
+
+                break;
+        }
+    }
+
+    private void WriteColumns(string[] columns, string? alias)
+    {
+        for (var ordinal = 0; ordinal < columns.Length; ordinal++)
+        {
+            if (ordinal > 0)
+            {
+                Write(", ");
+            }
+
+            WriteQualification(alias);
+            Write(columns[ordinal]);
+        }
+    }
+
+    /// <summary>Writes the alias and its dot, when there is an alias.</summary>
+    private void WriteQualification(string? alias)
+    {
+        if (alias is null)
+        {
+            return;
+        }
+
+        Write(alias);
+        Write(".");
     }
 
     private readonly SqlQuery Building() =>

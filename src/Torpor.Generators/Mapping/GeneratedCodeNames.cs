@@ -30,6 +30,12 @@ internal static class GeneratedCodeNames
     /// <summary>Helper of parameter binding that calls a value converter.</summary>
     public const string ToProvider = "ToProvider";
 
+    /// <summary>The member of a generated columns class that gives the entity's table as a mapped name.</summary>
+    public const string MappedTable = "Table";
+
+    /// <summary>The member of a generated columns class that gives every column as a mapped name.</summary>
+    public const string MappedColumns = "All";
+
     /// <summary>The reader parameter of the generated <c>ReadId</c> and <c>Hydrate</c>.</summary>
     public const string ReaderParameter = "reader";
 
@@ -96,7 +102,13 @@ internal static class GeneratedCodeNames
     public static string AssociationsTypeOf(string typeStem) => typeStem + AssociationsSuffix;
 
     public static ImmutableHashSet<string> ReservedCriteriaNames(string typeStem) =>
-        ImmutableHashSet.Create(StringComparer.Ordinal, CriteriaTypeOf(typeStem), ToProvider);
+        ImmutableHashSet.Create(
+            StringComparer.Ordinal,
+            CriteriaTypeOf(typeStem),
+            ToProvider,
+            MappedTable,
+            MappedColumns
+        );
 
     /// <summary>
     /// Names no accessor may take: an accessor named after the class that declares it, after the

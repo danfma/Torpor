@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Threading.Tasks;
 using Ordering.Domain.Orders;
 using Ordering.Domain.Pricing;
@@ -351,6 +352,160 @@ public abstract class NativeSqlReturningScenarios
                 $"{SelectOrder}\nUPDATE orders SET notes = $1 WHERE id = $2 RETURNING *\n"
                     + "UPDATE \"orders\" SET \"total_amount\" = $1, \"total_currency\" = $2, \"version\" = $3 WHERE \"id\" = $4 AND \"version\" = $5"
             );
+    }
+
+    /// <summary>
+    /// ADR-0023, Amendment 2: the statement bumps the counter, so the row the refresh takes is the
+    /// row the database holds. Without a refresh the instance keeps its in-memory state; a version
+    /// refresh syncs its version only; a full refresh takes the whole row.
+    /// </summary>
+    [Test]
+    [Arguments(EntityRefresh.None, SessionApi.Sync)]
+    [Arguments(EntityRefresh.None, SessionApi.Async)]
+    [Arguments(EntityRefresh.Version, SessionApi.Sync)]
+    [Arguments(EntityRefresh.Version, SessionApi.Async)]
+    [Arguments(EntityRefresh.Full, SessionApi.Sync)]
+    [Arguments(EntityRefresh.Full, SessionApi.Async)]
+    public async Task AnUpdateOfATrackedEntityRefreshesItAsTheModeSays(
+        EntityRefresh refresh,
+        SessionApi api
+    )
+    {
+        await using var scenario = NpgsqlScenario.Open(_database);
+        await using var session = scenario.Factory.OpenSession();
+        var id = Guid.NewGuid();
+
+        await scenario.Orders.InsertAsync(id, "placed", "stored");
+
+        var loaded = await session.Get<Order, OrderId>(api, OrderId.From(id));
+
+        var returned = await session
+            .CreateSQLQuery(
+                $"UPDATE orders SET notes = 'changed by SQL', version = version + 1 WHERE id = {id} RETURNING *"
+            )
+            .AddEntity<Order>(refresh)
+            .UniqueResult(api);
+
+        await Assert.That(returned).IsSameReferenceAs(loaded);
+
+        await Assert
+            .That(returned!.Notes)
+            .IsEqualTo(refresh == EntityRefresh.Full ? "changed by SQL" : "stored");
+
+        await Assert.That(returned.Version).IsEqualTo(refresh == EntityRefresh.None ? 0 : 1);
+    }
+
+    /// <summary>
+    /// A native write and an in-memory change of the same column, then a flush (no automatic flush
+    /// in between): without a refresh the instance's version is stale, so the flush matches the
+    /// unchanged counter and silently overwrites the native write; a full refresh discards the
+    /// pending change, so the native write survives; a version refresh keeps the pending change
+    /// pending against the new version, so it is written on purpose, on top of the native write.
+    /// </summary>
+    [Test]
+    [Arguments(EntityRefresh.None, SessionApi.Sync, "memory", 1)]
+    [Arguments(EntityRefresh.None, SessionApi.Async, "memory", 1)]
+    [Arguments(EntityRefresh.Version, SessionApi.Sync, "memory", 1)]
+    [Arguments(EntityRefresh.Version, SessionApi.Async, "memory", 1)]
+    [Arguments(EntityRefresh.Full, SessionApi.Sync, "native", 0)]
+    [Arguments(EntityRefresh.Full, SessionApi.Async, "native", 0)]
+    public async Task ANativeWriteAndAnInMemoryChangeOfTheSameColumnThenAFlush(
+        EntityRefresh refresh,
+        SessionApi api,
+        string stored,
+        int version
+    )
+    {
+        await using var scenario = NpgsqlScenario.Open(_database);
+        await using var session = scenario.Factory.OpenSession();
+        var id = Guid.NewGuid();
+
+        await scenario.Orders.InsertAsync(id, "placed", "initial");
+
+        session.FlushMode = FlushMode.Manual;
+
+        var loaded = (await session.Get<Order, OrderId>(api, OrderId.From(id)))!;
+
+        loaded.Annotate("memory");
+
+        // The native write does not bump the counter, as a hand-written statement may forget to.
+        _ = await session
+            .CreateSQLQuery($"UPDATE orders SET notes = 'native' WHERE id = {id} RETURNING *")
+            .AddEntity<Order>(refresh)
+            .UniqueResult(api);
+
+        await session.Flush(api);
+
+        var row = await scenario.Orders.FindAsync(id);
+
+        await Assert.That(row!.Notes).IsEqualTo(stored);
+        await Assert.That(row.Version).IsEqualTo(version);
+        await Assert.That(loaded.Notes).IsEqualTo(stored);
+    }
+
+    /// <summary>A multi-row <c>RETURNING</c> mixing a tracked row and a new one: the first is refreshed in place, the second is tracked.</summary>
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AMultiRowReturningRefreshesTheTrackedRowAndTracksTheNewOne(SessionApi api)
+    {
+        await using var scenario = NpgsqlScenario.Open(_database);
+        await using var session = scenario.Factory.OpenSession();
+        var tracked = Guid.NewGuid();
+        var other = Guid.NewGuid();
+
+        await scenario.Orders.InsertAsync(tracked, "placed", "stored");
+        await scenario.Orders.InsertAsync(other, "placed", "other");
+
+        var loaded = (await session.Get<Order, OrderId>(api, OrderId.From(tracked)))!;
+
+        var orders = await session
+            .CreateSQLQuery(
+                $"UPDATE orders SET notes = 'bulk' WHERE id IN ({tracked}, {other}) RETURNING * "
+            )
+            .AddEntity<Order>(EntityRefresh.Full)
+            .List(api);
+
+        await Assert.That(orders).Count().IsEqualTo(2);
+
+        await Assert
+            .That(string.Join(",", orders.Select(order => order.Notes)))
+            .IsEqualTo("bulk,bulk");
+
+        await Assert.That(orders.Contains(loaded)).IsTrue();
+
+        await Assert
+            .That(await session.Get<Order, OrderId>(api, OrderId.From(other)))
+            .IsSameReferenceAs(orders.Single(order => order != loaded));
+    }
+
+    /// <summary><c>UniqueResult</c> over two returned rows is non-unique; the write itself already ran.</summary>
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task UniqueResultOverTwoReturnedRowsIsNonUnique(SessionApi api)
+    {
+        await using var scenario = NpgsqlScenario.Open(_database);
+        await using var session = scenario.Factory.OpenSession();
+        var first = Guid.NewGuid();
+        var second = Guid.NewGuid();
+
+        await scenario.Orders.InsertAsync(first, "placed", "one");
+        await scenario.Orders.InsertAsync(second, "placed", "two");
+
+        await Assert
+            .That(async () =>
+                await session
+                    .CreateSQLQuery(
+                        $"UPDATE orders SET notes = 'bulk' WHERE id IN ({first}, {second}) RETURNING *"
+                    )
+                    .AddEntity<Order>()
+                    .UniqueResult(api)
+            )
+            .Throws<NonUniqueResultException>();
+
+        await Assert.That((await scenario.Orders.FindAsync(first))!.Notes).IsEqualTo("bulk");
+        await Assert.That((await scenario.Orders.FindAsync(second))!.Notes).IsEqualTo("bulk");
     }
 
     /// <summary>A later Get sends its select because the projection did not track an entity.</summary>

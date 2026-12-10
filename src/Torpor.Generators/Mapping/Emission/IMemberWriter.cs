@@ -17,6 +17,14 @@ internal interface IMemberWriter
     void WriteHydration(CodeWriter code, int firstOrdinal, string table);
 
     /// <summary>
+    /// Writes the statements that overwrite the member of the local <c>entity</c>, which already
+    /// exists, with the current row's value (<c>EntityRefresh.Full</c>, ADR-0023, Amendment 2). It is
+    /// <see cref="WriteHydration"/> for a member whose state is only its columns; a reference also
+    /// forgets the target it had loaded.
+    /// </summary>
+    void WriteRefresh(CodeWriter code, int firstOrdinal, string table);
+
+    /// <summary>
     /// The expression of each column's current value, read from the local <c>entity</c>, in column
     /// order.
     /// </summary>

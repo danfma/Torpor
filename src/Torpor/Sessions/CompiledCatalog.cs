@@ -20,10 +20,15 @@ internal sealed class CompiledCatalog
 {
     private readonly CompiledEntity?[] _entities;
 
-    private CompiledCatalog(CompiledEntity?[] entities, ValueConversions conversions)
+    private CompiledCatalog(
+        CompiledEntity?[] entities,
+        ValueConversions conversions,
+        MappedNames mappedNames
+    )
     {
         _entities = entities;
         Conversions = conversions;
+        MappedNames = mappedNames;
 
         foreach (var entity in entities)
         {
@@ -43,6 +48,9 @@ internal sealed class CompiledCatalog
 
     /// <summary>Gets the value conversions of the factory: parameters, scalars and projection members.</summary>
     public ValueConversions Conversions { get; }
+
+    /// <summary>Gets the quoted names of the factory's entities, which the mapped-name holes of native queries are written from (ADR-0023, Decision 7).</summary>
+    public MappedNames MappedNames { get; }
 
     /// <summary>
     /// Gets the column maps of the projections this factory's sessions ran (ADR-0006, Decision 8):
@@ -174,7 +182,41 @@ internal sealed class CompiledCatalog
             }
         }
 
-        return new CompiledCatalog(entities, catalog.BuildConversions());
+        return new CompiledCatalog(
+            entities,
+            catalog.BuildConversions(),
+            new MappedNames(provider.Dialect, ShapesOf(registrations, edges))
+        );
+    }
+
+    /// <summary>
+    /// The shape of every entity, which a generated columns class and generated persistence hold,
+    /// and the shape a child that owns a key column derives for its statements (ADR-0019), so a
+    /// mapped name resolves from either.
+    /// </summary>
+    private static List<EntityShape> ShapesOf(
+        ReadOnlySpan<EntityModel?> models,
+        ResolvedEdges edges
+    )
+    {
+        var shapes = new List<EntityShape>();
+
+        for (var index = 0; index < models.Length; index++)
+        {
+            if (models[index] is not { } model)
+            {
+                continue;
+            }
+
+            shapes.Add(model.Shape);
+
+            if (edges.OwnerKeys[index] is { } ownerKey)
+            {
+                shapes.Add(ownerKey.Shape);
+            }
+        }
+
+        return shapes;
     }
 
     private static void VerifyAssociationOwnership(ReadOnlySpan<EntityModel?> models)

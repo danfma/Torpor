@@ -62,6 +62,44 @@ public sealed class CriteriaColumnsTests
             .IsEqualTo("");
     }
 
+    /// <summary>ADR-0023, Decision 7: the table and the column list are mapped names, for a native query written by hand.</summary>
+    [Test]
+    public async Task EmitsTheTableAndTheColumnListAsMappedNames()
+    {
+        var driver = GeneratorHarness
+            .Driver()
+            .RunGenerators(GeneratorHarness.CompilationWithDomainSources(Source));
+
+        var lines = driver
+            .GetRunResult()
+            .Results.Single()
+            .GeneratedSources.Single(source =>
+                source.HintName.EndsWith(".Columns.g.cs", StringComparison.Ordinal)
+            )
+            .SourceText.ToString()
+            .Split('\n')
+            .Select(line => line.Trim())
+            .ToArray();
+
+        await Assert
+            .That(lines)
+            .Contains(
+                "public static global::Torpor.Sql.MappedName Table => global::Torpor.Sql.MappedName.Table(WidgetPersistence.CriteriaShape);"
+            );
+
+        await Assert
+            .That(lines)
+            .Contains(
+                "public static global::Torpor.Sql.MappedName All() => global::Torpor.Sql.MappedName.Columns(WidgetPersistence.CriteriaShape);"
+            );
+
+        await Assert
+            .That(lines)
+            .Contains(
+                "public static global::Torpor.Sql.MappedName All(string alias) => global::Torpor.Sql.MappedName.Columns(WidgetPersistence.CriteriaShape, alias);"
+            );
+    }
+
     [Test]
     public async Task InternalEntityMakesContainerInternal()
     {
@@ -164,6 +202,8 @@ public sealed class CriteriaColumnsTests
     [Test]
     [Arguments("_widgetColumns")]
     [Arguments("_toProvider")]
+    [Arguments("_table")]
+    [Arguments("_all")]
     public async Task ReportsContainerMemberCollisionAsTorp0040(string field)
     {
         var source = Source.Replace("_name", field, StringComparison.Ordinal);

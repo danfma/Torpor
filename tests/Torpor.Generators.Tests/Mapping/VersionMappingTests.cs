@@ -140,6 +140,29 @@ public sealed class VersionMappingTests
             .Contains("TextColumn<global::Shop.Journal, string> Title");
     }
 
+    /// <summary>ADR-0023, Amendment 2: a version refresh reads the version column alone, and a full one writes every member but the key.</summary>
+    [Test]
+    public async Task APersistenceRefreshesTheVersionAloneOrEveryMemberButTheKey()
+    {
+        var ledger = Persistence(Mappings, "LedgerMapping");
+        var plain = Persistence(Mappings, "PlainMapping");
+
+        await Assert.That(ledger).Contains("Refresh<TColumns>(");
+        await Assert
+            .That(ledger)
+            .Contains("if (refresh == global::Torpor.Sessions.Queries.EntityRefresh.Version)");
+        await Assert.That(ledger).Contains("RefreshVersion(entity, reader, columns);");
+        await Assert.That(ledger).Contains("private static void RefreshVersion<TColumns>(");
+
+        var refresh = BodyOf(ledger, ".Refresh<TColumns>(");
+
+        await Assert.That(refresh).DoesNotContain("Accessors.Id(entity)");
+        await Assert.That(refresh).Contains("Accessors.Name(entity) =");
+
+        await Assert.That(plain).Contains("Refresh<TColumns>(");
+        await Assert.That(plain).DoesNotContain("RefreshVersion");
+    }
+
     [Test]
     public async Task AnUnversionedShapeHasNoVersionColumn()
     {
@@ -398,6 +421,15 @@ public sealed class VersionMappingTests
                 tree.FilePath.EndsWith($"{mapping}.g.cs", System.StringComparison.Ordinal)
             )
             .ToString();
+    }
+
+    /// <summary>The source from the first line that has <paramref name="signature"/> to the end of that member.</summary>
+    private static string BodyOf(string source, string signature)
+    {
+        var start = source.IndexOf(signature, System.StringComparison.Ordinal);
+        var end = source.IndexOf("\n    }\n", start, System.StringComparison.Ordinal);
+
+        return source[start..end];
     }
 
     private static List<string> Ids(GeneratorDriverRunResult run) =>

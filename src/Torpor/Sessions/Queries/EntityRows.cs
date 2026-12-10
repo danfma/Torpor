@@ -1,4 +1,6 @@
+using System;
 using System.Data.Common;
+using Torpor.Conversion;
 using Torpor.Sessions.Tracking;
 using Torpor.Sql;
 
@@ -25,6 +27,8 @@ internal struct EntityRows<TEntity> : IEntityRows<TEntity>
     private readonly EntityColumnMapCache _columnMaps;
     private readonly string _commandText;
 
+    private readonly EntityRefresh _refresh;
+
     private ColumnMap _columns;
     private bool _staged;
 
@@ -37,19 +41,21 @@ internal struct EntityRows<TEntity> : IEntityRows<TEntity>
         EntityColumnMapCache columnMaps,
         string commandText
     )
-        : this(tracker, columnMaps, commandText, staged: false) { }
+        : this(tracker, columnMaps, commandText, staged: false, EntityRefresh.None) { }
 
     private EntityRows(
         EntityTracker<TEntity> tracker,
         EntityColumnMapCache columnMaps,
         string commandText,
-        bool staged
+        bool staged,
+        EntityRefresh refresh
     )
     {
         _tracker = tracker;
         _columnMaps = columnMaps;
         _commandText = commandText;
         _staged = staged;
+        _refresh = refresh;
     }
 
     /// <summary>Gets the staging protocol of the entity's tracker, which holds the call's set.</summary>
@@ -64,7 +70,28 @@ internal struct EntityRows<TEntity> : IEntityRows<TEntity>
     /// <param name="staged">Whether the reading call stages its new entities.</param>
     /// <returns>The rows of that call.</returns>
     public readonly EntityRows<TEntity> Staged(bool staged) =>
-        new(_tracker, _columnMaps, _commandText, staged);
+        new(_tracker, _columnMaps, _commandText, staged, _refresh);
+
+    /// <summary>
+    /// The same rows, refreshing the tracked entities they find as <paramref name="refresh"/> says
+    /// (ADR-0023, Amendment 2).
+    /// </summary>
+    /// <param name="refresh">What a tracked row does to its entity.</param>
+    /// <returns>The rows of that call.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// <paramref name="refresh"/> is <see cref="EntityRefresh.Version"/> and the entity has no version column.
+    /// </exception>
+    public readonly EntityRows<TEntity> Refreshing(EntityRefresh refresh)
+    {
+        if (refresh == EntityRefresh.Version && !_tracker.IsVersioned)
+        {
+            throw new InvalidOperationException(
+                $"EntityRefresh.Version needs a version column, and {TypeNames.Of<TEntity>()} has none; use EntityRefresh.Full or EntityRefresh.None."
+            );
+        }
+
+        return new EntityRows<TEntity>(_tracker, _columnMaps, _commandText, _staged, refresh);
+    }
 
     /// <summary>Takes the column map of the result's header, before the first row.</summary>
     /// <param name="reader">The reader, not positioned on a row yet.</param>
@@ -75,9 +102,10 @@ internal struct EntityRows<TEntity> : IEntityRows<TEntity>
     /// <param name="reader">The reader, positioned on a row.</param>
     /// <returns>The entity.</returns>
     public readonly TEntity Read(DbDataReader reader) =>
-        _staged
-            ? _tracker.MaterializeStaged(reader, _columns, out _)
-            : _tracker.Materialize(reader, _columns, out _);
+        _refresh != EntityRefresh.None
+            ? _tracker.MaterializeRefreshing(reader, _columns, _refresh, _staged, out _)
+        : _staged ? _tracker.MaterializeStaged(reader, _columns, out _)
+        : _tracker.Materialize(reader, _columns, out _);
 
     /// <summary>Does nothing: these rows verify nothing after they are read.</summary>
     public readonly void End() { }

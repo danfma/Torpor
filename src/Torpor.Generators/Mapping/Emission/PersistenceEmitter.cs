@@ -137,6 +137,8 @@ internal sealed class PersistenceEmitter
         _code.Line();
         WriteHydrate();
         _code.Line();
+        WriteRefresh();
+        _code.Line();
         WriteMatchesRowVersion();
         _code.Line();
         WriteCapture();
@@ -329,6 +331,63 @@ internal sealed class PersistenceEmitter
 
         _code.Line();
         _code.Line("return entity;");
+        _code.Close();
+    }
+
+    /// <summary>
+    /// Overwrites a tracked entity with the current row (ADR-0023, Amendment 2). With
+    /// <c>EntityRefresh.Version</c> only the version member takes the row's version; with
+    /// <c>EntityRefresh.Full</c> every member but the key does, written as hydration writes them.
+    /// Collections are not part of a row and stay as they are.
+    /// </summary>
+    private void WriteRefresh()
+    {
+        var parameters =
+            $"{_map.EntityType} entity, {ColumnMapParameters}, {TorporRuntime.EntityRefresh} refresh";
+
+        _code.Line(InheritDoc);
+        _code.Open($"static void {Contract}.Refresh<TColumns>({parameters})");
+
+        if (_versionColumn is not null)
+        {
+            _code.Open($"if (refresh == {TorporRuntime.EntityRefresh}.Version)");
+            _code.Line($"RefreshVersion(entity, {ReaderParameter}, {ColumnsParameter});");
+            _code.Line("return;");
+            _code.Close();
+            _code.Line();
+        }
+
+        foreach (var member in _members.Where(member => !member.Map.IsIdentity))
+        {
+            member.Writer.WriteRefresh(_code, member.FirstOrdinal, _map.Table.Display);
+        }
+
+        _code.Close();
+
+        if (_versionColumn is { } version)
+        {
+            WriteRefreshVersion(version);
+        }
+    }
+
+    /// <summary>The version member alone takes the current row's version; a private helper, so its locals never meet the full refresh's.</summary>
+    private void WriteRefreshVersion(BoundColumn version)
+    {
+        _code.Line();
+
+        _code.Open([
+            $"private static void RefreshVersion<TColumns>({_map.EntityType} entity, {ColumnMapParameters})",
+            "    where TColumns : struct, global::Torpor.Sql.IColumnMap",
+        ]);
+
+        var row = ColumnReadExpression.WriteOrdinalAndRead(
+            _code,
+            version.Map,
+            version.Ordinal,
+            _map.Table.Display
+        );
+
+        _code.Line($"{version.Value} = {row};");
         _code.Close();
     }
 

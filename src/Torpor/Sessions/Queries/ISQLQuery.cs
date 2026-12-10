@@ -54,7 +54,7 @@ public interface ISQLQuery
     /// <remarks>
     /// Each row's columns are matched to the entity's mapped columns by name, ignoring case; extra
     /// columns are ignored, and a missing or ambiguous one throws before the first row. A row whose
-    /// entity is already tracked returns the tracked instance unchanged; any other row is hydrated
+    /// entity is already tracked returns the tracked instance unchanged (<see cref="AddEntity{TEntity}(EntityRefresh)"/> says otherwise); any other row is hydrated
     /// and tracked as loaded, so changes to it are flushed. Outside an explicit transaction the new
     /// entities are tracked only once the whole call succeeded: a call that fails leaves none of
     /// them in the session.
@@ -68,6 +68,25 @@ public interface ISQLQuery
     /// </exception>
     /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
     ISQLQuery<TEntity> AddEntity<TEntity>()
+        where TEntity : class;
+
+    /// <summary>
+    /// <see cref="AddEntity{TEntity}()"/>, with a say in what a row of an entity the session already
+    /// tracks does to the tracked instance (ADR-0023, Amendment 2): <see cref="EntityRefresh.None"/>
+    /// is the overload without it, <see cref="EntityRefresh.Version"/> takes the row's version and
+    /// <see cref="EntityRefresh.Full"/> is NHibernate's <c>Refresh</c>.
+    /// </summary>
+    /// <typeparam name="TEntity">The entity type, mapped in the session's factory.</typeparam>
+    /// <param name="refresh">What a tracked row does to its entity.</param>
+    /// <returns>The typed query, not executed yet.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// As <see cref="AddEntity{TEntity}()"/>; or <paramref name="refresh"/> is
+    /// <see cref="EntityRefresh.Version"/> and the entity has no version column, which also
+    /// disposes the command.
+    /// </exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="refresh"/> is not a defined value.</exception>
+    /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
+    ISQLQuery<TEntity> AddEntity<TEntity>(EntityRefresh refresh)
         where TEntity : class;
 
     /// <summary>

@@ -62,6 +62,37 @@ internal sealed class ReferenceMemberWriter(MemberMap member) : IMemberWriter, I
     }
 
     /// <summary>
+    /// Writes the key again over a reference that is held already: the struct is reset, so a target
+    /// it had loaded is forgotten, and only the session's loader is kept.
+    /// </summary>
+    public void WriteRefresh(CodeWriter code, int firstOrdinal, string table)
+    {
+        var value = ColumnReadExpression.WriteOrdinalAndRead(code, Column, firstOrdinal, table);
+        var key = "key" + firstOrdinal;
+        var reference = "reference" + firstOrdinal;
+        var loader = "loader" + firstOrdinal;
+
+        code.Line($"var {key} = {value};");
+        code.Line($"ref var {reference} = ref {Accessor()}(entity);");
+        code.Line($"var {loader} = {State(LazyRefState.Loader)}(ref {reference});");
+        code.Line($"{reference} = default;");
+        code.Line($"{State(LazyRefState.Loader)}(ref {reference}) = {loader};");
+
+        if (!Reference.IsNullable)
+        {
+            WriteKeyValues(code, reference, key);
+
+            return;
+        }
+
+        var present = "present" + firstOrdinal;
+
+        code.Open($"if ({key} is {{ }} {present})");
+        WriteKeyValues(code, reference, present);
+        code.Close();
+    }
+
+    /// <summary>
     /// The key as the snapshot holds it: the nullable foreign key, read from the public members, so
     /// a reference that was never set is NULL.
     /// </summary>
@@ -248,6 +279,11 @@ internal sealed class ReferenceMemberWriter(MemberMap member) : IMemberWriter, I
     private void WriteKeyAssignment(CodeWriter code, string reference, string key)
     {
         code.Line($"ref var {reference} = ref {Accessor()}(entity);");
+        WriteKeyValues(code, reference, key);
+    }
+
+    private void WriteKeyValues(CodeWriter code, string reference, string key)
+    {
         code.Line($"{State(LazyRefState.Id)}(ref {reference}) = {key};");
         code.Line($"{State(LazyRefState.HasId)}(ref {reference}) = true;");
     }

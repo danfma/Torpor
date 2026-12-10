@@ -1,6 +1,7 @@
 using System;
 using System.Data.Common;
 using Torpor.Sessions;
+using Torpor.Sessions.Queries;
 using Torpor.Sql;
 using Torpor.Sql.Binding;
 
@@ -57,6 +58,15 @@ internal static class PersistenceContract<TPersistence, TEntity, TId, TSnapshot>
 
     public static void BindVersion(TEntity entity, ParameterSink sink) =>
         TPersistence.BindVersion(entity, sink);
+
+    public static void Refresh<TColumns>(
+        TEntity entity,
+        DbDataReader reader,
+        TColumns columns,
+        EntityRefresh refresh
+    )
+        where TColumns : struct, IColumnMap =>
+        TPersistence.Refresh(entity, reader, columns, refresh);
 
     public static bool MatchesRowVersion<TColumns>(
         TEntity entity,

@@ -53,6 +53,8 @@ internal static class TorporRuntime
 
     public const string AssociationLoaders = "global::Torpor.Sessions.Loading.AssociationLoaders";
 
+    public const string EntityRefresh = "global::Torpor.Sessions.Queries.EntityRefresh";
+
     public const string ColumnSet = "global::Torpor.Sql.ColumnSet";
 
     public const string VersionWrite = "global::Torpor.Sql.VersionWrite";

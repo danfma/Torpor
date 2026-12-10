@@ -7,6 +7,7 @@ using Torpor.Sessions;
 using Torpor.Sessions.Associations;
 using Torpor.Sessions.Collections;
 using Torpor.Sessions.Loading;
+using Torpor.Sessions.Queries;
 using Torpor.Sql;
 using Torpor.Sql.Binding;
 
@@ -116,6 +117,15 @@ internal sealed class HookedOrderPersistence : IEntityPersistence<Order, OrderId
     public static void BindVersion(Order entity, ParameterSink sink) =>
         Generated<OrderPersistence>.BindVersion(entity, sink);
 
+    public static void Refresh<TColumns>(
+        Order entity,
+        DbDataReader reader,
+        TColumns columns,
+        EntityRefresh refresh
+    )
+        where TColumns : struct, IColumnMap =>
+        Generated<OrderPersistence>.Refresh(entity, reader, columns, refresh);
+
     public static bool MatchesRowVersion<TColumns>(
         Order entity,
         DbDataReader reader,
@@ -176,6 +186,15 @@ internal sealed class HookedOrderPersistence : IEntityPersistence<Order, OrderId
 
         public static void BindVersion(Order entity, ParameterSink sink) =>
             TPersistence.BindVersion(entity, sink);
+
+        public static void Refresh<TColumns>(
+            Order entity,
+            DbDataReader reader,
+            TColumns columns,
+            EntityRefresh refresh
+        )
+            where TColumns : struct, IColumnMap =>
+            TPersistence.Refresh(entity, reader, columns, refresh);
 
         public static bool MatchesRowVersion<TColumns>(
             Order entity,

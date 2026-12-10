@@ -7,6 +7,7 @@ using Torpor.Sessions;
 using Torpor.Sessions.Associations;
 using Torpor.Sessions.Collections;
 using Torpor.Sessions.Loading;
+using Torpor.Sessions.Queries;
 using Torpor.Sessions.Tracking;
 using Torpor.Sql;
 using Torpor.Sql.Binding;
@@ -378,6 +379,14 @@ public sealed class CollectionEdgesTests
         ) { }
 
         public static void BindVersion(TEntity entity, ParameterSink sink) { }
+
+        public static void Refresh<TColumns>(
+            TEntity entity,
+            DbDataReader reader,
+            TColumns columns,
+            EntityRefresh refresh
+        )
+            where TColumns : struct, IColumnMap { }
 
         public static bool MatchesRowVersion<TColumns>(
             TEntity entity,

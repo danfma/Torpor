@@ -3,6 +3,7 @@ using System.Data.Common;
 using Torpor.Sessions.Associations;
 using Torpor.Sessions.Collections;
 using Torpor.Sessions.Loading;
+using Torpor.Sessions.Queries;
 using Torpor.Sql;
 using Torpor.Sql.Binding;
 
@@ -75,6 +76,27 @@ public interface IEntityPersistence<TEntity, TId, TSnapshot>
     /// <param name="id">The identifier of the row.</param>
     /// <returns>The hydrated entity.</returns>
     static abstract TEntity Hydrate<TColumns>(DbDataReader reader, TColumns columns, TId id)
+        where TColumns : struct, IColumnMap;
+
+    /// <summary>
+    /// Overwrites a tracked entity with the current row (ADR-0023, Amendment 2), which a native entity
+    /// query of another <see cref="EntityRefresh"/> than <see cref="EntityRefresh.None"/> asks for.
+    /// With <see cref="EntityRefresh.Version"/> only the version member takes the row's version (the
+    /// entity has one); with <see cref="EntityRefresh.Full"/> every member but the key does, as
+    /// <see cref="Hydrate"/> writes them, and a reference forgets the target it had loaded. A
+    /// collection is not touched, and the session captures the snapshot afterwards.
+    /// </summary>
+    /// <typeparam name="TColumns">The column map; a struct, so the code is specialized per map.</typeparam>
+    /// <param name="entity">The tracked entity.</param>
+    /// <param name="reader">The reader positioned on the entity's row.</param>
+    /// <param name="columns">Where each shape column is in the reader.</param>
+    /// <param name="refresh">What to overwrite; never <see cref="EntityRefresh.None"/>.</param>
+    static abstract void Refresh<TColumns>(
+        TEntity entity,
+        DbDataReader reader,
+        TColumns columns,
+        EntityRefresh refresh
+    )
         where TColumns : struct, IColumnMap;
 
     /// <summary>Captures the persisted state of an entity.</summary>

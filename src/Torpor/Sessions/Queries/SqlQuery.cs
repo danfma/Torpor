@@ -43,30 +43,34 @@ internal sealed class SqlQuery : ISQLQuery
     private readonly IEntityRowsSource _entities;
     private readonly IRowReaderSource _rowReaders;
     private readonly ValueConversions _conversions;
+    private readonly MappedNames _names;
     private readonly ParameterSink _parameters;
 
     private OwnedCommand _command;
 
     /// <summary>Starts a query over a new command of <paramref name="origin"/>.</summary>
     /// <param name="origin">The session that prepared the query.</param>
-    /// <param name="entities">Where <see cref="AddEntity{TEntity}"/> finds how rows become entities.</param>
+    /// <param name="entities">Where <see cref="AddEntity{TEntity}()"/> finds how rows become entities.</param>
     /// <param name="rowReaders">Where <see cref="SetResultTransformer{TResult}"/> finds the row reader of its execution.</param>
     /// <param name="command">The command, created and not executed; the query owns it.</param>
     /// <param name="binder">The binder of the session's driver.</param>
     /// <param name="conversions">The value conversions of the session's factory.</param>
+    /// <param name="names">The quoted names of the factory's entities, which <see cref="MappedName"/> holes are written from.</param>
     public SqlQuery(
         IQueryOrigin origin,
         IEntityRowsSource entities,
         IRowReaderSource rowReaders,
         DbCommand command,
         IParameterBinder binder,
-        ValueConversions conversions
+        ValueConversions conversions,
+        MappedNames names
     )
     {
         _origin = origin;
         _entities = entities;
         _rowReaders = rowReaders;
         _conversions = conversions;
+        _names = names;
         _parameters = new ParameterSink(command.Parameters, binder);
         _command = new OwnedCommand(command);
         Placeholders = binder.Placeholders;
@@ -74,6 +78,9 @@ internal sealed class SqlQuery : ISQLQuery
 
     /// <summary>Gets the placeholder style of the session's driver.</summary>
     public PlaceholderStyle Placeholders { get; }
+
+    /// <summary>Gets the quoted names of the factory's entities.</summary>
+    internal MappedNames Names => _names;
 
     /// <summary>Tells whether <paramref name="session"/> prepared this query.</summary>
     public bool IsPreparedBy(ISession session) => ReferenceEquals(_origin, session);
@@ -92,11 +99,17 @@ internal sealed class SqlQuery : ISQLQuery
     public void Abandon() => _command.Abandon();
 
     public ISQLQuery<TEntity> AddEntity<TEntity>()
+        where TEntity : class => AddEntity<TEntity>(EntityRefresh.None);
+
+    public ISQLQuery<TEntity> AddEntity<TEntity>(EntityRefresh refresh)
         where TEntity : class
     {
+        ArgumentOutOfRangeException.ThrowIfGreaterThan((int)refresh, (int)EntityRefresh.Full);
+        ArgumentOutOfRangeException.ThrowIfNegative((int)refresh);
+
         _command.EnsureRunnable(_origin);
 
-        var rows = EntityRowsOrAbandon<TEntity>();
+        var rows = EntityRowsOrAbandon<TEntity>(refresh);
 
         return new SqlEntityQuery<TEntity>(_origin, Take(), rows);
     }
@@ -216,12 +229,14 @@ internal sealed class SqlQuery : ISQLQuery
     /// text as the key of its column map; an unmapped type spends the query and disposes the
     /// command.
     /// </summary>
-    private EntityRows<TEntity> EntityRowsOrAbandon<TEntity>()
+    private EntityRows<TEntity> EntityRowsOrAbandon<TEntity>(EntityRefresh refresh)
         where TEntity : class
     {
         try
         {
-            return _entities.EntityRowsOf<TEntity>(_command.Current.CommandText);
+            return refresh == EntityRefresh.None
+                ? _entities.EntityRowsOf<TEntity>(_command.Current.CommandText)
+                : _entities.EntityRowsOf<TEntity>(_command.Current.CommandText, refresh);
         }
         catch
         {

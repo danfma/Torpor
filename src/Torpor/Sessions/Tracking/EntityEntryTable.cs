@@ -208,6 +208,14 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
     }
 
     /// <summary>
+    /// Replaces the snapshot of an entry with another state of its entity, keeping its state: a
+    /// refresh of a loaded entity from a row, which makes the row the state nothing is pending against.
+    /// </summary>
+    /// <param name="index">The entry index.</param>
+    /// <param name="snapshot">The entity's state as the row gave it.</param>
+    public void ReplaceSnapshot(int index, in TSnapshot snapshot) => _snapshots[index] = snapshot;
+
+    /// <summary>
     /// Records that an entry matches the database again, which also makes it seen: the session no
     /// longer knows it by a delete alone.
     /// </summary>

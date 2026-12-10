@@ -35,6 +35,12 @@ public class Column<TEntity, TValue>
     public int Ordinal { get; }
 
     /// <summary>
+    /// Gets the column as a hole of a native query, quoted by the session's dialect and never
+    /// qualified: <c>"status"</c> (ADR-0023, Decision 7).
+    /// </summary>
+    public MappedName Name => MappedName.Column(Shape, Ordinal);
+
+    /// <summary>
     /// Creates metadata for generated mappings; not an application extension point. It is public only
     /// because generated code lives in the mapping assembly; a hand-made descriptor is unsupported.
     /// </summary>
@@ -49,6 +55,12 @@ public class Column<TEntity, TValue>
         int ordinal,
         Action<TValue, ParameterSink> bind
     ) => new(shape, ordinal, bind);
+
+    /// <summary>Gets the column as a hole of a native query, qualified by a table alias: <c>o."status"</c>.</summary>
+    /// <param name="alias">The alias, written unquoted: ASCII letters, digits and <c>_</c>, not starting with a digit.</param>
+    /// <returns>The mapped name.</returns>
+    /// <exception cref="ArgumentException"><paramref name="alias"/> is not a plain identifier.</exception>
+    public MappedName Of(string alias) => MappedName.Column(Shape, Ordinal, alias);
 
     /// <summary>Compares equality.</summary>
     public Criterion<TEntity> Eq(TValue value) => Compare(value, Equality.Of);
