@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    An entity with one column of every enum storage (ADR-0021), mapped in an assembly of its own so
+    that its generated registry holds only these mappings: the fake-database tests and the PostgreSQL
+    scenarios register it with AppointmentMappings.AddTo, and read the DDL of its enum columns.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsAotCompatible>true</IsAotCompatible>
+    <!-- Fields written only by the ORM look never-assigned (CS0649) and readonly-able (IDE0044). -->
+    <NoWarn>$(NoWarn);CS0649;IDE0044</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Torpor\Torpor.csproj" />
+    <!-- In a real application the generator comes with the Torpor package. -->
+    <ProjectReference
+      Include="..\..\src\Torpor.Generators\Torpor.Generators.csproj"
+      OutputItemType="Analyzer"
+      ReferenceOutputAssembly="false"
+    />
+  </ItemGroup>
+</Project>
