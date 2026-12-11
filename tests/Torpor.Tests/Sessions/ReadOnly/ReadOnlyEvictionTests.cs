@@ -1,0 +1,180 @@
+using System;
+using System.Linq;
+using System.Threading.Tasks;
+using Torpor.Testing.Sessions;
+
+namespace Torpor.Tests.Sessions.ReadOnly;
+
+/// <summary>
+/// Read-only entries under <c>Evict</c>, <c>Clear</c>, compaction and <c>Contains</c> (ADR-0032,
+/// Decision 9, over ADR-0031): the mode leaves with its entry, a later load starts over in its own
+/// mode, and a compaction keeps every live entry's mode.
+/// </summary>
+public sealed class ReadOnlyEvictionTests
+{
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AnEvictedReadOnlyEntityIsForgottenAndALaterLoadTakesItsOwnMode(SessionApi api)
+    {
+        var world = new ReadOnlyWorld().WithFolio(1, "one");
+        await using var session = world.Factory.OpenSession();
+
+        session.DefaultReadOnly = true;
+
+        var evicted = await session.Get<Folio, int>(api, 1);
+
+        session.Evict(evicted!);
+        session.Evict(evicted!);
+
+        await Assert.That(session.Contains(evicted!)).IsFalse();
+        await Assert.That(() => session.IsReadOnly(evicted!)).Throws<InvalidOperationException>();
+
+        session.DefaultReadOnly = false;
+
+        var reloaded = await session.Get<Folio, int>(api, 1);
+
+        await Assert.That(reloaded).IsNotSameReferenceAs(evicted);
+        await Assert.That(session.IsReadOnly(reloaded!)).IsFalse();
+
+        reloaded!.Title = "written";
+        await session.Flush(api);
+
+        await Assert.That(world.WritesTo("UPDATE", "folios")).Count().IsEqualTo(1);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task EvictingAReadOnlyEntityMarkedForDeletionDiscardsItsDelete(SessionApi api)
+    {
+        var world = new ReadOnlyWorld().WithFolio(1, "one");
+        await using var session = world.Factory.OpenSession();
+
+        session.DefaultReadOnly = true;
+
+        var folio = await session.Get<Folio, int>(api, 1);
+
+        session.Delete(folio!);
+        session.Evict(folio!);
+        await session.Flush(api);
+
+        await Assert.That(world.Writes).IsEmpty();
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task EvictingAReadOnlyOwnerEvictsTheMembersOfItsCollection(SessionApi api)
+    {
+        var world = new ReadOnlyWorld().WithFolio(1, "one").WithLeaf(10, 1);
+        await using var session = world.Factory.OpenSession();
+
+        session.DefaultReadOnly = true;
+
+        var folio = await session.Get<Folio, int>(api, 1);
+
+        await session.Initialize(api, folio!.Leaves);
+
+        var leaf = folio.Leaves.Single();
+
+        session.Evict(folio);
+
+        await Assert.That(session.Contains(folio)).IsFalse();
+        await Assert.That(session.Contains(leaf)).IsFalse();
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ClearForgetsEveryReadOnlyEntityAndTheNextLoadsStartOver(SessionApi api)
+    {
+        var world = new ReadOnlyWorld().WithFolio(1, "one").WithFolio(2, "two");
+        await using var session = world.Factory.OpenSession();
+        var writable = await session.Get<Folio, int>(api, 1);
+
+        session.DefaultReadOnly = true;
+
+        var readOnly = await session.Get<Folio, int>(api, 2);
+
+        session.Clear();
+
+        await Assert.That(session.Contains(writable!)).IsFalse();
+        await Assert.That(session.Contains(readOnly!)).IsFalse();
+
+        session.DefaultReadOnly = false;
+
+        var reloaded = await session.Get<Folio, int>(api, 2);
+
+        reloaded!.Title = "written";
+        await session.Flush(api);
+
+        await Assert.That(session.IsReadOnly(reloaded)).IsFalse();
+        await Assert.That(world.WritesTo("UPDATE", "folios")).Count().IsEqualTo(1);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ACompactionKeepsTheModeOfEveryLiveEntry(SessionApi api)
+    {
+        var world = new ReadOnlyWorld();
+
+        for (var id = 1; id <= 24; id++)
+        {
+            world.WithFolio(id, $"folio {id}");
+        }
+
+        await using var session = world.Factory.OpenSession();
+        var folios = new Folio[24];
+
+        for (var id = 1; id <= 24; id++)
+        {
+            // Every other folio read-only, so the live ones move over slots of both modes.
+            session.DefaultReadOnly = id % 2 == 0;
+            folios[id - 1] = (await session.Get<Folio, int>(api, id))!;
+        }
+
+        // 18 of 24 forgotten: at least 16 and half of the entries, so the table compacts.
+        foreach (var folio in folios.Take(18))
+        {
+            session.Evict(folio);
+        }
+
+        var live = folios.Skip(18).ToArray();
+
+        foreach (var folio in live)
+        {
+            await Assert.That(session.IsReadOnly(folio)).IsEqualTo(folio.Id % 2 == 0);
+
+            folio.Title = "changed";
+        }
+
+        await session.Flush(api);
+
+        await Assert.That(world.WritesTo("UPDATE", "folios")).Count().IsEqualTo(3);
+        await Assert
+            .That(world.Binder.Calls.Count(call => call == "Add<String>(changed)"))
+            .IsEqualTo(3);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ContainsAnswersForAReadOnlyInstanceUntilItIsMarkedForDeletion(SessionApi api)
+    {
+        var world = new ReadOnlyWorld().WithFolio(1, "one");
+        await using var session = world.Factory.OpenSession();
+
+        session.DefaultReadOnly = true;
+
+        var folio = await session.Get<Folio, int>(api, 1);
+
+        await Assert.That(session.Contains(folio!)).IsTrue();
+
+        session.Delete(folio!);
+
+        await Assert.That(session.Contains(folio!)).IsFalse();
+        await Assert.That(session.IsReadOnly(folio!)).IsTrue();
+    }
+}

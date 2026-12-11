@@ -20,6 +20,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Torpor\Torpor.csproj" />
     <ProjectReference Include="..\Torpor.Testing.Publishing\Torpor.Testing.Publishing.csproj" />
+    <ProjectReference Include="..\Torpor.Testing.Sessions\Torpor.Testing.Sessions.csproj" />
     <ProjectReference
       Include="..\..\src\Torpor.Generators\Torpor.Generators.csproj"
       OutputItemType="Analyzer"
