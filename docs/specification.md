@@ -509,6 +509,13 @@ cannot drop a lock, or write a strength it does not know, without failing to com
 Dependency direction: adapters depend on the core; the core never references an adapter; the
 domain never references Torpor at runtime.
 
+The `Torpor` package's analyzer assembly, next to the mapping generator, holds
+`MappedFieldSuppressor` (ADR-0002, amendment "Diagnostics on mapped fields"; TORPS0001 to
+TORPS0006). It suppresses CS0649, CS0169, CS0414, IDE0044, IDE0051 and IDE0052 on the fields that
+the generated accessors use, and only when the domain and its mappings are in the **same
+compilation**: a domain project built apart from its Infrastructure keeps those diagnostics, so it
+initializes the fields or scopes a pragma or editor configuration to them.
+
 The `Torpor.*` ID prefix will be requested for reservation on nuget.org (see
 [releasing.md](releasing.md)).
 

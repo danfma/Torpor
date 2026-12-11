@@ -33,11 +33,7 @@ internal static class ReferenceTypes
     /// <summary>The declaration of the compilation's assembly: none, refused with its reason, or accepted.</summary>
     public static ReferenceTypeModel Find(Compilation compilation)
     {
-        var attribute = compilation
-            .Assembly.GetAttributes()
-            .FirstOrDefault(candidate =>
-                candidate.AttributeClass?.ToDisplayString() == AttributeName
-            );
+        var attribute = AttributeOf(compilation);
 
         if (attribute is null)
         {
@@ -67,6 +63,23 @@ internal static class ReferenceTypes
             ? Refused(attribute, display, problem)
             : Accept(attribute, named.OriginalDefinition, display);
     }
+
+    /// <summary>
+    /// The definition of the reference type the assembly declares, when <see cref="Find"/> accepts it:
+    /// the field-use read compares the fields of references with it.
+    /// </summary>
+    public static INamedTypeSymbol? AcceptedDefinition(Compilation compilation) =>
+        Find(compilation).Shape is not null
+        && AttributeOf(compilation)?.ConstructorArguments[0].Value is INamedTypeSymbol named
+            ? named.OriginalDefinition
+            : null;
+
+    private static AttributeData? AttributeOf(Compilation compilation) =>
+        compilation
+            .Assembly.GetAttributes()
+            .FirstOrDefault(candidate =>
+                candidate.AttributeClass?.ToDisplayString() == AttributeName
+            );
 
     /// <summary>
     /// A type the compiler could not bind: rule 0 when it exists but is not accessible from this
