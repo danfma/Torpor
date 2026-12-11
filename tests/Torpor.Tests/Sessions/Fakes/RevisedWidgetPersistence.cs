@@ -35,6 +35,16 @@ internal sealed class RevisedWidgetPersistence : IEntityPersistence<Widget, stri
     public static Widget Hydrate<TColumns>(DbDataReader reader, TColumns columns, string id)
         where TColumns : struct, IColumnMap => WidgetPersistence.Hydrate(reader, columns, id);
 
+    public static void Refresh<TColumns>(Widget entity, DbDataReader reader, TColumns columns)
+        where TColumns : struct, IColumnMap { }
+
+    public static void RefreshVersion<TColumns>(
+        Widget entity,
+        DbDataReader reader,
+        TColumns columns
+    )
+        where TColumns : struct, IColumnMap { }
+
     public static bool MatchesRowVersion<TColumns>(
         Widget entity,
         DbDataReader reader,

@@ -35,19 +35,18 @@ internal static class ColumnsEmitter
             var descriptor =
                 $"global::Torpor.Sessions.Queries.Criteria.{DescriptorTypeOf(kind)}<{map.EntityType}, {criteria.ValueType}>";
 
-            var value = column.Conversion is { } conversion
-                ? $"{GeneratedCodeNames.ToProvider}<{conversion.Converter}, {conversion.Domain}, {conversion.Provider}>(value)"
-                : "value";
+            var bind = column.BindValue(column.ToProviderValue("value"));
 
             code.Line($"/// <summary>The {column.ColumnName} column.</summary>");
             code.Line($"public static readonly {descriptor} {criteria.Name} =");
 
             code.Line(
-                $"    {descriptor}.Generated({map.PersistenceType}.CriteriaShape, {criteria.Ordinal}, static (value, sink) => sink.Add<{column.ProviderType}>({value}));"
+                $"    {descriptor}.Generated({map.PersistenceType}.CriteriaShape, {criteria.Ordinal}, static (value, sink) => {bind});"
             );
         }
 
         WriteIdentifierEquality(code, map);
+        WriteMappedNames(code, map);
 
         code.Line(
             $"private static TProvider {GeneratedCodeNames.ToProvider}<TConverter, TDomain, TProvider>(TDomain value)"
@@ -82,6 +81,43 @@ internal static class ColumnsEmitter
         );
         code.Line($"public static {criterion} IdEq({map.Identity.FieldType} id) =>");
         code.Line($"    {factory};");
+    }
+
+    /// <summary>
+    /// The table and the whole column list as mapped names (ADR-0023, Decision 7), for a native
+    /// query written by hand: the session's dialect quotes them, with the schema and the alias.
+    /// </summary>
+    private static void WriteMappedNames(CodeWriter code, EntityMap map)
+    {
+        var name = "global::Torpor.Sql.MappedName";
+        var shape = $"{map.PersistenceType}.CriteriaShape";
+
+        code.Line(
+            "/// <summary>The quoted table, with its schema when the mapping has one.</summary>"
+        );
+
+        code.Line(
+            $"public static {name} {GeneratedCodeNames.MappedTable} => {name}.Table({shape});"
+        );
+
+        code.Line(
+            "/// <summary>Every mapped column, quoted, in the order a native entity query reads them.</summary>"
+        );
+
+        code.Line(
+            $"public static {name} {GeneratedCodeNames.MappedColumns}() => {name}.Columns({shape});"
+        );
+
+        code.Line(
+            "/// <summary>Every mapped column, quoted and qualified by a table alias.</summary>"
+        );
+        code.Line(
+            "/// <param name=\"alias\">The alias: ASCII letters, digits and underscore, not starting with a digit.</param>"
+        );
+
+        code.Line(
+            $"public static {name} {GeneratedCodeNames.MappedColumns}(string alias) => {name}.Columns({shape}, alias);"
+        );
     }
 
     private static string DescriptorTypeOf(CriteriaDescriptor descriptor) =>

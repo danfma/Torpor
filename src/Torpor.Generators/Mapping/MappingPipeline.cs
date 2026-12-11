@@ -1,8 +1,10 @@
 using System;
+using System.Collections.Immutable;
 using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Torpor.Generators.Mapping.Emission;
+using Torpor.Generators.Mapping.Enums;
 using Torpor.Generators.Mapping.Reading;
 using Torpor.Generators.Pipeline;
 
@@ -20,6 +22,9 @@ internal static class MappingPipeline
     /// <summary>Tracking name of the step that completes the references of each mapping; used by caching tests.</summary>
     public const string ResolveStep = "ResolveReferences";
 
+    /// <summary>Tracking name of the reference type the assembly declares; used by caching tests.</summary>
+    public const string ReferenceTypeStep = "ReferenceType";
+
     /// <summary>Tracking name of the per-mapping input of the registry; used by caching tests.</summary>
     public const string RegistryEntryStep = "RegistryEntries";
 
@@ -28,6 +33,9 @@ internal static class MappingPipeline
 
     /// <summary>Tracking name of the diagnostics paired with the compilation; used by caching tests.</summary>
     public const string DiagnosticStep = "Diagnostics";
+
+    /// <summary>Tracking name of the distinct enum storages of the compilation; used by caching tests.</summary>
+    public const string EnumStorageStep = "EnumStorages";
 
     /// <summary>Tracking name of the entities mapped more than once (TORP0023); used by caching tests.</summary>
     public const string DuplicateStep = "DuplicateMappings";
@@ -70,11 +78,44 @@ internal static class MappingPipeline
             .Combine(rejected)
             .Select(static (input, _) => new MappedEntities(input.Left, input.Right));
 
+        // The reference type is the assembly's, read from the compilation apart from the mappings, so an
+        // edit of its declaration alone re-runs the resolution of the mappings that use it (ADR-0022).
+        var referenceType = context
+            .CompilationProvider.Select(static (compilation, _) => ReferenceTypes.Find(compilation))
+            .WithTrackingName(ReferenceTypeStep);
+
+        // The mappings need what the type is, not where it is declared: moving the attribute re-runs none of them.
+        var referenceTypeInUse = referenceType.Select(
+            static (model, _) => model with { Problem = null, Declaration = null }
+        );
+
         var results = read.Combine(entities)
-            .Select(static (input, _) => ReferenceResolver.Resolve(input.Left, input.Right))
+            .Combine(referenceTypeInUse)
+            .Select(
+                static (input, _) =>
+                    ReferenceResolver.Resolve(input.Left.Left, input.Left.Right, input.Right)
+            )
             .WithTrackingName(ResolveStep);
 
         context.RegisterSourceOutput(results, Produce);
+
+        // One converter per distinct storage of the whole compilation, however many columns use it.
+        var storages = results
+            .Where(static result => result.Map is not null)
+            .SelectMany(static (result, _) => result.Map!.EnumStorages.ToImmutableArray())
+            .Collect()
+            .SelectMany(static (all, _) => all.Distinct().ToImmutableArray())
+            .WithTrackingName(EnumStorageStep);
+
+        context.RegisterSourceOutput(storages, static (production, storage) =>
+            production.AddSource(storage.HintName, storage.Emit())
+        );
+
+        // A refused declaration is reported once, where it is declared, not on every mapping.
+        context.RegisterSourceOutput(
+            referenceType.Combine(context.CompilationProvider),
+            ReportReferenceType
+        );
 
         // Diagnostics need the compilation to find their syntax tree, so only mappings that have
         // some are combined with it; the rest never re-run on an unrelated edit.
@@ -137,6 +178,41 @@ internal static class MappingPipeline
         }
     }
 
+    private static void ReportReferenceType(
+        SourceProductionContext production,
+        (ReferenceTypeModel Model, Compilation Compilation) input
+    )
+    {
+        var (model, compilation) = input;
+        var locator = new SourceLocator(compilation);
+
+        if (model.IsDeclared && model.Problem is { } problem)
+        {
+            production.ReportDiagnostic(
+                PipelineDiagnostic
+                    .OfSpan(
+                        MappingDiagnostics.ReferenceTypeShape,
+                        model.Declaration,
+                        EquatableArray.From([model.Display, problem])
+                    )
+                    .ToDiagnostic(locator)
+            );
+        }
+
+        if (model.Shape is { WarnsAboutNullability: true })
+        {
+            production.ReportDiagnostic(
+                PipelineDiagnostic
+                    .OfSpan(
+                        MappingDiagnostics.ReferenceTypeNullability,
+                        model.Declaration,
+                        EquatableArray.From([model.Display])
+                    )
+                    .ToDiagnostic(locator)
+            );
+        }
+    }
+
     private static void ReportDuplicates(
         SourceProductionContext production,
         (DuplicateMapping Duplicate, Compilation Compilation) input
@@ -166,7 +242,7 @@ internal static class MappingPipeline
                 ColumnsEmitter.Emit(map)
             );
 
-            if (map.HasCollections)
+            if (map.HasAssociations)
             {
                 production.AddSource(
                     map.MappingMetadataName + ".Associations.g.cs",

@@ -60,6 +60,16 @@ internal static class ScenarioSchema
             name text NOT NULL,
             album_id uuid NOT NULL REFERENCES albums (id)
         );
+
+        CREATE TABLE IF NOT EXISTS vouchers (
+            id uuid PRIMARY KEY,
+            code text NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS redemptions (
+            id uuid PRIMARY KEY,
+            voucher_id uuid REFERENCES vouchers (id)
+        );
         """;
 
     public static async Task CreateAsync(NpgsqlDataSource dataSource)
@@ -90,6 +100,8 @@ internal static class ScenarioSchema
                 + Locking.PessimisticLockScenarios.Ddl
                 + "\n"
                 + OwnerGuards.OwnerGuardScenarios.Ddl
+                + "\n"
+                + SqlQueries.SqlQueryScenarios.Ddl
         );
 
         await command.ExecuteNonQueryAsync();

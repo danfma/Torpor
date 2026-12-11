@@ -134,7 +134,7 @@ public sealed class NativeSqlEntityTransactionTests
 
         scenario.Database.ReturnsRows(Row(First), [Values(Second, status: "bogus")]);
 
-        await Assert.That(async () => await orders.List(api)).Throws<ArgumentOutOfRangeException>();
+        await Assert.That(async () => await orders.List(api)).Throws<InvalidOperationException>();
 
         await Assert.That(scenario.Database.Events).IsEqualTo("open,begin");
         await Assert
@@ -166,7 +166,7 @@ public sealed class NativeSqlEntityTransactionTests
         await transaction.Close(api);
         scenario.Database.ReturnsRows(Row(First), [Values(Second, status: "bogus")]);
 
-        await Assert.That(async () => await orders.List(api)).Throws<ArgumentOutOfRangeException>();
+        await Assert.That(async () => await orders.List(api)).Throws<InvalidOperationException>();
 
         session.Add(SessionScenario.NewOrder(First));
     }
@@ -193,7 +193,7 @@ public sealed class NativeSqlEntityTransactionTests
 
         await Assert
             .That(async () => await Orders(session).List(api))
-            .Throws<ArgumentOutOfRangeException>();
+            .Throws<InvalidOperationException>();
 
         session.Add(SessionScenario.NewOrder(First));
 

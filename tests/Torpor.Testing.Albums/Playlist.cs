@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Torpor.Testing.Kernel;
 
 namespace Torpor.Testing.Albums;
 
@@ -7,7 +8,7 @@ namespace Torpor.Testing.Albums;
 /// The owner of two collections (ADR-0009): entries cascade Remove and nothing else, so they
 /// persist nothing; bookmarks cascade Persist and delete orphans but not Remove.
 /// </summary>
-public sealed class Playlist
+public sealed class Playlist : IIdentified<Guid>
 {
     private readonly Guid _id;
     private string _name;

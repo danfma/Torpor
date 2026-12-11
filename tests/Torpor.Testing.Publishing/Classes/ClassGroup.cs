@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Torpor.Testing.Kernel;
 
 namespace Torpor.Testing.Publishing.Classes;
 
@@ -6,7 +7,7 @@ namespace Torpor.Testing.Publishing.Classes;
 /// A class group with a composite key and both collection forms (ADR-0026): its seats know it
 /// through a composite reference (<c>Inverse</c>), its staff links do not (<c>Key</c>).
 /// </summary>
-public sealed class ClassGroup
+public sealed class ClassGroup : IIdentified<ClassGroupKey>
 {
     private readonly ClassGroupKey _id;
     private string _name;

@@ -147,8 +147,8 @@ public sealed class GetInTransactionTests
 
         await Assert
             .That(async () => await session.Get<Order, OrderId>(api, OrderId.From(Id)))
-            .Throws<ArgumentOutOfRangeException>()
-            .WithMessageContaining("Unknown order status");
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("which is not a member of Ordering.Domain.Orders.OrderStatus");
 
         await AssertRollbackOnly(scenario, transaction, api);
     }
@@ -203,8 +203,8 @@ public sealed class GetInTransactionTests
 
         await Assert
             .That(async () => await session.Get<Order, OrderId>(api, OrderId.From(Id)))
-            .Throws<ArgumentOutOfRangeException>()
-            .WithMessageContaining("Unknown order status");
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("which is not a member of Ordering.Domain.Orders.OrderStatus");
 
         await transaction.Commit(api);
 

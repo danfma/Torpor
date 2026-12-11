@@ -21,7 +21,8 @@ internal readonly struct CriteriaCommands<TEntity>(
     IQueryOrigin origin,
     EntityTracker<TEntity> tracker,
     ISqlDialect dialect,
-    IParameterBinder binder
+    IParameterBinder binder,
+    AssociationLoadScope scope
 )
     where TEntity : class
 {
@@ -50,20 +51,18 @@ internal readonly struct CriteriaCommands<TEntity>(
     /// <summary>The fetches of one call, in call order, each with its own state.</summary>
     /// <param name="definition">The definition that names the fetched associations.</param>
     /// <returns>The fetches; empty when the definition fetches nothing.</returns>
-    public CollectionFetch[] FetchesOf(CriteriaDefinition<TEntity> definition)
+    public FetchedAssociation[] FetchesOf(CriteriaDefinition<TEntity> definition)
     {
         if (definition.Fetches.Length == 0)
         {
             return [];
         }
 
-        var fetches = new CollectionFetch[definition.Fetches.Length];
+        var fetches = new FetchedAssociation[definition.Fetches.Length];
 
         for (var i = 0; i < fetches.Length; i++)
         {
-            fetches[i] = definition
-                .Fetches[i]
-                .Accept(new AssociationFetch<TEntity>(tracker.Loaders));
+            fetches[i] = definition.Fetches[i].Accept(new AssociationFetch<TEntity>(scope));
         }
 
         return fetches;

@@ -23,4 +23,7 @@ internal enum ReturnShape
 
     /// <summary><c>ValueTask&lt;bool&gt;</c>: whether a row exists.</summary>
     Exists,
+
+    /// <summary><c>ValueTask</c>: no result; a statement that runs and discards its count.</summary>
+    None,
 }

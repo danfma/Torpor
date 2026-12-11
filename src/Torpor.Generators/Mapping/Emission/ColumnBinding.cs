@@ -23,8 +23,6 @@ internal static class ColumnBinding
         string table
     )
     {
-        var add = $"sink.Add<{column.ProviderType}>";
-
         switch (column.NullHandling)
         {
             // Converters never receive null: the pattern unwraps the value before converting it.
@@ -32,10 +30,10 @@ internal static class ColumnBinding
                 var local = "value" + ordinal;
 
                 code.Open($"if ({value} is {{ }} {local})");
-                code.Line($"{add}({Provided(column, local)});");
+                code.Line($"{Bound(column, local)};");
                 code.Close();
                 code.Open("else");
-                code.Line($"sink.AddNull<{column.ProviderType}>();");
+                code.Line($"{column.BindNull()};");
                 code.Close();
 
                 break;
@@ -45,21 +43,20 @@ internal static class ColumnBinding
             case NullHandling.Reject:
                 var checkedValue = $"{value} ?? throw {NullFieldError(column, table)}";
 
-                code.Line($"{add}({Provided(column, checkedValue)});");
+                code.Line($"{Bound(column, checkedValue)};");
 
                 break;
 
             default:
-                code.Line($"{add}({Provided(column, value)});");
+                code.Line($"{Bound(column, value)};");
 
                 break;
         }
     }
 
-    private static string Provided(MappedColumn column, string value) =>
-        column.Conversion is { } conversion
-            ? $"{ToProvider}<{conversion.Converter}, {conversion.Domain}, {conversion.Provider}>({value})"
-            : value;
+    /// <summary>The statement that converts a field's value and binds it, as the column's storage binds it.</summary>
+    private static string Bound(MappedColumn column, string value) =>
+        column.BindValue(column.ToProviderValue(value));
 
     private static string NullFieldError(MappedColumn column, string table)
     {

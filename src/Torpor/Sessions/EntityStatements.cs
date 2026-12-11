@@ -33,6 +33,7 @@ internal sealed class EntityStatements
     private readonly ConcurrentDictionary<ColumnSet, string> _updatesAfterVersionWrite = new();
 
     private int _cachedUpdates;
+    private string? _selectByKeys;
     private ConcurrentDictionary<SqlRowLock, string>? _lockedSelects;
     private ConcurrentDictionary<SqlRowLock, string>? _lockVerifications;
 
@@ -63,6 +64,14 @@ internal sealed class EntityStatements
 
     /// <summary>Gets the statement that loads one row by its key.</summary>
     public string SelectById { get; }
+
+    /// <summary>
+    /// Gets the statement that loads the rows of several keys with one array parameter, the tenant (if
+    /// any) the second (ADR-0022, Decision 4): rendered on first use, because only a single-column key
+    /// has one.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The key has more than one column.</exception>
+    public string SelectByKeys => _selectByKeys ??= _renderer.Render(_syntax.SelectByKeys());
 
     /// <summary>Gets the statement that inserts one row with every column.</summary>
     public string Insert { get; }

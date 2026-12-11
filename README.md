@@ -19,6 +19,10 @@ spec §4.1 for the detailed list and
 [the first benchmark report](https://github.com/danfma/Torpor/blob/main/docs/benchmarks/0001-walking-skeleton.md)
 for measured numbers against EF Core, Dapper and NHibernate.
 
+Enum columns work without a converter: an integer by default, text by name or a native PostgreSQL
+enum on request, with a naming policy and the `CHECK` constraint and `CREATE TYPE` text for your
+migrations (`factory.EnumDdl()`, ADR-0021).
+
 A session can also run over a connection and a transaction the application owns
 (`factory.WithOptions().Connection(c).Transaction(t).OpenSession()`, ADR-0018): Torpor never commits
 or disposes them, and the application flushes before its commit. See spec §4.2.
@@ -28,6 +32,10 @@ or disposes them, and the application flushes before its commit. See spec §4.2.
 - Typed identity map and struct-based snapshots for allocation-free dirty checking.
 - First-class value objects and strongly typed IDs (`readonly record struct OrderId(Guid Value)`).
 - Hydration through `[UnsafeAccessor]`, bypassing domain setters.
+- Many-to-one references whose load state is visible in the domain (`Reference<T, TId>`, declared in
+  the domain's own kernel, no Torpor package in the domain), loaded by an explicit
+  `session.InitializeAsync(order, OrderAssociations.Customer)` or a query's `Fetch`, never by a getter
+  ([docs/references.md](docs/references.md)).
 - Four query styles: intercepted fluent queries, descriptor-based criteria, compile-time validated
   HQL, and zero-boxing interpolated SQL.
 - Pluggable dialects: PostgreSQL, SQL Server and SQLite.

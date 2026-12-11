@@ -2,7 +2,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
-using Torpor.Generators.Contexts.Binding;
+using Torpor.Generators.Contexts.Queries;
 using Torpor.Generators.Mapping.Reading;
 using Torpor.Generators.Tests.Mapping;
 

@@ -24,8 +24,8 @@ public sealed class EntityAssociations
     }
 
     /// <summary>
-    /// Gets the many-to-one edges, in declaration order: the position of an edge is the index its
-    /// loader is asked for (<see cref="Loading.AssociationLoaders.Reference{TTarget, TId}"/>).
+    /// Gets the many-to-one edges, in declaration order: the position of an edge is the index of its
+    /// association descriptor.
     /// </summary>
     public ReadOnlySpan<ManyToOneEdge> ManyToOne => _manyToOne;
 
@@ -59,7 +59,7 @@ public sealed class EntityAssociations
             if (edge.Target is null || edge.Columns is not { } columns || !columns.IsComplete())
             {
                 throw new ArgumentException(
-                    "An association edge must name its target and the column that holds the key.",
+                    "An association edge must name its target and the column that holds the key; create it with ManyToOneEdge.Reference or ManyToOneEdge.KeyOnly.",
                     nameof(manyToOne)
                 );
             }

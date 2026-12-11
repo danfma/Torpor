@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using Torpor.Generators.Contexts.Binding;
 using Torpor.Generators.Emission;
 
 namespace Torpor.Generators.Contexts.Queries.Signatures;
@@ -17,8 +16,8 @@ internal sealed record SignatureQuery(
     public override void Write(
         CodeWriter code,
         QueryMethod method,
-        BoundRepository repository,
+        QueryTarget target,
         string name,
         string modifiers
-    ) => SignatureQueryEmitter.Write(code, method, this, repository, name, modifiers);
+    ) => SignatureQueryEmitter.Write(code, method, this, target, name, modifiers);
 }

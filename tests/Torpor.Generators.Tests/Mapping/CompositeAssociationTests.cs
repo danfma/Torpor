@@ -8,14 +8,14 @@ namespace Torpor.Generators.Tests.Mapping;
 /// <summary>
 /// References and key-owning collections to a composite identifier (ADR-0026, Decisions 3 and 4):
 /// ordered foreign key columns, columns shared with the entity's own members, and the diagnostics
-/// TORP0104 to TORP0107.
+/// TORP0112 to TORP0115.
 /// </summary>
 public sealed class CompositeAssociationTests
 {
     private const string Domain = """
         using System;
         using System.Collections.Generic;
-        using Shop.LazyLoading;
+        using Shop.Kernel;
 
         namespace Shop;
 
@@ -32,8 +32,9 @@ public sealed class CompositeAssociationTests
         {
             private SeatKey _id;
             private int _zone;
-            private LazyRef<Section, SectionKey> _section;
-            private LazyRef<Section, SectionKey> _other;
+            private Reference<Section, SectionKey> _section;
+            private Reference<Section, SectionKey> _other;
+            private SectionKey? _sectionKey;
         }
 
         public sealed class Berth
@@ -70,11 +71,32 @@ public sealed class CompositeAssociationTests
         await Assert
             .That(source)
             .Contains(
-                "ManyToOneEdge(typeof(global::Shop.Section), global::Torpor.Sessions.Associations.KeyColumns.Of(\"tenant_id\", \"section_id\"))"
+                "ManyToOneEdge.Reference(typeof(global::Shop.Section), global::Torpor.Sessions.Associations.KeyColumns.Of(\"tenant_id\", \"section_id\"), "
             );
-        await Assert.That(source).Contains("SectionWrittenKey");
         await Assert.That(source).Contains("SectionIdWritten(entity)");
         await Assert.That(source).DoesNotContain("SectionTenantIdWritten(entity)");
+    }
+
+    [Test]
+    public async Task AKeyOnlyCompositeMemberIsTheKeyAndItsEdgeIsKeyOnly()
+    {
+        var (run, output) = Run(
+            SeatMapping(
+                "ManyToOne<Section?, SectionKey>(\"_sectionKey\").KeyOnly().Columns(\"tenant_id\", \"section_id\");"
+            )
+        );
+
+        await Assert.That(run.Diagnostics).IsEmpty();
+        await Assert.That(Problems(output)).IsEmpty();
+
+        var source = Generated(run, "SeatMapping");
+
+        await Assert
+            .That(source)
+            .Contains(
+                "ManyToOneEdge.KeyOnly(typeof(global::Shop.Section), global::Torpor.Sessions.Associations.KeyColumns.Of(\"tenant_id\", \"section_id\"))"
+            );
+        await Assert.That(source).Contains("are NULL and some are not");
     }
 
     [Test]
@@ -92,13 +114,13 @@ public sealed class CompositeAssociationTests
     }
 
     [Test]
-    [Arguments("\"section_id\"", "TORP0104")]
-    [Arguments("\"tenant_id\", \"section_id\", \"extra\"", "TORP0104")]
-    [Arguments("\"section_id\", \"section_id\"", "TORP0105")]
-    [Arguments("\"\", \"section_id\"", "TORP0105")]
-    [Arguments("Name(), \"section_id\"", "TORP0105")]
-    [Arguments("", "TORP0105")]
-    [Arguments("\"tenant_id\", \"id\"", "TORP0107")]
+    [Arguments("\"section_id\"", "TORP0112")]
+    [Arguments("\"tenant_id\", \"section_id\", \"extra\"", "TORP0112")]
+    [Arguments("\"section_id\", \"section_id\"", "TORP0113")]
+    [Arguments("\"\", \"section_id\"", "TORP0113")]
+    [Arguments("Name(), \"section_id\"", "TORP0113")]
+    [Arguments("", "TORP0113")]
+    [Arguments("\"tenant_id\", \"id\"", "TORP0115")]
     public async Task RefusesAMalformedColumnListWithoutThrowing(string columns, string diagnostic)
     {
         var (run, _) = Run(
@@ -130,7 +152,7 @@ public sealed class CompositeAssociationTests
         var (run, _) = Run(mapping);
 
         await Assert.That(run.Results.Single().Exception).IsNull();
-        await Assert.That(run.Diagnostics.Select(d => d.Id)).Contains("TORP0106");
+        await Assert.That(run.Diagnostics.Select(d => d.Id)).Contains("TORP0114");
         await Assert.That(HasGenerated(run, "SeatMapping")).IsFalse();
     }
 
@@ -177,9 +199,9 @@ public sealed class CompositeAssociationTests
     }
 
     [Test]
-    [Arguments(".Key(\"section_id\")", "TORP0104")]
-    [Arguments(".Key(\"tenant_id\", \"id\")", "TORP0107")]
-    [Arguments(".Key(\"tenant_id\", \"\")", "TORP0105")]
+    [Arguments(".Key(\"section_id\")", "TORP0112")]
+    [Arguments(".Key(\"tenant_id\", \"id\")", "TORP0115")]
+    [Arguments(".Key(\"tenant_id\", \"\")", "TORP0113")]
     [Arguments(".Key(\"TENANT_ID\", \"section_id\")", "TORP0026")]
     public async Task RefusesAKeyOwningColumnListThatDoesNotFit(string key, string diagnostic)
     {

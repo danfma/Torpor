@@ -33,6 +33,14 @@ internal sealed class KeyRecordingBinder : IParameterBinder
     public void AddNull<T>(DbParameterCollection parameters)
         where T : notnull { }
 
+    public void AddWithDatabaseType(
+        DbParameterCollection parameters,
+        string value,
+        string databaseType
+    ) { }
+
+    public void AddNullWithDatabaseType(DbParameterCollection parameters, string databaseType) { }
+
     public void AddArray<T>(DbParameterCollection parameters, T[] values)
         where T : notnull
     {

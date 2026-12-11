@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Torpor.Generators.Contexts.Queries;
 
 namespace Torpor.Generators.Contexts.Binding;
 
@@ -26,6 +27,9 @@ internal sealed record BoundRepository(
     public string? DeclaredAccessibility => Surface.DeclaredAccessibility;
 
     public string SessionField => Surface.SessionField;
+
+    /// <summary>What a query plan needs of this repository.</summary>
+    public QueryTarget Target => new(Entity, SessionField);
 
     public bool HasSessionProperty => Surface.HasSessionProperty;
 

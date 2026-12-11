@@ -36,6 +36,28 @@ internal sealed class KeyLeafFilter(IParameterBinder inner, bool[] keep) : IPara
     }
 
     /// <inheritdoc />
+    public void AddWithDatabaseType(
+        DbParameterCollection parameters,
+        string value,
+        string databaseType
+    )
+    {
+        if (Next())
+        {
+            inner.AddWithDatabaseType(parameters, value, databaseType);
+        }
+    }
+
+    /// <inheritdoc />
+    public void AddNullWithDatabaseType(DbParameterCollection parameters, string databaseType)
+    {
+        if (Next())
+        {
+            inner.AddNullWithDatabaseType(parameters, databaseType);
+        }
+    }
+
+    /// <inheritdoc />
     public void AddArray<T>(DbParameterCollection parameters, T[] values)
         where T : notnull => throw new NotSupportedException("A key leaf is never an array.");
 

@@ -68,23 +68,24 @@ public sealed class CompositeAssociationSessionTests
     }
 
     [Test]
-    public async Task ALazyCompositeReferenceLoadsItsTargetByTheWholeKey()
-    {
-        var scenario = Scenario();
-
-        await using var session = scenario.Factory.OpenSession();
-
-        scenario.Database.ReturnsRow(SeatRow(SeatId, "A1", "MAT"));
-        scenario.Database.ReturnsRow(GroupRow("Class A"));
-
-        var seat = session.Get<Seat, SeatKey>(new SeatKey(Tenant, SeatId))!;
-
-        await Assert.That(seat.ClassGroup!.Name).IsEqualTo("Class A");
-        await Assert.That(scenario.Database.Commands[1].Sql).IsEqualTo(SelectGroup);
+    public async Task AFullReferenceToACompositeKeyIsGeneratedButRefusedWhenTheCatalogBuilds() =>
         await Assert
-            .That(scenario.Database.Commands[1].ParameterText)
-            .IsEqualTo($"Guid:{Tenant} | Guid:{GroupId}");
-    }
+            .That(() =>
+                new SessionScenario(catalog =>
+                {
+                    catalog.Add<
+                        ClassGroupPersistence,
+                        ClassGroup,
+                        ClassGroupKey,
+                        ClassGroupSnapshot
+                    >();
+                    catalog.Add<SeatPersistence, Seat, SeatKey, SeatSnapshot>();
+                    catalog.Add<StaffLinkPersistence, StaffLink, StaffLinkKey, StaffLinkSnapshot>();
+                    catalog.Add<DeskPersistence, Desk, Guid, DeskSnapshot>();
+                })
+            )
+            .ThrowsExactly<InvalidOperationException>()
+            .WithMessageContaining("has a composite key");
 
     [Test]
     [Arguments(SessionApi.Sync)]

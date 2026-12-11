@@ -2,7 +2,6 @@
   <Folder Name="/src/">
     <Project Path="src/Torpor/Torpor.csproj" />
     <Project Path="src/Torpor.Generators/Torpor.Generators.csproj" />
-    <Project Path="src/Torpor.Domain/Torpor.Domain.csproj" />
     <Project Path="src/Torpor.Npgsql/Torpor.Npgsql.csproj" />
     <Project Path="src/Torpor.Hosting/Torpor.Hosting.csproj" />
   </Folder>
@@ -26,8 +25,11 @@
     <Project Path="tests/Torpor.Samples.Tests/Torpor.Samples.Tests.csproj" />
     <Project Path="tests/Torpor.Testing.Binding/Torpor.Testing.Binding.csproj" />
     <Project Path="tests/Torpor.Testing.Sessions/Torpor.Testing.Sessions.csproj" />
+    <Project Path="tests/Torpor.Testing.Kernel/Torpor.Testing.Kernel.csproj" />
     <Project Path="tests/Torpor.Testing.Publishing/Torpor.Testing.Publishing.csproj" />
     <Project Path="tests/Torpor.Testing.Albums/Torpor.Testing.Albums.csproj" />
+    <Project Path="tests/Torpor.Testing.Appointments/Torpor.Testing.Appointments.csproj" />
+    <Project Path="tests/Torpor.Testing.Visits/Torpor.Testing.Visits.csproj" />
     <Project Path="tests/Torpor.Npgsql.Scenarios/Torpor.Npgsql.Scenarios.csproj" />
     <Project Path="tests/Torpor.Npgsql.IntegrationTests/Torpor.Npgsql.IntegrationTests.csproj" />
     <Project Path="tests/Torpor.Npgsql.AotTests/Torpor.Npgsql.AotTests.csproj" />

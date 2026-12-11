@@ -7,7 +7,7 @@ namespace Torpor.Sessions.Queries;
 
 /// <summary>
 /// A native SQL query whose rows are read as <typeparamref name="TResult"/>, returned by
-/// <see cref="ISQLQuery.AddEntity{TEntity}"/> or
+/// <see cref="ISQLQuery.AddEntity{TEntity}()"/> or
 /// <see cref="ISQLQuery.SetResultTransformer{TResult}"/>. It runs once, like <see cref="ISQLQuery"/>, under the
 /// same flushing and failure rules.
 /// </summary>

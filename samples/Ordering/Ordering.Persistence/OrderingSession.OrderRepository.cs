@@ -3,8 +3,10 @@ using System.Threading;
 using System.Threading.Tasks;
 using Ordering.Domain.Customers;
 using Ordering.Domain.Orders;
+using Ordering.Domain.Orders.Reading;
 using Ordering.Domain.Pricing;
 using Ordering.Persistence.Orders;
+using Torpor.Contexts;
 using Torpor.Sessions.Queries.Criteria;
 
 namespace Ordering.Persistence;
@@ -53,6 +55,31 @@ public sealed partial class OrderingSession
         /// <summary>Tells whether an order is priced in a currency.</summary>
         public partial ValueTask<bool> AnyIn(
             CurrencyCode totalCurrency,
+            CancellationToken cancellationToken = default
+        );
+
+        /// <summary>
+        /// Reads what an order list shows with native SQL: the names of the table and the columns
+        /// are the mapping's, written by the session's dialect, so a column renamed in the mapping
+        /// changes nothing here. Nothing is tracked: the columns fill the summary's constructor
+        /// parameters by name.
+        /// </summary>
+        [Sql(
+            "SELECT {o.Number}, {o.Status}, {o.Notes}, {o.TotalAmount} FROM {Order o} WHERE {o.Id} = :id"
+        )]
+        public partial ValueTask<OrderSummary?> SummaryOf(
+            OrderId id,
+            CancellationToken cancellationToken = default
+        );
+
+        /// <summary>
+        /// Reads one order with native SQL: its columns and its table are the mapping's names, and
+        /// the row is tracked, as any native entity query tracks it. The sample's benchmark
+        /// compares it with the same statement written with literal names.
+        /// </summary>
+        [Sql("SELECT {o.*} FROM {Order o} WHERE {o.Id} = :id")]
+        public partial ValueTask<Order?> FindNative(
+            OrderId id,
             CancellationToken cancellationToken = default
         );
 

@@ -67,10 +67,10 @@ public sealed class CompositeIdentifierTests
     }
 
     [Test]
-    [Arguments("public record struct GroupKey(TenantId TenantId, string Code);", "TORP0102")]
+    [Arguments("public record struct GroupKey(TenantId TenantId, string Code);", "TORP0110")]
     [Arguments(
         "public readonly record struct GroupKey(TenantId TenantId, string? Code);",
-        "TORP0103"
+        "TORP0111"
     )]
     public async Task RefusesUnstableOrNullableKeys(string key, string diagnostic)
     {
@@ -193,7 +193,7 @@ public sealed class CompositeIdentifierTests
         var (run, output) = Run(domain, mapping);
 
         await Assert.That(run.Results.Single().Exception).IsNull();
-        await Assert.That(run.Diagnostics.Select(d => d.Id)).Contains("TORP0102");
+        await Assert.That(run.Diagnostics.Select(d => d.Id)).Contains("TORP0110");
         await Assert
             .That(
                 run.Results.Single()
@@ -212,7 +212,7 @@ public sealed class CompositeIdentifierTests
         string mapping
     )
     {
-        var reference = GeneratorHarness.CompileReferenceAssembly(domain, withLazyRef: false);
+        var reference = GeneratorHarness.CompileReferenceAssembly(domain);
         var compilation = GeneratorHarness.CompilationAgainst(reference, mapping);
         var driver = GeneratorHarness
             .Driver()

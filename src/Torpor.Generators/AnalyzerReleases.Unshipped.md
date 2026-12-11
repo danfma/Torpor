@@ -33,7 +33,6 @@ TORP0025 | Torpor.Mapping | Error | Converter provider type is nullable
 TORP0026 | Torpor.Mapping | Error | Columns differ only in letter case
 TORP0028 | Torpor.Mapping | Error | The ManyToOne target is not mapped in this compilation
 TORP0029 | Torpor.Mapping | Error | The ManyToOne identifier type is not the target's
-TORP0030 | Torpor.Mapping | Error | The domain assembly has no usable generated LazyRef
 TORP0031 | Torpor.Mapping | Error | Self-reference or cycle of ManyToOne references
 TORP0033 | Torpor.Mapping | Error | The OneToMany child is not mapped in this compilation
 TORP0034 | Torpor.Mapping | Error | OneToMany has no Inverse
@@ -65,6 +64,14 @@ TORP0059 | Torpor.Mapping | Error | The OneToMany BatchSize is not a constant of
 TORP0061 | Torpor.Mapping | Error | OneToMany has both Key and Inverse
 TORP0062 | Torpor.Mapping | Error | A key-owning OneToMany must cascade All and DeleteOrphans
 TORP0063 | Torpor.Mapping | Error | A child has more than one owner of its key
+TORP0064 | Torpor.Mapping | Error | A [Flags] enum cannot be stored as text or as a native enum
+TORP0065 | Torpor.Mapping | Error | Two enum members have the same value
+TORP0066 | Torpor.Mapping | Error | The enum storage is declared twice
+TORP0067 | Torpor.Mapping | Error | A ulong enum has no integer storage
+TORP0068 | Torpor.Mapping | Error | The assembly names no reference type
+TORP0069 | Torpor.Mapping | Error | The reference type does not have the shape Torpor reads
+TORP0070 | Torpor.Mapping | Error | The reference type cannot be closed over the target and its key
+TORP0071 | Torpor.Mapping | Warning | The union's constructors take states that are not nullable
 TORP0072 | Torpor.Context | Error | The class cannot be a session context
 TORP0073 | Torpor.Context | Error | The aggregate has no mapping in this assembly
 TORP0074 | Torpor.Context | Error | Two aggregates produce the same member or are the same entity
@@ -76,15 +83,27 @@ TORP0079 | Torpor.Context | Error | The query returns another entity than the on
 TORP0080 | Torpor.Context | Error | The parameter matches no mapped member, or not exactly one
 TORP0081 | Torpor.Context | Error | The parameter's type does not compare with the member
 TORP0082 | Torpor.Context | Error | The member cannot be compared
+TORP0083 | Torpor.Context | Error | The SQL placeholder is malformed
+TORP0084 | Torpor.Context | Error | The SQL placeholder names no mapped entity or alias
+TORP0085 | Torpor.Context | Error | The entity has no such mapped member
+TORP0086 | Torpor.Context | Error | The SQL names a parameter the method does not have
+TORP0087 | Torpor.Context | Error | The parameter is not used by the query
+TORP0088 | Torpor.Context | Error | The parameter is a type SQL cannot bind
 TORP0096 | Torpor.Context | Error | The name given to an aggregate's repository cannot be used
 TORP0097 | Torpor.Context | Info | The partial method is not read as a signature query
 TORP0098 | Torpor.Context | Error | The repository part is more accessible than what it exposes
 TORP0099 | Torpor.Context | Error | The repository part cannot be generated
 TORP0100 | Torpor.Context | Error | The member cannot replace a public instance forwarder
 TORP0101 | Torpor.Mapping | Error | The OneToMany OptimisticLock is not a constant
-TORP0102 | Torpor.Mapping | Error | Invalid component identifier
-TORP0103 | Torpor.Mapping | Error | Nullable component identifier leaf
-TORP0104 | Torpor.Mapping | Error | Key column count differs from the key's leaves
-TORP0105 | Torpor.Mapping | Error | Invalid composite column list
-TORP0106 | Torpor.Mapping | Error | Shared key column has another type than the key's leaf
-TORP0107 | Torpor.Mapping | Error | Every key column is shared
+TORP0102 | Torpor.Mapping | Error | Invalid native enum type name
+TORP0103 | Torpor.Mapping | Error | An enum member name cannot be used
+TORP0104 | Torpor.Mapping | Error | The custom enum names cannot be read
+TORP0105 | Torpor.Mapping | Error | A native enum label is too long
+TORP0106 | Torpor.Mapping | Error | An enum with no members cannot be stored
+TORP0107 | Torpor.Mapping | Error | The naming policy is not a value of EnumNaming
+TORP0110 | Torpor.Mapping | Error | Invalid component identifier
+TORP0111 | Torpor.Mapping | Error | Nullable component identifier leaf
+TORP0112 | Torpor.Mapping | Error | Key column count differs from the key's leaves
+TORP0113 | Torpor.Mapping | Error | Invalid composite column list
+TORP0114 | Torpor.Mapping | Error | Shared key column has another type than the key's leaf
+TORP0115 | Torpor.Mapping | Error | Every key column is shared

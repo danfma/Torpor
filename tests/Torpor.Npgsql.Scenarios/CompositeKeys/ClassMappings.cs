@@ -66,8 +66,10 @@ public sealed class SeatMapping : ClassMapping<Seat>
         });
 
         Field<string>("_label");
-        ManyToOne<ClassGroup, ClassGroupKey>("_classGroup").Columns("tenant_id", "class_group_id");
-        ManyToOne<Subject?, SubjectKey>("_subject").Columns("tenant_id", "subject_code");
+        ManyToOne<ClassGroup, ClassGroupKey>("_classGroup")
+            .Columns("tenant_id", "class_group_id")
+            .KeyOnly();
+        ManyToOne<Subject?, SubjectKey>("_subject").Columns("tenant_id", "subject_code").KeyOnly();
     }
 }
 
@@ -98,6 +100,8 @@ public sealed class NoteMapping : ClassMapping<Note>
         Table("notes");
         Id<Guid>("_id");
         Field<string>("_text");
-        ManyToOne<ClassGroup?, ClassGroupKey>("_group").Columns("group_tenant_id", "group_id");
+        ManyToOne<ClassGroup?, ClassGroupKey>("_group")
+            .Columns("group_tenant_id", "group_id")
+            .KeyOnly();
     }
 }

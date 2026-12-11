@@ -3,7 +3,6 @@ using System.Linq;
 using System.Threading;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
-using Torpor.Generators.Contexts.Binding;
 
 namespace Torpor.Generators.Contexts.Queries.Signatures;
 
@@ -20,8 +19,12 @@ internal sealed record SignatureQueryKind : IQueryKind
         CancellationToken cancellation
     ) => method.GetAttributes().All(Recognises);
 
-    public QueryMethod Read(IMethodSymbol method, MethodDeclarationSyntax syntax) =>
-        QueryMethodReader.Read(method, syntax, Key);
+    public QueryMethod Read(
+        IMethodSymbol method,
+        MethodDeclarationSyntax syntax,
+        Compilation compilation,
+        CancellationToken cancellation
+    ) => QueryMethodReader.Read(method, syntax, Key, NoQuerySource.Instance);
 
     public BoundQuery Bind(
         QueryMethod method,

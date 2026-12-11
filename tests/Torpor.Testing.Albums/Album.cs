@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Torpor.Testing.Kernel;
 
 namespace Torpor.Testing.Albums;
 
@@ -7,7 +8,7 @@ namespace Torpor.Testing.Albums;
 /// The owner of three collections with three cascades (ADR-0009): tracks (all and delete orphans,
 /// with credits of their own), reviews (all) and guests (none).
 /// </summary>
-public sealed class Album
+public sealed class Album : IIdentified<Guid>
 {
     private Guid _id;
     private IList<Review> _reviews = new List<Review>();

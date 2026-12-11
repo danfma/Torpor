@@ -1,5 +1,5 @@
 using System;
-using Torpor.Testing.Albums.LazyLoading;
+using Torpor.Testing.Kernel;
 
 namespace Torpor.Testing.Albums;
 
@@ -8,7 +8,7 @@ public sealed class Guest
 {
     private readonly Guid _id;
     private string _name;
-    private LazyRef<Album, Guid> _album;
+    private Reference<Album, Guid> _album;
 
     public Guest(Guid id, string name)
     {
@@ -22,5 +22,5 @@ public sealed class Guest
 
     public string Name => _name;
 
-    public void PlaceOn(Album album) => _album.Set(album, album.Id);
+    public void PlaceOn(Album album) => _album = album;
 }

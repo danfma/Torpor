@@ -6,4 +6,7 @@ internal interface IAssociationVisitor<TEntity, out TResult>
 {
     TResult OneToMany<TChild>(OneToManyAssociation<TEntity, TChild> association)
         where TChild : class;
+
+    TResult ManyToOne<TTarget>(ManyToOneAssociation<TEntity, TTarget> association)
+        where TTarget : class;
 }

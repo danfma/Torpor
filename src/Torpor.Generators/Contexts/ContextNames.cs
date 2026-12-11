@@ -12,6 +12,18 @@ internal static class ContextNames
     /// <summary>Metadata name of the attribute that triggers the context pipeline.</summary>
     public const string AggregateAttribute = "Torpor.Contexts.AggregateAttribute";
 
+    /// <summary>Metadata name of the attribute that makes a partial method a native SQL query.</summary>
+    public const string SqlAttribute = "Torpor.Contexts.SqlAttribute";
+
+    /// <summary>The refresh a <c>[Sql]</c> query asks for, as generated code names it.</summary>
+    public const string EntityRefresh = "global::Torpor.Sessions.EntityRefresh";
+
+    /// <summary>The result transformer a native query projects rows through, open: its type argument is the class.</summary>
+    public const string ResultTransformer = "global::Torpor.Sessions.Queries.ResultTransformer";
+
+    /// <summary>The mapped table and columns that fill a hole of a native query.</summary>
+    public const string MappedName = "global::Torpor.Sql.MappedName";
+
     /// <summary>Named argument of <c>[Aggregate]</c> that renames the repository property.</summary>
     public const string PropertyArgument = "Property";
 
@@ -59,6 +71,9 @@ internal static class ContextNames
 
     /// <summary>The simple name of the list a query of every row returns.</summary>
     public const string ListTypeName = "IList";
+
+    /// <summary>Whether a member name is the one of the property that gives the session.</summary>
+    public static bool IsSessionName(string name) => name == SessionProperty;
 
     /// <summary>
     /// The members every context has before the generator adds any: those a class derived from

@@ -1,5 +1,5 @@
 using System;
-using Torpor.Testing.Albums.LazyLoading;
+using Torpor.Testing.Kernel;
 
 namespace Torpor.Testing.Albums;
 
@@ -8,7 +8,7 @@ public sealed class Pin
 {
     private readonly Guid _id;
     private string _label;
-    private LazyRef<Pinboard, Guid> _pinboard;
+    private Reference<Pinboard, Guid> _pinboard;
 
     public Pin(Guid id, string label)
     {
@@ -22,5 +22,5 @@ public sealed class Pin
 
     public string Label => _label;
 
-    public void PlaceOn(Pinboard pinboard) => _pinboard.Set(pinboard, pinboard.Id);
+    public void PlaceOn(Pinboard pinboard) => _pinboard = pinboard;
 }

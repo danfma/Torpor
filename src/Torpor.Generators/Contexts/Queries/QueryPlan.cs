@@ -1,5 +1,6 @@
-using Torpor.Generators.Contexts.Binding;
+using System.Collections.Generic;
 using Torpor.Generators.Emission;
+using Torpor.Generators.Projections;
 
 namespace Torpor.Generators.Contexts.Queries;
 
@@ -9,8 +10,14 @@ internal abstract record QueryPlan
     public abstract void Write(
         CodeWriter code,
         QueryMethod method,
-        BoundRepository repository,
+        QueryTarget target,
         string name,
         string modifiers
     );
+
+    /// <summary>
+    /// The classes the plan reads rows into, whose projections the file that holds the query
+    /// declares as <c>file</c> types, since a <c>file</c> type is seen only in its own file.
+    /// </summary>
+    public virtual IEnumerable<ProjectedType> Projections => [];
 }

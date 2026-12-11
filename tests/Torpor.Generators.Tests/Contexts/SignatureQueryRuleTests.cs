@@ -35,7 +35,6 @@ public sealed class SignatureQueryRuleTests
         """[System.Runtime.InteropServices.LibraryImport("c")] internal static partial int getpid();""",
         "getpid"
     )]
-    [Arguments("""[Sql("SELECT 1")] public partial ValueTask<long> CountAll();""", "CountAll")]
     [Arguments("public static partial ValueTask<long> CountAll();", "CountAll")]
     [Arguments("public static partial Task<Order> Find<TMarker>(ref string colour);", "Find")]
     public async Task AStaticMethodOrOneWithAnotherAttributeIsNotThisGeneratorsToImplement(

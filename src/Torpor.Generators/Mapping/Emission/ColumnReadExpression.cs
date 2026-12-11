@@ -29,7 +29,9 @@ internal static class ColumnReadExpression
 
         code.Line($"var {ordinal} = {ColumnsParameter}[{shapeOrdinal}];");
 
-        var value = ValueOf(column, ordinal);
+        // Converters never receive NULL: NullHandling below decides NULL, and a converter only
+        // runs for a non-NULL value.
+        var value = ValueOf(column, ordinal, table);
 
         return column.NullHandling switch
         {
@@ -52,14 +54,8 @@ internal static class ColumnReadExpression
     /// <paramref name="ordinal"/> and converted. Converters never receive NULL: the caller decides
     /// NULL before it reads.
     /// </summary>
-    public static string ValueOf(MappedColumn column, string ordinal)
-    {
-        var provided = Provided(column, ordinal);
-
-        return column.Conversion is { } conversion
-            ? $"{FromProvider}<{conversion.Converter}, {conversion.Domain}, {conversion.Provider}>({provided})"
-            : provided;
-    }
+    public static string ValueOf(MappedColumn column, string ordinal, string table) =>
+        column.ReadValue(Provided(column, ordinal), table);
 
     /// <summary>The provider value: a typed getter never boxes, whatever the provider.</summary>
     private static string Provided(MappedColumn column, string ordinal) =>

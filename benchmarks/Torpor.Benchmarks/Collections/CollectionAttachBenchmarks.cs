@@ -23,8 +23,8 @@ namespace Torpor.Benchmarks.Collections;
 /// What a hydrated <see cref="Order"/> costs once its lazy associations are wired (ADR-0008 and
 /// ADR-0009), on one in-memory row: <see cref="Hydrate"/> is the generated <c>ReadId</c> and
 /// <c>Hydrate</c> alone; <see cref="HydrateAndAttach"/> adds <c>AttachLoaders</c> as the tracker
-/// calls it for a loaded row, which puts the customer's loader in its <c>LazyRef</c> and an
-/// uninitialized <c>PersistentBag</c> in <c>_lines</c>. The loaders are created once, as a session
+/// calls it for a loaded row, which puts an uninitialized <c>PersistentBag</c> in <c>_lines</c> (a
+/// many-to-one reference holds no loader since ADR-0022). The loaders are created once, as a session
 /// creates them on its first row, so the difference is the per-entity cost: the bag (benchmark note
 /// 0005).
 /// </summary>

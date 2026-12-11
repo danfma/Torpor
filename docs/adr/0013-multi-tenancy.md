@@ -2,6 +2,7 @@
 
 - **Status:** **Accepted and implemented**: the column model (2026-12-07) and database/schema routing (2026-12-08, slice C2b).
 - **Date:** 2026-12-07
+- **Amended by** [ADR-0022](0022-explicit-reference-state.md) (2026-12-10): wherever this ADR says a lazy reference loads (`LazyRef`, the test `LazyReferenceCannotLoadAnotherTenant`), the load is now `Initialize(Async)` or a query's fetch, which carry the same tenant predicate and report a key of another tenant as `ObjectNotFoundException` ("not visible to this session"); reading a reference never loads.
 - **Amended by [ADR-0018](0018-supplied-connection.md) (2026-12-08):** Decisions 1 and 2: `SessionFactory.WithOptions()` opens column or untenanted sessions over a supplied connection; a factory with `TenantIsolation.Database` refuses a supplied connection.
 - **Scope:** Phase 6 column isolation, scoped hosting, and a database or a schema per tenant through per-route pools. Shared-pool schema switching is not part of it.
 - **Builds on:** [ADR-0004](0004-dialect-binding-and-runtime-contract.md) (compiled catalog, typed binding and write outcomes), [ADR-0006](0006-query-runtime-contract.md) (SQL AST, native SQL and staging), [ADR-0007](0007-session-delete.md), [ADR-0008](0008-many-to-one.md), [ADR-0009](0009-one-to-many.md), [ADR-0010](0010-optimistic-concurrency.md), [ADR-0011](0011-criteria-queries.md) and [ADR-0012](0012-hosting.md).

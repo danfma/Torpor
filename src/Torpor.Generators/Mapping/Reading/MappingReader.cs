@@ -5,6 +5,7 @@ using System.Threading;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Torpor.Generators.Mapping.Enums;
 using Torpor.Generators.Pipeline;
 using Torpor.Layout;
 
@@ -30,6 +31,7 @@ internal sealed class MappingReader
     private readonly INamedTypeSymbol? _equatable;
     private readonly GeneratedMemberNames _memberNames;
     private readonly CancellationToken _cancellation;
+    private readonly EnumStorageReader _enums;
     private readonly List<PipelineDiagnostic> _diagnostics = [];
     private readonly List<MemberMap> _members = [];
     private readonly List<CollectionMap> _collections = [];
@@ -39,13 +41,13 @@ internal sealed class MappingReader
     private ITypeSymbol? _idType;
     private string? _schema;
     private bool _schemaDeclared;
-    private IReadOnlyList<INamedTypeSymbol>? _lazyRefCandidates;
     private int _blockingCount;
 
     private MappingReader(
         SemanticModel model,
         INamedTypeSymbol entity,
         string typeStem,
+        string? assemblyName,
         CancellationToken cancellation
     )
     {
@@ -54,6 +56,13 @@ internal sealed class MappingReader
         _equatable = model.Compilation.GetTypeByMetadataName(EquatableMetadataName);
         _memberNames = new GeneratedMemberNames(typeStem);
         _cancellation = cancellation;
+
+        _enums = new EnumStorageReader(
+            model,
+            GeneratedCodeNames.NamespaceOf(assemblyName),
+            (descriptor, node, arguments) => Report(descriptor, node, arguments),
+            cancellation
+        );
     }
 
     private bool HasBlockingDiagnostics => _blockingCount > 0;
@@ -471,7 +480,7 @@ internal sealed class MappingReader
             RequireUnboxedComparison(read.FieldType, root.Call);
         }
 
-        var settings = ReadModifiers(modifiers, read, allowDeclaredOn: true);
+        var settings = ReadModifiers(modifiers, read, allowDeclaredOn: true, root.Call);
         var columnName = settings.Column
             ?? (kind == MemberKind.Tenant ? "tenant_id" : ColumnNaming.ColumnName(read.Name));
         var column = Column(read, columnName, settings);
@@ -549,12 +558,9 @@ internal sealed class MappingReader
         RequireVisible(id, root.Call);
         RequireKnownNullability(written, root.Call);
 
-        var settings = ReadModifiers(modifiers, written, allowDeclaredOn: false);
+        var settings = ReadModifiers(modifiers, written, allowDeclaredOn: false, root.Call);
 
-        if (LazyRefOf(root.Call, written.Name, target, id) is not { } lazyRef)
-        {
-            return;
-        }
+        var isKeyOnly = modifiers.Any(modifier => modifier.Method.Name == TorporNames.KeyOnly);
 
         var isNullable = target.NullableAnnotation != NullableAnnotation.NotAnnotated;
 
@@ -580,7 +586,7 @@ internal sealed class MappingReader
             )
             .ToList();
 
-        var reference = ReferenceOf(root, target, id, isNullable, lazyRef);
+        var reference = ReferenceOf(root, target, id, isNullable, isKeyOnly);
 
         if (columnNames.Count > 1)
         {
@@ -857,14 +863,14 @@ internal sealed class MappingReader
 
     /// <summary>
     /// What the mapping knows about the reference: its target and identifier, and the index that
-    /// is both its place among the entity's references and the index of its loader.
+    /// is both its place among the entity's references and the index of its descriptor.
     /// </summary>
     private ReferenceMap ReferenceOf(
         DslCall root,
         ITypeSymbol target,
         ITypeSymbol id,
         bool isNullable,
-        (string Closed, string Definition) lazyRef
+        bool isKeyOnly
     )
     {
         var notNull = target.WithNullableAnnotation(NullableAnnotation.NotAnnotated);
@@ -877,9 +883,11 @@ internal sealed class MappingReader
             TypeDisplay.Qualified(id),
             ClrIdentity.KeyOf(id),
             TypeDisplay.Readable(id),
+            id.IsValueType,
             isNullable,
-            lazyRef.Closed,
-            lazyRef.Definition,
+            PublicType(notNull),
+            isKeyOnly,
+            isKeyOnly ? null : new ReferenceFacts(FactsOf(notNull), FactsOf(id)),
             SourceSpan.Of(root.Call)
         );
     }
@@ -902,51 +910,33 @@ internal sealed class MappingReader
         );
 
     /// <summary>
-    /// The closed <c>LazyRef</c> the reference's field holds, found by metadata in the entity's
-    /// assembly (ADR-0008, Decision 2); reports TORP0030 when there is none, several, or one whose
-    /// private layout is not the one the generated code writes.
+    /// What the constraints of the domain's reference type need to know of a type, recorded as strings
+    /// (ADR-0022, Decision 2): the resolution decides them against the reference type of the assembly,
+    /// which the reader never looks at, so an edit of that declaration re-runs the resolution alone.
     /// </summary>
-    private (string Closed, string Definition)? LazyRefOf(
-        InvocationExpressionSyntax call,
-        string member,
-        ITypeSymbol target,
-        ITypeSymbol id
-    )
+    private static TypeFacts FactsOf(ITypeSymbol type)
     {
-        var candidates = LazyRefCandidates();
+        var implemented = type.AllInterfaces.Select(TypeDisplay.Identity).ToList();
 
-        var problem = candidates.Count switch
+        for (var current = type.BaseType; current is not null; current = current.BaseType)
         {
-            0 => "none was found; reference the Torpor.Domain package from it",
-            1 when !LazyRefs.HasExpectedLayout(candidates[0]) =>
-                "its layout is not the one this generator writes; build the domain with the matching version of Torpor.Domain",
-            1 => null,
-            _ => "several were found; each domain assembly generates exactly one",
-        };
-
-        if (problem is not null)
-        {
-            var assembly = _entity.ContainingAssembly.Name;
-
-            Report(MappingDiagnostics.LazyRefNotUsable, call, member, assembly, problem);
-
-            return null;
+            implemented.Add(TypeDisplay.Identity(current));
         }
 
-        var notNull = target.WithNullableAnnotation(NullableAnnotation.NotAnnotated);
-
-        var closed = TypeDisplay.Qualified(candidates[0].Construct(notNull, id));
-        var @namespace = candidates[0].ContainingNamespace.ToDisplayString();
-
-        return (closed, $"global::{@namespace}.{candidates[0].Name}");
+        return new TypeFacts(
+            TypeDisplay.Identity(type),
+            type.IsValueType,
+            type.IsUnmanagedType,
+            type.IsValueType
+                || type is INamedTypeSymbol named
+                    && !named.IsAbstract
+                    && named.InstanceConstructors.Any(constructor =>
+                        constructor.DeclaredAccessibility == Accessibility.Public
+                        && constructor.Parameters.Length == 0
+                    ),
+            EquatableArray.From(implemented)
+        );
     }
-
-    /// <summary>
-    /// The <c>LazyRef</c> structs of the entity's assembly, searched once per mapping, however many
-    /// references it declares: the search walks every namespace of the assembly.
-    /// </summary>
-    private IReadOnlyList<INamedTypeSymbol> LazyRefCandidates() =>
-        _lazyRefCandidates ??= LazyRefs.In(_entity.ContainingAssembly);
 
     private void AddComponent(DslCall root, bool identity = false)
     {
@@ -1079,7 +1069,7 @@ internal sealed class MappingReader
         RequireVisible(target.FieldType, root.Call);
         RequireKnownNullability(target, root.Call);
 
-        var settings = ReadModifiers(chain.Modifiers, target, allowDeclaredOn: false);
+        var settings = ReadModifiers(chain.Modifiers, target, allowDeclaredOn: false, root.Call);
         var columnName = settings.Column ?? ColumnNaming.ColumnName(ownerName + target.Name);
 
         return Column(target, columnName, settings);
@@ -1239,14 +1229,96 @@ internal sealed class MappingReader
     private ColumnSettings ReadModifiers(
         IReadOnlyList<DslCall> modifiers,
         FieldTarget target,
-        bool allowDeclaredOn
+        bool allowDeclaredOn,
+        SyntaxNode at
     )
     {
         ReportRepeatedSettings(modifiers);
 
-        return modifiers.Aggregate(ColumnSettings.Defaults, (settings, modifier) =>
+        var settings = modifiers.Aggregate(ColumnSettings.Defaults, (settings, modifier) =>
             ApplyModifier(settings, modifier, target, allowDeclaredOn)
         );
+
+        return WithEnumDefault(settings, target, at);
+    }
+
+    /// <summary>
+    /// An enum column that names no storage and no converter is stored as an integer (ADR-0021,
+    /// NHibernate's default). A column whose storage call was refused is not given one on top.
+    /// </summary>
+    private ColumnSettings WithEnumDefault(
+        ColumnSettings settings,
+        FieldTarget target,
+        SyntaxNode at
+    )
+    {
+        if (
+            settings.Conversion is not null
+            || settings.StorageMethod is not null
+            || EnumStorageReader.EnumOf(target.FieldType) is not { } enumType
+        )
+        {
+            return settings;
+        }
+
+        return _enums.Default(enumType, at) is { } conversion
+            ? WithEnumConversion(settings, conversion, enumType)
+            : settings;
+    }
+
+    private static ColumnSettings WithEnumConversion(
+        ColumnSettings settings,
+        ColumnConversion conversion,
+        INamedTypeSymbol enumType
+    ) =>
+        settings with
+        {
+            Conversion = conversion,
+            ProviderGetter = conversion.Provider switch
+            {
+                "short" => TypedGetter.Int16,
+                "int" => TypedGetter.Int32,
+                "long" => TypedGetter.Int64,
+                _ => TypedGetter.String,
+            },
+            ValueIsPublic = PublicType(enumType),
+            ProviderIsText = false,
+        };
+
+    private ColumnSettings EnumStored(ColumnSettings settings, DslCall modifier, FieldTarget target)
+    {
+        var (call, method) = modifier;
+
+        if (EnumStorageReader.EnumOf(target.FieldType) is not { } enumType)
+        {
+            Report(MappingDiagnostics.UnsupportedStatement, call, call.ToString());
+
+            return settings;
+        }
+
+        if (settings.StorageMethod is { } previous)
+        {
+            // The same method twice is TORP0013's; a different one is a second storage.
+            if (previous != method.Name)
+            {
+                Report(MappingDiagnostics.ConflictingEnumStorage, call, target.Description);
+            }
+
+            return settings;
+        }
+
+        var marked = settings with { StorageMethod = method.Name };
+
+        if (settings.Conversion is not null)
+        {
+            Report(MappingDiagnostics.ConflictingEnumStorage, call, target.Description);
+
+            return marked;
+        }
+
+        return _enums.Read(call, method, enumType) is { } conversion
+            ? WithEnumConversion(marked, conversion, enumType)
+            : marked;
     }
 
     private void ReportRepeatedSettings(IReadOnlyList<DslCall> modifiers)
@@ -1281,6 +1353,15 @@ internal sealed class MappingReader
             case TorporNames.ConvertedBy:
                 return Converted(settings, modifier, target);
 
+            case EnumStorageReader.AsInteger:
+            case EnumStorageReader.AsString:
+            case EnumStorageReader.AsNativeEnum:
+                return EnumStored(settings, modifier, target);
+
+            // Read by AddReference, which needs it before the reference type is looked for.
+            case TorporNames.KeyOnly when !allowDeclaredOn:
+                return settings;
+
             case TorporNames.DeclaredOn when allowDeclaredOn:
                 return settings with
                 {
@@ -1300,6 +1381,13 @@ internal sealed class MappingReader
         FieldTarget target
     )
     {
+        if (settings.StorageMethod is not null)
+        {
+            Report(MappingDiagnostics.ConflictingEnumStorage, convertedBy.Call, target.Description);
+
+            return settings;
+        }
+
         var (converter, domain, provider) = ConversionTypesOf(convertedBy, target.FieldType);
 
         RequireVisible(converter, convertedBy.Call);
@@ -1307,7 +1395,7 @@ internal sealed class MappingReader
         RequireLiftedForNullable(convertedBy, target);
         RequireNonNullableProvider(convertedBy, converter, provider);
 
-        var conversion = new ColumnConversion(
+        var conversion = new ConverterConversion(
             TypeDisplay.Qualified(converter),
             TypeDisplay.Qualified(domain),
             TypeDisplay.Qualified(provider),
@@ -1451,7 +1539,7 @@ internal sealed class MappingReader
 
     /// <summary>
     /// The column names of a composite <c>Columns</c> or <c>Key</c> call (ADR-0026): every argument is a
-    /// distinct non-empty compile-time string. None (reported, TORP0105) when one is not.
+    /// distinct non-empty compile-time string. None (reported, TORP0113) when one is not.
     /// </summary>
     private List<string>? ColumnNamesOf(DslCall dsl)
     {
@@ -1730,7 +1818,7 @@ internal sealed class MappingReader
     /// <summary>
     /// A composite reference's column that another member of the entity maps (not a reference, not
     /// the tenant) is shared (ADR-0026, Decision 3): that member writes it, so the reference keeps only
-    /// the columns of its own. A reference that would keep none writes nothing (TORP0107).
+    /// the columns of its own. A reference that would keep none writes nothing (TORP0115).
     /// </summary>
     private void ShareReferenceColumns()
     {
@@ -1861,7 +1949,7 @@ internal sealed class MappingReader
         }
     }
 
-    /// <summary>The types the mapping generates; the association descriptors only for an entity with a collection (ADR-0017, Decision 5).</summary>
+    /// <summary>The types the mapping generates; the association descriptors only for an entity with a reference or a collection (ADR-0017, Decision 5; ADR-0022).</summary>
     private string[] GeneratedTypesOf(string typeStem)
     {
         string[] generated =
@@ -1871,7 +1959,9 @@ internal sealed class MappingReader
             GeneratedCodeNames.CriteriaTypeOf(typeStem),
         ];
 
-        return _collections.Count > 0
+        return
+            _collections.Count > 0
+            || _members.Any(member => member.IsReference && !member.Reference!.IsKeyOnly)
             ? [.. generated, GeneratedCodeNames.AssociationsTypeOf(typeStem)]
             : generated;
     }
@@ -1928,7 +2018,13 @@ internal sealed class MappingReader
         // An invalid mapping name is reported before any member is named, so the fallback stem
         // never reaches generated code.
         var typeStem = EntityMap.TypeStemOf(mapping.Name) ?? mapping.Name;
-        var reader = new MappingReader(context.SemanticModel, entity, typeStem, cancellation);
+        var reader = new MappingReader(
+            context.SemanticModel,
+            entity,
+            typeStem,
+            context.SemanticModel.Compilation.AssemblyName,
+            cancellation
+        );
 
         return reader.ReadMapping(declaration, mapping);
     }
@@ -1998,7 +2094,9 @@ internal sealed class MappingReader
                     declaration.Identifier,
                     name,
                     source,
-                    names.TryGetValue(name, out var first) ? first : "generated column container"
+                    names.TryGetValue(name, out var first)
+                        ? $"'{first}'"
+                        : $"the generated member '{name}' of {map.CriteriaType}; rename the member (or its mapping field) so its name is not '{name}'"
                 );
             }
             else
@@ -2077,6 +2175,7 @@ internal sealed class MappingReader
         string? DeclaringType,
         bool? ValueIsPublic,
         bool? ProviderIsText,
+        string? StorageMethod = null,
         IReadOnlyList<string>? ColumnNames = null
     )
     {

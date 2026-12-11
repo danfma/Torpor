@@ -1,10 +1,10 @@
 using System;
 using System.Collections.Generic;
-using Torpor.Testing.Publishing.LazyLoading;
+using Torpor.Testing.Kernel;
 
 namespace Torpor.Testing.Publishing.Tenancy;
 
-public sealed class TenantFolder
+public sealed class TenantFolder : IIdentified<Guid>
 {
     // Replaced by a persistent bag when attached to a session.
 #pragma warning disable CA1859
@@ -37,7 +37,7 @@ public sealed class TenantFolder
 
 public sealed class TenantDocument
 {
-    private LazyRef<TenantFolder, Guid> _folder;
+    private Reference<TenantFolder, Guid> _folder;
 
     private TenantDocument() { }
 
@@ -51,11 +51,11 @@ public sealed class TenantDocument
     public Guid Id { get; private set; }
     public Guid Tenant { get; private set; }
     public string Title { get; private set; } = "";
-    public TenantFolder Folder => _folder.Value!;
+    public Reference<TenantFolder, Guid> Folder => _folder;
 
     public void Retitle(string title) => Title = title;
 
-    public void PlaceIn(TenantFolder folder) => _folder.Set(folder, folder.Id);
+    public void PlaceIn(TenantFolder folder) => _folder = folder;
 
-    public void PointAt(Guid id) => _folder.SetId(id);
+    public void PointAt(Guid id) => _folder = id;
 }

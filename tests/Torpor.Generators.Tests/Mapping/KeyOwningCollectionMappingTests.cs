@@ -16,7 +16,7 @@ public sealed class KeyOwningCollectionMappingTests
     private const string Domain = """
         using System;
         using System.Collections.Generic;
-        using Shop.LazyLoading;
+        using Shop.Kernel;
 
         namespace Shop;
 
@@ -25,7 +25,7 @@ public sealed class KeyOwningCollectionMappingTests
             private Guid _id;
             private readonly IList<Line> _lines = new List<Line>();
             private IList<Invoice> _children = new List<Invoice>();
-            private LazyRef<Line, Guid> _first;
+            private Reference<Line, Guid> _first;
         }
 
         public sealed class Quote
@@ -39,7 +39,7 @@ public sealed class KeyOwningCollectionMappingTests
             private Guid _id;
             private decimal _amount;
             private Guid _invoiceKey;
-            private LazyRef<Invoice, Guid> _invoice;
+            private Reference<Invoice, Guid> _invoice;
         }
         """;
 

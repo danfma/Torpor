@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    A second mapping assembly that stores AppointmentStatus the same way as Torpor.Testing.Appointments
+    does: a factory that registers both makes one claim for the enum, though each assembly generated a
+    converter of its own (ADR-0021, Decision 2).
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsAotCompatible>true</IsAotCompatible>
+    <!-- Fields written only by the ORM look never-assigned (CS0649) and readonly-able (IDE0044). -->
+    <NoWarn>$(NoWarn);CS0649;IDE0044</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Torpor.Testing.Appointments\Torpor.Testing.Appointments.csproj" />
+    <ProjectReference Include="..\..\src\Torpor\Torpor.csproj" />
+    <!-- In a real application the generator comes with the Torpor package. -->
+    <ProjectReference
+      Include="..\..\src\Torpor.Generators\Torpor.Generators.csproj"
+      OutputItemType="Analyzer"
+      ReferenceOutputAssembly="false"
+    />
+  </ItemGroup>
+</Project>

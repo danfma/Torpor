@@ -1,5 +1,5 @@
 using System;
-using Torpor.Testing.Albums.LazyLoading;
+using Torpor.Testing.Kernel;
 
 namespace Torpor.Testing.Albums;
 
@@ -8,7 +8,7 @@ public sealed class Credit
 {
     private readonly Guid _id;
     private string _name;
-    private LazyRef<Track, Guid> _track;
+    private Reference<Track, Guid> _track;
 
     public Credit(Guid id, string name)
     {
@@ -22,5 +22,5 @@ public sealed class Credit
 
     public string Name => _name;
 
-    public void PlaceOn(Track track) => _track.Set(track, track.Id);
+    public void PlaceOn(Track track) => _track = track;
 }

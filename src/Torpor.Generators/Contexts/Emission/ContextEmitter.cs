@@ -1,5 +1,8 @@
+using System.Linq;
 using Torpor.Generators.Contexts.Binding;
 using Torpor.Generators.Emission;
+using Torpor.Generators.Projections;
+using Torpor.Generators.Projections.Emission;
 
 namespace Torpor.Generators.Contexts.Emission;
 
@@ -60,7 +63,33 @@ internal static class ContextEmitter
             code.Close();
         }
 
+        WriteProjections(code, context);
+
         return code.ToString();
+    }
+
+    /// <summary>
+    /// The projections of the classes the context's queries return rows of, once each: <c>file</c>
+    /// types, which only this file sees (ADR-0023, Decision 6).
+    /// </summary>
+    private static void WriteProjections(CodeWriter code, BoundContext context)
+    {
+        var projections = context
+            .Repositories.SelectMany(repository => repository.Queries)
+            .Where(query => query.Plan is not null)
+            .SelectMany(query => query.Plan!.Projections)
+            .GroupBy(type => type.QualifiedName)
+            .Select(group => group.First());
+
+        foreach (var projection in projections)
+        {
+            code.Line();
+            ProjectionEmitter.EmitProjection(
+                code,
+                projection,
+                ProjectionNames.StructOf(projection)
+            );
+        }
     }
 
     private static void WriteConstructor(CodeWriter code, ContextDeclaration declaration)

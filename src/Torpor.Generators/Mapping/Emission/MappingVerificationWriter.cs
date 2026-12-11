@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using Torpor.Generators.Emission;
 using static Torpor.Generators.Mapping.GeneratedCodeNames;
 
@@ -30,6 +31,9 @@ internal sealed class MappingVerificationWriter(
 
     private const string ProbeFieldSignature =
         $"private static void {ProbeField}({ProblemsParameter}, string member, {GeneratedSyntax.Action} probe)";
+
+    private const string ProbeReferenceSignature =
+        $"private static void {ProbeReference}({ProblemsParameter}, string member, {GeneratedSyntax.Func}<string?> probe)";
 
     private static readonly string[] VerifySummary =
     [
@@ -92,6 +96,33 @@ internal sealed class MappingVerificationWriter(
         code.Close();
         code.Open($"catch ({GeneratedSyntax.NullReferenceException})");
         code.Line("// The accessor resolved; only the null probe instance failed.");
+        code.Close();
+        code.Open($"catch ({GeneratedSyntax.MissingMemberException})");
+        code.Line(ReportMissing);
+        code.Close();
+        code.Open($"catch ({GeneratedSyntax.Exception} exception)");
+        code.Line(ReportFailure);
+        code.Close();
+        code.Close();
+
+        if (members.OfType<ReferenceMemberWriter>().Any())
+        {
+            WriteReferenceProbe();
+        }
+    }
+
+    /// <summary>
+    /// The helper of the reference type probes (ADR-0022): a probe answers the problem it found, or
+    /// nothing; an accessor that does not resolve is reported like any other.
+    /// </summary>
+    private void WriteReferenceProbe()
+    {
+        code.Line();
+        code.Open(ProbeReferenceSignature);
+        code.Open("try");
+        code.Open("if (probe() is { } problem)");
+        code.Line("problems.Add(problem);");
+        code.Close();
         code.Close();
         code.Open($"catch ({GeneratedSyntax.MissingMemberException})");
         code.Line(ReportMissing);

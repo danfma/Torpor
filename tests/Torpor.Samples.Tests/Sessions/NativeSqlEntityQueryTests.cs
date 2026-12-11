@@ -237,7 +237,7 @@ public sealed class NativeSqlEntityQueryTests
             .That(async () =>
                 await session.CreateSQLQuery($"SELECT * FROM orders").AddEntity<Order>().List(api)
             )
-            .Throws<ArgumentOutOfRangeException>();
+            .Throws<InvalidOperationException>();
 
         AssertNotTracked(session, First);
     }
@@ -390,7 +390,7 @@ public sealed class NativeSqlEntityQueryTests
             .That(async () =>
                 await session.CreateSQLQuery($"SELECT * FROM orders").AddEntity<Order>().List(api)
             )
-            .Throws<ArgumentOutOfRangeException>();
+            .Throws<InvalidOperationException>();
 
         await Assert
             .That(() => session.Add(SessionScenario.NewOrder(First)))

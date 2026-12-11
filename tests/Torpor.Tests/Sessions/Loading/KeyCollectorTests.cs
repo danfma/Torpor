@@ -39,6 +39,22 @@ public sealed class KeyCollectorTests
     }
 
     [Test]
+    public async Task RejectsAKeyBoundWithADatabaseType()
+    {
+        var collector = new KeyCollector(new RecordingBinder());
+        var sink = collector.Sink();
+
+        await Assert
+            .That(() => sink.AddWithDatabaseType("Draft", "order_status"))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("database-typed value, such as an enum, is never a key");
+        await Assert
+            .That(() => sink.AddNullWithDatabaseType("order_status"))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("database-typed value, such as an enum, is never a key");
+    }
+
+    [Test]
     public async Task RejectsAKeyThatBindsTwoValues()
     {
         var collector = new KeyCollector(new RecordingBinder());

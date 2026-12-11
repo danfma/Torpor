@@ -75,7 +75,7 @@ allocation is added to that path. Component binding is unrolled at generation ti
 `ManyToOne<TTarget, TKey>("_target").Columns("tenant_id", "class_group_id")` names the FK
 columns in the target key's leaf order. `Column("x")` stays the one-column spelling. The
 reader needs no target knowledge: it records the names. The resolver checks that the count
-equals the target's key leaf count (TORP0104) and gives each column the type, converter and
+equals the target's key leaf count (TORP0112) and gives each column the type, converter and
 getter of the leaf at its position. A reference reads its whole key without loading its target.
 A nullable reference is absent when every owned FK column is NULL. Some NULL and some not is
 refused at hydration with an `InvalidOperationException` that names the reference.
@@ -92,9 +92,9 @@ rule, without a flag:
   physical ordinal of the owning member) but never binds it in an INSERT or an UPDATE, so the
   column is written once. The database's composite foreign key checks the value that member
   wrote against the target's key.
-- The shared column's provider type must equal the target leaf's (TORP0106).
+- The shared column's provider type must equal the target leaf's (TORP0114).
 - A reference whose columns are all shared would never write its key; it is refused
-  (TORP0107). Leave one column of its own.
+  (TORP0115). Leave one column of its own.
 - Two references that name one column, with no other member mapping it, are a duplicate
   column (TORP0006): sharing is with a non-reference member only.
 - The reference holds the whole key in the snapshot, so a changed reference marks only its
@@ -107,7 +107,7 @@ tenancy with row-level security, so its `tenant_id` is a key leaf and nothing el
 ### 4. Collections keyed by a composite owner
 
 Key-owning collections accept several columns: `.Key("tenant_id", "class_group_id")`, in
-the owner's key leaf order; the count must equal the owner's key leaf count (TORP0104).
+the owner's key leaf order; the count must equal the owner's key leaf count (TORP0112).
 Inverse collections use the resolved reference's columns. The same sharing rule applies: a key
 column that the child already maps as a non-reference member is shared. The child's INSERT
 writes only the owner-key columns the child does not map; the owner's whole key still drives
@@ -158,12 +158,12 @@ may be renumbered at merge when another branch has taken the same ids:
 
 | Id | Refusal |
 |---|---|
-| TORP0102 | Component identifier is not a readonly non-nullable equatable struct |
-| TORP0103 | Component identifier has a nullable leaf |
-| TORP0104 | FK or owner key column count differs from the key's leaf count |
-| TORP0105 | A composite column list is unreadable (not constants) or repeats a column |
-| TORP0106 | A shared FK column has another provider type than the target's key leaf |
-| TORP0107 | Every column of a reference is shared, so it would write nothing |
+| TORP0110 | Component identifier is not a readonly non-nullable equatable struct |
+| TORP0111 | Component identifier has a nullable leaf |
+| TORP0112 | FK or owner key column count differs from the key's leaf count |
+| TORP0113 | A composite column list is unreadable (not constants) or repeats a column |
+| TORP0114 | A shared FK column has another provider type than the target's key leaf |
+| TORP0115 | Every column of a reference is shared, so it would write nothing |
 
 Reuse TORP0004 for conflicting identity declarations, TORP0016 for unmapped fields and
 TORP0006 for duplicate leaves/physical columns. Refused mappings emit no persistence;
@@ -197,8 +197,8 @@ must know: a reference's `Columns` may name a column another member writes.
 3. **Criteria.** Generated `IdEq` (`IdentifierCriteria`, over the persistence's own `BindId`).
 4. **Associations and collections.** `Columns`, shared columns, `KeyColumns` on the edges,
    whole-key reads and writes, `Key(params)`, complete-key selects, `InKeysPredicate` and the
-   unnest array select, `CompositeKeyBatch`, the filtering `PartialOwnerKey`, TORP0104 to
-   TORP0107. Built as one commit because the edge types are shared; the tests are the
+   unnest array select, `CompositeKeyBatch`, the filtering `PartialOwnerKey`, TORP0112 to
+   TORP0115. Built as one commit because the edge types are shared; the tests are the
    generator suite, the fake-database samples and the `Torpor.Tests` units.
 5. **PostgreSQL scenarios.** `CompositeKeyScenarios` in the shared set, so the JIT and the
    AOT suites run them: tenant-first keys, client UUID v7 ids, a natural text leaf, the shared

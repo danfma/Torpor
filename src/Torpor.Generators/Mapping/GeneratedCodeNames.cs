@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Immutable;
+using System.Linq;
+using Microsoft.CodeAnalysis.CSharp;
 
 namespace Torpor.Generators.Mapping;
 
@@ -30,6 +32,12 @@ internal static class GeneratedCodeNames
     /// <summary>Helper of parameter binding that calls a value converter.</summary>
     public const string ToProvider = "ToProvider";
 
+    /// <summary>The member of a generated columns class that gives the entity's table as a mapped name.</summary>
+    public const string MappedTable = "Table";
+
+    /// <summary>The member of a generated columns class that gives every column as a mapped name.</summary>
+    public const string MappedColumns = "All";
+
     /// <summary>The reader parameter of the generated <c>ReadId</c> and <c>Hydrate</c>.</summary>
     public const string ReaderParameter = "reader";
 
@@ -44,17 +52,29 @@ internal static class GeneratedCodeNames
     /// <summary>Private static field of the persistence class that holds its <c>EntityShape</c>.</summary>
     public const string CachedShape = "CachedShape";
 
-    /// <summary>Suffix of the accessor of a reference's key: the member name plus this.</summary>
+    /// <summary>Suffix of the accessor of a reference's key as it is written, the member name plus this.</summary>
     public const string ReferenceKey = "Key";
 
-    /// <summary>Suffix of the accessor of a reference's key as it is written: checked against the loaded target.</summary>
-    public const string ReferenceWrittenKey = "WrittenKey";
+    /// <summary>Suffix of the accessor that reads the key of a key-only reference, which the reference's field hands to the session.</summary>
+    public const string ReferenceReadKey = "ReadKey";
+
+    /// <summary>Suffix of the accessor that writes a loaded target into a reference, which the reference's field hands to the session.</summary>
+    public const string ReferenceWriteTarget = "WriteTarget";
+
+    /// <summary>The method of a persistence that builds a new instance of its entity for the startup probe of a reference type that targets it.</summary>
+    public const string ProbeInstance = "InstantiateForProbe";
+
+    /// <summary>Helper of <c>Verify()</c> that checks the shape of one reference type.</summary>
+    public const string ProbeReference = "ProbeReference";
 
     /// <summary>Suffix of the accessor of the identifier field of a reference's target.</summary>
     public const string ReferenceTargetId = "TargetId";
 
     /// <summary>Suffix of the accessor of the child's field that holds the key of a collection's owner: the member name plus this.</summary>
     public const string CollectionInverse = "Inverse";
+
+    /// <summary>Suffix of the accessor that writes the owner a collection loaded into the reference of a child.</summary>
+    public const string CollectionOwnerWrite = "WriteOwner";
 
     /// <summary>Suffix of the accessor that reads the key a child's back-reference holds.</summary>
     public const string CollectionBackReference = "BackReference";
@@ -96,7 +116,13 @@ internal static class GeneratedCodeNames
     public static string AssociationsTypeOf(string typeStem) => typeStem + AssociationsSuffix;
 
     public static ImmutableHashSet<string> ReservedCriteriaNames(string typeStem) =>
-        ImmutableHashSet.Create(StringComparer.Ordinal, CriteriaTypeOf(typeStem), ToProvider);
+        ImmutableHashSet.Create(
+            StringComparer.Ordinal,
+            CriteriaTypeOf(typeStem),
+            ToProvider,
+            MappedTable,
+            MappedColumns
+        );
 
     /// <summary>
     /// Names no accessor may take: an accessor named after the class that declares it, after the
@@ -112,4 +138,28 @@ internal static class GeneratedCodeNames
                 SnapshotTypeOf(typeStem),
                 PersistenceTypeOf(typeStem),
             ]);
+
+    /// <summary>
+    /// The assembly name made a valid namespace (invalid characters become <c>_</c>), so each
+    /// assembly keeps its own registry even when <c>InternalsVisibleTo</c> joins two of them.
+    /// </summary>
+    public static string NamespaceOf(string? assemblyName) =>
+        string.Join(".", (assemblyName ?? "").Split('.').Select(IdentifierOf));
+
+    private static string IdentifierOf(string part)
+    {
+        var characters = part.Select(character =>
+                char.IsLetterOrDigit(character) || character == '_' ? character : '_'
+            )
+            .ToArray();
+
+        var identifier = new string(characters);
+
+        var needsPrefix =
+            identifier.Length == 0
+            || char.IsDigit(identifier[0])
+            || SyntaxFacts.GetKeywordKind(identifier) != SyntaxKind.None;
+
+        return needsPrefix ? "_" + identifier : identifier;
+    }
 }

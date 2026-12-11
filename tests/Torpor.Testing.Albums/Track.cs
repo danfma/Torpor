@@ -1,15 +1,15 @@
 using System;
 using System.Collections.Generic;
-using Torpor.Testing.Albums.LazyLoading;
+using Torpor.Testing.Kernel;
 
 namespace Torpor.Testing.Albums;
 
 /// <summary>A member of <see cref="Album"/> with a collection of its own, for a cascade through two levels.</summary>
-public sealed class Track
+public sealed class Track : IIdentified<Guid>
 {
     private readonly Guid _id;
     private string _title;
-    private LazyRef<Album, Guid> _album;
+    private Reference<Album, Guid> _album;
     private IList<Credit> _credits = new List<Credit>();
 
     public Track(Guid id, string title)
@@ -24,14 +24,17 @@ public sealed class Track
 
     public string Title => _title;
 
-    public Guid AlbumId => _album.Id;
+    public Guid AlbumId => _album.HasValue ? _album.Key : default;
+
+    /// <summary>Gets the reference to the album: empty, key only, or loaded.</summary>
+    public Reference<Album, Guid> Album => _album;
 
     public IEnumerable<Credit> Credits => _credits;
 
-    public void PlaceOn(Album album) => _album.Set(album, album.Id);
+    public void PlaceOn(Album album) => _album = album;
 
     /// <summary>Points at an album by key alone, as a caller that has not loaded it does.</summary>
-    public void PlaceOnKey(Guid albumId) => _album.SetId(albumId);
+    public void PlaceOnKey(Guid albumId) => _album = albumId;
 
     public void Retitle(string title) => _title = title;
 

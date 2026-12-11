@@ -2,6 +2,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Torpor.Generators.Contexts.Queries;
 using Torpor.Generators.Contexts.Queries.Signatures;
+using Torpor.Generators.Contexts.Queries.Sql;
 using Torpor.Generators.Contexts.Reading;
 using Torpor.Generators.Mapping;
 using Torpor.Generators.Pipeline;
@@ -35,7 +36,8 @@ internal static class ContextPipeline
     public static void Register(
         IncrementalGeneratorInitializationContext context,
         IncrementalValuesProvider<MappingResult> mappings
-    ) => Register(context, mappings, new QueryKinds([new SignatureQueryKind()]));
+    ) =>
+        Register(context, mappings, new QueryKinds([new SignatureQueryKind(), new SqlQueryKind()]));
 
     public static void Register(
         IncrementalGeneratorInitializationContext context,

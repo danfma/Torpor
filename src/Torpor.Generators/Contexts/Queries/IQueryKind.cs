@@ -2,7 +2,6 @@ using System.Collections.Generic;
 using System.Threading;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
-using Torpor.Generators.Contexts.Binding;
 
 namespace Torpor.Generators.Contexts.Queries;
 
@@ -21,7 +20,17 @@ internal interface IQueryKind
         CancellationToken cancellation
     );
 
-    QueryMethod Read(IMethodSymbol method, MethodDeclarationSyntax syntax);
+    /// <summary>
+    /// Reads the method into its model: what every query method has, and in
+    /// <see cref="QueryMethod.Source"/> what this kind reads of its own text and attribute. The
+    /// compilation is the one the method was read from, for a kind that needs to see other types.
+    /// </summary>
+    QueryMethod Read(
+        IMethodSymbol method,
+        MethodDeclarationSyntax syntax,
+        Compilation compilation,
+        CancellationToken cancellation
+    );
 
     BoundQuery Bind(
         QueryMethod method,
