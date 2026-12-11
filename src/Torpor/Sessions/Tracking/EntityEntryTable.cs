@@ -1,13 +1,16 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
 
 namespace Torpor.Sessions.Tracking;
 
 /// <summary>
 /// The entities of one type tracked by a session: an identity map from identifier to entry index,
 /// plus the entities, their snapshots, states and identifiers in parallel contiguous arrays, so a
-/// flush walks memory in order. An entry is never removed from the arrays, so an index stays valid
-/// for the session; a deleted one is only forgotten (<see cref="Forget"/>).
+/// flush walks memory in order. A deleted or evicted entry is only forgotten (<see cref="Forget"/>):
+/// it keeps its slot, so an index stays valid until <see cref="Compact"/> removes the forgotten
+/// slots, which the tracker runs only where no index is held: outside a flush and outside a
+/// statement (ADR-0031, Decision 6).
 /// </summary>
 /// <remarks>Not thread-safe, like the session that owns it.</remarks>
 internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
@@ -16,6 +19,9 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
     where TSnapshot : struct
 {
     private const int InitialCapacity = 4;
+
+    /// <summary>The fewest forgotten slots worth a compaction (ADR-0031, Decision 6).</summary>
+    private const int MinimumForgottenToCompact = 16;
 
     private readonly Dictionary<TId, int> _identityMap = [];
 
@@ -29,10 +35,11 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
     private int _newCount;
     private int _removedCount;
     private int _versionDueCount;
+    private int _forgottenCount;
 
     /// <summary>
-    /// Gets the number of entries, forgotten ones included: an index is never reused, so this is
-    /// the bound of every index walk, not the number of tracked entities.
+    /// Gets the number of entries, forgotten ones included until the next <see cref="Compact"/>: the
+    /// bound of every index walk, not the number of tracked entities.
     /// </summary>
     public int Count => _count;
 
@@ -47,6 +54,13 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
 
     /// <summary>Gets the number of entries whose owner guard is due or being written (ADR-0024).</summary>
     public int VersionDueCount => _versionDueCount;
+
+    /// <summary>
+    /// Gets whether enough slots are forgotten to compact: at least 16, and at least half of the
+    /// entries (ADR-0031, Decision 6). One comparison when none is forgotten.
+    /// </summary>
+    public bool IsSparse =>
+        _forgottenCount >= MinimumForgottenToCompact && _forgottenCount * 2 >= _count;
 
     /// <summary>Finds the entry of an identifier.</summary>
     /// <param name="id">The identifier.</param>
@@ -122,11 +136,16 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
 
     /// <summary>
     /// Stops tracking an entry: the identifier it was tracked with leaves the identity map, and the
-    /// entry keeps its index but holds nothing.
+    /// entry keeps its index but holds nothing. Forgetting a forgotten entry does nothing.
     /// </summary>
     /// <param name="index">The entry index.</param>
     public void Forget(int index)
     {
+        if (_states[index] == EntryState.Gone)
+        {
+            return;
+        }
+
         Leave(_states[index]);
         _identityMap.Remove(_ids[index]);
         _entities[index] = null!;
@@ -135,6 +154,84 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
         _unseen[index] = false;
         ClearVersionDue(index);
         _states[index] = EntryState.Gone;
+        _forgottenCount++;
+    }
+
+    /// <summary>
+    /// Removes the forgotten slots, keeping the order of the live entries, and rewrites the identity
+    /// map's indices. Every index held outside the table is invalid afterwards: the caller remaps it
+    /// through the returned map.
+    /// </summary>
+    /// <returns>
+    /// For each former index, the entry's new index, or <c>-1</c> for a forgotten slot; its length is
+    /// the former <see cref="Count"/>.
+    /// </returns>
+    public int[] Compact()
+    {
+        var map = new int[_count];
+        var next = 0;
+
+        for (var index = 0; index < _count; index++)
+        {
+            if (_states[index] == EntryState.Gone)
+            {
+                map[index] = -1;
+
+                continue;
+            }
+
+            if (next != index)
+            {
+                MoveEntry(index, next);
+                CollectionsMarshal.GetValueRefOrNullRef(_identityMap, _ids[next]) = next;
+            }
+
+            map[index] = next++;
+        }
+
+        ClearSlots(next, _count);
+        _count = next;
+        _forgottenCount = 0;
+
+        return map;
+    }
+
+    /// <summary>
+    /// Forgets every entry and keeps the capacity, as <see cref="List{T}.Clear"/> does, so a loop
+    /// that clears after each page reuses the arrays and the identity map (ADR-0031, Decision 4).
+    /// </summary>
+    public void Clear()
+    {
+        ClearSlots(0, _count);
+        _identityMap.Clear();
+        _count = 0;
+        _newCount = 0;
+        _removedCount = 0;
+        _versionDueCount = 0;
+        _forgottenCount = 0;
+    }
+
+    private void MoveEntry(int from, int to)
+    {
+        _entities[to] = _entities[from];
+        _snapshots[to] = _snapshots[from];
+        _states[to] = _states[from];
+        _ids[to] = _ids[from];
+        _unseen[to] = _unseen[from];
+        _versionDue[to] = _versionDue[from];
+    }
+
+    /// <summary>Empties the slots from <paramref name="start"/> to <paramref name="end"/>, so they hold no reference.</summary>
+    private void ClearSlots(int start, int end)
+    {
+        var length = end - start;
+
+        Array.Clear(_entities, start, length);
+        Array.Clear(_snapshots, start, length);
+        Array.Clear(_states, start, length);
+        Array.Clear(_ids, start, length);
+        Array.Clear(_unseen, start, length);
+        Array.Clear(_versionDue, start, length);
     }
 
     /// <summary>

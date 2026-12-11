@@ -63,6 +63,44 @@ internal struct OwnerLinks
         }
     }
 
+    /// <summary>
+    /// Moves every link to the index its entry took in a compaction of the entry table, dropping the
+    /// links of forgotten entries (ADR-0031, Decision 6).
+    /// </summary>
+    /// <param name="map">For each former index, the new one, or <c>-1</c> for a forgotten entry.</param>
+    public readonly void Remap(int[] map)
+    {
+        if (_owners is not { } owners)
+        {
+            return;
+        }
+
+        var bound = Math.Min(map.Length, owners.Length);
+
+        // The new index of an entry is never above its former one, so moving down in order never
+        // overwrites a link not moved yet.
+        for (var index = 0; index < bound; index++)
+        {
+            var owner = owners[index];
+
+            owners[index] = null;
+
+            if (map[index] is var moved and >= 0)
+            {
+                owners[moved] = owner;
+            }
+        }
+    }
+
+    /// <summary>Forgets every link and keeps the array, for a session that clears (ADR-0031, Decision 4).</summary>
+    public readonly void ClearAll()
+    {
+        if (_owners is { } owners)
+        {
+            Array.Clear(owners);
+        }
+    }
+
     /// <summary>Binds the key of an entry's owner as the next parameter of its <c>INSERT</c>.</summary>
     /// <param name="index">The entry's index.</param>
     /// <param name="sink">Where to add the parameter.</param>

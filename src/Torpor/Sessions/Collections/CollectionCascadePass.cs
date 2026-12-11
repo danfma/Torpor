@@ -98,6 +98,34 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
     public void Rejected() => ForgetDueOwners();
 
     /// <summary>
+    /// Drops the detached bags from what a failed flush left touched, so the pass keeps no reference
+    /// to an evicted entity's collections (ADR-0031, Decision 6).
+    /// </summary>
+    public void ForgetDetached()
+    {
+        if (_touched.Count == 0)
+        {
+            return;
+        }
+
+        _touched.RemoveAll(static collection => collection.IsDetached);
+    }
+
+    /// <summary>Forgets everything a failed flush left behind, for a session that clears (ADR-0031, Decision 4).</summary>
+    public void Clear()
+    {
+        ForgetDueOwners();
+
+        foreach (var collection in _touched)
+        {
+            collection.Touched = false;
+        }
+
+        _touched.Clear();
+        _toLoad.Clear();
+    }
+
+    /// <summary>
     /// Marks an entity for deletion for the session, and when it was new and is forgotten, cancels
     /// the inserts of the members of its collections at once, because the forgotten entity is never
     /// visited by a flush (ADR-0009, Decision 5).

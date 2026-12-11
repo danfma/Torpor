@@ -362,6 +362,147 @@ public sealed class EntityEntryTableTests
         await Assert.That(table.NewCount).IsEqualTo(1);
     }
 
+    [Test]
+    public async Task CompactionKeepsTheOrderOfTheLiveEntriesAndRewritesTheIdentityMap()
+    {
+        var table = new EntityEntryTable<Item, int, ItemSnapshot>();
+        var items = new Item[6];
+
+        for (var id = 0; id < items.Length; id++)
+        {
+            items[id] = new Item();
+            table.AddLoaded(id, items[id], new ItemSnapshot(id));
+        }
+
+        table.SetState(4, EntryState.Removed);
+        table.MarkUnseen(4);
+        table.SetVersionDue(5, VersionDue.Due);
+        table.Forget(0);
+        table.Forget(2);
+
+        var map = table.Compact();
+
+        await Assert.That(map).IsEquivalentTo(new[] { -1, 0, -1, 1, 2, 3 });
+        await Assert.That(table.Count).IsEqualTo(4);
+        await Assert.That(table.TrackedCount).IsEqualTo(4);
+
+        int[] live = [1, 3, 4, 5];
+
+        for (var index = 0; index < live.Length; index++)
+        {
+            var id = live[index];
+
+            await Assert.That(table.TryFindIndex(id, out var found)).IsTrue();
+            await Assert.That(found).IsEqualTo(index);
+            await Assert.That(table.EntityAt(index)).IsSameReferenceAs(items[id]);
+            await Assert.That(table.SnapshotAt(index).Value).IsEqualTo(id);
+            await Assert.That(table.IdAt(index)).IsEqualTo(id);
+        }
+
+        await Assert.That(table.StateAt(2)).IsEqualTo(EntryState.Removed);
+        await Assert.That(table.IsUnseen(2)).IsTrue();
+        await Assert.That(table.RemovedCount).IsEqualTo(1);
+        await Assert.That(table.VersionDueAt(3)).IsEqualTo(VersionDue.Due);
+        await Assert.That(table.VersionDueCount).IsEqualTo(1);
+        await Assert.That(table.TryFindIndex(0, out _)).IsFalse();
+        await Assert.That(table.TryFindIndex(2, out _)).IsFalse();
+    }
+
+    [Test]
+    public async Task ATableIsSparseFromSixteenForgottenEntriesThatAreHalfOfThem()
+    {
+        var table = new EntityEntryTable<Item, int, ItemSnapshot>();
+
+        for (var id = 0; id < 40; id++)
+        {
+            table.AddLoaded(id, new Item(), new ItemSnapshot(id));
+        }
+
+        for (var id = 0; id < 19; id++)
+        {
+            table.Forget(id);
+        }
+
+        // 19 forgotten of 40: enough slots, but not half of the entries.
+        await Assert.That(table.IsSparse).IsFalse();
+
+        table.Forget(19);
+
+        await Assert.That(table.IsSparse).IsTrue();
+
+        table.Compact();
+
+        await Assert.That(table.IsSparse).IsFalse();
+        await Assert.That(table.Count).IsEqualTo(20);
+
+        var small = new EntityEntryTable<Item, int, ItemSnapshot>();
+
+        for (var id = 0; id < 15; id++)
+        {
+            small.AddLoaded(id, new Item(), new ItemSnapshot(id));
+            small.Forget(id);
+        }
+
+        // Every entry forgotten, but fewer than 16: not worth a compaction.
+        await Assert.That(small.IsSparse).IsFalse();
+    }
+
+    [Test]
+    public async Task AnEntryAddedAfterACompactionTakesTheNextIndex()
+    {
+        var table = new EntityEntryTable<Item, int, ItemSnapshot>();
+
+        table.AddLoaded(1, new Item(), new ItemSnapshot(1));
+        table.AddLoaded(2, new Item(), new ItemSnapshot(2));
+        table.Forget(0);
+        table.Compact();
+        table.AddNew(3, new Item());
+
+        await Assert.That(table.Count).IsEqualTo(2);
+        await Assert.That(table.TryFindIndex(3, out var index)).IsTrue();
+        await Assert.That(index).IsEqualTo(1);
+        await Assert.That(table.NewCount).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task ClearForgetsEveryEntryAndKeepsTheCapacity()
+    {
+        var table = new EntityEntryTable<Item, int, ItemSnapshot>();
+
+        table.AddNew(1, new Item());
+        table.AddLoaded(2, new Item(), new ItemSnapshot(2));
+        table.AddRemoved(3, new Item(), new ItemSnapshot(3));
+        table.SetVersionDue(1, VersionDue.Due);
+        table.Clear();
+
+        await Assert.That(table.Count).IsEqualTo(0);
+        await Assert.That(table.TrackedCount).IsEqualTo(0);
+        await Assert.That(table.NewCount).IsEqualTo(0);
+        await Assert.That(table.RemovedCount).IsEqualTo(0);
+        await Assert.That(table.VersionDueCount).IsEqualTo(0);
+        await Assert.That(table.TryFindIndex(2, out _)).IsFalse();
+
+        table.AddLoaded(2, new Item(), new ItemSnapshot(2));
+
+        await Assert.That(table.TryFindIndex(2, out var index)).IsTrue();
+        await Assert.That(index).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task ForgettingAForgottenEntryLeavesTheIdentityMapAlone()
+    {
+        var table = new EntityEntryTable<Item, int, ItemSnapshot>();
+
+        table.AddLoaded(5, new Item(), new ItemSnapshot(5));
+        table.Forget(0);
+        // The forgotten slot holds the default identifier, 0, which another entry now tracks.
+        table.AddLoaded(0, new Item(), new ItemSnapshot(0));
+        table.Forget(0);
+
+        await Assert.That(table.TryFindIndex(0, out var index)).IsTrue();
+        await Assert.That(index).IsEqualTo(1);
+    }
+
     private sealed class Item;
 
     private readonly record struct ItemSnapshot(int Value);

@@ -436,6 +436,87 @@ public interface ISession : IDisposable, IAsyncDisposable
         where TEntity : class;
 
     /// <summary>
+    /// Tells whether the session tracks this instance, compared by reference, not by identifier
+    /// (ADR-0031, Decision 4). Performs no I/O.
+    /// </summary>
+    /// <remarks>
+    /// <see langword="true"/> for an entity that was added or loaded; <see langword="false"/> for
+    /// another instance with the same identifier, an evicted instance, and an entity marked for
+    /// deletion (as <c>Get</c> answers <see langword="null"/> for it). An instance whose identifier
+    /// was altered in memory is still found. Answering costs one identity-map lookup for an instance
+    /// tracked under its identifier, and a scan of the tracked entities of its type otherwise.
+    /// </remarks>
+    /// <typeparam name="TEntity">The entity type.</typeparam>
+    /// <param name="entity">The instance.</param>
+    /// <returns>Whether the session tracks the instance.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="entity"/> is null.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The entity has no mapping in the factory, the session is flushing or checking whether it is
+    /// dirty (a call from code the flush runs), or the session must be discarded.
+    /// </exception>
+    /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
+    bool Contains<TEntity>(TEntity entity)
+        where TEntity : class;
+
+    /// <summary>
+    /// Stops tracking an entity and <b>discards its pending changes</b>, as NHibernate's
+    /// <c>Evict</c> does (ADR-0031, Decision 2): the next flush writes nothing for it, whether it was
+    /// added, changed or marked for deletion. Performs no I/O. An instance the session does not
+    /// track is ignored.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The session keeps no reference to the evicted instance. A later <c>Get</c> of its identifier
+    /// reads the row into a new instance. Used again, the evicted instance is one the session does
+    /// not track: <see cref="Delete{TEntity}"/> deletes its row by identifier,
+    /// <see cref="Add{TEntity}"/> inserts it as a new entity (which fails on the key while the row
+    /// exists), and <see cref="Lock{TEntity}"/> refuses it. There is no re-attach.
+    /// </para>
+    /// <para>
+    /// Its collections are detached: an uninitialized one throws
+    /// <see cref="LazyInitializationException"/> when read; an initialized one keeps its members.
+    /// The members in memory of a collection mapped with <see cref="Mapping.Cascade.All"/>, and the
+    /// members it was read with that were removed from it since, are evicted with it, recursively;
+    /// an uninitialized collection is not loaded for that. References
+    /// are neither cascaded nor changed.
+    /// </para>
+    /// <para>
+    /// It verifies no tenant, releases no database lock (a locked row stays locked until the
+    /// transaction ends) and does not change <see cref="State"/>. After a failed flush that left the
+    /// session usable, it drops the entity whose write failed so the others can be flushed.
+    /// </para>
+    /// </remarks>
+    /// <typeparam name="TEntity">The entity type.</typeparam>
+    /// <param name="entity">The instance.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="entity"/> is null.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The entity has no mapping in the factory, the session is flushing or checking whether it is
+    /// dirty, a statement of the session is executing (a call from a converter), or the session
+    /// must be discarded.
+    /// </exception>
+    /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
+    void Evict<TEntity>(TEntity entity)
+        where TEntity : class;
+
+    /// <summary>
+    /// Evicts every entity the session tracks and discards every pending insert, update and delete
+    /// (ADR-0031, Decision 4). Performs no I/O.
+    /// </summary>
+    /// <remarks>
+    /// Each entity is evicted as <see cref="Evict{TEntity}"/> evicts it. Inside a transaction, the
+    /// writes already flushed stay in it: <c>Clear</c> neither commits nor rolls back, and locks
+    /// stay held. The flush mode, the transaction, the connection and <see cref="State"/> do not
+    /// change. The session keeps the capacity it grew to, so a loop that clears after each page
+    /// reuses it.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">
+    /// The session is flushing or checking whether it is dirty, a statement of the session is
+    /// executing, or the session must be discarded (clearing does not make it usable again).
+    /// </exception>
+    /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
+    void Clear();
+
+    /// <summary>
     /// Writes pending changes: inserts added entities, updates only the changed columns of tracked
     /// ones, and deletes the removed ones, in that order. A clean entity issues no command, and a
     /// flush with nothing to write opens neither a connection nor a transaction.

@@ -12,6 +12,12 @@ internal interface IPersistentCollection
     /// <summary>Gets whether the members are in memory.</summary>
     bool IsInitialized { get; }
 
+    /// <summary>
+    /// Gets whether the session evicted the collection's owner or cleared (ADR-0031): the collection
+    /// never loads or settles through it again.
+    /// </summary>
+    bool IsDetached { get; }
+
     /// <summary>Gets whether the collection changed since it was loaded or last flushed.</summary>
     bool Modified { get; }
 
