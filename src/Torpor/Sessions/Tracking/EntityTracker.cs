@@ -1561,7 +1561,9 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
     /// Makes a read-only loaded entry writable, in ADR-0032 Decision 5's order, so the snapshot
     /// describes the instance as the call returns it: the tenant the ownership scan skipped while
     /// the entry was read-only is verified (a refusal fails the call and leaves it read-only); the
-    /// row's refresh is applied; then the snapshot is captured and the flag cleared.
+    /// row's refresh is applied; the snapshot is captured and the flag cleared; and the owner's
+    /// collections take their current membership as their baseline, so a change made to them while
+    /// it was read-only is not written either (Decision 5).
     /// </summary>
     private void Promote<TColumns>(
         int index,
@@ -1581,6 +1583,11 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
         }
 
         _entries.MarkWritable(index, TPersistence.Capture(entity));
+
+        if (_hasCollections)
+        {
+            TPersistence.CascadeCollections(entity, CollectionBaseline.Enter(entity, _loaders));
+        }
     }
 
     /// <summary>Hydrates a row no entry tracks and tracks it as loaded, in the call's tracking.</summary>

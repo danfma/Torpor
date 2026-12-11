@@ -193,6 +193,28 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
         }
     }
 
+    /// <summary>
+    /// Takes the current membership as the one the bag was read with, for an owner promoted from
+    /// read-only (ADR-0032, Decision 5): the bag is unmodified, and the members it holds are its
+    /// snapshot, so a member removed while the owner was read-only is no orphan. Members queued
+    /// while it was unloaded stay queued, as <see cref="IPersistentCollection.Accepted"/> keeps
+    /// them when nothing persisted them, so the collection still holds them when it loads.
+    /// </summary>
+    internal void Rebaseline()
+    {
+        if (!_modified)
+        {
+            return;
+        }
+
+        _modified = false;
+
+        if (_loader.KeepsSnapshot && _items is { } items)
+        {
+            _snapshot = Copy(items);
+        }
+    }
+
     private IList<T> Loaded()
     {
         if (_items is null)

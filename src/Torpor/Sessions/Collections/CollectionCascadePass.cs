@@ -196,7 +196,8 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
 
     /// <summary>
     /// The refusal of a changed collection of a read-only owner (ADR-0032, Decision 4): the change
-    /// would be lost, so the flush fails before it writes anything.
+    /// would be lost, so the flush fails before it writes anything. A promotion takes the change as
+    /// the baseline (Decision 5), so only a change made once the owner is writable is written.
     /// </summary>
     private static InvalidOperationException ReadOnlyOwnerChanged<TChild, TOwnerId>(
         CollectionLoader<TChild> loader,
@@ -205,8 +206,9 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
         where TChild : class
         where TOwnerId : notnull =>
         new(
-            $"The collection '{loader.Collection}' of the read-only '{loader.OwnerType.FullName}' with identifier '{ownerId}' was changed, but a read-only entity is never written. "
-                + "Make the owner writable with ISession.SetReadOnly(owner, false) before changing its collections."
+            $"The collection '{loader.Collection}' of the read-only '{loader.OwnerType.FullName}' with identifier '{ownerId}' was changed, but a read-only entity is never written, "
+                + "and a change made while it is read-only is not written once it becomes writable either. "
+                + "To write a change to its collections, make the owner writable first (ISession.SetReadOnly(owner, false), or a writable read of it), then make the change."
         );
 
     private void EnsureNonPersistingMembership<TChild>(

@@ -101,8 +101,8 @@ public interface ISession : IDisposable, IAsyncDisposable
     /// </para>
     /// <para>
     /// A writable <c>Get</c> or query the application runs that meets a read-only instance makes it
-    /// writable (a promotion), taking its current state as the state to compare with; a lazy or
-    /// batched load and <c>Initialize</c> do not.
+    /// writable (a promotion), taking its current state, its collections' membership included, as
+    /// the state to compare with; a lazy or batched load and <c>Initialize</c> do not.
     /// </para>
     /// <para>Reading it never throws, even on a disposed or discarded session; setting it does.</para>
     /// </remarks>
@@ -127,8 +127,9 @@ public interface ISession : IDisposable, IAsyncDisposable
     /// <summary>
     /// Makes a tracked instance read-only or writable (ADR-0032). Performs no I/O. Read-only drops
     /// the state the session compares it with, so a change made before is not written; writable
-    /// verifies its tenant and takes its current state as the state to compare with, so a change
-    /// made while it was read-only is not written either, and a change made afterwards is.
+    /// verifies its tenant and takes its current state, its collections' membership included, as the
+    /// state to compare with, so a change made while it was read-only is not written either, and a
+    /// change made afterwards is.
     /// </summary>
     /// <remarks>An instance marked for deletion accepts the call: its mode returns with it if the delete is cancelled.</remarks>
     /// <typeparam name="TEntity">The entity type.</typeparam>
