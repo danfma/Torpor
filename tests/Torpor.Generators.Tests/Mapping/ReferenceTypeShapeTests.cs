@@ -723,6 +723,133 @@ public sealed class ReferenceTypeShapeTests
     }
 
     [Test]
+    public async Task MovingTheDeclarationWithoutChangingItReRunsNoMapping()
+    {
+        var domain = GeneratorHarness.CompileReferenceAssembly(
+            Domain,
+            ShopKernel.Kernel(States + Valid)
+        );
+        var compilation = GeneratorHarness.CompilationAgainst(domain, Mappings);
+
+        var declaration = compilation.SyntaxTrees.Single(tree =>
+            tree.FilePath == GeneratorHarness.DeclarationFile
+        );
+        var moved = compilation.ReplaceSyntaxTree(
+            declaration,
+            CSharpSyntaxTree.ParseText(
+                "\n\n\n" + ShopKernel.Declaration,
+                (CSharpParseOptions)declaration.Options,
+                GeneratorHarness.DeclarationFile
+            )
+        );
+
+        var result = GeneratorHarness
+            .Driver()
+            .RunGenerators(compilation)
+            .RunGenerators(moved)
+            .GetRunResult()
+            .Results.Single();
+
+        var reasons = result
+            .TrackedSteps[Torpor.Generators.Mapping.MappingPipeline.ResolveStep]
+            .SelectMany(step => step.Outputs)
+            .Select(output => output.Reason)
+            .ToList();
+
+        // Cached: the resolution did not even run again (Unchanged would mean it ran and gave the same).
+        await Assert.That(reasons).IsNotEmpty();
+        await Assert
+            .That(reasons.All(reason => reason is IncrementalStepRunReason.Cached))
+            .IsTrue();
+    }
+
+    [Test]
+    public async Task ANewConstraintTheTargetDoesNotMeetIsTorp0070()
+    {
+        var kernel = ShopKernel.Kernel(
+            States + Valid.Replace("where T : class", "where T : class, new()")
+        );
+        var domain = Domain.Replace(
+            "public sealed class Customer\n{",
+            "public sealed class Customer\n{\n    public Customer(int unused) { }\n"
+        );
+
+        var (run, _) = Run(domain, kernel);
+
+        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0070"]);
+        await Assert
+            .That(
+                run.Diagnostics.Single()
+                    .GetMessage(System.Globalization.CultureInfo.InvariantCulture)
+            )
+            .Contains("has no public parameterless constructor");
+    }
+
+    [Test]
+    public async Task TheUnmanagedConstraintIsCheckedApartFromStruct()
+    {
+        var kernel = ShopKernel.Kernel(
+            States
+                + Valid.Replace(
+                    "where TId : notnull, IEquatable<TId>",
+                    "where TId : unmanaged, IEquatable<TId>"
+                )
+        );
+
+        var mappings = Mappings
+            .Replace("ManyToOne<Customer, Guid>", "ManyToOne<Customer, string>")
+            .Replace(
+                "Table(\"customers\");\n        Id<Guid>(\"_id\");",
+                "Table(\"customers\");\n        Id<string>(\"_id\");"
+            );
+
+        var (run, _) = Run(
+            Domain.Replace(
+                "public sealed class Customer\n{\n    private Guid _id;",
+                "public sealed class Customer\n{\n    private string _id = \"\";"
+            ),
+            kernel,
+            mappings: mappings
+        );
+
+        await Assert.That(Ids(run)).Contains("TORP0070");
+        await Assert
+            .That(
+                run.Diagnostics.First(diagnostic => diagnostic.Id == "TORP0070")
+                    .GetMessage(System.Globalization.CultureInfo.InvariantCulture)
+            )
+            .Contains("is not an unmanaged type");
+
+        // A Guid is unmanaged and is a struct: both constraints hold.
+        var (clean, _) = Run(Domain, kernel);
+
+        await Assert.That(Ids(clean)).IsEmpty();
+    }
+
+    [Test]
+    public async Task ACollectionsBackReferenceIsClosedWithTheSameConstraintsAndTheChildReportsOnce()
+    {
+        var mappings = Mappings.Replace(
+            "                Id<Guid>(\"_id\");\n            }\n        }\n\n        public sealed class OrderMapping",
+            "                Id<Guid>(\"_id\");\n                OneToMany<Order>(\"_orders\").Inverse(\"_customer\");\n            }\n        }\n\n        public sealed class OrderMapping"
+        );
+
+        // Customer does not implement the kernel's interface: the child's reference is TORP0070, and
+        // the collection that names it is rejected without a second diagnostic.
+        var (run, _) = Run(
+            KeyedDomain.Replace(
+                "public sealed class Customer : IIdentified<Guid>",
+                "public sealed class Customer"
+            ),
+            ShopKernel.Documented,
+            ShopKernel.UnionPolyfill,
+            mappings
+        );
+
+        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0070"]);
+    }
+
+    [Test]
     public async Task ARefusedDeclarationIsReportedOnceAtTheAttributeNotOnEveryMapping()
     {
         var domain = GeneratorHarness.CompileReferenceAssembly(

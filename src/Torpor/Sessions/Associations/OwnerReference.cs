@@ -29,6 +29,12 @@ public abstract class OwnerReference
         return new Typed<TOwner, TChild>(write);
     }
 
+    /// <summary>Gets the entity type that owns the collection.</summary>
+    internal abstract Type OwnerType { get; }
+
+    /// <summary>Gets the member entity.</summary>
+    internal abstract Type ChildType { get; }
+
     /// <summary>Gives the child the owner it was read through.</summary>
     internal abstract void Write(object child, object owner);
 
@@ -36,6 +42,10 @@ public abstract class OwnerReference
         where TOwner : class
         where TChild : class
     {
+        internal override Type OwnerType => typeof(TOwner);
+
+        internal override Type ChildType => typeof(TChild);
+
         internal override void Write(object child, object owner) =>
             write((TChild)child, (TOwner)owner);
     }

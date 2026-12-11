@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Data.Common;
+using System.Diagnostics.CodeAnalysis;
 using Torpor.Sessions.Associations;
 using Torpor.Sessions.Collections;
 using Torpor.Sessions.Loading;
@@ -519,6 +520,16 @@ internal abstract class EntityTracker<TEntity, TId> : EntityTracker<TEntity>
     /// <see langword="null"/> without asking the database.
     /// </returns>
     public abstract bool TryFind(TId id, out TEntity? entity);
+
+    /// <summary>
+    /// Finds an entity a statement of the call in progress staged and that is not tracked yet
+    /// (ADR-0022, Decision 4): a second reference to the same target type in one call asks only for
+    /// the keys the first did not answer.
+    /// </summary>
+    /// <param name="id">The identifier.</param>
+    /// <param name="entity">The staged entity, when found.</param>
+    /// <returns><see langword="true"/> when the open staging holds the identifier.</returns>
+    public abstract bool TryFindStaged(TId id, [MaybeNullWhen(false)] out TEntity entity);
 
     /// <summary>Reads the identifier of an entity as its type, without boxing it.</summary>
     /// <param name="entity">The entity.</param>
@@ -1122,6 +1133,18 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
     public override object IdentifierOf(TEntity entity) => TPersistence.IdOf(entity);
 
     public override TId IdOf(TEntity entity) => TPersistence.IdOf(entity);
+
+    public override bool TryFindStaged(TId id, [MaybeNullWhen(false)] out TEntity entity)
+    {
+        if (_staged is { IsOpen: true } open)
+        {
+            return open.TryFind(id, out entity);
+        }
+
+        entity = null;
+
+        return false;
+    }
 
     public override bool WasDeletedUnseen(TEntity entity) =>
         TryFindTracked(entity, out var index) && _entries.IsUnseen(index);

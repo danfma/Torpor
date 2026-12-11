@@ -92,15 +92,7 @@ internal readonly struct FetchingEntityQuery<TEntity, TResult, TMaterializer>
         );
     }
 
-    public void Complete(TResult result)
-    {
-        _staging?.Publish();
-
-        foreach (var fetch in _fetches)
-        {
-            fetch.Fill();
-        }
-    }
+    public void Complete(TResult result) => StagedFetchRun.Complete(_staging, _fetches);
 
     /// <summary>Opens the parents' set; a failed open disposes the command it will never execute.</summary>
     private void OpenOrAbandon(QueryCommand command)

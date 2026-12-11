@@ -37,7 +37,8 @@ public readonly struct Reference<T, TId> : IUnion
     /// <param name="unloaded">The key-only state, or <see langword="null"/> for no target.</param>
     public Reference(Unloaded<TId>? unloaded)
     {
-        if (unloaded is { Key: null })
+        // A value-type key is never null; saying so keeps the check from boxing it in an unoptimized build.
+        if (!typeof(TId).IsValueType && unloaded is { Key: null })
         {
             throw new ArgumentException("A key-only reference needs its key.", nameof(unloaded));
         }

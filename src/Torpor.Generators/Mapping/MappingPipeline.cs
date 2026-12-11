@@ -84,8 +84,13 @@ internal static class MappingPipeline
             .CompilationProvider.Select(static (compilation, _) => ReferenceTypes.Find(compilation))
             .WithTrackingName(ReferenceTypeStep);
 
+        // The mappings need what the type is, not where it is declared: moving the attribute re-runs none of them.
+        var referenceTypeInUse = referenceType.Select(
+            static (model, _) => model with { Problem = null, Declaration = null }
+        );
+
         var results = read.Combine(entities)
-            .Combine(referenceType)
+            .Combine(referenceTypeInUse)
             .Select(
                 static (input, _) =>
                     ReferenceResolver.Resolve(input.Left.Left, input.Left.Right, input.Right)

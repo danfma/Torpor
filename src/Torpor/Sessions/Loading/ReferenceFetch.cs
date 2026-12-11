@@ -96,7 +96,12 @@ internal sealed class ReferenceFetch<TEntity, TTarget, TId> : FetchedAssociation
 
             if (!tracker.TryFind(key, out var tracked))
             {
-                resolution.Add(owner, key, null);
+                // A target an earlier fetch of this call staged answers too: it is published before the fields are written.
+                resolution.Add(
+                    owner,
+                    key,
+                    tracker.TryFindStaged(key, out var staged) ? staged : null
+                );
             }
             else if (tracked is null)
             {

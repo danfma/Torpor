@@ -301,7 +301,13 @@ internal sealed class ReferenceMemberWriter(
         code.Line();
         code.Open("try");
         code.Line($"target = {TargetPersistence}.{ProbeInstance}();");
-        code.Line($"key = {ProbeKey()};");
+        code.Close();
+        code.Open($"catch ({GeneratedSyntax.Exception} exception)");
+        code.Line($"return {built} + exception.GetType().Name + \": \" + exception.Message;");
+        code.Close();
+        code.Line();
+        WriteProbeKey(code);
+        code.Open("try");
         code.Line($"loaded = new {type}(new {States.LoadedType}(target));");
         code.Line($"unloaded = new {type}(new {States.UnloadedType}(key));");
         code.Close();
@@ -321,6 +327,31 @@ internal sealed class ReferenceMemberWriter(
         code.Line("return null;");
         code.Close();
         code.Line(");");
+    }
+
+    /// <summary>
+    /// Builds the key of the probe. A value-type key is <c>default</c> and cannot fail. A key a
+    /// converter builds can: a value object that validates its input refuses the probe's sample, and
+    /// that is no fault of the reference type, so the probe is unavailable and records no problem.
+    /// </summary>
+    private void WriteProbeKey(CodeWriter code)
+    {
+        if (Reference.IdIsValueType)
+        {
+            code.Line($"key = {ProbeKey()};");
+            code.Line();
+
+            return;
+        }
+
+        code.Open("try");
+        code.Line($"key = {ProbeKey()};");
+        code.Close();
+        code.Open($"catch ({GeneratedSyntax.Exception})");
+        code.Line("// The converter refused the sample: there is no key to probe the type with.");
+        code.Line("return null;");
+        code.Close();
+        code.Line();
     }
 
     /// <summary>What the probe asserts about the three states, as (failing condition, what it means).</summary>

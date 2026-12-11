@@ -117,7 +117,10 @@ internal sealed record EntityMap(
                     member.Reference.IsKeyOnly,
                     member.Reference.TargetType,
                     member.Reference.IdType,
-                    member.Reference.IsNullable ? member.FieldType : member.Reference.IdType
+                    member.Reference.IsNullable ? member.FieldType : member.Reference.IdType,
+                    member.Reference.Facts,
+                    member.Reference.TargetDisplay,
+                    member.Reference.IdDisplay
                 ))
             ),
             Tenant is not null,
@@ -406,7 +409,10 @@ internal sealed record BackReferenceTarget(
     bool IsKeyOnly,
     string TargetType,
     string IdType,
-    string KeyFieldType
+    string KeyFieldType,
+    ReferenceFacts? Facts,
+    string TargetDisplay,
+    string IdDisplay
 );
 
 /// <summary>

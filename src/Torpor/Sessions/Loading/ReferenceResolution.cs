@@ -29,9 +29,7 @@ internal sealed class ReferenceResolution<TEntity, TTarget, TId>
     public ReferenceResolution(int owners) => _holders = new List<Holder>(owners);
 
     /// <summary>Gets the distinct keys left to read, in the owners' order; empty when every key is answered.</summary>
-    public List<TId> Missing => _missing ?? NoKeys;
-
-    private static List<TId> NoKeys { get; } = [];
+    public IReadOnlyList<TId> Missing => _missing ?? (IReadOnlyList<TId>)Array.Empty<TId>();
 
     /// <summary>Adds an owner whose reference holds the key, with the tracked target that answers it, if any.</summary>
     public void Add(TEntity owner, TId key, TTarget? tracked)
@@ -77,13 +75,20 @@ internal sealed class ReferenceResolution<TEntity, TTarget, TId>
         return true;
     }
 
-    /// <summary>Writes each owner's loaded target into its reference, once every key resolved.</summary>
+    /// <summary>
+    /// Writes each owner's loaded target into its reference, once every key resolved, but only where
+    /// the reference still holds the key read when the resolution was made: an owner whose reference
+    /// was assigned meanwhile (an <c>InitializeAsync</c> that was awaited) keeps what it was given.
+    /// </summary>
     /// <param name="field">The reference's field.</param>
     public void Write(ReferenceField<TEntity, TTarget, TId> field)
     {
         foreach (var holder in _holders)
         {
-            field.Write(holder.Owner, holder.Target ?? _read![holder.Key]);
+            if (field.TryReadKey(holder.Owner, out var current) && current.Equals(holder.Key))
+            {
+                field.Write(holder.Owner, holder.Target ?? _read![holder.Key]);
+            }
         }
     }
 

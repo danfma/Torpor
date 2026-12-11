@@ -63,7 +63,7 @@ public readonly struct Reference<T, TId> : IUnion
 
             public Reference(Unloaded<TId>? unloaded)
     {
-        if (unloaded is { Key: null })
+        if (!typeof(TId).IsValueType && unloaded is { Key: null })
         {
             throw new ArgumentException("A key-only reference needs its key.", nameof(unloaded));
         }

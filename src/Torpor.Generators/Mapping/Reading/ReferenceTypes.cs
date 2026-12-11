@@ -148,8 +148,6 @@ internal static class ReferenceTypes
             states.Unloaded.Property,
             isUnion,
             states.Loaded.IsNullable && states.Unloaded.IsNullable,
-            definition.TypeParameters[TargetOrdinal].Name,
-            definition.TypeParameters[KeyOrdinal].Name,
             ConstraintsOf(definition.TypeParameters[TargetOrdinal]),
             ConstraintsOf(definition.TypeParameters[KeyOrdinal])
         );
@@ -161,9 +159,29 @@ internal static class ReferenceTypes
         new(
             parameter.Name,
             parameter.HasReferenceTypeConstraint,
-            parameter.HasValueTypeConstraint || parameter.HasUnmanagedTypeConstraint,
-            EquatableArray.From(parameter.ConstraintTypes.Select(TypeDisplay.Identity))
+            // Roslyn reports 'unmanaged' as a value-type constraint too; the unmanaged one is the stricter.
+            parameter.HasValueTypeConstraint && !parameter.HasUnmanagedTypeConstraint,
+            parameter.HasUnmanagedTypeConstraint,
+            parameter.HasConstructorConstraint,
+            EquatableArray.From(parameter.ConstraintTypes.Select(ConstraintSpelling))
         );
+
+    /// <summary>
+    /// A constraint type as text, with the definition's own type parameters as <c>{0}</c> (the target)
+    /// and <c>{1}</c> (the key), so a closure substitutes type-argument positions and nothing else.
+    /// </summary>
+    private static string ConstraintSpelling(ITypeSymbol type) =>
+        type switch
+        {
+            ITypeParameterSymbol { TypeParameterKind: TypeParameterKind.Type } parameter => "{"
+                + parameter.Ordinal
+                + "}",
+            INamedTypeSymbol { IsGenericType: true } generic => TypeDisplay.Open(generic)
+                + "<"
+                + string.Join(", ", generic.TypeArguments.Select(ConstraintSpelling))
+                + ">",
+            _ => TypeDisplay.Identity(type),
+        };
 
     private static string? AccessProblem(
         Compilation compilation,

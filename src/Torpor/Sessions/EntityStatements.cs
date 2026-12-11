@@ -90,21 +90,6 @@ internal sealed class EntityStatements
     /// </summary>
     public string[] CollectionArraySelects { get; }
 
-    private string RenderSelectByKeys()
-    {
-        try
-        {
-            return _renderer.Render(_syntax.SelectByKeys());
-        }
-        catch (InvalidOperationException failure)
-        {
-            throw new InvalidOperationException(
-                "The targets of several keys cannot load in one statement because the target's key has several columns: a composite key. Initialize one owner at a time, or load the targets with Get.",
-                failure
-            );
-        }
-    }
-
     /// <summary>Gets the <c>UPDATE</c> that sets exactly the changed columns, cached while the cache has room.</summary>
     /// <param name="changes">The changed columns; never empty for an unversioned shape and never a key column.</param>
     /// <returns>The SQL text; its parameters are the changed columns in ascending order, then the key.</returns>

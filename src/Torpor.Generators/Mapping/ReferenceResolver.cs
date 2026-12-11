@@ -211,12 +211,15 @@ internal static class ReferenceResolver
         }
 
         if (
-            shape.ConstraintProblem(
+            shape.TryClose(
                 reference.Facts!,
+                reference.TargetType,
+                reference.IdType,
                 reference.TargetDisplay,
-                reference.IdDisplay
-            ) is
-            { } problem
+                reference.IdDisplay,
+                out var problem
+            )
+            is not { } states
         )
         {
             Report(
@@ -227,13 +230,13 @@ internal static class ReferenceResolver
                 reference.TargetDisplay,
                 reference.IdDisplay,
                 member.Name,
-                problem
+                problem!
             );
 
             return null;
         }
 
-        return shape.Close(reference.TargetType, reference.IdType);
+        return states;
     }
 
     /// <summary>
@@ -312,7 +315,18 @@ internal static class ReferenceResolver
         }
 
         // A child whose full reference cannot be closed is rejected for its own diagnostic.
-        if (!inverse.IsKeyOnly && referenceType.Shape is not { })
+        var backReference = inverse.IsKeyOnly
+            ? null
+            : referenceType.Shape?.TryClose(
+                inverse.Facts!,
+                inverse.TargetType,
+                inverse.IdType,
+                inverse.TargetDisplay,
+                inverse.IdDisplay,
+                out _
+            );
+
+        if (backReference is null && !inverse.IsKeyOnly)
         {
             return null;
         }
@@ -320,9 +334,7 @@ internal static class ReferenceResolver
         return collection with
         {
             InverseColumn = inverse.ColumnName,
-            BackReference = inverse.IsKeyOnly
-                ? null
-                : referenceType.Shape!.Close(inverse.TargetType, inverse.IdType),
+            BackReference = backReference,
             BackReferenceKeyType = inverse.IsKeyOnly ? inverse.KeyFieldType : null,
         };
     }

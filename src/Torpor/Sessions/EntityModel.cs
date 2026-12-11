@@ -50,6 +50,18 @@ internal abstract class EntityModel
                     $"The field reader of the collection '{edge.Collection}' of entity '{entityName}' reads '{edge.Field.EntityType}' and '{edge.Field.ChildType}': it must read the owner and the child of its edge."
                 );
             }
+
+            if (
+                edge.OwnerReference is { } ownerReference
+                && (
+                    ownerReference.OwnerType != entityType || ownerReference.ChildType != edge.Child
+                )
+            )
+            {
+                throw new InvalidOperationException(
+                    $"The owner reference of the collection '{edge.Collection}' of entity '{entityName}' writes '{ownerReference.OwnerType}' into '{ownerReference.ChildType}': it must write the owner into the child of its edge."
+                );
+            }
         }
     }
 

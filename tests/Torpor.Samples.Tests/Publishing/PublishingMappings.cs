@@ -59,3 +59,14 @@ public sealed class RedemptionMapping : ClassMapping<Redemption>
         ManyToOne<Voucher?, Guid>("_voucherId").KeyOnly().Column("voucher_id");
     }
 }
+
+public sealed class GiftMapping : ClassMapping<Gift>
+{
+    public GiftMapping()
+    {
+        Table("gifts");
+        Id<Guid>("_id");
+        ManyToOne<Voucher, Guid>("_giver").Column("giver_id");
+        ManyToOne<Voucher, Guid>("_receiver").Column("receiver_id");
+    }
+}

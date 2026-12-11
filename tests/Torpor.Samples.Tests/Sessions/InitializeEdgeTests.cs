@@ -8,8 +8,10 @@ using Ordering.Domain.Orders;
 using Ordering.Persistence.Orders;
 using Torpor.Samples.Tests.Albums;
 using Torpor.Samples.Tests.Orders;
+using Torpor.Samples.Tests.Publishing;
 using Torpor.Sessions;
 using Torpor.Testing.Albums;
+using Torpor.Testing.Publishing.Keys;
 using Torpor.Testing.Sessions;
 using static Torpor.Samples.Tests.Albums.AlbumScenario;
 
@@ -162,6 +164,43 @@ public sealed class InitializeEdgeTests
         await Assert
             .That(tracks.All(track => LazyCollections.IsInitialized(track.Credits)))
             .IsTrue();
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ASecondReferenceToTheSameTargetTypeInOneCallAsksOnlyForWhatTheFirstDidNot(
+        SessionApi api
+    )
+    {
+        var first = Guid.Parse("b0000000-0000-0000-0000-00000000000a");
+        var gift = Guid.Parse("c0000000-0000-0000-0000-00000000000c");
+        var scenario = new SessionScenario(catalog =>
+        {
+            catalog.Add<GiftPersistence, Gift, Guid, GiftSnapshot>();
+            catalog.Add<VoucherPersistence, Voucher, Guid, VoucherSnapshot>();
+            catalog.Add<RedemptionPersistence, Redemption, Guid, RedemptionSnapshot>();
+        });
+
+        // The giver and the receiver are the same voucher.
+        scenario.Database.ReturnsRow([("id", gift), ("giver_id", first), ("receiver_id", first)]);
+        scenario.Database.ReturnsRow([("id", first), ("code", "A")]);
+
+        await using var session = scenario.Factory.OpenSession();
+
+        var query = session
+            .Query<Gift>()
+            .Fetch(GiftAssociations.Giver)
+            .Fetch(GiftAssociations.Receiver);
+
+        var gifts = api == SessionApi.Async ? await query.ListAsync() : query.List();
+
+        // The giver's fetch read the voucher into the call's staging; the receiver's found it there.
+        await Assert.That(gifts[0].Giver.Target.Code).IsEqualTo("A");
+        await Assert
+            .That(ReferenceEquals(gifts[0].Receiver.Target, gifts[0].Giver.Target))
+            .IsTrue();
+        await Assert.That(scenario.Database.Commands).Count().IsEqualTo(2);
     }
 
     [Test]

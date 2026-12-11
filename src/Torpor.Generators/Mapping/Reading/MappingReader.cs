@@ -894,6 +894,14 @@ internal sealed class MappingReader
         return new TypeFacts(
             TypeDisplay.Identity(type),
             type.IsValueType,
+            type.IsUnmanagedType,
+            type.IsValueType
+                || type is INamedTypeSymbol named
+                    && !named.IsAbstract
+                    && named.InstanceConstructors.Any(constructor =>
+                        constructor.DeclaredAccessibility == Accessibility.Public
+                        && constructor.Parameters.Length == 0
+                    ),
             EquatableArray.From(implemented)
         );
     }

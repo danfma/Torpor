@@ -77,7 +77,7 @@ public readonly struct Reference<T, TId> : IUnion
 
     public Reference(Unloaded<TId>? unloaded)
     {
-        if (unloaded is { Key: null }) throw new ArgumentException("A key-only reference needs its key.", nameof(unloaded));
+        if (!typeof(TId).IsValueType && unloaded is { Key: null }) throw new ArgumentException("A key-only reference needs its key.", nameof(unloaded));
         _key = unloaded is { } state ? state.Key : default!;
         _hasKey = unloaded.HasValue;
     }
@@ -489,6 +489,8 @@ Closed by the owner on 2026-12-08: replace `LazyRef` (yes); a dangling key throw
 
 ## Follow-ups recorded after the first review
 
-- **Composite-key targets.** `Initialize` and a fetch of several keys read the target through `id = ANY($1)`, which needs a single-column key; a composite-key target fails at run time with a message that says so (one owner at a time, or `Get`). Composite keys are built on another branch: when they land, give the reference a key-tuple statement or refuse the reference in the generator.
+- **Composite-key targets.** `Initialize` and a fetch read the targets of several keys through `id = ANY($1)`, which needs a single-column key, so the catalog refuses a full reference to a target whose key has several columns when it builds (naming `InitializeAsync` and suggesting a key-only member loaded with `Get`). Composite keys are built on another branch: when they land, give the reference a key-tuple statement and lift the refusal.
+- **Targets staged in the same call.** A target an earlier fetch of the call staged answers a later fetch of the same target type through the tracker's open staging (a second reference to one type asks for nothing it already has). A self-reference cannot occur: TORP0031 refuses it.
+- **`Initialize` and a reference changed meanwhile.** The fields are written only where the reference still holds the key read when the call resolved, so an `InitializeAsync` that is awaited never overwrites a reference assigned in the meantime.
 - **`Torpor.Layout`.** `CascadeFlags` still lives in a namespace named for the layout contract of `LazyRef`, which is gone; renaming it is a separate change.
 - **Where the owner of a bag's children is written.** The generated persistence passes an `OwnerReference` to the edge (`OneToManyEdge.OwnerReference`), separate from the collection's field reader; only an inverse full reference has one.

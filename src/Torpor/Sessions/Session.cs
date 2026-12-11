@@ -1104,10 +1104,25 @@ internal sealed class Session
     private void Discard() => _discarded = true;
 
     /// <summary>
-    /// The distinct owners of an <c>Initialize</c> call, checked before any statement: the session is
-    /// usable and no statement of it reads, the descriptor describes the entity, and each owner is
-    /// valid for it (ADR-0022, Decision 4).
+    /// What every <c>Initialize</c> call checks before it looks at its owners: the session is usable
+    /// and no statement of it reads, and the descriptor describes the entity (ADR-0022, Decision 4).
     /// </summary>
+    /// <returns>The tracker of the entity.</returns>
+    private EntityTracker<TEntity> InitializationTracker<TEntity>(Association<TEntity> association)
+        where TEntity : class
+    {
+        ArgumentNullException.ThrowIfNull(association);
+        ThrowIfUnusable();
+        _connection.Guard.ThrowIfReading();
+
+        var tracker = _trackers.For<TEntity>();
+
+        association.Validate(_catalog.ShapeOf<TEntity>(), tracker.Loaders.Associations);
+
+        return tracker;
+    }
+
+    /// <summary>The distinct owners of an <c>Initialize</c> call, each valid for the session.</summary>
     private List<TEntity> OwnersToInitialize<TEntity>(
         IEnumerable<TEntity> owners,
         Association<TEntity> association
@@ -1115,15 +1130,8 @@ internal sealed class Session
         where TEntity : class
     {
         ArgumentNullException.ThrowIfNull(owners);
-        ArgumentNullException.ThrowIfNull(association);
-        ThrowIfUnusable();
-        _connection.Guard.ThrowIfReading();
 
-        var tracker = _trackers.For<TEntity>();
-
-        association.Validate(_catalog.ShapeOf<TEntity>(), tracker.Loaders.Associations);
-
-        return InitializationOwners.Distinct(owners, tracker);
+        return InitializationOwners.Distinct(owners, InitializationTracker(association));
     }
 
     /// <summary>The one owner of an <c>Initialize</c> call, checked like many, without enumerating anything.</summary>
@@ -1131,18 +1139,8 @@ internal sealed class Session
         TEntity owner,
         Association<TEntity> association
     )
-        where TEntity : class
-    {
-        ArgumentNullException.ThrowIfNull(association);
-        ThrowIfUnusable();
-        _connection.Guard.ThrowIfReading();
-
-        var tracker = _trackers.For<TEntity>();
-
-        association.Validate(_catalog.ShapeOf<TEntity>(), tracker.Loaders.Associations);
-
-        return InitializationOwners.Only(owner, tracker);
-    }
+        where TEntity : class =>
+        InitializationOwners.Only(owner, InitializationTracker(association));
 
     /// <summary>What an <c>Initialize</c> call or a query's fetch takes from the session for an entity type.</summary>
     private AssociationLoadScope ScopeOf<TEntity>()

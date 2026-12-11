@@ -218,6 +218,90 @@ public sealed class ReferenceProbeTests
     }
 
     [Test]
+    public async Task AKeyThatTheConverterRefusesTheSampleOfLeavesTheProbeUnavailableNotFailed()
+    {
+        // A class value object that validates its input: the probe's text sample is not a valid code.
+        const string domain = """
+            using System;
+            using Shop.Kernel;
+
+            namespace Shop;
+
+            public sealed class Code : IEquatable<Code>
+            {
+                private Code(string value) => Value = value;
+
+                public string Value { get; }
+
+                public static Code From(string value) =>
+                    value.StartsWith("C-", StringComparison.Ordinal)
+                        ? new Code(value)
+                        : throw new ArgumentException("A code starts with C-.");
+
+                public bool Equals(Code? other) => other is not null && Value == other.Value;
+
+                public override bool Equals(object? obj) => Equals(obj as Code);
+
+                public override int GetHashCode() => Value.GetHashCode();
+            }
+
+            public sealed class Customer : IIdentified<Code>
+            {
+                private Code _id = null!;
+
+                private Customer() { }
+
+                public Code Id => _id;
+            }
+
+            public sealed class Order
+            {
+                private Guid _id;
+                private Reference<Customer, Code> _customer;
+
+                private Order() { }
+            }
+            """;
+
+        const string mappings = """
+            using System;
+            using Shop;
+            using Torpor.Conversion;
+            using Torpor.Mapping;
+
+            namespace Shop.Persistence;
+
+            public sealed class CodeConverter : IValueConverter<Code, string>
+            {
+                public static string ToProvider(Code value) => value.Value;
+
+                public static Code FromProvider(string value) => Code.From(value);
+            }
+
+            public sealed class CustomerMapping : ClassMapping<Customer>
+            {
+                public CustomerMapping()
+                {
+                    Table("customers");
+                    Id<Code>("_id").ConvertedBy<CodeConverter, string>();
+                }
+            }
+
+            public sealed class OrderMapping : ClassMapping<Order>
+            {
+                public OrderMapping()
+                {
+                    Table("orders");
+                    Id<Guid>("_id");
+                    ManyToOne<Customer, Code>("_customer");
+                }
+            }
+            """;
+
+        await Assert.That(Verify(domain, Documented, mappings)).IsEqualTo("");
+    }
+
+    [Test]
     public async Task TheDocumentedConstructorRefusesAKeyOnlyStateWithANullKey()
     {
         var image = GeneratorHarness.CompileDomainAssembly(TextDomain, Documented);
