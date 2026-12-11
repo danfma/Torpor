@@ -180,9 +180,19 @@ internal sealed class Session
         }
     }
 
-    /// <summary>Gets the session's tracker of an entity type, if one was made; for tests only.</summary>
-    internal EntityTracker<TEntity>? ExistingTrackerOf<TEntity>()
-        where TEntity : class => _trackers.ExistingFor<TEntity>();
+    /// <summary>
+    /// Gets what the session's tracker of an entity type holds; for tests only, the one test-only
+    /// seam of the session and its trackers (see <see cref="TrackerFootprint"/>).
+    /// </summary>
+    /// <typeparam name="TEntity">The entity type.</typeparam>
+    /// <returns>The tracker's footprint.</returns>
+    /// <exception cref="InvalidOperationException">The session made no tracker of the type.</exception>
+    internal TrackerFootprint FootprintOf<TEntity>()
+        where TEntity : class =>
+        _trackers.ExistingFor<TEntity>()?.Footprint
+        ?? throw new InvalidOperationException(
+            $"The session has no tracker of '{typeof(TEntity).FullName}'."
+        );
 
     public bool IsReadOnly<TEntity>(TEntity entity)
         where TEntity : class => TrackerOfTracked(entity).IsReadOnly(entity);

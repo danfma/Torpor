@@ -33,8 +33,8 @@ public sealed class ReadOnlySnapshotTests
         session.Delete(listed[1]);
         await session.Flush(api);
 
-        await Assert.That(TrackerOf<Folio>(session).SnapshotCapacity).IsEqualTo(0);
-        await Assert.That(TrackerOf<Leaf>(session).SnapshotCapacity).IsEqualTo(0);
+        await Assert.That(FootprintOf<Folio>(session).SnapshotCapacity).IsEqualTo(0);
+        await Assert.That(FootprintOf<Leaf>(session).SnapshotCapacity).IsEqualTo(0);
         await Assert.That(world.WritesTo("DELETE", "folios")).Count().IsEqualTo(1);
     }
 
@@ -77,12 +77,12 @@ public sealed class ReadOnlySnapshotTests
 
         session.Delete(unseen);
 
-        await Assert.That(TrackerOf<Folio>(session).SnapshotCapacity).IsEqualTo(0);
+        await Assert.That(FootprintOf<Folio>(session).SnapshotCapacity).IsEqualTo(0);
 
         session.Add(unseen);
 
         // Allocated when the entry became new, as Add allocates it: not by the flush that accepts it.
-        await Assert.That(TrackerOf<Folio>(session).SnapshotCapacity).IsGreaterThan(0);
+        await Assert.That(FootprintOf<Folio>(session).SnapshotCapacity).IsGreaterThan(0);
         await Assert.That(session.IsReadOnly(unseen)).IsFalse();
 
         await session.Flush(api);
@@ -91,6 +91,6 @@ public sealed class ReadOnlySnapshotTests
         await Assert.That(world.WritesTo("DELETE", "folios")).IsEmpty();
     }
 
-    private static EntityTracker<TEntity> TrackerOf<TEntity>(ISession session)
-        where TEntity : class => ((Session)session).ExistingTrackerOf<TEntity>()!;
+    private static TrackerFootprint FootprintOf<TEntity>(ISession session)
+        where TEntity : class => ((Session)session).FootprintOf<TEntity>();
 }

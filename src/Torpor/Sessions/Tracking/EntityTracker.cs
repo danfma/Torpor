@@ -101,17 +101,8 @@ internal abstract class EntityTracker : ICollectionOwnership
     /// <summary>Gets the entities this tracker tracks now (forgotten ones excluded), for the flush instrument (ADR-0028).</summary>
     public virtual int TrackedCount => 0;
 
-    /// <summary>
-    /// Gets the slots of the entry table, forgotten ones included until a compaction (ADR-0031,
-    /// Decision 6). Read by tests only, to see a compaction happen.
-    /// </summary>
-    public virtual int EntrySlots => 0;
-
-    /// <summary>
-    /// Gets the length of the snapshot array, 0 while no entry needed a snapshot (ADR-0032, Decision 2).
-    /// Read by tests only, to see that a type whose entries are all read-only never allocates it.
-    /// </summary>
-    public virtual int SnapshotCapacity => 0;
+    /// <summary>Gets what the entry table holds; read by tests only, through <see cref="TrackerFootprint"/>.</summary>
+    public virtual TrackerFootprint Footprint => default;
 
     /// <summary>
     /// Gets whether the entity type has a version the database generates (ADR-0016), so a flush that
@@ -769,9 +760,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
 
     public override int TrackedCount => _entries.TrackedCount;
 
-    public override int EntrySlots => _entries.Count;
-
-    public override int SnapshotCapacity => _entries.SnapshotCapacity;
+    public override TrackerFootprint Footprint => new(_entries.Count, _entries.SnapshotCapacity);
 
     public override bool HasGeneratedVersion => _isVersionGenerated;
 

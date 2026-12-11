@@ -44,7 +44,7 @@ public sealed class ImmutableEntitiesTests
 
         await Assert.That(world.WritesTo("UPDATE", "notices")).IsEmpty();
         await Assert.That(log).IsEmpty();
-        await Assert.That(TrackerOf<Notice>(session).SnapshotCapacity).IsEqualTo(0);
+        await Assert.That(FootprintOf<Notice>(session).SnapshotCapacity).IsEqualTo(0);
     }
 
     [Test]
@@ -86,7 +86,7 @@ public sealed class ImmutableEntitiesTests
         await Assert.That(await session.Get<Notice, int>(api, 1)).IsSameReferenceAs(byGet);
         await Assert.That(session.IsReadOnly(byGet!)).IsTrue();
         await Assert.That(log).IsEmpty();
-        await Assert.That(TrackerOf<Notice>(session).SnapshotCapacity).IsEqualTo(0);
+        await Assert.That(FootprintOf<Notice>(session).SnapshotCapacity).IsEqualTo(0);
     }
 
     [Test]
@@ -158,7 +158,7 @@ public sealed class ImmutableEntitiesTests
         await Assert.That(world.WritesTo("INSERT", "notices")).Count().IsEqualTo(1);
         await Assert.That(world.WritesTo("DELETE", "notices")).IsEmpty();
         await Assert.That(session.IsReadOnly(notice)).IsTrue();
-        await Assert.That(TrackerOf<Notice>(session).SnapshotCapacity).IsEqualTo(0);
+        await Assert.That(FootprintOf<Notice>(session).SnapshotCapacity).IsEqualTo(0);
     }
 
     [Test]
@@ -240,6 +240,6 @@ public sealed class ImmutableEntitiesTests
         await Assert.That(world.Writes).IsEmpty();
     }
 
-    private static EntityTracker<TEntity> TrackerOf<TEntity>(ISession session)
-        where TEntity : class => ((Session)session).ExistingTrackerOf<TEntity>()!;
+    private static TrackerFootprint FootprintOf<TEntity>(ISession session)
+        where TEntity : class => ((Session)session).FootprintOf<TEntity>();
 }

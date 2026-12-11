@@ -136,9 +136,9 @@ public sealed class ReadOnlyEvictionTests
             folios[id - 1] = (await session.Get<Folio, int>(api, id))!;
         }
 
-        var tracker = ((Session)session).ExistingTrackerOf<Folio>()!;
+        var concrete = (Session)session;
 
-        await Assert.That(tracker.EntrySlots).IsEqualTo(24);
+        await Assert.That(concrete.FootprintOf<Folio>().EntrySlots).IsEqualTo(24);
 
         // 18 of 24 forgotten: at least 16 and half of the entries, so the table compacts.
         foreach (var folio in folios.Take(18))
@@ -148,7 +148,7 @@ public sealed class ReadOnlyEvictionTests
 
         // The 16th eviction left 16 of 24 forgotten and compacted the table to 8 slots; the last two
         // are forgotten in place, below the threshold.
-        await Assert.That(tracker.EntrySlots).IsEqualTo(8);
+        await Assert.That(concrete.FootprintOf<Folio>().EntrySlots).IsEqualTo(8);
 
         var live = folios.Skip(18).ToArray();
 
