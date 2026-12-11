@@ -199,8 +199,14 @@ located on the declarator of an instance field that an accepted `ClassMapping<TE
 same compilation maps.
 
 `MappingReader` decides which fields those are, in a field-use read (`ReadPurpose.FieldUse`): the
-generator's read of the same mapping, after generation, which skips TORP0012 only (the generated
-types exist by then) and records the field symbols it resolves:
+generator's read of the same mapping, run after generation, which records the field symbols it
+resolves. Its one difference is TORP0012: the generator's own types exist by then, so a type counts
+as a conflict only when it is declared outside the generator's output, which the driver places at
+`<base>/Torpor.Generators/Torpor.Generators.MappingGenerator/<hint name>`. The reads of all the
+compilation's mappings are then resolved against each other exactly as the pipeline resolves them
+(ADR-0008, Decision 1): a reference to an unmapped or rejected target (TORP0028), a missing or
+refused reference type (TORP0068), a cycle, and every other refusal of that step leave the mapping
+without generated code, so its fields count for nothing. The forms and their fields:
 
 - `Field`, `Id`, `Version` and `TenantId` by name: the field on the entity, or on the base that
   `DeclaredOn<TBase>` names. `Property` and the property forms: the auto-property's backing field,
@@ -215,8 +221,10 @@ types exist by then) and records the field symbols it resolves:
 
 The field must have the type the generated accessor declares, nullable annotations aside.
 Unmapped and static fields, other types, unresolved or half-typed calls and every mapping the
-generator refuses (a blocking diagnostic, or a class its syntactic filter does not read, such as a
-base not named `…ClassMapping`) suppress nothing.
+generator refuses (a blocking diagnostic of the reader or of the resolution, or a class its
+syntactic filter does not read, such as a base not named `…ClassMapping`) suppress nothing. One
+limit: the suppressor reads every tree of the compilation, so a mapping declared in another source
+generator's output, which Torpor's generator never sees, would count; no known generator emits one.
 
 | Suppression id | Diagnostic | Justification message |
 |---|---|---|
@@ -227,10 +235,13 @@ base not named `…ClassMapping`) suppress nothing.
 | TORPS0005 | IDE0052 | Torpor persistence reads this mapped field through a generated accessor. |
 | TORPS0006 | CS0414 | Torpor persistence reads this mapped field through a generated accessor. |
 
-The suppressor costs nothing until a supported diagnostic sits on an instance field. Then it reads
-the compilation's mappings once: the candidates are the top-level classes the mapping pipeline's
-own syntactic filter accepts, no member body is entered, and the result is cached per compilation
-(a cancelled read caches nothing).
+The suppressor does nothing until a supported diagnostic sits on an instance field's name, and a
+compilation that does not reference `ClassMapping<TEntity>` stops there. In a build that trigger
+depends on the code; in the IDE it is almost always met, since IDE0044 is reported (at Info) on
+any private field that is never written. In practice the cost is therefore one full,
+non-incremental read and resolution of the compilation's mappings per compilation version: the
+candidates are the top-level classes the mapping pipeline's own syntactic filter accepts, no member
+body is entered, and the result is cached per compilation (a cancelled read caches nothing).
 
 Roslyn suppressors see one compilation. They cannot change diagnostics from an already-built
 referenced project, or inspect a future project that references the current one. Installing the
@@ -257,9 +268,10 @@ The suppressor adds no runtime reflection or AOT code. It does not infer mapping
 naming conventions. `tests/Torpor.Generators.Tests` (`MappedFieldSuppressorTests`) runs the
 generator, then the suppressor with the IDE's real code-style analyzers
 (`Microsoft.CodeAnalysis.CSharp.CodeStyle` at the generator's Roslyn version), every field-use
-diagnostic enforced as an error: mapped and unmapped fields; each supported diagnostic; every DSL
-form above; declaring-type and type mismatches; refused, nested and half-typed mappings; and the
-two-project layout (Core with the analyzer and no mapping keeps its errors; the mapping in
+diagnostic enforced as an error: mapped and unmapped fields; each supported diagnostic, with the
+fields declared apart and in one declaration; every DSL form above; declaring-type and type
+mismatches; refused, nested and half-typed mappings, mappings refused at resolution (TORP0028, a
+rejected target, TORP0068) and for a type conflict (TORP0012); and the two-project layout (Core with the analyzer and no mapping keeps its errors; the mapping in
 Infrastructure suppresses nothing). The real analyzers report every one of these diagnostics on
 the field's identifier, also in a declaration of several fields. An SDK build of a consumer with
 `EnforceCodeStyleInBuild` was not run; it loads the SDK's own copy of the same analyzers.
