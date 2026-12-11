@@ -114,7 +114,9 @@ internal sealed record EntityMap(
                     member.FieldName,
                     member.Reference!.TargetIdentity,
                     member.Columns[0].ColumnName,
-                    member.Reference.States,
+                    member.Reference.IsKeyOnly,
+                    member.Reference.TargetType,
+                    member.Reference.IdType,
                     member.Reference.IsNullable ? member.FieldType : member.Reference.IdType
                 ))
             ),
@@ -125,7 +127,8 @@ internal sealed record EntityMap(
                 Collections
                     .Where(collection => collection.IsKeyOwning)
                     .Select(collection => collection.ChildIdentity)
-            )
+            ),
+            QualifiedPersistenceType
         );
 
     /// <summary>What the per-assembly registry needs to register this mapping.</summary>
@@ -291,7 +294,6 @@ internal sealed record MemberMap(
             [
                 Name + GeneratedCodeNames.ReferenceKey,
                 Name + GeneratedCodeNames.ReferenceTargetId,
-                Name + GeneratedCodeNames.ReferenceProbeTarget,
                 Name + GeneratedCodeNames.ReferenceReadKey,
                 Name + GeneratedCodeNames.ReferenceWriteTarget,
             ]
@@ -319,8 +321,10 @@ internal sealed record MemberMap(
 /// <summary>
 /// A many-to-one reference of a mapping, as the reader found it: its <see cref="Index"/> among the
 /// mapping's references, the target and its identifier type (identities compare CLR types, display
-/// strings are for messages), whether it is nullable, and the names of the reference type the field
-/// holds and its states (ADR-0022). <see cref="Call"/> locates the diagnostics of the resolution (TORP0028, TORP0029,
+/// strings are for messages), whether it is nullable, whether the member holds only the key
+/// (<c>.KeyOnly()</c>, ADR-0022), and, for a full reference, what the reader recorded of the target and
+/// the key (<see cref="Facts"/>) and, once the resolution closed the domain's reference type over them,
+/// the names of that type and its states (<see cref="States"/>). <see cref="Call"/> locates the diagnostics of the resolution (TORP0028, TORP0029,
 /// TORP0031); <see cref="TargetId"/> is what that resolution learns of the target's identifier field. The index is the position of the reference in declaration order, and the one place
 /// that order lives: the edge of the persistence's associations and the descriptor of the
 /// association both follow it.
@@ -336,15 +340,14 @@ internal sealed record ReferenceMap(
     bool IdIsValueType,
     bool IsNullable,
     bool TargetIsPublic,
-    ReferenceStates? States,
+    bool IsKeyOnly,
+    ReferenceFacts? Facts,
     SourceSpan? Call,
+    ReferenceStates? States = null,
     TargetIdAccessor? TargetId = null,
-    MemberMap? TargetTenant = null
-)
-{
-    /// <summary>Whether the member holds only the key (<c>.KeyOnly()</c>, ADR-0022): it has no reference type and no states.</summary>
-    public bool IsKeyOnly => States is null;
-}
+    MemberMap? TargetTenant = null,
+    string? TargetPersistence = null
+);
 
 /// <summary>
 /// The domain's reference type closed over one association, as generated code names it (ADR-0022,
@@ -387,7 +390,8 @@ internal sealed record ReferenceTarget(
     bool IsTenantScoped = false,
     MemberMap? Tenant = null,
     EquatableArray<string> ColumnNames = default,
-    EquatableArray<string> KeyedChildren = default
+    EquatableArray<string> KeyedChildren = default,
+    string? Persistence = null
 );
 
 /// <summary>
@@ -399,7 +403,9 @@ internal sealed record BackReferenceTarget(
     string FieldName,
     string TargetIdentity,
     string ColumnName,
-    ReferenceStates? States,
+    bool IsKeyOnly,
+    string TargetType,
+    string IdType,
     string KeyFieldType
 );
 
@@ -451,7 +457,7 @@ internal sealed record CollectionMap(
                 Name,
                 Name + GeneratedCodeNames.CollectionInverse,
                 Name + GeneratedCodeNames.CollectionBackReference,
-                Name + GeneratedCodeNames.CollectionAdoption,
+                Name + GeneratedCodeNames.CollectionOwnerWrite,
             ];
 }
 

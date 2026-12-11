@@ -4,6 +4,7 @@ using System.Data;
 using System.Data.Common;
 using System.Threading;
 using System.Threading.Tasks;
+using Torpor.Sessions.Loading;
 using Torpor.Sessions.Tracking;
 using Torpor.Sql.Binding;
 
@@ -15,7 +16,7 @@ namespace Torpor.Sessions.Queries;
 /// path as a native query, so every row joins the identity map as ADR-0006, Decision 9 says. It never
 /// flushes, and it stages into the call's staging, which the caller publishes once every key resolved.
 /// </summary>
-internal sealed class ReferenceTargetsReader
+internal sealed class ReferenceTargetsReader : IReferenceTargets
 {
     private readonly UnflushedOrigin _origin;
     private readonly EntityTrackers _trackers;
@@ -33,13 +34,6 @@ internal sealed class ReferenceTargetsReader
         _origin = new UnflushedOrigin(session);
         _trackers = trackers;
         _binder = binder;
-    }
-
-    /// <summary>Throws what any load throws first: an unusable session, or a statement that is reading.</summary>
-    public void ThrowIfCannotLoad()
-    {
-        _origin.ThrowIfUnusable();
-        _origin.Connection.Guard.ThrowIfReading();
     }
 
     /// <summary>Reads the targets of <paramref name="keys"/> in one statement.</summary>

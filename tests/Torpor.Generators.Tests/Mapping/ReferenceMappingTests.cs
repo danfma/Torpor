@@ -257,6 +257,24 @@ public sealed class ReferenceMappingTests
     }
 
     [Test]
+    public async Task TheProbeRunsOncePerReferenceTypeAndMappingAndBuildsItsTargetThroughTheTargetsPersistence()
+    {
+        var source = Persistence(Mappings, OrderMapping, "OrderPersistence");
+
+        // _customer and _referrer are both Reference<Customer, CustomerId>: one probe, on the first.
+        await Assert.That(Count(source, "ProbeReference(problems, ")).IsEqualTo(1);
+        await Assert.That(source).DoesNotContain("ProbeTarget");
+
+        var customer = Persistence(Mappings, OrderMapping, "CustomerPersistence");
+
+        await Assert
+            .That(customer)
+            .Contains(
+                "internal static global::Shop.Customer InstantiateForProbe() => Accessors.Instantiate();"
+            );
+    }
+
+    [Test]
     public async Task VerifyProbesEachReferenceTypeWithABuiltTargetAndKey()
     {
         var source = Persistence(Mappings, OrderMapping, "OrderPersistence");
@@ -264,7 +282,11 @@ public sealed class ReferenceMappingTests
         await Assert
             .That(source)
             .Contains("ProbeReference(problems, \"reference type of field _customer");
-        await Assert.That(source).Contains("target = Accessors.CustomerProbeTarget();");
+        await Assert
+            .That(source)
+            .Contains(
+                "target = global::Shop.Persistence.CustomerPersistence.InstantiateForProbe();"
+            );
 
         // A value-type key is default: no converter runs, so a value object that validates is not invoked.
         await Assert.That(source).Contains("key = default(global::Shop.CustomerId);");

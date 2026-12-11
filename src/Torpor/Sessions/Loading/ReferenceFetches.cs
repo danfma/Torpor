@@ -4,24 +4,19 @@ using Torpor.Sessions.Associations;
 namespace Torpor.Sessions.Loading;
 
 /// <summary>
-/// Closes the identifier type of a reference for a query's fetch (ADR-0022, Decision 4): the same
-/// one generic hop as <see cref="ReferenceInitializers{TOwner, TWanted}"/>, to a
-/// <see cref="ReferenceFetch{TEntity, TTarget, TId}"/>.
+/// Closes the identifier type of a reference (ADR-0022, Decision 4): the one generic hop from the
+/// descriptor to <see cref="ReferenceFetch{TEntity, TTarget, TId}"/>, a generic virtual call on an
+/// object generated code created with closed types, which Native AOT compiles ahead of time. The
+/// catalog checked at build that the field belongs to the entity and target of its edge.
 /// </summary>
-internal sealed class ReferenceFetches<TOwner, TWanted>(InitializationScope scope)
+internal sealed class ReferenceFetches(AssociationLoadScope scope)
     : IReferenceFieldVisitor<FetchedAssociation>
-    where TOwner : class
-    where TWanted : class
 {
     public FetchedAssociation Visit<TEntity, TTarget, TId>(
         ReferenceField<TEntity, TTarget, TId> field
     )
         where TEntity : class
         where TTarget : class
-        where TId : notnull, IEquatable<TId>
-    {
-        ReferenceFieldGuard.EnsureOf<TEntity, TTarget, TOwner, TWanted>();
-
-        return new ReferenceFetch<TEntity, TTarget, TId>(field, scope);
-    }
+        where TId : notnull, IEquatable<TId> =>
+        new ReferenceFetch<TEntity, TTarget, TId>(field, scope);
 }

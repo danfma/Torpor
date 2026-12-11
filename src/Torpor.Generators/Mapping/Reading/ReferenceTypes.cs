@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using Microsoft.CodeAnalysis;
+using Torpor.Generators.Pipeline;
 
 namespace Torpor.Generators.Mapping.Reading;
 
@@ -30,7 +31,7 @@ internal static class ReferenceTypes
     private const int KeyOrdinal = 1;
 
     /// <summary>The declaration of the compilation's assembly: none, refused with its reason, or accepted.</summary>
-    public static ReferenceTypeDeclaration Find(Compilation compilation)
+    public static ReferenceTypeModel Find(Compilation compilation)
     {
         var attribute = compilation
             .Assembly.GetAttributes()
@@ -40,7 +41,7 @@ internal static class ReferenceTypes
 
         if (attribute is null)
         {
-            return ReferenceTypeDeclaration.None;
+            return ReferenceTypeModel.None;
         }
 
         if (
@@ -48,7 +49,8 @@ internal static class ReferenceTypes
             || attribute.ConstructorArguments[0].Value is not INamedTypeSymbol named
         )
         {
-            return ReferenceTypeDeclaration.Refused(
+            return Refused(
+                attribute,
                 "the declared type",
                 "the attribute does not name a type that can be read: pass typeof(Reference<,>)"
             );
@@ -56,14 +58,14 @@ internal static class ReferenceTypes
 
         if (named is IErrorTypeSymbol error)
         {
-            return Unresolved(error);
+            return Unresolved(attribute, error);
         }
 
         var display = TypeDisplay.Readable(named.OriginalDefinition);
 
         return NamedProblem(compilation, named, display) is { } problem
-            ? ReferenceTypeDeclaration.Refused(display, problem)
-            : Accept(named.OriginalDefinition, display);
+            ? Refused(attribute, display, problem)
+            : Accept(attribute, named.OriginalDefinition, display);
     }
 
     /// <summary>
@@ -71,7 +73,7 @@ internal static class ReferenceTypes
     /// assembly (an internal type of the domain without <c>InternalsVisibleTo</c>), else a type that
     /// is not there.
     /// </summary>
-    private static ReferenceTypeDeclaration Unresolved(IErrorTypeSymbol error)
+    private static ReferenceTypeModel Unresolved(AttributeData attribute, IErrorTypeSymbol error)
     {
         var candidate = error.CandidateSymbols.OfType<INamedTypeSymbol>().FirstOrDefault();
 
@@ -79,43 +81,31 @@ internal static class ReferenceTypes
         {
             var display = TypeDisplay.Readable(candidate.OriginalDefinition);
 
-            return ReferenceTypeDeclaration.Refused(
+            return Refused(
+                attribute,
                 display,
                 $"rule 0: '{display}' is not accessible from this assembly; make it public, or internal with InternalsVisibleTo"
             );
         }
 
-        return ReferenceTypeDeclaration.Refused(
+        return Refused(
+            attribute,
             "the declared type",
             $"the attribute names '{error.Name}', which cannot be found: pass typeof(Reference<,>) of a type the assembly can see"
         );
     }
 
-    /// <summary>
-    /// Rule 4 (ADR-0022): the definition closed over <paramref name="target"/> and
-    /// <paramref name="key"/> satisfies its constraints; the first one it breaks, or <see langword="null"/>.
-    /// </summary>
-    public static string? ConstraintProblem(
-        INamedTypeSymbol definition,
-        ITypeSymbol target,
-        ITypeSymbol key
-    )
-    {
-        var arguments = new[] { target, key };
+    private static ReferenceTypeModel Refused(
+        AttributeData attribute,
+        string display,
+        string problem
+    ) => new(true, display, problem, null, DeclarationOf(attribute));
 
-        for (var ordinal = 0; ordinal < Arity; ordinal++)
-        {
-            var parameter = definition.TypeParameters[ordinal];
-            var argument = arguments[ordinal];
-
-            if (BrokenConstraint(parameter, argument, arguments) is { } broken)
-            {
-                return $"'{TypeDisplay.Readable(argument)}' {broken}";
-            }
-        }
-
-        return null;
-    }
+    /// <summary>Where the attribute is applied, for the diagnostics about the type itself.</summary>
+    private static SourceSpan? DeclarationOf(AttributeData attribute) =>
+        attribute.ApplicationSyntaxReference?.GetSyntax() is { } syntax
+            ? SourceSpan.Of(syntax)
+            : null;
 
     /// <summary>The first rule (0 to 3) the declared type fails, with what was found; <see langword="null"/> when it has the shape.</summary>
     private static string? NamedProblem(
@@ -130,35 +120,50 @@ internal static class ReferenceTypes
             ?? KindProblem(named, definition, display);
     }
 
-    private static ReferenceTypeDeclaration Accept(INamedTypeSymbol definition, string display)
+    private static ReferenceTypeModel Accept(
+        AttributeData attribute,
+        INamedTypeSymbol definition,
+        string display
+    )
     {
         if (ConstructorProblem(definition, display, out var states) is { } problem)
         {
-            return ReferenceTypeDeclaration.Refused(display, problem);
+            return Refused(attribute, display, problem);
         }
 
         if (MemberProblem(definition, display, states) is { } missing)
         {
-            return ReferenceTypeDeclaration.Refused(display, missing);
+            return Refused(attribute, display, missing);
         }
 
         var isUnion = definition
             .GetAttributes()
-            .Any(attribute => attribute.AttributeClass?.ToDisplayString() == UnionAttributeName);
+            .Any(applied => applied.AttributeClass?.ToDisplayString() == UnionAttributeName);
 
-        return ReferenceTypeDeclaration.Accepted(
-            display,
-            new ReferenceTypeShape(
-                definition,
-                states.Loaded.Definition,
-                states.Loaded.Property,
-                states.Unloaded.Definition,
-                states.Unloaded.Property,
-                isUnion,
-                states.Loaded.IsNullable && states.Unloaded.IsNullable
-            )
+        var shape = new ReferenceTypeShapeModel(
+            TypeDisplay.Open(definition),
+            TypeDisplay.Open(states.Loaded.Definition),
+            states.Loaded.Property,
+            TypeDisplay.Open(states.Unloaded.Definition),
+            states.Unloaded.Property,
+            isUnion,
+            states.Loaded.IsNullable && states.Unloaded.IsNullable,
+            definition.TypeParameters[TargetOrdinal].Name,
+            definition.TypeParameters[KeyOrdinal].Name,
+            ConstraintsOf(definition.TypeParameters[TargetOrdinal]),
+            ConstraintsOf(definition.TypeParameters[KeyOrdinal])
         );
+
+        return new ReferenceTypeModel(true, display, null, shape, DeclarationOf(attribute));
     }
+
+    private static ParameterConstraints ConstraintsOf(ITypeParameterSymbol parameter) =>
+        new(
+            parameter.Name,
+            parameter.HasReferenceTypeConstraint,
+            parameter.HasValueTypeConstraint || parameter.HasUnmanagedTypeConstraint,
+            EquatableArray.From(parameter.ConstraintTypes.Select(TypeDisplay.Identity))
+        );
 
     private static string? AccessProblem(
         Compilation compilation,
@@ -416,80 +421,6 @@ internal static class ReferenceTypes
 
         return type;
     }
-
-    private static string? BrokenConstraint(
-        ITypeParameterSymbol parameter,
-        ITypeSymbol argument,
-        IReadOnlyList<ITypeSymbol> arguments
-    )
-    {
-        if (parameter.HasReferenceTypeConstraint && !argument.IsReferenceType)
-        {
-            return $"is not a reference type, which the constraint 'where {parameter.Name} : class' requires";
-        }
-
-        if (
-            (parameter.HasValueTypeConstraint || parameter.HasUnmanagedTypeConstraint)
-            && !argument.IsValueType
-        )
-        {
-            return $"is not a value type, which the constraint 'where {parameter.Name} : struct' requires";
-        }
-
-        foreach (var constraint in parameter.ConstraintTypes)
-        {
-            var required = Substitute(constraint, arguments);
-
-            if (!Satisfies(argument, required))
-            {
-                return $"does not satisfy the constraint 'where {parameter.Name} : {TypeDisplay.Readable(required)}'";
-            }
-        }
-
-        return null;
-    }
-
-    /// <summary>
-    /// Whether the argument is the required type or implements, or derives from, it: what a constraint
-    /// type asks. Metadata only, so it needs no conversion classifier.
-    /// </summary>
-    private static bool Satisfies(ITypeSymbol argument, ITypeSymbol required)
-    {
-        if (SymbolEqualityComparer.Default.Equals(argument, required))
-        {
-            return true;
-        }
-
-        if (required.TypeKind == TypeKind.Interface)
-        {
-            return argument.AllInterfaces.Any(@interface =>
-                SymbolEqualityComparer.Default.Equals(@interface, required)
-            );
-        }
-
-        for (var current = argument.BaseType; current is not null; current = current.BaseType)
-        {
-            if (SymbolEqualityComparer.Default.Equals(current, required))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    /// <summary>The constraint type with the definition's type parameters replaced by the arguments of the closure.</summary>
-    private static ITypeSymbol Substitute(ITypeSymbol type, IReadOnlyList<ITypeSymbol> arguments) =>
-        type switch
-        {
-            ITypeParameterSymbol { Ordinal: var ordinal, TypeParameterKind: TypeParameterKind.Type }
-                when ordinal < arguments.Count => arguments[ordinal],
-            INamedTypeSymbol { IsGenericType: true } generic =>
-                generic.OriginalDefinition.Construct([
-                    .. generic.TypeArguments.Select(argument => Substitute(argument, arguments)),
-                ]),
-            _ => type,
-        };
 
     private sealed record State(
         int Ordinal,

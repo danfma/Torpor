@@ -127,20 +127,20 @@ public sealed class OneToManyMappingTests
             .That(source)
             .Contains(
                 "new global::Torpor.Sessions.Associations.OneToManyEdge[] { "
-                    + "new global::Torpor.Sessions.Associations.OneToManyEdge(typeof(global::Shop.Book), \"shelf_id\", (global::Torpor.Mapping.Cascade)7, \"_books\", global::Torpor.Sessions.Associations.BatchSize.One, global::Torpor.Sessions.Associations.CollectionFieldReader.For<global::Shop.Shelf, global::Shop.Book>(static entity => Accessors.Books(entity), static (child, owner) => Accessors.BooksAdopt(child, owner))), "
-                    + "new global::Torpor.Sessions.Associations.OneToManyEdge(typeof(global::Shop.Note), \"shelf_ref\", (global::Torpor.Mapping.Cascade)0, \"_notes\", global::Torpor.Sessions.Associations.BatchSize.One, global::Torpor.Sessions.Associations.CollectionFieldReader.For<global::Shop.Shelf, global::Shop.Note>(static entity => Accessors.Notes(entity), static (child, owner) => Accessors.NotesAdopt(child, owner))) });"
+                    + "new global::Torpor.Sessions.Associations.OneToManyEdge(typeof(global::Shop.Book), \"shelf_id\", (global::Torpor.Mapping.Cascade)7, \"_books\", global::Torpor.Sessions.Associations.BatchSize.One, global::Torpor.Sessions.Associations.CollectionFieldReader.For<global::Shop.Shelf, global::Shop.Book>(static entity => Accessors.Books(entity)), OwnerReference: global::Torpor.Sessions.Associations.OwnerReference.For<global::Shop.Shelf, global::Shop.Book>(Accessors.BooksWriteOwner)), "
+                    + "new global::Torpor.Sessions.Associations.OneToManyEdge(typeof(global::Shop.Note), \"shelf_ref\", (global::Torpor.Mapping.Cascade)0, \"_notes\", global::Torpor.Sessions.Associations.BatchSize.One, global::Torpor.Sessions.Associations.CollectionFieldReader.For<global::Shop.Shelf, global::Shop.Note>(static entity => Accessors.Notes(entity)), OwnerReference: global::Torpor.Sessions.Associations.OwnerReference.For<global::Shop.Shelf, global::Shop.Note>(Accessors.NotesWriteOwner)) });"
             );
     }
 
     [Test]
-    public async Task AChildWhoseReferenceHoldsOnlyTheOwnersKeyIsGivenTheOwnerAsLoaded()
+    public async Task AChildWhoseReferenceHoldsOnlyTheOwnersKeyGetsTheOwnerWrittenAsLoaded()
     {
         var source = Persistence(ShelfMapping, OtherMappings, "ShelfPersistence");
 
         await Assert
             .That(source)
             .Contains(
-                "public static void BooksAdopt(global::Shop.Book child, global::Shop.Shelf owner)"
+                "public static void BooksWriteOwner(global::Shop.Book child, global::Shop.Shelf owner)"
             );
 
         await Assert

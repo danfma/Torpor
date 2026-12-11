@@ -33,14 +33,24 @@ public sealed class TenantAssociationTests
     }
 
     [Test]
-    public async Task InitializingAReferenceCannotLoadATargetOfAnotherTenantAndSaysSo()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task InitializingAReferenceCannotLoadATargetOfAnotherTenantAndSaysSo(
+        bool asynchronous
+    )
     {
         var database = new TenantRows();
         using var session = database.Factory.OpenSession(TenantIdentifier.From(Tenant));
         var item = session.Get<TenantItem, int>(3)!;
 
         await Assert
-            .That(() => session.Initialize(item, TenantItemAssociations.Basket))
+            .That(async () =>
+            {
+                if (asynchronous)
+                    await session.InitializeAsync(item, TenantItemAssociations.Basket);
+                else
+                    session.Initialize(item, TenantItemAssociations.Basket);
+            })
             .ThrowsExactly<ObjectNotFoundException>()
             .WithMessageContaining("is visible to this session")
             .And.WithMessageContaining(Tenant.ToString());

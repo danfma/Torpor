@@ -520,6 +520,11 @@ internal abstract class EntityTracker<TEntity, TId> : EntityTracker<TEntity>
     /// </returns>
     public abstract bool TryFind(TId id, out TEntity? entity);
 
+    /// <summary>Reads the identifier of an entity as its type, without boxing it.</summary>
+    /// <param name="entity">The entity.</param>
+    /// <returns>Its mapped identifier.</returns>
+    public abstract TId IdOf(TEntity entity);
+
     /// <summary>Writes the statement and key parameters that load one row into a command.</summary>
     /// <param name="id">The identifier.</param>
     /// <param name="command">A new command with no parameters.</param>
@@ -1115,6 +1120,8 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
         TryFindTracked(entity, out var index) ? _links.OwnerOf(index) : null;
 
     public override object IdentifierOf(TEntity entity) => TPersistence.IdOf(entity);
+
+    public override TId IdOf(TEntity entity) => TPersistence.IdOf(entity);
 
     public override bool WasDeletedUnseen(TEntity entity) =>
         TryFindTracked(entity, out var index) && _entries.IsUnseen(index);

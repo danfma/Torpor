@@ -37,12 +37,10 @@ internal sealed class MappingReader
     private readonly List<CollectionMap> _collections = [];
     private readonly List<string> _tables = [];
     private readonly HashSet<string> _diagnosedVersions = [];
-    private readonly HashSet<string> _diagnosedReferenceTypes = [];
 
     private ITypeSymbol? _idType;
     private string? _schema;
     private bool _schemaDeclared;
-    private ReferenceTypeDeclaration? _referenceType;
     private int _blockingCount;
 
     private MappingReader(
@@ -557,17 +555,11 @@ internal sealed class MappingReader
         var settings = ReadModifiers(modifiers, written, allowDeclaredOn: false, root.Call);
 
         var isKeyOnly = modifiers.Any(modifier => modifier.Method.Name == TorporNames.KeyOnly);
-        var states = isKeyOnly ? null : StatesOf(root.Call, written.Name, target, id);
-
-        if (!isKeyOnly && states is null)
-        {
-            return;
-        }
 
         var isNullable = target.NullableAnnotation != NullableAnnotation.NotAnnotated;
         var columnName = settings.Column ?? ColumnNaming.ColumnName(written.Name) + "_id";
         var key = KeyColumnOf(written, id, isNullable, columnName);
-        var reference = ReferenceOf(root, target, id, isNullable, states);
+        var reference = ReferenceOf(root, target, id, isNullable, isKeyOnly);
 
         _members.Add(ReferenceMember(written, key, reference));
     }
@@ -846,7 +838,7 @@ internal sealed class MappingReader
         ITypeSymbol target,
         ITypeSymbol id,
         bool isNullable,
-        ReferenceStates? states
+        bool isKeyOnly
     )
     {
         var notNull = target.WithNullableAnnotation(NullableAnnotation.NotAnnotated);
@@ -862,7 +854,8 @@ internal sealed class MappingReader
             id.IsValueType,
             isNullable,
             PublicType(notNull),
-            states,
+            isKeyOnly,
+            isKeyOnly ? null : new ReferenceFacts(FactsOf(notNull), FactsOf(id)),
             SourceSpan.Of(root.Call)
         );
     }
@@ -885,88 +878,24 @@ internal sealed class MappingReader
         );
 
     /// <summary>
-    /// The domain's reference type closed over the association (ADR-0022, Decision 2): TORP0068 when
-    /// the assembly names none, TORP0069 (once per mapping) when it does not have the shape, TORP0071
-    /// (once per mapping) when its states are not nullable, TORP0070 when it cannot be closed over
-    /// this target and key. <see langword="null"/> when reported.
+    /// What the constraints of the domain's reference type need to know of a type, recorded as strings
+    /// (ADR-0022, Decision 2): the resolution decides them against the reference type of the assembly,
+    /// which the reader never looks at, so an edit of that declaration re-runs the resolution alone.
     /// </summary>
-    private ReferenceStates? StatesOf(
-        InvocationExpressionSyntax call,
-        string member,
-        ITypeSymbol target,
-        ITypeSymbol id
-    )
+    private static TypeFacts FactsOf(ITypeSymbol type)
     {
-        var declaration = ReferenceTypeDeclared();
+        var implemented = type.AllInterfaces.Select(TypeDisplay.Identity).ToList();
 
-        if (!declaration.IsDeclared)
+        for (var current = type.BaseType; current is not null; current = current.BaseType)
         {
-            Report(MappingDiagnostics.ReferenceTypeNotDeclared, call, member);
-
-            return null;
+            implemented.Add(TypeDisplay.Identity(current));
         }
 
-        if (declaration.Shape is not { } shape)
-        {
-            ReportOnce(
-                MappingDiagnostics.ReferenceTypeShape,
-                call,
-                declaration.Display,
-                declaration.Problem!
-            );
-
-            return null;
-        }
-
-        if (shape is { IsUnion: true, StatesAreNullable: false })
-        {
-            ReportOnce(MappingDiagnostics.ReferenceTypeNullability, call, declaration.Display);
-        }
-
-        var notNull = target.WithNullableAnnotation(NullableAnnotation.NotAnnotated);
-
-        if (ReferenceTypes.ConstraintProblem(shape.Definition, notNull, id) is { } problem)
-        {
-            Report(
-                MappingDiagnostics.ReferenceTypeConstraint,
-                call,
-                declaration.Display,
-                TypeDisplay.Readable(notNull),
-                TypeDisplay.Readable(id),
-                member,
-                problem
-            );
-
-            return null;
-        }
-
-        return new ReferenceStates(
-            TypeDisplay.Qualified(shape.Definition.Construct(notNull, id)),
-            TypeDisplay.Qualified(shape.Loaded.Construct(notNull)),
-            shape.LoadedProperty,
-            TypeDisplay.Qualified(shape.Unloaded.Construct(id)),
-            shape.UnloadedProperty
+        return new TypeFacts(
+            TypeDisplay.Identity(type),
+            type.IsValueType,
+            EquatableArray.From(implemented)
         );
-    }
-
-    /// <summary>The reference type the assembly declares, read once per mapping, however many references it has.</summary>
-    private ReferenceTypeDeclaration ReferenceTypeDeclared() =>
-        _referenceType ??= ReferenceTypes.Find(_model.Compilation);
-
-    /// <summary>
-    /// Reports a diagnostic about the reference type itself on the first reference that meets it:
-    /// the same fault on every <c>ManyToOne</c> of a mapping would say it again, not more.
-    /// </summary>
-    private void ReportOnce(
-        DiagnosticDescriptor descriptor,
-        SyntaxNode node,
-        params string[] arguments
-    )
-    {
-        if (_diagnosedReferenceTypes.Add(descriptor.Id))
-        {
-            Report(descriptor, node, arguments);
-        }
     }
 
     private void AddComponent(DslCall root)

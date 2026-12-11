@@ -61,8 +61,8 @@ internal static class GeneratedCodeNames
     /// <summary>Suffix of the accessor that writes a loaded target into a reference, which the reference's field hands to the session.</summary>
     public const string ReferenceWriteTarget = "WriteTarget";
 
-    /// <summary>Suffix of the accessor of the constructor of a reference's target, which the startup probe of the reference type calls.</summary>
-    public const string ReferenceProbeTarget = "ProbeTarget";
+    /// <summary>The method of a persistence that builds a new instance of its entity for the startup probe of a reference type that targets it.</summary>
+    public const string ProbeInstance = "InstantiateForProbe";
 
     /// <summary>Helper of <c>Verify()</c> that checks the shape of one reference type.</summary>
     public const string ProbeReference = "ProbeReference";
@@ -73,8 +73,8 @@ internal static class GeneratedCodeNames
     /// <summary>Suffix of the accessor of the child's field that holds the key of a collection's owner: the member name plus this.</summary>
     public const string CollectionInverse = "Inverse";
 
-    /// <summary>Suffix of the accessor that gives a child the collection loaded its owner as the loaded target of its reference.</summary>
-    public const string CollectionAdoption = "Adopt";
+    /// <summary>Suffix of the accessor that writes the owner a collection loaded into the reference of a child.</summary>
+    public const string CollectionOwnerWrite = "WriteOwner";
 
     /// <summary>Suffix of the accessor that reads the key a child's back-reference holds.</summary>
     public const string CollectionBackReference = "BackReference";

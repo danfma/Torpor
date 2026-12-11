@@ -172,9 +172,21 @@ internal sealed class PersistenceEmitter
         _code.Line();
         WriteConversions();
         _code.Line();
+        WriteProbeInstance();
+        _code.Line();
         WriteAccessors();
         _code.Close();
     }
+
+    /// <summary>
+    /// A new instance for the startup probe of a reference type that targets this entity (ADR-0022,
+    /// Decision 2): the owner's persistence builds its probe values through the target's own
+    /// constructor accessor, the one hydration uses, which only this class can reach.
+    /// </summary>
+    private void WriteProbeInstance() =>
+        _code.Line(
+            $"internal static {_map.EntityType} {ProbeInstance}() => {AccessorsClass}.{Instantiate}();"
+        );
 
     private void WriteShapeField()
     {

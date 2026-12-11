@@ -671,6 +671,84 @@ public sealed class ReferenceTypeShapeTests
             .IsTrue();
     }
 
+    [Test]
+    public async Task EditingOnlyTheDeclarationReRunsTheMappingsThatUseItAndGeneratesWithTheNewType()
+    {
+        var kernel = ShopKernel.Kernel(
+            States
+                + Valid
+                + Valid
+                    .Replace("Reference<T, TId>", "Other<T, TId>")
+                    .Replace("public Reference(", "public Other(")
+        );
+        var domain = GeneratorHarness.CompileReferenceAssembly(Domain, kernel);
+        var compilation = GeneratorHarness.CompilationAgainst(domain, Mappings);
+
+        var declaration = compilation.SyntaxTrees.Single(tree =>
+            tree.FilePath == GeneratorHarness.DeclarationFile
+        );
+        var edited = compilation.ReplaceSyntaxTree(
+            declaration,
+            CSharpSyntaxTree.ParseText(
+                ShopKernel.Declaration.Replace("Reference<,>", "Other<,>"),
+                (CSharpParseOptions)declaration.Options,
+                GeneratorHarness.DeclarationFile
+            )
+        );
+
+        var first = GeneratorHarness.Driver().RunGenerators(compilation);
+        var result = first.RunGenerators(edited).GetRunResult();
+        var steps = result.Results.Single().TrackedSteps;
+
+        await Assert
+            .That(
+                steps[Torpor.Generators.Mapping.MappingPipeline.ReferenceTypeStep]
+                    .SelectMany(step => step.Outputs)
+                    .Select(output => output.Reason)
+            )
+            .Contains(IncrementalStepRunReason.Modified);
+
+        // The mapping that uses it is resolved again; the one without references is not.
+        await Assert
+            .That(
+                steps[Torpor.Generators.Mapping.MappingPipeline.ResolveStep]
+                    .SelectMany(step => step.Outputs)
+                    .Select(output => output.Reason)
+            )
+            .Contains(IncrementalStepRunReason.Modified);
+
+        await Assert
+            .That(PersistenceOf(result, "OrderMapping"))
+            .Contains("global::Shop.Kernel.Other<global::Shop.Customer, global::System.Guid>");
+    }
+
+    [Test]
+    public async Task ARefusedDeclarationIsReportedOnceAtTheAttributeNotOnEveryMapping()
+    {
+        var domain = GeneratorHarness.CompileReferenceAssembly(
+            Domain,
+            ShopKernel.Kernel(States + Valid.Replace("public bool HasValue => false;", ""))
+        );
+
+        var extra = Mappings.Replace(
+            "public sealed class OrderMapping",
+            "public sealed class SecondMapping : ClassMapping<Order>\n{\n    public SecondMapping() { Table(\"second\"); Id<Guid>(\"_id\"); ManyToOne<Customer, Guid>(\"_customer\"); }\n}\n\npublic sealed class OrderMapping"
+        );
+
+        var run = Generate(domain, mappings: extra);
+
+        await Assert.That(Ids(run.Run)).Contains("TORP0069");
+        await Assert.That(Ids(run.Run).Count(id => id == "TORP0069")).IsEqualTo(1);
+
+        await Assert
+            .That(
+                run.Run.Diagnostics.Single(diagnostic =>
+                    diagnostic.Id == "TORP0069"
+                ).Location.SourceTree!.FilePath
+            )
+            .IsEqualTo(GeneratorHarness.DeclarationFile);
+    }
+
     private static (Microsoft.CodeAnalysis.GeneratorDriverRunResult Run, Compilation Output) Run(
         string domainSource,
         string kernel,

@@ -1,5 +1,6 @@
 using System;
 using System.Data.Common;
+using System.Diagnostics.CodeAnalysis;
 using System.Threading.Tasks;
 using Torpor.Mapping;
 using Torpor.Sessions;
@@ -38,6 +39,59 @@ public sealed class TenantCatalogGuardsTests
                 }))
             .ThrowsExactly<InvalidOperationException>()
             .WithMessageContaining("cannot use column 'tenant_id'");
+    }
+
+    [Test]
+    public async Task AReferenceFieldOfAnotherOwnerOrTargetIsRefusedWhenTheModelIsBuilt()
+    {
+        await Assert
+            .That(() =>
+                new EntityModel<
+                    TenantWidget,
+                    int,
+                    TenantWidgetSnapshot,
+                    DeferredPersistence<FieldOfAnotherOwner>
+                >()
+            )
+            .ThrowsExactly<InvalidOperationException>()
+            .WithMessageContaining("must read the owner and the target of its edge");
+
+        await Assert
+            .That(() =>
+                new EntityModel<
+                    TenantWidget,
+                    int,
+                    TenantWidgetSnapshot,
+                    DeferredPersistence<FieldOfAnotherTarget>
+                >()
+            )
+            .ThrowsExactly<InvalidOperationException>()
+            .WithMessageContaining("must read the owner and the target of its edge");
+    }
+
+    [Test]
+    public async Task AReferenceFieldKeyedByAnotherIdentifierThanTheTargetsIsRefusedWhenTheCatalogBuilds()
+    {
+        var provider = new DatabaseProvider(
+            PostgreSqlDialect.Instance,
+            new Torpor.Tests.Sql.Providers.NoopBinder(),
+            new ScriptedDataSource(new())
+        );
+
+        await Assert
+            .That(() => SessionFactory.Create(provider, catalog =>
+                {
+                    catalog.Add<
+                        DeferredPersistence<FieldKeyedByAnotherIdentifier>,
+                        TenantWidget,
+                        int,
+                        TenantWidgetSnapshot
+                    >();
+                    catalog.Add<WidgetPersistence, Widget, string, WidgetSnapshot>();
+                }))
+            .ThrowsExactly<InvalidOperationException>()
+            .WithMessageContaining("is keyed by 'System.Int32'")
+            .And.WithMessageContaining("is identified by 'System.String'");
     }
 
     [Test]
@@ -180,6 +234,66 @@ public sealed class TenantCatalogGuardsTests
     {
         public static EntityAssociations Edges =>
             EntityAssociations.Create([ManyToOneEdge.KeyOnly(typeof(Widget), "name")]);
+    }
+
+    private readonly struct FieldOfAnotherOwner : IAssociation
+    {
+        public static EntityAssociations Edges =>
+            EntityAssociations.Create([
+                ManyToOneEdge.Reference(
+                    typeof(Widget),
+                    "name",
+                    ReferenceField.For<Widget, Widget, string>(
+                        static (Widget _, [MaybeNullWhen(false)] out string key) =>
+                        {
+                            key = null;
+
+                            return false;
+                        },
+                        static (_, _) => { }
+                    )
+                ),
+            ]);
+    }
+
+    private readonly struct FieldOfAnotherTarget : IAssociation
+    {
+        public static EntityAssociations Edges =>
+            EntityAssociations.Create([
+                ManyToOneEdge.Reference(
+                    typeof(Widget),
+                    "name",
+                    ReferenceField.For<TenantWidget, TenantWidget, int>(
+                        static (TenantWidget _, out int key) =>
+                        {
+                            key = 0;
+
+                            return false;
+                        },
+                        static (_, _) => { }
+                    )
+                ),
+            ]);
+    }
+
+    private readonly struct FieldKeyedByAnotherIdentifier : IAssociation
+    {
+        public static EntityAssociations Edges =>
+            EntityAssociations.Create([
+                ManyToOneEdge.Reference(
+                    typeof(Widget),
+                    "name",
+                    ReferenceField.For<TenantWidget, Widget, int>(
+                        static (TenantWidget _, out int key) =>
+                        {
+                            key = 0;
+
+                            return false;
+                        },
+                        static (_, _) => { }
+                    )
+                ),
+            ]);
     }
 
     private readonly struct TenantColumnAssociation : IAssociation

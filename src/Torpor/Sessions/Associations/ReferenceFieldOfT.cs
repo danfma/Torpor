@@ -18,6 +18,8 @@ internal sealed class ReferenceField<TEntity, TTarget, TId>(
 
     internal override Type TargetType => typeof(TTarget);
 
+    internal override Type IdType => typeof(TId);
+
     /// <summary>Reads the key of the owner's reference when it holds only the key.</summary>
     public bool TryReadKey(TEntity owner, out TId key)
     {

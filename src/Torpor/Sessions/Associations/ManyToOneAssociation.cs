@@ -19,7 +19,20 @@ public sealed class ManyToOneAssociation<TEntity, TTarget> : Association<TEntity
     /// Checks the same cached shape, an index in range, and a loadable edge whose target is
     /// <typeparamref name="TTarget"/>.
     /// </summary>
-    internal override void Validate(EntityShape shape, EntityAssociations associations)
+    internal override void Validate(EntityShape shape, EntityAssociations associations) =>
+        _ = FieldOf(shape, associations);
+
+    /// <summary>
+    /// Validates the descriptor against the entity as the session compiled it and gives the field of
+    /// its reference: the one place a key-only member, which has no target to load, is refused.
+    /// </summary>
+    /// <param name="associations">The compiled entity's associations.</param>
+    /// <returns>The field that reads the key of a key-only reference and writes a loaded target.</returns>
+    /// <exception cref="ArgumentException">The descriptor does not describe a loadable reference of the entity.</exception>
+    internal ReferenceField FieldOf(EntityAssociations associations) =>
+        FieldOf(Shape, associations);
+
+    private ReferenceField FieldOf(EntityShape shape, EntityAssociations associations)
     {
         if (!ReferenceEquals(Shape, shape))
         {
@@ -38,10 +51,8 @@ public sealed class ManyToOneAssociation<TEntity, TTarget> : Association<TEntity
             throw NotOf($"its reference points to '{edge.Target}'");
         }
 
-        if (edge.IsKeyOnly)
-        {
-            throw NotOf("its member holds only the key, so there is no target to load");
-        }
+        return edge.Field
+            ?? throw NotOf("its member holds only the key, so there is no target to load");
     }
 
     internal override TResult Accept<TResult>(IAssociationVisitor<TEntity, TResult> visitor) =>

@@ -41,20 +41,20 @@ internal sealed class CollectionMemberWriter(CollectionMap collection, EntityMap
                 ? $"{TorporRuntime.BatchSize}.From({collection.BatchSize}), "
                 : $"{TorporRuntime.BatchSize}.One, "
         )
-        + $"{TorporRuntime.CollectionFieldReader}.For<{owner.EntityType}, {Child}>(static entity => {Accessor()}(entity){AdoptionArgument()})"
+        + $"{TorporRuntime.CollectionFieldReader}.For<{owner.EntityType}, {Child}>(static entity => {Accessor()}(entity))"
         + (collection.IsKeyOwning ? ", OwnsKey: true" : "")
         + (collection.OptimisticLock ? "" : ", OptimisticLock: false")
+        + OwnerReferenceArgument()
         + ")";
 
     /// <summary>
-    /// The second argument of the field reader: gives a child the collection loaded its owner as the
-    /// loaded target of its reference (ADR-0022, Decision 4). A key-owning collection has no such
-    /// reference, and a key-only one stays a key, so neither passes it.
+    /// The edge's writer of the owner into a child's reference (ADR-0022, Decision 4). A key-owning
+    /// collection has no such reference, and a key-only one stays a key, so neither passes it.
     /// </summary>
-    private string AdoptionArgument() =>
+    private string OwnerReferenceArgument() =>
         collection.IsKeyOwning || collection.BackReference is null
             ? ""
-            : $", static (child, owner) => {Accessor(CollectionAdoption)}(child, owner)";
+            : $", OwnerReference: {TorporRuntime.OwnerReference}.For<{owner.EntityType}, {Child}>({Accessor(CollectionOwnerWrite)})";
 
     private string LoaderName => $"collection{Index}";
 
@@ -135,7 +135,7 @@ internal sealed class CollectionMemberWriter(CollectionMap collection, EntityMap
             $"public static extern ref {BackReference.ReferenceType} {Name}{CollectionInverse}({Child} child);"
         );
         code.Line();
-        WriteAdoption(code);
+        WriteOwnerWrite(code);
         code.Line();
         code.Open(
             $"public static {TorporRuntime.BackReference}<{OwnerId}> {Name}{CollectionBackReference}({Child} child)"
@@ -184,13 +184,13 @@ internal sealed class CollectionMemberWriter(CollectionMap collection, EntityMap
     /// Writes the owner into a child's reference when the reference holds only that owner's key
     /// (ADR-0022, Decision 4); the key is unchanged, so the snapshot and the dirty state are not touched.
     /// </summary>
-    private void WriteAdoption(CodeWriter code)
+    private void WriteOwnerWrite(CodeWriter code)
     {
         var comparer = $"{GeneratedSyntax.EqualityComparer}<{OwnerId}>.Default";
         var ownerKey = $"{AccessorsClass}.{owner.Identity.AccessorName}(owner)";
 
         code.Open(
-            $"public static void {Name}{CollectionAdoption}({Child} child, {owner.EntityType} owner)"
+            $"public static void {Name}{CollectionOwnerWrite}({Child} child, {owner.EntityType} owner)"
         );
         code.Line($"ref var reference = ref {Name}{CollectionInverse}(child);");
         code.Line();

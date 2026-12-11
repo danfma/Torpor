@@ -14,6 +14,18 @@ public abstract class ReferenceField
 {
     private protected ReferenceField() { }
 
+    /// <summary>Gets the entity type that owns the reference.</summary>
+    internal abstract Type EntityType { get; }
+
+    /// <summary>Gets the target type.</summary>
+    internal abstract Type TargetType { get; }
+
+    /// <summary>Gets the identifier type of the target, which the catalog checks against the target's own.</summary>
+    internal abstract Type IdType { get; }
+
+    /// <summary>The one generic hop that closes the identifier type for the code that needs it.</summary>
+    internal abstract TResult Accept<TResult>(IReferenceFieldVisitor<TResult> visitor);
+
     /// <summary>Creates the field of one reference.</summary>
     /// <typeparam name="TEntity">The entity that owns the reference.</typeparam>
     /// <typeparam name="TTarget">The target entity.</typeparam>
@@ -35,13 +47,4 @@ public abstract class ReferenceField
 
         return new ReferenceField<TEntity, TTarget, TId>(read, write);
     }
-
-    /// <summary>Gets the entity type that owns the reference.</summary>
-    internal abstract Type EntityType { get; }
-
-    /// <summary>Gets the target type.</summary>
-    internal abstract Type TargetType { get; }
-
-    /// <summary>The one generic hop that closes the identifier type for the code that needs it.</summary>
-    internal abstract TResult Accept<TResult>(IReferenceFieldVisitor<TResult> visitor);
 }

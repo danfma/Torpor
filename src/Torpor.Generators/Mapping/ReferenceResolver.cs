@@ -20,8 +20,13 @@ internal static class ReferenceResolver
     /// <summary>Resolves the references of a mapping; a mapping without references is returned as it is.</summary>
     /// <param name="result">What the reader made of the mapping.</param>
     /// <param name="entities">Every mapped entity of the compilation, as other mappings may reference it.</param>
+    /// <param name="referenceType">The reference type the assembly declares, which a full reference is closed over (ADR-0022).</param>
     /// <returns>The mapping with its references completed, or no map and the diagnostics.</returns>
-    public static MappingResult Resolve(MappingResult result, MappedEntities entities)
+    public static MappingResult Resolve(
+        MappingResult result,
+        MappedEntities entities,
+        ReferenceTypeModel referenceType
+    )
     {
         if (result.Map is not { } map || !(map.HasReferences || map.HasCollections))
         {
@@ -46,14 +51,22 @@ internal static class ReferenceResolver
         var members = map
             .Members.Select(member =>
                 member.IsReference
-                    ? Resolved(member, map, known, owners, rejected, diagnostics)
+                    ? Resolved(member, map, known, owners, rejected, referenceType, diagnostics)
                     : member
             )
             .ToList();
 
         var collections = map
             .Collections.Select(collection =>
-                ResolvedCollection(collection, map, known, owners, rejected, diagnostics)
+                ResolvedCollection(
+                    collection,
+                    map,
+                    known,
+                    owners,
+                    rejected,
+                    referenceType,
+                    diagnostics
+                )
             )
             .ToList();
 
@@ -79,6 +92,7 @@ internal static class ReferenceResolver
         Dictionary<string, ReferenceTarget> known,
         Dictionary<string, List<string>> owners,
         HashSet<string> rejected,
+        ReferenceTypeModel referenceType,
         List<PipelineDiagnostic> diagnostics
     )
     {
@@ -144,6 +158,15 @@ internal static class ReferenceResolver
             return null;
         }
 
+        var states = reference.IsKeyOnly
+            ? null
+            : ClosedOver(member, reference, referenceType, diagnostics);
+
+        if (states is null && !reference.IsKeyOnly)
+        {
+            return null;
+        }
+
         return member with
         {
             Columns = EquatableArray.From([KeyColumn(member, target)]),
@@ -151,8 +174,66 @@ internal static class ReferenceResolver
             {
                 TargetId = target.IdAccessor,
                 TargetTenant = target.Tenant,
+                TargetPersistence = target.Persistence,
+                States = states,
             },
         };
+    }
+
+    /// <summary>
+    /// The domain's reference type closed over a full reference (ADR-0022, Decision 2): TORP0068 when
+    /// the assembly names none, TORP0070 when it cannot be closed over this target and key. A type
+    /// that was refused is reported once, at its declaration (TORP0069), so the mapping is rejected
+    /// quietly. <see langword="null"/> when the mapping is rejected.
+    /// </summary>
+    private static ReferenceStates? ClosedOver(
+        MemberMap member,
+        ReferenceMap reference,
+        ReferenceTypeModel referenceType,
+        List<PipelineDiagnostic> diagnostics
+    )
+    {
+        if (!referenceType.IsDeclared)
+        {
+            Report(
+                diagnostics,
+                MappingDiagnostics.ReferenceTypeNotDeclared,
+                reference,
+                member.Name
+            );
+
+            return null;
+        }
+
+        if (referenceType.Shape is not { } shape)
+        {
+            return null;
+        }
+
+        if (
+            shape.ConstraintProblem(
+                reference.Facts!,
+                reference.TargetDisplay,
+                reference.IdDisplay
+            ) is
+            { } problem
+        )
+        {
+            Report(
+                diagnostics,
+                MappingDiagnostics.ReferenceTypeConstraint,
+                reference,
+                referenceType.Display,
+                reference.TargetDisplay,
+                reference.IdDisplay,
+                member.Name,
+                problem
+            );
+
+            return null;
+        }
+
+        return shape.Close(reference.TargetType, reference.IdType);
     }
 
     /// <summary>
@@ -167,6 +248,7 @@ internal static class ReferenceResolver
         Dictionary<string, ReferenceTarget> known,
         Dictionary<string, List<string>> owners,
         HashSet<string> rejected,
+        ReferenceTypeModel referenceType,
         List<PipelineDiagnostic> diagnostics
     )
     {
@@ -229,11 +311,19 @@ internal static class ReferenceResolver
             return null;
         }
 
+        // A child whose full reference cannot be closed is rejected for its own diagnostic.
+        if (!inverse.IsKeyOnly && referenceType.Shape is not { })
+        {
+            return null;
+        }
+
         return collection with
         {
             InverseColumn = inverse.ColumnName,
-            BackReference = inverse.States,
-            BackReferenceKeyType = inverse.States is null ? inverse.KeyFieldType : null,
+            BackReference = inverse.IsKeyOnly
+                ? null
+                : referenceType.Shape!.Close(inverse.TargetType, inverse.IdType),
+            BackReferenceKeyType = inverse.IsKeyOnly ? inverse.KeyFieldType : null,
         };
     }
 

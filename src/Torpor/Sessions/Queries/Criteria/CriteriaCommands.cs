@@ -22,7 +22,7 @@ internal readonly struct CriteriaCommands<TEntity>(
     EntityTracker<TEntity> tracker,
     ISqlDialect dialect,
     IParameterBinder binder,
-    InitializationScope scope
+    AssociationLoadScope scope
 )
     where TEntity : class
 {

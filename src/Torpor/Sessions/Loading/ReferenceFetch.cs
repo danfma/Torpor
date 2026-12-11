@@ -8,14 +8,14 @@ using Torpor.Sessions.Tracking;
 namespace Torpor.Sessions.Loading;
 
 /// <summary>
-/// The fetch of a full reference for one query call (ADR-0022, Decision 4): the same rules as
-/// <c>Initialize</c> (a tracked target costs no statement, one statement for the distinct keys left,
-/// a key with no row throws <see cref="ObjectNotFoundException"/>), run over the returned parents
-/// inside the call. The rows stage into the call's staging, so a failure tracks nothing outside an
-/// explicit transaction, and the fields are written only in <see cref="Fill"/>, after the call's
-/// staging was published, because with no loader the field is the only place the result can go.
+/// The fetch of a full reference (ADR-0022, Decision 4), for a query's call and for
+/// <c>Initialize</c>: a tracked target costs no statement, the distinct keys left load with one
+/// statement, and a key with no row throws <see cref="ObjectNotFoundException"/>. The rows stage into
+/// the call's staging, so a failure tracks nothing outside an explicit transaction, and the fields
+/// are written only in <see cref="Fill"/>, after the call's staging was published, because with no
+/// loader the field is the only place the result can go.
 /// </summary>
-/// <typeparam name="TEntity">The parent entity.</typeparam>
+/// <typeparam name="TEntity">The owner entity.</typeparam>
 /// <typeparam name="TTarget">The target entity.</typeparam>
 /// <typeparam name="TId">The identifier of the target.</typeparam>
 internal sealed class ReferenceFetch<TEntity, TTarget, TId> : FetchedAssociation
@@ -24,12 +24,11 @@ internal sealed class ReferenceFetch<TEntity, TTarget, TId> : FetchedAssociation
     where TId : notnull, IEquatable<TId>
 {
     private readonly ReferenceField<TEntity, TTarget, TId> _field;
-    private readonly InitializationScope _scope;
+    private readonly AssociationLoadScope _scope;
 
-    private ReferenceInitializer<TEntity, TTarget, TId>? _loading;
-    private ReferenceInitializer<TEntity, TTarget, TId>.ReferencePlan? _plan;
+    private ReferenceResolution<TEntity, TTarget, TId>? _resolution;
 
-    public ReferenceFetch(ReferenceField<TEntity, TTarget, TId> field, InitializationScope scope)
+    public ReferenceFetch(ReferenceField<TEntity, TTarget, TId> field, AssociationLoadScope scope)
     {
         _field = field;
         _scope = scope;
@@ -37,11 +36,11 @@ internal sealed class ReferenceFetch<TEntity, TTarget, TId> : FetchedAssociation
 
     public override void Execute(IReadOnlyList<object> parents, CallStaging? staging)
     {
-        Begin(parents);
+        var resolution = Resolve(parents);
 
-        if (_plan!.Missing.Count > 0)
+        if (resolution.Missing.Count > 0)
         {
-            _loading!.Resolve(_plan, _scope.Targets.Read<TTarget, TId>(_plan.Missing, staging));
+            Complete(resolution, _scope.Targets.Read<TTarget, TId>(resolution.Missing, staging));
         }
     }
 
@@ -51,14 +50,14 @@ internal sealed class ReferenceFetch<TEntity, TTarget, TId> : FetchedAssociation
         CancellationToken cancellationToken
     )
     {
-        Begin(parents);
+        var resolution = Resolve(parents);
 
-        if (_plan!.Missing.Count > 0)
+        if (resolution.Missing.Count > 0)
         {
-            _loading!.Resolve(
-                _plan,
+            Complete(
+                resolution,
                 await _scope
-                    .Targets.ReadAsync<TTarget, TId>(_plan.Missing, staging, cancellationToken)
+                    .Targets.ReadAsync<TTarget, TId>(resolution.Missing, staging, cancellationToken)
                     .ConfigureAwait(false)
             );
         }
@@ -66,24 +65,65 @@ internal sealed class ReferenceFetch<TEntity, TTarget, TId> : FetchedAssociation
 
     public override void Fill()
     {
-        _loading!.Write(_plan!);
+        var resolution = _resolution
+            ?? throw new InvalidOperationException(
+                "A reference fetch is filled only after it executed, once."
+            );
+
+        resolution.Write(_field);
 
         // Each owner holds its target now; this fetch keeps nothing.
-        _loading = null;
-        _plan = null;
+        _resolution = null;
     }
 
-    /// <summary>Plans the keys of the parents the call returned: one execution starts over rather than adding owners twice.</summary>
-    private void Begin(IReadOnlyList<object> parents)
+    /// <summary>
+    /// Works out the keys of the parents the call returned: one execution starts over rather than
+    /// adding owners twice. A tracked target marked for deletion is a dangling reference.
+    /// </summary>
+    private ReferenceResolution<TEntity, TTarget, TId> Resolve(IReadOnlyList<object> parents)
     {
-        var owners = new List<TEntity>(parents.Count);
+        var tracker = _scope.Trackers.For<TTarget, TId>();
+        var resolution = new ReferenceResolution<TEntity, TTarget, TId>(parents.Count);
 
         foreach (var parent in parents)
         {
-            owners.Add((TEntity)parent);
+            var owner = (TEntity)parent;
+
+            if (!_field.TryReadKey(owner, out var key))
+            {
+                continue;
+            }
+
+            if (!tracker.TryFind(key, out var tracked))
+            {
+                resolution.Add(owner, key, null);
+            }
+            else if (tracked is null)
+            {
+                throw NotFound(key);
+            }
+            else
+            {
+                resolution.Add(owner, key, tracked);
+            }
         }
 
-        _loading = new ReferenceInitializer<TEntity, TTarget, TId>(_field, owners, _scope);
-        _plan = _loading.Plan();
+        _resolution = resolution;
+
+        return resolution;
     }
+
+    /// <summary>A key no row answers fails the call; it stages and publishes nothing, so the caller drops its staging and no field was written.</summary>
+    private void Complete(ReferenceResolution<TEntity, TTarget, TId> resolution, List<TTarget> rows)
+    {
+        if (!resolution.Complete(rows, _scope.Trackers.For<TTarget, TId>(), out var unanswered))
+        {
+            throw NotFound(unanswered);
+        }
+    }
+
+    private ObjectNotFoundException NotFound(TId key) =>
+        _scope.Tenant is { } tenant
+            ? new ObjectNotFoundException(typeof(TTarget), key, tenant)
+            : new ObjectNotFoundException(typeof(TTarget), key);
 }

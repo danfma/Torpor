@@ -260,6 +260,8 @@ internal sealed class CompiledCatalog
                 {
                     VerifyGlobalTarget(owner, edge.Target, models);
                 }
+
+                VerifyReferenceIdentifier(owner, edge, models);
             }
 
             foreach (var edge in owner.Associations.OneToMany)
@@ -268,6 +270,36 @@ internal sealed class CompiledCatalog
                 {
                     VerifyGlobalTarget(owner, edge.Child, models);
                 }
+            }
+        }
+    }
+
+    /// <summary>
+    /// A full reference's field closes the identifier type of its target; it must be the identifier
+    /// the target's own mapping declares (ADR-0022, Decision 4), or loading would key the wrong type.
+    /// </summary>
+    private static void VerifyReferenceIdentifier(
+        EntityModel owner,
+        ManyToOneEdge edge,
+        ReadOnlySpan<EntityModel?> models
+    )
+    {
+        if (edge.Field is not { } field)
+        {
+            return;
+        }
+
+        foreach (var candidate in models)
+        {
+            if (
+                candidate is not null
+                && candidate.EntityType == edge.Target
+                && candidate.IdType != field.IdType
+            )
+            {
+                throw new InvalidOperationException(
+                    $"The reference to '{candidate.EntityName}' of entity '{owner.EntityName}' is keyed by '{field.IdType}', but '{candidate.EntityName}' is identified by '{candidate.IdType}'."
+                );
             }
         }
     }

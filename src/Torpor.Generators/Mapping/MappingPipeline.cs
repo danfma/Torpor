@@ -22,6 +22,9 @@ internal static class MappingPipeline
     /// <summary>Tracking name of the step that completes the references of each mapping; used by caching tests.</summary>
     public const string ResolveStep = "ResolveReferences";
 
+    /// <summary>Tracking name of the reference type the assembly declares; used by caching tests.</summary>
+    public const string ReferenceTypeStep = "ReferenceType";
+
     /// <summary>Tracking name of the per-mapping input of the registry; used by caching tests.</summary>
     public const string RegistryEntryStep = "RegistryEntries";
 
@@ -75,8 +78,18 @@ internal static class MappingPipeline
             .Combine(rejected)
             .Select(static (input, _) => new MappedEntities(input.Left, input.Right));
 
+        // The reference type is the assembly's, read from the compilation apart from the mappings, so an
+        // edit of its declaration alone re-runs the resolution of the mappings that use it (ADR-0022).
+        var referenceType = context
+            .CompilationProvider.Select(static (compilation, _) => ReferenceTypes.Find(compilation))
+            .WithTrackingName(ReferenceTypeStep);
+
         var results = read.Combine(entities)
-            .Select(static (input, _) => ReferenceResolver.Resolve(input.Left, input.Right))
+            .Combine(referenceType)
+            .Select(
+                static (input, _) =>
+                    ReferenceResolver.Resolve(input.Left.Left, input.Left.Right, input.Right)
+            )
             .WithTrackingName(ResolveStep);
 
         context.RegisterSourceOutput(results, Produce);
@@ -91,6 +104,12 @@ internal static class MappingPipeline
 
         context.RegisterSourceOutput(storages, static (production, storage) =>
             production.AddSource(storage.HintName, storage.Emit())
+        );
+
+        // A refused declaration is reported once, where it is declared, not on every mapping.
+        context.RegisterSourceOutput(
+            referenceType.Combine(context.CompilationProvider),
+            ReportReferenceType
         );
 
         // Diagnostics need the compilation to find their syntax tree, so only mappings that have
@@ -151,6 +170,41 @@ internal static class MappingPipeline
         foreach (var diagnostic in input.Result.Diagnostics)
         {
             production.ReportDiagnostic(diagnostic.ToDiagnostic(locator));
+        }
+    }
+
+    private static void ReportReferenceType(
+        SourceProductionContext production,
+        (ReferenceTypeModel Model, Compilation Compilation) input
+    )
+    {
+        var (model, compilation) = input;
+        var locator = new SourceLocator(compilation);
+
+        if (model.IsDeclared && model.Problem is { } problem)
+        {
+            production.ReportDiagnostic(
+                PipelineDiagnostic
+                    .OfSpan(
+                        MappingDiagnostics.ReferenceTypeShape,
+                        model.Declaration,
+                        EquatableArray.From([model.Display, problem])
+                    )
+                    .ToDiagnostic(locator)
+            );
+        }
+
+        if (model.Shape is { WarnsAboutNullability: true })
+        {
+            production.ReportDiagnostic(
+                PipelineDiagnostic
+                    .OfSpan(
+                        MappingDiagnostics.ReferenceTypeNullability,
+                        model.Declaration,
+                        EquatableArray.From([model.Display])
+                    )
+                    .ToDiagnostic(locator)
+            );
         }
     }
 

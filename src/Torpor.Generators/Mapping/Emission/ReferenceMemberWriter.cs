@@ -11,9 +11,11 @@ namespace Torpor.Generators.Mapping.Emission;
 /// them. Generated code never matches with <c>switch</c>, reads <c>Value</c> or calls a convenience
 /// member, so it needs no C# 15 and never boxes. No private member of the reference type is named.
 /// </summary>
-internal sealed class ReferenceMemberWriter(MemberMap member, string entityType)
-    : IMemberWriter,
-        IAssociationWriter
+internal sealed class ReferenceMemberWriter(
+    MemberMap member,
+    string entityType,
+    bool probesReferenceType
+) : IMemberWriter, IAssociationWriter
 {
     private const string ProbeText = "\"probe\"";
 
@@ -37,6 +39,12 @@ internal sealed class ReferenceMemberWriter(MemberMap member, string entityType)
     private string Entity => member.DeclaringType;
 
     private string KeyName => Accessor(ReferenceKey, qualified: false);
+
+    private string TargetPersistence =>
+        Reference.TargetPersistence
+        ?? throw new System.InvalidOperationException(
+            $"The reference '{member.FieldName}' reached emission without its target's persistence: the ReferenceResolver completes it."
+        );
 
     private TargetIdAccessor TargetId =>
         Reference.TargetId
@@ -144,7 +152,10 @@ internal sealed class ReferenceMemberWriter(MemberMap member, string entityType)
             );
         }
 
-        WriteReferenceProbe(code);
+        if (probesReferenceType)
+        {
+            WriteReferenceProbe(code);
+        }
     }
 
     public void WriteAccessors(CodeWriter code)
@@ -200,9 +211,6 @@ internal sealed class ReferenceMemberWriter(MemberMap member, string entityType)
         code.Line(
             $"public static extern ref {TargetId.FieldType} {Name}{ReferenceTargetId}({TargetId.DeclaringType} target);"
         );
-        code.Line();
-        code.Line(GeneratedSyntax.ConstructorAccessorAttribute);
-        code.Line($"public static extern {Reference.TargetType} {Name}{ReferenceProbeTarget}();");
 
         if (Reference.TargetTenant is { } tenant)
         {
@@ -292,7 +300,7 @@ internal sealed class ReferenceMemberWriter(MemberMap member, string entityType)
         code.Line($"{Reference.IdType} key;");
         code.Line();
         code.Open("try");
-        code.Line($"target = {Accessor(ReferenceProbeTarget)}();");
+        code.Line($"target = {TargetPersistence}.{ProbeInstance}();");
         code.Line($"key = {ProbeKey()};");
         code.Line($"loaded = new {type}(new {States.LoadedType}(target));");
         code.Line($"unloaded = new {type}(new {States.UnloadedType}(key));");

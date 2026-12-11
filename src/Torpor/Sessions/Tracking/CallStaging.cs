@@ -9,13 +9,15 @@ namespace Torpor.Sessions.Tracking;
 /// </summary>
 internal sealed class CallStaging
 {
-    private readonly List<IEntityStaging> _sets = [];
+    private List<IEntityStaging>? _sets;
 
     /// <summary>Opens the tracker's set on its first statement in the call; a later statement reuses it.</summary>
     /// <param name="staging">The tracker of the statement's rows.</param>
     /// <exception cref="System.InvalidOperationException">Another call of that tracker is still reading.</exception>
     public void Open(IEntityStaging staging)
     {
+        _sets ??= [];
+
         foreach (var open in _sets)
         {
             if (ReferenceEquals(open, staging))
@@ -31,6 +33,11 @@ internal sealed class CallStaging
     /// <summary>Drops every set of the call: none of its entities is tracked.</summary>
     public void Drop()
     {
+        if (_sets is null)
+        {
+            return;
+        }
+
         foreach (var set in _sets)
         {
             set.DropStaged();
@@ -45,6 +52,11 @@ internal sealed class CallStaging
     /// <exception cref="TenantMismatchException">A staged entity belongs to another tenant.</exception>
     public void Publish()
     {
+        if (_sets is null)
+        {
+            return;
+        }
+
         try
         {
             foreach (var set in _sets)
