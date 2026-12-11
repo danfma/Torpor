@@ -335,7 +335,14 @@ public sealed class ReadOnlyQueriesTests
         var readOnly = session.Query<Folio>().SetReadOnly(true);
         var writable = readOnly.SetReadOnly(false);
 
-        var listed = await readOnly.Skip(0).Take(5).Fetch(FolioAssociations.Leaves).List(api);
+        var listed = await readOnly
+            .Where(FolioColumns.Title.Ne("none"))
+            .OrderBy(FolioColumns.Title)
+            .OrderBy(FolioColumns.Id.Desc())
+            .Skip(0)
+            .Take(5)
+            .Fetch(FolioAssociations.Leaves)
+            .List(api);
 
         await Assert.That(listed).Count().IsEqualTo(2);
         await Assert.That(listed.All(session.IsReadOnly)).IsTrue();
@@ -379,6 +386,86 @@ public sealed class ReadOnlyQueriesTests
         await Assert.That(world.Texts[^1]).DoesNotContain("FOR UPDATE");
         await Assert.That(unlocked.All(session.IsReadOnly)).IsTrue();
         await Assert.That(world.Writes).IsEmpty();
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ALockedReadOnlyCriteriasUniqueResultLocksItsRowAndReadsItReadOnly(
+        SessionApi api
+    )
+    {
+        var world = new ReadOnlyWorld().WithFolio(1, "one").WithFolio(2, "two");
+        await using var session = world.Factory.OpenSession();
+        await using var transaction = await session.Begin(api);
+
+        var folio = await session
+            .Query<Folio>()
+            .Where(FolioColumns.Id.Eq(1))
+            .SetReadOnly(true)
+            .SetLockMode(LockMode.Upgrade)
+            .UniqueResult(api);
+
+        await Assert.That(world.Texts[^1]).EndsWith("FOR UPDATE");
+        await Assert.That(folio!.Id).IsEqualTo(1);
+        await Assert.That(session.IsReadOnly(folio)).IsTrue();
+
+        folio.Title = "changed";
+        await session.Flush(api);
+
+        await Assert.That(world.Writes).IsEmpty();
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ACountAfterSetReadOnlyIgnoresTheModeAndTracksNothing(SessionApi api)
+    {
+        var world = new ReadOnlyWorld().WithFolio(1, "one").WithFolio(2, "two");
+        await using var session = world.Factory.OpenSession();
+        var criteria = session.Query<Folio>().Where(FolioColumns.Title.Ne("none"));
+
+        var writableCount = await criteria.Count(api);
+        var readOnlyCount = await criteria.SetReadOnly(true).Count(api);
+
+        await Assert.That(readOnlyCount).IsEqualTo(2L);
+        await Assert.That(readOnlyCount).IsEqualTo(writableCount);
+        await Assert.That(world.Texts[^1]).IsEqualTo(world.Texts[^2]);
+
+        // Nothing was tracked: a writable read loads the row and owns it.
+        var folio = await session.Get<Folio, int>(api, 1);
+
+        await Assert.That(world.Texts).Count().IsEqualTo(3);
+        await Assert.That(session.IsReadOnly(folio!)).IsFalse();
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ANativeScalarQueryAfterSetReadOnlyIgnoresTheModeAndTracksNothing(
+        SessionApi api
+    )
+    {
+        var world = new ReadOnlyWorld().WithFolio(1, "one").WithFolio(2, "two");
+        await using var session = world.Factory.OpenSession();
+
+        var count = await session
+            .CreateSQLQuery($"SELECT count(*) FROM \"folios\"")
+            .SetReadOnly(true)
+            .UniqueResult<long>(api);
+        var ids = await session
+            .CreateSQLQuery($"SELECT \"id\" FROM \"folios\"")
+            .SetReadOnly(true)
+            .List<int>(api);
+
+        await Assert.That(count).IsEqualTo(2L);
+        await Assert.That(ids).IsEquivalentTo([1, 2]);
+
+        // Nothing was tracked: a writable read loads the row and owns it.
+        var folio = await session.Get<Folio, int>(api, 1);
+
+        await Assert.That(world.Texts).Count().IsEqualTo(3);
+        await Assert.That(session.IsReadOnly(folio!)).IsFalse();
     }
 
     [Test]

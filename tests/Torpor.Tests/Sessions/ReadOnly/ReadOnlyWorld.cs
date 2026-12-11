@@ -15,7 +15,8 @@ namespace Torpor.Tests.Sessions.ReadOnly;
 /// <summary>
 /// A scripted database of folios, their leaves and their binders, for the read-only tests
 /// (ADR-0032): every read answers from the rows a test put in, filtered by the keys the statement
-/// bound, and every statement's text is kept in order.
+/// bound, a count answers the number of folios and a select of their ids answers the ids, and
+/// every statement's text is kept in order.
 /// </summary>
 internal sealed class ReadOnlyWorld
 {
@@ -108,6 +109,16 @@ internal sealed class ReadOnlyWorld
 
         Texts.Add(text);
 
+        if (text.Contains("COUNT(*)", StringComparison.OrdinalIgnoreCase))
+        {
+            return CountOf(_folios.Count);
+        }
+
+        if (text.StartsWith("SELECT \"id\" FROM \"folios\"", StringComparison.Ordinal))
+        {
+            return FolioIds();
+        }
+
         if (text.Contains("\"leaves\"", StringComparison.Ordinal))
         {
             return text.Contains("\"folio_id\" =", StringComparison.Ordinal)
@@ -123,6 +134,30 @@ internal sealed class ReadOnlyWorld
         return FoliosOf(
             text.Contains("\"id\" = $1", StringComparison.Ordinal) ? [LastKey()] : null
         );
+    }
+
+    private static DataTableReader CountOf(long count)
+    {
+        var table = new DataTable();
+
+        table.Columns.Add("count", typeof(long));
+        table.Rows.Add(count);
+
+        return table.CreateDataReader();
+    }
+
+    private DataTableReader FolioIds()
+    {
+        var table = new DataTable();
+
+        table.Columns.Add("id", typeof(int));
+
+        foreach (var id in _folios.Keys)
+        {
+            table.Rows.Add(id);
+        }
+
+        return table.CreateDataReader();
     }
 
     private DataTableReader FoliosOf(int[]? keys)

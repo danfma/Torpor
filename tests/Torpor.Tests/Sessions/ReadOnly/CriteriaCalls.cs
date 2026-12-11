@@ -14,4 +14,18 @@ internal static class CriteriaCalls
     )
         where TEntity : class =>
         api == SessionApi.Sync ? criteria.List() : await criteria.ListAsync();
+
+    public static async ValueTask<TEntity?> UniqueResult<TEntity>(
+        this ICriteria<TEntity> criteria,
+        SessionApi api
+    )
+        where TEntity : class =>
+        api == SessionApi.Sync ? criteria.UniqueResult() : await criteria.UniqueResultAsync();
+
+    public static async ValueTask<long> Count<TEntity>(
+        this ICriteria<TEntity> criteria,
+        SessionApi api
+    )
+        where TEntity : class =>
+        api == SessionApi.Sync ? criteria.Count() : await criteria.CountAsync();
 }
