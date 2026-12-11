@@ -251,6 +251,92 @@ What else to know:
 The session drops the slots of evicted entities once they are at least 16 and half of its entries,
 so evicting as you go keeps memory flat too.
 
+## Read-only entities
+
+A read-only entity is tracked like any other (one instance per identifier, lazy collections,
+`Delete`), but the session keeps no snapshot of it: it is never dirty-checked and never updated
+([ADR-0032](../adr/0032-read-only-entities.md)). **A change made in memory to a read-only instance
+is ignored without notice**, and `IsDirty()` answers `false` for it. In exchange a listing saves
+the snapshot of every row (a `jsonb` document is not serialized for it either), and the flushes
+after it compare nothing.
+
+| Where | Says read-only for |
+|---|---|
+| `session.DefaultReadOnly = true` | every load that says nothing else: `Get`, criteria, native `AddEntity`, `[Sql]` and signature queries, fetches, lazy and batched loads, `Initialize`. Changing it changes no entity already tracked |
+| `.SetReadOnly(true)` or `.SetReadOnly(false)` on a query ([queries](queries.md#read-only-queries)) | the entities that query and its fetches load, overriding the default in either direction |
+| `session.SetReadOnly(entity, readOnly)` | one tracked instance; `session.IsReadOnly(entity)` reads its mode |
+| `Mutable(false)` in the mapping ([mapping](mapping.md#immutable-entities-mutablefalse)) | every instance of the type, always |
+
+The common sequence is a read-only listing, then the row the user picks, loaded to edit it:
+
+```csharp
+// tests/Torpor.Npgsql.Scenarios/ReadOnly/ReadOnlyScenarios.cs
+var listed = await List(ListingOf(session, note).SetReadOnly(true), api);
+
+// A change to a read-only row is ignored without notice.
+unpicked.Annotate("never written");
+
+var picked = await session.Get<Order, OrderId>(api, OrderId.From(first));
+
+picked!.Annotate("edited");
+await session.Flush(api);
+```
+
+`Get` returns the instance the listing read and **promotes** it: a writable explicit read (`Get`, a
+query the application runs, and that query's fetches) makes a read-only instance writable, with
+its current state as the snapshot. The flush above writes only `picked`, and a versioned update is
+still checked against the version the listing read, so a change made by someone else since the
+listing fails as stale. A change made while the instance was read-only becomes the baseline and is
+not written. A lazy or batched collection load, `Initialize` and a query that says
+`SetReadOnly(true)` never promote.
+
+What else to know:
+
+- **`SetReadOnly(entity, true)`** drops the snapshot, and with it any pending change;
+  **`SetReadOnly(entity, false)`** takes the current state as the snapshot, so only a later change
+  is written.
+- **`Add`** of a new instance under `DefaultReadOnly` adds a writable one: the default applies to
+  loads.
+- **`Delete`** of a read-only instance deletes its row, checking the version it was read with; an
+  `Add` that cancels the delete returns it read-only.
+- **Locks.** The row locks (`Upgrade`, `UpgradeNoWait`, `UpgradeNoKey`) of a read-only instance are
+  allowed: they write nothing. `Lock(entity, LockMode.Force)` would update its version and throws
+  `InvalidOperationException`; make it writable first. A query may be locked and read-only at once.
+- **Collections.** A read-only entity's collections load as any other's, in the session's default
+  mode. A change to the membership of a read-only owner's collection is refused at the flush with
+  `InvalidOperationException` (and `IsDirty()` reports it): make the owner writable first, then
+  change the collection.
+- **A refresh** (`EntityRefresh.Full`) overwrites a read-only instance and leaves it read-only.
+- **`Evict`, `Clear` and `Contains`** treat a read-only entry as any other.
+- **Refusals.** `IsReadOnly` and `SetReadOnly` throw `InvalidOperationException` for an instance
+  the session does not track or a type it does not map, and `SetReadOnly` also for an entity a
+  flush is writing.
+- **What it saves.** Over the scripted driver, a read-only list of 100 sample orders allocates
+  11,224 B less than a tracked one (the snapshot array) and the flush after it allocates nothing
+  (`tests/Torpor.Allocations.Tests/ReadOnlyAllocationTests.cs`). A session that reads one type
+  both ways saves the comparisons but not the snapshot memory. `torpor.flush.tracked_entities`
+  counts read-only entries, which are tracked ([observability](observability.md)).
+
+> **Coming from NHibernate.** The names are NHibernate's (`DefaultReadOnly`, `IsReadOnly`,
+> `SetReadOnly` on the session and on a query, `Mutable(false)`), and so is the rule that a change
+> to a read-only instance is never written. Where Torpor differs:
+>
+> 1. **A writable explicit read promotes** a read-only instance, as above. NHibernate keeps the
+>    first mode: `Get` returns the read-only instance and its edits are lost.
+> 2. **A changed collection of a read-only owner is refused** at the flush. NHibernate writes the
+>    membership change and increments the owner's version with a version-only `UPDATE`, leaving the
+>    instance at the version it was read with.
+> 3. **Row locks of a read-only instance are allowed**, and `Lock(…, Force)` throws
+>    `InvalidOperationException`. NHibernate refuses both with `ObjectDeletedException`.
+> 4. **A lazy reference** of a read-only entity is loaded, when `Initialize` loads it, in the
+>    session's default mode. NHibernate's read-only query makes the reference's proxy read-only.
+>    Lazy collections follow the session's default in both.
+> 5. **`IsReadOnly` and `SetReadOnly` of an instance marked for deletion** answer and accept the
+>    call. NHibernate throws `HibernateException`.
+> 6. An untracked instance throws `InvalidOperationException`, not `TransientObjectException`.
+> 7. On native SQL, `SetReadOnly` comes before `AddEntity`; NHibernate calls it after.
+> 8. `SetReadOnly` and `IsReadOnly` are generic, like `Add` and `Delete`.
+
 ## A native write and the entities the session tracks
 
 Native SQL that writes a row the session tracks (`UPDATE ... RETURNING *` read with `AddEntity`)

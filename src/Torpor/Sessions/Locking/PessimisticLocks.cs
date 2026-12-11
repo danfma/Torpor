@@ -58,13 +58,15 @@ internal readonly struct PessimisticLocks
     /// <param name="tracker">The session's tracker of the entity.</param>
     /// <param name="id">The identifier asked.</param>
     /// <param name="rowLock">The lock to take.</param>
+    /// <param name="mode">How the call reads: a writable one promotes a read-only instance once the lock has verified its row, so a stale row promotes nothing (ADR-0032, Decision 5).</param>
     /// <returns>The entity; <see langword="null"/> when no visible row has the identifier, or it is marked for deletion.</returns>
     /// <exception cref="InvalidOperationException">The session has no user transaction, or another statement of it is reading.</exception>
     /// <exception cref="StaleObjectStateException">The row of a tracked entity is gone, changed or no longer visible.</exception>
     public TEntity? Get<TEntity, TId>(
         EntityTracker<TEntity, TId> tracker,
         TId id,
-        SqlRowLock rowLock
+        SqlRowLock rowLock,
+        ReadMode mode
     )
         where TEntity : class
         where TId : notnull, IEquatable<TId>
@@ -73,12 +75,12 @@ internal readonly struct PessimisticLocks
 
         if (!tracker.TryFind(id, out var tracked))
         {
-            return Load(tracker, id, rowLock);
+            return Load(tracker, id, rowLock, mode);
         }
 
         if (tracked is not null)
         {
-            LockTracked(tracker, tracked, rowLock);
+            LockTracked(tracker, tracked, rowLock, mode);
         }
 
         return tracked;
@@ -88,12 +90,14 @@ internal readonly struct PessimisticLocks
     /// <param name="tracker">The session's tracker of the entity.</param>
     /// <param name="id">The identifier asked.</param>
     /// <param name="rowLock">The lock to take.</param>
+    /// <param name="mode">How the call reads.</param>
     /// <param name="cancellationToken">Cancels the statement; a cancelled token sends nothing.</param>
     /// <returns>The entity, or <see langword="null"/>.</returns>
     public ValueTask<TEntity?> GetAsync<TEntity, TId>(
         EntityTracker<TEntity, TId> tracker,
         TId id,
         SqlRowLock rowLock,
+        ReadMode mode,
         CancellationToken cancellationToken
     )
         where TEntity : class
@@ -111,7 +115,7 @@ internal readonly struct PessimisticLocks
             // A usage error, so it throws from the call itself, as the plain GetAsync does.
             _connection.Guard.ThrowIfReading();
 
-            return LoadAsync(tracker, id, rowLock, cancellationToken);
+            return LoadAsync(tracker, id, rowLock, mode, cancellationToken);
         }
 
         if (
@@ -124,7 +128,7 @@ internal readonly struct PessimisticLocks
 
         _connection.Guard.ThrowIfReading();
 
-        return VerifiedAsync(tracker, tracked, index, rowLock, cancellationToken);
+        return VerifiedAsync(tracker, tracked, index, rowLock, mode, cancellationToken);
     }
 
     /// <summary>Locks the row of an entity the session tracks (ADR-0020, Decision 4).</summary>
@@ -140,7 +144,7 @@ internal readonly struct PessimisticLocks
         where TEntity : class
     {
         Rule.RequireTransaction();
-        LockTracked(tracker, entity, rowLock);
+        LockTracked(tracker, entity, rowLock, mode: default);
     }
 
     /// <summary>Locks the row of an entity the session tracks, asynchronously; see <see cref="Lock"/>.</summary>
@@ -183,7 +187,8 @@ internal readonly struct PessimisticLocks
     private TEntity? Load<TEntity, TId>(
         EntityTracker<TEntity, TId> tracker,
         TId id,
-        SqlRowLock rowLock
+        SqlRowLock rowLock,
+        ReadMode mode
     )
         where TEntity : class
         where TId : notnull, IEquatable<TId>
@@ -194,7 +199,7 @@ internal readonly struct PessimisticLocks
         {
             return LockedSelect(tracker, id, rowLock)
                 .Read<TEntity?, LockedEntityById<TEntity, TId>>(
-                    new LockedEntityById<TEntity, TId>(tracker, id),
+                    new LockedEntityById<TEntity, TId>(tracker, id, mode),
                     CommandBehavior.SingleRow
                 );
         }
@@ -210,6 +215,7 @@ internal readonly struct PessimisticLocks
         EntityTracker<TEntity, TId> tracker,
         TId id,
         SqlRowLock rowLock,
+        ReadMode mode,
         CancellationToken cancellationToken
     )
         where TEntity : class
@@ -219,7 +225,7 @@ internal readonly struct PessimisticLocks
         {
             return await LockedSelect(tracker, id, rowLock)
                 .ReadAsync<TEntity?, LockedEntityById<TEntity, TId>>(
-                    new LockedEntityById<TEntity, TId>(tracker, id),
+                    new LockedEntityById<TEntity, TId>(tracker, id, mode),
                     CommandBehavior.SingleRow,
                     cancellationToken
                 )
@@ -233,11 +239,15 @@ internal readonly struct PessimisticLocks
         }
     }
 
-    /// <summary>Locks the row of a tracked instance, when its entry has one.</summary>
+    /// <summary>
+    /// Locks the row of a tracked instance, when its entry has one, then promotes the entry when the
+    /// call's mode promotes it: only a row the lock verified does (ADR-0032, Decision 5).
+    /// </summary>
     private void LockTracked<TEntity>(
         EntityTracker<TEntity> tracker,
         TEntity entity,
-        SqlRowLock rowLock
+        SqlRowLock rowLock,
+        ReadMode mode
     )
         where TEntity : class
     {
@@ -255,21 +265,39 @@ internal readonly struct PessimisticLocks
         {
             throw Stale(tracker, index);
         }
+
+        PromoteVerified(tracker, index, mode);
     }
 
-    /// <summary>Locks and verifies the row of a loaded entry, then gives its entity.</summary>
+    /// <summary>Locks and verifies the row of a loaded entry, promotes it when the call's mode does, then gives its entity.</summary>
     private async ValueTask<TEntity?> VerifiedAsync<TEntity>(
         EntityTracker<TEntity> tracker,
         TEntity entity,
         int index,
         SqlRowLock rowLock,
+        ReadMode mode,
         CancellationToken cancellationToken
     )
         where TEntity : class
     {
         await VerifyAsync(tracker, index, rowLock, cancellationToken).ConfigureAwait(false);
+        PromoteVerified(tracker, index, mode);
 
         return entity;
+    }
+
+    /// <summary>Promotes an entry whose row the lock verified, when the call's mode promotes it (ADR-0032, Decision 5).</summary>
+    private static void PromoteVerified<TEntity>(
+        EntityTracker<TEntity> tracker,
+        int index,
+        ReadMode mode
+    )
+        where TEntity : class
+    {
+        if (tracker.Promotes(index, mode))
+        {
+            tracker.Promote(index);
+        }
     }
 
     private async ValueTask VerifyAsync<TEntity>(

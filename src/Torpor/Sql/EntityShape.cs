@@ -29,7 +29,8 @@ public sealed class EntityShape
         int versionOrdinal,
         int tenantOrdinal,
         Type? tenantProviderType,
-        bool isVersionGenerated
+        bool isVersionGenerated,
+        bool isMutable
     )
     {
         Table = table;
@@ -39,6 +40,7 @@ public sealed class EntityShape
         TenantOrdinal = tenantOrdinal;
         TenantProviderType = tenantProviderType;
         IsVersionGenerated = isVersionGenerated;
+        IsMutable = isMutable;
     }
 
     /// <summary>Gets the table, with its schema if it has one.</summary>
@@ -68,6 +70,14 @@ public sealed class EntityShape
     /// value the entity holds. Always <see langword="false"/> for a shape with no version.
     /// </summary>
     public bool IsVersionGenerated { get; }
+
+    /// <summary>
+    /// Gets a value indicating whether the session ever updates the entity: <see langword="false"/>
+    /// for an entity mapped <c>Mutable(false)</c> (ADR-0032, Decision 7), whose every instance is
+    /// read-only, loaded or added, so it keeps no snapshot and is never dirty-checked or updated. It is
+    /// still inserted and deleted.
+    /// </summary>
+    public bool IsMutable { get; }
 
     /// <summary>Gets the tenant column ordinal, or -1 for a global entity.</summary>
     public int TenantOrdinal { get; }
@@ -215,6 +225,44 @@ public sealed class EntityShape
         string? tenantColumn,
         Type? tenantProviderType,
         bool versionGenerated
+    ) =>
+        Create(
+            table,
+            columns,
+            keyColumns,
+            versionColumn,
+            tenantColumn,
+            tenantProviderType,
+            versionGenerated,
+            mutable: true
+        );
+
+    /// <summary>Creates a validated shape of an entity the session may never update (ADR-0032, Decision 7).</summary>
+    /// <param name="table">The table, with its schema if it has one.</param>
+    /// <param name="columns">Column names in hydrate ordinal order.</param>
+    /// <param name="keyColumns">The key column names.</param>
+    /// <param name="versionColumn">An optional version column.</param>
+    /// <param name="tenantColumn">An optional tenant column, distinct from key and version.</param>
+    /// <param name="tenantProviderType">Guid when a tenant column is supplied; null otherwise.</param>
+    /// <param name="versionGenerated">Whether the database sets the version; it requires a version column.</param>
+    /// <param name="mutable">
+    /// Whether the session updates the entity; <see langword="false"/> for one mapped
+    /// <c>Mutable(false)</c>, every instance of which is read-only. The other overloads pass
+    /// <see langword="true"/>.
+    /// </param>
+    /// <returns>The immutable shape.</returns>
+    /// <exception cref="ArgumentException">
+    /// As the other overloads, or <paramref name="versionGenerated"/> without a version column.
+    /// </exception>
+    public static EntityShape Create(
+        TableName table,
+        ReadOnlySpan<string> columns,
+        ReadOnlySpan<string> keyColumns,
+        string? versionColumn,
+        string? tenantColumn,
+        Type? tenantProviderType,
+        bool versionGenerated,
+        bool mutable
     )
     {
         TableName.ThrowIfDefault(table, nameof(table));
@@ -307,7 +355,8 @@ public sealed class EntityShape
                 tenantProviderType
             ),
             tenantProviderType,
-            versionGenerated
+            versionGenerated,
+            mutable
         );
     }
 

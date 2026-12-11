@@ -8,7 +8,10 @@ namespace Torpor.Sessions.Tracking;
 /// <summary>
 /// The entities one query call hydrated while it reads its rows outside an explicit transaction
 /// (ADR-0006, Decision 9, "Entity rows are staged"): kept apart from the identity map, in row
-/// order, with the snapshot each was captured with, until the call publishes or drops them.
+/// order, with the snapshot each was captured with, until the call publishes or drops them. A call
+/// reads in one tracking (ADR-0032, Decision 3), so the set holds it once: a read-only call skips
+/// <c>Capture</c>, its rows keep the snapshot slot at <c>default</c>, and its entities are
+/// published read-only.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -52,6 +55,9 @@ internal sealed class StagedEntities<TEntity, TId, TSnapshot> : IStagedIdentifie
 
     /// <summary>Gets the number of staged entities.</summary>
     public int Count => _count;
+
+    /// <summary>Gets how the staged entities are tracked once published; meaningful while <see cref="Count"/> is not 0.</summary>
+    public EntityTracking Tracking { get; private set; }
 
     /// <summary>Opens the set for one call.</summary>
     /// <exception cref="InvalidOperationException">
@@ -100,8 +106,32 @@ internal sealed class StagedEntities<TEntity, TId, TSnapshot> : IStagedIdentifie
     /// <param name="entity">The entity.</param>
     /// <param name="snapshot">Its state as read.</param>
     /// <exception cref="ArgumentException">The identifier is staged already, as a dictionary's <c>Add</c> says.</exception>
-    public void Add(TId id, TEntity entity, in TSnapshot snapshot)
+    public void Add(TId id, TEntity entity, in TSnapshot snapshot) =>
+        Add(id, entity, snapshot, EntityTracking.Writable);
+
+    /// <summary>
+    /// Stages an entity a read-only call's row hydrated: <c>Capture</c> is skipped, and its slot keeps
+    /// <c>default</c>, which publication never reads (ADR-0032, Decision 3).
+    /// </summary>
+    /// <param name="id">Its identifier, which must be neither staged nor tracked.</param>
+    /// <param name="entity">The entity.</param>
+    /// <exception cref="ArgumentException">The identifier is staged already, as a dictionary's <c>Add</c> says.</exception>
+    public void AddReadOnly(TId id, TEntity entity) =>
+        Add(id, entity, default, EntityTracking.ReadOnly);
+
+    private void Add(TId id, TEntity entity, in TSnapshot snapshot, EntityTracking tracking)
     {
+        if (_count == 0)
+        {
+            Tracking = tracking;
+        }
+        else if (Tracking != tracking)
+        {
+            throw new InvalidOperationException(
+                $"Invariant: one call staged '{typeof(TEntity).FullName}' rows in two trackings ({Tracking} and {tracking}); a call reads in one."
+            );
+        }
+
         _index.Add(id);
 
         var (chunk, offset) = Locate(_count);
@@ -166,6 +196,6 @@ internal sealed class StagedEntities<TEntity, TId, TSnapshot> : IStagedIdentifie
         return (chunk, index - (FirstChunkSize * ((1 << chunk) - 1)));
     }
 
-    /// <summary>One staged entity.</summary>
+    /// <summary>One staged entity; the snapshot of a read-only call's entity is <c>default</c>.</summary>
     public readonly record struct Staged(TId Id, TEntity Entity, TSnapshot Snapshot);
 }

@@ -23,6 +23,7 @@ To find one, search this page for its id.
 - [Mappings](#mappings) (`Torpor.Mapping`)
 - [Projections](#projections) (`Torpor.Projections`)
 - [Session contexts and repositories](#session-contexts-and-repositories) (`Torpor.Context`)
+- [Runtime errors of read-only entities](#runtime-errors-of-read-only-entities)
 - [Suppressions](#suppressions)
 
 ## Mappings
@@ -759,6 +760,26 @@ Error, `Torpor.Mapping`. See [ADR-0027](../adr/0027-jsonb-columns.md).
 
 **Fix.** Pass the source-generated `JsonTypeInfo<T>`, such as `AppJsonContext.Default.Settings`, from a context the generated code can see.
 
+### TORP0135: The Mutable call cannot be read
+
+Error, `Torpor.Mapping`. See [ADR-0032](../adr/0032-read-only-entities.md).
+
+> `The Mutable call of '{0}' cannot be read: {1}`
+
+**Cause.** The argument of `Mutable(...)` is not a compile-time constant `true` or `false`, or the mapping calls `Mutable` more than once (the second call is reported whether or not the first was readable). The reason says which.
+
+**Fix.** Call `Mutable(false)` once, with a literal or a `const`; leave it out for a mutable entity.
+
+### TORP0136: An immutable entity's collection never deletes orphans
+
+Warning, `Torpor.Mapping`. See [ADR-0032](../adr/0032-read-only-entities.md).
+
+> `'{0}' is immutable, so its collection '{1}' never deletes orphans`
+
+**Cause.** An entity mapped `Mutable(false)` owns a collection whose cascade includes `DeleteOrphans`. A loaded immutable entity is read-only, and the flush refuses a changed collection of a read-only owner, so no member can ever be removed from it to become an orphan. The mapping is still generated.
+
+**Fix.** Drop `DeleteOrphans` from the collection's cascade, or map the owner without `Mutable(false)` if its collections must change after its insert.
+
 ## Projections
 
 Reported on a `Transformers.AliasToBean<T>()` call and on the projected type ([queries](queries.md#projections)).
@@ -929,13 +950,13 @@ Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-reposito
 
 ### TORP0077: The method cannot be a repository query
 
-Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-repositories.md).
+Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-repositories.md), [ADR-0032](../adr/0032-read-only-entities.md).
 
 > `'{0}' cannot be a repository query: {1}; a repository query is a partial instance method with value parameters, at most one CancellationToken, and one of: no attribute (equality filters by parameter name) or [Sql]; write anything else by hand over Query()`
 
-**Cause.** A partial method cannot be a repository query: it is generic, returns by reference, has `ref`/`in`/`out` parameters, more than one `CancellationToken`, two query attributes, or redeclares a generated member.
+**Cause.** A partial method cannot be a repository query: it is generic, returns by reference, has `ref`/`in`/`out` parameters, more than one `CancellationToken`, two query attributes, or redeclares a generated member. A `[Sql]` method is also refused when it sets `RefreshEntity` to a value `EntityRefresh` does not define, sets `RefreshEntity` or `ReadOnly = true` but returns no entity (a DTO, a scalar or a command tracks nothing, so it has nothing to refresh and no mode to set), or sets `RefreshEntity` to `Version` for an entity without a version. The reason in the message says which.
 
-**Fix.** Write a partial instance method with value parameters and at most one `CancellationToken`, with no attribute or with `[Sql]`. Write anything else by hand over `Query()`.
+**Fix.** Write a partial instance method with value parameters and at most one `CancellationToken`, with no attribute or with `[Sql]`. Write anything else by hand over `Query()`. Drop `RefreshEntity` or `ReadOnly` from a `[Sql]` method that returns no entity, and use `Full` for an entity without a version.
 
 ### TORP0078: The return type is not one a repository query produces
 
@@ -1096,6 +1117,23 @@ Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-reposito
 **Cause.** A member you wrote in the repository part has the name of a generated public member (`Session`, `Get`, `Add`, ...) but is not a public instance member, so it cannot replace it.
 
 **Fix.** Make it a public instance member, or rename it.
+
+## Runtime errors of read-only entities
+
+These are not build diagnostics but the `InvalidOperationException`s a session throws for a
+read-only entity ([ADR-0032](../adr/0032-read-only-entities.md), Decision 8). Each message names the
+entity type, the identifier and the remedy.
+
+| Call | Thrown when | Remedy the message names |
+|---|---|---|
+| `IsReadOnly(entity)`, `SetReadOnly(entity, …)` | the session does not track the instance (never seen, or deleted by a flush), or does not map its type | load it or add it first |
+| `SetReadOnly(entity, …)` | a flush is writing that entity | call it outside the flush |
+| `SetReadOnly(entity, false)` | the type is mapped `Mutable(false)` | map it without `Mutable(false)`, or change its row with a native `ExecuteUpdate` |
+| `Lock(entity, LockMode.Force)`, `Get(id, LockMode.Force)` in a read-only call | the instance is read-only, and `Force` would update its version | make it writable with `SetReadOnly(entity, false)` first; for a `Mutable(false)` type, lock its row with `LockMode.Upgrade`, which writes nothing |
+| `Flush`, `FlushAsync` | a collection of a read-only owner changed | make the owner writable first, then change the collection; a `Mutable(false)` owner's collections change only before its insert |
+
+A `NotSupportedException` from a generated `BindUpdate` naming an entity mapped `Mutable(false)`
+means an update reached a type that is never updated; the session never sends one.
 
 ## Suppressions
 

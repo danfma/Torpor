@@ -41,8 +41,13 @@ internal sealed class ReferenceTargetsReader : IReferenceTargets
     /// <typeparam name="TId">The identifier type of the target.</typeparam>
     /// <param name="keys">The distinct keys no tracked target answers; at least one.</param>
     /// <param name="staging">The call's staging outside an explicit transaction; otherwise <see langword="null"/>.</param>
+    /// <param name="mode">How the fetch tracks the targets.</param>
     /// <returns>The rows' entities, in row order; a key with no visible row has none.</returns>
-    public List<TTarget> Read<TTarget, TId>(IReadOnlyList<TId> keys, CallStaging? staging)
+    public List<TTarget> Read<TTarget, TId>(
+        IReadOnlyList<TId> keys,
+        CallStaging? staging,
+        ReadMode mode
+    )
         where TTarget : class
         where TId : notnull, IEquatable<TId>
     {
@@ -51,7 +56,7 @@ internal sealed class ReferenceTargetsReader : IReferenceTargets
 
         return QueryOf(command)
             .Read<List<TTarget>, EntityRowList<TTarget, EntityRows<TTarget>>>(
-                new(RowsOf<TTarget>(command.CommandText).Staged(staged)),
+                new(RowsOf<TTarget>(command.CommandText, mode).Staged(staged)),
                 CommandBehavior.Default
             );
     }
@@ -60,6 +65,7 @@ internal sealed class ReferenceTargetsReader : IReferenceTargets
     public ValueTask<List<TTarget>> ReadAsync<TTarget, TId>(
         IReadOnlyList<TId> keys,
         CallStaging? staging,
+        ReadMode mode,
         CancellationToken cancellationToken
     )
         where TTarget : class
@@ -70,7 +76,7 @@ internal sealed class ReferenceTargetsReader : IReferenceTargets
 
         return QueryOf(command)
             .ReadAsync<List<TTarget>, EntityRowList<TTarget, EntityRows<TTarget>>>(
-                new(RowsOf<TTarget>(command.CommandText).Staged(staged)),
+                new(RowsOf<TTarget>(command.CommandText, mode).Staged(staged)),
                 CommandBehavior.Default,
                 cancellationToken
             );
@@ -122,7 +128,7 @@ internal sealed class ReferenceTargetsReader : IReferenceTargets
     private QueryCommand QueryOf(DbCommand command) =>
         new(_origin.Connection, command, _origin.Transactions);
 
-    private EntityRows<TTarget> RowsOf<TTarget>(string select)
+    private EntityRows<TTarget> RowsOf<TTarget>(string select, ReadMode mode)
         where TTarget : class =>
-        new(_trackers.For<TTarget>(), _trackers.ColumnMapsOf<TTarget>(), select);
+        new(_trackers.For<TTarget>(), _trackers.ColumnMapsOf<TTarget>(), select, mode);
 }

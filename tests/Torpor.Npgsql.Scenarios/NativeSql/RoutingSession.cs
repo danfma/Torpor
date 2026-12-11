@@ -35,6 +35,18 @@ internal sealed class RoutingSession(ISession prepares, ISession creates) : ISes
         set => prepares.FlushMode = value;
     }
 
+    public bool DefaultReadOnly
+    {
+        get => prepares.DefaultReadOnly;
+        set => prepares.DefaultReadOnly = value;
+    }
+
+    public bool IsReadOnly<TEntity>(TEntity entity)
+        where TEntity : class => prepares.IsReadOnly(entity);
+
+    public void SetReadOnly<TEntity>(TEntity entity, bool readOnly)
+        where TEntity : class => prepares.SetReadOnly(entity, readOnly);
+
     public TEntity? Get<TEntity, TId>(TId id)
         where TEntity : class
         where TId : notnull, IEquatable<TId> => prepares.Get<TEntity, TId>(id);

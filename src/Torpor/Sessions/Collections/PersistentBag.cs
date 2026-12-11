@@ -32,6 +32,13 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
     private bool _holdsDomainMembers;
     private bool _detached;
 
+    // Whether the snapshot holds members added while the owner was read-only that the session does
+    // not track (ADR-0032, Decision 5): they are part of the membership a promotion took as the
+    // baseline, so none is admitted, and removing one changes no row. A bool, not a list of its own,
+    // so the bag keeps its size; for a bag that keeps no snapshot of its own the snapshot holds
+    // only them.
+    private bool _holdsUnwritten;
+
     internal PersistentBag(object owner, CollectionLoader<T> loader, IList<T>? items, bool modified)
     {
         _owner = owner;
@@ -79,7 +86,11 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
         get => Loaded()[index];
         set
         {
-            Loaded()[index] = value;
+            var items = Loaded();
+            var replaced = items[index];
+
+            items[index] = value;
+            ForgetUnwritten(replaced);
             _modified = true;
         }
     }
@@ -131,7 +142,10 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
     {
         var removed = Loaded().Remove(item);
 
-        _modified |= removed;
+        if (removed)
+        {
+            Removed(item);
+        }
 
         return removed;
     }
@@ -139,15 +153,33 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
     /// <inheritdoc />
     public void RemoveAt(int index)
     {
-        Loaded().RemoveAt(index);
-        _modified = true;
+        var items = Loaded();
+        var item = items[index];
+
+        items.RemoveAt(index);
+        Removed(item);
     }
 
     /// <inheritdoc />
     public void Clear()
     {
-        Loaded().Clear();
-        _modified = true;
+        var items = Loaded();
+
+        if (!_holdsUnwritten)
+        {
+            items.Clear();
+            _modified = true;
+
+            return;
+        }
+
+        for (var index = items.Count - 1; index >= 0; index--)
+        {
+            var item = items[index];
+
+            items.RemoveAt(index);
+            Removed(item);
+        }
     }
 
     void IPersistentCollection.Initialize() => Initialize();
@@ -181,16 +213,120 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
         _modified = false;
 
         // The queue is spent when a Persist cascade inserted its members; without one nothing
-        // persisted them, so they must still be there when the collection loads.
+        // persisted them, so they must still be there when the collection loads. Neither did the
+        // cascade persist the unwritten ones, which an unloaded bag's snapshot holds alone.
         if ((_loader.Cascade & Cascade.Persist) != 0)
         {
-            _queued = null;
+            _queued =
+                _holdsUnwritten && _items is null && _snapshot is { Length: > 0 } unwritten
+                    ? new List<T>(unwritten)
+                    : null;
         }
 
         if (_loader.KeepsSnapshot && _items is { } items)
         {
             _snapshot = Copy(items);
         }
+    }
+
+    /// <summary>
+    /// Takes the current membership as the one the bag was read with, for an owner promoted from
+    /// read-only (ADR-0032, Decision 5): the bag is unmodified, and the members it holds are its
+    /// snapshot, so a member removed while the owner was read-only is no orphan. A member added
+    /// while the owner was read-only that the session does not track is <b>unwritten</b>: it stays
+    /// in the bag (queued while the bag is unloaded, so the collection still holds it when it
+    /// loads), but no later change admits it, and removing it changes nothing to write, so a later
+    /// change writes only itself.
+    /// </summary>
+    internal void Rebaseline()
+    {
+        if (!_modified)
+        {
+            return;
+        }
+
+        _modified = false;
+
+        if (_loader.KeepsSnapshot && _items is { } items)
+        {
+            _snapshot = Copy(items);
+            _holdsUnwritten = HasUntracked(items);
+
+            return;
+        }
+
+        // An unloaded bag has no snapshot before it loads, and one that keeps none has none at all:
+        // either holds the unwritten members alone.
+        _snapshot = Untracked(Members);
+        _holdsUnwritten = _snapshot is not null;
+    }
+
+    /// <summary>
+    /// Tells whether a member is one a promotion took as part of the baseline although the session
+    /// never wrote it (see <see cref="Rebaseline"/>): no cascade admits it.
+    /// </summary>
+    /// <param name="member">A member the bag holds.</param>
+    /// <returns><see langword="true"/> if the member is unwritten.</returns>
+    internal bool IsUnwritten(T member) =>
+        _holdsUnwritten && HoldsInstance(_snapshot, member) && !_loader.Tracks(member);
+
+    /// <summary>
+    /// Records the removal of a member: a change of the membership, unless the member was
+    /// unwritten, which no row holds; it leaves the baseline, so adding it again is a change.
+    /// </summary>
+    private void Removed(T item)
+    {
+        if (!ForgetUnwritten(item))
+        {
+            _modified = true;
+        }
+    }
+
+    /// <summary>Takes an unwritten member out of the snapshot, for a bag that no longer holds it.</summary>
+    /// <returns><see langword="true"/> if the member was unwritten.</returns>
+    private bool ForgetUnwritten(T item)
+    {
+        if (!IsUnwritten(item))
+        {
+            return false;
+        }
+
+        _snapshot = Without(_snapshot!, item);
+
+        return true;
+    }
+
+    private bool HasUntracked(IList<T> members)
+    {
+        foreach (var member in members)
+        {
+            if (!_loader.Tracks(member))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private T[]? Untracked(IList<T>? members)
+    {
+        if (members is null)
+        {
+            return null;
+        }
+
+        List<T>? untracked = null;
+
+        foreach (var member in members)
+        {
+            if (!_loader.Tracks(member))
+            {
+                (untracked ??= []).Add(member);
+            }
+        }
+
+        return untracked?.ToArray();
     }
 
     private IList<T> Loaded()
@@ -254,7 +390,8 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
 
         if (_loader.KeepsSnapshot)
         {
-            _snapshot = Copy(rows);
+            // The unwritten members queued before the load stay in the baseline beside the rows.
+            _snapshot = _holdsUnwritten ? [.. rows, .. _snapshot!] : Copy(rows);
         }
 
         if (_queued is { } queued)
@@ -276,6 +413,7 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
         new(_owner, loader, _items is null ? null : new List<T>(_items), _modified)
         {
             _snapshot = _snapshot,
+            _holdsUnwritten = _holdsUnwritten,
             _holdsDomainMembers = _holdsDomainMembers,
             _queued = _queued is null ? null : new List<T>(_queued),
         };
@@ -338,6 +476,7 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
         {
             bag._modified = true;
             bag._snapshot = null;
+            bag._holdsUnwritten = false;
         }
 
         if (bag is { _items: null, _holdsDomainMembers: true })
@@ -437,6 +576,41 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
         {
             throw SharedCollection(bag, owner, loader);
         }
+    }
+
+    private static bool HoldsInstance(ReadOnlySpan<T> items, T candidate)
+    {
+        foreach (var item in items)
+        {
+            if (ReferenceEquals(item, candidate))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>A copy of <paramref name="items"/> without one occurrence of <paramref name="removed"/>, which it holds.</summary>
+    private static T[] Without(T[] items, T removed)
+    {
+        var copy = new T[items.Length - 1];
+        var kept = 0;
+        var found = false;
+
+        foreach (var item in items)
+        {
+            if (!found && ReferenceEquals(item, removed))
+            {
+                found = true;
+
+                continue;
+            }
+
+            copy[kept++] = item;
+        }
+
+        return copy;
     }
 
     private static bool ContainsInstance(IList<T> items, T candidate)

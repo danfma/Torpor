@@ -13,6 +13,8 @@ internal static class TorporNames
 
     public const string Table = "Table";
 
+    public const string Mutable = "Mutable";
+
     public const string Id = "Id";
 
     public const string Field = "Field";
@@ -80,6 +82,9 @@ internal static class TorporNames
 
     /// <summary>Parameter of <c>OptimisticLock</c>.</summary>
     public const string EnabledParameter = "enabled";
+
+    /// <summary>Parameter of <c>Mutable</c>.</summary>
+    public const string MutableParameter = "mutable";
 
     /// <summary>Parameter of <c>Cascade</c>.</summary>
     public const string StylesParameter = "styles";

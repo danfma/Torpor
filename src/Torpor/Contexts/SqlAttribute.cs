@@ -58,4 +58,18 @@ public sealed class SqlAttribute(string sql) : Attribute
     /// that returns entities only.
     /// </summary>
     public EntityRefresh RefreshEntity { get; set; }
+
+    /// <summary>
+    /// Gets or sets whether the entities the query returns are read-only (ADR-0032, Decision 1):
+    /// <see langword="true"/> reads them read-only whatever the session's
+    /// <see cref="Sessions.ISession.DefaultReadOnly"/> says, as <c>SetReadOnly(true)</c> before
+    /// <c>AddEntity</c> does; <see langword="false"/>, the default, reads them in the session's
+    /// default mode, not necessarily writable. It applies to a query that returns entities only.
+    /// </summary>
+    /// <remarks>
+    /// A read-only entity is tracked but keeps no snapshot, so the session never writes a change
+    /// made to it: the change is ignored without notice. A read-only query's row of an entity the
+    /// session already tracks gives the tracked instance and leaves its mode as it is.
+    /// </remarks>
+    public bool ReadOnly { get; set; }
 }

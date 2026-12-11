@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -47,6 +48,42 @@ namespace Torpor.Sessions.Queries;
 public interface ISQLQuery
 {
     /// <summary>
+    /// Reads the entities of <see cref="AddEntity{TEntity}()"/> read-only, or writable, whatever the
+    /// session's <see cref="ISession.DefaultReadOnly"/> says (ADR-0032, Decision 1), and returns this
+    /// query; NHibernate's <c>SetReadOnly</c>. It is called before <c>AddEntity</c>, which reads it;
+    /// the last call wins, and a query that never calls it reads in the session's default mode as it
+    /// is when the query runs.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A read-only entity is tracked (the identity map returns it, its lazy collections load) but
+    /// keeps no snapshot, so the session <b>never writes a change made to it</b>: the change is
+    /// ignored without notice. A row whose entity the session already tracks gives the tracked
+    /// instance: a read-only query leaves its mode as it is, a writable one makes a read-only
+    /// instance writable, with its current state as the state to compare with (a promotion,
+    /// ADR-0032, Decision 5).
+    /// </para>
+    /// <para>
+    /// Only entities have a mode: <see cref="SetResultTransformer{TResult}"/>, <see cref="List{T}"/>,
+    /// <see cref="UniqueResult{T}"/> and <see cref="ExecuteUpdate"/> track nothing and ignore it.
+    /// Unlike NHibernate, whose <c>SetReadOnly</c> comes after <c>AddEntity</c>, the flag comes
+    /// before it, because <c>AddEntity</c> hands this query over to the one it returns.
+    /// </para>
+    /// </remarks>
+    /// <param name="readOnly"><see langword="true"/> for read-only entities, <see langword="false"/> for writable ones.</param>
+    /// <returns>This query.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// The query was already executed or consumed, or the session is discarded.
+    /// </exception>
+    /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
+    [SuppressMessage(
+        "Naming",
+        "CA1716:Identifiers should not match keywords",
+        Justification = "ADR-0032 Decision 1 keeps NHibernate's parameter name; Torpor targets C# consumers."
+    )]
+    ISQLQuery SetReadOnly(bool readOnly);
+
+    /// <summary>
     /// Reads the query's rows as tracked entities of <typeparamref name="TEntity"/>, NHibernate's
     /// <c>AddEntity</c>: returns a query that takes this one's command over, so this query is
     /// consumed and any later call on it throws.
@@ -55,9 +92,10 @@ public interface ISQLQuery
     /// Each row's columns are matched to the entity's mapped columns by name, ignoring case; extra
     /// columns are ignored, and a missing or ambiguous one throws before the first row. A row whose
     /// entity is already tracked returns the tracked instance unchanged (<see cref="AddEntity{TEntity}(EntityRefresh)"/> says otherwise); any other row is hydrated
-    /// and tracked as loaded, so changes to it are flushed. Outside an explicit transaction the new
-    /// entities are tracked only once the whole call succeeded: a call that fails leaves none of
-    /// them in the session.
+    /// and tracked as loaded, so changes to it are flushed, unless the query reads read-only, by
+    /// <see cref="SetReadOnly"/> or the session's <see cref="ISession.DefaultReadOnly"/>. Outside an
+    /// explicit transaction the new entities are tracked only once the whole call succeeded: a call
+    /// that fails leaves none of them in the session.
     /// </remarks>
     /// <typeparam name="TEntity">The entity type, mapped in the session's factory.</typeparam>
     /// <returns>The typed query, not executed yet.</returns>

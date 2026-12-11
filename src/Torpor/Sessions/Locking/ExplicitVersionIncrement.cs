@@ -66,13 +66,14 @@ internal readonly struct ExplicitVersionIncrement
     /// <summary>Gets an entity the session tracks by identifier, after incrementing its version.</summary>
     /// <param name="tracker">The session's tracker of the entity.</param>
     /// <param name="id">The identifier asked.</param>
+    /// <param name="mode">How the call reads: a writable one promotes a read-only instance once its increment succeeded, so a stale row promotes nothing (ADR-0032, Decision 5).</param>
     /// <returns>The tracked instance; <see langword="null"/> when it is marked for deletion.</returns>
     /// <exception cref="InvalidOperationException">
     /// The session has no user transaction, the entity has no version, the session does not track the
-    /// identifier, or another statement of the session is reading.
+    /// identifier, the instance stays read-only, or another statement of the session is reading.
     /// </exception>
     /// <exception cref="StaleObjectStateException">The entity's row is gone, changed or no longer visible.</exception>
-    public TEntity? Get<TEntity, TId>(EntityTracker<TEntity, TId> tracker, TId id)
+    public TEntity? Get<TEntity, TId>(EntityTracker<TEntity, TId> tracker, TId id, ReadMode mode)
         where TEntity : class
         where TId : notnull, IEquatable<TId>
     {
@@ -83,7 +84,7 @@ internal readonly struct ExplicitVersionIncrement
 
         if (tracked is not null)
         {
-            Increment(tracker, tracked);
+            Increment(tracker, tracked, mode);
         }
 
         return tracked;
@@ -92,11 +93,13 @@ internal readonly struct ExplicitVersionIncrement
     /// <summary>Gets an entity the session tracks by identifier, after incrementing its version, asynchronously; see <see cref="Get"/>.</summary>
     /// <param name="tracker">The session's tracker of the entity.</param>
     /// <param name="id">The identifier asked.</param>
+    /// <param name="mode">How the call reads.</param>
     /// <param name="cancellationToken">Cancels the statement; a cancelled token sends nothing.</param>
     /// <returns>The tracked instance, or <see langword="null"/>.</returns>
     public ValueTask<TEntity?> GetAsync<TEntity, TId>(
         EntityTracker<TEntity, TId> tracker,
         TId id,
+        ReadMode mode,
         CancellationToken cancellationToken
     )
         where TEntity : class
@@ -113,12 +116,12 @@ internal readonly struct ExplicitVersionIncrement
 
         var tracked = TrackedBy(tracker, id);
 
-        if (tracked is null || !Admits(tracker, tracked, out var index))
+        if (tracked is null || !Admits(tracker, tracked, mode, out var index))
         {
             return new ValueTask<TEntity?>(tracked);
         }
 
-        return IncrementedAsync(tracker, tracked, index, cancellationToken);
+        return IncrementedAsync(tracker, tracked, index, mode, cancellationToken);
     }
 
     /// <summary>Increments the version of an entity the session tracks.</summary>
@@ -126,7 +129,7 @@ internal readonly struct ExplicitVersionIncrement
     /// <param name="entity">The entity.</param>
     /// <exception cref="InvalidOperationException">
     /// The session has no user transaction, the entity has no version, the session does not track it
-    /// or it is marked for deletion, or another statement of the session is reading.
+    /// or it is marked for deletion, it is read-only, or another statement of the session is reading.
     /// </exception>
     /// <exception cref="StaleObjectStateException">The entity's row is gone, changed or no longer visible.</exception>
     public void Lock<TEntity>(EntityTracker<TEntity> tracker, TEntity entity)
@@ -134,7 +137,7 @@ internal readonly struct ExplicitVersionIncrement
     {
         Rule.RequireTransaction();
         RequireVersion(tracker);
-        Increment(tracker, entity);
+        Increment(tracker, entity, mode: default);
     }
 
     /// <summary>Increments the version of an entity the session tracks, asynchronously; see <see cref="Lock"/>.</summary>
@@ -158,18 +161,18 @@ internal readonly struct ExplicitVersionIncrement
 
         RequireVersion(tracker);
 
-        if (!Admits(tracker, entity, out var index))
+        if (!Admits(tracker, entity, mode: default, out var index))
         {
             return ValueTask.CompletedTask;
         }
 
-        return IncrementAsync(tracker, index, cancellationToken);
+        return IncrementAsync(tracker, index, mode: default, cancellationToken);
     }
 
-    private void Increment<TEntity>(EntityTracker<TEntity> tracker, TEntity entity)
+    private void Increment<TEntity>(EntityTracker<TEntity> tracker, TEntity entity, ReadMode mode)
         where TEntity : class
     {
-        if (!Admits(tracker, entity, out var index))
+        if (!Admits(tracker, entity, mode, out var index))
         {
             return;
         }
@@ -177,18 +180,19 @@ internal readonly struct ExplicitVersionIncrement
         var statement = Statement(tracker, index);
         var outcome = Executed(statement, tracker.HasGeneratedVersion, Reaction);
 
-        Accept(tracker, index, outcome);
+        Accept(tracker, index, outcome, mode);
     }
 
     private async ValueTask<TEntity?> IncrementedAsync<TEntity>(
         EntityTracker<TEntity> tracker,
         TEntity entity,
         int index,
+        ReadMode mode,
         CancellationToken cancellationToken
     )
         where TEntity : class
     {
-        await IncrementAsync(tracker, index, cancellationToken).ConfigureAwait(false);
+        await IncrementAsync(tracker, index, mode, cancellationToken).ConfigureAwait(false);
 
         return entity;
     }
@@ -196,6 +200,7 @@ internal readonly struct ExplicitVersionIncrement
     private async ValueTask IncrementAsync<TEntity>(
         EntityTracker<TEntity> tracker,
         int index,
+        ReadMode mode,
         CancellationToken cancellationToken
     )
         where TEntity : class
@@ -210,17 +215,24 @@ internal readonly struct ExplicitVersionIncrement
             )
             .ConfigureAwait(false);
 
-        Accept(tracker, index, outcome);
+        Accept(tracker, index, outcome, mode);
     }
 
     /// <summary>
     /// The checks that come before any statement, in their one order, so no entry point can skip
-    /// one: the instance must be a loaded entity (a new one needs no statement), its identifier must
-    /// be the one it is tracked under, and no other statement of the session may be reading. All are
-    /// usage errors, so the async twins throw them from the call itself.
+    /// one: the instance must be a loaded entity (a new one needs no statement) that is writable, or
+    /// that the call promotes once its increment succeeded, its tenant verified first (ADR-0032,
+    /// Decisions 5 and 6), its identifier must be the one it is tracked under, and no other
+    /// statement of the session may be reading. All are usage errors, so the async twins throw them
+    /// from the call itself.
     /// </summary>
     /// <returns><see langword="true"/> when a statement is to be sent for the entry at <paramref name="index"/>.</returns>
-    private bool Admits<TEntity>(EntityTracker<TEntity> tracker, TEntity entity, out int index)
+    private bool Admits<TEntity>(
+        EntityTracker<TEntity> tracker,
+        TEntity entity,
+        ReadMode mode,
+        out int index
+    )
         where TEntity : class
     {
         if (!LockTargets.IsLoaded(tracker, entity, LockTargets.ForceAdvice, out index))
@@ -228,6 +240,7 @@ internal readonly struct ExplicitVersionIncrement
             return false;
         }
 
+        EnsureWritable(tracker, index, mode);
         tracker.EnsureIdentifierUnaltered(index);
         _connection.Guard.ThrowIfReading();
 
@@ -235,14 +248,54 @@ internal readonly struct ExplicitVersionIncrement
     }
 
     /// <summary>
-    /// Takes the outcome of a statement that returned. Whatever it throws (the stale rule, a
-    /// contract violation) comes after the statement ran, which may have written, so the user's
-    /// transaction is told.
+    /// Refuses an entry whose version-only update a read-only entity never takes (ADR-0032,
+    /// Decisions 6 and 7): one of a type mapped <c>Mutable(false)</c>, or a read-only one the call
+    /// does not promote. One the call promotes has its tenant verified before the statement.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The entry stays read-only.</exception>
+    private static void EnsureWritable<TEntity>(
+        EntityTracker<TEntity> tracker,
+        int index,
+        ReadMode mode
+    )
+        where TEntity : class
+    {
+        if (!tracker.IsMutableType)
+        {
+            throw new InvalidOperationException(
+                $"LockMode.Force would update the version of '{typeof(TEntity).FullName}' with identifier '{tracker.IdentifierAt(index)}', but its type is mapped Mutable(false), so it is never updated. "
+                    + "Lock its row with LockMode.Upgrade instead, which writes nothing."
+            );
+        }
+
+        if (!tracker.ReadOnlyAt(index))
+        {
+            return;
+        }
+
+        if (tracker.Promotes(index, mode))
+        {
+            tracker.EnsurePromotable(index);
+
+            return;
+        }
+
+        throw new InvalidOperationException(
+            $"LockMode.Force would update the version of the read-only '{typeof(TEntity).FullName}' with identifier '{tracker.IdentifierAt(index)}', but a read-only entity is never updated. "
+                + "Make it writable with ISession.SetReadOnly(entity, false) before locking it with LockMode.Force."
+        );
+    }
+
+    /// <summary>
+    /// Takes the outcome of a statement that returned, then promotes the entry when the call's mode
+    /// promotes it. Whatever the outcome throws (the stale rule, a contract violation) comes after
+    /// the statement ran, which may have written, so the user's transaction is told.
     /// </summary>
     private void Accept<TEntity>(
         EntityTracker<TEntity> tracker,
         int index,
-        IncrementOutcome outcome
+        IncrementOutcome outcome,
+        ReadMode mode
     )
         where TEntity : class
     {
@@ -255,6 +308,12 @@ internal readonly struct ExplicitVersionIncrement
             Rule.FailTransaction();
 
             throw;
+        }
+
+        // Only an increment the row accepted promotes: a stale one threw above (ADR-0032, Decision 5).
+        if (tracker.Promotes(index, mode))
+        {
+            tracker.Promote(index);
         }
     }
 

@@ -202,6 +202,17 @@ Implemented (ADR-0004; measured in
   All three are refused while a flush or the dirty check runs and on a faulted session; `Evict`
   and `Clear` also while a statement executes. The entry table compacts its forgotten slots once
   they are at least 16 and half of its entries, keeping insert order and the batch-loading marks.
+- Read-only entities (ADR-0032). `ISession.DefaultReadOnly`, `IsReadOnly` and `SetReadOnly`, a
+  `SetReadOnly` modifier on a criteria and on a native query (before `AddEntity`), and
+  `[Sql(ReadOnly = true)]` load entities that stay in the identity map with their lazy collections
+  but keep no snapshot: they are never dirty-checked or updated, and a change made to one in memory
+  is ignored. A writable explicit read (`Get`, a query the application runs) promotes a read-only
+  instance, taking its current state as the snapshot; lazy and batched loads and `Initialize` do
+  not. `Delete` and row locks are allowed; `Lock(…, Force)` and a changed collection of a read-only
+  owner are refused with `InvalidOperationException`. An entity mapped `Mutable(false)` is
+  read-only from its load or `Add` on and never becomes writable; its generated snapshot is empty.
+  The entry table allocates its snapshot array only once an entry needs one, so a type read only
+  read-only never allocates it.
 - Provider ports beyond the dialect and the binder: `WriteBatching` and a failure classifier
   (`IFailureClassifier`, by default the SQLSTATE of a `DbException`) that decides whether a failed
   write outside a transaction stays pending or discards the session.

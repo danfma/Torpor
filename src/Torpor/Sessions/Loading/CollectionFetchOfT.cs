@@ -16,6 +16,7 @@ internal sealed class CollectionFetch<TChild> : FetchedAssociation
     private readonly CollectionLoader<TChild> _loader;
     private readonly CollectionFieldReader _field;
     private readonly FetchSelects _selects;
+    private readonly ReadMode _mode;
     private readonly List<object> _owners = [];
 
     private List<TChild>[] _children = [];
@@ -24,24 +25,27 @@ internal sealed class CollectionFetch<TChild> : FetchedAssociation
     /// <param name="loader">The session's loader of the edge, which every fetched bag belongs to.</param>
     /// <param name="field">The reader of the edge's collection field.</param>
     /// <param name="selects">The edge's selects and the owner's key.</param>
+    /// <param name="mode">How the call tracks the children (ADR-0032, Decision 3).</param>
     public CollectionFetch(
         ICollectionSource source,
         CollectionLoader<TChild> loader,
         CollectionFieldReader field,
-        FetchSelects selects
+        FetchSelects selects,
+        ReadMode mode
     )
     {
         _source = source;
         _loader = loader;
         _field = field;
         _selects = selects;
+        _mode = mode;
     }
 
     public override void Execute(IReadOnlyList<object> parents, CallStaging? staging)
     {
         if (SelectOwners(parents))
         {
-            _children = _source.FetchChildren<TChild>(Request(), staging);
+            _children = _source.FetchChildren<TChild>(Request(), staging, _mode);
         }
     }
 
@@ -54,7 +58,7 @@ internal sealed class CollectionFetch<TChild> : FetchedAssociation
         if (SelectOwners(parents))
         {
             _children = await _source
-                .FetchChildrenAsync<TChild>(Request(), staging, cancellationToken)
+                .FetchChildrenAsync<TChild>(Request(), staging, _mode, cancellationToken)
                 .ConfigureAwait(false);
         }
     }

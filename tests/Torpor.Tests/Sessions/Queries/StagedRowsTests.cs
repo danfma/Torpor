@@ -32,7 +32,7 @@ public sealed class StagedRowsTests
         var log = new RecordingFlushTarget
         {
             Pending = true,
-            OnCommit = () => trackedAtCommit = tracker.TryFind("a", out _),
+            OnCommit = () => trackedAtCommit = tracker.TryFind("a", default, out _),
         };
 
         var widgets = await Run(
@@ -44,7 +44,7 @@ public sealed class StagedRowsTests
         );
 
         await Assert.That(trackedAtCommit).IsFalse();
-        await Assert.That(tracker.TryFind("a", out var tracked)).IsTrue();
+        await Assert.That(tracker.TryFind("a", default, out var tracked)).IsTrue();
         await Assert.That(tracked).IsSameReferenceAs(widgets[0]);
     }
 
@@ -69,7 +69,7 @@ public sealed class StagedRowsTests
             .Throws<InvalidOperationException>()
             .WithMessage("Injected commit failure.");
 
-        await Assert.That(tracker.TryFind("a", out _)).IsFalse();
+        await Assert.That(tracker.TryFind("a", default, out _)).IsFalse();
     }
 
     [Test]
@@ -93,7 +93,7 @@ public sealed class StagedRowsTests
             )
             .Throws<InvalidCastException>();
 
-        await Assert.That(tracker.TryFind("a", out _)).IsFalse();
+        await Assert.That(tracker.TryFind("a", default, out _)).IsFalse();
 
         tracker.Add(new Widget("a", "no reservation left"));
 
@@ -105,7 +105,7 @@ public sealed class StagedRowsTests
             ("b", "second")
         );
 
-        await Assert.That(tracker.TryFind("b", out var tracked)).IsTrue();
+        await Assert.That(tracker.TryFind("b", default, out var tracked)).IsTrue();
         await Assert.That(tracked).IsSameReferenceAs(widgets[0]);
     }
 
@@ -131,7 +131,7 @@ public sealed class StagedRowsTests
             .Throws<InvalidOperationException>()
             .WithMessage("Injected read failure.");
 
-        await Assert.That(tracker.TryFind("a", out _)).IsFalse();
+        await Assert.That(tracker.TryFind("a", default, out _)).IsFalse();
 
         tracker.OpenStaging();
         tracker.DropStaged();
@@ -154,6 +154,8 @@ public sealed class StagedRowsTests
         var outer = tracker.MaterializeStaged(
             new OneRowReader(["name", "id"], ["outer", "a"]),
             Map(1, 0),
+            EntityRefresh.None,
+            default,
             out _
         );
 
@@ -175,9 +177,9 @@ public sealed class StagedRowsTests
 
         tracker.PublishStaged();
 
-        await Assert.That(tracker.TryFind("a", out var tracked)).IsTrue();
+        await Assert.That(tracker.TryFind("a", default, out var tracked)).IsTrue();
         await Assert.That(tracked).IsSameReferenceAs(outer);
-        await Assert.That(tracker.TryFind("b", out _)).IsFalse();
+        await Assert.That(tracker.TryFind("b", default, out _)).IsFalse();
     }
 
     /// <summary>
@@ -215,7 +217,7 @@ public sealed class StagedRowsTests
 
         tracker.PublishStaged();
 
-        await Assert.That(tracker.TryFind("a", out _)).IsTrue();
+        await Assert.That(tracker.TryFind("a", default, out _)).IsTrue();
     }
 
     /// <summary>
@@ -237,7 +239,7 @@ public sealed class StagedRowsTests
         );
 
         await Assert.That(log.Calls).IsEqualTo("flush-into-implicit-async,commit-implicit-async");
-        await Assert.That(tracker.TryFind("a", out var tracked)).IsTrue();
+        await Assert.That(tracker.TryFind("a", default, out var tracked)).IsTrue();
         await Assert.That(tracked).IsSameReferenceAs(widgets[0]);
     }
 

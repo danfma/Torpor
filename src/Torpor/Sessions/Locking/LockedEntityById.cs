@@ -17,13 +17,15 @@ internal struct LockedEntityById<TEntity, TId> : IMaterializer<TEntity?>
 {
     private readonly EntityTracker<TEntity, TId> _tracker;
     private readonly TId _id;
+    private readonly ReadMode _mode;
 
     private TEntity? _entity;
 
-    public LockedEntityById(EntityTracker<TEntity, TId> tracker, TId id)
+    public LockedEntityById(EntityTracker<TEntity, TId> tracker, TId id, ReadMode mode)
     {
         _tracker = tracker;
         _id = id;
+        _mode = mode;
     }
 
     /// <summary>Gets the entity, or <see langword="null"/> when no row matched.</summary>
@@ -34,7 +36,7 @@ internal struct LockedEntityById<TEntity, TId> : IMaterializer<TEntity?>
 
     public bool Take(DbDataReader reader)
     {
-        _entity = _tracker.LoadLocked(reader, _id);
+        _entity = _tracker.LoadLocked(reader, _id, _mode);
 
         return false;
     }

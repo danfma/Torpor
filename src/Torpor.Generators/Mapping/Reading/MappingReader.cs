@@ -42,10 +42,13 @@ internal sealed class MappingReader
     private readonly ReadPurpose _purpose;
     private readonly INamedTypeSymbol? _referenceType;
     private readonly List<IFieldSymbol> _usedFields = [];
+    private readonly List<(SyntaxNode Call, string Field)> _orphanDeletingCollections = [];
 
     private ITypeSymbol? _idType;
     private string? _schema;
     private bool _schemaDeclared;
+    private bool _mutable = true;
+    private bool _mutableDeclared;
     private int _blockingCount;
 
     private MappingReader(
@@ -123,6 +126,7 @@ internal sealed class MappingReader
             ReadEntityDeclaration(expression);
         }
 
+        ReportImmutableOrphanDeletion();
         RequireExactlyOnce(declaration, constructor, TorporNames.Table);
         RequireExactlyOnce(declaration, constructor, TorporNames.Id);
         ShareReferenceColumns();
@@ -164,7 +168,8 @@ internal sealed class MappingReader
             IdentityKeyOf(_idType),
             EquatableArray.From(_collections),
             PublicType(_entity),
-            PublicType(mapping)
+            PublicType(mapping),
+            _mutable
         );
 
     /// <summary>
@@ -226,6 +231,11 @@ internal sealed class MappingReader
 
             case TorporNames.Table:
                 AddTable(root);
+
+                break;
+
+            case TorporNames.Mutable:
+                AddMutable(root);
 
                 break;
 
@@ -296,6 +306,66 @@ internal sealed class MappingReader
 
         _schemaDeclared = true;
         _schema = ConstantName(root, TorporNames.NameParameter);
+    }
+
+    /// <summary>
+    /// The optional <c>Mutable</c> (ADR-0032, Decision 7): a constant <see langword="true"/> or
+    /// <see langword="false"/>, or TORP0135. A second call is TORP0135 too, whether or not the first
+    /// one was readable, as a second <c>Schema</c> is TORP0044.
+    /// </summary>
+    private void AddMutable(DslCall root)
+    {
+        if (_mutableDeclared)
+        {
+            Report(
+                MappingDiagnostics.UnreadableMutable,
+                root.Call,
+                _entity.Name,
+                "it is called more than once; an entity is mutable or not"
+            );
+
+            return;
+        }
+
+        _mutableDeclared = true;
+
+        var argument = DslArgument.For(root.Call, root.Method, TorporNames.MutableParameter);
+
+        var constant = argument is null
+            ? default
+            : _model.GetConstantValue(argument, _cancellation);
+
+        if (constant is { HasValue: true, Value: bool mutable })
+        {
+            _mutable = mutable;
+
+            return;
+        }
+
+        Report(
+            MappingDiagnostics.UnreadableMutable,
+            root.Call,
+            _entity.Name,
+            "its argument is not a compile-time constant true or false"
+        );
+    }
+
+    /// <summary>
+    /// Warns of each collection of an immutable entity that deletes its orphans (TORP0136): the flush
+    /// refuses a changed collection of a loaded immutable owner (ADR-0032, Decision 4), so its
+    /// orphans can never be deleted. A warning, since the mapping still works.
+    /// </summary>
+    private void ReportImmutableOrphanDeletion()
+    {
+        if (_mutable)
+        {
+            return;
+        }
+
+        foreach (var (call, field) in _orphanDeletingCollections)
+        {
+            Report(MappingDiagnostics.ImmutableOrphanDeletion, call, _entity.Name, field);
+        }
     }
 
     private void AddTable(DslCall root)
@@ -766,6 +836,11 @@ internal sealed class MappingReader
         )
         {
             Report(MappingDiagnostics.CollectionKeyCascade, root.Call, fieldName);
+        }
+
+        if ((cascade & CascadeFlags.DeleteOrphans) != 0)
+        {
+            _orphanDeletingCollections.Add((root.Call, fieldName));
         }
 
         if ((inverse is null && key is null) || HasBlockingDiagnostics)

@@ -7,6 +7,11 @@
       the PostgreSQL container and passes TORPOR_BENCH_PG; CI only builds it.
     -->
     <IsPackable>false</IsPackable>
+    <!--
+      The DTO projection of ReadOnlyListBenchmarks calls Transformers.AliasToBean, which the generator
+      intercepts; in a real application the Torpor package's targets add this (ADR-0006, Decision 7).
+    -->
+    <InterceptorsNamespaces>$(InterceptorsNamespaces);Torpor.Generated</InterceptorsNamespaces>
   </PropertyGroup>
 
   <ItemGroup>

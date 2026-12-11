@@ -367,3 +367,36 @@ ManyToOne<Subject?, SubjectKey>("_subject").Columns("tenant_id", "subject_code")
 
 `Version<T>(...)` is covered in [concurrency](concurrency.md), `TenantId(...)` in
 [multi-tenancy](multi-tenancy.md).
+
+## Immutable entities (`Mutable(false)`)
+
+An entity whose rows the application inserts and deletes but never changes (an audit log, an
+append-only ledger, a table another system feeds) is mapped `Mutable(false)`
+([ADR-0032](../adr/0032-read-only-entities.md), Decision 7). The name is NHibernate
+mapping-by-code's:
+
+```csharp
+// tests/Torpor.Npgsql.Scenarios/ReadOnly/BulletinMapping.cs
+Table("bulletins");
+Mutable(false);
+Id<Guid>("_id");
+Field<string>("_text");
+Version<int>("_version");
+```
+
+- **Every instance is read-only** ([sessions](sessions.md#read-only-entities)): one loaded by any
+  query, whatever `DefaultReadOnly` or the query says, and one added, from its `Add` on. A change
+  made to it in memory is never written, and `IsDirty()` answers `false` for it.
+- **`Add` and `Delete` work** as for any entity: the `INSERT` is written from the instance, and a
+  versioned `DELETE` checks the version it was read with.
+- **It never becomes writable.** No query promotes it, `session.SetReadOnly(entity, false)` throws
+  `InvalidOperationException`, and so does `Lock(entity, LockMode.Force)`, which would update its
+  version; the row locks are allowed. A native `ExecuteUpdate` is the way to change its row.
+- **Its collections change only before its insert.** A membership change of a loaded instance's
+  collection is refused at the flush, so a collection that cascades `DeleteOrphans` on such an
+  owner can never delete one: TORP0136 warns.
+- **It costs no snapshot.** The generated snapshot struct is empty, `Capture` and `Changes` do
+  nothing, the update statement is never rendered, and the type never allocates its snapshot
+  array.
+- `Mutable(true)` is the default and the same as no call. Call it at most once, with a literal or
+  a constant (TORP0135).

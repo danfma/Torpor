@@ -18,14 +18,14 @@ public sealed class VersionCheckedRowsTests
     public async Task ARowNoEntryTracksIsHydratedAndTracked()
     {
         var tracker = Widgets.NewRevisedTracker();
-        var rows = new VersionCheckedRows<Widget>(tracker);
+        var rows = new VersionCheckedRows<Widget>(tracker, default);
 
         var widget = rows.Read(Row("A", "first"));
 
         rows.End();
 
         await Assert.That(widget.Name).IsEqualTo("first");
-        await Assert.That(tracker.TryFind("A", out var tracked)).IsTrue();
+        await Assert.That(tracker.TryFind("A", default, out var tracked)).IsTrue();
         await Assert.That(tracked).IsSameReferenceAs(widget);
     }
 
@@ -33,7 +33,7 @@ public sealed class VersionCheckedRowsTests
     public async Task ARowThatAgreesWithItsTrackedEntityGivesTheEntityAndEndsQuietly()
     {
         var tracker = Widgets.NewRevisedTracker();
-        var rows = new VersionCheckedRows<Widget>(tracker);
+        var rows = new VersionCheckedRows<Widget>(tracker, default);
         var tracked = rows.Read(Row("A", "first"));
 
         var again = rows.Read(Row("A", "first"));
@@ -47,7 +47,7 @@ public sealed class VersionCheckedRowsTests
     public async Task ARowThatDisagreesGivesTheTrackedEntityUnchangedAndIsThrownOnlyAtTheEnd()
     {
         var tracker = Widgets.NewRevisedTracker();
-        var rows = new VersionCheckedRows<Widget>(tracker);
+        var rows = new VersionCheckedRows<Widget>(tracker, default);
         var tracked = rows.Read(Row("A", "first"));
 
         var again = rows.Read(Row("A", "changed elsewhere"));
@@ -67,7 +67,7 @@ public sealed class VersionCheckedRowsTests
     public async Task TheFirstOfSeveralMismatchesIsTheOneThrown()
     {
         var tracker = Widgets.NewRevisedTracker();
-        var rows = new VersionCheckedRows<Widget>(tracker);
+        var rows = new VersionCheckedRows<Widget>(tracker, default);
 
         rows.Read(Row("A", "first"));
         rows.Read(Row("B", "second"));
@@ -84,7 +84,7 @@ public sealed class VersionCheckedRowsTests
     public async Task ARowOfANewOrARemovedEntryIsNotCompared()
     {
         var tracker = Widgets.NewRevisedTracker();
-        var rows = new VersionCheckedRows<Widget>(tracker);
+        var rows = new VersionCheckedRows<Widget>(tracker, default);
         var added = new Widget("A", "added");
         var removed = rows.Read(Row("B", "second"));
 
@@ -104,7 +104,7 @@ public sealed class VersionCheckedRowsTests
     public async Task ARowOfAnUnversionedEntityAlwaysAgrees()
     {
         var tracker = Widgets.NewTracker();
-        var rows = new VersionCheckedRows<Widget>(tracker);
+        var rows = new VersionCheckedRows<Widget>(tracker, default);
         var tracked = rows.Read(Row("A", "first"));
 
         var again = rows.Read(Row("A", "changed elsewhere"));
@@ -118,7 +118,7 @@ public sealed class VersionCheckedRowsTests
     [Test]
     public async Task ItRefusesToStage()
     {
-        var rows = new VersionCheckedRows<Widget>(Widgets.NewRevisedTracker());
+        var rows = new VersionCheckedRows<Widget>(Widgets.NewRevisedTracker(), default);
 
         rows.Stage(false);
 
@@ -132,7 +132,7 @@ public sealed class VersionCheckedRowsTests
     public async Task ItNamesTheTrackersStaging()
     {
         var tracker = Widgets.NewRevisedTracker();
-        var rows = new VersionCheckedRows<Widget>(tracker);
+        var rows = new VersionCheckedRows<Widget>(tracker, default);
 
         await Assert.That(rows.Staging).IsSameReferenceAs(tracker);
     }
@@ -142,8 +142,8 @@ public sealed class VersionCheckedRowsTests
     public async Task TheListAndTheUniqueMaterializersThrowTheMismatchFromTheirResult()
     {
         var tracker = Widgets.NewRevisedTracker();
-        var list = new EntityList<Widget, VersionCheckedRows<Widget>>(new(tracker));
-        var unique = new UniqueEntity<Widget, VersionCheckedRows<Widget>>(new(tracker));
+        var list = new EntityList<Widget, VersionCheckedRows<Widget>>(new(tracker, default));
+        var unique = new UniqueEntity<Widget, VersionCheckedRows<Widget>>(new(tracker, default));
 
         list.Take(Row("A", "first"));
         list.Take(Row("A", "changed elsewhere"));
@@ -161,18 +161,21 @@ public sealed class VersionCheckedRowsTests
         tracker.MaterializeLocked(
             Row("A", "first"),
             default(Torpor.Sql.OrderedColumns),
+            default,
             out var miss
         );
 
         tracker.MaterializeLocked(
             Row("A", "first"),
             default(Torpor.Sql.OrderedColumns),
+            default,
             out var same
         );
 
         tracker.MaterializeLocked(
             Row("A", "other"),
             default(Torpor.Sql.OrderedColumns),
+            default,
             out var stale
         );
 

@@ -15,7 +15,9 @@ namespace Torpor.Sessions.Queries;
 /// Reads the children of a collection for its session (ADR-0009, Decision 3): the select by the
 /// owner's key runs through the same tracked entity path as a native entity query, so every row
 /// joins the identity map as ADR-0006, Decision 9 says (staged outside an explicit transaction),
-/// but it never flushes, and a child the session marked for deletion is left out.
+/// but it never flushes, and a child the session marked for deletion is left out. A lazy or batched
+/// load is an implicit read: it tracks in the session's <c>DefaultReadOnly</c> mode and promotes
+/// nothing; a fetch reads in its query's mode (ADR-0032, Decisions 4 and 5).
 /// </summary>
 internal sealed class CollectionChildrenReader
 {
@@ -59,7 +61,9 @@ internal sealed class CollectionChildrenReader
         var children = EntityQueryRun.Run<List<TChild>, EntityRowList<TChild, EntityRows<TChild>>>(
             _origin,
             command,
-            new EntityRowList<TChild, EntityRows<TChild>>(RowsOf<TChild>(select).Staged(staged)),
+            new EntityRowList<TChild, EntityRows<TChild>>(
+                RowsOf<TChild>(select, ImplicitMode).Staged(staged)
+            ),
             staged
         );
 
@@ -87,7 +91,7 @@ internal sealed class CollectionChildrenReader
                 _origin,
                 command,
                 new EntityRowList<TChild, EntityRows<TChild>>(
-                    RowsOf<TChild>(select).Staged(staged)
+                    RowsOf<TChild>(select, ImplicitMode).Staged(staged)
                 ),
                 staged,
                 cancellationToken
@@ -115,7 +119,7 @@ internal sealed class CollectionChildrenReader
 
         var staged = EntityQueryRun.Stages(_origin);
 
-        var pending = ReadGroups<TChild>(request, staged, (command, materializer) =>
+        var pending = ReadGroups<TChild>(request, staged, ImplicitMode, (command, materializer) =>
             ValueTask.FromResult(
                 EntityQueryRun.Run<List<TChild>[], GroupedEntityList<TChild, EntityRows<TChild>>>(
                     _origin,
@@ -142,7 +146,7 @@ internal sealed class CollectionChildrenReader
 
         var staged = EntityQueryRun.Stages(_origin);
 
-        return await ReadGroups<TChild>(request, staged, (command, materializer) =>
+        return await ReadGroups<TChild>(request, staged, ImplicitMode, (command, materializer) =>
                 EntityQueryRun.RunAsync<
                     List<TChild>[],
                     GroupedEntityList<TChild, EntityRows<TChild>>
@@ -160,10 +164,12 @@ internal sealed class CollectionChildrenReader
     /// <typeparam name="TChild">The member entity.</typeparam>
     /// <param name="request">The fetched owners and the select: scalar for one owner, array for more.</param>
     /// <param name="staging">The call's staging; <see langword="null"/> inside an explicit transaction.</param>
+    /// <param name="mode">How the fetch tracks the children: its query's mode, or an implicit one for <c>Initialize</c>.</param>
     /// <returns>One list per owner, in the order of the request's owners.</returns>
     public List<TChild>[] FetchChildren<TChild>(
         CollectionBatchRequest request,
-        CallStaging? staging
+        CallStaging? staging,
+        ReadMode mode
     )
         where TChild : class
     {
@@ -175,14 +181,14 @@ internal sealed class CollectionChildrenReader
                     SelectOf<TChild>(request.CommandText, request.OwnerKey, request.Touched)
                 )
                 .Read<List<TChild>, EntityRowList<TChild, EntityRows<TChild>>>(
-                    new(RowsOf<TChild>(request.CommandText).Staged(staged)),
+                    new(RowsOf<TChild>(request.CommandText, mode).Staged(staged)),
                     CommandBehavior.Default
                 );
 
             return [WithoutRemoved(children)];
         }
 
-        var pending = ReadGroups<TChild>(request, staged, (command, materializer) =>
+        var pending = ReadGroups<TChild>(request, staged, mode, (command, materializer) =>
             ValueTask.FromResult(
                 QueryOf(command)
                     .Read<List<TChild>[], GroupedEntityList<TChild, EntityRows<TChild>>>(
@@ -200,6 +206,7 @@ internal sealed class CollectionChildrenReader
     public async ValueTask<List<TChild>[]> FetchChildrenAsync<TChild>(
         CollectionBatchRequest request,
         CallStaging? staging,
+        ReadMode mode,
         CancellationToken cancellationToken
     )
         where TChild : class
@@ -212,7 +219,7 @@ internal sealed class CollectionChildrenReader
                     SelectOf<TChild>(request.CommandText, request.OwnerKey, request.Touched)
                 )
                 .ReadAsync<List<TChild>, EntityRowList<TChild, EntityRows<TChild>>>(
-                    new(RowsOf<TChild>(request.CommandText).Staged(staged)),
+                    new(RowsOf<TChild>(request.CommandText, mode).Staged(staged)),
                     CommandBehavior.Default,
                     cancellationToken
                 )
@@ -221,7 +228,7 @@ internal sealed class CollectionChildrenReader
             return [WithoutRemoved(children)];
         }
 
-        return await ReadGroups<TChild>(request, staged, (command, materializer) =>
+        return await ReadGroups<TChild>(request, staged, mode, (command, materializer) =>
                 QueryOf(command)
                     .ReadAsync<List<TChild>[], GroupedEntityList<TChild, EntityRows<TChild>>>(
                         materializer,
@@ -236,6 +243,7 @@ internal sealed class CollectionChildrenReader
     private async ValueTask<List<TChild>[]> ReadGroups<TChild>(
         CollectionBatchRequest request,
         bool staged,
+        ReadMode mode,
         Func<
             DbCommand,
             GroupedEntityList<TChild, EntityRows<TChild>>,
@@ -252,7 +260,7 @@ internal sealed class CollectionChildrenReader
             var groups = await execute(
                     command,
                     new(
-                        RowsOf<TChild>(request.CommandText).Staged(staged),
+                        RowsOf<TChild>(request.CommandText, mode).Staged(staged),
                         keys,
                         request.ForeignKey,
                         progress
@@ -354,9 +362,12 @@ internal sealed class CollectionChildrenReader
         return command;
     }
 
-    private EntityRows<TChild> RowsOf<TChild>(string select)
+    /// <summary>Gets the mode of a lazy or batched load: the session's default, promoting nothing (ADR-0032, Decision 5).</summary>
+    private ReadMode ImplicitMode => _origin.ImplicitReadMode;
+
+    private EntityRows<TChild> RowsOf<TChild>(string select, ReadMode mode)
         where TChild : class =>
-        new(_trackers.For<TChild>(), _trackers.ColumnMapsOf<TChild>(), select);
+        new(_trackers.For<TChild>(), _trackers.ColumnMapsOf<TChild>(), select, mode);
 
     /// <summary>
     /// A collection of loaded children never holds one the session deleted (ADR-0009, Decision 3).

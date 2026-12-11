@@ -30,6 +30,7 @@ internal sealed class SqlEntityQuery<TEntity> : ISQLQuery<TEntity>
 {
     private readonly IQueryOrigin _origin;
     private readonly EntityRows<TEntity> _rows;
+    private readonly bool? _readOnly;
 
     private OwnedCommand _command;
 
@@ -37,11 +38,21 @@ internal sealed class SqlEntityQuery<TEntity> : ISQLQuery<TEntity>
     /// <param name="origin">The session that prepared the command.</param>
     /// <param name="command">The command, with its text and parameters; the query owns it.</param>
     /// <param name="rows">How the rows become entities.</param>
-    public SqlEntityQuery(IQueryOrigin origin, DbCommand command, EntityRows<TEntity> rows)
+    /// <param name="readOnly">
+    /// The mode <see cref="ISQLQuery.SetReadOnly"/> gave; <see langword="null"/> for the session's
+    /// <c>DefaultReadOnly</c> mode, resolved when the query runs (ADR-0032, Decision 1).
+    /// </param>
+    public SqlEntityQuery(
+        IQueryOrigin origin,
+        DbCommand command,
+        EntityRows<TEntity> rows,
+        bool? readOnly
+    )
     {
         _origin = origin;
         _command = new OwnedCommand(command);
         _rows = rows;
+        _readOnly = readOnly;
     }
 
     /// <summary>
@@ -57,7 +68,7 @@ internal sealed class SqlEntityQuery<TEntity> : ISQLQuery<TEntity>
 
         return Run<IList<TEntity>, EntityList<TEntity, EntityRows<TEntity>>>(
             command,
-            new EntityList<TEntity, EntityRows<TEntity>>(_rows.Staged(staged)),
+            new EntityList<TEntity, EntityRows<TEntity>>(RowsOf(staged)),
             staged
         );
     }
@@ -76,7 +87,7 @@ internal sealed class SqlEntityQuery<TEntity> : ISQLQuery<TEntity>
 
         return RunAsync<IList<TEntity>, EntityList<TEntity, EntityRows<TEntity>>>(
             command,
-            new EntityList<TEntity, EntityRows<TEntity>>(_rows.Staged(staged)),
+            new EntityList<TEntity, EntityRows<TEntity>>(RowsOf(staged)),
             staged,
             cancellationToken
         );
@@ -89,7 +100,7 @@ internal sealed class SqlEntityQuery<TEntity> : ISQLQuery<TEntity>
 
         return Run<TEntity?, UniqueEntity<TEntity, EntityRows<TEntity>>>(
             command,
-            new UniqueEntity<TEntity, EntityRows<TEntity>>(_rows.Staged(staged)),
+            new UniqueEntity<TEntity, EntityRows<TEntity>>(RowsOf(staged)),
             staged
         );
     }
@@ -108,7 +119,7 @@ internal sealed class SqlEntityQuery<TEntity> : ISQLQuery<TEntity>
 
         return RunAsync<TEntity?, UniqueEntity<TEntity, EntityRows<TEntity>>>(
             command,
-            new UniqueEntity<TEntity, EntityRows<TEntity>>(_rows.Staged(staged)),
+            new UniqueEntity<TEntity, EntityRows<TEntity>>(RowsOf(staged)),
             staged,
             cancellationToken
         );
@@ -144,6 +155,15 @@ internal sealed class SqlEntityQuery<TEntity> : ISQLQuery<TEntity>
 
         return Take();
     }
+
+    /// <summary>
+    /// The rows of one execution: staged as the call decides, and read in the query's own mode when
+    /// <see cref="ISQLQuery.SetReadOnly"/> gave one, otherwise in the mode the session's
+    /// <c>DefaultReadOnly</c> gives when the call runs, not when <c>AddEntity</c> made the query, as a
+    /// criteria resolves its mode (ADR-0032, Decisions 1 and 3).
+    /// </summary>
+    private EntityRows<TEntity> RowsOf(bool staged) =>
+        _rows.Staged(staged).ReadingIn(_origin.ExplicitReadMode(_readOnly));
 
     private void EnsureRunnable() => _command.EnsureExecutable(_origin);
 

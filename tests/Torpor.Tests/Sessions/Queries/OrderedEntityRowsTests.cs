@@ -14,11 +14,11 @@ public sealed class OrderedEntityRowsTests
         var tracker = Widgets.NewTracker();
 
         var list = new EntityList<Widget, EntityRows<Widget, OrderedColumns>>(
-            new(tracker, default, false)
+            new(tracker, default, false, default)
         );
 
         var unique = new UniqueEntity<Widget, EntityRows<Widget, OrderedColumns>>(
-            new(tracker, default, false)
+            new(tracker, default, false, default)
         );
 
         await Assert.That(unique.Result).IsNull();
@@ -38,14 +38,14 @@ public sealed class OrderedEntityRowsTests
                 "UniqueResult() expected at most one Torpor.Tests.Sessions.Fakes.Widget, but the query returned rows of different entities."
             );
 
-        await Assert.That(tracker.TryFind("B", out _)).IsTrue(); // Explicit materialization does not undo tracked rows.
+        await Assert.That(tracker.TryFind("B", default, out _)).IsTrue(); // Explicit materialization does not undo tracked rows.
     }
 
     [Test]
     public async Task OrderedRowsUseShapeOrdinalsWithoutReadingHeader()
     {
         var tracker = Widgets.NewTracker();
-        var rows = new EntityRows<Widget, OrderedColumns>(tracker, default, false);
+        var rows = new EntityRows<Widget, OrderedColumns>(tracker, default, false, default);
         var reader = new OneRowReader(["deliberately-wrong", "header"], ["A", "Draft"]);
         var entity = rows.Read(reader);
         entity.Name = "changed";
@@ -58,11 +58,11 @@ public sealed class OrderedEntityRowsTests
     {
         var tracker = Widgets.NewTracker();
         tracker.OpenStaging();
-        var rows = new EntityRows<Widget, OrderedColumns>(tracker, default, true);
+        var rows = new EntityRows<Widget, OrderedColumns>(tracker, default, true, default);
         var reader = new OneRowReader(["id", "name"], ["A", "Draft"]);
         var entity = rows.Read(reader);
         await Assert.That(rows.Read(reader)).IsSameReferenceAs(entity);
         tracker.DropStaged();
-        await Assert.That(tracker.TryFind("A", out _)).IsFalse();
+        await Assert.That(tracker.TryFind("A", default, out _)).IsFalse();
     }
 }

@@ -24,12 +24,18 @@ internal struct VersionCheckedRows<TEntity> : IEntityRows<TEntity>
     where TEntity : class
 {
     private readonly EntityTracker<TEntity> _tracker;
+    private readonly ReadMode _mode;
 
     private StaleObjectStateException? _stale;
 
     /// <summary>Prepares the rows of one locked command.</summary>
     /// <param name="tracker">The session's tracker of the entity.</param>
-    public VersionCheckedRows(EntityTracker<TEntity> tracker) => _tracker = tracker;
+    /// <param name="mode">How the call tracks the entities it reads (ADR-0032, Decision 3).</param>
+    public VersionCheckedRows(EntityTracker<TEntity> tracker, ReadMode mode)
+    {
+        _tracker = tracker;
+        _mode = mode;
+    }
 
     public readonly IEntityStaging Staging => _tracker;
 
@@ -54,7 +60,12 @@ internal struct VersionCheckedRows<TEntity> : IEntityRows<TEntity>
     /// <returns>The entity.</returns>
     public TEntity Read(DbDataReader reader)
     {
-        var entity = _tracker.MaterializeLocked(reader, default(OrderedColumns), out var stale);
+        var entity = _tracker.MaterializeLocked(
+            reader,
+            default(OrderedColumns),
+            _mode,
+            out var stale
+        );
 
         if (stale is { } entry)
         {

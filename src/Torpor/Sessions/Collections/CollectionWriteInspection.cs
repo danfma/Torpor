@@ -54,6 +54,15 @@ internal sealed class CollectionWriteInspection(ICascadeTrackers trackers) : ICo
             return;
         }
 
+        // A changed collection of a read-only owner: the flush refuses it, and IsDirty answers that
+        // something is pending without throwing (ADR-0032, Decision 4; ADR-0025, item 6).
+        if (visit.Mode == CascadeMode.ReadOnly)
+        {
+            HasWrites = true;
+
+            return;
+        }
+
         var loader = visit.Loaders.Collection<TChild>(index);
 
         // A membership change of a loaded, versioned owner writes its version (ADR-0024): the same
@@ -99,7 +108,11 @@ internal sealed class CollectionWriteInspection(ICascadeTrackers trackers) : ICo
 
         if (persists)
         {
-            var candidates = new NewMemberCandidates<TChild>(members, tracker);
+            var candidates = new NewMemberCandidates<TChild>(
+                members,
+                tracker,
+                field as PersistentBag<TChild>
+            );
 
             if (candidates.Next() is not null)
             {

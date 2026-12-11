@@ -18,6 +18,13 @@ internal interface ICollectionSource
     void EnsureChild<TChild>(TChild child)
         where TChild : class;
 
+    /// <summary>Tells whether the session tracks a member: new, loaded or marked for deletion.</summary>
+    /// <typeparam name="TChild">The member entity.</typeparam>
+    /// <param name="child">The member.</param>
+    /// <returns><see langword="true"/> unless the member is untracked.</returns>
+    bool Tracks<TChild>(TChild child)
+        where TChild : class;
+
     /// <summary>Finds or creates the tracker of a child of a key-owning collection (ADR-0019), as the port that links it to its owner.</summary>
     /// <typeparam name="TChild">The member entity.</typeparam>
     /// <returns>The tracker's owner links.</returns>
@@ -53,14 +60,20 @@ internal interface ICollectionSource
     /// <typeparam name="TChild">The member entity.</typeparam>
     /// <param name="request">The owners and the select.</param>
     /// <param name="staging">The call's staging; <see langword="null"/> inside an explicit transaction.</param>
+    /// <param name="mode">How the fetch tracks the children (ADR-0032, Decision 3).</param>
     /// <returns>The children of each owner in the order of the request's owners.</returns>
-    List<TChild>[] FetchChildren<TChild>(CollectionBatchRequest request, CallStaging? staging)
+    List<TChild>[] FetchChildren<TChild>(
+        CollectionBatchRequest request,
+        CallStaging? staging,
+        ReadMode mode
+    )
         where TChild : class;
 
     /// <summary>Selects the fetched children asynchronously; see <see cref="FetchChildren{TChild}"/>.</summary>
     ValueTask<List<TChild>[]> FetchChildrenAsync<TChild>(
         CollectionBatchRequest request,
         CallStaging? staging,
+        ReadMode mode,
         CancellationToken cancellationToken
     )
         where TChild : class;

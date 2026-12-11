@@ -171,6 +171,10 @@ public sealed class SqlQueryPipelineTests
     [Arguments(
         """[Sql("SELECT 1", RefreshEntity = Missing.Value)] public partial ValueTask<long?> Find();"""
     )]
+    [Arguments("""[Sql("SELECT 1", ReadOnly = )] public partial ValueTask<IList<Order>> Find();""")]
+    [Arguments(
+        """[Sql("SELECT 1", ReadOnly = Missing.Value)] public partial ValueTask<IList<Order>> Find();"""
+    )]
     [Arguments("""[Sql("SELECT 1")] public partial ValueTask<Missing> Find();""")]
     [Arguments("""[Sql("SELECT 1")] public partial Missing Find();""")]
     [Arguments("""[Sql("SELECT 1")] public partial ValueTask<long?> Find(Missing m);""")]

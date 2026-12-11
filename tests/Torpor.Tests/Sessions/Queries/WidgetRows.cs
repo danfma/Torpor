@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Data.Common;
+using Torpor.Sessions;
 using Torpor.Sessions.Queries;
 using Torpor.Sessions.Tracking;
 using Torpor.Tests.Sessions.Fakes;
@@ -31,6 +32,8 @@ internal struct WidgetRows(EntityTracker<Widget> tracker, params (string Id, str
             tracker.MaterializeStaged(
                 new OneRowReader(["name", "id"], [name, id]),
                 Map(1, 0),
+                EntityRefresh.None,
+                default,
                 out _
             )
         );

@@ -36,7 +36,7 @@ public sealed class EntityTrackerLoadTests
         );
 
         await Assert
-            .That(() => tracker.Load(null!, "abc"))
+            .That(() => tracker.Load(null!, "abc", default))
             .ThrowsExactly<InvalidOperationException>()
             .WithMessageContaining("read as null")
             .And.HasMessageContaining(nameof(Widget))

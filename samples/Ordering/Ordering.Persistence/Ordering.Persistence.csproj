@@ -31,5 +31,10 @@
       Every other benchmark uses the public OrderingMappings.
     -->
     <InternalsVisibleTo Include="Torpor.Benchmarks" />
+    <!--
+      The same exception for the allocation tests of read-only reads (ADR-0032, Decision 10), which
+      bound the bytes a read saves by the size of the generated snapshot structs.
+    -->
+    <InternalsVisibleTo Include="Torpor.Allocations.Tests" />
   </ItemGroup>
 </Project>

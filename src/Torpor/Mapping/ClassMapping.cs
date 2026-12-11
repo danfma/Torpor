@@ -46,6 +46,23 @@ public abstract class ClassMapping<TEntity>
     /// <param name="name">Table name, as a literal or constant.</param>
     protected void Table(string name) => throw MappingIsCompiled.Error();
 
+    /// <summary>
+    /// Says whether the session ever updates the entity (NHibernate's mapping-by-code
+    /// <c>Mutable</c>, <c>mutable="false"</c>; ADR-0032, Decision 7). By default
+    /// <see langword="true"/>. <see langword="false"/> maps reference data, a table fed by another
+    /// system or a view: every instance is read-only, loaded or added, whatever the session's
+    /// <c>DefaultReadOnly</c> or a query says, so it keeps no snapshot, is never dirty-checked, and a
+    /// change made to it in memory is never written.
+    /// </summary>
+    /// <remarks>
+    /// An immutable entity is still inserted by <c>Add</c> and deleted by <c>Delete</c>, as an
+    /// append-only table such as an audit log needs. <c>SetReadOnly(entity, false)</c> and
+    /// <c>Lock(entity, LockMode.Force)</c> throw for it, and a loaded instance's collections cannot
+    /// change: the flush refuses a changed one. Called at most once.
+    /// </remarks>
+    /// <param name="mutable">Whether the session updates the entity; a compile-time constant.</param>
+    protected void Mutable(bool mutable) => throw MappingIsCompiled.Error();
+
     /// <summary>Declares the private field that holds the identifier.</summary>
     /// <typeparam name="TField">Declared type of the field.</typeparam>
     /// <param name="field">Field name, as a literal or constant.</param>

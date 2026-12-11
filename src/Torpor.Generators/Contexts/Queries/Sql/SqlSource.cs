@@ -7,14 +7,16 @@ namespace Torpor.Generators.Contexts.Queries.Sql;
 /// <summary>
 /// What the <c>[Sql]</c> kind reads of a method (ADR-0023, Decisions 4 and 6): the text of the
 /// attribute, scanned into its parts, where each part is in the source file, the entity refresh
-/// the attribute asks for (as the number of the enum's member, which the generator cannot name) and
-/// what reading the return type as a class to project rows into found.
+/// the attribute asks for (as the number of the enum's member, which the generator cannot name),
+/// whether it reads its entities read-only (ADR-0032, Decision 1) and what reading the return type
+/// as a class to project rows into found.
 /// </summary>
 internal sealed record SqlSource(
     string Text,
     EquatableArray<SqlPart> Parts,
     SourceTextMap Map,
     SqlRefresh Refresh,
+    bool ReadOnly,
     DtoReading Dto
 ) : QuerySource
 {

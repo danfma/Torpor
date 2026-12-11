@@ -85,6 +85,74 @@ public interface ISession : IDisposable, IAsyncDisposable
     /// <exception cref="ObjectDisposedException">Set on a disposed session.</exception>
     FlushMode FlushMode { get; set; }
 
+    /// <summary>
+    /// Gets or sets whether the entities the session loads are read-only unless a call says otherwise
+    /// (ADR-0032): <c>Get</c>, criteria, native and generated queries, their fetches, lazy and batched
+    /// collection loads and <c>Initialize</c>. <see langword="false"/> by default. A criteria or a
+    /// native query says otherwise with its own <c>SetReadOnly</c>, in both directions, and a
+    /// <c>[Sql]</c> method with <c>ReadOnly = true</c> reads read-only. Changing it changes no entity
+    /// already tracked, and it can change at any time; an entity added with
+    /// <see cref="Add{TEntity}"/> is writable whatever it says.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A read-only entity is tracked (the identity map returns it, its lazy collections load and
+    /// <see cref="Delete{TEntity}"/> deletes it) but keeps no snapshot, so the session never compares
+    /// it and <b>never writes a change made to it</b>: the change is ignored without notice. A changed
+    /// collection of a read-only entity is refused by the next flush instead.
+    /// </para>
+    /// <para>
+    /// A writable <c>Get</c> or query the application runs that meets a read-only instance makes it
+    /// writable (a promotion), taking its current state, its collections' membership included, as
+    /// the state to compare with; a lazy or batched load and <c>Initialize</c> do not.
+    /// </para>
+    /// <para>Reading it never throws, even on a disposed or discarded session; setting it does.</para>
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">Set on a session that must be discarded.</exception>
+    /// <exception cref="ObjectDisposedException">Set on a disposed session.</exception>
+    bool DefaultReadOnly { get; set; }
+
+    /// <summary>Tells whether a tracked instance is read-only (ADR-0032). Performs no I/O.</summary>
+    /// <remarks>An instance marked for deletion answers too: its mode returns with it if the delete is cancelled.</remarks>
+    /// <typeparam name="TEntity">The entity type.</typeparam>
+    /// <param name="entity">The instance, compared by reference.</param>
+    /// <returns>Whether the session keeps no snapshot of the instance.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="entity"/> is null.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The entity has no mapping in the factory, the session does not track the instance, or the
+    /// session must be discarded.
+    /// </exception>
+    /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
+    bool IsReadOnly<TEntity>(TEntity entity)
+        where TEntity : class;
+
+    /// <summary>
+    /// Makes a tracked instance read-only or writable (ADR-0032). Performs no I/O. Read-only drops
+    /// the state the session compares it with, so a change made before is not written; writable
+    /// verifies its tenant and takes its current state, its collections' membership included, as the
+    /// state to compare with, so a change made while it was read-only is not written either, and a
+    /// change made afterwards is.
+    /// </summary>
+    /// <remarks>An instance marked for deletion accepts the call: its mode returns with it if the delete is cancelled.</remarks>
+    /// <typeparam name="TEntity">The entity type.</typeparam>
+    /// <param name="entity">The instance, compared by reference.</param>
+    /// <param name="readOnly"><see langword="true"/> for read-only, <see langword="false"/> for writable.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="entity"/> is null.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The entity has no mapping in the factory, the session does not track the instance, a flush
+    /// is writing it (its version-only update as the owner of a changed collection included), or the
+    /// session must be discarded.
+    /// </exception>
+    /// <exception cref="TenantMismatchException">Made writable, the instance belongs to another tenant; it stays read-only.</exception>
+    /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
+    [SuppressMessage(
+        "Naming",
+        "CA1716:Identifiers should not match keywords",
+        Justification = "ADR-0032 Decision 1 keeps NHibernate's parameter name; Torpor targets C# consumers."
+    )]
+    void SetReadOnly<TEntity>(TEntity entity, bool readOnly)
+        where TEntity : class;
+
     /// <summary>Tells whether flushing now would write an insert, update or delete.</summary>
     /// <remarks>Inspects snapshots and collection cascades without I/O or changes to tracking.</remarks>
     /// <returns>Whether the session has unsaved writes.</returns>

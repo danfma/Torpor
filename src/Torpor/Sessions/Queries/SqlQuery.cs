@@ -47,6 +47,7 @@ internal sealed class SqlQuery : ISQLQuery
     private readonly ParameterSink _parameters;
 
     private OwnedCommand _command;
+    private bool? _readOnly;
 
     /// <summary>Starts a query over a new command of <paramref name="origin"/>.</summary>
     /// <param name="origin">The session that prepared the query.</param>
@@ -98,6 +99,14 @@ internal sealed class SqlQuery : ISQLQuery
     /// <summary>Disposes the command of a query that will never run.</summary>
     public void Abandon() => _command.Abandon();
 
+    public ISQLQuery SetReadOnly(bool readOnly)
+    {
+        _command.EnsureRunnable(_origin);
+        _readOnly = readOnly;
+
+        return this;
+    }
+
     public ISQLQuery<TEntity> AddEntity<TEntity>()
         where TEntity : class => AddEntity<TEntity>(EntityRefresh.None);
 
@@ -117,7 +126,7 @@ internal sealed class SqlQuery : ISQLQuery
 
         var rows = EntityRowsOrAbandon<TEntity>(refresh);
 
-        return new SqlEntityQuery<TEntity>(_origin, Take(), rows);
+        return new SqlEntityQuery<TEntity>(_origin, Take(), rows, _readOnly);
     }
 
     public ISQLQuery<TResult> SetResultTransformer<TResult>(ResultTransformer<TResult> transformer)

@@ -162,6 +162,18 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
 
         var loader = visit.Loaders.Collection<TChild>(index);
 
+        if (visit.Mode == CascadeMode.ReadOnly)
+        {
+            // A bag of another owner is refused as for any owner: sharing it is the error, whatever
+            // the mode of the owner that holds it.
+            if (fieldState == CollectionFieldState.Refused)
+            {
+                PersistentBag<TChild>.EnsureNotShared(field, visit.Owner, loader);
+            }
+
+            throw ReadOnlyOwnerChanged(loader, ownerId);
+        }
+
         EnsureNonPersistingMembership(visit, loader, field);
 
         switch (visit.Mode)
@@ -188,6 +200,25 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
                 break;
         }
     }
+
+    /// <summary>
+    /// The refusal of a changed collection of a read-only owner (ADR-0032, Decision 4): the change
+    /// would be lost, so the flush fails before it writes anything. A promotion takes the change as
+    /// the baseline (Decision 5), so only a change made once the owner is writable is written. An
+    /// owner mapped <c>Mutable(false)</c> is never writable (Decision 7).
+    /// </summary>
+    private static InvalidOperationException ReadOnlyOwnerChanged<TChild, TOwnerId>(
+        CollectionLoader<TChild> loader,
+        TOwnerId ownerId
+    )
+        where TChild : class
+        where TOwnerId : notnull =>
+        new(
+            $"The collection '{loader.Collection}' of the read-only '{loader.OwnerType.FullName}' with identifier '{ownerId}' was changed, but a read-only entity is never written, "
+                + "and a change made while it is read-only is not written once it becomes writable either. "
+                + "To write a change to its collections, make the owner writable first (ISession.SetReadOnly(owner, false), or a writable read of it), then make the change; "
+                + "an owner mapped Mutable(false) is always read-only, so its collections change only before its insert."
+        );
 
     private void EnsureNonPersistingMembership<TChild>(
         in CollectionCascade visit,
@@ -406,7 +437,7 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
             }
         }
 
-        var candidates = new NewMemberCandidates<TChild>(members, tracker);
+        var candidates = new NewMemberCandidates<TChild>(members, tracker, bag);
 
         while (candidates.Next() is { } child)
         {

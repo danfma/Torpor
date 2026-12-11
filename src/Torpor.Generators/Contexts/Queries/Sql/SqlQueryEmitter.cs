@@ -96,11 +96,16 @@ internal static class SqlQueryEmitter
             .Replace("{", "{{")
             .Replace("}", "}}");
 
-    /// <summary>What the rows are read as: nothing for a scalar, <c>AddEntity</c> for an entity, the projection's transformer for a class.</summary>
+    /// <summary>
+    /// What the rows are read as: nothing for a scalar, <c>AddEntity</c> for an entity, after
+    /// <c>SetReadOnly(true)</c> when the method reads read-only (ADR-0032, Decision 1), the
+    /// projection's transformer for a class.
+    /// </summary>
     private static string ResultOf(SqlQuery plan) =>
         plan.Result switch
         {
-            SqlResultKind.Entity => $".AddEntity<{plan.Element}>({RefreshOf(plan.Refresh)})",
+            SqlResultKind.Entity =>
+                $"{(plan.ReadOnly ? ".SetReadOnly(true)" : "")}.AddEntity<{plan.Element}>({RefreshOf(plan.Refresh)})",
             SqlResultKind.Dto =>
                 $".SetResultTransformer({ContextNames.ResultTransformer}<{plan.Element}>.Generated<{ProjectionNames.StructOf(plan.Projection!)}>())",
             _ => "",

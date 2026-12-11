@@ -28,6 +28,10 @@ internal sealed class NoLoaderSession : ILoaderSession
         where TChild : class =>
         throw new NotSupportedException("This session loads no collection.");
 
+    public bool Tracks<TChild>(TChild child)
+        where TChild : class =>
+        throw new NotSupportedException("This session loads no collection.");
+
     public TEntity? Get<TEntity, TId>(TId id)
         where TEntity : class
         where TId : notnull, IEquatable<TId> =>
@@ -52,7 +56,8 @@ internal sealed class NoLoaderSession : ILoaderSession
 
     public List<TChild>[] FetchChildren<TChild>(
         CollectionBatchRequest request,
-        CallStaging? staging
+        CallStaging? staging,
+        ReadMode mode
     )
         where TChild : class =>
         throw new NotSupportedException("This session loads no collection.");
@@ -60,6 +65,7 @@ internal sealed class NoLoaderSession : ILoaderSession
     public ValueTask<List<TChild>[]> FetchChildrenAsync<TChild>(
         CollectionBatchRequest request,
         CallStaging? staging,
+        ReadMode mode,
         CancellationToken cancellationToken
     )
         where TChild : class =>

@@ -13,7 +13,8 @@ namespace Torpor.Sessions.Queries;
 /// hands each row to the session's tracker of <typeparamref name="TEntity"/>: through
 /// <c>MaterializeStaged</c> for a call that owns a staging set (<see cref="Staged"/>), through
 /// <c>Materialize</c> otherwise, so whether a row stages is the reading call's choice (ADR-0006,
-/// Decision 9).
+/// Decision 9). The rows carry the call's <see cref="ReadMode"/>, resolved once when the rows are
+/// made (ADR-0032, Decision 3).
 /// </summary>
 /// <remarks>
 /// A mutable struct held by each entity materializer, so the column map it begins with stays in
@@ -27,6 +28,7 @@ internal struct EntityRows<TEntity> : IEntityRows<TEntity>
     private readonly EntityColumnMapCache _columnMaps;
     private readonly string _commandText;
     private readonly EntityRefresh _refresh;
+    private readonly ReadMode _mode;
 
     private ColumnMap _columns;
     private bool _staged;
@@ -35,19 +37,22 @@ internal struct EntityRows<TEntity> : IEntityRows<TEntity>
     /// <param name="tracker">The session's tracker of the entity.</param>
     /// <param name="columnMaps">The entity's column maps, shared by the factory's sessions.</param>
     /// <param name="commandText">The command's text, the key of its column map.</param>
+    /// <param name="mode">How the call tracks the entities it reads.</param>
     public EntityRows(
         EntityTracker<TEntity> tracker,
         EntityColumnMapCache columnMaps,
-        string commandText
+        string commandText,
+        ReadMode mode
     )
-        : this(tracker, columnMaps, commandText, staged: false, EntityRefresh.None) { }
+        : this(tracker, columnMaps, commandText, staged: false, EntityRefresh.None, mode) { }
 
     private EntityRows(
         EntityTracker<TEntity> tracker,
         EntityColumnMapCache columnMaps,
         string commandText,
         bool staged,
-        EntityRefresh refresh
+        EntityRefresh refresh,
+        ReadMode mode
     )
     {
         _tracker = tracker;
@@ -55,6 +60,7 @@ internal struct EntityRows<TEntity> : IEntityRows<TEntity>
         _commandText = commandText;
         _staged = staged;
         _refresh = refresh;
+        _mode = mode;
     }
 
     /// <summary>Gets the staging protocol of the entity's tracker, which holds the call's set.</summary>
@@ -69,7 +75,16 @@ internal struct EntityRows<TEntity> : IEntityRows<TEntity>
     /// <param name="staged">Whether the reading call stages its new entities.</param>
     /// <returns>The rows of that call.</returns>
     public readonly EntityRows<TEntity> Staged(bool staged) =>
-        new(_tracker, _columnMaps, _commandText, staged, _refresh);
+        new(_tracker, _columnMaps, _commandText, staged, _refresh, _mode);
+
+    /// <summary>
+    /// The same rows, read in <paramref name="mode"/>: for a query made before it runs, whose mode is
+    /// resolved when it runs (ADR-0032, Decision 3).
+    /// </summary>
+    /// <param name="mode">How the call tracks the entities it reads.</param>
+    /// <returns>The rows of that call.</returns>
+    public readonly EntityRows<TEntity> ReadingIn(ReadMode mode) =>
+        new(_tracker, _columnMaps, _commandText, _staged, _refresh, mode);
 
     /// <summary>
     /// The same rows, refreshing the tracked entities they find as <paramref name="refresh"/> says
@@ -94,7 +109,14 @@ internal struct EntityRows<TEntity> : IEntityRows<TEntity>
             );
         }
 
-        return new EntityRows<TEntity>(_tracker, _columnMaps, _commandText, _staged, refresh);
+        return new EntityRows<TEntity>(
+            _tracker,
+            _columnMaps,
+            _commandText,
+            _staged,
+            refresh,
+            _mode
+        );
     }
 
     /// <summary>Takes the column map of the result's header, before the first row.</summary>
@@ -107,8 +129,8 @@ internal struct EntityRows<TEntity> : IEntityRows<TEntity>
     /// <returns>The entity.</returns>
     public readonly TEntity Read(DbDataReader reader) =>
         _staged
-            ? _tracker.MaterializeStaged(reader, _columns, _refresh, out _)
-            : _tracker.Materialize(reader, _columns, _refresh, out _);
+            ? _tracker.MaterializeStaged(reader, _columns, _refresh, _mode, out _)
+            : _tracker.Materialize(reader, _columns, _refresh, _mode, out _);
 
     /// <summary>Does nothing: these rows verify nothing after they are read.</summary>
     public readonly void End() { }

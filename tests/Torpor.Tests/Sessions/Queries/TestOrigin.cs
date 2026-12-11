@@ -3,6 +3,7 @@ using Torpor.Sessions;
 using Torpor.Sessions.Connections;
 using Torpor.Sessions.Flushing;
 using Torpor.Sessions.Queries;
+using Torpor.Sessions.Tracking;
 using Torpor.Sessions.Transactions;
 
 namespace Torpor.Tests.Sessions.Queries;
@@ -21,6 +22,10 @@ internal sealed class TestOrigin(
     public IFlushTarget Flushing => flushing;
 
     public bool InUserTransaction => Transactions.Current is not null;
+
+    public ReadMode ImplicitReadMode => ReadMode.Implicit(false);
+
+    public ReadMode ExplicitReadMode(bool? readOnly) => ReadMode.Explicit(readOnly ?? false);
 
     public void ThrowIfUnusable() { }
 

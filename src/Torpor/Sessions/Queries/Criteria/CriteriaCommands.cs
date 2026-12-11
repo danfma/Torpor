@@ -32,6 +32,21 @@ internal readonly struct CriteriaCommands<TEntity>(
     /// <summary>Gets the session's tracker of the entity.</summary>
     public EntityTracker<TEntity> Tracker => tracker;
 
+    /// <summary>
+    /// Resolves one execution of a definition when it runs (ADR-0032, Decision 3): its mode, an
+    /// explicit read in the criteria's own mode when it says one and in the session's
+    /// <c>DefaultReadOnly</c> mode otherwise, which promotes a read-only instance when writable
+    /// (Decisions 1 and 5); and its fetches, which read in that mode (Decision 4).
+    /// </summary>
+    /// <param name="definition">The definition that runs.</param>
+    /// <returns>The execution's mode and fetches.</returns>
+    public CriteriaExecution ExecutionOf(CriteriaDefinition<TEntity> definition)
+    {
+        var mode = origin.ExplicitReadMode(definition.ReadOnly);
+
+        return new(mode, FetchesOf(definition, mode));
+    }
+
     /// <summary>Refuses a statement of a session that is disposed, discarded or reading another one.</summary>
     public void EnsureRunnable()
     {
@@ -50,8 +65,9 @@ internal readonly struct CriteriaCommands<TEntity>(
 
     /// <summary>The fetches of one call, in call order, each with its own state.</summary>
     /// <param name="definition">The definition that names the fetched associations.</param>
+    /// <param name="mode">The execution's mode, which its fetches read in too (ADR-0032, Decision 4).</param>
     /// <returns>The fetches; empty when the definition fetches nothing.</returns>
-    public FetchedAssociation[] FetchesOf(CriteriaDefinition<TEntity> definition)
+    private FetchedAssociation[] FetchesOf(CriteriaDefinition<TEntity> definition, ReadMode mode)
     {
         if (definition.Fetches.Length == 0)
         {
@@ -62,7 +78,7 @@ internal readonly struct CriteriaCommands<TEntity>(
 
         for (var i = 0; i < fetches.Length; i++)
         {
-            fetches[i] = definition.Fetches[i].Accept(new AssociationFetch<TEntity>(scope));
+            fetches[i] = definition.Fetches[i].Accept(new AssociationFetch<TEntity>(scope, mode));
         }
 
         return fetches;
@@ -90,7 +106,7 @@ internal readonly struct CriteriaCommands<TEntity>(
         }
     }
 
-    /// <summary>Counts the rows of a definition, ignoring its ordering, paging, fetches and lock.</summary>
+    /// <summary>Counts the rows of a definition, ignoring its ordering, paging, fetches, lock and mode.</summary>
     /// <param name="definition">The definition.</param>
     /// <returns>The number of rows.</returns>
     public long Count(CriteriaDefinition<TEntity> definition)
