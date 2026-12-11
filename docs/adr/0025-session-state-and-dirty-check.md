@@ -3,6 +3,8 @@
 - **Status:** Accepted
 - **Date:** 2026-12-09
 - **Amends:** [ADR-0018](0018-supplied-connection.md), open question 2.
+- **Amended by [ADR-0027](0027-jsonb-columns.md), Decision 6 (2026-12-11):** a JSON document member
+  snapshots its serialized text, so its dirty check serializes and allocates.
 
 ## Context
 

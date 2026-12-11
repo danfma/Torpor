@@ -15,7 +15,7 @@ internal sealed record MappingRegistry(
     EquatableArray<DuplicateMapping> Duplicates,
     EquatableArray<ValueConversionEntry> ValueConversions,
     EquatableArray<string> ComponentTypes,
-    EquatableArray<string> EnumStatements
+    EquatableArray<string> RegistrationStatements
 )
 {
     /// <summary>Whether <c>AddTo</c> can be emitted: no entity is registered twice.</summary>
@@ -28,14 +28,14 @@ internal sealed record MappingRegistry(
 
         var conversions = ordered.SelectMany(entry => entry.ValueConversions).Distinct();
         var components = ordered.SelectMany(entry => entry.ComponentTypes).Distinct();
-        var enumStatements = ordered.SelectMany(entry => entry.EnumStatements).Distinct();
+        var statements = ordered.SelectMany(entry => entry.RegistrationStatements).Distinct();
 
         return new MappingRegistry(
             EquatableArray.From(ordered),
             DuplicateMapping.In(ordered),
             EquatableArray.From(conversions),
             EquatableArray.From(components),
-            EquatableArray.From(enumStatements)
+            EquatableArray.From(statements)
         );
     }
 }

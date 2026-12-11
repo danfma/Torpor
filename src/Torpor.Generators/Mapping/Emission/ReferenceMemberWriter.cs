@@ -267,6 +267,7 @@ internal sealed class ReferenceMemberWriter(
 
         var access = $"{Accessor("TargetTenant")}(target)";
 
+        // A tenant's conversion is a named converter, never a JSON document (TORP0120).
         var provider = tenant.Columns[0].Conversion is { } conversion
             ? $"{ToProvider}<{conversion.Converter}, {conversion.Domain}, {conversion.Provider}>({access})"
             : access;
@@ -433,6 +434,7 @@ internal sealed class ReferenceMemberWriter(
 
         var sample = Column.ProviderIsText ? ProbeText : "default!";
 
+        // The key's conversion is the target identifier's, never a JSON document (TORP0120).
         return Column.Conversion is { } conversion
             ? $"{FromProvider}<{conversion.Converter}, {conversion.Domain}, {conversion.Provider}>({sample})"
             : sample;

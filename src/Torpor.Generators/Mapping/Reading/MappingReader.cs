@@ -5,6 +5,7 @@ using System.Threading;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Torpor.Generators.Mapping.Documents;
 using Torpor.Generators.Mapping.Enums;
 using Torpor.Generators.Pipeline;
 using Torpor.Layout;
@@ -32,6 +33,7 @@ internal sealed class MappingReader
     private readonly GeneratedMemberNames _memberNames;
     private readonly CancellationToken _cancellation;
     private readonly EnumStorageReader _enums;
+    private readonly JsonbStorageReader _documents;
     private readonly List<PipelineDiagnostic> _diagnostics = [];
     private readonly List<MemberMap> _members = [];
     private readonly List<CollectionMap> _collections = [];
@@ -60,6 +62,12 @@ internal sealed class MappingReader
         _enums = new EnumStorageReader(
             model,
             GeneratedCodeNames.NamespaceOf(assemblyName),
+            (descriptor, node, arguments) => Report(descriptor, node, arguments),
+            cancellation
+        );
+
+        _documents = new JsonbStorageReader(
+            model,
             (descriptor, node, arguments) => Report(descriptor, node, arguments),
             cancellation
         );
@@ -475,12 +483,21 @@ internal sealed class MappingReader
             RequireValidIdentifier(read, root.Call);
             _idType = read.FieldType.WithNullableAnnotation(NullableAnnotation.NotAnnotated);
         }
-        else
+
+        var settings = ReadModifiers(
+            modifiers,
+            read,
+            allowDeclaredOn: true,
+            allowJsonb: kind is MemberKind.Field or MemberKind.Property,
+            root.Call
+        );
+
+        // A column whose snapshot is not the field's own value (a JSON document) never boxes it.
+        if (!isIdentifier && settings.Conversion?.SnapshotType is null)
         {
             RequireUnboxedComparison(read.FieldType, root.Call);
         }
 
-        var settings = ReadModifiers(modifiers, read, allowDeclaredOn: true, root.Call);
         var columnName = settings.Column
             ?? (kind == MemberKind.Tenant ? "tenant_id" : ColumnNaming.ColumnName(read.Name));
         var column = Column(read, columnName, settings);
@@ -558,7 +575,13 @@ internal sealed class MappingReader
         RequireVisible(id, root.Call);
         RequireKnownNullability(written, root.Call);
 
-        var settings = ReadModifiers(modifiers, written, allowDeclaredOn: false, root.Call);
+        var settings = ReadModifiers(
+            modifiers,
+            written,
+            allowDeclaredOn: false,
+            allowJsonb: false,
+            root.Call
+        );
 
         var isKeyOnly = modifiers.Any(modifier => modifier.Method.Name == TorporNames.KeyOnly);
 
@@ -1079,7 +1102,13 @@ internal sealed class MappingReader
         RequireVisible(target.FieldType, root.Call);
         RequireKnownNullability(target, root.Call);
 
-        var settings = ReadModifiers(chain.Modifiers, target, allowDeclaredOn: false, root.Call);
+        var settings = ReadModifiers(
+            chain.Modifiers,
+            target,
+            allowDeclaredOn: false,
+            allowJsonb: false,
+            root.Call
+        );
         var columnName = settings.Column ?? ColumnNaming.ColumnName(ownerName + target.Name);
 
         return Column(target, columnName, settings);
@@ -1221,6 +1250,31 @@ internal sealed class MappingReader
             return bound;
         }
 
+        // The metadata argument of AsJsonb is a generated member the generator cannot see, so its type
+        // is an error and two overloads fit equally (a nullable struct field): either one names the
+        // call, because the reader takes nothing else from it.
+        if (AsJsonbCandidate(info) is { } asJsonb)
+        {
+            return asJsonb;
+        }
+
+        // A modifier after such an AsJsonb has a receiver of error type too, so it does not bind.
+        // AsJsonb returns the column mapping it is called on, so the modifier binds as it would on
+        // that receiver: the same chain without its AsJsonb calls, bound speculatively in place.
+        if (info.Symbol is null && WithoutAsJsonb(call) is { } stripped)
+        {
+            info = _model.GetSpeculativeSymbolInfo(
+                call.SpanStart,
+                stripped,
+                SpeculativeBindingOption.BindAsExpression
+            );
+
+            if (info.Symbol is IMethodSymbol speculative)
+            {
+                return speculative;
+            }
+        }
+
         var isSingleCandidate =
             info.CandidateReason == CandidateReason.OverloadResolutionFailure
             && info.CandidateSymbols.Length == 1;
@@ -1233,6 +1287,51 @@ internal sealed class MappingReader
             : null;
     }
 
+    /// <summary>
+    /// The call with every <c>AsJsonb</c> of its receiver chain replaced by that call's own
+    /// receiver; null when the chain has none. The reader still reads each <c>AsJsonb</c> from the
+    /// original syntax: the copy only binds the modifiers after it.
+    /// </summary>
+    private static InvocationExpressionSyntax? WithoutAsJsonb(InvocationExpressionSyntax call)
+    {
+        var asJsonbCalls = new List<InvocationExpressionSyntax>();
+        var current = (call.Expression as MemberAccessExpressionSyntax)?.Expression;
+
+        while (
+            current
+                is InvocationExpressionSyntax
+                {
+                    Expression: MemberAccessExpressionSyntax access
+                } receiver
+        )
+        {
+            if (access.Name.Identifier.ValueText == JsonbStorageReader.AsJsonb)
+            {
+                asJsonbCalls.Add(receiver);
+            }
+
+            current = access.Expression;
+        }
+
+        return asJsonbCalls.Count == 0
+            ? null
+            : call.ReplaceNodes(asJsonbCalls, (_, rewritten) =>
+                ((MemberAccessExpressionSyntax)rewritten.Expression).Expression
+            );
+    }
+
+    private static IMethodSymbol? AsJsonbCandidate(SymbolInfo info)
+    {
+        var isAsJsonb =
+            info.CandidateSymbols.Length > 0
+            && info.CandidateSymbols.All(candidate =>
+                candidate is IMethodSymbol { Name: JsonbStorageReader.AsJsonb } method
+                && TorporNames.IsJsonbColumnMapping(method.ContainingType)
+            );
+
+        return isAsJsonb ? (IMethodSymbol)info.CandidateSymbols[0] : null;
+    }
+
     private static bool IsResolved(ITypeSymbol type) =>
         type is not (ITypeParameterSymbol or IErrorTypeSymbol);
 
@@ -1240,13 +1339,14 @@ internal sealed class MappingReader
         IReadOnlyList<DslCall> modifiers,
         FieldTarget target,
         bool allowDeclaredOn,
+        bool allowJsonb,
         SyntaxNode at
     )
     {
         ReportRepeatedSettings(modifiers);
 
         var settings = modifiers.Aggregate(ColumnSettings.Defaults, (settings, modifier) =>
-            ApplyModifier(settings, modifier, target, allowDeclaredOn)
+            ApplyModifier(settings, modifier, target, allowDeclaredOn, allowJsonb)
         );
 
         return WithEnumDefault(settings, target, at);
@@ -1347,7 +1447,8 @@ internal sealed class MappingReader
         ColumnSettings settings,
         DslCall modifier,
         FieldTarget target,
-        bool allowDeclaredOn
+        bool allowDeclaredOn,
+        bool allowJsonb
     )
     {
         var (call, method) = modifier;
@@ -1367,6 +1468,9 @@ internal sealed class MappingReader
             case EnumStorageReader.AsString:
             case EnumStorageReader.AsNativeEnum:
                 return EnumStored(settings, modifier, target);
+
+            case JsonbStorageReader.AsJsonb:
+                return Jsonb(settings, modifier, target, allowJsonb);
 
             // Read by AddReference, which needs it before the reference type is looked for.
             case TorporNames.KeyOnly when !allowDeclaredOn:
@@ -1391,6 +1495,18 @@ internal sealed class MappingReader
         FieldTarget target
     )
     {
+        if (settings.StorageMethod == JsonbStorageReader.AsJsonb)
+        {
+            Report(
+                MappingDiagnostics.UnsupportedJsonbStorage,
+                convertedBy.Call,
+                target.Description,
+                JsonbStorageReader.WithConverter
+            );
+
+            return settings;
+        }
+
         if (settings.StorageMethod is not null)
         {
             Report(MappingDiagnostics.ConflictingEnumStorage, convertedBy.Call, target.Description);
@@ -1418,6 +1534,62 @@ internal sealed class MappingReader
             ProviderGetter = TypedGetters.Of(provider),
             ValueIsPublic = PublicType(domain),
             ProviderIsText = provider.SpecialType == SpecialType.System_String,
+        };
+    }
+
+    /// <summary>
+    /// <c>AsJsonb</c> (ADR-0027): the document type is the field's, without its nullability, and the
+    /// metadata is read from syntax. A refused call leaves the settings as they were; its diagnostic
+    /// is an error, so the mapping is rejected whole.
+    /// </summary>
+    private ColumnSettings Jsonb(
+        ColumnSettings settings,
+        DslCall asJsonb,
+        FieldTarget target,
+        bool allowed
+    )
+    {
+        // The same call twice is TORP0013's, which ReportRepeatedSettings raises.
+        if (settings.StorageMethod == JsonbStorageReader.AsJsonb)
+        {
+            return settings;
+        }
+
+        var document = JsonbStorageReader.DocumentOf(target.FieldType);
+
+        var refusal = JsonbStorageReader.RefusalOf(
+            document,
+            allowed,
+            settings.StorageMethod,
+            hasConverter: settings.Conversion is not null
+        );
+
+        if (refusal is not null)
+        {
+            Report(
+                MappingDiagnostics.UnsupportedJsonbStorage,
+                asJsonb.Call,
+                target.Description,
+                refusal
+            );
+
+            return settings;
+        }
+
+        // The document is the field's type, whose visibility AddMember has checked already.
+        var marked = settings with { StorageMethod = JsonbStorageReader.AsJsonb };
+
+        if (_documents.Read(asJsonb.Call, document, target.Description) is not { } conversion)
+        {
+            return marked;
+        }
+
+        return marked with
+        {
+            Conversion = conversion,
+            ProviderGetter = TypedGetter.String,
+            ValueIsPublic = PublicType(document),
+            ProviderIsText = false,
         };
     }
 
