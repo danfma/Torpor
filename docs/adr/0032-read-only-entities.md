@@ -1,7 +1,9 @@
 # ADR-0032: Read-only queries and read-only entities
 
 - **Status:** Proposed (design only; nothing is implemented). Every decision below is the
-  designer's recommended default and is open for the owner (see *Open questions for the owner*).
+  designer's recommended default. The owner decided open questions 10 to 13 on 2026-12-11 (the
+  recommended default of each); questions 1 to 9 are still open (see *Open questions for the
+  owner*).
 - **Date:** 2026-12-11
 - **Issue:** [#88](https://github.com/danfma/torpor/issues/88) (milestone "MVP 2 — Session
   usability").
@@ -585,15 +587,19 @@ activity is started where the mode is not known, and the statement is the same S
     `AddEntity` (recommended, NHibernate's placement; the first modifier `ISQLQuery` gets), or a
     typed entity query `ISQLEntityQuery<TEntity> : ISQLQuery<TEntity>` returned by `AddEntity` and
     carrying `SetReadOnly`, which changes `AddEntity`'s return type for implementers?
+    **Decided** by the owner on 2026-12-11: the recommended default.
 11. **Which hits promote** (Decision 5): explicit reads only, `Get` and every row of a query the
     application runs, its fetches included (recommended); `Get` and a query's root rows only; or
     every writable load, lazy and batched loads and `Initialize` included, which promotes silently
     what a read-only fetch read?
+    **Decided** by the owner on 2026-12-11: the recommended default.
 12. **A promotion in a failed staged call**: applied at the hit and kept (recommended), or deferred
     to the staging set's publication so a failed call leaves every mode as it was?
+    **Decided** by the owner on 2026-12-11: the recommended default.
 13. **Storage defaults** (Decision 2): a lazily allocated snapshot array that `Clear` keeps once
     allocated (recommended), or one that `Clear` releases when the table holds no writable entry, so
     a long read-only loop that once loaded a writable entity frees it again?
+    **Decided** by the owner on 2026-12-11: the recommended default.
 
 ## Test plan
 

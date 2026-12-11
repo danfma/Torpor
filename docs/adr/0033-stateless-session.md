@@ -1,7 +1,11 @@
 # ADR-0033: A stateless session for bulk work
 
 - **Status:** Proposed (design only; nothing is implemented). Every decision below is the
-  designer's recommended default and is open for the owner (see *Open questions for the owner*).
+  designer's recommended default. The owner decided open questions 11 to 15 on 2026-12-11 (the
+  recommended default of each) and confirmed two defaults that had no question of their own:
+  `Insert` admits the tenant with `AcceptUnset` only (Decision 2) and `Update` of an entity mapped
+  `Mutable(false)` is refused (Decision 2, item 8). Questions 1 to 10 are still open (see *Open
+  questions for the owner*).
 - **Date:** 2026-12-11
 - **Issue:** [#89](https://github.com/danfma/torpor/issues/89) (milestone MVP 2, "Session
   usability").
@@ -268,10 +272,10 @@ inside one).
    differs from `ISession.Add`, which admits with `AcceptUnset | AcceptPendingTargets`
    (`EntityTracker.cs:1022-1026`): `Add` accepts a target that is a new entity not admitted yet
    because the flush's ownership scan verifies it before any SQL. A stateless session has no flush
-   and no scan, so nothing would ever verify such a target; refusing it is intended. A job inserts
-   parents first anyway (the foreign key requires it), and `Insert` of a parent fills its tenant,
-   so a child whose reference holds that parent passes; a reference that holds only
-   `Unloaded(key)` has no tenant to check.
+   and no scan, so nothing would ever verify such a target; refusing it is intended (confirmed by
+   the owner on 2026-12-11). A job inserts parents first anyway (the foreign key requires it), and
+   `Insert` of a parent fills its tenant, so a child whose reference holds that parent passes; a
+   reference that holds only `Unloaded(key)` has no tenant to check.
 2. `BindInsert` binds every mapped column in shape order (the generated version excluded, ADR-0016),
    into `EntityStatements.Insert`.
 3. A generated version comes back through `RETURNING` and is stored with `AcceptGeneratedVersion`
@@ -312,7 +316,8 @@ inside one).
 7. Collections are ignored; references are written as in `Insert`.
 8. An entity mapped `Mutable(false)` (ADR-0032, Decision 7, read from `EntityShape.IsMutable`)
    cannot be updated: `InvalidOperationException` naming the entity, before any SQL, since its
-   generated `BindUpdate` throws. `Insert` and `Delete` of it follow ADR-0032's open question 3.
+   generated `BindUpdate` throws (confirmed by the owner on 2026-12-11). `Insert` and `Delete` of
+   it follow ADR-0032's open question 3.
 
 **`Delete(entity)`**
 
@@ -547,7 +552,10 @@ no identity map, no staging. Where each read path picks it:
 ADR-0032 keeps its tracker mode at `Writable` and `ReadOnly`. Consequences:
 
 - **Two reads of one row give two instances** (NHibernate's "data aliasing", documented). A job
-  that updates both writes twice; the second update of a versioned entity fails stale.
+  that updates both writes twice; the second update of a versioned entity fails stale. Reference
+  equality is therefore never a test of row identity in a stateless session, not even within one
+  call (see *Which instances are shared* below): code compares identifiers. The guide says so in
+  its "Stateless sessions" section.
 - **Every `Get` queries.** There is no cache to hit; a missing or invisible row gives `null`.
 - **`ISession` and `IStatelessSession` never share instances.** An instance read by a stateless
   session and handed to `ISession.Add` is a new entity there (an `INSERT` that fails on the key
@@ -815,19 +823,25 @@ where there is one):
     `Skip`), or an `IAsyncEnumerable<TEntity>` result on a stateless criteria and native query,
     NHibernate's `Enumerable` and Hibernate's scroll, during which the session refuses every other
     call?
+    **Decided** by the owner on 2026-12-11: the recommended default.
 12. **Shared instances within a call**: one instance per key per fetched association, owned by
     that fetch's `ReferenceResolution` (recommended; two associations to one type, or a target of
     the root's type, may alias), or one per-call map owned by the fetch run, shared by every
     reference fetch and the root rows?
+    **Decided** by the owner on 2026-12-11: the recommended default. The guide states that reference
+    equality between two instances of one row is not guaranteed, even within one call.
 13. **The write seam's internal shape** (Decision 4): an `EntityWriter` composed by the tracker and
     by the stateless source, a `WriteSource` base and a struct cursor type parameter on `Execute`
     (recommended), with the class-level `WriteExecution<TWrites>` taken instead if slice 1 measures
     the generic virtual call; or the stateless source inside the full tracker?
+    **Decided** by the owner on 2026-12-11: the recommended default.
 14. **Where untracked reads are chosen** (Decision 5): an untracked reader and rows type supplied
     at the rows seam, with `IEntityRowsSource` creating the typed native entity query (recommended),
     or a third tracker mode (ADR-0032's earlier draft)?
+    **Decided** by the owner on 2026-12-11: the recommended default.
 15. **Native SQL handler members**: `SqlQueryHandler.Complete` and `SqlQuery.IsPreparedBy` typed on
     the internal `IQueryOrigin` (recommended), or a stateless overload of each?
+    **Decided** by the owner on 2026-12-11: the recommended default.
 
 ## Test plan
 
@@ -890,9 +904,9 @@ where there is one):
   stateless, DTO projection. Filters to run: `*StatelessInsert*`, `*StatelessUpdate*`,
   `*StatelessList*`; controls `*InsertMany*`, `*UpdateMany*`, `*LoadManyById*`.
 - **Guide**: `sessions.md` (a section "Stateless sessions": when to use one, immediate writes,
-  aliasing, rollback and re-read), `queries.md` (the table of query styles gains "stateless:
-  untracked, no lazy collections"), the hosting page, `diagnostics-reference.md` for the runtime
-  errors.
+  aliasing, with reference equality not guaranteed even within one call, rollback and re-read),
+  `queries.md` (the table of query styles gains "stateless: untracked, no lazy collections"), the
+  hosting page, `diagnostics-reference.md` for the runtime errors.
 
 ## Slices
 
