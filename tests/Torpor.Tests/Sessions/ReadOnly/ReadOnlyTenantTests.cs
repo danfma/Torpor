@@ -158,6 +158,39 @@ public sealed class ReadOnlyTenantTests
         await Assert.That(session.IsReadOnly(basket)).IsTrue();
     }
 
+    // The fetch promotes its tracked targets while it resolves the keys, before the call's staging
+    // is published and before any reference is written (Fill writes them only after that), so a
+    // refused target fails the call with no reference written; a target promoted before the
+    // refusal stays writable, as a promotion of a failed call does (ADR-0032, Decision 5).
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AReferenceFetchRefusedForAnotherTenantsTargetWritesNoReference(SessionApi api)
+    {
+        var database = new BasketRows { ItemBaskets = [1, 2] };
+        await using var session = database.Factory.OpenSession(TenantIdentifier.From(Tenant));
+
+        session.DefaultReadOnly = true;
+
+        var first = await session.Get<TenantBasket, int>(api, 1);
+        var second = await session.Get<TenantBasket, int>(api, 2);
+
+        second!.Tenant = Foreign;
+        session.DefaultReadOnly = false;
+
+        var refusal = await Assert
+            .That(async () =>
+                await session.Query<TenantItem>().Fetch(TenantItemAssociations.Basket).List(api)
+            )
+            .Throws<TenantMismatchException>();
+
+        await Assert.That(refusal!.Message).Contains(TenantOperations.Promote);
+        await Assert.That(session.IsReadOnly(first!)).IsFalse();
+        await Assert.That(session.IsReadOnly(second)).IsTrue();
+        await Assert.That(session.IsDirty()).IsFalse();
+        await Assert.That(database.Writes).IsEmpty();
+    }
+
     private sealed class BasketRows
     {
         public BasketRows()
@@ -187,6 +220,9 @@ public sealed class ReadOnlyTenantTests
         public SessionFactory Factory { get; }
 
         public List<string> Writes { get; } = [];
+
+        /// <summary>Gets the basket of each item row a query of items reads, item <c>n</c> at index <c>n - 1</c>.</summary>
+        public int[] ItemBaskets { get; init; } = [];
 
         private int Affect(DbCommand command)
         {
@@ -218,6 +254,11 @@ public sealed class ReadOnlyTenantTests
             else
             {
                 table.Columns.Add("basket_id", typeof(int));
+
+                for (var index = 0; index < ItemBaskets.Length; index++)
+                {
+                    table.Rows.Add(index + 1, Tenant, ItemBaskets[index]);
+                }
             }
 
             return table.CreateDataReader();
