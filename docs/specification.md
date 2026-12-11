@@ -195,6 +195,13 @@ Implemented (ADR-0004; measured in
   I/O or tracking mutations. `ISession.State` always reports `SessionState.Open`, `Faulted` or
   `Closed`, even after disposal. Faulted dirty checks throw `InvalidOperationException`; closed
   checks throw `ObjectDisposedException` (ADR-0025). Implementers must supply both members.
+- `ISession.Evict`, `Clear` and `Contains` detach entities without I/O (ADR-0031). `Evict`
+  discards the entity's pending insert, update or delete, detaches its collections and cascades
+  along collections mapped with both `Persist` and `Remove`; `Clear` does the same for every
+  entity; `Contains` compares by reference and answers `false` for an entity marked for deletion.
+  All three are refused while a flush or the dirty check runs and on a faulted session; `Evict`
+  and `Clear` also while a statement executes. The entry table compacts its forgotten slots once
+  they are at least 16 and half of its entries, keeping insert order and the batch-loading marks.
 - Provider ports beyond the dialect and the binder: `WriteBatching` and a failure classifier
   (`IFailureClassifier`, by default the SQLSTATE of a `DbException`) that decides whether a failed
   write outside a transaction stays pending or discards the session.

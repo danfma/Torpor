@@ -30,6 +30,7 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
     private T[]? _snapshot;
     private bool _modified;
     private bool _holdsDomainMembers;
+    private bool _detached;
 
     internal PersistentBag(object owner, CollectionLoader<T> loader, IList<T>? items, bool modified)
     {
@@ -47,6 +48,9 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
 
     /// <summary>Gets whether the members are in memory: <see langword="false"/> until the first read loads them.</summary>
     public bool IsInitialized => _items is not null;
+
+    /// <inheritdoc />
+    public bool IsDetached => _detached;
 
     /// <inheritdoc />
     bool IPersistentCollection.Modified => _modified;
@@ -111,7 +115,7 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
             return;
         }
 
-        _loader.ThrowIfDisconnected(_owner);
+        ThrowIfCannotLoad();
         (_queued ??= []).Add(item);
     }
 
@@ -152,6 +156,7 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
     {
         if (_items is null)
         {
+            ThrowIfDetached();
             _loader.EnsurePending(_queued);
             Fill(await _loader.LoadAsync(_owner, cancellationToken).ConfigureAwait(false));
         }
@@ -161,7 +166,15 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
     /// <returns>The snapshot; empty when the bag keeps none.</returns>
     internal ReadOnlySpan<T> Snapshot() => _snapshot;
 
-    bool IPersistentCollection.IsLoadedBy(object session) => _loader.IsLoadedBy(session);
+    bool IPersistentCollection.IsLoadedBy(object session) =>
+        !_detached && _loader.IsLoadedBy(session);
+
+    /// <summary>
+    /// Detaches the bag from its session, whose owner it evicted or which cleared (ADR-0031,
+    /// Decision 2, item 3): an initialized bag keeps its members as an ordinary list; an
+    /// uninitialized one throws <see cref="LazyInitializationException"/> when read or added to.
+    /// </summary>
+    internal void Detach() => _detached = true;
 
     void IPersistentCollection.Accepted()
     {
@@ -194,8 +207,24 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
     {
         if (_items is null)
         {
+            ThrowIfDetached();
             _loader.EnsurePending(_queued);
             Fill(_loader.Load(_owner));
+        }
+    }
+
+    /// <summary>Refuses a load, or an addition queued for one, once the session is gone or let the bag go.</summary>
+    private void ThrowIfCannotLoad()
+    {
+        ThrowIfDetached();
+        _loader.ThrowIfDisconnected(_owner);
+    }
+
+    private void ThrowIfDetached()
+    {
+        if (_detached)
+        {
+            throw _loader.Evicted(_owner);
         }
     }
 
@@ -284,9 +313,10 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
     /// <see cref="Adopt"/> for an entity the user <c>Add</c>s. A bag that the delete of the same
     /// instance made uninitialized, holding the domain's own members, becomes the initialized
     /// wrapper of those members again, as <see cref="Adopt"/> would have made it: an entity that is
-    /// new has no rows to load. The bag of another session is, like a plain list, modified, so the
-    /// cascade persists its members, and loses the snapshot of rows that the other session saw, for
-    /// an added owner has no rows to orphan.
+    /// new has no rows to load. The bag of another session, or one this session detached when it
+    /// evicted the owner (ADR-0031), is, like a plain list, modified, so the cascade persists its
+    /// members, and loses the snapshot of rows that were seen, for an added owner has no rows to
+    /// orphan.
     /// </summary>
     /// <param name="field">The collection field.</param>
     /// <param name="owner">The entity that owns the field.</param>
@@ -298,12 +328,13 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
         CollectionLoader<T> loader
     )
     {
-        var foreignLoader =
-            field is PersistentBag<T> other && !ReferenceEquals(other._loader, loader);
+        var foreign =
+            field is PersistentBag<T> other
+            && (!ReferenceEquals(other._loader, loader) || other._detached);
 
         var bag = Adopt(ref field, owner, loader);
 
-        if (foreignLoader)
+        if (foreign)
         {
             bag._modified = true;
             bag._snapshot = null;
@@ -359,7 +390,11 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
         return unseen;
     }
 
-    /// <summary>The field's bag when it can be kept: the owner's own, or that of another session over the same members; none when the field holds a plain list.</summary>
+    /// <summary>
+    /// The field's bag when it can be kept: the owner's own, or that of another session, or a
+    /// detached one of this session (ADR-0031), over the same members; none when the field holds a
+    /// plain list.
+    /// </summary>
     private static PersistentBag<T>? Reuse(
         ref IList<T> field,
         object owner,
@@ -370,7 +405,7 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
         {
             case PersistentBag<T> other when CollectionField.IsShared(other, owner):
                 throw SharedCollection(other, owner, loader);
-            case PersistentBag<T> own when ReferenceEquals(own._loader, loader):
+            case PersistentBag<T> own when ReferenceEquals(own._loader, loader) && !own._detached:
                 return own;
             case PersistentBag<T> foreign:
                 var rebound = foreign.Rebound(loader);

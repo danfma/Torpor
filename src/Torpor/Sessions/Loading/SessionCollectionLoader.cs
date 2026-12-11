@@ -15,7 +15,7 @@ namespace Torpor.Sessions.Loading;
 /// loads the collections of other tracked owners in the same statement (ADR-0017, Decision 3).
 /// </summary>
 /// <typeparam name="TChild">The member entity.</typeparam>
-internal sealed class SessionCollectionLoader<TChild> : CollectionLoader<TChild>
+internal sealed class SessionCollectionLoader<TChild> : CollectionLoader<TChild>, IBatchMark
     where TChild : class
 {
     private readonly ICollectionSource _source;
@@ -248,7 +248,34 @@ internal sealed class SessionCollectionLoader<TChild> : CollectionLoader<TChild>
         return rows[0];
     }
 
+    void IBatchMark.Remap(int[] map, int count)
+    {
+        var mark = count;
+
+        for (var former = _mark; former < map.Length; former++)
+        {
+            if (map[former] >= 0)
+            {
+                mark = map[former];
+
+                break;
+            }
+        }
+
+        _mark = mark;
+    }
+
+    void IBatchMark.Reset() => _mark = 0;
+
     private PersistentBag<TChild> BagOf(object owner) => (PersistentBag<TChild>)_field.Read(owner)!;
+
+    internal override LazyInitializationException Evicted(object owner) =>
+        LazyInitializationException.Evicted(
+            typeof(TChild),
+            Collection,
+            _ownerKey.Identify(owner),
+            OwnerType
+        );
 
     private LazyInitializationException Disposed(object owner) =>
         new(typeof(TChild), Collection, _ownerKey.Identify(owner), OwnerType);

@@ -32,6 +32,7 @@ internal sealed class HookedOrderPersistence : IEntityPersistence<Order, OrderId
     private static readonly AsyncLocal<Action?> BindHook = new();
     private static readonly AsyncLocal<Action?> UpdateHook = new();
     private static readonly AsyncLocal<Action?> KeyHook = new();
+    private static readonly AsyncLocal<Action?> CascadeHook = new();
 
     public static EntityShape Shape => Generated<OrderPersistence>.Shape;
 
@@ -69,6 +70,16 @@ internal sealed class HookedOrderPersistence : IEntityPersistence<Order, OrderId
     {
         get => KeyHook.Value;
         set => KeyHook.Value = value;
+    }
+
+    /// <summary>
+    /// Sets the action <c>CascadeCollections</c> runs before the order hands its collections to a
+    /// visit (a flush's cascade pass, the dirty check's inspection, an eviction), or clears it.
+    /// </summary>
+    public static Action? DuringCascade
+    {
+        get => CascadeHook.Value;
+        set => CascadeHook.Value = value;
     }
 
     public static OrderId ReadId<TColumns>(DbDataReader reader, TColumns columns)
@@ -144,8 +155,11 @@ internal sealed class HookedOrderPersistence : IEntityPersistence<Order, OrderId
         EntityOrigin origin
     ) => Generated<OrderPersistence>.AttachLoaders(entity, loaders, origin);
 
-    public static void CascadeCollections(Order entity, CollectionCascade cascade) =>
+    public static void CascadeCollections(Order entity, CollectionCascade cascade)
+    {
+        DuringCascade?.Invoke();
         Generated<OrderPersistence>.CascadeCollections(entity, cascade);
+    }
 
     public static void Verify() => Generated<OrderPersistence>.Verify();
 

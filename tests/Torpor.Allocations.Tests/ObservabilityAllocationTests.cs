@@ -35,11 +35,13 @@ public sealed class ObservabilityAllocationTests
 
     // Measured on this branch over the scripted driver (completes synchronously), no listener.
     private const long AsyncFlushBytes = 1272;
+    // The read builds the type's entry table, which counts its forgotten entries for compaction
+    // since ADR-0031: 8 bytes more than before.
 #if NET11_0_OR_GREATER
     // The same read allocates 80 bytes less on net11.0 (measured; the runtime differs, not Torpor).
-    private const long AsyncReadBytes = 9144;
+    private const long AsyncReadBytes = 9152;
 #else
-    private const long AsyncReadBytes = 9224;
+    private const long AsyncReadBytes = 9232;
 #endif
 
     [Test]

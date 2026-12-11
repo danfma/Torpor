@@ -71,6 +71,48 @@ internal readonly struct EntityTrackers : ICascadeTrackers
             ?? Track(index, _catalog.CreateTracker<TEntity>(_session));
     }
 
+    /// <summary>Finds the tracker of an entity without creating one: a type the session never touched tracks nothing.</summary>
+    /// <returns>The tracker, or <see langword="null"/>.</returns>
+    public EntityTracker<TEntity>? ExistingFor<TEntity>()
+        where TEntity : class => Existing(EntitySlot<TEntity>.Index) as EntityTracker<TEntity>;
+
+    /// <summary>Gets whether a flush holds entries in a writing state, until it accepts or rejects them (ADR-0031, Decision 5).</summary>
+    public bool IsWriting
+    {
+        get
+        {
+            foreach (var tracker in _flushOrder)
+            {
+                if (tracker.IsWriting)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+    }
+
+    /// <summary>Forgets every entry of every tracker, detaching their bags, and keeps the trackers and their capacity (ADR-0031, Decision 4).</summary>
+    public void Clear()
+    {
+        var eviction = new EntityEviction(this, cascadesMembers: false);
+
+        foreach (var tracker in _flushOrder)
+        {
+            tracker.Clear(eviction);
+        }
+    }
+
+    /// <summary>Compacts the entry tables that enough eviction or deletion left sparse (ADR-0031, Decision 6): one test per tracker otherwise.</summary>
+    public void CompactSparse()
+    {
+        foreach (var tracker in _flushOrder)
+        {
+            tracker.CompactIfSparse();
+        }
+    }
+
     /// <summary>Gets the column maps of an entity's query results, shared by every session of the factory.</summary>
     /// <exception cref="InvalidOperationException">The entity is not registered.</exception>
     public EntityColumnMapCache ColumnMapsOf<TEntity>()

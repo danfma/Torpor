@@ -109,6 +109,14 @@ internal sealed class RecordingSession : ISession
     public void Delete<TEntity>(TEntity entity)
         where TEntity : class => throw new NotSupportedException();
 
+    public bool Contains<TEntity>(TEntity entity)
+        where TEntity : class => throw new NotSupportedException();
+
+    public void Evict<TEntity>(TEntity entity)
+        where TEntity : class => throw new NotSupportedException();
+
+    public void Clear() => throw new NotSupportedException();
+
     public void Initialize<TEntity>(TEntity owner, Association<TEntity> association)
         where TEntity : class => throw new NotSupportedException();
 

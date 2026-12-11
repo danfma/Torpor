@@ -119,6 +119,14 @@ internal sealed class RoutingSession(ISession prepares, ISession creates) : ISes
     public void Delete<TEntity>(TEntity entity)
         where TEntity : class => prepares.Delete(entity);
 
+    public bool Contains<TEntity>(TEntity entity)
+        where TEntity : class => prepares.Contains(entity);
+
+    public void Evict<TEntity>(TEntity entity)
+        where TEntity : class => prepares.Evict(entity);
+
+    public void Clear() => prepares.Clear();
+
     public void Flush() => prepares.Flush();
 
     public ValueTask FlushAsync(CancellationToken cancellationToken = default) =>

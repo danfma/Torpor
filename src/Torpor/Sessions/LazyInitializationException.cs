@@ -4,7 +4,7 @@ namespace Torpor.Sessions;
 
 /// <summary>
 /// A collection that was not initialized was read after its session was disposed (ADR-0009,
-/// Decision 3). Named as in NHibernate. A many-to-one reference never throws it (ADR-0022): reading a
+/// Decision 3), or after its owner was evicted or its session cleared (ADR-0031). Named as in NHibernate. A many-to-one reference never throws it (ADR-0022): reading a
 /// reference never touches the session.
 /// </summary>
 public sealed class LazyInitializationException : InvalidOperationException
@@ -20,8 +20,38 @@ public sealed class LazyInitializationException : InvalidOperationException
         object ownerIdentifier,
         Type ownerType
     )
+        : this(
+            childType,
+            collection,
+            ownerIdentifier,
+            ownerType,
+            "the session that read it is disposed. Initialize collections before disposing the session."
+        ) { }
+
+    /// <summary>Initializes the exception for a collection whose owner the session evicted or cleared (ADR-0031).</summary>
+    internal static LazyInitializationException Evicted(
+        Type childType,
+        string collection,
+        object ownerIdentifier,
+        Type ownerType
+    ) =>
+        new(
+            childType,
+            collection,
+            ownerIdentifier,
+            ownerType,
+            "its owner was evicted from the session that read it, or that session was cleared. Initialize collections before evicting their owner."
+        );
+
+    private LazyInitializationException(
+        Type childType,
+        string collection,
+        object ownerIdentifier,
+        Type ownerType,
+        string reason
+    )
         : base(
-            $"Could not load the {childType.Name} collection '{collection}' of {ownerType.Name} '{ownerIdentifier}': the session that read it is disposed. Initialize collections before disposing the session."
+            $"Could not load the {childType.Name} collection '{collection}' of {ownerType.Name} '{ownerIdentifier}': {reason}"
         )
     {
         TargetType = childType;
