@@ -58,4 +58,10 @@ internal static class TorporRuntime
     public const string VersionWrite = "global::Torpor.Sql.VersionWrite";
 
     public const string ParameterSink = "global::Torpor.Sql.Binding.ParameterSink";
+
+    /// <summary>The serialization calls of a JSON document column (ADR-0027); they take the metadata and nothing else.</summary>
+    public const string JsonbDocuments = "global::Torpor.Mapping.JsonbDocuments";
+
+    /// <summary>The database type a JSON document is written as; <c>JsonbDocuments.DatabaseType</c>, which the generator cannot reference.</summary>
+    public const string JsonbDatabaseType = "\"jsonb\"";
 }

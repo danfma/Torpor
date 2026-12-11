@@ -23,8 +23,6 @@ internal static class ColumnBinding
         string table
     )
     {
-        var add = $"sink.Add<{column.ProviderType}>";
-
         switch (column.NullHandling)
         {
             // Converters never receive null: the pattern unwraps the value before converting it.
@@ -32,10 +30,10 @@ internal static class ColumnBinding
                 var local = "value" + ordinal;
 
                 code.Open($"if ({value} is {{ }} {local})");
-                code.Line($"{add}({Provided(column, local)});");
+                code.Line(Add(column, Provided(column, local)));
                 code.Close();
                 code.Open("else");
-                code.Line($"sink.AddNull<{column.ProviderType}>();");
+                code.Line(AddNull(column));
                 code.Close();
 
                 break;
@@ -45,21 +43,37 @@ internal static class ColumnBinding
             case NullHandling.Reject:
                 var checkedValue = $"{value} ?? throw {NullFieldError(column, table)}";
 
-                code.Line($"{add}({Provided(column, checkedValue)});");
+                code.Line(Add(column, Provided(column, checkedValue)));
 
                 break;
 
             default:
-                code.Line($"{add}({Provided(column, value)});");
+                code.Line(Add(column, Provided(column, value)));
 
                 break;
         }
     }
 
+    /// <summary>
+    /// The statement that binds <paramref name="provided"/>: a JSON document is serialized text that
+    /// names its database type (ADR-0027, Decision 4), any other value goes in as its provider type.
+    /// </summary>
+    private static string Add(MappedColumn column, string provided) =>
+        column.Jsonb is not null
+            ? $"sink.AddWithDatabaseType({provided}, {TorporRuntime.JsonbDatabaseType});"
+            : $"sink.Add<{column.ProviderType}>({provided});";
+
+    private static string AddNull(MappedColumn column) =>
+        column.Jsonb is not null
+            ? $"sink.AddNullWithDatabaseType({TorporRuntime.JsonbDatabaseType});"
+            : $"sink.AddNull<{column.ProviderType}>();";
+
     private static string Provided(MappedColumn column, string value) =>
-        column.Conversion is { } conversion
+        column.Jsonb is { } storage
+            ? $"{TorporRuntime.JsonbDocuments}.Serialize({value}, {storage.Metadata})"
+        : column.Conversion is { } conversion
             ? $"{ToProvider}<{conversion.Converter}, {conversion.Domain}, {conversion.Provider}>({value})"
-            : value;
+        : value;
 
     private static string NullFieldError(MappedColumn column, string table)
     {

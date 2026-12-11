@@ -137,7 +137,7 @@ internal sealed record EntityMap(
     /// <summary>
     /// The value conversions this mapping contributes to <c>AddTo</c>: one per distinct (domain
     /// type, provider type, converter) triple of its columns, component columns included, never a
-    /// provider type.
+    /// provider type; and one per distinct JSON document metadata (ADR-0027).
     /// </summary>
     public IEnumerable<ValueConversionEntry> ValueConversions =>
         Columns
@@ -150,6 +150,12 @@ internal sealed record EntityMap(
                 conversion.Provider,
                 conversion.Converter
             ))
+            .Concat(
+                Columns
+                    .Select(column => column.Jsonb)
+                    .OfType<JsonbStorage>()
+                    .Select(storage => storage.Registration)
+            )
             .Distinct();
 
     /// <summary>The component types of this mapping, each once, never a provider type.</summary>
@@ -240,6 +246,17 @@ internal sealed record MemberMap(
     public bool IsReference => Kind == MemberKind.Reference;
 
     public string AccessorName => Name;
+
+    /// <summary>
+    /// The type of the member's property in the snapshot struct: the field type, except for a JSON
+    /// document, whose snapshot is its serialized text (ADR-0027, Decision 6), never the document
+    /// the entity keeps a reference to.
+    /// </summary>
+    public string SnapshotType => IsJsonDocument ? "string?" : FieldType;
+
+    /// <summary>Whether the member is a JSON document column (ADR-0027).</summary>
+    public bool IsJsonDocument =>
+        Kind is MemberKind.Field or MemberKind.Property && Columns[0].Jsonb is not null;
 
     /// <summary>One accessor for the member, plus one per field of a component and one for the key of a reference.</summary>
     public IEnumerable<string> AccessorNames =>
@@ -447,11 +464,12 @@ internal sealed record MappedColumn(
     ColumnConversion? Conversion,
     TypedGetter Getter,
     bool ValueIsPublic,
-    bool ProviderIsText
+    bool ProviderIsText,
+    JsonbStorage? Jsonb = null
 )
 {
     /// <summary>The type exchanged with the provider: read from the reader and bound as a parameter.</summary>
-    public string ProviderType => Conversion?.Provider ?? ReadType;
+    public string ProviderType => Jsonb is not null ? "string" : Conversion?.Provider ?? ReadType;
 
     public string CriteriaValueType => Conversion?.Domain ?? ReadType;
 
@@ -477,6 +495,23 @@ internal sealed record ColumnConversion(
     DomainRegistration Registration
 );
 
+/// <summary>
+/// A column stored as <c>jsonb</c> through System.Text.Json metadata (ADR-0027): the metadata
+/// expression as generated code names it, the document type without its nullability, and whether
+/// that type is a struct. The expression is read from syntax and never executed.
+/// </summary>
+internal sealed record JsonbStorage(string Metadata, string Document, bool IsStruct)
+{
+    /// <summary>How <c>AddTo</c> registers the document: by its metadata instance.</summary>
+    public ValueConversionEntry Registration =>
+        new(
+            IsStruct ? DomainRegistration.JsonbStruct : DomainRegistration.JsonbClass,
+            Document,
+            "",
+            Metadata
+        );
+}
+
 /// <summary>How <c>AddTo</c> registers a converter's domain type (ADR-0006, Decision 5).</summary>
 internal enum DomainRegistration
 {
@@ -491,11 +526,18 @@ internal enum DomainRegistration
 
     /// <summary>A reference type: <c>MappingCatalog.AddClassConversion</c>.</summary>
     Class,
+
+    /// <summary>A class JSON document: <c>MappingCatalog.AddJsonbClassConversion</c> (ADR-0027).</summary>
+    JsonbClass,
+
+    /// <summary>A struct JSON document: <c>MappingCatalog.AddJsonbStructConversion</c>, which covers <c>T?</c> too.</summary>
+    JsonbStruct,
 }
 
 /// <summary>
 /// One value conversion <c>AddTo</c> registers: the converter's domain type, its provider type and
-/// the converter, as generated code names them.
+/// the converter, as generated code names them. For a JSON document the provider type is empty and
+/// the converter is the metadata expression.
 /// </summary>
 internal sealed record ValueConversionEntry(
     DomainRegistration Registration,

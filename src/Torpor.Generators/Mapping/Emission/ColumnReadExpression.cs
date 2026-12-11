@@ -33,8 +33,11 @@ internal static class ColumnReadExpression
         // runs for a non-NULL value.
         var provided = Provided(column, ordinal);
 
-        var value = column.Conversion is { } conversion
-            ? $"{FromProvider}<{conversion.Converter}, {conversion.Domain}, {conversion.Provider}>({provided})"
+        var value =
+            column.Jsonb is { } storage
+                ? $"{TorporRuntime.JsonbDocuments}.Deserialize({provided}, {storage.Metadata}, {GeneratedSyntax.Literal(table + "." + column.ColumnName)})"
+            : column.Conversion is { } conversion
+                ? $"{FromProvider}<{conversion.Converter}, {conversion.Domain}, {conversion.Provider}>({provided})"
             : provided;
 
         return column.NullHandling switch

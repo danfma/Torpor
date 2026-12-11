@@ -141,15 +141,18 @@ internal static class MappingRegistryEmitter
             .Concat(registry.ComponentTypes.Select(type => $"catalog.AddComponent<{type}>();"))
             .OrderBy(statement => statement, StringComparer.Ordinal);
 
-    private static string ConversionStatement(ValueConversionEntry conversion)
-    {
-        var method =
-            conversion.Registration == DomainRegistration.Struct
-                ? "AddStructConversion"
-                : "AddClassConversion";
-
-        return $"catalog.{method}<{conversion.Domain}, {conversion.Provider}, {conversion.Converter}>();";
-    }
+    private static string ConversionStatement(ValueConversionEntry conversion) =>
+        conversion.Registration switch
+        {
+            DomainRegistration.JsonbClass =>
+                $"catalog.AddJsonbClassConversion({conversion.Converter});",
+            DomainRegistration.JsonbStruct =>
+                $"catalog.AddJsonbStructConversion({conversion.Converter});",
+            DomainRegistration.Struct =>
+                $"catalog.AddStructConversion<{conversion.Domain}, {conversion.Provider}, {conversion.Converter}>();",
+            _ =>
+                $"catalog.AddClassConversion<{conversion.Domain}, {conversion.Provider}, {conversion.Converter}>();",
+        };
 
     private static string TypeArguments(RegistryEntry mapping) =>
         $"{mapping.Persistence}, {mapping.Entity}, {mapping.Id}, {mapping.Snapshot}";

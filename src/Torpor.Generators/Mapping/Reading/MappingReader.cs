@@ -460,12 +460,20 @@ internal sealed class MappingReader
             RequireValidIdentifier(read, root.Call);
             _idType = read.FieldType.WithNullableAnnotation(NullableAnnotation.NotAnnotated);
         }
-        else
+
+        var settings = ReadModifiers(
+            modifiers,
+            read,
+            allowDeclaredOn: true,
+            allowJsonb: kind is MemberKind.Field or MemberKind.Property
+        );
+
+        // A JSON document is compared through its serialized text, never boxed (ADR-0027).
+        if (!isIdentifier && settings.Jsonb is null)
         {
             RequireUnboxedComparison(read.FieldType, root.Call);
         }
 
-        var settings = ReadModifiers(modifiers, read, allowDeclaredOn: true);
         var columnName = settings.Column
             ?? (kind == MemberKind.Tenant ? "tenant_id" : ColumnNaming.ColumnName(read.Name));
         var column = Column(read, columnName, settings);
@@ -543,7 +551,7 @@ internal sealed class MappingReader
         RequireVisible(id, root.Call);
         RequireKnownNullability(written, root.Call);
 
-        var settings = ReadModifiers(modifiers, written, allowDeclaredOn: false);
+        var settings = ReadModifiers(modifiers, written, allowDeclaredOn: false, allowJsonb: false);
 
         if (LazyRefOf(root.Call, written.Name, target, id) is not { } lazyRef)
         {
@@ -1016,7 +1024,12 @@ internal sealed class MappingReader
         RequireVisible(target.FieldType, root.Call);
         RequireKnownNullability(target, root.Call);
 
-        var settings = ReadModifiers(chain.Modifiers, target, allowDeclaredOn: false);
+        var settings = ReadModifiers(
+            chain.Modifiers,
+            target,
+            allowDeclaredOn: false,
+            allowJsonb: false
+        );
         var columnName = settings.Column ?? ColumnNaming.ColumnName(ownerName + target.Name);
 
         return Column(target, columnName, settings);
@@ -1176,13 +1189,14 @@ internal sealed class MappingReader
     private ColumnSettings ReadModifiers(
         IReadOnlyList<DslCall> modifiers,
         FieldTarget target,
-        bool allowDeclaredOn
+        bool allowDeclaredOn,
+        bool allowJsonb
     )
     {
         ReportRepeatedSettings(modifiers);
 
         return modifiers.Aggregate(ColumnSettings.Defaults, (settings, modifier) =>
-            ApplyModifier(settings, modifier, target, allowDeclaredOn)
+            ApplyModifier(settings, modifier, target, allowDeclaredOn, allowJsonb)
         );
     }
 
@@ -1202,7 +1216,8 @@ internal sealed class MappingReader
         ColumnSettings settings,
         DslCall modifier,
         FieldTarget target,
-        bool allowDeclaredOn
+        bool allowDeclaredOn,
+        bool allowJsonb
     )
     {
         var (call, method) = modifier;
@@ -1214,6 +1229,9 @@ internal sealed class MappingReader
 
             case TorporNames.ConvertedBy:
                 return Converted(settings, modifier, target);
+
+            case TorporNames.AsJsonb:
+                return Jsonb(settings, modifier, target, allowJsonb);
 
             case TorporNames.DeclaredOn when allowDeclaredOn:
                 return settings with
@@ -1234,6 +1252,18 @@ internal sealed class MappingReader
         FieldTarget target
     )
     {
+        if (settings.Jsonb is not null)
+        {
+            Report(
+                MappingDiagnostics.UnsupportedJsonbStorage,
+                convertedBy.Call,
+                target.Description,
+                "it already has a converter"
+            );
+
+            return settings;
+        }
+
         var (converter, domain, provider) = ConversionTypesOf(convertedBy, target.FieldType);
 
         RequireVisible(converter, convertedBy.Call);
@@ -1255,6 +1285,202 @@ internal sealed class MappingReader
             ValueIsPublic = PublicType(domain),
             ProviderIsText = provider.SpecialType == SpecialType.System_String,
         };
+    }
+
+    /// <summary>
+    /// Reads <c>AsJsonb</c> (ADR-0027): the document type is the field's, without its nullability,
+    /// and the metadata is read from syntax. A refused call leaves the settings as they were; the
+    /// diagnostic is an error, so the mapping is rejected whole.
+    /// </summary>
+    private ColumnSettings Jsonb(
+        ColumnSettings settings,
+        DslCall asJsonb,
+        FieldTarget target,
+        bool allowed
+    )
+    {
+        var document = NonNullableDomainOf(target.FieldType)
+            ?? target.FieldType.WithNullableAnnotation(NullableAnnotation.NotAnnotated);
+
+        var refusal = JsonbRefusal(settings, document, allowed);
+
+        if (refusal is not null)
+        {
+            Report(
+                MappingDiagnostics.UnsupportedJsonbStorage,
+                asJsonb.Call,
+                target.Description,
+                refusal
+            );
+
+            return settings;
+        }
+
+        RequireVisible(document, asJsonb.Call);
+
+        if (JsonbMetadataOf(asJsonb, document, target) is not { } metadata)
+        {
+            return settings;
+        }
+
+        var storage = new JsonbStorage(
+            metadata,
+            TypeDisplay.Qualified(document),
+            document.IsValueType
+        );
+
+        return settings with
+        {
+            Jsonb = storage,
+            ProviderGetter = TypedGetter.String,
+            ValueIsPublic = PublicType(document),
+            ProviderIsText = false,
+        };
+    }
+
+    /// <summary>Why a member cannot be stored as <c>jsonb</c>, or null when it can.</summary>
+    private static string? JsonbRefusal(ColumnSettings settings, ITypeSymbol document, bool allowed)
+    {
+        if (!allowed)
+        {
+            return "only a Field or a Property member can be a document, not an identifier, a tenant, a component field or a reference";
+        }
+
+        if (settings.Conversion is not null)
+        {
+            return "it already has a converter";
+        }
+
+        if (ProviderTypes.Contains(document))
+        {
+            return $"{TypeDisplay.Readable(document)} is a provider type, which a registration by type would take over for every parameter";
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// The metadata expression as generated code names it (ADR-0027, Decision 2), or null after
+    /// reporting TORP0103. It is read from syntax and never executed: the member of a generated
+    /// <c>JsonSerializerContext</c> does not exist when the generator runs.
+    /// </summary>
+    private string? JsonbMetadataOf(DslCall asJsonb, ITypeSymbol document, FieldTarget target)
+    {
+        var arguments = asJsonb.Call.ArgumentList.Arguments;
+
+        if (arguments.Count != 1)
+        {
+            return UnreadableMetadata(
+                asJsonb,
+                document,
+                target,
+                "the call needs exactly one argument"
+            );
+        }
+
+        var expression = arguments[0].Expression;
+
+        while (expression is ParenthesizedExpressionSyntax parenthesized)
+        {
+            expression = parenthesized.Expression;
+        }
+
+        var metadata = ContextMemberOf(expression) ?? StaticMemberOf(expression, document);
+
+        return metadata
+            ?? UnreadableMetadata(
+                asJsonb,
+                document,
+                target,
+                $"'{expression}' is neither Context.Default.Member nor a static JsonTypeInfo member"
+            );
+    }
+
+    /// <summary><c>Context.Default.Member</c>, where the context derives from <c>JsonSerializerContext</c>.</summary>
+    private string? ContextMemberOf(ExpressionSyntax expression)
+    {
+        if (
+            expression
+            is not MemberAccessExpressionSyntax
+            {
+                Name: IdentifierNameSyntax member,
+                Expression: MemberAccessExpressionSyntax
+                {
+                    Name.Identifier.ValueText: TorporNames.DefaultContextMember,
+                    Expression: { } contextExpression,
+                },
+            }
+        )
+        {
+            return null;
+        }
+
+        var context =
+            _model.GetSymbolInfo(contextExpression, _cancellation).Symbol as INamedTypeSymbol;
+
+        var isContext =
+            context is not null
+            && TorporNames.IsJsonSerializerContext(context)
+            && TypeAccessibility.IsVisibleToGeneratedCode(context);
+
+        return isContext
+            ? $"{TypeDisplay.Qualified(context!)}.{TorporNames.DefaultContextMember}.{member.Identifier.ValueText}"
+            : null;
+    }
+
+    /// <summary>
+    /// A static field or property of type <c>JsonTypeInfo&lt;T&gt;</c> that generated code can see.
+    /// It binds, so its document type is checked here.
+    /// </summary>
+    private string? StaticMemberOf(ExpressionSyntax expression, ITypeSymbol document)
+    {
+        var symbol = _model.GetSymbolInfo(expression, _cancellation).Symbol;
+
+        var (type, owner) = symbol switch
+        {
+            IPropertySymbol { IsStatic: true } property => (property.Type, property.ContainingType),
+            IFieldSymbol { IsStatic: true } field => (field.Type, field.ContainingType),
+            _ => (null, null),
+        };
+
+        var isAccessible =
+            symbol is { DeclaredAccessibility: Accessibility.Public or Accessibility.Internal }
+            && owner is not null
+            && TypeAccessibility.IsVisibleToGeneratedCode(owner)
+            && type is not null
+            && TorporNames.IsJsonTypeInfo(type);
+
+        if (!isAccessible || symbol is null || owner is null || type is null)
+        {
+            return null;
+        }
+
+        var typeArgument = ((INamedTypeSymbol)type).TypeArguments[0];
+
+        var matches = SymbolEqualityComparer.Default.Equals(
+            typeArgument.WithNullableAnnotation(NullableAnnotation.NotAnnotated),
+            document
+        );
+
+        return matches ? $"{TypeDisplay.Qualified(owner)}.{symbol.Name}" : null;
+    }
+
+    private string? UnreadableMetadata(
+        DslCall asJsonb,
+        ITypeSymbol document,
+        FieldTarget target,
+        string reason
+    )
+    {
+        Report(
+            MappingDiagnostics.UnreadableJsonbMetadata,
+            asJsonb.Call,
+            target.Description,
+            TypeDisplay.Readable(document),
+            reason
+        );
+
+        return null;
     }
 
     /// <summary>
@@ -1811,7 +2037,8 @@ internal sealed class MappingReader
             settings.ProviderGetter ?? valueType.ReadGetter,
             settings.ValueIsPublic ?? PublicType(ReadValueType(target.FieldType)),
             settings.ProviderIsText
-                ?? ReadValueType(target.FieldType).SpecialType == SpecialType.System_String
+                ?? ReadValueType(target.FieldType).SpecialType == SpecialType.System_String,
+            settings.Jsonb
         );
     }
 
@@ -1933,7 +2160,8 @@ internal sealed class MappingReader
         TypedGetter? ProviderGetter,
         string? DeclaringType,
         bool? ValueIsPublic,
-        bool? ProviderIsText
+        bool? ProviderIsText,
+        JsonbStorage? Jsonb = null
     )
     {
         public static ColumnSettings Defaults { get; } = new(null, null, null, null, null, null);

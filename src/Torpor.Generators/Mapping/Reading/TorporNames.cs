@@ -48,6 +48,14 @@ internal static class TorporNames
 
     public const string DeclaredOn = "DeclaredOn";
 
+    public const string AsJsonb = "AsJsonb";
+
+    /// <summary>Parameter of <c>AsJsonb</c>: the System.Text.Json metadata of the document.</summary>
+    public const string TypeInfoParameter = "typeInfo";
+
+    /// <summary>The member of a <c>JsonSerializerContext</c> that holds its generated instance.</summary>
+    public const string DefaultContextMember = "Default";
+
     public const string Generated = "Generated";
 
     /// <summary>Parameter of <c>Generated</c>.</summary>
@@ -97,6 +105,36 @@ internal static class TorporNames
         type.MetadataName == "NullableColumnConversion"
         && IsMappingNamespace(type.ContainingNamespace);
 
+    /// <summary>The static class of the <c>AsJsonb</c> extensions.</summary>
+    public static bool IsJsonbColumnMapping(INamedTypeSymbol type) =>
+        type.MetadataName == "JsonbColumnMapping" && IsMappingNamespace(type.ContainingNamespace);
+
+    /// <summary>Whether a type is <c>System.Text.Json.Serialization.JsonSerializerContext</c> or derives from it.</summary>
+    public static bool IsJsonSerializerContext(ITypeSymbol type)
+    {
+        for (var current = type; current is not null; current = current.BaseType)
+        {
+            var isContext =
+                current.Name == "JsonSerializerContext"
+                && current.ContainingNamespace?.ToDisplayString()
+                    == "System.Text.Json.Serialization";
+
+            if (isContext)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>The closed or open <c>System.Text.Json.Serialization.Metadata.JsonTypeInfo&lt;T&gt;</c>.</summary>
+    public static bool IsJsonTypeInfo(ITypeSymbol type) =>
+        type is INamedTypeSymbol { Arity: 1 } named
+        && named.OriginalDefinition.Name == "JsonTypeInfo"
+        && named.ContainingNamespace?.ToDisplayString()
+            == "System.Text.Json.Serialization.Metadata";
+
     public static bool IsVersionMapping(INamedTypeSymbol type) =>
         IsMappingType(type, "VersionMapping`1");
 
@@ -111,6 +149,7 @@ internal static class TorporNames
         IsColumnMapping(type)
         || IsVersionMapping(type)
         || IsNullableColumnConversion(type)
+        || IsJsonbColumnMapping(type)
         || IsReferenceMapping(type)
         || IsOneToManyMapping(type);
 

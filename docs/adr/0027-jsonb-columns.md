@@ -42,9 +42,11 @@ Three facts were measured against PostgreSQL 18 with Npgsql 11.0.0 on a plain
    `Torpor.Mapping.JsonbColumnMapping`:
    `AsJsonb<TDocument>(this ColumnMapping<TDocument>, JsonTypeInfo<TDocument>)` and, for a
    nullable struct, `AsJsonb<TDocument>(this ColumnMapping<TDocument?>, JsonTypeInfo<TDocument>)`
-   where `TDocument : struct`. The first has no constraint on purpose: it then accepts a
-   nullable reference field with metadata of the non-nullable type, without a warning.
-   An instance method does not: it warns (CS8714, CS8620) on `ColumnMapping<Settings?>`.
+   where `TDocument : struct`. The first has no constraint on purpose. System.Text.Json
+   generates nullable-oblivious members, so with them it accepts a field of any nullability
+   without a warning (measured). An instance method does not: it warns (CS8714, CS8620) on
+   `ColumnMapping<Settings?>`. A hand-written, nullable-aware `JsonTypeInfo<Settings>` on a
+   nullable reference field warns CS8620; that form is supported for non-nullable fields.
    The existing DSL spells the mapping as
    `Property(x => x.Settings).Column("settings").AsJsonb(AppJsonContext.Default.Settings)`.
    `Field<T>("_settings")` works too. It is a column modifier: it is valid on `Property` and
