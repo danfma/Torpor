@@ -93,7 +93,7 @@ TORP0096 | Torpor.Context | Error | The name given to an aggregate's repository 
 TORP0097 | Torpor.Context | Info | The partial method is not read as a signature query
 TORP0098 | Torpor.Context | Error | The repository part is more accessible than what it exposes
 TORP0099 | Torpor.Context | Error | The repository part cannot be generated
-TORP0100 | Torpor.Context | Error | The member cannot replace a public instance forwarder
+TORP0100 | Torpor.Context | Error | The member cannot replace a public instance generated member
 TORP0101 | Torpor.Mapping | Error | The OneToMany OptimisticLock is not a constant
 TORP0102 | Torpor.Mapping | Error | Invalid native enum type name
 TORP0103 | Torpor.Mapping | Error | An enum member name cannot be used

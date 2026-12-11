@@ -1,0 +1,369 @@
+# Mapping
+
+A mapping says which fields of an entity are columns of which table. It is a class named
+`<Entity>Mapping`, derived from `ClassMapping<TEntity>`, with one parameterless constructor made
+only of mapping calls. The generator reads that constructor at build time and never runs it
+([ADR-0002](../adr/0002-mapping-dsl.md)). A mapping it cannot read is a build error; the
+[diagnostics reference](diagnostics-reference.md) lists each one with its fix.
+
+Most snippets come from the Ordering sample. Where the sample has no example, the snippet comes
+from a test, and the caption says so.
+
+## The table, the identifier and plain columns
+
+```csharp
+// samples/Ordering/Ordering.Persistence/Orders/OrderMapping.cs (first lines)
+Table("orders");
+Id<OrderId>("_id").ConvertedBy<OrderIdConverter, Guid>();
+Property(order => order.Number).ConvertedBy<OrderNumberConverter, string>();
+// Text in snake_case ("draft", "placed"), by the names the generator computes at compile time.
+Field<OrderStatus>("_status").AsString(EnumNaming.SnakeCase);
+Field<string?>("_notes");
+Field<DateTimeOffset?>("_placedAt");
+Version<int>("_version").DeclaredOn<VersionedEntity>();
+```
+
+- `Table("orders")` is one identifier, never split on a dot. Add `Schema("sales")` for a table in
+  another schema; without it the connection's `search_path` finds the table.
+- `Id<T>("_id")` maps the identifier field. Its type must be non-nullable and implement
+  `IEquatable<T>`, because the session's identity map is keyed on it. The application assigns
+  identifiers; Torpor generates none.
+- `Field<T>("_name")` maps a private field by name and declared type. `Property(x => x.Name)` maps
+  an auto-property through its backing field.
+- `.DeclaredOn<TBase>()` maps a field declared on a base class.
+- The column name defaults to the snake_case of the member name: `_placedAt` is `placed_at`,
+  `CustomerID` is `customer_id`. `.Column("name")` sets another. The default is part of the schema
+  contract.
+- Nullability comes from the field's declared type: `string?` and `DateTimeOffset?` accept NULL,
+  `string` does not. Nullable reference types must be enabled where the entity is declared
+  (TORP0020).
+
+A field name or type that does not match the entity is caught when the factory is built: the
+generated `Verify()` of each mapping runs then, and the factory throws an `AggregateException` of
+`MappingMismatchException`s.
+
+## Value objects and converters
+
+A value object stored in one column, such as a strongly typed identifier, goes through a converter.
+A converter is a class with two static methods, so the compiler can inline it and nothing is boxed:
+
+```csharp
+// samples/Ordering/Ordering.Persistence/Orders/OrderIdConverter.cs
+public sealed class OrderIdConverter : IValueConverter<OrderId, Guid>
+{
+    public static Guid ToProvider(OrderId value) => value.Value;
+
+    public static OrderId FromProvider(Guid value) => OrderId.From(value);
+}
+```
+
+`.ConvertedBy<OrderIdConverter, Guid>()` names it on a non-nullable member. A converter never
+receives NULL. A nullable member names it through the lifted form, which handles NULL around it:
+
+```csharp
+// tests/Torpor.Samples.Tests/Optionals/ReferenceMapping.cs (a test mapping)
+Field<OrderId?>("_parentId").ConvertedBy<OrderIdConverter, OrderId, Guid>();
+Field<Slug?>("_slug").ConvertedBy<SlugConverter, Slug, string>();
+```
+
+A converter registered by a mapping also binds that type in native SQL and in criteria, so
+`{orderId}` in a `CreateSQLQuery` hole is bound as a `Guid`.
+
+## Components: a value object over several columns
+
+A value object of several members is a component. It is flattened into columns of the owner's table:
+
+```csharp
+// samples/Ordering/Ordering.Persistence/Orders/OrderMapping.cs
+Component<Money>("_total", total =>
+{
+    total.Property(money => money.Amount);
+    total.Property(money => money.Currency).ConvertedBy<CurrencyCodeConverter, string>();
+});
+```
+
+The columns are `total_amount` and `total_currency`. The component type must be a struct that
+implements `IEquatable<T>` (a `readonly record struct` does), and every instance field of it must be
+mapped (TORP0009, TORP0016).
+
+## Enums
+
+An enum needs no converter ([ADR-0021](../adr/0021-enum-mappings.md)). Three storages:
+
+```csharp
+// tests/Torpor.Testing.Appointments/AppointmentMapping.cs (a test mapping with every storage)
+Field<AppointmentStatus>("_status").AsString(EnumNaming.SnakeCase);
+Field<AppointmentStatus?>("_previous").AsString(EnumNaming.SnakeCase);
+Field<AppointmentKind>("_kind");
+Field<Access>("_access");
+Field<Mood>("_mood").AsNativeEnum("enum_scenarios.mood");
+Field<Mood?>("_backup").AsNativeEnum("enum_scenarios.mood");
+```
+
+- **No call, or `AsInteger()`:** an integer column (`smallint`, `integer` or `bigint` by the
+  underlying type). A `[Flags]` enum is always an integer.
+- **`AsString(naming)`:** the member's name as text. The naming policy is `PascalCase` (the
+  default), `SnakeCase`, `KebabCase`, `UpperSnakeCase` or `AsDeclared`. The default splits the name
+  into words, so `HTTPError` is stored as `HttpError`; use `AsDeclared` for the exact C# name. A
+  lambda gives each member its own name: `AsString(names => names.Name(Status.Draft, "d"))`.
+- **`AsNativeEnum("schema.type", naming)`:** a PostgreSQL `CREATE TYPE ... AS ENUM`, bound without
+  Npgsql's `MapEnum`.
+
+Every stored name is computed by the generator at build time. Reading a value the enum does not
+declare throws and names the column. Torpor creates no type and no constraint: `factory.EnumDdl()`
+gives the `CREATE TYPE` and `CHECK` statements for your migrations
+([migrations](migrations.md#enum-types-and-check-constraints)).
+
+## JSON documents (`jsonb`)
+
+A member of a class or struct type can be stored whole in one `jsonb` column with
+`AsJsonb(metadata)` ([ADR-0027](../adr/0027-jsonb-columns.md)). The metadata is the System.Text.Json
+source-generated `JsonTypeInfo<T>`, so serialization is AOT-safe:
+
+```csharp
+// tests/Torpor.Npgsql.Scenarios/Documents/DocumentsJsonContext.cs (a test context)
+[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
+[JsonSerializable(typeof(Canvas))]
+[JsonSerializable(typeof(Geometry))]
+public sealed partial class DocumentsJsonContext : JsonSerializerContext;
+```
+
+```csharp
+// tests/Torpor.Npgsql.Scenarios/Documents/DossierMapping.cs (a test mapping)
+Table("dossiers");
+Id<Guid>("<Id>k__BackingField");
+Property(dossier => dossier.Title);
+Property(dossier => dossier.Canvas).AsJsonb(DocumentsJsonContext.Default.Canvas);
+Property(dossier => dossier.Draft).AsJsonb(DocumentsJsonContext.Default.Canvas);
+Property(dossier => dossier.Bounds).AsJsonb(DocumentsJsonContext.Default.Geometry);
+Property(dossier => dossier.Frame).AsJsonb(DocumentsJsonContext.Default.Geometry);
+```
+
+- A nullable member (`Canvas? Draft`) takes the metadata of the non-nullable type. SQL NULL is
+  `null`; a JSON `null` in the column is refused.
+- A document may be mutable. Its snapshot is its serialized text, so an edit inside a loaded
+  document is written at the next flush. That costs one serialization per document at each load,
+  each dirty check and each write.
+- A JSON property the type does not declare is dropped when the document is written back. Keep
+  such properties with `[JsonExtensionData]`.
+- No `EnableDynamicJson` is needed on the data source.
+- A type the driver or Torpor already binds as a value cannot be a document: a provider type
+  (`string`, `Guid`, `byte[]`...), `object`, an enum, or an array or collection of a provider type
+  or of its nullable (`string[]`, `List<int>`, `int?[]`). Neither can an identifier, a tenant or a
+  component field, nor a member that also has `ConvertedBy` or an enum storage. Each is TORP0120.
+  A reference or a version cannot be one either: `ManyToOne` and `Version` have no `AsJsonb`.
+- There is no criteria descriptor for a document; querying inside documents is deferred
+  ([#106](https://github.com/danfma/torpor/issues/106)). Use native SQL meanwhile. A document in a
+  hole is bound as `jsonb`:
+
+```csharp
+// tests/Torpor.Npgsql.Scenarios/Documents/DocumentScenarios.cs
+var matches = await session
+    .CreateSQLQuery(
+        $"SELECT count(*) FROM dossiers WHERE id = {id} AND canvas @> {containing}"
+    )
+    .UniqueResult<long>(api);
+```
+
+## Many-to-one references
+
+A many-to-one association is a field of a `Reference<T, TId>` struct that **the domain declares
+itself**, so the domain references nothing of Torpor
+([ADR-0022](../adr/0022-explicit-reference-state.md)). [references.md](../references.md) publishes
+the type: five small files (`Reference.cs`, `Loaded.cs`, `Unloaded.cs`, `IIdentified.cs` and, on
+net10.0, `UnionPolyfill.cs`), about 150 lines with comments; copy them into the domain's kernel, as the sample does in
+`samples/Ordering/Ordering.Domain/Kernel`.
+
+The mapping assembly names the type once:
+
+```csharp
+// samples/Ordering/Ordering.Persistence/ReferenceTypeDeclaration.cs
+// The domain's own reference type, found by its shape (ADR-0022): the domain references nothing of Torpor.
+[assembly: ReferenceType(typeof(Reference<,>))]
+```
+
+The entity holds the reference in a field:
+
+```csharp
+// samples/Ordering/Ordering.Domain/Orders/Order.cs
+// Default: no customer. Torpor writes the key when it loads the order, and the loaded customer on request.
+private Reference<Customer, CustomerId> _customer;
+
+// ...
+public Reference<Customer, CustomerId> Customer => _customer;
+
+/// <summary>Gets the customer's id without loading the customer; null while no customer is set.</summary>
+public CustomerId? CustomerId => _customer.HasValue ? _customer.Key : null;
+
+// ...
+public void PlaceFor(Customer customer) => _customer = customer;
+
+/// <summary>Points at a customer by key alone, as a caller that has not loaded it does.</summary>
+public void PlaceFor(CustomerId customer) => _customer = customer;
+
+public void ClearCustomer() => _customer = default;
+```
+
+and the mapping names the field, the target and the target's identifier type:
+
+```csharp
+// samples/Ordering/Ordering.Persistence/Orders/OrderMapping.cs
+// Nullable: an order exists before it is assigned to a customer (customer_id, by convention).
+ManyToOne<Customer?, CustomerId>("_customer");
+```
+
+- The foreign key column defaults to the member name with `_id` (`customer_id`); `.Column(...)`
+  sets another. `Customer?` makes it nullable.
+- A loaded entity holds the **key only**. Reading the reference never runs a query: `Target`
+  throws when only the key is held, and `Key`, `HasValue` and `IsLoaded` never do I/O. Load the
+  target with `session.InitializeAsync(order, OrderAssociations.Customer)` or a query's
+  `Fetch(OrderAssociations.Customer)` ([queries](queries.md#fetch-strategies)).
+- The flush inserts the target before the entity that references it, whatever order they were
+  added in. A self-reference or a cycle of references cannot be ordered (TORP0031).
+
+A member can also hold the key alone, with no reference type: `.KeyOnly()`.
+
+```csharp
+// tests/Torpor.Samples.Tests/Publishing/PublishingMappings.cs (a test mapping)
+// The voucher is the key alone: no reference type, no way to initialize or fetch it.
+ManyToOne<Voucher?, Guid>("_voucherId").KeyOnly().Column("voucher_id");
+```
+
+Unlike a plain `Field<Guid?>`, a key-only member is still an association: the flush orders the
+target's insert first, the criteria column (`OrderColumns.CustomerId`) filters on it, and a
+collection's `.Inverse(...)` may name it. It cannot be loaded with `Initialize` or `Fetch`.
+
+## One-to-many collections
+
+The domain declares a collection as an `IList<T>` field. Torpor replaces it with a lazy list when it
+loads the owner, so the field must accept one (`readonly` is fine, `List<T>` is not):
+
+```csharp
+// samples/Ordering/Ordering.Domain/Orders/Order.cs
+// Torpor swaps this list for a lazy one when the order is loaded (a readonly field is fine).
+[SuppressMessage(
+    "Performance",
+    "CA1859:Use concrete types when possible for improved performance",
+    Justification = "A mapped collection field is declared IList<T> because Torpor swaps it for a lazy list; List<T> would not accept it."
+)]
+private readonly IList<OrderLine> _lines = new List<OrderLine>();
+```
+
+```csharp
+// samples/Ordering/Ordering.Persistence/Orders/OrderMapping.cs
+// The lines belong to the order: saved with it, deleted with it, and deleted when removed from it.
+OneToMany<OrderLine>("_lines")
+    .Inverse("_order")
+    .Cascade(Cascade.All | Cascade.DeleteOrphans)
+    // Reading the lines of one listed order loads those of up to 24 others in the same statement.
+    .BatchSize(25);
+```
+
+A collection must say who owns the foreign key (TORP0034):
+
+- **`.Inverse("_order")`**: the child has a `ManyToOne` back to the owner, which owns the key
+  ([ADR-0009](../adr/0009-one-to-many.md)). Set both sides in the domain, as `Order.AddLine` does:
+
+  ```csharp
+  // samples/Ordering/Ordering.Domain/Orders/Order.cs
+  /// <summary>Adds a line, setting both sides: the collection and the line's own reference to the order.</summary>
+  public void AddLine(OrderLine line)
+  {
+      _lines.Add(line);
+      line.PlaceIn(this);
+  }
+  ```
+
+- **`.Key("ledger_id")`**: the child has no member for its owner; the collection owns the column
+  ([ADR-0019](../adr/0019-unidirectional-one-to-many.md)). It must cascade
+  `Cascade.All | Cascade.DeleteOrphans`:
+
+  ```csharp
+  // tests/Torpor.Samples.Tests/Ledgers/LedgerMapping.cs (a test mapping)
+  OneToMany<Posting>("_postings")
+      .Key("ledger_id")
+      .Cascade(Cascade.All | Cascade.DeleteOrphans)
+      .BatchSize(3);
+  ```
+
+`Cascade` decides what the flush does to the members: `Persist` inserts a new member of a modified
+collection, `Remove` deletes the members with their owner, `DeleteOrphans` deletes a member removed
+from the collection, `All` is `Persist | Remove`. Cascades run at the flush, never at the call.
+
+The collection loads the first time it is read, synchronously. To load it without blocking a
+thread, call `session.InitializeAsync(order.Lines)` first; `LazyCollections.IsInitialized(order.Lines)`
+tells whether it is loaded. Reading an unloaded collection after its session is disposed throws
+`LazyInitializationException`. `BatchSize(n)` and query-level `Fetch` cut the number of statements
+([queries](queries.md#fetch-strategies)).
+
+A membership change of a versioned owner increments the owner's version
+([ADR-0024](../adr/0024-owner-version-on-collection-change.md)); `.OptimisticLock(false)` on the
+collection opts out ([concurrency](concurrency.md#collections-and-the-owners-version)).
+
+## Composite keys
+
+A composite primary key is one value object, a `readonly record struct`
+([ADR-0026](../adr/0026-composite-keys.md)):
+
+```csharp
+// tests/Torpor.Testing.Publishing/Classes/ClassGroupKey.cs (a test domain)
+/// <summary>The tenant-first composite key of a class group (ADR-0026): the tenant and a client-assigned id.</summary>
+public readonly record struct ClassGroupKey(Guid TenantId, Guid Id);
+```
+
+`ComponentAsId` maps it, one column per leaf, in the order the key's columns take everywhere:
+
+```csharp
+// tests/Torpor.Npgsql.Scenarios/CompositeKeys/ClassMappings.cs (test mappings)
+public sealed class ClassGroupMapping : ClassMapping<ClassGroup>
+{
+    public ClassGroupMapping()
+    {
+        Schema("campus");
+        Table("class_groups");
+
+        ComponentAsId<ClassGroupKey>("_id", key =>
+        {
+            key.Property(k => k.TenantId).Column("tenant_id");
+            key.Property(k => k.Id).Column("id");
+        });
+
+        Field<string>("_name");
+        Version<uint>("_version").Column("xmin").Generated(VersionGeneration.Always);
+
+        OneToMany<Seat>("_seats")
+            .Inverse("_classGroup")
+            .Cascade(Cascade.All | Cascade.DeleteOrphans)
+            .BatchSize(5);
+
+        OneToMany<StaffLink>("_staff")
+            .Key("tenant_id", "class_group_id")
+            .Cascade(Cascade.All | Cascade.DeleteOrphans)
+            .BatchSize(5);
+    }
+}
+```
+
+A reference to a composite-key entity names one column per leaf with `.Columns(...)`:
+
+```csharp
+// tests/Torpor.Npgsql.Scenarios/CompositeKeys/ClassMappings.cs
+ManyToOne<ClassGroup, ClassGroupKey>("_classGroup")
+    .Columns("tenant_id", "class_group_id")
+    .KeyOnly();
+ManyToOne<Subject?, SubjectKey>("_subject").Columns("tenant_id", "subject_code").KeyOnly();
+```
+
+- Here `tenant_id` is also a leaf of the seat's own key. A column may be shared that way only with
+  a leaf of the entity's key, which never changes while the entity is tracked (TORP0117). The flush
+  writes it once, and refuses a reference whose shared leaf holds another value than the key's.
+- A reference to a composite-key entity is key-only for now: a full `Reference<T, TId>` to such a
+  target is refused when the factory is built, until its loading is built
+  ([ADR-0026](../adr/0026-composite-keys.md), "References and shared columns").
+- `Get<ClassGroup, ClassGroupKey>(key)` works as for any key. Criteria get a generated
+  `ClassGroupColumns.IdEq(key)` ([queries](queries.md#criteria)).
+
+## Versions and tenants
+
+`Version<T>(...)` is covered in [concurrency](concurrency.md), `TenantId(...)` in
+[multi-tenancy](multi-tenancy.md).

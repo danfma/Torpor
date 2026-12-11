@@ -1,0 +1,438 @@
+# Queries
+
+Torpor reads without `IQueryable`, expression trees or reflection. Pick the style by what the query
+needs:
+
+| Need | Style | Tracked |
+|---|---|---|
+| One entity by its identifier | `session.GetAsync<T, TId>(id)` | yes |
+| Filters, order and paging built at run time | [criteria](#criteria): `session.Query<T>()` | yes |
+| A fixed equality filter, named in the domain's terms | a [signature query](#repositories-and-signature-queries) on a repository | yes |
+| Any SQL, with table and column names taken from the mappings | a [`[Sql]` method](#sql-methods) on a repository | entities yes, DTOs and scalars no |
+| Any SQL, written inline | [native SQL](#native-sql): `session.CreateSQLQuery($"...")` | with `AddEntity`, yes |
+| A read model (DTO) | a [projection](#projections) | no |
+
+Every query runs in the session: tracked results share its identity map, and under
+`FlushMode.Auto` pending changes are flushed first ([sessions](sessions.md#flush-modes)). The
+compiled LINQ of [ADR-0014](../adr/0014-compiled-linq.md) and the `[Query]` methods of
+[ADR-0023](../adr/0023-session-context-and-repositories.md) are designed but not built.
+
+## Criteria
+
+For each mapping the generator emits `<Entity>Columns`, one typed descriptor per mapped column
+([ADR-0011](../adr/0011-criteria-queries.md)). A criterion is built from them, so a renamed column
+or a value of the wrong type is a build error:
+
+```csharp
+// samples/Ordering/Ordering.App/OrderWalkthrough.cs, LoadLinesInABatch
+var orders = await session
+    .Query<Order>()
+    .Where(OrderColumns.Id.In(state.FirstBatchedOrderId, state.SecondBatchedOrderId))
+    .ListAsync(cancellationToken);
+```
+
+```csharp
+// samples/Ordering/Ordering.Persistence/OrderingSession.OrderRepository.cs
+/// <summary>Lists a deterministic page from the requested draft orders.</summary>
+ValueTask<IList<Order>> IDraftOrders.ListAsync(
+    OrderId[] ids,
+    int skip,
+    int take,
+    CancellationToken cancellationToken
+) =>
+    Drafts(ids)
+        .OrderBy(OrderColumns.Number)
+        .OrderBy(OrderColumns.Id.Desc())
+        .Skip(skip)
+        .Take(take)
+        .ListAsync(cancellationToken);
+
+/// <summary>Counts the requested draft orders without paging or materialization.</summary>
+ValueTask<long> IDraftOrders.CountAsync(
+    OrderId[] ids,
+    CancellationToken cancellationToken
+) => Drafts(ids).CountAsync(cancellationToken);
+
+private ICriteria<Order> Drafts(OrderId[] ids) =>
+    Query().Where(OrderColumns.Id.In(ids)).Where(OrderColumns.Status.Eq(OrderStatus.Draft));
+```
+
+- A descriptor offers `Eq`, `Ne`, `Lt`, `Le`, `Gt`, `Ge`, `In`, `IsNull`, `IsNotNull`, and `Like`
+  on a text column; `Asc()` and `Desc()` order by it. A component's members are flattened
+  (`OrderColumns.TotalAmount`, `OrderColumns.TotalCurrency`), a reference's key is a column
+  (`OrderColumns.CustomerId`), and a value object compares with its own type through its
+  converter.
+- `Where` calls are joined by `AND`. `Restrictions.And`, `Or` and `Not` combine criteria. A test
+  lists one of each kind of criterion:
+
+  ```csharp
+  // tests/Torpor.Npgsql.Scenarios/CriteriaScenarios.cs
+  var predicates = (Criterion<Order>[])
+      [
+          OrderColumns.TotalAmount.Eq(20m),
+          // ...
+          OrderColumns.Notes.IsNull(),
+          OrderColumns.Notes.IsNotNull(),
+          OrderColumns.Notes.Like("%frag%"),
+          OrderColumns.Number.Like("CRITERIA-%"),
+          OrderColumns.Id.In(),
+          OrderColumns.CustomerId.IsNull(),
+          OrderColumns.TotalCurrency.Eq(CurrencyCode.From("BRL")),
+          Restrictions.And(
+              Restrictions.Or(
+                  OrderColumns.TotalAmount.Eq(10m),
+                  OrderColumns.TotalAmount.Eq(30m)
+              ),
+              Restrictions.Not(OrderColumns.Status.Eq(OrderStatus.Placed))
+          ),
+      ];
+  ```
+
+- `ListAsync` returns the rows, `UniqueResultAsync` zero or one entity (two throw
+  `NonUniqueResultException`), `CountAsync` the count of rows, ignoring order, paging, fetches and locks.
+- A criteria is immutable: each call returns a new one, so a base query can be shared and extended.
+- A composite key gets `IdEq(key)` ([mapping](mapping.md#composite-keys)):
+
+  ```csharp
+  // tests/Torpor.Npgsql.Scenarios/CompositeKeys/CompositeKeyScenarios.cs
+  var criteria = session
+      .Query<ClassGroup>()
+      .Where(ClassGroupColumns.IdEq(new ClassGroupKey(theirs, id)));
+  ```
+
+`SetLockMode` locks the rows a criteria returns ([concurrency](concurrency.md#pessimistic-locks)).
+
+## Repositories and signature queries
+
+A session context is a typed facade over a session, with one repository per aggregate root
+([ADR-0023](../adr/0023-session-context-and-repositories.md)). Declare it in the mapping assembly:
+
+```csharp
+// samples/Ordering/Ordering.Persistence/OrderingSession.cs
+[Aggregate(typeof(Order))]
+[Aggregate(typeof(Customer))]
+public sealed partial class OrderingSession;
+```
+
+The generator adds the base class (`SessionContext`), a constructor taking the `ISession`, and the
+`Orders` and `Customers` properties. Each repository forwards `Get`, `GetAsync`, `Add`, `Delete` and
+`Query()` for its entity, and the context forwards `FlushAsync` and `BeginTransactionAsync`.
+`[Aggregate(typeof(Person), Property = "People")]` names a property the default (`Persons`) gets
+wrong.
+
+A partial method declared without a body in the repository is a query the generator writes from
+its signature:
+
+```csharp
+// samples/Ordering/Ordering.Persistence/OrderingSession.OrderRepository.cs
+public sealed partial class OrderRepository : IDraftOrders
+{
+    /// <summary>Lists the orders in a status.</summary>
+    public partial ValueTask<IList<Order>> WithStatus(
+        OrderStatus status,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>Lists the orders of a customer in a status.</summary>
+    public partial ValueTask<IList<Order>> OfCustomer(
+        OrderStatus status,
+        CustomerId customerId,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>Finds the order with a number, or <see langword="null"/>.</summary>
+    public partial ValueTask<Order?> FindByNumber(
+        OrderNumber number,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>Gets the order with a number; no such order is an error.</summary>
+    public partial ValueTask<Order> GetByNumber(
+        OrderNumber number,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>Counts every order.</summary>
+    public partial ValueTask<long> CountAll(CancellationToken cancellationToken = default);
+
+    /// <summary>Tells whether an order is priced in a currency.</summary>
+    public partial ValueTask<bool> AnyIn(
+        CurrencyCode totalCurrency,
+        CancellationToken cancellationToken = default
+    );
+```
+
+- Each value parameter names a mapped member, ignoring case (`status`, `customerId`, and
+  `totalCurrency` for a component member), and is an equality filter; the filters are joined by
+  `AND`. The method's name is never read. A parameter that names nothing is TORP0080.
+- The return type decides the result: `ValueTask<IList<T>>` a list, `ValueTask<T?>` zero or one,
+  `ValueTask<T>` exactly one (none throws `InvalidOperationException` naming the method),
+  `ValueTask<long>` a count, `ValueTask<bool>` whether any row matches.
+- A `CancellationToken` parameter is passed to the call.
+- Anything richer (another operator, `OR`, an order, a page) is a `[Sql]` method or a method you
+  write over `Query()`, as `IDraftOrders.ListAsync` above is.
+
+Use it:
+
+```csharp
+// samples/Ordering/Ordering.App/QueryThroughTheContext.cs
+order.PlaceFor(customer);
+ordering.Customers.Add(customer);
+ordering.Orders.Add(order);
+await ordering.FlushAsync(cancellationToken);
+
+var ofCustomer = await ordering.Orders.OfCustomer(
+    OrderStatus.Draft,
+    customer.Id,
+    cancellationToken
+);
+
+var found = await ordering.Orders.FindByNumber(number, cancellationToken);
+var same = await ordering.Orders.GetByNumber(number, cancellationToken);
+var drafts = await ordering.Orders.WithStatus(OrderStatus.Draft, cancellationToken);
+var count = await ordering.Orders.CountAll(cancellationToken);
+```
+
+The context does not own its session; register it per scope over the scope's session, and a
+domain port as one of its repositories ([getting started](getting-started.md#with-the-generic-host)).
+A repository can implement a port of the domain (`IDraftOrders`) so the domain never sees Torpor's
+query types.
+
+## `[Sql]` methods
+
+A partial method with `[Sql("...")]` runs native SQL whose table and column names come from the
+mappings:
+
+```csharp
+// samples/Ordering/Ordering.Persistence/OrderingSession.OrderRepository.cs
+[Sql(
+    "SELECT {o.Number}, {o.Status}, {o.Notes}, {o.TotalAmount} FROM {Order o} WHERE {o.Id} = :id"
+)]
+public partial ValueTask<OrderSummary?> SummaryOf(
+    OrderId id,
+    CancellationToken cancellationToken = default
+);
+
+// ...
+[Sql("SELECT {o.*} FROM {Order o} WHERE {o.Id} = :id")]
+public partial ValueTask<Order?> FindNative(
+    OrderId id,
+    CancellationToken cancellationToken = default
+);
+```
+
+| Placeholder | Becomes, for `Order` mapped to `orders` |
+|---|---|
+| `{Order}` | `"orders"`, schema-qualified when the mapping has `Schema(...)` |
+| `{Order o}` | `"orders" o`, and registers `o` as the alias of `Order` for the whole text |
+| `{o.Status}` | `o."status"` |
+| `{Order.Status}` | `"status"`, never qualified |
+| `{o.*}`, `{Order.*}` | every mapped column, in the order an entity result reads them |
+| `{o.Total.Amount}` | a component member's column |
+| `{{`, `}}` | literal braces |
+
+- `:name` is the method's parameter of that name. It is bound, never spliced into the text. `::`
+  stays a cast. A parameter the SQL does not use is TORP0087.
+- The generator reads only placeholders and `:name`. It never parses or validates the SQL, and adds
+  no tenant predicate, lock, order or paging: anything PostgreSQL accepts works, and a statement the
+  database rejects fails when it runs.
+- The return type decides the result: a mapped entity is tracked (as `AddEntity`), a class is a
+  DTO filled by column name, a scalar is one column, `ValueTask` discards the count.
+
+A test context shows an insert that ignores a conflict, a claim that skips locked rows, a delete
+that returns what it deleted, an array parameter and a scalar:
+
+```csharp
+// tests/Torpor.Npgsql.Scenarios/SqlQueries/WorkQueue.cs (a test context)
+/// <summary>Opens an item unless the queue has an open one of that title: the xmin of the new row (as a number, since <c>uint?</c> is outside the core's nullable set), or <see langword="null"/>.</summary>
+[Sql(
+    "INSERT INTO {WorkItem} ({WorkItem.Id}, {WorkItem.Queue}, {WorkItem.Title}, {WorkItem.State}) VALUES (:id, :queue, :title, 'open') ON CONFLICT ({WorkItem.Queue}, {WorkItem.Title}) WHERE {WorkItem.State} = 'open' DO NOTHING RETURNING xmin::text::bigint"
+)]
+public partial ValueTask<long?> OpenOnce(
+    Guid id,
+    string queue,
+    string title,
+    CancellationToken cancellationToken = default
+);
+
+// ...
+/// <summary>Claims up to <c>count</c> open items, skipping the rows another transaction holds.</summary>
+[Sql(
+    "SELECT {w.*} FROM {WorkItem w} WHERE {w.Queue} = :queue AND {w.State} = 'open' ORDER BY {w.Title} LIMIT :count FOR UPDATE OF w SKIP LOCKED"
+)]
+public partial ValueTask<IList<WorkItem>> Claim(string queue, int count);
+
+/// <summary>Deletes up to <c>count</c> done items and returns their identifiers.</summary>
+[Sql(
+    "DELETE FROM {WorkItem} WHERE {WorkItem.Id} IN (SELECT {WorkItem.Id} FROM {WorkItem} WHERE {WorkItem.Queue} = :queue AND {WorkItem.State} = 'done' ORDER BY {WorkItem.Title} LIMIT :count) RETURNING {WorkItem.Id}"
+)]
+public partial ValueTask<IList<Guid?>> Drain(string queue, int count);
+
+// ...
+/// <summary>Counts the items among some identifiers: an array is one hole.</summary>
+[Sql("SELECT count(*) FROM {WorkItem} WHERE {WorkItem.Id} = ANY(:ids)")]
+public partial ValueTask<long> CountAmong(Guid[] ids);
+
+/// <summary>Takes an advisory lock that lasts until the transaction ends, or says another transaction holds it.</summary>
+[Sql("SELECT pg_try_advisory_xact_lock(:key)")]
+public partial ValueTask<bool> TryLock(long key);
+```
+
+An array parameter (`Guid[] ids`) is one hole, bound as a PostgreSQL array; the data source needs
+`EnableArrays()` for it ([getting started](getting-started.md#the-data-source)).
+
+`RefreshEntity` says what a returned row does to an entity the session already tracks
+([sessions](sessions.md#a-native-write-and-the-entities-the-session-tracks)).
+
+## Native SQL
+
+`session.CreateSQLQuery($"...")` takes an interpolated string. Every hole is a bound parameter,
+never SQL text, and binds without boxing ([ADR-0006](../adr/0006-query-runtime-contract.md)). The
+API follows NHibernate's names:
+
+```csharp
+// samples/Ordering/Ordering.App/TenantRoutingWalkthrough.cs
+var bound = await session
+    .CreateSQLQuery(
+        $"SELECT count(*) FROM order_notes WHERE tenant_id = {identifier.Value}"
+    )
+    .UniqueResultAsync<long>(cancellationToken);
+```
+
+| Call | Returns |
+|---|---|
+| `.UniqueResultAsync<T>()`, `.ListAsync<T>()` | one column of zero or one row, or of every row |
+| `.AddEntity<T>()` then `.UniqueResultAsync()`, `.ListAsync()` | tracked entities; the row must carry every mapped column |
+| `.SetResultTransformer(Transformers.AliasToBean<T>())` | [DTOs](#projections) |
+| `.ExecuteUpdateAsync()` | the affected rows |
+
+Each has a synchronous twin (`UniqueResult`, `List`, `ExecuteUpdate`). A native entity query can
+write and return rows:
+
+```csharp
+// tests/Torpor.Npgsql.Scenarios/NativeSql/NativeSqlReturningScenarios.cs
+var returned = await session
+    .CreateSQLQuery($"UPDATE orders SET notes = {notes} WHERE id = {id} RETURNING *")
+    .AddEntity<Order>()
+    .UniqueResult(api);
+```
+
+Native SQL is not rewritten: a tenant-column session adds no tenant predicate to it
+([multi-tenancy](multi-tenancy.md#native-sql)).
+
+## Projections
+
+A DTO is filled from columns by name or snake_case name, ignoring case (`total_amount` fills
+`TotalAmount`), through its constructor or its settable members. Nothing is tracked. The DTO
+references nothing of Torpor:
+
+```csharp
+// samples/Ordering/Ordering.Domain/Orders/Reading/OrderSummary.cs
+public sealed record OrderSummary(
+    OrderNumber Number,
+    OrderStatus Status,
+    string? Notes,
+    decimal TotalAmount
+);
+```
+
+Two ways to fill one: a `[Sql]` method that returns it (`SummaryOf` above), or native SQL with
+`Transformers.AliasToBean<T>()`. The scenario below projects the tests' own `OrderSummary`
+(`tests/Torpor.Npgsql.Scenarios/NativeSql/Projections/OrderSummary.cs`), a record with `Id`,
+`Number`, `Status`, `Notes`, `PlacedAt`, `TotalAmount`, an optional `Channel` and a settable
+`Lines`, not the sample's four-member record:
+
+```csharp
+// tests/Torpor.Npgsql.Scenarios/NativeSql/NativeSqlProjectionScenarios.cs
+/// <summary>One transformer for every session and thread of these scenarios, as NHibernate users keep one.</summary>
+private static readonly ResultTransformer<OrderSummary> Summaries =
+    Transformers.AliasToBean<OrderSummary>();
+
+// ...
+var summaries = await session
+    .CreateSQLQuery(
+        $"SELECT id, number, status, notes, placed_at, total_amount FROM orders WHERE id IN ({first}, {second}) ORDER BY id = {second}"
+    )
+    .SetResultTransformer(Summaries)
+    .List(api);
+```
+
+The generator replaces each `AliasToBean<T>()` call with a generated reader
+([ADR-0015](../adr/0015-dto-projection-runtime-shape.md)), so the call must name a concrete type
+(TORP0045 to TORP0055). A member a column does not fill keeps its default (an optional parameter,
+a settable property). A column no member accepts, two columns for one member, or a needed member
+without a column throws `InvalidOperationException` before the first row is read. Value objects and enums of a mapped entity are read through their
+converters and storages.
+
+## Fetch strategies
+
+A loaded entity holds the key of each reference and an unloaded list for each collection. Nothing
+loads them implicitly except reading a collection ([ADR-0017](../adr/0017-fetch-strategies.md),
+[ADR-0022](../adr/0022-explicit-reference-state.md)). Four ways to load them, from lazy to eager:
+
+**Read the collection.** The first read loads it, synchronously. Load it without blocking a thread
+with `InitializeAsync`:
+
+```csharp
+// samples/Ordering/Ordering.App/OrderWalkthrough.cs, LoadLines
+Expect.That(!LazyCollections.IsInitialized(order.Lines), "The lines were loaded eagerly.");
+
+await session.InitializeAsync(order.Lines, cancellationToken);
+```
+
+**Batch the lazy loads.** With `.BatchSize(n)` on the collection mapping, reading one owner's
+collection loads the collections of up to `n` owners the session holds, in one statement:
+
+```csharp
+// samples/Ordering/Ordering.App/OrderWalkthrough.cs, LoadLinesInABatch
+// BatchSize(25): reading the lines of the first order loads those of the second in the same statement.
+_ = orders[0].Lines.Count();
+
+Expect.That(
+    LazyCollections.IsInitialized(orders[1].Lines),
+    "The lines of the second order were not loaded with the first's (BatchSize)."
+);
+```
+
+**Initialize a reference** of one owner or many, in one statement:
+
+```csharp
+// samples/Ordering/Ordering.App/OrderWalkthrough.cs, LoadCustomer
+// Loading the customer is a session call, never a getter: one statement, then the reference
+// holds the target.
+await session.InitializeAsync(order, OrderAssociations.Customer, cancellationToken);
+```
+
+```csharp
+// tests/Torpor.Npgsql.Scenarios/NpgsqlScenarios.cs (many owners)
+await reload.Initialize(api, listed, OrderAssociations.Customer);
+```
+
+**Fetch with the query.** `Fetch(association)` loads a collection or a reference of every returned
+entity with one more statement, keyed by the returned ids, never a `JOIN`, so `Skip` and `Take`
+stay exact:
+
+```csharp
+// samples/Ordering/Ordering.App/OrderWalkthrough.cs, FetchLinesWithTheOrders
+// Fetch: the lines of every listed order load with the list, in one more statement.
+var orders = await session
+    .Query<Order>()
+    .Where(OrderColumns.Id.In(state.FirstBatchedOrderId, state.SecondBatchedOrderId))
+    .Fetch(OrderAssociations.Lines)
+    .ListAsync(cancellationToken);
+```
+
+`GetAsync(id, association)` does the same for one entity:
+
+```csharp
+// tests/Torpor.Npgsql.Scenarios/Contexts/ContextScenarios.cs
+var loaded = (await ordering.Orders.GetAsync(order.Id, OrderAssociations.Lines))!;
+```
+
+`<Entity>Associations` holds one descriptor per reference and collection; a key-only member has
+none. A target the session already tracks costs no statement. A reference whose key has no row
+throws `ObjectNotFoundException`. Batched and fetched loads bind their keys as one array, so the data
+source needs `EnableArrays()` ([getting started](getting-started.md#the-data-source)).
+
+(Snippets from tests use the suite's `api` helpers; see the
+[guide's conventions](README.md#about-the-snippets).)

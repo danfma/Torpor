@@ -1,0 +1,1143 @@
+# Diagnostics reference
+
+Every build diagnostic Torpor's generator reports, by id. The ids, titles and severities are those
+of `src/Torpor.Generators/AnalyzerReleases.Unshipped.md` and the descriptors in
+`MappingDiagnostics`, `ProjectionDiagnostics` and `ContextDiagnostics`; a test
+(`tests/Torpor.Generators.Tests/Docs/DiagnosticsReferenceTests.cs`) fails when an id is missing here,
+listed twice, or differs from its descriptor in title, message, severity or category, and when
+the [suppressions](#suppressions) table differs from the suppressor's own.
+
+Each entry gives the severity, the category, the message (`{0}`, `{1}`... are filled in), the
+cause, the fix and the ADR with the rationale. An error leaves that mapping, or that query, without
+its generated code (a refused repository query gets a body that throws), and the rest of the
+assembly still generates. Ids are never reused: TORP0030 and TORP0032 were retired with `LazyRef`
+([ADR-0022](../adr/0022-explicit-reference-state.md)). Some gaps are held for designed work:
+TORP0027 is reserved for the typed-accessor safety net ([ADR-0008](../adr/0008-many-to-one.md),
+Decision 7), and TORP0089 to TORP0095 are designed for `[Query]` methods
+([ADR-0023](../adr/0023-session-context-and-repositories.md), Decision 13), which are not built.
+TORP0060 stays unallocated ([ADR-0017](../adr/0017-fetch-strategies.md)), and the other gaps
+were never allocated.
+
+To find one, search this page for its id.
+
+- [Mappings](#mappings) (`Torpor.Mapping`)
+- [Projections](#projections) (`Torpor.Projections`)
+- [Session contexts and repositories](#session-contexts-and-repositories) (`Torpor.Context`)
+- [Suppressions](#suppressions)
+
+## Mappings
+
+Reported on a `ClassMapping<T>` and its DSL calls, or on `[assembly: ReferenceType(...)]`.
+
+### TORP0001: Unsupported mapping statement
+
+Error, `Torpor.Mapping`. See [ADR-0002](../adr/0002-mapping-dsl.md).
+
+> `Mappings are read at build time and may only call the mapping DSL: {0}`
+
+**Cause.** The mapping constructor contains a statement other than a call of the mapping DSL (a loop, a local, a call of your own helper). The generator reads mappings from syntax and never runs them.
+
+**Fix.** Write only DSL calls (`Table`, `Id`, `Field`, `Property`, ...) in the constructor, each as a plain statement.
+
+### TORP0002: Mapping name must be a constant
+
+Error, `Torpor.Mapping`. See [ADR-0002](../adr/0002-mapping-dsl.md).
+
+> `'{0}' must be a string literal or constant`
+
+**Cause.** A name passed to the DSL (a table, a field, a column) is computed, not a constant.
+
+**Fix.** Pass a string literal, a `const` or `nameof(...)`.
+
+### TORP0003: Unsupported property selector
+
+Error, `Torpor.Mapping`. See [ADR-0002](../adr/0002-mapping-dsl.md).
+
+> `A property selector must be a direct member access such as 'x => x.Name'`
+
+**Cause.** A `Property(...)` selector is not a direct member access: a method call, a chain or a cast.
+
+**Fix.** Use `x => x.Member`. For a member of a base class, map its backing field (TORP0018).
+
+### TORP0004: Incomplete mapping
+
+Error, `Torpor.Mapping`. See [ADR-0002](../adr/0002-mapping-dsl.md), [ADR-0026](../adr/0026-composite-keys.md).
+
+> `The mapping of {0} must call {1} exactly once`
+
+**Cause.** `Table` or the identifier (`Id` or `ComponentAsId`) is missing, or called more than once.
+
+**Fix.** Call it exactly once in the mapping.
+
+### TORP0005: Unsupported mapping constructor
+
+Error, `Torpor.Mapping`. See [ADR-0002](../adr/0002-mapping-dsl.md).
+
+> `A mapping must declare exactly one parameterless instance constructor`
+
+**Cause.** The mapping class has no parameterless constructor, or more than one constructor.
+
+**Fix.** Declare exactly one parameterless instance constructor and put the DSL calls in it.
+
+### TORP0006: Duplicate column
+
+Error, `Torpor.Mapping`. See [ADR-0002](../adr/0002-mapping-dsl.md), [ADR-0026](../adr/0026-composite-keys.md).
+
+> `Column '{0}' is mapped more than once`
+
+**Cause.** Two members map the same column name, after the defaults are applied (snake_case of the member name).
+
+**Fix.** Give one of them another name with `.Column("...")`. Columns shared by a composite key follow TORP0114 to TORP0117.
+
+### TORP0007: DeclaredOn type is not a base class
+
+Error, `Torpor.Mapping`. See [ADR-0002](../adr/0002-mapping-dsl.md).
+
+> `'{0}' is not a base class of '{1}'`
+
+**Cause.** `DeclaredOn<T>()` names a type that is not a base class of the entity.
+
+**Fix.** Name the class that declares the field, from the entity's base classes.
+
+### TORP0008: Duplicate member name
+
+Error, `Torpor.Mapping`. See [ADR-0002](../adr/0002-mapping-dsl.md).
+
+> `Members {0} map to the same generated name (names are compared ignoring letter case)`
+
+**Cause.** Two members produce the same generated name (generated names ignore letter case), so the generated accessors would collide.
+
+**Fix.** Rename one field, or map it under another member name.
+
+### TORP0009: Invalid component
+
+Error, `Torpor.Mapping`. See [ADR-0002](../adr/0002-mapping-dsl.md).
+
+> `Component '{0}' must be a struct that implements IEquatable<{0}> and maps at least one column`
+
+**Cause.** A `Component<T>` (or `ComponentAsId<T>`) type is not a struct implementing `IEquatable<T>`, or maps no column.
+
+**Fix.** Make the value object a `readonly record struct` (records implement `IEquatable<T>`) and map at least one member.
+
+### TORP0010: Unsupported mapping class
+
+Error, `Torpor.Mapping`. See [ADR-0002](../adr/0002-mapping-dsl.md).
+
+> `A mapping must be a non-generic, non-nested and non-partial class`
+
+**Cause.** The mapping class is generic, nested or `partial`.
+
+**Fix.** Declare it as a top-level, non-generic, non-partial class: `public sealed class OrderMapping : ClassMapping<Order>`.
+
+### TORP0011: Invalid mapping name
+
+Error, `Torpor.Mapping`. See [ADR-0002](../adr/0002-mapping-dsl.md).
+
+> `Mapping '{0}' must be named after its entity with the 'Mapping' suffix, such as 'OrderMapping'`
+
+**Cause.** The mapping class is not named after its entity with the `Mapping` suffix.
+
+**Fix.** Rename it `<Entity>Mapping`; the generated types are named from that stem.
+
+### TORP0012: Generated type conflicts with an existing type
+
+Error, `Torpor.Mapping`. See [ADR-0002](../adr/0002-mapping-dsl.md).
+
+> `Namespace '{0}' already declares '{1}', which mapping '{2}' generates`
+
+**Cause.** The mapping's namespace already declares a type the generator emits (`<Entity>Persistence`, `<Entity>Snapshot`, `<Entity>Columns`, and `<Entity>Associations` for an entity with an association).
+
+**Fix.** Rename or move your type, or move the mapping to another namespace.
+
+### TORP0013: Repeated mapping setting
+
+Error, `Torpor.Mapping`. See [ADR-0002](../adr/0002-mapping-dsl.md).
+
+> `'{0}' is set more than once on the same member; only one is allowed`
+
+**Cause.** A setting (`Column`, `ConvertedBy`, `DeclaredOn`, ...) is called twice on the same member.
+
+**Fix.** Keep one call.
+
+### TORP0014: Invalid member name
+
+Error, `Torpor.Mapping`. See [ADR-0002](../adr/0002-mapping-dsl.md).
+
+> `Member name '{0}', derived from '{1}', is not a valid C# identifier or is reserved by the generated code`
+
+**Cause.** The member name derived from a field (`_total` gives `Total`) is not a valid C# identifier, or a name the generated code reserves.
+
+**Fix.** Rename the field.
+
+### TORP0015: Component field mismatch
+
+Error, `Torpor.Mapping`. See [ADR-0002](../adr/0002-mapping-dsl.md).
+
+> `Component '{0}' has no instance field {1} of type '{2}'{3}`
+
+**Cause.** A component maps a field that the component type does not declare, or declares with another type.
+
+**Fix.** Name an instance field of the component with its exact type.
+
+### TORP0016: Unmapped component field
+
+Error, `Torpor.Mapping`. See [ADR-0002](../adr/0002-mapping-dsl.md), [ADR-0026](../adr/0026-composite-keys.md).
+
+> `Component '{0}' does not map {1}, which hydration would leave at its default value`
+
+**Cause.** A component field is not mapped, so hydration would leave it at its default value.
+
+**Fix.** Map every instance field of the component (or of the composite key).
+
+### TORP0017: Type is not accessible to the generated code
+
+Error, `Torpor.Mapping`. See [ADR-0001](../adr/0001-aot-member-access.md).
+
+> `Type '{0}' is not accessible to the generated persistence code; declare it internal or public, outside private, protected and file types`
+
+**Cause.** A type the generated code must name (the entity, a value object, a converter) is `private`, `protected` or `file`.
+
+**Fix.** Declare it `internal` or `public`.
+
+### TORP0018: Inherited property
+
+Error, `Torpor.Mapping`. See [ADR-0002](../adr/0002-mapping-dsl.md).
+
+> `Property '{0}' is declared on base class '{1}'; map its backing field instead: Field<{2}>("<{0}>k__BackingField").DeclaredOn<{1}>()`
+
+**Cause.** `Property(...)` selects a property declared on a base class.
+
+**Fix.** Map its backing field instead: `Field<T>("<Name>k__BackingField").DeclaredOn<Base>()`.
+
+### TORP0019: Mapping name is empty or whitespace
+
+Error, `Torpor.Mapping`. See [ADR-0002](../adr/0002-mapping-dsl.md).
+
+> `Name passed to '{0}' must not be empty or whitespace`
+
+**Cause.** A name passed to the DSL is empty or white space.
+
+**Fix.** Pass a non-empty name.
+
+### TORP0020: Nullability is unknown
+
+Error, `Torpor.Mapping`. See [ADR-0004](../adr/0004-dialect-binding-and-runtime-contract.md).
+
+> `Nullability of {0} is unknown because nullable annotations are disabled; enable nullable reference types (#nullable enable) where it is declared`
+
+**Cause.** A mapped member is declared where nullable reference types are disabled, so Torpor cannot tell whether NULL is allowed. It is an error by default, but it does not block generation: you may lower its severity, and NULL is then read as `null`.
+
+**Fix.** Enable nullable reference types (`<Nullable>enable</Nullable>` or `#nullable enable`) where the member is declared.
+
+### TORP0021: Nullable field needs the lifted converter
+
+Error, `Torpor.Mapping`. See [ADR-0002](../adr/0002-mapping-dsl.md), [ADR-0004](../adr/0004-dialect-binding-and-runtime-contract.md).
+
+> `'{0}' is nullable; use the lifted ConvertedBy<TConverter, {1}, TProvider>() so the converter never receives NULL`
+
+**Cause.** A nullable field uses the converter form for non-nullable fields. Converters never receive NULL.
+
+**Fix.** Use the lifted form, `ConvertedBy<TConverter, TDomain, TProvider>()`, which handles NULL around the converter.
+
+### TORP0022: Unsupported identifier type
+
+Error, `Torpor.Mapping`. See [ADR-0004](../adr/0004-dialect-binding-and-runtime-contract.md).
+
+> `Identifier type '{0}' must be non-nullable and implement IEquatable<{0}>, because sessions key their identity map on it`
+
+**Cause.** The identifier type is nullable or does not implement `IEquatable<T>`. Sessions key their identity map on it.
+
+**Fix.** Use a non-nullable type that implements `IEquatable<T>`, such as `Guid` or a `readonly record struct`.
+
+### TORP0023: Entity mapped more than once
+
+Error, `Torpor.Mapping`. See [ADR-0004](../adr/0004-dialect-binding-and-runtime-contract.md).
+
+> `Entity '{0}' is mapped more than once in this assembly ({1}); a catalog holds one mapping per entity`
+
+**Cause.** The assembly holds two mappings of one entity.
+
+**Fix.** Keep one mapping per entity in the assembly.
+
+### TORP0024: Field type would be boxed by dirty checking
+
+Error, `Torpor.Mapping`. See [ADR-0004](../adr/0004-dialect-binding-and-runtime-contract.md).
+
+> `Field type '{0}' is a struct that does not implement IEquatable<{0}>; dirty checking would box it`
+
+**Cause.** A field's type is a struct that does not implement `IEquatable<T>`, so dirty checking would box it to compare.
+
+**Fix.** Implement `IEquatable<T>` (a `record struct` does), or map it through a converter.
+
+### TORP0025: Converter provider type is nullable
+
+Error, `Torpor.Mapping`. See [ADR-0004](../adr/0004-dialect-binding-and-runtime-contract.md).
+
+> `Converter '{0}' declares the provider type '{1}', a Nullable<T>; converters never receive or return NULL, so declare '{2}' and let the field's nullability decide NULL`
+
+**Cause.** A converter declares `Nullable<T>` as its provider type.
+
+**Fix.** Declare the non-nullable provider type; the field's own nullability decides NULL.
+
+### TORP0026: Columns differ only in letter case
+
+Error, `Torpor.Mapping`. See [ADR-0006](../adr/0006-query-runtime-contract.md).
+
+> `Columns {0} differ only in letter case; query results are matched ignoring case, so Torpor could not tell them apart. Give them names that differ in more than case.`
+
+**Cause.** Two columns differ only in letter case. Query results are matched to columns ignoring case.
+
+**Fix.** Give them names that differ in more than case.
+
+### TORP0028: The ManyToOne target is not mapped in this compilation
+
+Error, `Torpor.Mapping`. See [ADR-0008](../adr/0008-many-to-one.md).
+
+> `The target '{1}' of the reference '{0}' has no mapping in this compilation; map it here (a mapping in another assembly cannot be read yet)`
+
+**Cause.** The target of a `ManyToOne` has no mapping in this compilation. Mappings in another assembly cannot be read yet.
+
+**Fix.** Map the target in the same assembly.
+
+### TORP0029: The ManyToOne identifier type is not the target's
+
+Error, `Torpor.Mapping`. See [ADR-0008](../adr/0008-many-to-one.md).
+
+> `The reference '{0}' declares the identifier type '{2}', but '{1}' is identified by '{3}'`
+
+**Cause.** The `TId` of `ManyToOne<TTarget, TId>` is not the identifier type of the target's mapping.
+
+**Fix.** Use the target's identifier type.
+
+### TORP0031: Self-reference or cycle of ManyToOne references
+
+Error, `Torpor.Mapping`. See [ADR-0008](../adr/0008-many-to-one.md), [ADR-0019](../adr/0019-unidirectional-one-to-many.md).
+
+> `The {0} of '{1}' to '{2}' closes a cycle of many-to-one references and key-owning collections (a self-reference is one); a flush rank cannot order it. Map the key of a reference as a plain field instead.`
+
+**Cause.** A many-to-one reference (or a key-owning collection) closes a cycle, a self-reference included. A flush orders writes by type, so it cannot order a cycle.
+
+**Fix.** Map the key of one reference as a plain field (`Field<Guid?>("_parentId")`, as `tests/Torpor.Npgsql.Scenarios/Trees/OrgUnitMapping.cs` does) and write it yourself. A `.KeyOnly()` member is still an association and still closes the cycle.
+
+### TORP0033: The OneToMany child is not mapped in this compilation
+
+Error, `Torpor.Mapping`. See [ADR-0009](../adr/0009-one-to-many.md).
+
+> `The child '{1}' of the collection '{0}' has no mapping in this compilation; map it here (a mapping in another assembly cannot be read yet)`
+
+**Cause.** The child of a `OneToMany` has no mapping in this compilation.
+
+**Fix.** Map the child in the same assembly.
+
+### TORP0034: OneToMany has no Inverse
+
+Error, `Torpor.Mapping`. See [ADR-0009](../adr/0009-one-to-many.md), [ADR-0019](../adr/0019-unidirectional-one-to-many.md).
+
+> `The collection '{0}' must declare who owns the key: .Key("column") (the collection owns the key) or .Inverse("childField") (the child's reference owns it)`
+
+**Cause.** A `OneToMany` does not say who owns the foreign key.
+
+**Fix.** Add `.Inverse("childField")` (the child's `ManyToOne` owns it) or `.Key("column")` (the collection owns it).
+
+### TORP0035: The OneToMany Inverse is not a ManyToOne of the child back to this entity
+
+Error, `Torpor.Mapping`. See [ADR-0009](../adr/0009-one-to-many.md).
+
+> `The collection '{0}' names '{1}' as its inverse, but '{2}' has no ManyToOne field '{1}' that points to '{3}'`
+
+**Cause.** `.Inverse("...")` names a field that is not a `ManyToOne` of the child pointing back to this entity.
+
+**Fix.** Name the child's `ManyToOne` field that references the owner.
+
+### TORP0036: The OneToMany Cascade is not a constant of Cascade
+
+Error, `Torpor.Mapping`. See [ADR-0009](../adr/0009-one-to-many.md).
+
+> `The cascade of the collection '{0}' must be a compile-time constant of Cascade with defined flags (None, Persist, Remove, DeleteOrphans, All)`
+
+**Cause.** The argument of `.Cascade(...)` is not a compile-time constant of `Cascade` with defined flags.
+
+**Fix.** Pass constant flags: `Cascade.All | Cascade.DeleteOrphans`, `Cascade.Persist`, and so on.
+
+### TORP0037: Two collections name the same child back-reference
+
+Error, `Torpor.Mapping`. See [ADR-0009](../adr/0009-one-to-many.md).
+
+> `The collections {0} name the same back-reference '{1}' of '{2}'; they would load the same rows`
+
+**Cause.** Two collections of the same owner name the same back-reference of the child; they would load the same rows.
+
+**Fix.** Give each collection its own `ManyToOne` on the child, or keep one collection.
+
+### TORP0038: The version is not a plain int or long
+
+Error, `Torpor.Mapping`. See [ADR-0010](../adr/0010-optimistic-concurrency.md), [ADR-0016](../adr/0016-database-generated-version.md).
+
+> `The version '{0}' is a '{1}'; a counter version is a non-nullable int or long, because the session increments it; for PostgreSQL's xmin, use Version<uint>(…).Column("xmin").Generated(VersionGeneration.Always)`
+
+**Cause.** A counter version is not a non-nullable `int` or `long`. The session increments it.
+
+**Fix.** Use `Version<int>` or `Version<long>`. For PostgreSQL's `xmin`, use `Version<uint>(...).Column("xmin").Generated(VersionGeneration.Always)`.
+
+### TORP0039: More than one Version
+
+Error, `Torpor.Mapping`. See [ADR-0010](../adr/0010-optimistic-concurrency.md).
+
+> `An entity has at most one Version; '{0}' is the second`
+
+**Cause.** The mapping declares a second `Version`.
+
+**Fix.** Keep one version per entity.
+
+### TORP0040: Generated column member conflicts
+
+Error, `Torpor.Mapping`. See [ADR-0011](../adr/0011-criteria-queries.md), [ADR-0026](../adr/0026-composite-keys.md).
+
+> `Generated column member '{0}' for '{1}' conflicts with {2}`
+
+**Cause.** A descriptor the generator emits on `<Entity>Columns` (one per mapped column, plus reserved names such as `IdEq`) collides with another generated member.
+
+**Fix.** Rename the member that produces the conflicting name.
+
+### TORP0041: Invalid TenantId type or converter
+
+Error, `Torpor.Mapping`. See [ADR-0013](../adr/0013-multi-tenancy.md).
+
+> `TenantId '{0}' must be non-nullable Guid, or a non-nullable equatable value object explicitly converted to non-nullable Guid`
+
+**Cause.** A `TenantId` member is not a non-nullable `Guid`, or a value object without an explicit converter to `Guid`.
+
+**Fix.** Map a `Guid`, or a non-nullable equatable value object with `ConvertedBy<TConverter, Guid>()`.
+
+### TORP0042: More than one TenantId
+
+Error, `Torpor.Mapping`. See [ADR-0013](../adr/0013-multi-tenancy.md).
+
+> `An entity has at most one TenantId; '{0}' is the second`
+
+**Cause.** The mapping declares a second `TenantId`.
+
+**Fix.** Keep one tenant member per entity.
+
+### TORP0043: Global-to-tenant association
+
+Error, `Torpor.Mapping`. See [ADR-0013](../adr/0013-multi-tenancy.md).
+
+> `Global entity '{0}' cannot associate with tenant-scoped entity '{1}'`
+
+**Cause.** A global entity (no `TenantId`) has an association with a tenant-owned entity. A global row cannot point into one tenant's rows.
+
+**Fix.** Make the owner tenant-owned too, or drop the association and keep the key as a plain field.
+
+### TORP0044: More than one Schema
+
+Error, `Torpor.Mapping`. See [ADR-0002](../adr/0002-mapping-dsl.md).
+
+> `A mapping calls Schema at most once; a table belongs to one schema`
+
+**Cause.** The mapping calls `Schema(...)` twice.
+
+**Fix.** Call it once; a table belongs to one schema.
+
+### TORP0056: Invalid generated version
+
+Error, `Torpor.Mapping`. See [ADR-0016](../adr/0016-database-generated-version.md).
+
+> `The generated version '{0}' must be a non-nullable uint mapped to the column "xmin" (PostgreSQL's row version); it is '{1}' on column '{2}'`
+
+**Cause.** A version marked `Generated(VersionGeneration.Always)` is not a non-nullable `uint` mapped to the column `xmin`.
+
+**Fix.** Use `Version<uint>("_rowVersion").Column("xmin").Generated(VersionGeneration.Always)`.
+
+### TORP0057: A system column is mapped as a writable column
+
+Error, `Torpor.Mapping`. See [ADR-0016](../adr/0016-database-generated-version.md).
+
+> `The column '{0}' of '{1}' is a PostgreSQL system column, which cannot be inserted or updated; map xmin with Version<uint>(…).Column("xmin").Generated(VersionGeneration.Always)`
+
+**Cause.** A PostgreSQL system column (`xmin`, `ctid`, ...) is mapped as a writable column.
+
+**Fix.** Map `xmin` as a generated version (see TORP0056); do not map other system columns.
+
+### TORP0058: The version Generated argument is not a constant of VersionGeneration
+
+Error, `Torpor.Mapping`. See [ADR-0016](../adr/0016-database-generated-version.md).
+
+> `The generation of the version '{0}' must be a compile-time constant of VersionGeneration with a defined value (Never, Always)`
+
+**Cause.** The argument of `Generated(...)` is not a compile-time constant of `VersionGeneration`.
+
+**Fix.** Pass `VersionGeneration.Never` or `VersionGeneration.Always`.
+
+### TORP0059: The OneToMany BatchSize is not a constant of at least 1
+
+Error, `Torpor.Mapping`. See [ADR-0017](../adr/0017-fetch-strategies.md).
+
+> `The batch size of the collection '{0}' must be a compile-time constant int of at least 1`
+
+**Cause.** The argument of `.BatchSize(...)` is not a constant `int` of at least 1.
+
+**Fix.** Pass a literal or a `const`, such as `.BatchSize(25)`.
+
+### TORP0061: OneToMany has both Key and Inverse
+
+Error, `Torpor.Mapping`. See [ADR-0019](../adr/0019-unidirectional-one-to-many.md).
+
+> `The collection '{0}' declares both .Key(...) and .Inverse(...); the collection owns the key or the child's reference does, not both`
+
+**Cause.** A `OneToMany` declares both `.Key(...)` and `.Inverse(...)`.
+
+**Fix.** Choose one owner of the foreign key: the collection (`Key`) or the child's reference (`Inverse`).
+
+### TORP0062: A key-owning OneToMany must cascade All and DeleteOrphans
+
+Error, `Torpor.Mapping`. See [ADR-0019](../adr/0019-unidirectional-one-to-many.md).
+
+> `The collection '{0}' owns its key, so removing a child deletes it and a child cannot outlive its owner: declare .Cascade(Cascade.All | Cascade.DeleteOrphans), exactly`
+
+**Cause.** A key-owning collection (`.Key(...)`) does not cascade exactly `Cascade.All | Cascade.DeleteOrphans`. Its children cannot outlive it.
+
+**Fix.** Declare `.Cascade(Cascade.All | Cascade.DeleteOrphans)`.
+
+### TORP0063: A child has more than one owner of its key
+
+Error, `Torpor.Mapping`. See [ADR-0019](../adr/0019-unidirectional-one-to-many.md).
+
+> `The child '{1}' of the key-owning collection '{0}' is also {2}; two members would say who the parent is; use .Inverse for the bidirectional model, or give each child type one key-owning collection`
+
+**Cause.** A child of a key-owning collection has another owner of its key: a second key-owning collection, or a `ManyToOne` back to a parent.
+
+**Fix.** Use `.Inverse(...)` for the bidirectional model, or give each child type one key-owning collection.
+
+### TORP0064: A [Flags] enum cannot be stored as text or as a native enum
+
+Error, `Torpor.Mapping`. See [ADR-0021](../adr/0021-enum-mappings.md).
+
+> `'{0}' is a [Flags] enum, so '{1}' cannot store it: a combination of flags is one integer. Store it as an integer (the default).`
+
+**Cause.** A `[Flags]` enum is stored as text or as a native enum. A combination of flags is one integer.
+
+**Fix.** Store it as an integer, the default (remove `AsString`/`AsNativeEnum`).
+
+### TORP0065: Two enum members have the same value
+
+Error, `Torpor.Mapping`. See [ADR-0021](../adr/0021-enum-mappings.md).
+
+> `'{0}' has members that share one value ({1}), so '{2}' cannot choose a name for it. Store it as an integer, or give the members distinct values.`
+
+**Cause.** Two members of the enum share one value, so a text or native storage cannot choose a name for it.
+
+**Fix.** Store it as an integer, or give the members distinct values.
+
+### TORP0066: The enum storage is declared twice
+
+Error, `Torpor.Mapping`. See [ADR-0021](../adr/0021-enum-mappings.md).
+
+> `{0} declares how its value is stored more than once: use one of AsInteger, AsString, AsNativeEnum or ConvertedBy`
+
+**Cause.** A member declares its storage more than once: two of `AsInteger`, `AsString`, `AsNativeEnum` and `ConvertedBy`.
+
+**Fix.** Keep one.
+
+### TORP0067: A ulong enum has no integer storage
+
+Error, `Torpor.Mapping`. See [ADR-0021](../adr/0021-enum-mappings.md).
+
+> `'{0}' is backed by ulong, which no PostgreSQL integer holds. Store it as text with AsString, or give it a smaller underlying type.`
+
+**Cause.** An enum backed by `ulong` is stored as an integer; no PostgreSQL integer holds it.
+
+**Fix.** Store it with `AsString`, or give the enum a smaller underlying type.
+
+### TORP0068: The assembly names no reference type
+
+Error, `Torpor.Mapping`. See [ADR-0022](../adr/0022-explicit-reference-state.md).
+
+> `The reference '{0}' needs the domain's reference type, which this assembly names once with [assembly: ReferenceType(typeof(Reference<,>))] (ADR-0022); or map the member as the key alone with .KeyOnly()`
+
+**Cause.** A `ManyToOne` field is not a key-only member, and the assembly does not name the domain's reference type.
+
+**Fix.** Add `[assembly: ReferenceType(typeof(Reference<,>))]` once in the mapping assembly, or map the member with `.KeyOnly()`.
+
+### TORP0069: The reference type does not have the shape Torpor reads
+
+Error, `Torpor.Mapping`. See [ADR-0022](../adr/0022-explicit-reference-state.md).
+
+> `The reference type '{0}' does not have the shape Torpor reads: {1}`
+
+**Cause.** The type named by `[assembly: ReferenceType(...)]` does not have the shape Torpor reads. The message names the first rule it breaks.
+
+**Fix.** Copy the reference type published in [references.md](../references.md), or fix the rule the message names.
+
+### TORP0070: The reference type cannot be closed over the target and its key
+
+Error, `Torpor.Mapping`. See [ADR-0022](../adr/0022-explicit-reference-state.md).
+
+> `The reference type '{0}' cannot be closed over the target '{1}' and the key '{2}' of the reference '{3}': {4}`
+
+**Cause.** The reference type's constraints do not admit the target and its key (for example a `where T : IIdentified<TId>` the target does not implement).
+
+**Fix.** Implement the constraint on the target, or relax the reference type's constraint.
+
+### TORP0071: The union's constructors take states that are not nullable
+
+Warning, `Torpor.Mapping`. See [ADR-0022](../adr/0022-explicit-reference-state.md).
+
+> `The reference type '{0}' is a union whose constructors take non-nullable state types: a switch over it without a null arm compiles silently and throws on default. Take Loaded<T>? and Unloaded<TId>? instead.`
+
+**Cause.** The reference type is a `[Union]` whose constructors take non-nullable states, so a `switch` without a `null` arm compiles and throws on `default`. A warning.
+
+**Fix.** Take `Loaded<T>?` and `Unloaded<TId>?` in the constructors, as the published type does.
+
+### TORP0101: The OneToMany OptimisticLock is not a constant
+
+Error, `Torpor.Mapping`. See [ADR-0024](../adr/0024-owner-version-on-collection-change.md).
+
+> `The OptimisticLock of the collection '{0}' must be a compile-time constant bool`
+
+**Cause.** The argument of `.OptimisticLock(...)` on a collection is not a constant `bool`.
+
+**Fix.** Pass `true` or `false` as a literal or a `const`.
+
+### TORP0102: Invalid native enum type name
+
+Error, `Torpor.Mapping`. See [ADR-0021](../adr/0021-enum-mappings.md).
+
+> `'{0}' is not a native enum type name: use an unquoted identifier or schema.identifier, with no white space or quotes and at most 63 bytes in each part`
+
+**Cause.** The type name passed to `AsNativeEnum(...)` is not an unquoted identifier or `schema.identifier` of at most 63 bytes per part.
+
+**Fix.** Pass a plain name, such as `"billing.order_status"`.
+
+### TORP0103: An enum member name cannot be used
+
+Error, `Torpor.Mapping`. See [ADR-0021](../adr/0021-enum-mappings.md).
+
+> `'{0}' stores {1}; every member needs one non-empty name, unique among the members`
+
+**Cause.** A text or native storage would give an enum member an empty name, or the same name as another member (a naming policy or custom names can do this).
+
+**Fix.** Choose another naming policy, or give the members distinct names.
+
+### TORP0104: The custom enum names cannot be read
+
+Error, `Torpor.Mapping`. See [ADR-0021](../adr/0021-enum-mappings.md).
+
+> `The custom names are not usable: {0}`
+
+**Cause.** The custom names passed to `AsString` or `AsNativeEnum` are not a lambda of `.Name(member, "name")` calls the generator can read.
+
+**Fix.** Write the names as constant `.Name(...)` calls in the lambda.
+
+### TORP0105: A native enum label is too long
+
+Error, `Torpor.Mapping`. See [ADR-0021](../adr/0021-enum-mappings.md).
+
+> `'{0}' would store the label '{1}' in a native enum, and PostgreSQL limits a label to 63 bytes`
+
+**Cause.** A native enum label is longer than PostgreSQL's 63 bytes.
+
+**Fix.** Shorten the member name, or give it a shorter custom name.
+
+### TORP0106: An enum with no members cannot be stored
+
+Error, `Torpor.Mapping`. See [ADR-0021](../adr/0021-enum-mappings.md).
+
+> `'{0}' declares no member, so no value could be stored or accepted. Give it a member, or map a different type.`
+
+**Cause.** The enum declares no member, so no value could be stored.
+
+**Fix.** Add a member, or map another type.
+
+### TORP0107: The naming policy is not a value of EnumNaming
+
+Error, `Torpor.Mapping`. See [ADR-0021](../adr/0021-enum-mappings.md).
+
+> `{0} is not a value of EnumNaming; use one of its members`
+
+**Cause.** The naming policy passed to `AsString` or `AsNativeEnum` is not a defined value of `EnumNaming`.
+
+**Fix.** Use one of its members: `PascalCase`, `SnakeCase`, `KebabCase`, `UpperSnakeCase` or `AsDeclared`.
+
+### TORP0110: Invalid component identifier
+
+Error, `Torpor.Mapping`. See [ADR-0026](../adr/0026-composite-keys.md).
+
+> `Component identifier '{0}' must be a readonly non-nullable struct implementing IEquatable<T> for itself`
+
+**Cause.** The type of a `ComponentAsId` is not a readonly, non-nullable struct implementing `IEquatable<T>` for itself.
+
+**Fix.** Declare the key as a `readonly record struct`.
+
+### TORP0111: Nullable component identifier leaf
+
+Error, `Torpor.Mapping`. See [ADR-0026](../adr/0026-composite-keys.md).
+
+> `Component identifier leaf '{0}' must not be nullable`
+
+**Cause.** A leaf of a composite identifier is nullable.
+
+**Fix.** Make every leaf non-nullable.
+
+### TORP0112: Key column count differs from the key's leaves
+
+Error, `Torpor.Mapping`. See [ADR-0026](../adr/0026-composite-keys.md).
+
+> `'{0}' names {1} column(s) for a key of '{2}' that has {3} leaf(s); name one column per leaf`
+
+**Cause.** A composite reference (`Columns`) or a key-owning collection (`Key`) names a number of columns other than the number of leaves of the key.
+
+**Fix.** Name one column per leaf, in the key's leaf order.
+
+### TORP0113: Invalid composite column list
+
+Error, `Torpor.Mapping`. See [ADR-0026](../adr/0026-composite-keys.md).
+
+> `The columns of '{0}' must be one or more distinct non-empty compile-time string constants, written as arguments`
+
+**Cause.** The column list of `Columns(...)` or `Key(...)` is empty, not made of constants, or repeats a column.
+
+**Fix.** Pass distinct, non-empty string constants as arguments.
+
+### TORP0114: Shared key column has another type than the key's leaf
+
+Error, `Torpor.Mapping`. See [ADR-0026](../adr/0026-composite-keys.md).
+
+> `The column '{0}' of '{1}' is shared with another member of the entity, but that member reads '{2}' and the key's leaf is '{3}'`
+
+**Cause.** A column shared with the entity's own key has another provider type than the leaf of the referenced key.
+
+**Fix.** Make the two leaves the same type, or use a column of its own.
+
+### TORP0115: Every key column is shared
+
+Error, `Torpor.Mapping`. See [ADR-0026](../adr/0026-composite-keys.md).
+
+> `Every column of '{0}' is mapped by another member, so it would write nothing; leave at least one column its own`
+
+**Cause.** Every column of a composite reference or collection key is shared with another member, so it would write nothing.
+
+**Fix.** Leave at least one column of its own.
+
+### TORP0116: Column and Columns together
+
+Error, `Torpor.Mapping`. See [ADR-0026](../adr/0026-composite-keys.md).
+
+> `The reference '{0}' names its foreign key with both Column and Columns; use Column for a key of one column, Columns for a composite key`
+
+**Cause.** A reference names its foreign key with both `Column` and `Columns`.
+
+**Fix.** Use `Column` for a key of one column, `Columns` for a composite key.
+
+### TORP0117: A shared column must be a key leaf
+
+Error, `Torpor.Mapping`. See [ADR-0026](../adr/0026-composite-keys.md).
+
+> `The column '{0}' of '{1}' is a column of {2}, which is not a leaf of the key; a composite reference or collection key shares a column only with a key leaf, because an update could change any other column alone`
+
+**Cause.** A composite reference or collection key reuses a column of a member that is not a leaf of the entity's key (a plain field, a component, a `jsonb` member, a version). Only key leaves lend their columns.
+
+**Fix.** Give the reference a column of its own, or make the shared column a key leaf.
+
+### TORP0120: The member cannot be stored as jsonb
+
+Error, `Torpor.Mapping`. See [ADR-0027](../adr/0027-jsonb-columns.md).
+
+> `{0} cannot be stored as jsonb: {1}`
+
+**Cause.** A member cannot be stored as `jsonb`: it also has `ConvertedBy` or an enum storage, it is an identifier, a tenant or a component field, or its type is one the driver already binds as a value (`string`, `byte[]`, `object`, an enum, a collection of a provider type).
+
+**Fix.** Remove `AsJsonb` from such members, or wrap the value in a document class.
+
+### TORP0121: The jsonb metadata cannot be read
+
+Error, `Torpor.Mapping`. See [ADR-0027](../adr/0027-jsonb-columns.md).
+
+> `The metadata of {0} must be the JsonTypeInfo<{1}> of Context.Default.Member of a JsonSerializerContext, or an accessible static JsonTypeInfo<{1}> member: {2}`
+
+**Cause.** The argument of `AsJsonb(...)` is not readable metadata: not `Context.Default.Member` of a `JsonSerializerContext`, nor an accessible static `JsonTypeInfo<T>` member of the document type.
+
+**Fix.** Pass the source-generated `JsonTypeInfo<T>`, such as `AppJsonContext.Default.Settings`, from a context the generated code can see.
+
+## Projections
+
+Reported on a `Transformers.AliasToBean<T>()` call and on the projected type ([queries](queries.md#projections)).
+
+### TORP0045: AliasToBean type argument is not concrete
+
+Error, `Torpor.Projections`. See [ADR-0006](../adr/0006-query-runtime-contract.md), [ADR-0015](../adr/0015-dto-projection-runtime-shape.md).
+
+> `Transformers.AliasToBean<{0}>() cannot be replaced at build time because '{0}' is not a concrete type here; call AliasToBean<T>() where T is a concrete class and pass the ResultTransformer<T> down, or implement IProjection<T> by hand and pass ResultTransformer<T>.Generated<TProjection>()`
+
+**Cause.** `Transformers.AliasToBean<T>()` is called where `T` is a type parameter, so the generator cannot write its projection.
+
+**Fix.** Call `AliasToBean<T>()` where `T` is a concrete class and pass the `ResultTransformer<T>` down, or implement `IProjection<T>` and pass `ResultTransformer<T>.Generated<TProjection>()`.
+
+### TORP0046: AliasToBean is referenced without being called
+
+Error, `Torpor.Projections`. See [ADR-0006](../adr/0006-query-runtime-contract.md), [ADR-0015](../adr/0015-dto-projection-runtime-shape.md).
+
+> `Transformers.AliasToBean<{0}> is used as a method group, which cannot be replaced at build time; call AliasToBean<T>() where T is a concrete class and pass the ResultTransformer<T> down, or implement IProjection<T> by hand and pass ResultTransformer<T>.Generated<TProjection>()`
+
+**Cause.** `Transformers.AliasToBean<T>` is used as a method group, which cannot be intercepted.
+
+**Fix.** Call it: `Transformers.AliasToBean<T>()`. The ways out of TORP0045 also apply.
+
+### TORP0047: AliasToBean call cannot be intercepted
+
+Error, `Torpor.Projections`. See [ADR-0006](../adr/0006-query-runtime-contract.md), [ADR-0015](../adr/0015-dto-projection-runtime-shape.md).
+
+> `This Transformers.AliasToBean<{0}>() call cannot be replaced at build time (for example inside an expression tree); call AliasToBean<T>() where T is a concrete class and pass the ResultTransformer<T> down, or implement IProjection<T> by hand and pass ResultTransformer<T>.Generated<TProjection>()`
+
+**Cause.** The `AliasToBean<T>()` call cannot be intercepted, for example inside an expression tree.
+
+**Fix.** Move the call out to a local or a field. The ways out of TORP0045 also apply.
+
+### TORP0048: Projected type is not accessible to the generated code
+
+Error, `Torpor.Projections`. See [ADR-0015](../adr/0015-dto-projection-runtime-shape.md).
+
+> `Type '{0}' is not accessible to the generated projection; declare it and its type arguments internal or public, outside private, protected and file types`
+
+**Cause.** The projected type, or one of its type arguments, is `private`, `protected` or `file`.
+
+**Fix.** Declare it `internal` or `public`.
+
+### TORP0049: Projected type is abstract
+
+Error, `Torpor.Projections`. See [ADR-0015](../adr/0015-dto-projection-runtime-shape.md).
+
+> `Type '{0}' is abstract, so no row can become one; project a concrete class`
+
+**Cause.** The projected type is abstract.
+
+**Fix.** Project a concrete class or record.
+
+### TORP0050: Projected type has no public constructor
+
+Error, `Torpor.Projections`. See [ADR-0015](../adr/0015-dto-projection-runtime-shape.md).
+
+> `Type '{0}' has no public constructor the generated projection can call; project a DTO, or read the entity with AddEntity<T>()`
+
+**Cause.** The projected type has no public constructor.
+
+**Fix.** Give the DTO a public constructor. To read an entity, use `AddEntity<T>()` instead.
+
+### TORP0051: Projected type is not a class
+
+Error, `Torpor.Projections`. See [ADR-0015](../adr/0015-dto-projection-runtime-shape.md).
+
+> `'{0}' is not a class with members to fill; project a concrete class or record, or read a single column with List<T>() or UniqueResult<T>()`
+
+**Cause.** The projected type is not a class: a struct, an interface or a scalar.
+
+**Fix.** Project a class or record. For one column, use `List<T>()` or `UniqueResult<T>()`.
+
+### TORP0052: Projected type has more than one candidate constructor
+
+Error, `Torpor.Projections`. See [ADR-0015](../adr/0015-dto-projection-runtime-shape.md).
+
+> `Type '{0}' has {1} public constructors and none is the primary constructor of a record declared in this project; leave one public constructor`
+
+**Cause.** The projected type has several public constructors and none is the primary constructor of a record declared in this project.
+
+**Fix.** Leave one public constructor, or project a record.
+
+### TORP0053: Two members accept the same column name
+
+Error, `Torpor.Projections`. See [ADR-0015](../adr/0015-dto-projection-runtime-shape.md).
+
+> `Members '{0}' and '{1}' of '{2}' both accept column '{3}' (names are compared ignoring letter case), so a column could fill either`
+
+**Cause.** Two members of the projected type accept the same column name (names are compared ignoring case, and snake_case matches too), so a column could fill either.
+
+**Fix.** Rename one member.
+
+### TORP0054: Member nullability is unknown
+
+Error, `Torpor.Projections`. See [ADR-0015](../adr/0015-dto-projection-runtime-shape.md).
+
+> `Nullability of member '{0}' of '{1}' is unknown because nullable annotations are disabled where it is declared; enable nullable reference types (#nullable enable) there`
+
+**Cause.** A member of the projected type is declared where nullable reference types are disabled.
+
+**Fix.** Enable nullable reference types where it is declared.
+
+### TORP0055: Required member is not public
+
+Error, `Torpor.Projections`. See [ADR-0015](../adr/0015-dto-projection-runtime-shape.md).
+
+> `Required member '{0}' of '{1}' is not public with a public setter, and the generated projection fills public members only; make it public, or mark the constructor [SetsRequiredMembers]`
+
+**Cause.** A `required` member of the projected type is not public with a public setter. The projection fills public members only.
+
+**Fix.** Make it public, or mark the constructor `[SetsRequiredMembers]`.
+
+## Session contexts and repositories
+
+Reported on a class with `[Aggregate]`, its repository parts and their partial methods ([queries](queries.md#repositories-and-signature-queries)).
+
+### TORP0072: The class cannot be a session context
+
+Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-repositories.md).
+
+> `'{0}' has [Aggregate] but cannot be a session context: {1}; declare it as 'public sealed partial class {0}' and let the generator add the base class and the constructor`
+
+**Cause.** A class with `[Aggregate]` cannot be a session context. The message says why: not partial, static, generic, a record, a base class of its own, a primary constructor, a constructor taking `ISession`, nested in a non-partial type, or file-local.
+
+**Fix.** Declare it `public sealed partial class Name;` and let the generator add the base class and the constructor.
+
+### TORP0073: The aggregate has no mapping in this assembly
+
+Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-repositories.md).
+
+> `'{0}' is listed as an aggregate of '{1}' but has no ClassMapping in this assembly; the context must live in the assembly of its mappings`
+
+**Cause.** An `[Aggregate(typeof(T))]` names an entity with no `ClassMapping` in this assembly.
+
+**Fix.** Put the context in the assembly of its mappings, or map the entity there.
+
+### TORP0074: Two aggregates produce the same member or are the same entity
+
+Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-repositories.md).
+
+> `Aggregates '{0}' and '{1}' of '{2}' {3}; list each entity once, and set Property = "…" or Repository = "…" on one [Aggregate] when two entities share a name`
+
+**Cause.** Two `[Aggregate]` attributes name the same entity, or two entities produce the same property or repository name.
+
+**Fix.** List each entity once. When two entities share a simple name, set `Property = "..."` or `Repository = "..."` on one attribute.
+
+### TORP0075: The aggregate is a child of a cascading collection
+
+Warning, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-repositories.md).
+
+> `'{0}' is listed as an aggregate of '{1}', but it is a child of the collection {2}.{3} (Cascade.All | Cascade.DeleteOrphans) and its rows are normally reached through '{2}'; remove the [Aggregate], or suppress this warning if '{0}' is also read on its own`
+
+**Cause.** An aggregate is the child of a cascading collection (`Cascade.All | Cascade.DeleteOrphans`), so its rows are normally reached through the owner. A warning.
+
+**Fix.** Remove the `[Aggregate]`, or suppress the warning if the entity is also read on its own.
+
+### TORP0076: The repository is of an entity that is not an aggregate
+
+Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-repositories.md).
+
+> `'{0}.{1}' declares partial methods, but {2} or implement them by hand`
+
+**Cause.** A nested `<Entity>Repository` class declares partial methods, but the entity is not an aggregate of the context (or its repository was renamed).
+
+**Fix.** Add `[Aggregate(typeof(Entity))]`, use the repository's chosen name, or implement the methods by hand.
+
+### TORP0077: The method cannot be a repository query
+
+Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-repositories.md).
+
+> `'{0}' cannot be a repository query: {1}; a repository query is a partial instance method with value parameters, at most one CancellationToken, and one of: no attribute (equality filters by parameter name) or [Sql]; write anything else by hand over Query()`
+
+**Cause.** A partial method cannot be a repository query: it is generic, returns by reference, has `ref`/`in`/`out` parameters, more than one `CancellationToken`, two query attributes, or redeclares a generated member.
+
+**Fix.** Write a partial instance method with value parameters and at most one `CancellationToken`, with no attribute or with `[Sql]`. Write anything else by hand over `Query()`.
+
+### TORP0078: The return type is not one a repository query produces
+
+Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-repositories.md).
+
+> `'{0}' returns '{1}'{2}`
+
+**Cause.** The return type is not one the query kind produces (the message lists them), or it is declared where nullable annotations are disabled.
+
+**Fix.** Return `ValueTask<IList<T>>`, `ValueTask<T?>`, `ValueTask<T>`, `ValueTask<long>` or `ValueTask<bool>` for a signature query; `[Sql]` also takes scalars, DTOs and `ValueTask`.
+
+### TORP0079: The query returns another entity than the one it reads
+
+Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-repositories.md).
+
+> `'{0}' returns '{1}' rows, but its query reads '{2}'`
+
+**Cause.** A signature query returns rows of another entity than the repository's.
+
+**Fix.** Return the repository's entity, or move the query to the other entity's repository, or use `[Sql]`.
+
+### TORP0080: The parameter matches no mapped member, or not exactly one
+
+Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-repositories.md).
+
+> `Parameter '{0}' of '{1}' {2}, so it cannot be an equality filter; the members are: {3}; use [Sql] for anything else, or write it by hand over Query()`
+
+**Cause.** A parameter of a signature query names no mapped member (ignoring case), or matches more than one, or two parameters name one member.
+
+**Fix.** Name the parameter after a mapped member (`status`, `customerId`, `totalCurrency`). For anything else, use `[Sql]` or write the query by hand.
+
+### TORP0081: The parameter's type does not compare with the member
+
+Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-repositories.md).
+
+> `Parameter '{0}' is '{1}', but '{2}.{3}' compares with '{4}' or a numeric type C# converts to it implicitly`
+
+**Cause.** The parameter's type is neither the member's domain type nor a type C# converts to it implicitly (a nullable parameter is refused).
+
+**Fix.** Declare the parameter with the member's type.
+
+### TORP0082: The member cannot be compared
+
+Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-repositories.md).
+
+> `{0}: '{1}' cannot be compared: {2}`
+
+**Cause.** The member a query names cannot be compared: a database-generated version (`xmin`), or a whole component in a `[Sql]` placeholder.
+
+**Fix.** Filter on another member, or name one member of the component (`{o.Total.Amount}`).
+
+### TORP0083: The SQL placeholder is malformed
+
+Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-repositories.md).
+
+> `SQL: {0}`
+
+**Cause.** A `[Sql]` placeholder is malformed: bad text inside braces, an unclosed quote or comment, an alias registered for two entities, or an alias equal to an entity's name.
+
+**Fix.** Fix the placeholder. Write literal braces as `{{` and `}}`.
+
+### TORP0084: The SQL placeholder names no mapped entity or alias
+
+Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-repositories.md).
+
+> `SQL placeholder '{0}' {1}; entities: {2}; aliases registered with {Entity alias}: {3}`
+
+**Cause.** A `[Sql]` placeholder names neither a mapped entity nor a registered alias, or a simple name two mapped entities share.
+
+**Fix.** Use a mapped entity's name (namespace-qualified when ambiguous), or register the alias with `{Entity alias}`.
+
+### TORP0085: The entity has no such mapped member
+
+Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-repositories.md).
+
+> `{0}: '{1}' has no mapped member '{2}'; the members are: {3}`
+
+**Cause.** A `[Sql]` placeholder names a member the entity does not map.
+
+**Fix.** Use one of the members the message lists.
+
+### TORP0086: The SQL names a parameter the method does not have
+
+Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-repositories.md).
+
+> `SQL: ':{0}' is not a parameter of '{1}'; the parameters are: {2}; a cast is written '::', and a ':' that is not a parameter is followed by a space`
+
+**Cause.** A `:name` in the SQL is not a parameter of the method.
+
+**Fix.** Add the parameter, or fix the name. A cast is written `::`; a `:` that is not a parameter is followed by a space.
+
+### TORP0087: The parameter is not used by the query
+
+Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-repositories.md).
+
+> `Parameter '{0}' of '{1}' is not used by its query`
+
+**Cause.** A value parameter of a `[Sql]` method is not used by its query.
+
+**Fix.** Use it in the SQL as `:name`, or remove it.
+
+### TORP0088: The parameter is a type SQL cannot bind
+
+Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-repositories.md).
+
+> `Parameter '{0}' is '{1}', a mapped {2}, which SQL cannot bind; pass its identifier or one of its members`
+
+**Cause.** A `[Sql]` parameter is a mapped entity or a component, which SQL cannot bind.
+
+**Fix.** Pass its identifier, or one of its members.
+
+### TORP0096: The name given to an aggregate's repository cannot be used
+
+Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-repositories.md).
+
+> `{0} cannot name the {1} of '{2}' in '{3}': {4}; {5}`
+
+**Cause.** A property or repository name given to an aggregate (or its default) cannot be used: not an identifier, the context's own name, a member of `SessionContext` or `object`, or the aggregate's other name.
+
+**Fix.** Set `Property = "..."` or `Repository = "..."` on the `[Aggregate]` to a name the context can declare.
+
+### TORP0097: The partial method is not read as a signature query
+
+Info, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-repositories.md).
+
+> `'{0}' carries [{1}], so Torpor does not read it as a signature query; another generator must implement it, or the attribute must be removed`
+
+**Cause.** A partial method in a repository carries an attribute that is not Torpor's (for example `[GeneratedRegex]`), so Torpor leaves it to another generator. Information only.
+
+**Fix.** Nothing, if another generator implements it; otherwise remove the attribute.
+
+### TORP0098: The repository part is more accessible than what it exposes
+
+Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-repositories.md).
+
+> `'{0}.{1}' is declared {2}, but its members expose {3}, which is less accessible; declare the part as internal`
+
+**Cause.** Your repository part is more accessible (for example `public`) than the entity or identifier its members expose.
+
+**Fix.** Declare the part `internal`, or make the entity public.
+
+### TORP0099: The repository part cannot be generated
+
+Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-repositories.md).
+
+> `'{0}.{1}' cannot be a repository: {2}; declare a non-static, non-abstract partial class without a primary constructor and let the generator add its constructor`
+
+**Cause.** Your repository part cannot be generated: it is static, abstract, a record, or declares a primary constructor.
+
+**Fix.** Declare a non-static, non-abstract `partial class` without a primary constructor; the generator adds its constructor.
+
+### TORP0100: The member cannot replace a public instance generated member
+
+Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-repositories.md).
+
+> `'{0}.{1}.{2}' is {3} and cannot replace the public instance {5} '{4}'; declare a public instance member or rename it`
+
+**Cause.** A member you wrote in the repository part has the name of a generated public member (`Session`, `Get`, `Add`, ...) but is not a public instance member, so it cannot replace it.
+
+**Fix.** Make it a public instance member, or rename it.
+
+## Suppressions
+
+These are not diagnostics but suppressions. `MappedFieldSuppressor`, in the `Torpor` package's
+analyzer assembly next to the mapping generator, hides the compiler's and the IDE's field-use
+warnings on an instance field that a mapping maps: the generated accessors write and read the
+field, and the compiler does not see them ([ADR-0002](../adr/0002-mapping-dsl.md), amendment
+"Diagnostics on mapped fields"; [specification §6](../specification.md#6-package-layout)).
+
+| Suppression | Suppresses | Justification |
+|---|---|---|
+| TORPS0001 | CS0649 | Torpor hydration assigns this mapped field through a generated accessor. |
+| TORPS0002 | CS0169 | Torpor persistence uses this mapped field through a generated accessor. |
+| TORPS0003 | IDE0044 | Torpor hydration writes this mapped field after construction through a generated accessor. |
+| TORPS0004 | IDE0051 | Torpor persistence uses this mapped field through a generated accessor. |
+| TORPS0005 | IDE0052 | Torpor persistence reads this mapped field through a generated accessor. |
+| TORPS0006 | CS0414 | Torpor persistence reads this mapped field through a generated accessor. |
+
+**What is suppressed.** Only a diagnostic on the name of an instance field that a mapping of the
+same compilation maps, with the type the generated accessor declares: the field named by `Field`,
+`Id`, `Version` or `TenantId` (on the base `DeclaredOn` names, if any), the backing field of a
+`Property`, the field of a `Component` or `ComponentAsId` and the struct fields of its columns, the
+field of a `ManyToOne` (of the key type with `KeyOnly`, otherwise of the assembly's reference type)
+and the `IList<TChild>` field of a `OneToMany`. A hand-written field behind a property, a static
+field, a field of another type and an unmapped field keep their diagnostics.
+
+**A mapping the generator refuses suppresses nothing.** When a mapping has a blocking diagnostic,
+in the mapping itself or when the mappings are resolved against each other (an unmapped or
+rejected target, a missing or refused reference type, a cycle), its fields keep their warnings.
+Fix the `TORPxxxx` error first.
+
+**Same compilation only.** A suppressor sees one compilation. When the domain is a project of its
+own with no Torpor reference, as in the Ordering sample, its build never sees the mappings and
+nothing is suppressed there; installing the package in the domain project does not help either.
+Initialize the fields explicitly, or scope a pragma or editor configuration to them. The sample's
+domain project does the latter for the two warnings its fields raise:
+
+```xml
+<!-- samples/Ordering/Ordering.Domain/Ordering.Domain.csproj -->
+<NoWarn>$(NoWarn);CS0649;IDE0044</NoWarn>
+```
+
+A warning promoted to an error (`TreatWarningsAsErrors`, or a severity setting) is still
+suppressed; a diagnostic that is an error by nature is not. Each suppression can be disabled like
+any other descriptor.
