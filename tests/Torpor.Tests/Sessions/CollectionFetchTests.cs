@@ -5,6 +5,7 @@ using Torpor.Mapping;
 using Torpor.Sessions.Associations;
 using Torpor.Sessions.Collections;
 using Torpor.Sessions.Loading;
+using Torpor.Sql;
 using Torpor.Sql.Binding;
 using Torpor.Tests.Sessions.Fakes;
 

@@ -1,6 +1,5 @@
 using System;
 using System.Linq;
-using Torpor.Sessions.Associations;
 
 namespace Torpor.Sql.Syntax;
 
@@ -87,11 +86,6 @@ internal sealed class EntityStatementSyntax
             rowLock
         );
 
-    /// <summary>Builds the statement that loads the rows whose column equals one value, such as the children of an owner.</summary>
-    /// <param name="column">The column compared with the parameter.</param>
-    /// <returns>The select of every column, in ordinal order, by that column.</returns>
-    public SelectStatement SelectByColumn(string column) => SelectByColumns(KeyColumns.Of(column));
-
     /// <summary>
     /// Builds the statement that loads the rows whose columns equal the parameters, one each in
     /// <paramref name="columns"/> order, such as the children of an owner with a composite key (ADR-0026).
@@ -102,18 +96,8 @@ internal sealed class EntityStatementSyntax
         SelectStatement.From(
             _shape.Table,
             _columns,
-            WithTenant(KeyEquality(columns), columns.Count)
+            WithTenant(KeyPredicate.Equal(columns, 0), columns.Count)
         );
-
-    /// <summary>Builds the statement that loads the rows whose column equals any element of one array parameter.</summary>
-    /// <param name="column">The column compared with the array.</param>
-    /// <returns>
-    /// The select of every column, in ordinal order, and, when <paramref name="column"/> is the owner key
-    /// column of the shape (ADR-0019), that column last, so the loader can stitch each row to its owner;
-    /// the array is the first parameter, the tenant (if any) the second.
-    /// </returns>
-    public SelectStatement SelectByColumnIn(string column) =>
-        SelectByColumnsIn(KeyColumns.Of(column));
 
     /// <summary>
     /// Builds the statement that loads the rows whose columns, taken together, equal the elements at
@@ -121,20 +105,20 @@ internal sealed class EntityStatementSyntax
     /// </summary>
     /// <param name="columns">The columns compared with the arrays, in key order.</param>
     /// <returns>
-    /// As <see cref="SelectByColumnIn"/>, with the owner key columns (ADR-0019) last when they are
-    /// among <paramref name="columns"/>; the arrays are the first parameters, one per column, the
-    /// tenant (if any) follows.
+    /// The select of every column, in ordinal order, with the owner key columns (ADR-0019) last when
+    /// they are among <paramref name="columns"/>, so the loader can stitch each row to its owner; the
+    /// arrays are the first parameters, one per column, the tenant (if any) follows.
     /// </returns>
     public SelectStatement SelectByColumnsIn(KeyColumns columns) =>
         SelectStatement.From(
             _shape.Table,
             SelectedColumns(columns),
-            WithTenant(KeyMembership(columns), columns.Count)
+            WithTenant(KeyPredicate.In(columns, 0), columns.Count)
         );
 
     /// <summary>Builds the statement that loads the rows whose key equals any of the given keys, by one array parameter per key column.</summary>
     /// <returns>The select of every column, in ordinal order; the arrays are the first parameters in key order, the tenant (if any) follows.</returns>
-    public SelectStatement SelectByKeys() => SelectByColumnsIn(KeyColumnsOfShape());
+    public SelectStatement SelectByKeys() => SelectByColumnsIn(_shape.KeyColumns);
 
     /// <summary>Builds the statement that inserts one row with every column.</summary>
     /// <returns>
@@ -272,7 +256,7 @@ internal sealed class EntityStatementSyntax
         var mapped = _shape.IsVersionGenerated ? ColumnsWithoutVersion() : _columns;
 
         return _shape.OwnerKeyColumns is { } ownerKey
-            ? [.. mapped, .. ownerKey.Select(ColumnReference.Named)]
+            ? [.. mapped, .. References(ownerKey)]
             : mapped;
     }
 
@@ -386,62 +370,32 @@ internal sealed class EntityStatementSyntax
     /// <summary>The columns the select by <paramref name="columns"/> reads: the mapped ones, and the owner key last when the select is by that key.</summary>
     private ColumnReference[] SelectedColumns(KeyColumns columns)
     {
-        if (
-            _shape.OwnerKeyColumns is not { } ownerKey
-            || !ownerKey.All(column => columns.Contains(column))
-        )
+        if (_shape.OwnerKeyColumns is not { } ownerKey)
         {
             return _columns;
         }
 
-        return [.. _columns, .. ownerKey.Select(ColumnReference.Named)];
+        foreach (var column in ownerKey.Names)
+        {
+            if (!columns.Contains(column))
+            {
+                return _columns;
+            }
+        }
+
+        return [.. _columns, .. References(ownerKey)];
     }
 
-    /// <summary>The key columns of the shape, in key order, named as the statements name them.</summary>
-    private KeyColumns KeyColumnsOfShape()
+    private static ColumnReference[] References(KeyColumns columns)
     {
-        var keys = _shape.KeyOrdinals;
-        var names = new string[keys.Length];
+        var references = new ColumnReference[columns.Count];
 
-        for (var i = 0; i < names.Length; i++)
+        for (var i = 0; i < references.Length; i++)
         {
-            names[i] = _shape.ColumnAt(keys[i]);
+            references[i] = ColumnReference.Named(columns[i]);
         }
 
-        return KeyColumns.Of(names);
-    }
-
-    /// <summary>Each column equal to the parameter at its position, from the first one.</summary>
-    private static SqlExpression KeyEquality(KeyColumns columns)
-    {
-        var terms = new SqlExpression[columns.Count];
-
-        for (var i = 0; i < terms.Length; i++)
-        {
-            terms[i] = Equality.Of(ColumnReference.Named(columns[i]), ParameterReference.At(i));
-        }
-
-        return terms.Length == 1 ? terms[0] : Conjunction.Of(terms);
-    }
-
-    /// <summary>One column in an array, or several in their arrays taken together.</summary>
-    private static SqlExpression KeyMembership(KeyColumns columns)
-    {
-        if (columns.Count == 1)
-        {
-            return InArrayPredicate.Of(ColumnReference.Named(columns[0]), ParameterReference.At(0));
-        }
-
-        var operands = new SqlExpression[columns.Count];
-        var values = new ParameterReference[columns.Count];
-
-        for (var i = 0; i < operands.Length; i++)
-        {
-            operands[i] = ColumnReference.Named(columns[i]);
-            values[i] = ParameterReference.At(i);
-        }
-
-        return InKeysPredicate.Of(operands, values);
+        return references;
     }
 
     private Equality ColumnEquality(int ordinal, int parameter) =>

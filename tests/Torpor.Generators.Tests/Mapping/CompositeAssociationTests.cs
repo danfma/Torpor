@@ -71,7 +71,7 @@ public sealed class CompositeAssociationTests
         await Assert
             .That(source)
             .Contains(
-                "ManyToOneEdge.Reference(typeof(global::Shop.Section), global::Torpor.Sessions.Associations.KeyColumns.Of(\"tenant_id\", \"section_id\"), "
+                "ManyToOneEdge.Reference(typeof(global::Shop.Section), global::Torpor.Sql.KeyColumns.Of(\"tenant_id\", \"section_id\"), "
             );
         await Assert.That(source).Contains("SectionIdWritten(entity)");
         await Assert.That(source).Contains("var key = SectionWrittenKey(entity);");
@@ -96,7 +96,7 @@ public sealed class CompositeAssociationTests
         await Assert
             .That(source)
             .Contains(
-                "ManyToOneEdge.KeyOnly(typeof(global::Shop.Section), global::Torpor.Sessions.Associations.KeyColumns.Of(\"tenant_id\", \"section_id\"))"
+                "ManyToOneEdge.KeyOnly(typeof(global::Shop.Section), global::Torpor.Sql.KeyColumns.Of(\"tenant_id\", \"section_id\"))"
             );
         await Assert.That(source).Contains("are NULL and some are not");
     }
@@ -196,7 +196,7 @@ public sealed class CompositeAssociationTests
         await Assert
             .That(Generated(run, "SectionMapping"))
             .Contains(
-                "OneToManyEdge(typeof(global::Shop.Berth), global::Torpor.Sessions.Associations.KeyColumns.Of(\"tenant_id\", \"section_id\"), (global::Torpor.Mapping.Cascade)7"
+                "OneToManyEdge(typeof(global::Shop.Berth), global::Torpor.Sql.KeyColumns.Of(\"tenant_id\", \"section_id\"), (global::Torpor.Mapping.Cascade)7"
             );
     }
 

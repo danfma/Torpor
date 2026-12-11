@@ -3,6 +3,7 @@ using System.Data.Common;
 using Torpor.Sessions.Associations;
 using Torpor.Sessions.Loading;
 using Torpor.Sessions.Tracking;
+using Torpor.Sql;
 
 namespace Torpor.Sessions.Queries;
 

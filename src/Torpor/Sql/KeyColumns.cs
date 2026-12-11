@@ -1,7 +1,7 @@
 using System;
 using System.Linq;
 
-namespace Torpor.Sessions.Associations;
+namespace Torpor.Sql;
 
 /// <summary>
 /// The columns of one key as an association names them (ADR-0026): a foreign key or an owner key,

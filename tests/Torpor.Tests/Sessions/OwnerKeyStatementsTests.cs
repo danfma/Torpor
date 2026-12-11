@@ -110,7 +110,7 @@ public sealed class OwnerKeyStatementsTests
     {
         var shape = Line.WithOwnerKey("invoice_id");
 
-        await Assert.That(shape.OwnerKeyColumns).IsEquivalentTo(["invoice_id"]);
+        await Assert.That(shape.OwnerKeyColumns).IsEqualTo(KeyColumns.Of("invoice_id"));
         await Assert.That(shape.ColumnCount).IsEqualTo(2);
         await Assert.That(shape.Columns.ToArray()).IsEquivalentTo(Line.Columns.ToArray());
         await Assert.That(Line.OwnerKeyColumns).IsNull();

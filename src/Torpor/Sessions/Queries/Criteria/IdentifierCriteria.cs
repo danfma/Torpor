@@ -43,19 +43,12 @@ internal sealed class IdentifierCriterion<TEntity, TId, TSnapshot, TPersistence>
 
     internal override SqlExpression Syntax(ref int parameter)
     {
-        var shape = TPersistence.Shape;
-        var keys = shape.KeyOrdinals;
-        var terms = new SqlExpression[keys.Length];
+        var keys = TPersistence.Shape.KeyColumns;
+        var syntax = KeyPredicate.Equal(keys, parameter);
 
-        for (var i = 0; i < terms.Length; i++)
-        {
-            terms[i] = Equality.Of(
-                ColumnReference.Named(shape.ColumnAt(keys[i])),
-                ParameterReference.At(parameter++)
-            );
-        }
+        parameter += keys.Count;
 
-        return terms.Length == 1 ? terms[0] : Conjunction.Of(terms);
+        return syntax;
     }
 
     internal override void Bind(ParameterSink sink) => TPersistence.BindId(id, sink);

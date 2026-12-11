@@ -20,6 +20,8 @@ public sealed class EntityShape
     private readonly string[] _columns;
     private readonly int[] _keyOrdinals;
 
+    private KeyColumns? _keyColumns;
+
     private EntityShape(
         TableName table,
         string[] columns,
@@ -83,7 +85,10 @@ public sealed class EntityShape
     /// appends them, the array select of the collection selects them), and no ordinal, hydration or
     /// change set does.
     /// </summary>
-    internal string[]? OwnerKeyColumns { get; private set; }
+    internal KeyColumns? OwnerKeyColumns { get; private set; }
+
+    /// <summary>Gets the names of the key columns, in key order (ADR-0026).</summary>
+    internal KeyColumns KeyColumns => _keyColumns ??= KeyColumnsOf(_columns, _keyOrdinals);
 
     /// <summary>Gets the name of the column at <paramref name="ordinal"/>.</summary>
     /// <param name="ordinal">The zero-based hydrate ordinal.</param>
@@ -108,7 +113,7 @@ public sealed class EntityShape
         if (OwnerKeyColumns is not null)
         {
             throw new ArgumentException(
-                $"Table '{Table}' has the owner key columns '{string.Join("', '", OwnerKeyColumns)}' already; a child has one owner key.",
+                $"Table '{Table}' has the owner key columns {OwnerKeyColumns} already; a child has one owner key.",
                 nameof(columns)
             );
         }
@@ -128,7 +133,7 @@ public sealed class EntityShape
 
         var copy = (EntityShape)MemberwiseClone();
 
-        copy.OwnerKeyColumns = columns.ToArray();
+        copy.OwnerKeyColumns = KeyColumns.Of(columns);
 
         return copy;
     }
@@ -394,5 +399,17 @@ public sealed class EntityShape
         }
 
         return -1;
+    }
+
+    private static KeyColumns KeyColumnsOf(string[] columns, int[] keyOrdinals)
+    {
+        var names = new string[keyOrdinals.Length];
+
+        for (var i = 0; i < names.Length; i++)
+        {
+            names[i] = columns[keyOrdinals[i]];
+        }
+
+        return KeyColumns.Of(names);
     }
 }
