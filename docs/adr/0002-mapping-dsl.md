@@ -1,6 +1,8 @@
 # ADR-0002: Mapping DSL and its static-extraction rules
 
 - **Status:** Accepted (2026-12-03; the owner chose "fields declared in the mapping")
+- **Amended by [ADR-0027](0027-jsonb-columns.md) (2026-12-11):** column storage gains `AsJsonb(metadata)`,
+  a JSON document in a `jsonb` column, on `Field` and `Property` members (TORP0120, TORP0121).
 - **Risks addressed:** specification §7 risk 2
 - **Evidence:**
   - `tests/Torpor.Generators.Tests`: generated code compiles, one test per diagnostic, incremental

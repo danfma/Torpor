@@ -80,10 +80,12 @@ without an `object`-based `IUserType`.
   - **Flattened (default):** the value object's fields become columns on the owner's table
     (`Money total` → `total_amount`, `total_currency`).
   - **Composite / structured (opt-in):** preserves the logical grouping to map native composite
-    types (PostgreSQL `CREATE TYPE`), JSONB documents, or reusable composite foreign keys.
+    types (PostgreSQL `CREATE TYPE`) or reusable composite foreign keys. A JSON document is its
+    own mode, below (§3.1).
   - **JSON document (opt-in):** a value object, a collection of value objects or a polymorphic
-    graph stored in one JSON column (roadmap item 4). Unlike NHibernate, which needs a custom
-    `IUserType`, this is a first-class mapping mode.
+    graph stored in one `jsonb` column with `AsJsonb` (§3.1, roadmap item 4). Unlike NHibernate,
+    which needs a custom `IUserType`, this is a first-class mapping mode; querying inside the
+    document is deferred to #106.
 - **Static converters.** Static abstract interface members
   (`Torpor.Conversion.IValueConverter<TDomain, TProvider>`) allow full inlining by the
   AOT compiler with no allocations.
@@ -113,6 +115,42 @@ generator at compile time; reading a value the enum does not declare throws, nam
 runs no DDL, but `factory.EnumDdl()` (or `EnumDdlScript.For(catalog.EnumColumns, dialect)`) returns the `CREATE TYPE` and the
 `CHECK` constraint text that keeps each column to the accepted values, for the application's
 migrations. An enum that no entity maps cannot be projected into a DTO.
+
+### 3.1 JSON documents (`jsonb`)
+
+A `Field` or `Property` member of a class or struct type is stored in one PostgreSQL `jsonb`
+column with `AsJsonb(metadata)` (ADR-0027). The metadata is the System.Text.Json source-generated
+`JsonTypeInfo<T>` of the document, so serialization is AOT-safe and never uses a reflection-based
+overload; it works on a plain `NpgsqlSlimDataSourceBuilder`, with no `EnableDynamicJson`.
+
+```csharp
+Property(profile => profile.Settings).Column("settings").AsJsonb(AppJsonContext.Default.Settings);
+```
+
+- The metadata is `Context.Default.Member` of a `JsonSerializerContext`, or an accessible static
+  `JsonTypeInfo<T>` member, of the document type: a `Pin?` field takes the metadata of `Pin`. The
+  generator reads it from syntax and never runs it.
+- A nullable member maps SQL NULL to null. The JSON `null` in a column is refused, naming the
+  column (the document type in a projection); malformed JSON throws `JsonException`.
+- Documents may be mutable. The snapshot of a document is its serialized text, so an edit inside a
+  loaded document is written, and a reverted edit is not. Cost: one serialization per document at
+  each load, each flush check and each write; equality is equality of the serializer's output, not
+  PostgreSQL's canonical JSON (a `[JsonIgnore]` member is not part of the document). A full refresh
+  (`EntityRefresh.Full`) takes the row's document and recaptures its snapshot. A JSON property the
+  document type does not declare is dropped when the document is written back; keep such
+  properties with `[JsonExtensionData]`.
+- A DTO projection reads a registered document type, and a native SQL hole binds one as `jsonb`
+  (`canvas @> {document}`), through the registry the generated `AddTo` fills. Two different
+  metadata instances for one document type make it ambiguous there, naming both contexts.
+- No criteria descriptor exists for a document column; JSON operators are native SQL for now.
+- Not allowed (TORP0120): with `ConvertedBy` or an enum storage, on an identifier, a tenant, a
+  component field, or a document type the driver or Torpor already binds as a value, whose
+  registration would take over every parameter of it: a provider type (`string`, `byte[]`...),
+  `object`, an enum, or a collection of a provider type or of its nullable (`string[]`,
+  `List<int>`, `int?[]`...). An
+  unreadable or mismatched metadata expression, or a context generated code cannot see, is
+  TORP0121.
+- Querying inside documents is deferred to #106.
 
 ---
 
@@ -580,29 +618,34 @@ corresponding feature is implemented.
    [ADR-0002](adr/0002-mapping-dsl.md)* (`Table`, `Id`, `Field`, `Property`, `Component`,
    `Column`, `ConvertedBy`, `DeclaredOn`). Writes, lazy references and collections followed ([ADR-0007](adr/0007-session-delete.md), [ADR-0008](adr/0008-many-to-one.md), [ADR-0009](adr/0009-one-to-many.md)).
 4. **First-class JSON columns.** Owner requirement (2026-12-03): unlike NHibernate, JSON is a
-   supported mapping mode, not an `IUserType` workaround.
-   - **AOT-safe serialization.** The mapping names a source-generated `JsonTypeInfo<T>`
-     (`System.Text.Json` `JsonSerializerContext`), e.g. `Json(x => x.Preferences,
-     AppJson.Default.Preferences)`. A missing type info is a build-time TORP diagnostic. No
-     reflection-based fallback (Npgsql's `EnableDynamicJson` is not AOT-safe).
-   - **Column types per dialect:** PostgreSQL `jsonb` (default) or `json`, SQL Server 2025 and
-     MySQL `json`, SQLite `TEXT`.
-   - **No intermediate strings.** Read through `GetStream`/`Utf8JsonReader`. Write UTF-8 bytes into
-     the typed parameter (`NpgsqlDbType.Jsonb`) through `IParameterBinder`.
+   supported mapping mode, not an `IUserType` workaround. *The storage slice shipped in
+   [ADR-0027](adr/0027-jsonb-columns.md) (§3.1):*
+   - **AOT-safe serialization.** `AsJsonb(metadata)` on a `Field` or `Property` member names the
+     source-generated `JsonTypeInfo<T>` (`System.Text.Json` `JsonSerializerContext`), e.g.
+     `Property(x => x.Preferences).AsJsonb(AppJson.Default.Preferences)`. An unreadable or
+     mismatched metadata expression is a build-time diagnostic (TORP0121). No reflection-based
+     fallback (Npgsql's `EnableDynamicJson` is not AOT-safe).
+   - **Column type:** PostgreSQL `jsonb`. `json` and other dialects wait for a consumer.
+   - **Text transport.** The document travels as a `string` parameter named `jsonb` and is read
+     with `GetString`, which a plain slim data source supports with no plugin; ADR-0027 measured it.
+     A UTF-8 byte transport (`GetStream`/`Utf8JsonReader`) was not needed to meet that and stays a
+     possible optimisation.
    - **Nullability is part of the contract (NRT).** SQL `NULL` and a JSON `null` literal are
-     distinct. A non-nullable field rejects both at hydration, and a nullable one maps SQL
+     distinct. A non-nullable member rejects SQL `NULL` at hydration, every member rejects the JSON
+     `null` naming the column (the document type in a projection), and a nullable one maps SQL
      `NULL` to `null`.
-   - **Dirty checking (open, decide in its ADR).** A JSON value is an object graph, so a snapshot
-     of the field reference misses in-place mutations.
-     - Recommended default: snapshot the serialized UTF-8 bytes and compare them at flush.
-     - Opt-in for immutable types with structural equality: compare by `IEquatable<T>`, with no
-       serialization at flush.
+   - **Dirty checking.** The snapshot is the serialized text, compared ordinally at flush, so an
+     in-place edit is written and a reverted one is not. Avoiding the serialization at every flush
+     is issue #97.
    - **Use cases:**
      - collections of value objects instead of a child table;
      - polymorphism via `[JsonDerivedType]`;
-     - large documents behind `LazyValue<T>` (§2.3).
-   - **Querying inside documents is in scope from the first version** (owner decision,
-     2026-12-03), so this item depends on the query architecture (§5):
+     - large documents behind `LazyValue<T>` (§2.3), later.
+   - **Querying inside documents is deferred** by the owner on 2026-12-11 to #106 (milestone
+     "Mapping breadth"), which supersedes the 2026-12-03 decision that put querying in the first
+     JSON version. Until then JSON operators are native SQL, binding a document through the
+     registry (`canvas @> {document}`). The design it will follow depends on the query architecture
+     (§5):
      - JSON paths and predicates in the neutral SQL AST, rendered per dialect: PostgreSQL `->`,
        `->>` and `#>>`, containment `@>`, existence `?`; SQL Server `JSON_VALUE`/`OPENJSON`;
        MySQL `JSON_EXTRACT`;
@@ -610,8 +653,6 @@ corresponding feature is implemented.
        from strings. A path that does not exist on `T` is a build-time error;
      - value-object semantics in filters (§5.4) apply inside documents too;
      - predicates that PostgreSQL GIN indexes can serve (`@>`, `?`), documented as such.
-   - **Storage first, then queries.** Storage (mapping, hydration, binding, dirty checking) can
-     ship before §5. Query support ships with §5, and both belong to the first JSON version.
    - **Later:** partial updates (`jsonb_set`) instead of rewriting the whole document.
 5. **Stateless session (NHibernate parity).** NHibernate's `IStatelessSession` is a session
    without a unit of work, for bulk work such as imports and ETL:

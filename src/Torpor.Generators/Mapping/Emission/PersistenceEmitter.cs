@@ -93,7 +93,7 @@ internal sealed class PersistenceEmitter
     {
         var parameters = string.Join(
             ", ",
-            _map.Members.Select(member => $"{member.FieldType} {Parameter(member)}")
+            _map.Members.Select(member => $"{member.SnapshotType} {Parameter(member)}")
         );
 
         _code.Line($"/// <summary>State of {SeeEntity} as loaded, for dirty checking.</summary>");
@@ -111,7 +111,7 @@ internal sealed class PersistenceEmitter
         foreach (var member in _map.Members)
         {
             _code.Line();
-            _code.Line($"public {member.FieldType} {member.Name} {{ get; }}");
+            _code.Line($"public {member.SnapshotType} {member.Name} {{ get; }}");
         }
 
         _code.Close();
@@ -937,6 +937,8 @@ internal sealed class PersistenceEmitter
     private static string UnsetTenant(MemberMap member, string value) =>
         $"{GeneratedSyntax.EqualityComparer}<{member.FieldType}>.Default.Equals({value}, default!)";
 
+    // Method groups of the converter helpers: a tenant's conversion is a named converter, never a
+    // JSON document (AsJsonb on a tenant is TORP0120), so its raw type names are the helpers' own.
     private static string TenantFromProvider(ColumnConversion conversion) =>
         $"{FromProvider}<{conversion.Converter}, {conversion.Domain}, {conversion.Provider}>";
 
@@ -956,7 +958,7 @@ internal sealed class PersistenceEmitter
 
     private static string Changed(MemberEmission member)
     {
-        var comparer = $"{GeneratedSyntax.EqualityComparer}<{member.Map.FieldType}>.Default";
+        var comparer = $"{GeneratedSyntax.EqualityComparer}<{member.Map.SnapshotType}>.Default";
 
         return $"!{comparer}.Equals({member.Writer.SnapshotValue()}, snapshot.{member.Map.Name})";
     }
