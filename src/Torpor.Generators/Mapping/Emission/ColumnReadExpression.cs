@@ -31,9 +31,7 @@ internal static class ColumnReadExpression
 
         // Converters never receive NULL: NullHandling below decides NULL, and a converter only
         // runs for a non-NULL value.
-        var provided = Provided(column, ordinal);
-
-        var value = column.ReadValue(provided, table);
+        var value = ValueOf(column, ordinal, table);
 
         // An explicit default(T?): a bare `default` would take the type of the other branch, so
         // a NULL DateTimeOffset? column would become 0001-01-01 instead of null.
@@ -53,6 +51,14 @@ internal static class ColumnReadExpression
             ? $"{ReaderParameter}.IsDBNull({ordinal}) ? throw {NullColumnError(column, table)} : {value}"
             : value;
     }
+
+    /// <summary>
+    /// The value of a column that is known not to be NULL, read through the ordinal local
+    /// <paramref name="ordinal"/> and converted. Converters never receive NULL: the caller decides
+    /// NULL before it reads.
+    /// </summary>
+    public static string ValueOf(MappedColumn column, string ordinal, string table) =>
+        column.ReadValue(Provided(column, ordinal), table);
 
     /// <summary>The provider value: a typed getter never boxes, whatever the provider.</summary>
     private static string Provided(MappedColumn column, string ordinal) =>

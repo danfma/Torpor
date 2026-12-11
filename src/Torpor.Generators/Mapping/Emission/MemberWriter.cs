@@ -8,10 +8,10 @@ internal static class MemberWriter
     public static IMemberWriter For(MemberMap member, EntityMap map) =>
         member.Kind switch
         {
-            MemberKind.Component => new ComponentMemberWriter(member),
+            MemberKind.Component or MemberKind.ComponentId => new ComponentMemberWriter(member),
             MemberKind.Reference => new ReferenceMemberWriter(
                 member,
-                map.EntityType,
+                map,
                 ProbesItsType(member, map)
             ),
             _ => new ScalarMemberWriter(member),

@@ -58,11 +58,17 @@ internal sealed record EntityMap(
     public MemberMap Identity => Members.First(member => member.IsIdentity);
 
     /// <summary>Whether a public repository may expose the mapped identifier's value type.</summary>
-    public bool IdentifierIsPublic => Identity.Columns[0].ValueIsPublic;
+    public bool IdentifierIsPublic =>
+        Identity.IsComponent
+            ? Identity.TypeIsPublic && Identity.Columns.All(column => column.ValueIsPublic)
+            : Identity.Columns[0].ValueIsPublic;
 
     /// <summary>Whether the generated columns class may expose every mapped value type.</summary>
     public bool CriteriaIsPublic =>
-        MappingIsPublic && EntityIsPublic && Columns.All(column => column.ValueIsPublic);
+        MappingIsPublic
+        && EntityIsPublic
+        && IdentifierIsPublic
+        && Columns.All(column => column.ValueIsPublic);
 
     /// <summary>Whether the generated associations class may expose every collection's child type.</summary>
     public bool AssociationsArePublic =>
@@ -107,13 +113,16 @@ internal sealed record EntityMap(
             EntityDisplayName,
             IdIdentity,
             Identity.Columns[0],
+            Identity.Columns,
             new TargetIdAccessor(Identity.DeclaringType, Identity.FieldName, Identity.FieldType),
             EquatableArray.From(References.Select(member => member.Reference!.TargetIdentity)),
             EquatableArray.From(
                 References.Select(member => new BackReferenceTarget(
                     member.FieldName,
                     member.Reference!.TargetIdentity,
-                    member.Columns[0].ColumnName,
+                    member.Reference.IsComposite
+                        ? member.Reference.KeyColumns
+                        : EquatableArray.From([member.Columns[0].ColumnName]),
                     member.Reference.IsKeyOnly,
                     member.Reference.TargetType,
                     member.Reference.IdType,
@@ -131,7 +140,28 @@ internal sealed record EntityMap(
                     .Where(collection => collection.IsKeyOwning)
                     .Select(collection => collection.ChildIdentity)
             ),
-            QualifiedPersistenceType
+            QualifiedPersistenceType,
+            LentColumns,
+            UnlentColumns,
+            Identity.FieldTypeDisplay
+        );
+
+    /// <summary>
+    /// The columns a key-owning collection's composite key may share with this entity as its child
+    /// (ADR-0026, Decision 4): the leaves of its key, the one member that lends its columns.
+    /// </summary>
+    private EquatableArray<MappedColumn> LentColumns =>
+        EquatableArray.From(
+            Members.Where(member => member.LendsItsColumns).SelectMany(member => member.Columns)
+        );
+
+    /// <summary>The columns of this entity's members that a composite key could name but may not share (TORP0117).</summary>
+    private EquatableArray<string> UnlentColumns =>
+        EquatableArray.From(
+            Members
+                .Where(member => member.RefusesToLend)
+                .SelectMany(member => member.Columns)
+                .Select(column => column.ColumnName)
         );
 
     /// <summary>What the per-assembly registry needs to register this mapping.</summary>
@@ -241,6 +271,7 @@ internal enum MemberKind
     GeneratedVersion,
     Tenant,
     Component,
+    ComponentId,
     Reference,
 }
 
@@ -259,11 +290,12 @@ internal sealed record MemberMap(
     string FieldTypeDisplay,
     EquatableArray<MappedColumn> Columns,
     bool IsProviderType = false,
-    ReferenceMap? Reference = null
+    ReferenceMap? Reference = null,
+    bool TypeIsPublic = true
 )
 {
     /// <summary>The identifier is never compared for dirty checking.</summary>
-    public bool IsIdentity => Kind == MemberKind.Id;
+    public bool IsIdentity => Kind is MemberKind.Id or MemberKind.ComponentId;
 
     /// <summary>A counter or a database-generated version (ADR-0010, ADR-0016).</summary>
     public bool IsVersion => Kind is MemberKind.Version or MemberKind.GeneratedVersion;
@@ -273,9 +305,22 @@ internal sealed record MemberMap(
 
     public bool IsTenant => Kind == MemberKind.Tenant;
 
-    public bool IsComponent => Kind == MemberKind.Component;
+    public bool IsComponent => Kind is MemberKind.Component or MemberKind.ComponentId;
 
     public bool IsReference => Kind == MemberKind.Reference;
+
+    /// <summary>
+    /// Whether a composite reference or a key-owning collection's composite key may share this
+    /// member's columns (ADR-0026, Decision 3): it writes them, and the other only reads them. The one
+    /// rule of sharing: only the entity's own key lends, because a key never changes while tracked,
+    /// so no UPDATE can write the shared column without the key that reads it (coordinator decision,
+    /// 2026-12-11). A plain field or a version would (TORP0117); the tenant of column isolation and
+    /// a reference lend nothing (TORP0006).
+    /// </summary>
+    public bool LendsItsColumns => IsIdentity;
+
+    /// <summary>A member whose column a composite key could name but may not share (TORP0117): a plain field, a component or a version.</summary>
+    public bool RefusesToLend => !IsIdentity && !IsReference && !IsTenant;
 
     public string AccessorName => Name;
 
@@ -291,7 +336,7 @@ internal sealed record MemberMap(
     public IEnumerable<string> AccessorNames =>
         ComponentAccessorNames.Concat(ReferenceAccessorNames).Prepend(AccessorName);
 
-    /// <summary>The accessors of a reference: its written key, its target's identifier and the constructor of a probe target.</summary>
+    /// <summary>The accessors of a reference: its written key, its target's identifier and the constructor of a probe target, then those of a composite key's leaves.</summary>
     public IEnumerable<string> ReferenceAccessorNames =>
         IsReference
             ?
@@ -300,7 +345,29 @@ internal sealed record MemberMap(
                 Name + GeneratedCodeNames.ReferenceTargetId,
                 Name + GeneratedCodeNames.ReferenceReadKey,
                 Name + GeneratedCodeNames.ReferenceWriteTarget,
+                .. CompositeAccessorNames,
             ]
+            : [];
+
+    /// <summary>
+    /// The accessors of a composite reference's leaves (ADR-0026), known once the resolution named the
+    /// leaves after the target's key: one per leaf, the written reader of each own leaf, and the
+    /// checked written key when a leaf is shared. Empty before the resolution and for other members.
+    /// </summary>
+    public IEnumerable<string> CompositeAccessorNames =>
+        Reference is { IsComposite: true } reference
+            ? reference
+                .Leaves.Select(leaf => Name + leaf.Name)
+                .Concat(
+                    reference
+                        .Leaves.Where(leaf => !leaf.IsShared)
+                        .Select(leaf => Name + leaf.Name + GeneratedCodeNames.ReferenceWrittenLeaf)
+                )
+                .Concat(
+                    reference.Leaves.Any(leaf => leaf.IsShared)
+                        ? [Name + GeneratedCodeNames.ReferenceWrittenKey]
+                        : []
+                )
             : [];
 
     /// <summary>The accessors of a component's fields (<c>TotalAmount</c>); empty for other members.</summary>
@@ -316,7 +383,9 @@ internal sealed record MemberMap(
 
     /// <summary>The descriptor name, based on the mapped field rather than its SQL column.</summary>
     public string CriteriaNameOf(MappedColumn column) =>
-        IsComponent ? AccessorOf(column) : Name + (IsReference ? "Id" : "");
+        IsComponent || Reference is { IsComposite: true }
+            ? AccessorOf(column)
+            : Name + (IsReference ? "Id" : "");
 
     /// <summary>How a component field is named in <c>Verify()</c> messages.</summary>
     public string DescriptionOf(MappedColumn column) => $"{FieldTypeDisplay}.{column.Description}";
@@ -350,8 +419,22 @@ internal sealed record ReferenceMap(
     ReferenceStates? States = null,
     TargetIdAccessor? TargetId = null,
     MemberMap? TargetTenant = null,
-    string? TargetPersistence = null
-);
+    string? TargetPersistence = null,
+    EquatableArray<string> KeyColumns = default,
+    EquatableArray<string> SharedColumns = default,
+    EquatableArray<ReferenceLeaf> Leaves = default
+)
+{
+    /// <summary>Whether the reference names several foreign key columns, one per leaf of a composite key (ADR-0026).</summary>
+    public bool IsComposite => KeyColumns.Count > 1;
+}
+
+/// <summary>
+/// One leaf of a composite reference's key (ADR-0026): the target's leaf name, the column that holds
+/// it, typed as the target's leaf, and whether another member of the entity writes that column
+/// (shared), so the reference only reads it.
+/// </summary>
+internal sealed record ReferenceLeaf(string Name, MappedColumn Column, bool IsShared);
 
 /// <summary>
 /// The domain's reference type closed over one association, as generated code names it (ADR-0022,
@@ -388,6 +471,7 @@ internal sealed record ReferenceTarget(
     string Display,
     string IdIdentity,
     MappedColumn IdColumn,
+    EquatableArray<MappedColumn> IdColumns,
     TargetIdAccessor IdAccessor,
     EquatableArray<string> References,
     EquatableArray<BackReferenceTarget> BackReferences,
@@ -395,18 +479,22 @@ internal sealed record ReferenceTarget(
     MemberMap? Tenant = null,
     EquatableArray<string> ColumnNames = default,
     EquatableArray<string> KeyedChildren = default,
-    string? Persistence = null
+    string? Persistence = null,
+    EquatableArray<MappedColumn> LentColumns = default,
+    EquatableArray<string> UnlentColumns = default,
+    string? IdDisplay = null
 );
 
 /// <summary>
 /// A <c>ManyToOne</c> of an entity as the collection of another entity sees it (ADR-0009): the field
-/// the collection's <c>Inverse</c> names, the entity it points to, the foreign key column and the
-/// reference type of the field and its states, which the owner's persistence reads the key through.
+/// the collection's <c>Inverse</c> names, the entity it points to, the foreign key columns in the
+/// key's leaf order (ADR-0026) and the reference type of the field and its states, which the owner's
+/// persistence reads the key through.
 /// </summary>
 internal sealed record BackReferenceTarget(
     string FieldName,
     string TargetIdentity,
-    string ColumnName,
+    EquatableArray<string> ColumnNames,
     bool IsKeyOnly,
     string TargetType,
     string IdType,
@@ -421,7 +509,7 @@ internal sealed record BackReferenceTarget(
 /// and the child's field named by <c>Inverse</c>, and the cascade as the integer of the flags.
 /// <see cref="Index"/> is the position among the mapping's collections in declaration order, the one
 /// place that order lives (edge, loader and cascade call all follow it). The resolver completes
-/// <see cref="InverseColumn"/> and <see cref="BackReference"/> from the child's mapping.
+/// <see cref="InverseColumns"/> and <see cref="BackReference"/> from the child's mapping.
 /// </summary>
 internal sealed record CollectionMap(
     int Index,
@@ -434,16 +522,16 @@ internal sealed record CollectionMap(
     int Cascade,
     SourceSpan? Call,
     int BatchSize = 1,
-    string? InverseColumn = null,
+    EquatableArray<string> InverseColumns = default,
     ReferenceStates? BackReference = null,
     string? BackReferenceKeyType = null,
     bool ChildIsPublic = true,
-    string? KeyColumn = null,
+    EquatableArray<string> KeyColumns = default,
     bool OptimisticLock = true
 )
 {
-    /// <summary>Whether the collection owns the key column (<c>.Key</c>, ADR-0019) instead of the child's <c>ManyToOne</c> (<c>.Inverse</c>).</summary>
-    public bool IsKeyOwning => KeyColumn is not null;
+    /// <summary>Whether the collection owns the key columns (<c>.Key</c>, ADR-0019) instead of the child's <c>ManyToOne</c> (<c>.Inverse</c>).</summary>
+    public bool IsKeyOwning => KeyColumns.Count > 0;
 
     /// <summary>
     /// Whether the collection owns its children: its cascade saves them with their owner, deletes
@@ -452,8 +540,8 @@ internal sealed record CollectionMap(
     /// </summary>
     public bool OwnsItsChildren => (Cascade & CascadeFlags.Owning) == CascadeFlags.Owning;
 
-    /// <summary>The child's column that holds the owner's key: the one declared by <c>.Key</c>, or the inverse reference's.</summary>
-    public string? ForeignKeyColumn => KeyColumn ?? InverseColumn;
+    /// <summary>The child's columns that hold the owner's key, in key order: the ones declared by <c>.Key</c>, or the inverse reference's.</summary>
+    public EquatableArray<string> ForeignKeyColumns => IsKeyOwning ? KeyColumns : InverseColumns;
 
     /// <summary>The accessors of a collection: its field, the child's key field and the reader of that key.</summary>
     public IEnumerable<string> AccessorNames =>

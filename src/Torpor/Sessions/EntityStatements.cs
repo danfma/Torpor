@@ -158,10 +158,10 @@ internal sealed class EntityStatements
         {
             var child = new EntityStatementSyntax(collections[index].Shape);
 
-            var column = collections[index].ForeignKeyColumn;
+            var key = collections[index].ForeignKey;
 
             selects[index] = _renderer.Render(
-                array ? child.SelectByColumnIn(column) : child.SelectByColumn(column)
+                array ? child.SelectByColumnsIn(key) : child.SelectByColumns(key)
             );
         }
 

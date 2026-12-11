@@ -483,6 +483,78 @@ internal static class MappingDiagnostics
         isEnabledByDefault: true
     );
 
+    public static readonly DiagnosticDescriptor InvalidComponentIdentifier = new(
+        "TORP0110",
+        "Invalid component identifier",
+        "Component identifier '{0}' must be a readonly non-nullable struct implementing IEquatable<T> for itself",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor NullableIdentifierLeaf = new(
+        "TORP0111",
+        "Nullable component identifier leaf",
+        "Component identifier leaf '{0}' must not be nullable",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor KeyColumnCountMismatch = new(
+        "TORP0112",
+        "Key column count differs from the key's leaves",
+        "'{0}' names {1} column(s) for a key of '{2}' that has {3} leaf(s); name one column per leaf",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor InvalidColumnList = new(
+        "TORP0113",
+        "Invalid composite column list",
+        "The columns of '{0}' must be one or more distinct non-empty compile-time string constants, written as arguments",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor SharedColumnTypeMismatch = new(
+        "TORP0114",
+        "Shared key column has another type than the key's leaf",
+        "The column '{0}' of '{1}' is shared with another member of the entity, but that member reads '{2}' and the key's leaf is '{3}'",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor EveryKeyColumnShared = new(
+        "TORP0115",
+        "Every key column is shared",
+        "Every column of '{0}' is mapped by another member, so it would write nothing; leave at least one column its own",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor ColumnAndColumns = new(
+        "TORP0116",
+        "Column and Columns together",
+        "The reference '{0}' names its foreign key with both Column and Columns; use Column for a key of one column, Columns for a composite key",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor SharedColumnNotAKeyLeaf = new(
+        "TORP0117",
+        "A shared column must be a key leaf",
+        "The column '{0}' of '{1}' is a column of {2}, which is not a leaf of the key; a composite reference or collection key shares a column only with a key leaf, because an update could change any other column alone",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
     public static readonly DiagnosticDescriptor UnsupportedJsonbStorage = new(
         "TORP0120",
         "The member cannot be stored as jsonb",

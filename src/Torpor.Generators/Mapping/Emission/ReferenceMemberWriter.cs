@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using Torpor.Generators.Emission;
 using static Torpor.Generators.Mapping.GeneratedCodeNames;
 
@@ -6,14 +7,14 @@ namespace Torpor.Generators.Mapping.Emission;
 
 /// <summary>
 /// A <c>ManyToOne</c> member (ADR-0008, ADR-0022): a field of the domain's own reference type, whose
-/// foreign key is one column. The field is written and read through <c>[UnsafeAccessor]</c> and the
+/// foreign key is one column, or one per leaf of a composite key (ADR-0026). The field is written and read through <c>[UnsafeAccessor]</c> and the
 /// reference type's public shape: its constructors take the two states, and <c>TryGetValue</c> reads
 /// them. Generated code never matches with <c>switch</c>, reads <c>Value</c> or calls a convenience
 /// member, so it needs no C# 15 and never boxes. No private member of the reference type is named.
 /// </summary>
 internal sealed class ReferenceMemberWriter(
     MemberMap member,
-    string entityType,
+    EntityMap map,
     bool probesReferenceType
 ) : IMemberWriter, IAssociationWriter
 {
@@ -52,8 +53,26 @@ internal sealed class ReferenceMemberWriter(
             $"The reference '{member.FieldName}' reached emission without its target's identifier: the ReferenceResolver completes it."
         );
 
+    /// <summary>Whether the reference shares a column with another member, whose value its key must hold.</summary>
+    private bool HasSharedLeaves => Reference.Leaves.Any(leaf => leaf.IsShared);
+
+    /// <summary>The accessor of the key the row writes: checked against the shared columns when there are any.</summary>
+    private string WrittenKeyName => HasSharedLeaves ? $"{Name}{ReferenceWrittenKey}" : KeyName;
+
+    /// <summary>The leaves the reference writes itself, in key order: the ones no other member maps.</summary>
+    private IEnumerable<ReferenceLeaf> OwnLeaves => Reference.Leaves.Where(leaf => !leaf.IsShared);
+
+    public int Index => Reference.Index;
+
     public void WriteHydration(CodeWriter code, int firstOrdinal, string table)
     {
+        if (Reference.IsComposite)
+        {
+            WriteCompositeHydration(code, firstOrdinal, table);
+
+            return;
+        }
+
         var value = ColumnReadExpression.WriteOrdinalAndRead(code, Column, firstOrdinal, table);
         var key = "key" + firstOrdinal;
 
@@ -96,25 +115,26 @@ internal sealed class ReferenceMemberWriter(
         code.Close();
     }
 
-    /// <summary>The key as the INSERT and the UPDATE write it: the nullable foreign key the state holds.</summary>
-    public IReadOnlyList<string> ColumnValues() => [$"{Accessor(ReferenceKey)}(entity)"];
+    /// <summary>
+    /// The key as the INSERT and the UPDATE write it: the nullable foreign key the state holds, or, for
+    /// a composite key, each leaf the reference writes itself, in key order.
+    /// </summary>
+    public IReadOnlyList<string> ColumnValues() =>
+        Reference.IsComposite
+            ? [.. OwnLeaves.Select(leaf => $"{Accessor(WrittenLeaf(leaf))}(entity)")]
+            : [$"{Accessor(ReferenceKey)}(entity)"];
 
     public string SnapshotValue() => $"{Accessor(ReferenceKey)}(entity)";
 
-    public int Index => Reference.Index;
-
     public string Edge() =>
         IsKeyOnly
-            ? $"{TorporRuntime.ManyToOneEdge}.KeyOnly(typeof({Reference.TargetType}), {GeneratedSyntax.Literal(Column.ColumnName)})"
+            ? $"{TorporRuntime.ManyToOneEdge}.KeyOnly(typeof({Reference.TargetType}), {KeyColumnsExpression()})"
             : FullEdge();
-
-    private string FullEdge() =>
-        $"{TorporRuntime.ManyToOneEdge}.Reference(typeof({Reference.TargetType}), {GeneratedSyntax.Literal(Column.ColumnName)}, "
-        + $"{TorporRuntime.ReferenceField}.For<{entityType}, {Reference.TargetType}, {Reference.IdType}>("
-        + $"{Accessor(ReferenceReadKey)}, {Accessor(ReferenceWriteTarget)}))";
 
     public void WriteVerification(CodeWriter code)
     {
+        WriteLeafVerification(code);
+
         if (IsKeyOnly)
         {
             var keyField = GeneratedSyntax.Literal(
@@ -160,6 +180,13 @@ internal sealed class ReferenceMemberWriter(
 
     public void WriteAccessors(CodeWriter code)
     {
+        WriteWrittenKeyAccessor(code);
+
+        foreach (var leaf in Reference.Leaves)
+        {
+            WriteLeafAccessors(code, leaf);
+        }
+
         if (IsKeyOnly)
         {
             WriteKeyOnlyAccessors(code);
@@ -223,21 +250,6 @@ internal sealed class ReferenceMemberWriter(
     }
 
     /// <summary>
-    /// The accessors of a key-only member: the field typed as the key, and its value as the key the
-    /// row writes. Nothing else: there is no reference type, target or state to reach.
-    /// </summary>
-    private void WriteKeyOnlyAccessors(CodeWriter code)
-    {
-        code.Line();
-        code.Line(GeneratedSyntax.FieldAccessorAttribute(member.FieldName));
-        code.Line($"public static extern ref {KeyFieldType} {Name}({Entity} entity);");
-        code.Line();
-        code.Line(
-            $"public static {member.FieldType} {KeyName}({Entity} entity) => {Name}(entity);"
-        );
-    }
-
-    /// <summary>
     /// Checks a held target without loading anything. A target whose tenant is still unset is a new
     /// entity that was not admitted yet: an Add accepts it (<c>AcceptPendingTargets</c>), so the
     /// order of the Add calls does not matter, and every other check refuses it, so the flush
@@ -275,6 +287,21 @@ internal sealed class ReferenceMemberWriter(
         code.Close();
         code.Close();
         code.Close();
+    }
+
+    /// <summary>
+    /// The accessors of a key-only member: the field typed as the key, and its value as the key the
+    /// row writes. Nothing else: there is no reference type, target or state to reach.
+    /// </summary>
+    private void WriteKeyOnlyAccessors(CodeWriter code)
+    {
+        code.Line();
+        code.Line(GeneratedSyntax.FieldAccessorAttribute(member.FieldName));
+        code.Line($"public static extern ref {KeyFieldType} {Name}({Entity} entity);");
+        code.Line();
+        code.Line(
+            $"public static {member.FieldType} {KeyName}({Entity} entity) => {Name}(entity);"
+        );
     }
 
     /// <summary>
@@ -409,6 +436,247 @@ internal sealed class ReferenceMemberWriter(
         return Column.Conversion is { } conversion
             ? $"{FromProvider}<{conversion.Converter}, {conversion.Domain}, {conversion.Provider}>({sample})"
             : sample;
+    }
+
+    /// <summary>
+    /// The key as the INSERT and the UPDATE write it, when a leaf of it is in a column another member
+    /// writes (ADR-0026, Decision 3). The row holds that member's value there, so a key whose leaf holds
+    /// another value would point the row at another row of the target, the one of the same local key
+    /// in another tenant: the write is refused before it is bound. Values are compared as the columns
+    /// store them, so the two members may use different domain types for one provider type.
+    /// </summary>
+    private void WriteWrittenKeyAccessor(CodeWriter code)
+    {
+        if (!HasSharedLeaves)
+        {
+            return;
+        }
+
+        code.Line();
+        code.Open($"public static {member.FieldType} {Name}{ReferenceWrittenKey}({Entity} entity)");
+        code.Line($"var key = {KeyName}(entity);");
+        code.Line();
+        code.Open("if (key is { } present)");
+
+        foreach (var leaf in Reference.Leaves.Where(leaf => leaf.IsShared))
+        {
+            WriteSharedLeafCheck(code, leaf);
+        }
+
+        code.Close();
+        code.Line();
+        code.Line("return key;");
+        code.Close();
+    }
+
+    private void WriteSharedLeafCheck(CodeWriter code, ReferenceLeaf leaf)
+    {
+        var owner = SharedOwner(leaf.Column.ColumnName);
+        var ownerValue = MemberWriter.For(owner.Member, map).ColumnValues()[
+            owner.Member.Columns.ToList().IndexOf(owner.Column)
+        ];
+        var leafValue = leaf.Column.ToProviderValue($"{Accessor(LeafAccessor(leaf))}(ref present)");
+        var comparer = $"{GeneratedSyntax.EqualityComparer}<{leaf.Column.ProviderType}>.Default";
+
+        // The lender is a key leaf, which is never NULL (TORP0111).
+        var differs =
+            $"!{comparer}.Equals({leafValue}, {owner.Column.ToProviderValue(ownerValue)})";
+
+        var message =
+            $"{GeneratedSyntax.Literal($"The reference '{member.FieldName}' of ")} + typeof({Entity}) + "
+            + $"{GeneratedSyntax.Literal(" holds the key ")} + present + "
+            + GeneratedSyntax.Literal(
+                $", but its column '{leaf.Column.ColumnName}' is written by {owner.Column.Description} with another value: the row would reference the {Reference.TargetDisplay} of another key. A column the key shares with another member holds one value (ADR-0026)."
+            );
+
+        code.Open($"if ({differs})");
+        code.Line($"throw new {GeneratedSyntax.InvalidOperationException}({message});");
+        code.Close();
+    }
+
+    /// <summary>The edge's columns: one literal for an ordinary key, so its edge reads as before.</summary>
+    private string KeyColumnsExpression() =>
+        Reference.IsComposite
+            ? $"{TorporRuntime.KeyColumns}.Of({string.Join(", ", Reference.KeyColumns.Select(GeneratedSyntax.Literal))})"
+            : GeneratedSyntax.Literal(Column.ColumnName);
+
+    private string FullEdge() =>
+        $"{TorporRuntime.ManyToOneEdge}.Reference(typeof({Reference.TargetType}), {KeyColumnsExpression()}, "
+        + $"{TorporRuntime.ReferenceField}.For<{map.EntityType}, {Reference.TargetType}, {Reference.IdType}>("
+        + $"{Accessor(ReferenceReadKey)}, {Accessor(ReferenceWriteTarget)}))";
+
+    private static string LeafAccessor(ReferenceLeaf leaf) => leaf.Name;
+
+    private static string WrittenLeaf(ReferenceLeaf leaf) => leaf.Name + ReferenceWrittenLeaf;
+
+    /// <summary>One probe per leaf field of a composite key, so a mismatch names the leaf.</summary>
+    private void WriteLeafVerification(CodeWriter code)
+    {
+        foreach (var leaf in Reference.Leaves)
+        {
+            var description = GeneratedSyntax.Literal(
+                $"{leaf.Column.Description} of {Reference.IdDisplay}, a key leaf of {member.Description}"
+            );
+
+            var probe =
+                $"static () => {{ var probe = default({Reference.IdType}); "
+                + $"_ = {Accessor(LeafAccessor(leaf))}(ref probe); }}";
+
+            code.Line($"{ProbeField}(problems, {description}, {probe});");
+        }
+    }
+
+    /// <summary>
+    /// A composite key (ADR-0026): the leaves the reference owns are read from its own columns and
+    /// the shared ones from the column of the member that maps them, then assembled into the key
+    /// through the struct's field accessors. A nullable reference is absent when every own column is
+    /// NULL; some NULL is a mapping the data contradicts.
+    /// </summary>
+    private void WriteCompositeHydration(CodeWriter code, int firstOrdinal, string table)
+    {
+        var own = 0;
+        var ordinals = new List<(ReferenceLeaf Leaf, string Local, int Ordinal)>();
+
+        foreach (var leaf in Reference.Leaves)
+        {
+            var ordinal = leaf.IsShared
+                ? SharedOrdinal(leaf.Column.ColumnName)
+                : firstOrdinal + own++;
+
+            ordinals.Add((leaf, Name + "Column" + leaf.Name, ordinal));
+        }
+
+        var key = Name + "Key";
+
+        code.Open("");
+
+        foreach (var (_, local, ordinal) in ordinals)
+        {
+            code.Line($"var {local} = {ColumnsParameter}[{ordinal}];");
+        }
+
+        if (Reference.IsNullable)
+        {
+            WriteNullableCompositeHydration(code, ordinals, key, table);
+        }
+        else
+        {
+            WriteCompositeKeyAssembly(code, ordinals, key, table);
+        }
+
+        code.Close();
+    }
+
+    private void WriteNullableCompositeHydration(
+        CodeWriter code,
+        List<(ReferenceLeaf Leaf, string Local, int Ordinal)> ordinals,
+        string key,
+        string table
+    )
+    {
+        var own = ordinals.Where(item => !item.Leaf.IsShared).ToList();
+        var nulls = Name + "Nulls";
+
+        code.Line(
+            $"var {nulls} = {string.Join(" + ", own.Select(item => $"({ReaderParameter}.IsDBNull({item.Local}) ? 1 : 0)"))};"
+        );
+
+        code.Open($"if ({nulls} != {own.Count})");
+        code.Open($"if ({nulls} != 0)");
+
+        var message = GeneratedSyntax.Literal(
+            $"Some of the columns {string.Join(", ", own.Select(item => item.Leaf.Column.ColumnName))} of {table} are NULL and some are not, but they are the one key of the reference {member.FieldName}"
+        );
+
+        code.Line($"throw new {GeneratedSyntax.InvalidOperationException}({message});");
+        code.Close();
+        code.Line();
+        WriteCompositeKeyAssembly(code, ordinals, key, table);
+        code.Close();
+    }
+
+    private void WriteCompositeKeyAssembly(
+        CodeWriter code,
+        List<(ReferenceLeaf Leaf, string Local, int Ordinal)> ordinals,
+        string key,
+        string table
+    )
+    {
+        code.Line($"var {key} = default({Reference.IdType});");
+
+        foreach (var (leaf, local, _) in ordinals)
+        {
+            var value = ColumnReadExpression.ValueOf(leaf.Column, local, table);
+
+            code.Line($"{Accessor(LeafAccessor(leaf))}(ref {key}) = {value};");
+        }
+
+        if (IsKeyOnly)
+        {
+            code.Line($"{Accessor()}(entity) = {key};");
+        }
+        else
+        {
+            WriteKeyAssignment(code, key);
+        }
+    }
+
+    /// <summary>The shape ordinal of the column that another member of the entity maps, which a shared leaf is read from.</summary>
+    private int SharedOrdinal(string columnName) => SharedOwner(columnName).Ordinal;
+
+    /// <summary>The column of another member of the entity that a shared leaf is in: that member writes it.</summary>
+    private PhysicalColumn SharedOwner(string columnName) =>
+        map.PhysicalColumns.First(physical =>
+            physical.Member.LendsItsColumns && physical.Column.ColumnName == columnName
+        );
+
+    /// <summary>
+    /// The accessor of a leaf of the key struct, and the reader of the one the reference writes: the
+    /// leaf of the key as it is written, which a reference that was never set cannot give.
+    /// </summary>
+    private void WriteLeafAccessors(CodeWriter code, ReferenceLeaf leaf)
+    {
+        var field = leaf.Column;
+        var accessor = $"{Name}{LeafAccessor(leaf)}";
+
+        code.Line();
+        code.Line(GeneratedSyntax.FieldAccessorAttribute(field.FieldName));
+        code.Line(
+            $"public static extern ref {field.FieldType} {accessor}(ref {Reference.IdType} key);"
+        );
+
+        if (leaf.IsShared)
+        {
+            return;
+        }
+
+        var written = $"{Name}{WrittenLeaf(leaf)}";
+        var type = Reference.IsNullable ? field.FieldType + "?" : field.FieldType;
+        var absent = GeneratedSyntax.Literal(
+            $"Column {field.ColumnName} of {map.Table.Display} cannot be written: the reference {member.FieldName} is not set but not nullable"
+        );
+
+        code.Line();
+        code.Open($"public static {type} {written}({Entity} entity)");
+        code.Line($"var key = {WrittenKeyName}(entity);");
+        code.Line();
+
+        if (Reference.IsNullable)
+        {
+            // An explicit default(T?): a bare default would take the type of the other branch, so
+            // an absent Guid key would be written as the empty Guid instead of NULL.
+            code.Line($"return key is {{ }} present ? {accessor}(ref present) : default({type});");
+        }
+        else
+        {
+            code.Open("if (key is not { } present)");
+            code.Line($"throw new {GeneratedSyntax.InvalidOperationException}({absent});");
+            code.Close();
+            code.Line();
+            code.Line($"return {accessor}(ref present);");
+        }
+
+        code.Close();
     }
 
     private string Accessor(string suffix = "", bool qualified = true) =>

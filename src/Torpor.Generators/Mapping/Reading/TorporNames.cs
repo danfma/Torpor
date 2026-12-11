@@ -25,6 +25,8 @@ internal static class TorporNames
 
     public const string Component = "Component";
 
+    public const string ComponentAsId = "ComponentAsId";
+
     public const string ManyToOne = "ManyToOne";
 
     public const string OneToMany = "OneToMany";
@@ -45,6 +47,9 @@ internal static class TorporNames
     public const string OptimisticLock = "OptimisticLock";
 
     public const string Column = "Column";
+
+    /// <summary>The composite spelling of <c>Column</c>, for a reference to a composite key (ADR-0026).</summary>
+    public const string Columns = "Columns";
 
     public const string ConvertedBy = "ConvertedBy";
 

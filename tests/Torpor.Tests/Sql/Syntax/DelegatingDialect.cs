@@ -107,6 +107,9 @@ internal class DelegatingDialect : ISqlDialect
     public virtual void Write(InArrayPredicate expression, SqlTextWriter writer) =>
         Inner.Write(expression, writer);
 
+    public virtual void Write(InKeysPredicate expression, SqlTextWriter writer) =>
+        Inner.Write(expression, writer);
+
     public virtual void Write(AscendingOrder order, SqlTextWriter writer) =>
         Inner.Write(order, writer);
 

@@ -69,7 +69,11 @@ public sealed class EntityStatementSyntaxTests
     {
         await Assert
             .That(
-                Renderer.Render(new EntityStatementSyntax(OrderLines).SelectByColumnIn("order_id"))
+                Renderer.Render(
+                    new EntityStatementSyntax(OrderLines).SelectByColumnsIn(
+                        KeyColumns.Of("order_id")
+                    )
+                )
             )
             .IsEqualTo(
                 "SELECT \"line\", \"qty\", \"order_id\" FROM \"order_lines\" WHERE \"order_id\" = ANY($1)"

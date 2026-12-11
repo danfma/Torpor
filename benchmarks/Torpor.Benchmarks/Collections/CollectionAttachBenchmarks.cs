@@ -93,7 +93,7 @@ public class CollectionAttachBenchmarks : IDisposable
             order.Shape,
             PostgreSqlDialect.Instance,
             PlaceholderStyle.Positional,
-            [new ChildSelection(lines.Shape, order.Associations.OneToMany[0].ForeignKeyColumn)]
+            [new ChildSelection(lines.Shape, order.Associations.OneToMany[0].ForeignKey)]
         );
 
         return AssociationLoaders.For(

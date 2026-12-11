@@ -113,6 +113,24 @@ public sealed class KeyCollectorTests
     }
 
     [Test]
+    public async Task AKeyWhoseSecondValueIsOfAnotherTypeIsDroppedWhole()
+    {
+        var binder = new RecordingBinder();
+        var collector = new KeyCollector(binder);
+        var sink = collector.Sink();
+
+        sink.Add(First);
+
+        await Assert.That(() => sink.Add(5)).Throws<InvalidOperationException>();
+
+        BindKey(collector, Second);
+        collector.BindArray(new InertParameters());
+
+        await Assert.That(collector.Count).IsEqualTo(1);
+        await Assert.That(binder.Calls[0]).IsEqualTo($"AddArray<Guid>({Second})");
+    }
+
+    [Test]
     public async Task UsesTheRealBindersPlaceholders()
     {
         var binder = new RecordingBinder();

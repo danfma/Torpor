@@ -75,7 +75,7 @@ public sealed class OwnerKeyStatementsTests
             EntityShape.Create(TableName.From("invoices"), ["id"], ["id"]),
             PostgreSqlDialect.Instance,
             PlaceholderStyle.Positional,
-            [new ChildSelection(Line.WithOwnerKey("invoice_id"), "invoice_id")]
+            [new ChildSelection(Line.WithOwnerKey("invoice_id"), KeyColumns.Of("invoice_id"))]
         );
 
         await Assert
@@ -110,10 +110,10 @@ public sealed class OwnerKeyStatementsTests
     {
         var shape = Line.WithOwnerKey("invoice_id");
 
-        await Assert.That(shape.OwnerKeyColumn).IsEqualTo("invoice_id");
+        await Assert.That(shape.OwnerKeyColumns).IsEqualTo(KeyColumns.Of("invoice_id"));
         await Assert.That(shape.ColumnCount).IsEqualTo(2);
         await Assert.That(shape.Columns.ToArray()).IsEquivalentTo(Line.Columns.ToArray());
-        await Assert.That(Line.OwnerKeyColumn).IsNull();
+        await Assert.That(Line.OwnerKeyColumns).IsNull();
     }
 
     [Test]
