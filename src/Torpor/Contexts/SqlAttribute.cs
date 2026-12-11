@@ -21,7 +21,7 @@ namespace Torpor.Contexts;
 /// </para>
 /// <para>
 /// <b>What the generator reads.</b> Placeholders and <c>:name</c> only, and it skips, unchanged,
-/// single-quoted strings, double-quoted identifiers, comments and dollar-quoted strings. It never
+/// single-quoted strings, double-quoted identifiers, comments and dollar-quoted strings (PostgreSQL's lexical rules, including <c>E'...'</c>); one that is never closed is an error. A <c>:</c> starts a parameter when a letter or <c>_</c> follows and no <c>:</c> precedes, so <c>::</c> stays a cast, but <c>a[lo:hi]</c> reads <c>:hi</c> as a parameter: write a slice over names with a space, <c>a[lo : hi]</c>. It never
 /// parses SQL, validates the statement or its result, adds no tenant predicate, lock, ordering or
 /// paging, and does not rewrite: a statement the database rejects fails when it first runs.
 /// </para>

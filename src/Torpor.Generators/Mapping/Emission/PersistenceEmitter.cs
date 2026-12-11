@@ -338,19 +338,32 @@ internal sealed class PersistenceEmitter
 
     /// <summary>
     /// Overwrites a tracked entity with the current row (ADR-0023, Amendment 2): every member but
-    /// the key, written as hydration writes them. Collections are not part of a row and stay as
-    /// they are.
+    /// the key. The row is hydrated into a new instance first, and only then are its members copied
+    /// over the tracked one, so a converter that throws, or a NULL in a column that cannot hold it,
+    /// leaves the tracked entity as it was. Collections are not part of a row and stay as they are.
     /// </summary>
     private void WriteRefresh()
     {
+        var members = _members.Where(member => !member.Map.IsIdentity).ToList();
+
         _code.Line(InheritDoc);
+
         _code.Open(
-            $"static void {Contract}.Refresh<TColumns>({_map.EntityType} entity, {ColumnMapParameters})"
+            $"static void {Contract}.Refresh<TColumns>({_map.EntityType} target, {ColumnMapParameters})"
         );
 
-        foreach (var member in _members.Where(member => !member.Map.IsIdentity))
+        _code.Line($"var entity = {AccessorsClass}.{Instantiate}();");
+
+        foreach (var member in members)
         {
-            member.Writer.WriteRefresh(_code, member.FirstOrdinal, _map.Table.Display);
+            member.Writer.WriteHydration(_code, member.FirstOrdinal, _map.Table.Display);
+        }
+
+        _code.Line();
+
+        foreach (var member in members)
+        {
+            member.Writer.WriteCopyTo(_code, "target");
         }
 
         _code.Close();

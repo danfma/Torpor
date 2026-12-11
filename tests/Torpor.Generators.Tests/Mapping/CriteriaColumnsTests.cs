@@ -101,6 +101,32 @@ public sealed class CriteriaColumnsTests
     }
 
     [Test]
+    [Arguments("_table", "Table")]
+    [Arguments("_all", "All")]
+    public async Task AReservedColumnMemberNamesTheGeneratedMemberAndTheWayOut(
+        string field,
+        string name
+    )
+    {
+        var source = Source.Replace("_name", field, StringComparison.Ordinal);
+
+        var driver = GeneratorHarness
+            .Driver()
+            .RunGenerators(GeneratorHarness.CompilationWithDomainSources(source));
+
+        var message = driver
+            .GetRunResult()
+            .Diagnostics.Single(d => d.Id == "TORP0040")
+            .GetMessage(System.Globalization.CultureInfo.InvariantCulture);
+
+        await Assert
+            .That(message)
+            .IsEqualTo(
+                $"Generated column member '{name}' for '{field}' conflicts with the generated member '{name}' of WidgetColumns; rename the member (or its mapping field) so its name is not '{name}'"
+            );
+    }
+
+    [Test]
     public async Task InternalEntityMakesContainerInternal()
     {
         var source = Source

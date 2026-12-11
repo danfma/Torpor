@@ -31,8 +31,10 @@ internal sealed class ComponentMemberWriter(MemberMap member) : IMemberWriter
         code.Line($"{AccessorsClass}.{member.AccessorName}(entity) = {Local};");
     }
 
-    public void WriteRefresh(CodeWriter code, int firstOrdinal, string table) =>
-        WriteHydration(code, firstOrdinal, table);
+    public void WriteCopyTo(CodeWriter code, string target) =>
+        code.Line(
+            $"{AccessorsClass}.{member.AccessorName}({target}) = {AccessorsClass}.{member.AccessorName}(entity);"
+        );
 
     /// <summary>
     /// Each field is read through a <c>ref</c> to the entity's struct field, so binding copies

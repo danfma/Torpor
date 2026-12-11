@@ -456,6 +456,55 @@ public sealed class NativeSqlRefreshTests
         await Assert.That(loaded.Version).IsEqualTo(4);
     }
 
+    /// <summary>
+    /// A full refresh is atomic per row: every column is read before any member is written, so a NULL
+    /// in a non-nullable column leaves the entity as it was and nothing of the row reaches the next flush.
+    /// </summary>
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AFullRefreshOfARowThatFailsMidRowChangesNothing(SessionApi api)
+    {
+        var scenario = new SessionScenario();
+        await using var session = scenario.Factory.OpenSession();
+        session.FlushMode = FlushMode.Manual;
+
+        var loaded = await Load(scenario, session, api, notes: "stored");
+        var number = loaded.Number;
+
+        // The number comes first and is fine; the status after it is NULL, which Order cannot hold.
+        scenario.Database.ReturnsRow([
+            .. Row(First, "native", version: 4)
+                .Select(column =>
+                    column.Name switch
+                    {
+                        "number" => ("number", (object?)"2026-0099"),
+                        "status" => ("status", null),
+                        _ => column,
+                    }
+                ),
+        ]);
+
+        await Assert
+            .That(async () =>
+                await session
+                    .CreateSQLQuery($"SELECT * FROM orders")
+                    .AddEntity<Order>(EntityRefresh.Full)
+                    .UniqueResult(api)
+            )
+            .ThrowsException();
+
+        await Assert.That(loaded.Number).IsEqualTo(number);
+        await Assert.That(loaded.Notes).IsEqualTo("stored");
+        await Assert.That(loaded.Version).IsEqualTo(3);
+
+        // The snapshot is the old one too: only the user's own change is pending.
+        loaded.Annotate("mine");
+        await session.Flush(api);
+
+        await Assert.That(scenario.Database.Commands[^1].Sql).IsEqualTo(UpdateOrderNotes);
+    }
+
     /// <summary>The same refresh inside a user transaction, where new rows are not staged.</summary>
     [Test]
     [Arguments(SessionApi.Sync)]

@@ -1855,7 +1855,9 @@ internal sealed class MappingReader
                     declaration.Identifier,
                     name,
                     source,
-                    names.TryGetValue(name, out var first) ? first : "generated column container"
+                    names.TryGetValue(name, out var first)
+                        ? $"'{first}'"
+                        : $"the generated member '{name}' of {map.CriteriaType}; rename the member (or its mapping field) so its name is not '{name}'"
                 );
             }
             else

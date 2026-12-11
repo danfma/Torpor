@@ -17,12 +17,13 @@ internal interface IMemberWriter
     void WriteHydration(CodeWriter code, int firstOrdinal, string table);
 
     /// <summary>
-    /// Writes the statements that overwrite the member of the local <c>entity</c>, which already
-    /// exists, with the current row's value (<c>EntityRefresh.Full</c>, ADR-0023, Amendment 2). It is
-    /// <see cref="WriteHydration"/> for a member whose state is only its columns; a reference also
-    /// forgets the target it had loaded.
+    /// Writes the statement that copies the member of the local <c>entity</c>, hydrated from the
+    /// current row, over the same member of <paramref name="target"/>, a tracked entity
+    /// (<c>EntityRefresh.Full</c>, ADR-0023, Amendment 2). The row is read into <c>entity</c> first, so
+    /// a failing read changes nothing of <paramref name="target"/>; a copy cannot fail. A reference
+    /// forgets the target it had loaded and keeps the session's loader.
     /// </summary>
-    void WriteRefresh(CodeWriter code, int firstOrdinal, string table);
+    void WriteCopyTo(CodeWriter code, string target);
 
     /// <summary>
     /// The expression of each column's current value, read from the local <c>entity</c>, in column

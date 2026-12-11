@@ -122,6 +122,11 @@ internal static class SqlQueryEmitter
         {
             SqlRefresh.Version => $"{ContextNames.EntityRefresh}.Version",
             SqlRefresh.Full => $"{ContextNames.EntityRefresh}.Full",
-            _ => $"{ContextNames.EntityRefresh}.None",
+            SqlRefresh.None => $"{ContextNames.EntityRefresh}.None",
+            _ => throw new System.ArgumentOutOfRangeException(
+                nameof(refresh),
+                refresh,
+                "A refused query has no plan, so no undefined refresh reaches the emitter."
+            ),
         };
 }

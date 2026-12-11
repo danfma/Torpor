@@ -61,35 +61,15 @@ internal sealed class ReferenceMemberWriter(MemberMap member) : IMemberWriter, I
         code.Close();
     }
 
-    /// <summary>
-    /// Writes the key again over a reference that is held already: the struct is reset, so a target
-    /// it had loaded is forgotten, and only the session's loader is kept.
-    /// </summary>
-    public void WriteRefresh(CodeWriter code, int firstOrdinal, string table)
+    public void WriteCopyTo(CodeWriter code, string target)
     {
-        var value = ColumnReadExpression.WriteOrdinalAndRead(code, Column, firstOrdinal, table);
-        var key = "key" + firstOrdinal;
-        var reference = "reference" + firstOrdinal;
-        var loader = "loader" + firstOrdinal;
+        var reference = "referenceOf" + Name;
+        var loader = "loaderOf" + Name;
 
-        code.Line($"var {key} = {value};");
-        code.Line($"ref var {reference} = ref {Accessor()}(entity);");
+        code.Line($"ref var {reference} = ref {Accessor()}({target});");
         code.Line($"var {loader} = {State(LazyRefState.Loader)}(ref {reference});");
-        code.Line($"{reference} = default;");
+        code.Line($"{reference} = {Accessor()}(entity);");
         code.Line($"{State(LazyRefState.Loader)}(ref {reference}) = {loader};");
-
-        if (!Reference.IsNullable)
-        {
-            WriteKeyValues(code, reference, key);
-
-            return;
-        }
-
-        var present = "present" + firstOrdinal;
-
-        code.Open($"if ({key} is {{ }} {present})");
-        WriteKeyValues(code, reference, present);
-        code.Close();
     }
 
     /// <summary>

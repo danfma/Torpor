@@ -99,6 +99,11 @@ public interface IEntityPersistence<TEntity, TId, TSnapshot>
     /// <param name="entity">The tracked entity.</param>
     /// <param name="reader">The reader positioned on the entity's row.</param>
     /// <param name="columns">Where each shape column is in the reader.</param>
+    /// <remarks>
+    /// Unlike its siblings <see cref="AdvanceVersion"/> and <see cref="AcceptGeneratedVersion"/>, which are
+    /// empty for an entity that has no such version, this member throws: asking an unversioned entity to
+    /// refresh its version is a mistake the session refuses earlier, and a silent no-op would hide it.
+    /// </remarks>
     /// <exception cref="InvalidOperationException">The entity has no version.</exception>
     static abstract void RefreshVersion<TColumns>(
         TEntity entity,

@@ -37,8 +37,9 @@ public enum EntityRefresh
     /// <summary>
     /// Only the instance's version takes the row's. A change pending in memory stays pending, and
     /// the flush checks it against the new version, so a native write of another member does not
-    /// make the flush fail and a native write of the same member is not overwritten silently by a
-    /// stale check. The entity must have a version column.
+    /// make the flush fail. It does not protect a member both sides changed: a pending change of
+    /// the same member is flushed over the native write, which only <see cref="Full"/> keeps. The
+    /// entity must have a version column.
     /// </summary>
     Version = 1,
 
