@@ -534,10 +534,20 @@ public interface ISession : IDisposable, IAsyncDisposable
     /// thread on I/O, which is the caller's explicit choice, never a getter's.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// A reference that holds no target or a loaded one is left alone. A key whose target the session
     /// tracks costs no statement. The call never flushes and is refused while a statement of the
     /// session reads. A key with no row visible to the session throws
     /// <see cref="ObjectNotFoundException"/> and leaves every field as it was.
+    /// </para>
+    /// <para>
+    /// A row is matched to the key that was asked for by .NET equality of the identifier the row
+    /// hydrates to. A key the database or a converter normalises (a <c>citext</c> column, a padded
+    /// <c>char(n)</c>, a converter that trims or lowercases) must come back identical, or the call
+    /// throws <see cref="ObjectNotFoundException"/> although the row exists. Outside an explicit
+    /// transaction a failed call tracks nothing; inside one, the other targets it read stay tracked
+    /// (as any read does), and still no field is written.
+    /// </para>
     /// </remarks>
     /// <typeparam name="TEntity">The entity that owns the association.</typeparam>
     /// <param name="owner">An entity this session tracks.</param>
@@ -545,7 +555,9 @@ public interface ISession : IDisposable, IAsyncDisposable
     /// <exception cref="ArgumentNullException"><paramref name="owner"/> or <paramref name="association"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentException">The owner is not tracked by this session, or the descriptor describes another entity.</exception>
     /// <exception cref="ObjectNotFoundException">A key has no row visible to the session, or its target is marked for deletion.</exception>
+    /// <exception cref="TenantMismatchException">The owner belongs to another tenant than the session's.</exception>
     /// <exception cref="InvalidOperationException">The session must be discarded, or a statement of it is reading.</exception>
+    /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
     void Initialize<TEntity>(TEntity owner, Association<TEntity> association)
         where TEntity : class;
 
@@ -554,7 +566,12 @@ public interface ISession : IDisposable, IAsyncDisposable
     /// <param name="owner">An entity this session tracks.</param>
     /// <param name="association">The generated descriptor.</param>
     /// <param name="cancellationToken">Cancels the operation.</param>
-    /// <returns>A task that completes when the field is written.</returns>
+    /// <returns>A task that completes when the field is written; a data error (a key with no row) faults it.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="owner"/> or <paramref name="association"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException">The owner is not tracked by this session, or the descriptor describes another entity.</exception>
+    /// <exception cref="TenantMismatchException">The owner belongs to another tenant than the session's.</exception>
+    /// <exception cref="InvalidOperationException">The session must be discarded, or a statement of it is reading.</exception>
+    /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
     ValueTask InitializeAsync<TEntity>(
         TEntity owner,
         Association<TEntity> association,
@@ -572,7 +589,11 @@ public interface ISession : IDisposable, IAsyncDisposable
     /// <param name="owners">Entities this session tracks.</param>
     /// <param name="association">The generated descriptor.</param>
     /// <exception cref="ArgumentNullException"><paramref name="owners"/> or <paramref name="association"/> is <see langword="null"/>.</exception>
-    /// <exception cref="ArgumentException">An owner is <see langword="null"/>, or not tracked by this session.</exception>
+    /// <exception cref="ArgumentException">An owner is <see langword="null"/>, not tracked by this session, or the descriptor describes another entity.</exception>
+    /// <exception cref="ObjectNotFoundException">A key has no row visible to the session, or its target is marked for deletion; the first missing key in the owners' order.</exception>
+    /// <exception cref="TenantMismatchException">An owner belongs to another tenant than the session's.</exception>
+    /// <exception cref="InvalidOperationException">The session must be discarded, or a statement of it is reading.</exception>
+    /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
     void Initialize<TEntity>(IEnumerable<TEntity> owners, Association<TEntity> association)
         where TEntity : class;
 
@@ -581,7 +602,12 @@ public interface ISession : IDisposable, IAsyncDisposable
     /// <param name="owners">Entities this session tracks.</param>
     /// <param name="association">The generated descriptor.</param>
     /// <param name="cancellationToken">Cancels the operation.</param>
-    /// <returns>A task that completes when every field is written.</returns>
+    /// <returns>A task that completes when every field is written; a data error (a key with no row) faults it.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="owners"/> or <paramref name="association"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException">An owner is <see langword="null"/>, not tracked by this session, or the descriptor describes another entity.</exception>
+    /// <exception cref="TenantMismatchException">An owner belongs to another tenant than the session's.</exception>
+    /// <exception cref="InvalidOperationException">The session must be discarded, or a statement of it is reading.</exception>
+    /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
     ValueTask InitializeAsync<TEntity>(
         IEnumerable<TEntity> owners,
         Association<TEntity> association,

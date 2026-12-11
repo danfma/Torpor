@@ -8,32 +8,44 @@ loaded. The working copy is the Ordering sample's kernel
 
 ## The type
 
-Keep these files in the domain's own kernel (about 60 lines). The generator recognizes the type by
+Keep these files in the domain's own kernel (about 60 lines of code). The generator recognizes the type by
 its **shape** (two public one-parameter constructors over a loaded and a key-only state, a
 `TryGetValue` for each, and `HasValue`); `[Union]` is optional and only gives the compiler an
 exhaustive `switch`. A startup probe in the generated `Verify()` checks that the type behaves as its
 shape says.
+
+One block per file, each compilable as it is.
+
+`IIdentified.cs`
 
 ```csharp
 namespace Ordering.Domain.Kernel;
 
 public interface IIdentified<out TId>
 {
-        TId Id { get; }
+    TId Id { get; }
 }
 ```
+
+`Loaded.cs`
 
 ```csharp
 namespace Ordering.Domain.Kernel;
 
 public readonly record struct Loaded<T>(T Target)
     where T : class;
+```
 
+`Unloaded.cs`
+
+```csharp
 namespace Ordering.Domain.Kernel;
 
 public readonly record struct Unloaded<TId>(TId Key)
     where TId : notnull;
 ```
+
+`Reference.cs`
 
 ```csharp
 using System;
@@ -50,7 +62,7 @@ public readonly struct Reference<T, TId> : IUnion
     private readonly TId _key;
     private readonly bool _hasKey;
 
-            public Reference(Loaded<T>? loaded)
+    public Reference(Loaded<T>? loaded)
     {
         if (loaded is { Target: null })
         {
@@ -61,7 +73,7 @@ public readonly struct Reference<T, TId> : IUnion
         _key = default!;
     }
 
-            public Reference(Unloaded<TId>? unloaded)
+    public Reference(Unloaded<TId>? unloaded)
     {
         if (!typeof(TId).IsValueType && unloaded is { Key: null })
         {
@@ -72,37 +84,37 @@ public readonly struct Reference<T, TId> : IUnion
         _hasKey = unloaded.HasValue;
     }
 
-        public object? Value =>
+    public object? Value =>
         _target is not null ? new Loaded<T>(_target)
         : _hasKey ? new Unloaded<TId>(_key)
         : null;
 
-        public bool HasValue => _target is not null || _hasKey;
+    public bool HasValue => _target is not null || _hasKey;
 
-        public bool IsLoaded => _target is not null;
+    public bool IsLoaded => _target is not null;
 
-        public T Target => _target ?? throw NotLoaded();
+    public T Target => _target ?? throw NotLoaded();
 
-        public T? TargetOrDefault => _target;
+    public T? TargetOrDefault => _target;
 
-        public TId Key =>
+    public TId Key =>
         _target is not null ? _target.Id
         : _hasKey ? _key
         : throw Empty();
 
-            public static implicit operator Reference<T, TId>(T? target) =>
+    public static implicit operator Reference<T, TId>(T? target) =>
         new(target is null ? null : new Loaded<T>(target));
 
-            public static implicit operator Reference<T, TId>(TId key) => new(new Unloaded<TId>(key));
+    public static implicit operator Reference<T, TId>(TId key) => new(new Unloaded<TId>(key));
 
-                public bool TryGetValue(out Loaded<T> value)
+    public bool TryGetValue(out Loaded<T> value)
     {
         value = new Loaded<T>(_target!);
 
         return _target is not null;
     }
 
-                public bool TryGetValue(out Unloaded<TId> value)
+    public bool TryGetValue(out Unloaded<TId> value)
     {
         value = new Unloaded<TId>(_key);
 
@@ -122,14 +134,12 @@ public readonly struct Reference<T, TId> : IUnion
 ```
 
 On **net10.0** the language's union types are not in the runtime: either declare the polyfill below
-and build with `LangVersion` `latest` (the repository does), or declare the same struct **without**
-`[Union]` and `IUnion` on C# 14, which loses the exhaustive `switch` and keeps the explicit state.
-Generated code uses only the constructors and `TryGetValue`, so it compiles with C# 14 either way.
+(`UnionPolyfill.cs`) and build with `LangVersion` `latest` (the repository does), or declare the same
+struct **without** `[Union]` and `IUnion` on C# 14, which loses the exhaustive `switch` and keeps the
+explicit state. Generated code uses only the constructors and `TryGetValue`, so it compiles with C# 14
+either way.
 
 ```csharp
-// C# 15 declares these in the runtime of net11.0; a net10.0 domain declares them itself (ADR-0022,
-// Decision 1). They are internal: the language finds them by name, and a consumer on net11.0
-// meets the runtime's own.
 namespace System.Runtime.CompilerServices;
 
 [AttributeUsage(AttributeTargets.Class | AttributeTargets.Struct, AllowMultiple = false)]
