@@ -54,6 +54,32 @@ public sealed class ReadOnlyTenantTests
     [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
+    public async Task IsDirtySkipsAReadOnlyEntryInItsOwnershipScanAndNotAWritableOne(SessionApi api)
+    {
+        var database = new BasketRows();
+        await using var session = database.Factory.OpenSession(TenantIdentifier.From(Tenant));
+
+        session.DefaultReadOnly = true;
+
+        var readOnly = await session.Get<TenantBasket, int>(api, 1);
+
+        session.DefaultReadOnly = false;
+
+        var writable = await session.Get<TenantBasket, int>(api, 2);
+
+        readOnly!.Tenant = Foreign;
+
+        await Assert.That(session.IsDirty()).IsFalse();
+
+        writable!.Tenant = Foreign;
+
+        await Assert.That(session.IsDirty()).IsTrue();
+        await Assert.That(database.Writes).IsEmpty();
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
     public async Task AReadOnlyEntryMarkedForDeletionIsStillVerified(SessionApi api)
     {
         var database = new BasketRows();

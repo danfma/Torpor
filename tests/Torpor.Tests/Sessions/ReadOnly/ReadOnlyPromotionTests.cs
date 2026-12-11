@@ -418,7 +418,10 @@ public sealed class ReadOnlyPromotionTests
         world.WithFolio(2, null);
         session.DefaultReadOnly = false;
 
-        await Assert.That(async () => await session.Query<Folio>().List(api)).Throws<Exception>();
+        await Assert
+            .That(async () => await session.Query<Folio>().List(api))
+            .ThrowsExactly<InvalidOperationException>()
+            .WithMessageContaining("Column title of folios is NULL");
         await Assert.That(session.IsReadOnly(folio!)).IsFalse();
     }
 

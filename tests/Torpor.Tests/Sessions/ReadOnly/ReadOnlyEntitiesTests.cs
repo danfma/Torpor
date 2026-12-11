@@ -143,7 +143,8 @@ public sealed class ReadOnlyEntitiesTests
             .WithMessageContaining("is not tracked by this session");
         await Assert
             .That(() => session.IsReadOnly(new Unmapped()))
-            .Throws<InvalidOperationException>();
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("has no mapping in this session factory");
         await Assert
             .That(() => session.SetReadOnly<Folio>(null!, true))
             .Throws<ArgumentNullException>();
