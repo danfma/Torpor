@@ -1,12 +1,15 @@
 using System;
 using System.Collections.Generic;
 using System.Data.Common;
+using System.Threading;
+using System.Threading.Tasks;
 using Torpor.Diagnostics;
 using Torpor.Sessions.Connections;
 using Torpor.Sessions.MultiTenancy;
 using Torpor.Sessions.Writes;
 using Torpor.Sql.Enums;
 using Torpor.Sql.Providers;
+using Torpor.Sql.Schema;
 
 namespace Torpor.Sessions;
 
@@ -68,6 +71,82 @@ public sealed class SessionFactory
     /// <exception cref="InvalidOperationException">Two columns declare one native type or constraint differently.</exception>
     public IReadOnlyList<EnumDdlStatement> EnumDdl() =>
         EnumDdlScript.For(_catalog.EnumColumns, Provider.Dialect);
+
+    /// <summary>
+    /// Compares the factory's mappings with its database (ADR-0029): every mapped table and
+    /// column, its type and nullability, the version columns (<c>xmin</c> included), the enum
+    /// types and check constraints of ADR-0021, and the columns no mapping writes that an insert
+    /// would need. It opens one connection from <see cref="Provider"/>, reads the catalog, and
+    /// sends nothing else; building the factory never does this.
+    /// </summary>
+    /// <remarks>Every failure, a refusal included, faults the returned task; none is thrown before it.</remarks>
+    /// <param name="cancellationToken">Cancels the catalog reads.</param>
+    /// <returns>A task that completes when the database matches.</returns>
+    /// <exception cref="SchemaValidationException">
+    /// The database does not match: <see cref="SchemaValidationException.Mismatches"/> lists every
+    /// mismatch found, not only the first.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// The provider has no <see cref="DatabaseProvider.SchemaReader"/>, or the factory routes each
+    /// tenant to its own database (<see cref="TenantIsolation.Database"/>): validate each route
+    /// with <see cref="ValidateSchemaAsync(TenantIdentifier, CancellationToken)"/> instead.
+    /// </exception>
+    public async Task ValidateSchemaAsync(CancellationToken cancellationToken = default) =>
+        await ValidateSchemaAsync(_opening.SchemaProvider(), cancellationToken)
+            .ConfigureAwait(false);
+
+    /// <summary>
+    /// Compares the factory's mappings with the database or schema a tenant's route reaches
+    /// (<see cref="TenantIsolation.Database"/>, ADR-0029, Decision 7), as
+    /// <see cref="ValidateSchemaAsync(CancellationToken)"/> does for the factory's own database. The
+    /// route is resolved and checked as <see cref="OpenSession(TenantIdentifier)"/> does.
+    /// </summary>
+    /// <param name="tenant">The tenant whose route is validated.</param>
+    /// <param name="cancellationToken">Cancels the catalog reads.</param>
+    /// <returns>A task that completes when the route's database matches.</returns>
+    /// <exception cref="SchemaValidationException">The route's database does not match; every mismatch is listed.</exception>
+    /// <exception cref="ArgumentException">The tenant identifier is invalid.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The factory does not route tenants, the tenant has no route or an incompatible one, or the
+    /// route's provider has no <see cref="DatabaseProvider.SchemaReader"/>.
+    /// </exception>
+    public async Task ValidateSchemaAsync(
+        TenantIdentifier tenant,
+        CancellationToken cancellationToken = default
+    ) =>
+        await ValidateSchemaAsync(_opening.SchemaProvider(tenant), cancellationToken)
+            .ConfigureAwait(false);
+
+    private async Task ValidateSchemaAsync(
+        DatabaseProvider provider,
+        CancellationToken cancellationToken
+    )
+    {
+        var reader = provider.SchemaReader
+            ?? throw new InvalidOperationException(
+                "The database provider has no SchemaReader, so its schema cannot be validated; NpgsqlProvider.Create sets one."
+            );
+
+        DatabaseSchema schema;
+
+        var connection = await provider
+            .DataSource.OpenConnectionAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        await using (connection.ConfigureAwait(false))
+        {
+            schema = await reader
+                .ReadAsync(connection, _catalog.NamedSchemas(), cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        var mismatches = _catalog.CompareSchema(schema, reader);
+
+        if (mismatches.Count > 0)
+        {
+            throw new SchemaValidationException(mismatches);
+        }
+    }
 
     /// <summary>Gets whether opening requires an explicit tenant.</summary>
     public bool RequiresTenant => _opening.RequiresTenant;

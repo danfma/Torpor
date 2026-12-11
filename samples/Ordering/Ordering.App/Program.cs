@@ -44,7 +44,9 @@ try
         {
             OrderingMappings.AddTo(catalog);
             Ordering.App.TorporMappings.AddTo(catalog);
-        }
+        },
+        // Compares the mappings with the database when the host starts (ADR-0029); off by default.
+        options => options.ValidateSchemaOnStart = true
     );
 
     // The typed context is created per scope over the scope's session, which it does not own; the

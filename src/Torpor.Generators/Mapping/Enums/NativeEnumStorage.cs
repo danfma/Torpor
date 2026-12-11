@@ -31,6 +31,8 @@ internal sealed record NativeEnumStorage(
             $"{ColumnArguments(table, column, DatabaseType)}, {Labeled(Labels)}"
         );
 
+    public override string? DatabaseTypeExpression => GeneratedSyntax.Literal(DatabaseType);
+
     public override string BindCall(string providerValue) =>
         $"sink.AddWithDatabaseType({providerValue}, {GeneratedSyntax.Literal(DatabaseType)})";
 

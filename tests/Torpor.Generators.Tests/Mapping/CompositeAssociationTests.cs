@@ -227,6 +227,61 @@ public sealed class CompositeAssociationTests
         await Assert.That(run.Diagnostics.Select(d => d.Id)).Contains(diagnostic);
     }
 
+    [Test]
+    public async Task ColumnDefinitionsDescribeACompositeIdAndAReferenceSharingAKeyLeaf()
+    {
+        var (run, output) = Run(
+            SeatMapping(
+                "ManyToOne<Section?, SectionKey>(\"_section\").Columns(\"tenant_id\", \"section_id\");",
+                "Field<int>(\"_zone\");"
+            )
+        );
+
+        await Assert.That(run.Diagnostics).IsEmpty();
+        await Assert.That(Problems(output)).IsEmpty();
+
+        // Schema validation (ADR-0029): one definition per shape column; the shared leaf
+        // tenant_id is the key's, and section_id takes the type of its target's key leaf.
+        await Assert
+            .That(Definitions(Generated(run, "SeatMapping")))
+            .IsEqualTo(
+                "(\"tenant_id\", typeof(global::System.Guid), false)|"
+                    + "(\"id\", typeof(global::System.Guid), false)|"
+                    + "(\"zone\", typeof(int), false)|"
+                    + "(\"section_id\", typeof(global::System.Guid), true)"
+            );
+    }
+
+    [Test]
+    public async Task ColumnDefinitionsOfAKeyOwningChildListOnlyItsOwnColumns()
+    {
+        var (run, _) = Run(SectionMapping(".Key(\"tenant_id\", \"section_id\")"), BerthMapping);
+
+        // The owner key (section_id) is no column of the child's shape: the catalog adds it,
+        // paired by position with the owner's key leaves (ADR-0029).
+        await Assert
+            .That(Definitions(Generated(run, "BerthMapping")))
+            .IsEqualTo(
+                "(\"tenant_id\", typeof(global::System.Guid), false)|"
+                    + "(\"id\", typeof(global::System.Guid), false)|"
+                    + "(\"label\", typeof(string), false)"
+            );
+    }
+
+    private static string Definitions(string source)
+    {
+        const string prefix = "new global::Torpor.Sql.ColumnDefinition(";
+
+        return string.Join(
+            "|",
+            source
+                .Split('\n')
+                .Select(line => line.Trim())
+                .Where(line => line.StartsWith(prefix, System.StringComparison.Ordinal))
+                .Select(line => "(" + line[prefix.Length..].TrimEnd(','))
+        );
+    }
+
     private static bool HasGenerated(GeneratorDriverRunResult run, string mapping) =>
         run
             .Results.Single()

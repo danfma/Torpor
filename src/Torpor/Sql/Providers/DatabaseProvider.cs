@@ -3,6 +3,7 @@ using System.Data.Common;
 using System.Runtime.CompilerServices;
 using Torpor.Sql.Binding;
 using Torpor.Sql.Failures;
+using Torpor.Sql.Schema;
 using Torpor.Sql.Syntax;
 
 namespace Torpor.Sql.Providers;
@@ -94,6 +95,13 @@ public sealed record DatabaseProvider
         get => _failureClassifier;
         init => _failureClassifier = Required(value);
     }
+
+    /// <summary>
+    /// Gets what reads the database's catalog for <c>SessionFactory.ValidateSchemaAsync</c>
+    /// (ADR-0029), or <see langword="null"/>, the default, when the provider cannot validate its
+    /// schema. <c>NpgsqlProvider.Create</c> sets <see cref="PostgreSqlSchemaReader"/>.
+    /// </summary>
+    public ISchemaReader? SchemaReader { get; init; }
 
     /// <summary>
     /// Tells whether this provider can execute the SQL compiled for <paramref name="template"/>:

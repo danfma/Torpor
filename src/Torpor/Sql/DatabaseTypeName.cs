@@ -49,4 +49,17 @@ public readonly record struct DatabaseTypeName
 
         return parts.Length == 1 ? new DatabaseTypeName(null, parts[0]) : new(parts[0], parts[1]);
     }
+
+    /// <summary>Creates the name of a type in a schema, each part as it is, never parsed.</summary>
+    /// <param name="schema">The schema, unquoted.</param>
+    /// <param name="name">The type name, unquoted.</param>
+    /// <returns>The qualified type name.</returns>
+    /// <exception cref="ArgumentException">A part is null, empty or whitespace.</exception>
+    public static DatabaseTypeName From(string schema, string name)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(schema);
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+
+        return new DatabaseTypeName(schema, name);
+    }
 }

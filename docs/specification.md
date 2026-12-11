@@ -368,6 +368,50 @@ var factory = SessionFactory.Create(provider, OrderingMappings.AddTo, TenantIsol
   Transactions (`BEGIN`, `COMMIT`, `ROLLBACK`) and the tenant schema verification of
   `Torpor.Npgsql` are not observed.
 
+### 4.5 Schema validation
+
+Torpor generates no DDL for tables, so a mapping that disagrees with the database would fail only at
+the first statement that touches the difference. `factory.ValidateSchemaAsync()` compares the whole
+catalog with the database at once, NHibernate's `hbm2ddl validate`
+([ADR-0029](adr/0029-schema-validation.md)):
+
+```csharp
+await factory.ValidateSchemaAsync();          // throws SchemaValidationException listing every mismatch
+await factory.ValidateSchemaAsync(tenant);    // TenantIsolation.Database: one tenant's route
+```
+
+- **Compared:** every mapped table (a schema-qualified one in its schema, an unqualified one through
+  the connection's search path, as Torpor's statements resolve it); every mapped column, its type and
+  its nullability (both ways); the version column (`int4`/`int8` for a counter, the `xid` system
+  column `xmin` for a generated version); the tenant column; the owner key a key-owning collection
+  adds to its child's table (by type); ADR-0021's native enum types (exactly the mapping's labels)
+  and check constraints (present, on the column, listing exactly the values or labels; a flags
+  constraint by presence); and the columns no mapping writes that are `NOT NULL` without a default,
+  which every insert would miss.
+- **Types** are judged by the provider type: `int` needs `int4` exactly, a `string` takes `text`,
+  `varchar(n)`, `bpchar`, `citext` or `name`, a `decimal` any `numeric(p, s)`, a `DateTime`
+  `timestamptz` or `timestamp`, a document exactly `jsonb`, a native enum its own type; a domain is
+  compared through its base type; a converter's provider type the reader does not know is not
+  compared.
+- **Not compared:** indexes, foreign keys, primary and unique constraints, lengths and precision,
+  defaults, other check constraints, extra tables and extra optional columns.
+- Every mismatch of the catalog is in one `SchemaValidationException` (`Mismatches`: kind, table,
+  column, entity, message), ordered by table and column. It reads `pg_catalog` through one connection
+  of the provider's data source (four queries over the search path's schemas and the mapped ones) and sends nothing else; building
+  the factory never does it. The provider's `SchemaReader` does the reading:
+  `NpgsqlProvider.Create` sets `PostgreSqlSchemaReader`.
+- Under `TenantIsolation.Database` the factory's own provider is only the template: the call without
+  a tenant refuses, and the application validates each route it cares about.
+- With `Torpor.Hosting`, `TorporOptions.ValidateSchemaOnStart = true` (off by default) runs it when
+  the host starts, so a mismatch fails startup; it is refused with database routing. It runs in the
+  `StartingAsync` of a lifecycle service, which with the default sequential start
+  (`HostOptions.ServicesStartConcurrently = false`) comes before any hosted service's `StartAsync`:
+  migrate the schema before the host runs (or in an `IHostedLifecycleService.StartingAsync`
+  registered before `AddTorpor`), never in an ordinary hosted service.
+- A domain is compared through its final base type, and its NOT NULL and DEFAULT count as the
+  column's. Nullability and enum check constraints are compared on tables only (not views,
+  materialized views or foreign tables).
+
 ---
 
 ## 5. AOT query architecture
@@ -457,8 +501,8 @@ cannot drop a lock, or write a strength it does not know, without failing to com
 
 | Package | Installed in | Depends on | Contents |
 |---|---|---|---|
-| `Torpor` | Infrastructure project | BCL (`System.Data.Common`) and `Microsoft.Extensions.Logging.Abstractions` (statement logging, ADR-0028) | Core: `ISession`, `SessionFactory`, the SQL AST, `SqlQueryHandler`, mapping / `[UnsafeAccessor]` source generator, the **ports** adapters implement (SQL dialect (`ISqlDialect`, with the public AST nodes it renders; ADR-0006, Decision 1), parameter binding, failure classification (`IFailureClassifier`), L2 cache store), plus the provider's `WriteBatching` capability. PostgreSQL's dialect and failure classifier live here. |
-| `Torpor.Npgsql` | Infrastructure project | `Torpor` (with its generator and build targets flowing to consumers, also through project references; ADR-0006 Decision 7), Npgsql | `NpgsqlProvider` (the core's PostgreSQL dialect + `NpgsqlParameterBinder`, with `WriteBatching.Atomic` and the core's `PostgreSqlFailureClassifier`): zero-boxing writes via `NpgsqlParameter<T>.TypedValue`, typed NULLs, Native AOT-safe with `NpgsqlSlimDataSourceBuilder` (ADR-0004, Slice 4). |
+| `Torpor` | Infrastructure project | BCL (`System.Data.Common`) and `Microsoft.Extensions.Logging.Abstractions` (statement logging, ADR-0028) | Core: `ISession`, `SessionFactory`, the SQL AST, `SqlQueryHandler`, mapping / `[UnsafeAccessor]` source generator, the **ports** adapters implement (SQL dialect (`ISqlDialect`, with the public AST nodes it renders; ADR-0006, Decision 1), parameter binding, failure classification (`IFailureClassifier`), schema reading (`ISchemaReader`, ADR-0029), L2 cache store), plus the provider's `WriteBatching` capability. PostgreSQL's dialect, failure classifier and schema reader live here. |
+| `Torpor.Npgsql` | Infrastructure project | `Torpor` (with its generator and build targets flowing to consumers, also through project references; ADR-0006 Decision 7), Npgsql | `NpgsqlProvider` (the core's PostgreSQL dialect + `NpgsqlParameterBinder`, with `WriteBatching.Atomic`, the core's `PostgreSqlFailureClassifier` and the core's `PostgreSqlSchemaReader`, ADR-0029): zero-boxing writes via `NpgsqlParameter<T>.TypedValue`, typed NULLs, Native AOT-safe with `NpgsqlSlimDataSourceBuilder` (ADR-0004, Slice 4). |
 | `Torpor.SqlClient` | Infrastructure project | `Torpor`, Microsoft.Data.SqlClient | *Planned:* `SqlClientProvider` (a core SQL Server dialect + the SqlClient parameter binder). |
 | `Torpor.Sqlite` | Infrastructure / tests | `Torpor`, Microsoft.Data.Sqlite | *Planned:* `SqliteProvider` (a core SQLite dialect + the Microsoft.Data.Sqlite parameter binder), also for fast in-memory tests. |
 

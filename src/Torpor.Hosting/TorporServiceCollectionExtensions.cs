@@ -92,11 +92,20 @@ public static class TorporServiceCollectionExtensions
         }
 
         var validateMappingsOnStart = options.ValidateMappingsOnStart;
+        var validateSchemaOnStart = options.ValidateSchemaOnStart;
         var validateScopes = options.ValidateScopes;
         var defaultFlushMode = options.DefaultFlushMode;
         var logParameterValues = options.LogParameterValues;
         var traceStatementText = options.TraceStatementText;
         var tenantIsolation = HostedTenantIsolation.From(options);
+
+        if (validateSchemaOnStart && tenantIsolation.RoutesTenants)
+        {
+            // ArgumentException, as HostedTenantIsolation.From refuses the neighbouring conflict.
+            throw new ArgumentException(
+                "TorporOptions.ValidateSchemaOnStart validates one database, but database routing sends each tenant to its own: validate each route with SessionFactory.ValidateSchemaAsync(tenant) instead."
+            );
+        }
 
         var tenantResolver = OwnedTenantResolver.AdoptFrom(services, options.TenantResolver);
 
@@ -131,9 +140,12 @@ public static class TorporServiceCollectionExtensions
             return factory;
         });
 
-        if (validateMappingsOnStart)
+        if (validateMappingsOnStart || validateSchemaOnStart)
         {
-            services.AddSingleton<IHostedService, TorporStartupValidator>();
+            services.AddSingleton<IHostedService>(serviceProvider => new TorporStartupValidator(
+                serviceProvider,
+                validateSchemaOnStart
+            ));
         }
 
         services.AddScoped<ISession>(serviceProvider =>

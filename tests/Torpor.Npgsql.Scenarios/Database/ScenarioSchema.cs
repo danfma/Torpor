@@ -104,6 +104,8 @@ internal static class ScenarioSchema
                 + SqlQueries.SqlQueryScenarios.Ddl
                 + "\n"
                 + Documents.DocumentScenarios.Ddl
+                + "\n"
+                + SchemaValidation.SchemaValidationScenarios.RegistryDdl
         );
 
         await command.ExecuteNonQueryAsync();
