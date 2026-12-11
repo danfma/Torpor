@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using NHibernate;
 using Npgsql;
 using Testcontainers.PostgreSql;
+using Torpor.NHibernateReference.Audits;
 using Torpor.NHibernateReference.Baskets;
 using Torpor.NHibernateReference.Parcels;
 using Torpor.NHibernateReference.Shipments;
@@ -31,6 +32,7 @@ public sealed class ReferenceDatabase : IAsyncInitializer, IAsyncDisposable
     private ISessionFactory? _sessions;
     private ISessionFactory? _shipmentSessions;
     private ISessionFactory? _ledgerSessions;
+    private ISessionFactory? _auditSessions;
     private string? _connectionString;
 
     private readonly ConcurrentDictionary<string, Lazy<ISessionFactory>> _basketSessions = new();
@@ -46,6 +48,10 @@ public sealed class ReferenceDatabase : IAsyncInitializer, IAsyncDisposable
     public ISessionFactory ShipmentSessions =>
         _shipmentSessions
         ?? throw new InvalidOperationException("The database is not initialized.");
+
+    /// <summary>Gets the NHibernate session factory of the immutable audit records, once initialized.</summary>
+    public ISessionFactory AuditSessions =>
+        _auditSessions ?? throw new InvalidOperationException("The database is not initialized.");
 
     /// <summary>
     /// Gets the session factory of one basket mapping variant, creating its tables on first use. A
@@ -91,6 +97,9 @@ public sealed class ReferenceDatabase : IAsyncInitializer, IAsyncDisposable
 
         LedgerMapping.ExportSchema(connectionString);
         _ledgerSessions = LedgerMapping.BuildSessionFactory(connectionString);
+
+        AuditMapping.ExportSchema(connectionString);
+        _auditSessions = AuditMapping.BuildSessionFactory(connectionString);
     }
 
     /// <summary>Reads the column names NHibernate's schema export gave a table, in table order.</summary>
@@ -180,6 +189,22 @@ public sealed class ReferenceDatabase : IAsyncInitializer, IAsyncDisposable
         return (int)(await command.ExecuteScalarAsync() ?? -1);
     }
 
+    /// <summary>Reads a committed text column of a row, outside any NHibernate session.</summary>
+    /// <param name="table">The table.</param>
+    /// <param name="column">The column.</param>
+    /// <param name="id">The identifier of the row.</param>
+    /// <returns>The value, or <see langword="null"/> for a missing row or a NULL.</returns>
+    public async Task<string?> TextColumnAsync(string table, string column, Guid id)
+    {
+        await using var command = DataSource.CreateCommand(
+            $"SELECT \"{column}\" FROM {table} WHERE id = $1"
+        );
+
+        command.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = id });
+
+        return await command.ExecuteScalarAsync() as string;
+    }
+
     public async Task<Guid?> GuidColumnAsync(string table, string column, Guid id)
     {
         await using var command = DataSource.CreateCommand(
@@ -245,6 +270,7 @@ public sealed class ReferenceDatabase : IAsyncInitializer, IAsyncDisposable
             _sessions?.Dispose();
             _shipmentSessions?.Dispose();
             _ledgerSessions?.Dispose();
+            _auditSessions?.Dispose();
 
             foreach (var basketSessions in _basketSessions.Values)
             {
