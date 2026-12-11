@@ -27,7 +27,8 @@ internal sealed class ScalarMemberWriter(MemberMap member) : IMemberWriter
     public IReadOnlyList<string> ColumnValues() =>
         [$"{AccessorsClass}.{member.AccessorName}(entity)"];
 
-    public string SnapshotValue() => $"{AccessorsClass}.{member.AccessorName}(entity)";
+    public string SnapshotValue() =>
+        member.Columns[0].SnapshotValue($"{AccessorsClass}.{member.AccessorName}(entity)");
 
     public void WriteVerification(CodeWriter code)
     {

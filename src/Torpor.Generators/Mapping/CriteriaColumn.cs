@@ -11,9 +11,12 @@ internal sealed record CriteriaColumn(PhysicalColumn Source)
 
     public string ValueType => Column.CriteriaValueType;
 
-    /// <summary>A generated version cannot be bound as uint or ordered (ADR-0016, Decision 3).</summary>
+    /// <summary>
+    /// A generated version cannot be bound as uint or ordered (ADR-0016, Decision 3), and a column
+    /// whose storage offers no comparison, a JSON document (ADR-0027, Decision 8), has no descriptor.
+    /// </summary>
     public CriteriaDescriptor? Descriptor =>
-        Member.IsGeneratedVersion ? null
+        Member.IsGeneratedVersion || !Column.AllowsCriteria ? null
         : Column.ProviderIsText ? CriteriaDescriptor.TextColumn
         : CriteriaDescriptor.Column;
 

@@ -38,7 +38,10 @@ public readonly struct ParameterSink
     public void AddNull<T>()
         where T : notnull => _binder.AddNull<T>(_parameters);
 
-    /// <summary>Appends a text parameter written as a named database type, such as a native enum.</summary>
+    /// <summary>
+    /// Appends a text parameter written as a named database type, such as a native enum or a
+    /// <c>jsonb</c> document.
+    /// </summary>
     /// <param name="value">The text; never null.</param>
     /// <param name="databaseType">The unquoted database type name, optionally schema-qualified.</param>
     public void AddWithDatabaseType(string value, string databaseType) =>

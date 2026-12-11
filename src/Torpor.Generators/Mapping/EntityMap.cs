@@ -146,7 +146,8 @@ internal sealed record EntityMap(
             QualifiedSnapshotType,
             EquatableArray.From(ValueConversions),
             EquatableArray.From(ComponentTypes),
-            EquatableArray.From(EnumStatements)
+            EquatableArray.From(EnumStatements),
+            EquatableArray.From(DocumentStatements)
         );
 
     /// <summary>The mapping with its namespace, unique per compilation.</summary>
@@ -195,6 +196,13 @@ internal sealed record EntityMap(
                         )
                     )
             )
+            .Distinct();
+
+    /// <summary>The statements of <c>AddTo</c> that register the storages that bring their own (JSON documents, ADR-0027), each once.</summary>
+    public IEnumerable<string> DocumentStatements =>
+        Columns
+            .Select(column => column.Conversion?.RegistrationStatement)
+            .OfType<string>()
             .Distinct();
 
     /// <summary>The component types of this mapping, each once, never a provider type.</summary>
@@ -285,6 +293,9 @@ internal sealed record MemberMap(
     public bool IsReference => Kind == MemberKind.Reference;
 
     public string AccessorName => Name;
+
+    /// <summary>The type of the member's property in the snapshot struct: its storage decides it (a JSON document keeps its serialized text).</summary>
+    public string SnapshotType => Columns[0].SnapshotType(FieldType);
 
     /// <summary>One accessor for the member, plus one per field of a component and one for the key of a reference.</summary>
     public IEnumerable<string> AccessorNames =>
@@ -548,6 +559,17 @@ internal sealed record MappedColumn(
     /// <summary>The statement that binds NULL, typed with the provider type.</summary>
     public string BindNull() => Conversion?.BindNullCall() ?? $"sink.AddNull<{ProviderType}>()";
 
+    /// <summary>The type of the column's property in the snapshot struct.</summary>
+    public string SnapshotType(string fieldType) =>
+        Conversion?.SnapshotType(fieldType) ?? fieldType;
+
+    /// <summary>The expression of what the snapshot keeps of the column's value.</summary>
+    public string SnapshotValue(string value) =>
+        Conversion?.SnapshotCall(value, NullHandling) ?? value;
+
+    /// <summary>Whether a criteria descriptor can name the column.</summary>
+    public bool AllowsCriteria => Conversion?.AllowsCriteria ?? true;
+
     /// <summary>How the field is named in <c>Verify()</c> messages.</summary>
     public string Description =>
         Source == ColumnSource.Property
@@ -559,10 +581,11 @@ internal sealed record MappedColumn(
 internal sealed record PhysicalColumn(MemberMap Member, MappedColumn Column, int Ordinal);
 
 /// <summary>
-/// How a column's value is converted: the type that does it, the domain and provider types it
-/// declares (the domain type may differ from the field type in nullability only: an oblivious field
-/// is read as nullable), and the code that reads, converts and binds through it. The two variants
-/// emit differently, so the emitters ask the conversion instead of testing which it is.
+/// How a column's value is converted: what does it (a converter type, or the metadata expression of
+/// a JSON document), the domain and provider types it declares (the domain type may differ from the
+/// field type in nullability only: an oblivious field is read as nullable), and the code that reads,
+/// converts, binds and snapshots through it. The variants (a named converter, an enum storage, a
+/// JSON document) emit differently, so the emitters ask the conversion instead of testing which it is.
 /// </summary>
 internal abstract record ColumnConversion(string Converter, string Domain, string Provider)
 {
@@ -581,6 +604,21 @@ internal abstract record ColumnConversion(string Converter, string Domain, strin
 
     /// <summary>The statement that binds NULL.</summary>
     public virtual string BindNullCall() => $"sink.AddNull<{Provider}>()";
+
+    /// <summary>The type of the member's property in the snapshot struct; the field's, unless the storage snapshots something else.</summary>
+    public virtual string SnapshotType(string fieldType) => fieldType;
+
+    /// <summary>The expression of what the snapshot keeps of a field's value; the value itself, unless the storage snapshots something else.</summary>
+    public virtual string SnapshotCall(string value, NullHandling nulls) => value;
+
+    /// <summary>Whether the snapshot keeps the field's own value, so dirty checking compares it with its type's equality.</summary>
+    public virtual bool SnapshotsFieldValue => true;
+
+    /// <summary>Whether a criteria descriptor can name the column.</summary>
+    public virtual bool AllowsCriteria => true;
+
+    /// <summary>The statement of <c>AddTo</c> that registers the storage for projections and native SQL holes; null when it registers none of its own.</summary>
+    public virtual string? RegistrationStatement => null;
 }
 
 /// <summary>
@@ -667,7 +705,8 @@ internal sealed record RegistryEntry(
     string Snapshot,
     EquatableArray<ValueConversionEntry> ValueConversions,
     EquatableArray<string> ComponentTypes,
-    EquatableArray<string> EnumStatements
+    EquatableArray<string> EnumStatements,
+    EquatableArray<string> DocumentStatements
 );
 
 /// <summary>
