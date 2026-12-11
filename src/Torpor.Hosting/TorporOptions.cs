@@ -24,6 +24,21 @@ public sealed class TorporOptions
     public FlushMode DefaultFlushMode { get; set; } = FlushMode.Auto;
 
     /// <summary>
+    /// Gets or sets whether the statement log shows parameter values
+    /// (<see cref="Torpor.Diagnostics.SessionDiagnostics.LogParameterValues"/>). The default is
+    /// <see langword="false"/>: values are masked. The log itself uses the container's
+    /// <c>ILoggerFactory</c>, category <c>Torpor.Statements</c>, when one is registered (ADR-0028).
+    /// </summary>
+    public bool LogParameterValues { get; set; }
+
+    /// <summary>
+    /// Gets or sets whether a statement's activity carries its text, <c>db.query.text</c>
+    /// (<see cref="Torpor.Diagnostics.SessionDiagnostics.TraceStatementText"/>). The default is
+    /// <see langword="false"/>.
+    /// </summary>
+    public bool TraceStatementText { get; set; }
+
+    /// <summary>
     /// Gets or sets isolation passed to the session factory. TenantId mappings require a tenant
     /// even with None; Column also requires one for catalogs containing only global mappings;
     /// <c>TenantIsolation.Database(registry)</c> routes each scope's session to its tenant's
@@ -78,6 +93,8 @@ public sealed class TorporOptions
         target.ValidateMappingsOnStart = ValidateMappingsOnStart;
         target.ValidateScopes = ValidateScopes;
         target.DefaultFlushMode = DefaultFlushMode;
+        target.LogParameterValues = LogParameterValues;
+        target.TraceStatementText = TraceStatementText;
         target.TenantIsolation = TenantIsolation;
         target.TenantConnectionProvider = TenantConnectionProvider;
         target.TenantResolver = TenantResolver ?? target.TenantResolver;

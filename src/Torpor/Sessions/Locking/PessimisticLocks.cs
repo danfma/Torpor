@@ -3,6 +3,7 @@ using System.Data;
 using System.Data.Common;
 using System.Threading;
 using System.Threading.Tasks;
+using Torpor.Diagnostics;
 using Torpor.Sessions.Collections;
 using Torpor.Sessions.Connections;
 using Torpor.Sessions.Queries;
@@ -295,7 +296,7 @@ internal readonly struct PessimisticLocks
     {
         Rule.FailTransaction();
 
-        return tracker.StaleAt(index);
+        return TorporTelemetry.Raised(tracker.StaleAt(index), typeof(TEntity));
     }
 
     /// <summary>

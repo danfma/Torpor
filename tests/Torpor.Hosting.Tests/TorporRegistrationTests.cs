@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 using Torpor.Hosting;
 using Torpor.Npgsql;
@@ -288,6 +289,47 @@ public sealed class TorporRegistrationTests
         await Assert
             .That(scope.ServiceProvider.GetRequiredService<ISession>().FlushMode)
             .IsEqualTo(FlushMode.Commit);
+    }
+
+    [Test]
+    public async Task HandsTheContainersLoggerFactoryAndTheObservabilityOptionsToTheFactory()
+    {
+        await using var dataSource = DataSource();
+        var services = new ServiceCollection();
+
+        services.AddLogging();
+        services.AddTorpor(
+            NpgsqlProvider.Create(dataSource),
+            _ => { },
+            options =>
+            {
+                options.LogParameterValues = true;
+                options.TraceStatementText = true;
+            }
+        );
+
+        await using var provider = services.BuildServiceProvider();
+
+        var diagnostics = provider.GetRequiredService<SessionFactory>().Diagnostics;
+
+        await Assert
+            .That(diagnostics.LoggerFactory)
+            .IsSameReferenceAs(provider.GetRequiredService<ILoggerFactory>());
+        await Assert.That(diagnostics.LogParameterValues).IsTrue();
+        await Assert.That(diagnostics.TraceStatementText).IsTrue();
+    }
+
+    [Test]
+    public async Task AContainerWithoutLoggingGivesTheFactoryNoLoggerAndMasksByDefault()
+    {
+        await using var dataSource = DataSource();
+        await using var provider = Services(dataSource).BuildServiceProvider();
+
+        var diagnostics = provider.GetRequiredService<SessionFactory>().Diagnostics;
+
+        await Assert.That(diagnostics.LoggerFactory).IsNull();
+        await Assert.That(diagnostics.LogParameterValues).IsFalse();
+        await Assert.That(diagnostics.TraceStatementText).IsFalse();
     }
 
     private static NpgsqlDataSource DataSource() =>
