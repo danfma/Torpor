@@ -73,7 +73,9 @@ Three facts were measured against PostgreSQL 18 with Npgsql 11.0.0 on a plain
    that type); each is TORP0102. Repeated storage on one member keeps the existing
    repeated-setting diagnostic.
 4. Binding reuses ADR-0021's two required binder members. Core passes the database type
-   name `jsonb` (a public constant of the JSON runtime, shared by generated code and the
+   name `jsonb` (`JsonbDocuments.DatabaseType`, in `Torpor.Mapping` beside the generated-code
+   serialization calls `Serialize`, `SerializeOrNull` and `Deserialize`, which take the metadata
+   and nothing else; it lives there because `Torpor.Conversion` exports only the converter and the
    registry). Npgsql writes it as `DataTypeName` on an `NpgsqlParameter<string>`, for
    command and batch parameters alike, and a typed NULL for a null document. A plain
    `NpgsqlSlimDataSourceBuilder` round-trips the payload. Hydration reads the column
@@ -107,8 +109,8 @@ Three facts were measured against PostgreSQL 18 with Npgsql 11.0.0 on a plain
    becomes virtual (the branch `feat/enum-mappings` replaces its body with a claim key;
    the two changes are reconciled at merge). DTO projections and native SQL holes read
    and bind through this registration: the entry reads with `GetString` and binds with the
-   database type. Unmapped DTO document types have no inferred metadata and keep the
-   existing "no conversion" failure.
+   database type. A document type that no mapping registers has no inferred metadata: it
+   falls through to the driver's typed read, as any unregistered type does.
 8. Emit no criteria descriptor for JSON columns. Existing `Column` would expose
    ordering and other unsupported operations. Entity criteria may still filter
    other columns and hydrate documents. Native SQL can express JSON operators and

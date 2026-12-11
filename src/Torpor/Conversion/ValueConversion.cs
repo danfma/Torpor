@@ -23,9 +23,10 @@ internal abstract class ValueConversion
 
     /// <summary>
     /// Whether <paramref name="other"/> is the same registration: same entry kind and same type
-    /// arguments, so the same (type, provider, converter), or the same component.
+    /// arguments, so the same (type, provider, converter), or the same component. An entry that
+    /// holds an instance (JSON metadata, ADR-0027) also compares the instance.
     /// </summary>
-    public bool IsSameRegistrationAs(ValueConversion other) => GetType() == other.GetType();
+    public virtual bool IsSameRegistrationAs(ValueConversion other) => GetType() == other.GetType();
 
     /// <summary>Creates the entry of this entry's type that rejects every use, naming every registration.</summary>
     /// <param name="registrations">The distinct registrations of this type; at least two.</param>

@@ -21,6 +21,8 @@ public sealed class PublicCatalogContractTests
                     + "MappingCatalog.Void Add() | "
                     + "MappingCatalog.Void AddClassConversion() | "
                     + "MappingCatalog.Void AddComponent() | "
+                    + "MappingCatalog.Void AddJsonbClassConversion(JsonTypeInfo<TDocument>) | "
+                    + "MappingCatalog.Void AddJsonbStructConversion(JsonTypeInfo<TDocument>) | "
                     + "MappingCatalog.Void AddStructConversion()"
             );
     }
@@ -36,6 +38,8 @@ public sealed class PublicCatalogContractTests
                     + "MappingCatalog.AddClassConversion<TDomain : class, TProvider, "
                     + "TConverter : IValueConverter<TDomain, TProvider>>() | "
                     + "MappingCatalog.AddComponent<TComponent : struct>() | "
+                    + "MappingCatalog.AddJsonbClassConversion<TDocument : class>(JsonTypeInfo<TDocument>) | "
+                    + "MappingCatalog.AddJsonbStructConversion<TDocument : struct>(JsonTypeInfo<TDocument>) | "
                     + "MappingCatalog.AddStructConversion<TDomain : struct, TProvider, "
                     + "TConverter : IValueConverter<TDomain, TProvider>>()"
             );

@@ -1,4 +1,5 @@
 using System;
+using System.Text.Json.Serialization.Metadata;
 using Torpor.Conversion;
 
 namespace Torpor.Sessions;
@@ -22,7 +23,9 @@ namespace Torpor.Sessions;
 /// <b>Binary contract with generated code.</b> The generated <c>TorporMappings.AddTo</c>, compiled
 /// into user assemblies, calls <see cref="Add{TPersistence, TEntity, TId, TSnapshot}"/>,
 /// <see cref="AddStructConversion{TDomain, TProvider, TConverter}"/>,
-/// <see cref="AddClassConversion{TDomain, TProvider, TConverter}"/> and
+/// <see cref="AddClassConversion{TDomain, TProvider, TConverter}"/>,
+/// <see cref="AddJsonbClassConversion{TDocument}"/>,
+/// <see cref="AddJsonbStructConversion{TDocument}"/> and
 /// <see cref="AddComponent{TComponent}"/> (ADR-0006, Decision 7). Before 1.0 any release may break
 /// them, recorded as <c>feat!:</c> or <c>refactor!:</c>, and user assemblies are rebuilt; from 1.0
 /// they change only additively, and a break needs a major release.
@@ -78,6 +81,33 @@ public sealed class MappingCatalog
         where TProvider : notnull
         where TConverter : IValueConverter<TDomain, TProvider> =>
         _conversions.AddClass<TDomain, TProvider, TConverter>();
+
+    /// <summary>
+    /// Registers a class JSON document stored as <c>jsonb</c> (ADR-0027), so a parameter, a scalar or a
+    /// projection member of that type is read and written through <paramref name="typeInfo"/>. The
+    /// claim is the document type and the metadata instance: registering the same instance again is a
+    /// no-op; different metadata, or a converter, for <typeparamref name="TDocument"/> makes it ambiguous.
+    /// </summary>
+    /// <typeparam name="TDocument">The document type.</typeparam>
+    /// <param name="typeInfo">The System.Text.Json source-generated metadata of the document.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="typeInfo"/> is null.</exception>
+    /// <exception cref="ArgumentException">
+    /// <typeparamref name="TDocument"/> is a provider type, which a registration would take over for every parameter.
+    /// </exception>
+    public void AddJsonbClassConversion<TDocument>(JsonTypeInfo<TDocument> typeInfo)
+        where TDocument : class => _conversions.AddJsonbClass(typeInfo);
+
+    /// <summary>
+    /// Registers a struct JSON document stored as <c>jsonb</c> and its <see cref="Nullable{T}"/>
+    /// together (ADR-0027), by the document type and the metadata instance, as
+    /// <see cref="AddJsonbClassConversion{TDocument}"/> does for a class.
+    /// </summary>
+    /// <typeparam name="TDocument">The document type.</typeparam>
+    /// <param name="typeInfo">The System.Text.Json source-generated metadata of the document.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="typeInfo"/> is null.</exception>
+    /// <exception cref="ArgumentException"><typeparamref name="TDocument"/> is a provider type.</exception>
+    public void AddJsonbStructConversion<TDocument>(JsonTypeInfo<TDocument> typeInfo)
+        where TDocument : struct => _conversions.AddJsonbStruct(typeInfo);
 
     /// <summary>
     /// Marks a component type and its <see cref="Nullable{T}"/> as multi-column value objects: used

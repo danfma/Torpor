@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Text.Json.Serialization.Metadata;
 
 namespace Torpor.Conversion;
 
@@ -54,6 +55,31 @@ internal sealed class ValueConversionsBuilder
         RejectNullableProvider<TProvider, TConverter>();
 
         Claim(new ClassConversion<TDomain, TProvider, TConverter>());
+    }
+
+    /// <summary>Registers a class JSON document, by its metadata instance (ADR-0027).</summary>
+    /// <exception cref="ArgumentNullException"><paramref name="typeInfo"/> is null.</exception>
+    /// <exception cref="ArgumentException"><typeparamref name="TDocument"/> is a provider type.</exception>
+    public void AddJsonbClass<TDocument>(JsonTypeInfo<TDocument> typeInfo)
+        where TDocument : class
+    {
+        ArgumentNullException.ThrowIfNull(typeInfo);
+        RejectProviderType<TDocument>();
+
+        Claim(new JsonbClassConversion<TDocument>(typeInfo));
+    }
+
+    /// <summary>Registers a struct JSON document and its nullable, by its metadata instance (ADR-0027).</summary>
+    /// <exception cref="ArgumentNullException"><paramref name="typeInfo"/> is null.</exception>
+    /// <exception cref="ArgumentException"><typeparamref name="TDocument"/> is a provider type.</exception>
+    public void AddJsonbStruct<TDocument>(JsonTypeInfo<TDocument> typeInfo)
+        where TDocument : struct
+    {
+        ArgumentNullException.ThrowIfNull(typeInfo);
+        RejectProviderType<TDocument>();
+
+        Claim(new JsonbStructConversion<TDocument>(typeInfo));
+        Claim(new NullableJsonbStructConversion<TDocument>(typeInfo));
     }
 
     /// <summary>Marks a component type and its nullable as multi-column.</summary>
