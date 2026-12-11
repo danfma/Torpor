@@ -7,6 +7,22 @@
   <ItemGroup>
     <PackageReference Include="TUnit" />
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
+    <!-- Not an analyzer of this project: its assemblies are copied out and loaded by the suppressor tests. -->
+    <PackageReference
+      Include="Microsoft.CodeAnalysis.CSharp.CodeStyle"
+      GeneratePathProperty="true"
+      ExcludeAssets="all"
+      PrivateAssets="all"
+    />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None
+      Include="$(PkgMicrosoft_CodeAnalysis_CSharp_CodeStyle)/analyzers/dotnet/cs/Microsoft.CodeAnalysis.CodeStyle.dll;$(PkgMicrosoft_CodeAnalysis_CSharp_CodeStyle)/analyzers/dotnet/cs/Microsoft.CodeAnalysis.CSharp.CodeStyle.dll"
+      Link="CodeStyle/%(Filename)%(Extension)"
+      CopyToOutputDirectory="PreserveNewest"
+      Visible="false"
+    />
   </ItemGroup>
 
   <ItemGroup>

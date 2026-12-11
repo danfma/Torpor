@@ -181,6 +181,113 @@ The behaviour is the same under JIT and Native AOT (verified on 2026-12-03). `Ve
 at startup (Phase 3). The constructor probe calls the private parameterless constructor, which must
 therefore have no side effects.
 
+## Amendment: diagnostics on mapped fields (2026-12-10, revised 2026-12-11)
+
+### Context
+
+ADR-0001 promised a suppressor for fields that hydration writes through `UnsafeAccessor`.
+C# does not count those writes, or the generated reads, as assignments or uses of the domain
+field. Warnings as errors therefore reject a valid domain. IDE0044 also suggests `readonly` on a
+field that hydration writes after construction. Since ADR-0022 no lazy struct caches state, so
+`readonly` no longer breaks anything; it misstates how the field is used.
+
+### Decisions
+
+Ship `MappedFieldSuppressor` in `Torpor.Generators`, the analyzer assembly of the `Torpor` package
+that carries the mapping generator (specification §6). Suppress a diagnostic only when it is
+located on the declarator of an instance field that an accepted `ClassMapping<TEntity>` of the
+same compilation maps.
+
+`MappingReader` decides which fields those are, in a field-use read (`ReadPurpose.FieldUse`): the
+generator's read of the same mapping, run after generation, which records the field symbols it
+resolves. Its one difference is TORP0012: the generator's own types exist by then, so a type counts
+as a conflict only when it is declared outside the generator's output, which the driver places at
+`<base>/Torpor.Generators/Torpor.Generators.MappingGenerator/<hint name>`. The reads of all the
+compilation's mappings are then resolved against each other exactly as the pipeline resolves them
+(ADR-0008, Decision 1): a reference to an unmapped target (TORP0028) or to a rejected one
+(silently), a missing reference type (TORP0068), a refused one (TORP0069 at its declaration) or
+one that cannot be closed (TORP0070), a cycle, and every other refusal of that step leave the
+mapping without generated code, so its fields count for nothing. The forms and their fields:
+
+- `Field`, `Id`, `Version` and `TenantId` by name: the field on the entity, or on the base that
+  `DeclaredOn<TBase>` names. `Property` and the property forms: the auto-property's backing field,
+  never a hand-written field.
+- `Component` and `ComponentAsId`: the entity's field and the struct field of every column.
+- `ManyToOne`: with `KeyOnly`, a field of the key type, nullable when the target is; otherwise a
+  field of the assembly's reference type over the target and the key (ADR-0022), and only when
+  the generator accepts that reference type.
+- `OneToMany`: an `IList<TChild>` field.
+- Column modifiers (`Column`, `Columns`, `ConvertedBy`, enum storage, `AsJsonb`) do not change
+  which field is used.
+
+The field must have the type the generated accessor declares, nullable annotations aside.
+Unmapped and static fields, other types, unresolved or half-typed calls and every mapping the
+generator refuses (a blocking diagnostic of the reader or of the resolution, or a class its
+syntactic filter does not read, such as a base not named `…ClassMapping`) suppress nothing. One
+limit: the suppressor reads every tree of the compilation, so a mapping declared in another source
+generator's output, which Torpor's generator never sees, would count; no known generator emits one.
+
+| Suppression id | Diagnostic | Justification message |
+|---|---|---|
+| TORPS0001 | CS0649 | Torpor hydration assigns this mapped field through a generated accessor. |
+| TORPS0002 | CS0169 | Torpor persistence uses this mapped field through a generated accessor. |
+| TORPS0003 | IDE0044 | Torpor hydration writes this mapped field after construction through a generated accessor. |
+| TORPS0004 | IDE0051 | Torpor persistence uses this mapped field through a generated accessor. |
+| TORPS0005 | IDE0052 | Torpor persistence reads this mapped field through a generated accessor. |
+| TORPS0006 | CS0414 | Torpor persistence reads this mapped field through a generated accessor. |
+
+The suppressor does nothing until a supported diagnostic sits on an instance field's name, and a
+compilation that does not reference `ClassMapping<TEntity>` stops there. In a build that trigger
+depends on the code; in the IDE it is almost always met, since IDE0044 is reported (at Info) on
+any private field that is never written. In practice the cost is therefore one full,
+non-incremental read and resolution of the compilation's mappings per compilation version: the
+candidates are the top-level classes the mapping pipeline's own syntactic filter accepts, no member
+body is entered, and the result is cached per compilation (a cancelled read caches nothing).
+
+Roslyn suppressors see one compilation. They cannot change diagnostics from an already-built
+referenced project, or inspect a future project that references the current one. Installing the
+mapping package in Infrastructure cannot suppress Core's warnings. Even installing the analyzer
+alone in Core cannot prove a mapping that lives only in Infrastructure. This narrows ADR-0001's
+promise: automatic suppression requires domain source and mappings in the same compilation,
+with the mapping package's analyzer enabled there. Separate namespaces are sufficient.
+
+A persistence-ignorant Core with mappings in Infrastructure remains supported. In that layout,
+initialize ORM-written fields explicitly or use narrowly scoped compiler pragmas and editor
+configuration in Core. Do not add a reverse project reference. There is no cross-project
+automatic suppression or generated manifest in this amendment. Roslyn can suppress warnings
+promoted by `TreatWarningsAsErrors` or by a severity setting; diagnostics that are errors by
+nature are not suppressible. Disabled suppression descriptors remain under the user's control.
+
+### Deviations from NHibernate
+
+NHibernate's runtime mappings cannot establish field use to the compiler. Torpor's local static
+mappings can. Neither changes diagnostics already emitted by another project.
+
+### Consequences and implementation slice
+
+The suppressor adds no runtime reflection or AOT code. It does not infer mappings from field
+naming conventions. `tests/Torpor.Generators.Tests` (`MappedFieldSuppressorTests`) runs the
+generator, then the suppressor with the IDE's real code-style analyzers
+(`Microsoft.CodeAnalysis.CSharp.CodeStyle` at the generator's Roslyn version), every field-use
+diagnostic enforced as an error: mapped and unmapped fields; each supported diagnostic, with the
+fields declared apart and in one declaration; every DSL form above; declaring-type and type
+mismatches; refused, nested and half-typed mappings, mappings refused at resolution (TORP0028, a
+rejected target, TORP0068) and for a type conflict (TORP0012); and the two-project layout
+(Core with the analyzer and no mapping keeps its errors; the mapping in Infrastructure suppresses
+nothing). The real analyzers report every one of these diagnostics on
+the field's identifier, also in a declaration of several fields. An SDK build of a consumer with
+`EnforceCodeStyleInBuild` was not run; it loads the SDK's own copy of the same analyzers.
+
+### Open questions
+
+1. Should a domain-side mapping manifest enable suppression in a separate Core build? Recommend
+   waiting for a concrete need. The default is the local-compilation rule above.
+2. Should a suppressor scoped to fields of the reference type (ADR-0022) complement this one? It
+   would recognise such a field by its type alone, so it could run in Core's own build where no
+   mapping is visible, but only for references: scalar, component and collection fields would keep
+   their diagnostics, and a field of that type that no mapping uses would be silenced too.
+   Recommend not now: the same-compilation rule covers every member kind and never guesses.
+
 ## Generated code (per mapping, in the mapping's namespace)
 
 The runtime contract of this code is decided in ADR-0004 (Decision 4); this is its shape.

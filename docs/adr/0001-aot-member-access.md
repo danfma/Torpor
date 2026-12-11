@@ -3,6 +3,7 @@
 - **Status:** Accepted (option B, chosen by the owner on 2026-12-03)
 - **Date:** 2026-12-03
 - **Amended by** [ADR-0022](0022-explicit-reference-state.md) (2026-12-10): option B's generated lazy types no longer exist for references; the domain declares its own `Reference<T, TId>`, which the infrastructure generator reads by shape.
+- **Amended by** [ADR-0002, "Diagnostics on mapped fields"](0002-mapping-dsl.md#amendment-diagnostics-on-mapped-fields-2026-12-10-revised-2026-12-11) (2026-12-11): the promised `DiagnosticSuppressor` ships in the `Torpor` package's analyzer and suppresses only fields that a mapping of the **same compilation** maps; a domain project built apart from its mappings keeps the diagnostics.
 - **Risks addressed:** specification §7 risks 1 and 8
 - **Evidence:** `tests/Torpor.Spikes.AotAccess`, with fixtures in
   `tests/Torpor.Spikes.AotAccess.Fixtures`. It runs under JIT (`dotnet test`) and as a Native AOT
@@ -94,7 +95,8 @@ both and uses `Generated.LazyRef<int>`. `dotnet build` then fails with
    never assigned (CS0649) and as candidates for `readonly` (IDE0044). With warnings as errors the
    build fails. This happens in the user's domain **and** in Torpor's own lazy struct (the option C
    stand-in needed the same `NoWarn`). Whatever the option, Torpor must ship a Roslyn
-   `DiagnosticSuppressor` for mapped fields.
+   `DiagnosticSuppressor` for mapped fields. (Shipped as `MappedFieldSuppressor`, same compilation
+   only: see the ADR-0002 amendment "Diagnostics on mapped fields".)
 2. **Domain requirements for hydration.**
    - Every mapped entity needs a parameterless constructor; it may be private.
    - A base class needs a parameterless constructor reachable from the derived class (`protected`).
@@ -199,6 +201,8 @@ remain possible; the infrastructure generator then detects and handles their laz
   accessing an unloaded reference after the session is disposed fails. The lifetime and the
   behaviour after disposal are defined together with `ISession` (Phase 3).
 - Torpor ships a `DiagnosticSuppressor` for mapped fields (CS0649, IDE0044) whatever the option.
+  Shipped by the ADR-0002 amendment "Diagnostics on mapped fields", which narrows it to mappings
+  in the same compilation as the domain and adds CS0169, CS0414, IDE0051 and IDE0052.
 - Deviation from the plan: the fixtures live in `tests/Torpor.Spikes.AotAccess.Fixtures` and not in
   `samples/Ordering`. The fixtures contain deliberately broken shapes (options A and D, the internal
   struct, the `readonly` lazy field). `samples/Ordering` will be a clean domain, created in Phase 2

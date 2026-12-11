@@ -39,6 +39,9 @@ internal sealed class MappingReader
     private readonly List<CollectionMap> _collections = [];
     private readonly List<string> _tables = [];
     private readonly HashSet<string> _diagnosedVersions = [];
+    private readonly ReadPurpose _purpose;
+    private readonly INamedTypeSymbol? _referenceType;
+    private readonly List<IFieldSymbol> _usedFields = [];
 
     private ITypeSymbol? _idType;
     private string? _schema;
@@ -49,19 +52,22 @@ internal sealed class MappingReader
         SemanticModel model,
         INamedTypeSymbol entity,
         string typeStem,
-        string? assemblyName,
+        ReadPurpose purpose,
+        INamedTypeSymbol? referenceType,
         CancellationToken cancellation
     )
     {
         _model = model;
         _entity = entity;
+        _purpose = purpose;
+        _referenceType = referenceType;
         _equatable = model.Compilation.GetTypeByMetadataName(EquatableMetadataName);
         _memberNames = new GeneratedMemberNames(typeStem);
         _cancellation = cancellation;
 
         _enums = new EnumStorageReader(
             model,
-            GeneratedCodeNames.NamespaceOf(assemblyName),
+            GeneratedCodeNames.NamespaceOf(model.Compilation.AssemblyName),
             (descriptor, node, arguments) => Report(descriptor, node, arguments),
             cancellation
         );
@@ -74,6 +80,8 @@ internal sealed class MappingReader
     }
 
     private bool HasBlockingDiagnostics => _blockingCount > 0;
+
+    private bool ReadsFieldUse => _purpose == ReadPurpose.FieldUse;
 
     private MappingResult ReadMapping(ClassDeclarationSyntax declaration, INamedTypeSymbol mapping)
     {
@@ -123,6 +131,7 @@ internal sealed class MappingReader
         ReportDuplicateMembers(declaration);
         ReportSharedInverses(declaration);
         ReportUnusableComponentAccessors(declaration);
+
         ReportGeneratedTypeConflicts(declaration, mapping, typeStem);
 
         if (HasBlockingDiagnostics)
@@ -502,10 +511,12 @@ internal sealed class MappingReader
             ?? (kind == MemberKind.Tenant ? "tenant_id" : ColumnNaming.ColumnName(read.Name));
         var column = Column(read, columnName, settings);
 
+        var declaring = settings.DeclaringType ?? _entity;
+
         var member = new MemberMap(
             kind,
             target.Name,
-            settings.DeclaringType ?? TypeDisplay.Qualified(_entity),
+            TypeDisplay.Qualified(declaring),
             target.FieldName,
             column.FieldType,
             column.FieldTypeDisplay,
@@ -513,6 +524,7 @@ internal sealed class MappingReader
         );
 
         _members.Add(member);
+        UseField(declaring, target.FieldName, target.FieldType);
 
         return member;
     }
@@ -627,6 +639,42 @@ internal sealed class MappingReader
         }
 
         _members.Add(ReferenceMember(written, keys, reference));
+
+        if (ReadsFieldUse)
+        {
+            UseField(
+                _entity,
+                written.FieldName,
+                ReferenceFieldType(target, id, isNullable, isKeyOnly)
+            );
+        }
+    }
+
+    /// <summary>
+    /// The type the generated accessor gives the field of a reference (ADR-0022): the key, nullable
+    /// when the target is, for a key-only member; otherwise the assembly's reference type over the
+    /// target and the key. None when the assembly declares no reference type the generator accepts.
+    /// Keep in step with <c>ReferenceMemberWriter</c> (<c>KeyFieldType</c> and the reference states'
+    /// closed type), which declares those accessors.
+    /// </summary>
+    private ITypeSymbol? ReferenceFieldType(
+        ITypeSymbol target,
+        ITypeSymbol id,
+        bool isNullable,
+        bool isKeyOnly
+    )
+    {
+        if (isKeyOnly)
+        {
+            return isNullable && id.IsValueType
+                ? _model.Compilation.GetSpecialType(SpecialType.System_Nullable_T).Construct(id)
+                : id;
+        }
+
+        return _referenceType?.Construct(
+            target.WithNullableAnnotation(NullableAnnotation.NotAnnotated),
+            id
+        );
     }
 
     /// <summary>
@@ -742,6 +790,17 @@ internal sealed class MappingReader
                 OptimisticLock: optimisticLock
             )
         );
+
+        if (ReadsFieldUse)
+        {
+            UseField(
+                _entity,
+                fieldName,
+                _model
+                    .Compilation.GetTypeByMetadataName(CollectionFieldType.MetadataName)
+                    ?.Construct(child)
+            );
+        }
     }
 
     /// <summary>The member name and the field of a collection; none (reported) when they cannot be named.</summary>
@@ -1030,10 +1089,12 @@ internal sealed class MappingReader
         var fields = new ComponentFields(component);
         var errorsBefore = _blockingCount;
 
-        var columns = ExpressionsOf(lambda.ExpressionBody, lambda.Block)
+        var leaves = ExpressionsOf(lambda.ExpressionBody, lambda.Block)
             .Select(expression => ReadComponentColumn(expression, component, fields, name))
-            .OfType<MappedColumn>()
+            .OfType<ComponentColumn>()
             .ToList();
+
+        var columns = leaves.Select(leaf => leaf.Column).ToList();
 
         // A failed column call was already reported; "maps no column" or "leaves fields unmapped"
         // would only repeat it.
@@ -1078,9 +1139,16 @@ internal sealed class MappingReader
                 TypeIsPublic: PublicType(component)
             )
         );
+
+        UseField(_entity, fieldName, component);
+
+        foreach (var leaf in leaves)
+        {
+            UseField(leaf.Field);
+        }
     }
 
-    private MappedColumn? ReadComponentColumn(
+    private ComponentColumn? ReadComponentColumn(
         ExpressionSyntax expression,
         INamedTypeSymbol component,
         ComponentFields fields,
@@ -1094,7 +1162,7 @@ internal sealed class MappingReader
 
         var root = chain.Root;
 
-        if (ComponentTargetOf(root, component, fields) is not { } target)
+        if (ComponentTargetOf(root, component, fields) is not ({ } target, { } field))
         {
             return null;
         }
@@ -1111,15 +1179,15 @@ internal sealed class MappingReader
         );
         var columnName = settings.Column ?? ColumnNaming.ColumnName(ownerName + target.Name);
 
-        return Column(target, columnName, settings);
+        return new ComponentColumn(Column(target, columnName, settings), field);
     }
 
     /// <summary>
     /// The field a component column is read into, checked against the struct's fields, nullable
-    /// annotations included, and typed as the real field. Its own name is not checked: only the accessor it gets
+    /// annotations included, typed as the real field, and that field. Its own name is not checked: only the accessor it gets
     /// (<see cref="MemberMap.AccessorOf"/>) must be usable.
     /// </summary>
-    private FieldTarget? ComponentTargetOf(
+    private (FieldTarget Target, IFieldSymbol Field)? ComponentTargetOf(
         DslCall root,
         INamedTypeSymbol component,
         ComponentFields fields
@@ -1143,12 +1211,15 @@ internal sealed class MappingReader
         {
             // Hydration follows the real field, so an oblivious mapping cannot let NULL into a
             // non-nullable field; only an oblivious real field keeps the mapping's annotation.
-            return field.Type.NullableAnnotation == NullableAnnotation.None
-                ? target
-                : target with
-                {
-                    FieldType = field.Type,
-                };
+            var typed =
+                field.Type.NullableAnnotation == NullableAnnotation.None
+                    ? target
+                    : target with
+                    {
+                        FieldType = field.Type,
+                    };
+
+            return (typed, field);
         }
 
         Report(
@@ -1239,7 +1310,9 @@ internal sealed class MappingReader
     /// The method a DSL call binds to. A call that fails only overload resolution (for example a
     /// converter violating the generic constraint, such as the instance <c>ConvertedBy</c> on a
     /// <c>Guid?</c> field) still has one candidate, which lets the reader report the DSL rule
-    /// instead of an unsupported statement. A candidate with unresolved type arguments is not trusted.
+    /// instead of an unsupported statement. A candidate with unresolved type arguments is not trusted,
+    /// and neither is a call that omits its own type argument (<c>Field&lt;&gt;("_x")</c>), which binds
+    /// over an error type.
     /// </summary>
     private IMethodSymbol? BoundMethod(InvocationExpressionSyntax call)
     {
@@ -1247,7 +1320,7 @@ internal sealed class MappingReader
 
         if (info.Symbol is IMethodSymbol bound)
         {
-            return bound;
+            return OmitsItsTypeArgument(call) ? null : bound;
         }
 
         // The metadata argument of AsJsonb is a generated member the generator cannot see, so its type
@@ -1319,6 +1392,22 @@ internal sealed class MappingReader
                 ((MemberAccessExpressionSyntax)rewritten.Expression).Expression
             );
     }
+
+    /// <summary>
+    /// Whether the call's own generic name omits a type argument. Only its own name: an argument of the
+    /// chain, such as C# 14's <c>nameof(List&lt;&gt;)</c>, is another expression.
+    /// </summary>
+    private static bool OmitsItsTypeArgument(InvocationExpressionSyntax call) =>
+        call.Expression switch
+        {
+            GenericNameSyntax name => name,
+            MemberAccessExpressionSyntax { Name: GenericNameSyntax name } => name,
+            _ => null,
+        }
+            is { } generic
+        && generic.TypeArgumentList.Arguments.Any(argument =>
+            argument is OmittedTypeArgumentSyntax
+        );
 
     private static IMethodSymbol? AsJsonbCandidate(SymbolInfo info)
     {
@@ -1702,11 +1791,11 @@ internal sealed class MappingReader
             _ => null,
         };
 
-    private string? DeclaringTypeOf(InvocationExpressionSyntax call, ITypeSymbol declaring)
+    private ITypeSymbol? DeclaringTypeOf(InvocationExpressionSyntax call, ITypeSymbol declaring)
     {
         if (IsBaseClassOfEntity(declaring))
         {
-            return TypeDisplay.Qualified(declaring);
+            return declaring;
         }
 
         Report(
@@ -2167,7 +2256,7 @@ internal sealed class MappingReader
         var generatedTypes = GeneratedTypesOf(typeStem);
 
         var conflicts = generatedTypes.Where(type =>
-            !mapping.ContainingNamespace.GetTypeMembers(type).IsEmpty
+            mapping.ContainingNamespace.GetTypeMembers(type).Any(IsDeclaredOutsideTorporOutput)
         );
 
         foreach (var type in conflicts)
@@ -2181,6 +2270,17 @@ internal sealed class MappingReader
             );
         }
     }
+
+    /// <summary>
+    /// Whether a type that has a generated type's name conflicts with it. The generator runs before its
+    /// output exists, so every such type does; the field-use read runs after, when the generator's
+    /// own types exist too, so only one declared anywhere else does (<see cref="TorporOutput"/>).
+    /// </summary>
+    private bool IsDeclaredOutsideTorporOutput(INamedTypeSymbol type) =>
+        !ReadsFieldUse
+        || type.Locations.Any(location =>
+            location.SourceTree is not { } tree || !TorporOutput.Contains(tree)
+        );
 
     /// <summary>The types the mapping generates; the association descriptors only for an entity with a reference or a collection (ADR-0017, Decision 5; ADR-0022).</summary>
     private string[] GeneratedTypesOf(string typeStem)
@@ -2230,6 +2330,7 @@ internal sealed class MappingReader
     private MappingResult Result(EntityMap? map) =>
         new(map, EquatableArray.From(_diagnostics), ClrIdentity.KeyOf(_entity));
 
+    /// <summary>The generator's read of one mapping candidate; none when it is no <c>ClassMapping</c>.</summary>
     public static MappingResult? Read(
         GeneratorSyntaxContext context,
         CancellationToken cancellation
@@ -2237,29 +2338,116 @@ internal sealed class MappingReader
     {
         var declaration = (ClassDeclarationSyntax)context.Node;
 
-        if (
-            context.SemanticModel.GetDeclaredSymbol(declaration, cancellation)
-                is not INamedTypeSymbol mapping
-            || mapping.BaseType is not { } baseType
-            || !TorporNames.IsClassMapping(baseType)
-            || baseType.TypeArguments[0] is not INamedTypeSymbol entity
-        )
+        if (MappingOf(context.SemanticModel, declaration, cancellation) is not { } found)
         {
             return null;
         }
 
-        // An invalid mapping name is reported before any member is named, so the fallback stem
-        // never reaches generated code.
-        var typeStem = EntityMap.TypeStemOf(mapping.Name) ?? mapping.Name;
-        var reader = new MappingReader(
-            context.SemanticModel,
-            entity,
-            typeStem,
-            context.SemanticModel.Compilation.AssemblyName,
+        return Reader(
+                context.SemanticModel,
+                found,
+                ReadPurpose.Generation,
+                referenceType: null,
+                cancellation
+            )
+            .ReadMapping(declaration, found.Mapping);
+    }
+
+    /// <summary>
+    /// The mapping as the generator reads it, read after the generators have run
+    /// (<see cref="ReadPurpose.FieldUse"/>), with the instance fields of the domain that its generated
+    /// accessors read and write, as definitions. The fields count only when the mapping is accepted,
+    /// by this read and by the resolution of its references (<see cref="MappedFields"/>). None when
+    /// the class is no mapping.
+    /// </summary>
+    /// <param name="model">The semantic model of the mapping's tree.</param>
+    /// <param name="declaration">A class the mapping pipeline's syntactic filter accepted.</param>
+    /// <param name="referenceType">
+    /// The definition of the reference type the assembly declares (ADR-0022), when the generator
+    /// accepts it; a reference that is not key-only uses no field without it.
+    /// </param>
+    /// <param name="cancellation">Cancels the read.</param>
+    public static MappingFieldUse? ReadFieldUse(
+        SemanticModel model,
+        ClassDeclarationSyntax declaration,
+        INamedTypeSymbol? referenceType,
+        CancellationToken cancellation
+    )
+    {
+        if (MappingOf(model, declaration, cancellation) is not { } found)
+        {
+            return null;
+        }
+
+        var reader = Reader(model, found, ReadPurpose.FieldUse, referenceType, cancellation);
+
+        return new MappingFieldUse(
+            reader.ReadMapping(declaration, found.Mapping),
+            reader._usedFields
+        );
+    }
+
+    /// <summary>The semantic gate of both reads: the class derives from <c>ClassMapping&lt;TEntity&gt;</c> of a named entity.</summary>
+    private static (INamedTypeSymbol Mapping, INamedTypeSymbol Entity)? MappingOf(
+        SemanticModel model,
+        ClassDeclarationSyntax declaration,
+        CancellationToken cancellation
+    ) =>
+        model.GetDeclaredSymbol(declaration, cancellation) is INamedTypeSymbol mapping
+        && mapping.BaseType is { } baseType
+        && TorporNames.IsClassMapping(baseType)
+        && baseType.TypeArguments[0] is INamedTypeSymbol entity
+            ? (mapping, entity)
+            : null;
+
+    // An invalid mapping name is reported before any member is named, so the fallback stem never
+    // reaches generated code.
+    private static MappingReader Reader(
+        SemanticModel model,
+        (INamedTypeSymbol Mapping, INamedTypeSymbol Entity) found,
+        ReadPurpose purpose,
+        INamedTypeSymbol? referenceType,
+        CancellationToken cancellation
+    ) =>
+        new(
+            model,
+            found.Entity,
+            EntityMap.TypeStemOf(found.Mapping.Name) ?? found.Mapping.Name,
+            purpose,
+            referenceType,
             cancellation
         );
 
-        return reader.ReadMapping(declaration, mapping);
+    /// <summary>
+    /// Records, for the field-use read, the instance field <paramref name="name"/> of
+    /// <paramref name="owner"/> when it has the type the generated accessor declares: the accessor
+    /// binds to nothing else.
+    /// </summary>
+    private void UseField(ITypeSymbol owner, string name, ITypeSymbol? accessorType)
+    {
+        if (!ReadsFieldUse || accessorType is null)
+        {
+            return;
+        }
+
+        UseField(
+            owner
+                .GetMembers(name)
+                .OfType<IFieldSymbol>()
+                .FirstOrDefault(field =>
+                    !field.IsStatic
+                    && SymbolEqualityComparer.Default.Equals(field.Type, accessorType)
+                )
+        );
+    }
+
+    /// <summary>Records a field the reader resolved, for the field-use read.</summary>
+    private void UseField(IFieldSymbol? field)
+    {
+        if (ReadsFieldUse && field is { IsStatic: false })
+        {
+            _usedFields.Add(field.OriginalDefinition);
+        }
     }
 
     private static MappedColumn Column(
@@ -2391,13 +2579,16 @@ internal sealed class MappingReader
 
     private readonly record struct DslCall(InvocationExpressionSyntax Call, IMethodSymbol Method);
 
+    /// <summary>A component column and the struct field it is read into.</summary>
+    private readonly record struct ComponentColumn(MappedColumn Column, IFieldSymbol Field);
+
     private readonly record struct DslChain(DslCall Root, IReadOnlyList<DslCall> Modifiers);
 
     private sealed record ColumnSettings(
         string? Column,
         ColumnConversion? Conversion,
         TypedGetter? ProviderGetter,
-        string? DeclaringType,
+        ITypeSymbol? DeclaringType,
         bool? ValueIsPublic,
         bool? ProviderIsText,
         string? StorageMethod = null,

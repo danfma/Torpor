@@ -3,10 +3,17 @@
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
   </PropertyGroup>
 
+  <PropertyGroup Label="Roslyn">
+    <!-- One version for the compiler API and the code-style analyzers the tests load into it. -->
+    <RoslynVersion>4.14.0</RoslynVersion>
+  </PropertyGroup>
+
   <ItemGroup Label="Roslyn">
     <!-- Lowest Roslyn API the generator compiles against. The real consumer floor is SDK 10: the Torpor package only targets net10.0 and net11.0, and SDK 10 ships a newer compiler. -->
-    <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="4.14.0" />
+    <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="$(RoslynVersion)" />
     <PackageVersion Include="Microsoft.CodeAnalysis.Analyzers" Version="3.11.0" />
+    <!-- Tests only: the IDE's code-style analyzers (IDE0044, IDE0051, IDE0052), which MappedFieldSuppressor is tested against. -->
+    <PackageVersion Include="Microsoft.CodeAnalysis.CSharp.CodeStyle" Version="$(RoslynVersion)" />
   </ItemGroup>
 
   <ItemGroup Label="Drivers">

@@ -14,7 +14,7 @@ namespace Torpor.Generators.Mapping.Emission;
 internal sealed class CollectionMemberWriter(CollectionMap collection, EntityMap owner)
     : ICollectionWriter
 {
-    private const string ListType = "global::System.Collections.Generic.IList";
+    private const string ListType = CollectionFieldType.Qualified;
 
     private string Name => collection.Name;
 
