@@ -10,9 +10,10 @@ namespace Torpor.Benchmarks.Loading;
 
 /// <summary>
 /// Loading a parent with its children through Torpor's public session API, one session per
-/// operation, as the application does today: every association is lazy and loads on first use, one
-/// statement per owner (the collection) or per distinct target (the many-to-one). The checksums
-/// are those of <see cref="HandWrittenLoading"/>.
+/// operation, as the application does today: a collection is lazy and loads on first use, one
+/// statement per owner; a many-to-one is a reference that loads only through
+/// <c>InitializeAsync</c>, one statement for every distinct target. The checksums are those of
+/// <see cref="HandWrittenLoading"/>.
 /// </summary>
 public sealed class TorporLoading(SessionFactory sessions)
 {
@@ -68,12 +69,19 @@ public sealed class TorporLoading(SessionFactory sessions)
         return orders.Sum(order => order.Lines.Sum(line => line.Quantity));
     }
 
-    /// <summary>Lists orders by a criteria query, then reads each one's customer key (a reference never loads the customer).</summary>
+    /// <summary>
+    /// Lists orders by a criteria query, then loads their customers with one statement (a reference never
+    /// loads on first use, ADR-0022) and reads each customer's name, as the hand-written contenders do.
+    /// </summary>
     public async Task<int> ParentsOfManyAsync(OrderId[] ids)
     {
         await using var session = sessions.OpenSession();
 
-        return (await ListAsync(session, ids)).Sum(order => order.Customer.HasValue ? 1 : 0);
+        var orders = await ListAsync(session, ids);
+
+        await session.InitializeAsync(orders, OrderAssociations.Customer);
+
+        return orders.Sum(order => order.Customer.TargetOrDefault?.Name.Length ?? 0);
     }
 
     private static async Task<int> SumLinesAsync(ISession session, Order order)
