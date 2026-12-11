@@ -102,6 +102,18 @@ internal abstract class EntityTracker : ICollectionOwnership
     public virtual int TrackedCount => 0;
 
     /// <summary>
+    /// Gets the slots of the entry table, forgotten ones included until a compaction (ADR-0031,
+    /// Decision 6). Read by tests only, to see a compaction happen.
+    /// </summary>
+    public virtual int EntrySlots => 0;
+
+    /// <summary>
+    /// Gets the length of the snapshot array, 0 while no entry needed a snapshot (ADR-0032, Decision 2).
+    /// Read by tests only, to see that a type whose entries are all read-only never allocates it.
+    /// </summary>
+    public virtual int SnapshotCapacity => 0;
+
+    /// <summary>
     /// Gets whether the entity type has a version the database generates (ADR-0016), so a flush that
     /// writes it must read the versions its writes return.
     /// </summary>
@@ -767,6 +779,10 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
     }
 
     public override int TrackedCount => _entries.TrackedCount;
+
+    public override int EntrySlots => _entries.Count;
+
+    public override int SnapshotCapacity => _entries.SnapshotCapacity;
 
     public override bool HasGeneratedVersion => _isVersionGenerated;
 
@@ -1990,9 +2006,10 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
     }
 
     /// <summary>
-    /// Marks an accepted entry loaded: a writable one with the snapshot of the state written, a
-    /// read-only one without any, so an accepted insert never allocates its snapshot (ADR-0032,
-    /// Decision 2).
+    /// Marks an accepted entry loaded: a writable one with the snapshot of the state written; a
+    /// read-only one, a new entity made read-only by <c>SetReadOnly(true)</c> and then inserted,
+    /// without any, so it stays read-only (ADR-0032, Decision 2). Neither allocates the snapshot
+    /// array here: an entry that became new allocated it already.
     /// </summary>
     private void SettleLoaded(int index)
     {
@@ -2320,7 +2337,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
 
         // An instance the session never saw was never attached: it becomes an added entity, so its
         // collections are wrapped as Add wraps them (ADR-0009, Decision 2).
-        _entries.SetState(index, EntryState.New);
+        _entries.MarkNew(index);
         TPersistence.AttachLoaders(_entries.EntityAt(index), _loaders, EntityOrigin.Added);
     }
 

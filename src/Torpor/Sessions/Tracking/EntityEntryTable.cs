@@ -475,6 +475,18 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
         ClearVersionDue(index);
     }
 
+    /// <summary>
+    /// Makes an entry new: a delete of an instance the session never saw, which <c>Add</c> cancels,
+    /// so the next flush inserts it. The snapshot array is allocated here, as <see cref="AddNew"/>
+    /// allocates it, so the flush that accepts the insert allocates no array of its own.
+    /// </summary>
+    /// <param name="index">The entry index.</param>
+    public void MarkNew(int index)
+    {
+        SetState(index, EntryState.New);
+        EnsureSnapshots();
+    }
+
     /// <summary>Writes the snapshot of an entry, allocating the array the first time.</summary>
     private void WriteSnapshot(int index, in TSnapshot snapshot)
     {

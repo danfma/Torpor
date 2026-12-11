@@ -177,6 +177,10 @@ internal sealed class Session
         }
     }
 
+    /// <summary>Gets the session's tracker of an entity type, if one was made; for tests only.</summary>
+    internal EntityTracker<TEntity>? ExistingTrackerOf<TEntity>()
+        where TEntity : class => _trackers.ExistingFor<TEntity>();
+
     public bool IsReadOnly<TEntity>(TEntity entity)
         where TEntity : class => TrackerOfTracked(entity).IsReadOnly(entity);
 
