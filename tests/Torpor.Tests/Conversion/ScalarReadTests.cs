@@ -157,10 +157,10 @@ public sealed class ScalarReadTests
     [Test]
     public async Task ANullableOutsideTheSetIsNotReadAtAll()
     {
-        var reader = new ColumnReader(5u);
+        var reader = new ColumnReader((ushort)5);
 
         await Assert
-            .That(() => Conversions.TryReadScalar<uint?>(reader, 0, out _))
+            .That(() => Conversions.TryReadScalar<ushort?>(reader, 0, out _))
             .Throws<NotSupportedException>();
 
         await Assert.That(reader.Calls).IsEmpty();

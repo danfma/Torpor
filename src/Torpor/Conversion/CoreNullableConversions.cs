@@ -5,7 +5,7 @@ using System.Linq;
 namespace Torpor.Conversion;
 
 /// <summary>
-/// The core's nullable set (ADR-0006, Decision 4): one entry for each of these 16
+/// The core's nullable set (ADR-0006, Decision 4): one entry for each of these 17
 /// <see cref="Nullable{T}"/> types and no other, in every session factory. The core owns this list
 /// and depends on no adapter's table. A value object's nullable comes from its own registration.
 /// </summary>
@@ -34,6 +34,7 @@ internal static class CoreNullableConversions
         new NullableProviderConversion<DateOnly>(),
         new NullableProviderConversion<TimeOnly>(),
         new NullableProviderConversion<TimeSpan>(),
+        new NullableProviderConversion<uint>(),
     ];
 
     /// <summary>Gets the entries, one per type of the set.</summary>

@@ -684,7 +684,8 @@ internal sealed class PersistenceEmitter
     /// <summary>
     /// Binds the current version for a predicate. A counter goes through its column binding; a
     /// generated version (ADR-0016, Decision 3) is bound as <c>int4</c>, the bits of its <c>uint</c>,
-    /// because Npgsql cannot bind a bare <c>uint</c> and PostgreSQL compares <c>xid = int4</c>.
+    /// because PostgreSQL compares <c>xid = int4</c> and the predicate stays free of a driver's type
+    /// name (ADR-0030, Decision 2 keeps it so).
     /// </summary>
     private void WriteCurrentVersion()
     {

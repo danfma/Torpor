@@ -909,6 +909,7 @@ public abstract partial class NpgsqlScenarios
             await TypesOfAsync(TimeSpan.FromMinutes(5)),
             await TypesOfAsync("text"),
             await TypesOfAsync(new byte[] { 1 }),
+            await TypesOfAsync(7u),
         };
 
         await Assert
@@ -932,6 +933,7 @@ public abstract partial class NpgsqlScenarios
                 TimeSpan: interval | interval
                 String: text | text
                 Byte[]: bytea | bytea
+                UInt32: xid | xid
                 """
             );
     }

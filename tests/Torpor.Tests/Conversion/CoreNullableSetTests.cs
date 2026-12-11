@@ -10,7 +10,7 @@ using Torpor.Tests.Conversion.Parcels;
 namespace Torpor.Tests.Conversion;
 
 /// <summary>
-/// The core's nullable set (ADR-0006, Decision 4): exactly 16 <see cref="Nullable{T}"/> types, plus
+/// The core's nullable set (ADR-0006, Decision 4): exactly 17 <see cref="Nullable{T}"/> types, plus
 /// the nullable of every struct value object; any other <see cref="Nullable{T}"/> is rejected
 /// before any I/O, naming the type and the remedy.
 /// </summary>
@@ -19,7 +19,7 @@ public sealed class CoreNullableSetTests
     private static readonly ValueConversions Conversions = new MappingCatalog().BuildConversions();
 
     [Test]
-    public async Task TheSetIsExactlyTheSixteenTypesOfTheAdr()
+    public async Task TheSetIsExactlyTheSeventeenTypesOfTheAdrs()
     {
         Type[] expected =
         [
@@ -39,6 +39,7 @@ public sealed class CoreNullableSetTests
             typeof(DateOnly?),
             typeof(TimeOnly?),
             typeof(TimeSpan?),
+            typeof(uint?),
         ];
 
         await Assert
@@ -65,6 +66,7 @@ public sealed class CoreNullableSetTests
         Conversions.EnsureScalar<DateOnly?>();
         Conversions.EnsureScalar<TimeOnly?>();
         Conversions.EnsureScalar<TimeSpan?>();
+        Conversions.EnsureScalar<uint?>();
 
         await Assert.That(Conversions).IsNotNull();
     }
@@ -73,14 +75,12 @@ public sealed class CoreNullableSetTests
     public async Task ANullableOutsideTheSetIsNotAScalar()
     {
         await Assert
-            .That(() => Conversions.EnsureScalar<uint?>())
+            .That(() => Conversions.EnsureScalar<ushort?>())
             .Throws<NotSupportedException>()
-            .WithMessageContaining("System.UInt32?")
+            .WithMessageContaining("System.UInt16?")
             .And.WithMessageContaining("struct");
 
-        await Assert
-            .That(() => Conversions.EnsureScalar<ushort?>())
-            .Throws<NotSupportedException>();
+        await Assert.That(() => Conversions.EnsureScalar<ulong?>()).Throws<NotSupportedException>();
 
         await Assert
             .That(() => Conversions.EnsureScalar<DayOfWeek?>())
@@ -171,17 +171,18 @@ public sealed class CoreNullableSetTests
             .That(GetterOf<TimeOnly?>(TimeOnly.MinValue))
             .IsEqualTo("GetFieldValue<TimeOnly>");
         await Assert.That(GetterOf<TimeSpan?>(TimeSpan.Zero)).IsEqualTo("GetFieldValue<TimeSpan>");
+        await Assert.That(GetterOf<uint?>(5u)).IsEqualTo("GetFieldValue<UInt32>");
     }
 
     [Test]
     public async Task ANullableOutsideTheSetIsNotReadAtAll()
     {
-        var reader = new ColumnReader(5u);
+        var reader = new ColumnReader((ushort)5);
 
         await Assert
-            .That(() => Conversions.Read<uint?>(reader, 0))
+            .That(() => Conversions.Read<ushort?>(reader, 0))
             .Throws<NotSupportedException>()
-            .WithMessageContaining("System.UInt32?");
+            .WithMessageContaining("System.UInt16?");
 
         await Assert.That(reader.Calls).IsEmpty();
     }
@@ -195,10 +196,14 @@ public sealed class CoreNullableSetTests
         Conversions.Bind<int?>(sink, 5);
         Conversions.Bind<int?>(sink, null);
         Conversions.Bind<DateTimeOffset?>(sink, null);
+        Conversions.Bind<uint?>(sink, 7u);
+        Conversions.Bind<uint?>(sink, null);
 
         await Assert
             .That(string.Join(",", binder.Calls))
-            .IsEqualTo("Add<Int32>(5),AddNull<Int32>,AddNull<DateTimeOffset>");
+            .IsEqualTo(
+                "Add<Int32>(5),AddNull<Int32>,AddNull<DateTimeOffset>,Add<UInt32>(7),AddNull<UInt32>"
+            );
     }
 
     [Test]
@@ -208,12 +213,12 @@ public sealed class CoreNullableSetTests
         var sink = binder.Sink();
 
         await Assert
-            .That(() => Conversions.Bind<uint?>(sink, 5u))
+            .That(() => Conversions.Bind<ushort?>(sink, (ushort)5))
             .Throws<NotSupportedException>()
-            .WithMessageContaining("System.UInt32?");
+            .WithMessageContaining("System.UInt16?");
 
         await Assert
-            .That(() => Conversions.Bind<uint?>(sink, null))
+            .That(() => Conversions.Bind<ushort?>(sink, null))
             .Throws<NotSupportedException>();
 
         await Assert.That(binder.Calls).IsEmpty();

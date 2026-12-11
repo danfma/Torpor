@@ -15,6 +15,8 @@
   returns it through `RETURNING`, so a write execution may read a result (`ExecuteReader`) instead
   of only counting rows; `FlushProfile` gains `ReadsVersions`, and a missing returned version after
   an autocommit write discards the session.
+- **Amended by [ADR-0030](0030-converted-versions.md), Decision 2 (2026-12-11):** the Npgsql
+  binder types a `uint` as `xid` (its NULL too) and a `uint[]` or `List<uint>` as `xid[]`.
 - **Amended by ADR-0010, Decisions 2-4 (2026-12-07):** `IEntityPersistence` gains `BindVersion`
   and `AdvanceVersion`; a versioned `UPDATE` and `DELETE` carry the version; a write execution
   checks the rows a versioned write affected, and a stale write (0 rows, a known outcome) is not

@@ -4,9 +4,9 @@ using System.Collections.Generic;
 namespace Torpor.Conversion;
 
 /// <summary>
-/// The 18 provider types (ADR-0006, Decision 5): ADR-0004's typed set, plus <see cref="sbyte"/>,
+/// The 19 provider types (ADR-0006, Decision 5): ADR-0004's typed set, plus <see cref="sbyte"/>,
 /// <see cref="byte"/>[], <see cref="DateTimeOffset"/>, <see cref="DateOnly"/>,
-/// <see cref="TimeOnly"/> and <see cref="TimeSpan"/>. A converter or a component of one of them is
+/// <see cref="TimeOnly"/> and <see cref="TimeSpan"/>, and <see cref="uint"/> (ADR-0030, Decision 1). A converter or a component of one of them is
 /// never registered for a whole session factory: it applies to its mapped column only.
 /// </summary>
 /// <remarks>
@@ -35,6 +35,7 @@ internal static class ProviderTypes
         typeof(DateOnly),
         typeof(TimeOnly),
         typeof(TimeSpan),
+        typeof(uint),
     ];
 
     // IEnumerable<T> of each provider type and of the nullable of each value provider type (the
@@ -60,6 +61,7 @@ internal static class ProviderTypes
         typeof(IEnumerable<DateOnly>),
         typeof(IEnumerable<TimeOnly>),
         typeof(IEnumerable<TimeSpan>),
+        typeof(IEnumerable<uint>),
         typeof(IEnumerable<bool?>),
         typeof(IEnumerable<byte?>),
         typeof(IEnumerable<short?>),
@@ -76,6 +78,7 @@ internal static class ProviderTypes
         typeof(IEnumerable<DateOnly?>),
         typeof(IEnumerable<TimeOnly?>),
         typeof(IEnumerable<TimeSpan?>),
+        typeof(IEnumerable<uint?>),
     ];
 
     /// <summary>Gets the provider types, in the order the ADR lists them.</summary>
@@ -86,8 +89,10 @@ internal static class ProviderTypes
 
     /// <summary>
     /// Whether <paramref name="type"/> is a collection of a provider type or of its nullable, which
-    /// the driver binds as an array: an array of one, or a type that implements
-    /// <see cref="IEnumerable{T}"/> of one.
+    /// the driver may bind as an array: an array of one, or a type that implements
+    /// <see cref="IEnumerable{T}"/> of one. Which of those the driver accepts is the adapter's: Npgsql
+    /// takes arrays and lists, and the Npgsql binder types only those of a <see cref="uint"/> as
+    /// <c>xid[]</c>.
     /// </summary>
     public static bool ContainsElementsOf(Type type) =>
         Array.Exists(Collections, collection => collection.IsAssignableFrom(type));

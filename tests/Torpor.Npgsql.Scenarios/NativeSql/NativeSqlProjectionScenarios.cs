@@ -63,6 +63,33 @@ public abstract class NativeSqlProjectionScenarios
         await Assert.That(summaries[1].Lines).IsEqualTo(OrderSummary.UnknownLines);
     }
 
+    /// <summary>ADR-0030, Decision 1: a <c>uint?</c> member reads a row's <c>xmin</c>, and a NULL as null.</summary>
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AUintMemberReadsTheRowVersionOrNull(SessionApi api)
+    {
+        await using var scenario = NpgsqlScenario.Open(_database);
+        await using var session = scenario.Factory.OpenSession();
+        var id = Guid.NewGuid();
+
+        await scenario.Orders.InsertAsync(id, "placed", null);
+
+        var rows = await session
+            .CreateSQLQuery(
+                $"SELECT id, xmin AS row_version FROM orders WHERE id = {id} UNION ALL SELECT {id}, NULL::xid"
+            )
+            .SetResultTransformer(Transformers.AliasToBean<VersionedOrder>())
+            .List(api);
+        var version = await session
+            .CreateSQLQuery($"SELECT xmin FROM orders WHERE id = {id}")
+            .UniqueResult<uint>(api);
+
+        await Assert.That(rows).Count().IsEqualTo(2);
+        await Assert.That(rows[0].RowVersion).IsEqualTo(version);
+        await Assert.That(rows[1].RowVersion).IsNull();
+    }
+
     /// <summary>
     /// A column fills the member of its name or snake_case name, whatever the order and the case;
     /// a column of an optional parameter or a settable property replaces the default.

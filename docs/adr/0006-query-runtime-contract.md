@@ -23,6 +23,9 @@
 - **Amended by [ADR-0029](0029-schema-validation.md), Decision 3 (2026-12-11):** Decision 7's
   binary contract with generated code gains `Torpor.Sql.ColumnDefinition` (its constructor) and
   `IEntityPersistence.ColumnDefinitions`, which generated persistence implements explicitly.
+- **Amended by [ADR-0030](0030-converted-versions.md), Decision 1 (2026-12-11):** Decision 4's
+  nullable set gains `uint?` (17 types) and Decision 5's provider list gains `uint` (19 types); the
+  examples of a type outside the set become `ushort?`.
 - **Amends** [ADR-0004](0004-dialect-binding-and-runtime-contract.md):
   - Decision 1: the dialect's statement methods become one `Write` method per public AST node
     (double dispatch), and any assembly may implement `ISqlDialect`;

@@ -371,7 +371,7 @@ public sealed class ValueConversionRegistryTests
         var core = CoreProviderTypes.All.Select(type => type.FullName!).Order();
 
         await Assert.That(GeneratorProviderTypes.FullNames.Order()).IsEquivalentTo(core);
-        await Assert.That(GeneratorProviderTypes.FullNames.Count).IsEqualTo(18);
+        await Assert.That(GeneratorProviderTypes.FullNames.Count).IsEqualTo(19);
     }
 
     private static (GeneratorDriverRunResult Run, Compilation Output) Run()

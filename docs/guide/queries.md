@@ -244,11 +244,11 @@ that returns what it deleted, an array parameter and a scalar:
 
 ```csharp
 // tests/Torpor.Npgsql.Scenarios/SqlQueries/WorkQueue.cs (a test context)
-/// <summary>Opens an item unless the queue has an open one of that title: the xmin of the new row (as a number, since <c>uint?</c> is outside the core's nullable set), or <see langword="null"/>.</summary>
+/// <summary>Opens an item unless the queue has an open one of that title: the xmin of the new row, or <see langword="null"/>.</summary>
 [Sql(
-    "INSERT INTO {WorkItem} ({WorkItem.Id}, {WorkItem.Queue}, {WorkItem.Title}, {WorkItem.State}) VALUES (:id, :queue, :title, 'open') ON CONFLICT ({WorkItem.Queue}, {WorkItem.Title}) WHERE {WorkItem.State} = 'open' DO NOTHING RETURNING xmin::text::bigint"
+    "INSERT INTO {WorkItem} ({WorkItem.Id}, {WorkItem.Queue}, {WorkItem.Title}, {WorkItem.State}) VALUES (:id, :queue, :title, 'open') ON CONFLICT ({WorkItem.Queue}, {WorkItem.Title}) WHERE {WorkItem.State} = 'open' DO NOTHING RETURNING xmin"
 )]
-public partial ValueTask<long?> OpenOnce(
+public partial ValueTask<uint?> OpenOnce(
     Guid id,
     string queue,
     string title,
