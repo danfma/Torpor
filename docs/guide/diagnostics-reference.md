@@ -1098,25 +1098,54 @@ Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-reposito
 
 ## Suppressions (pending #105)
 
-<!-- pending #105: TORPS0001 to TORPS0005 come with MappedFieldSuppressor on
-feat/unwritten-field-suppressor (ADR-0002, amendment "Diagnostics on mapped fields"). Verify the
-ids, the suppressed diagnostics and the layout rule against main once it merges, then remove this
-comment. -->
+<!-- pending #105: written from origin/feat/unwritten-field-suppressor at 337b355 (PR #111):
+MappedFieldSuppressor.cs, the ADR-0002 amendment "Diagnostics on mapped fields" and specification
+§6. Once #111 merges, check the ids, the suppressed diagnostics and the texts against main, drop
+"(pending #105)" from this title and from the list at the top, remove the note below and remove
+this comment. -->
 
-These are not diagnostics but suppressions: a `DiagnosticSuppressor` in `Torpor.Generators` hides
-compiler and IDE warnings on a field that a `ClassMapping<T>` of the same compilation maps, because
-hydration writes it through a generated accessor the compiler does not see. Unmapped fields,
-static fields and fields of another type stay reported.
+> **Not on `main` yet.** The suppressor is in review in #111 (#105); until it merges, these
+> warnings are reported.
+
+These are not diagnostics but suppressions. `MappedFieldSuppressor`, in the `Torpor` package's
+analyzer assembly next to the mapping generator, hides the compiler's and the IDE's field-use
+warnings on an instance field that a mapping maps: the generated accessors write and read the
+field, and the compiler does not see them ([ADR-0002](../adr/0002-mapping-dsl.md), amendment
+"Diagnostics on mapped fields"; [specification §6](../specification.md#6-package-layout)).
 
 | Suppression | Suppresses | Justification |
 |---|---|---|
 | TORPS0001 | CS0649 | Torpor hydration assigns this mapped field through a generated accessor. |
 | TORPS0002 | CS0169 | Torpor persistence uses this mapped field through a generated accessor. |
-| TORPS0003 | IDE0044 | Torpor hydration writes this mapped field; readonly can break lazy state. |
+| TORPS0003 | IDE0044 | Torpor hydration writes this mapped field after construction through a generated accessor. |
 | TORPS0004 | IDE0051 | Torpor persistence uses this mapped field through a generated accessor. |
 | TORPS0005 | IDE0052 | Torpor persistence reads this mapped field through a generated accessor. |
+| TORPS0006 | CS0414 | Torpor persistence reads this mapped field through a generated accessor. |
 
-A suppressor sees one compilation. When the domain is a project of its own with no Torpor
-reference, as in the Ordering sample, nothing is suppressed there: suppress the warnings in that
-project (`samples/Ordering/Ordering.Domain/Ordering.Domain.csproj` sets
-`<NoWarn>$(NoWarn);CS0649;IDE0044</NoWarn>`), or initialize the fields explicitly.
+**What is suppressed.** Only a diagnostic on the name of an instance field that a mapping of the
+same compilation maps, with the type the generated accessor declares: the field named by `Field`,
+`Id`, `Version` or `TenantId` (on the base `DeclaredOn` names, if any), the backing field of a
+`Property`, the field of a `Component` or `ComponentAsId` and the struct fields of its columns, the
+field of a `ManyToOne` (of the key type with `KeyOnly`, otherwise of the assembly's reference type)
+and the `IList<TChild>` field of a `OneToMany`. A hand-written field behind a property, a static
+field, a field of another type and an unmapped field keep their diagnostics.
+
+**A mapping the generator refuses suppresses nothing.** When a mapping has a blocking diagnostic,
+in the mapping itself or when the mappings are resolved against each other (an unmapped or
+rejected target, a missing or refused reference type, a cycle), its fields keep their warnings.
+Fix the `TORPxxxx` error first.
+
+**Same compilation only.** A suppressor sees one compilation. When the domain is a project of its
+own with no Torpor reference, as in the Ordering sample, its build never sees the mappings and
+nothing is suppressed there; installing the package in the domain project does not help either.
+Initialize the fields explicitly, or scope a pragma or editor configuration to them. The sample's
+domain project does the latter for the two warnings its fields raise:
+
+```xml
+<!-- samples/Ordering/Ordering.Domain/Ordering.Domain.csproj -->
+<NoWarn>$(NoWarn);CS0649;IDE0044</NoWarn>
+```
+
+A warning promoted to an error (`TreatWarningsAsErrors`, or a severity setting) is still
+suppressed; a diagnostic that is an error by nature is not. Each suppression can be disabled like
+any other descriptor.
