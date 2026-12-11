@@ -218,10 +218,9 @@ internal static class ReferenceResolver
     )
     {
         var reference = member.Reference!;
-        var own = new HashSet<string>(member.Columns.Select(column => column.ColumnName));
 
         var mapped = map
-            .Members.Where(other => !other.IsReference && !other.IsTenant)
+            .Members.Where(other => other.LendsItsColumns)
             .SelectMany(other => other.Columns)
             .ToList();
 
@@ -231,9 +230,9 @@ internal static class ReferenceResolver
         {
             var leaf = target.IdColumns[position];
             var name = reference.KeyColumns[position];
-            var isShared = !own.Contains(name);
+            var isShared = reference.SharedColumns.Contains(name);
 
-            if (isShared && mapped.First(column => column.ColumnName == name) is { } other)
+            if (isShared && mapped.FirstOrDefault(column => column.ColumnName == name) is { } other)
             {
                 if (other.ProviderType != leaf.ProviderType)
                 {
@@ -473,7 +472,7 @@ internal static class ReferenceResolver
             return null;
         }
 
-        if (KeyClash(collection, child) is { } clash)
+        if (KeyClash(collection, map, child) is { } clash)
         {
             diagnostics.Add(clash);
 
@@ -515,19 +514,28 @@ internal static class ReferenceResolver
 
     /// <summary>
     /// The refusal of a key-owning collection whose key column is a column of the child (ADR-0019), or
-    /// <see langword="null"/>. The comparison ignores case, unlike the neighbouring ones: a key that
-    /// differs from a column only in case is TORP0026's, because query results are matched ignoring
-    /// case. A composite key (ADR-0026, Decision 4) may share some of its columns with the child, which
-    /// writes them; it is refused only when every column is shared, as nothing would be left to write.
+    /// <see langword="null"/>. A key column that differs from a column of the child only in case is
+    /// TORP0026's, because query results are matched ignoring case. A composite key (ADR-0026,
+    /// Decision 4) shares a column of the child by the rule a reference does: by exact name, with a
+    /// member that lends its columns (<see cref="ReferenceTarget.LentColumns"/>), and of the provider
+    /// type of the owner's key leaf (TORP0114); any other column of the child, or any column of a
+    /// single-column key, is a duplicate (TORP0006). It is refused when every column is shared, as
+    /// nothing would be left to write (TORP0115).
     /// </summary>
-    private static PipelineDiagnostic? KeyClash(CollectionMap collection, ReferenceTarget child)
+    private static PipelineDiagnostic? KeyClash(
+        CollectionMap collection,
+        EntityMap map,
+        ReferenceTarget child
+    )
     {
         var keys = collection.KeyColumns;
         var composite = keys.Count > 1;
-        var exact = 0;
+        var shared = 0;
 
-        foreach (var key in keys)
+        for (var position = 0; position < keys.Count; position++)
         {
+            var key = keys[position];
+
             var clash = child.ColumnNames.FirstOrDefault(name =>
                 string.Equals(name, key, StringComparison.OrdinalIgnoreCase)
             );
@@ -539,32 +547,40 @@ internal static class ReferenceResolver
 
             if (clash != key)
             {
-                return PipelineDiagnostic.OfSpan(
-                    MappingDiagnostics.ColumnsDifferOnlyInCase,
-                    collection.Call,
-                    EquatableArray.From([$"'{clash}', '{key}'"])
-                );
+                return Refusal(MappingDiagnostics.ColumnsDifferOnlyInCase, $"'{clash}', '{key}'");
             }
 
-            exact++;
+            var lent = child.LentColumns.FirstOrDefault(column => column.ColumnName == key);
 
-            if (!composite)
+            if (!composite || lent is null)
             {
-                return PipelineDiagnostic.OfSpan(
-                    MappingDiagnostics.DuplicateColumn,
-                    collection.Call,
-                    EquatableArray.From([key])
+                return Refusal(MappingDiagnostics.DuplicateColumn, key);
+            }
+
+            var leaf = map.Identity.Columns[position];
+
+            if (lent.ProviderType != leaf.ProviderType)
+            {
+                return Refusal(
+                    MappingDiagnostics.SharedColumnTypeMismatch,
+                    key,
+                    collection.FieldName,
+                    lent.ProviderType,
+                    leaf.ProviderType
                 );
             }
+
+            shared++;
         }
 
-        return composite && exact == keys.Count
-            ? PipelineDiagnostic.OfSpan(
-                MappingDiagnostics.EveryKeyColumnShared,
-                collection.Call,
-                EquatableArray.From([collection.FieldName])
-            )
+        return composite && shared == keys.Count
+            ? Refusal(MappingDiagnostics.EveryKeyColumnShared, collection.FieldName)
             : null;
+
+        PipelineDiagnostic Refusal(
+            Microsoft.CodeAnalysis.DiagnosticDescriptor descriptor,
+            params string[] arguments
+        ) => PipelineDiagnostic.OfSpan(descriptor, collection.Call, EquatableArray.From(arguments));
     }
 
     /// <summary>What makes a second member name the owner of the child's key, or <see langword="null"/>: a reference of the child to this entity, or another key-owning collection.</summary>

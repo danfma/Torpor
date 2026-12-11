@@ -234,12 +234,14 @@ internal static class CollectionEdges
 
             var name = child.Shape.ColumnAt(match);
 
-            if (!key.IsComposite || name != column)
+            if (!key.IsComposite || name != column || !LendsColumn(child, match))
             {
                 throw Fail(
                     owner,
                     edge,
-                    $"its key column '{column}' is a column of '{child.EntityName}' already ('{name}'); a key-owning collection's key is not a member of its child"
+                    key.IsComposite && name == column
+                        ? $"its key column '{column}' is the tenant column of '{child.EntityName}' or a column its reference writes; a composite key shares only a column of the child's key, version or another plain member (ADR-0026)"
+                        : $"its key column '{column}' is a column of '{child.EntityName}' already ('{name}'); a key-owning collection's key is not a member of its child"
                 );
             }
 
@@ -256,6 +258,39 @@ internal static class CollectionEdges
         }
 
         return ([.. owned], owned.Count == key.Count ? null : shared);
+    }
+
+    /// <summary>
+    /// Whether a composite owner key may share the child's column (ADR-0026), by the rule the generator
+    /// applies (TORP0006): not the tenant column, which the session writes, and not a column a
+    /// reference of the child names, unless it is a key or version column, which a reference only
+    /// reads.
+    /// </summary>
+    private static bool LendsColumn(EntityModel child, int ordinal)
+    {
+        var shape = child.Shape;
+
+        if (ordinal == shape.TenantOrdinal)
+        {
+            return false;
+        }
+
+        if (ordinal == shape.VersionOrdinal || shape.KeyOrdinals.Contains(ordinal))
+        {
+            return true;
+        }
+
+        var column = shape.ColumnAt(ordinal);
+
+        foreach (var edge in child.Associations.ManyToOne)
+        {
+            if (edge.Columns.Contains(column))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /// <summary>The ordinal of the child's column that has the name, ignoring case, or -1.</summary>

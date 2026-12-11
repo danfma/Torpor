@@ -108,6 +108,50 @@ public sealed class CollectionEdgesTests
     }
 
     [Test]
+    public async Task ACompositeOwnerKeySharesAKeyColumnOfTheChild()
+    {
+        Graph<Vat>.Associations = Owning(KeyOwning<Vat, Cask>("_casks", "id", "vat_id"));
+        Graph<Cask>.Columns = ["id", "weight"];
+
+        var catalog = Compile<Vat, Cask>();
+
+        await Assert.That(catalog).IsNotNull();
+    }
+
+    [Test]
+    public async Task ACompositeOwnerKeyDoesNotShareTheColumnOfAReferenceOfTheChild()
+    {
+        Graph<Kiln>.Associations = Owning(KeyOwning<Kiln, Pot>("_pots", "kiln_ref", "kiln_id"));
+        Graph<Pot>.Columns = ["id", "kiln_ref"];
+        Graph<Pot>.Associations = References(typeof(Glaze), "kiln_ref");
+
+        await Assert
+            .That(() => Compile<Kiln, Pot, Glaze>())
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("_pots")
+            .And.WithMessageContaining("'kiln_ref'")
+            .And.WithMessageContaining("a column its reference writes");
+    }
+
+    [Test]
+    public async Task ACompositeOwnerKeyDoesNotShareTheTenantColumnOfTheChild()
+    {
+        Graph<Loom>.Associations = Owning(
+            KeyOwning<Loom, Thread>("_threads", "tenant_id", "loom_id")
+        );
+        Graph<Loom>.Columns = ["id", "tenant_id"];
+        Graph<Loom>.Tenant = "tenant_id";
+        Graph<Thread>.Columns = ["id", "tenant_id"];
+        Graph<Thread>.Tenant = "tenant_id";
+
+        await Assert
+            .That(() => Compile<Loom, Thread>())
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("_threads")
+            .And.WithMessageContaining("the tenant column");
+    }
+
+    [Test]
     public async Task ATypeNamedByTwoKeyOwningCollectionsOfTwoOwnersFailsNamingBoth()
     {
         Graph<Wagon>.Associations = Owning(KeyOwning<Wagon, Cargo>("wagon_id", "_wagonCargo"));
@@ -237,10 +281,14 @@ public sealed class CollectionEdgesTests
 
     private static OneToManyEdge KeyOwning<TOwner, TChild>(string column, string name)
         where TOwner : class
+        where TChild : class => KeyOwning<TOwner, TChild>(name, [column]);
+
+    private static OneToManyEdge KeyOwning<TOwner, TChild>(string name, params string[] columns)
+        where TOwner : class
         where TChild : class =>
         new(
             typeof(TChild),
-            KeyColumns.Of(column),
+            KeyColumns.Of(columns),
             Cascade.All | Cascade.DeleteOrphans,
             name,
             BatchSize.One,
@@ -269,6 +317,20 @@ public sealed class CollectionEdgesTests
                 static _ => new System.Collections.Generic.List<TChild>()
             )
         );
+
+    private static CompiledCatalog Compile<TOwner, TChild, TOther>()
+        where TOwner : class, new()
+        where TChild : class, new()
+        where TOther : class, new()
+    {
+        var catalog = new MappingCatalog();
+
+        catalog.Add<Persistence<TOwner>, TOwner, int, Snapshot>();
+        catalog.Add<Persistence<TChild>, TChild, int, Snapshot>();
+        catalog.Add<Persistence<TOther>, TOther, int, Snapshot>();
+
+        return CompileCatalog(catalog);
+    }
 
     private static CompiledCatalog Compile<TOwner, TChild>()
         where TOwner : class, new()
@@ -331,6 +393,20 @@ public sealed class CollectionEdgesTests
 
     private sealed class Grain;
 
+    private sealed class Vat;
+
+    private sealed class Cask;
+
+    private sealed class Kiln;
+
+    private sealed class Pot;
+
+    private sealed class Glaze;
+
+    private sealed class Loom;
+
+    private sealed class Thread;
+
     private readonly record struct Snapshot;
 
     /// <summary>Each test names its own entity types, so these statics are never shared between tests.</summary>
@@ -339,6 +415,8 @@ public sealed class CollectionEdgesTests
         public static EntityAssociations Associations { get; set; } = EntityAssociations.None;
 
         public static string[] Columns { get; set; } = ["id"];
+
+        public static string? Tenant { get; set; }
     }
 
     private sealed class Persistence<TEntity> : IEntityPersistence<TEntity, int, Snapshot>
@@ -354,7 +432,14 @@ public sealed class CollectionEdgesTests
         ) { }
 
         public static EntityShape Shape =>
-            EntityShape.Create(TableName.From("entities"), Graph<TEntity>.Columns, ["id"]);
+            EntityShape.Create(
+                TableName.From("entities"),
+                Graph<TEntity>.Columns,
+                ["id"],
+                null,
+                Graph<TEntity>.Tenant,
+                Graph<TEntity>.Tenant is null ? null : typeof(Guid)
+            );
 
         public static int ReadId<TColumns>(DbDataReader reader, TColumns columns)
             where TColumns : struct, IColumnMap => 0;

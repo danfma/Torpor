@@ -629,9 +629,7 @@ internal sealed class ReferenceMemberWriter(
     /// <summary>The column of another member of the entity that a shared leaf is in: that member writes it.</summary>
     private PhysicalColumn SharedOwner(string columnName) =>
         map.PhysicalColumns.First(physical =>
-            !physical.Member.IsReference
-            && !physical.Member.IsTenant
-            && physical.Column.ColumnName == columnName
+            physical.Member.LendsItsColumns && physical.Column.ColumnName == columnName
         );
 
     /// <summary>

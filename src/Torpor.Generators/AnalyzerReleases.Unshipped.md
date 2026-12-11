@@ -107,3 +107,4 @@ TORP0112 | Torpor.Mapping | Error | Key column count differs from the key's leav
 TORP0113 | Torpor.Mapping | Error | Invalid composite column list
 TORP0114 | Torpor.Mapping | Error | Shared key column has another type than the key's leaf
 TORP0115 | Torpor.Mapping | Error | Every key column is shared
+TORP0116 | Torpor.Mapping | Error | Column and Columns together

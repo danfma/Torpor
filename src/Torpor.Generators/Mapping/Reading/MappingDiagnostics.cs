@@ -537,6 +537,15 @@ internal static class MappingDiagnostics
         isEnabledByDefault: true
     );
 
+    public static readonly DiagnosticDescriptor ColumnAndColumns = new(
+        "TORP0116",
+        "Column and Columns together",
+        "The reference '{0}' names its foreign key with both Column and Columns; use Column for a key of one column, Columns for a composite key",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
     public static readonly DiagnosticDescriptor MultipleSchemas = new(
         "TORP0044",
         "More than one Schema",

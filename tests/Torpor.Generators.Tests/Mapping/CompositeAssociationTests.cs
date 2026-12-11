@@ -144,7 +144,21 @@ public sealed class CompositeAssociationTests
     }
 
     [Test]
-    public async Task ASharedColumnOfAnotherTypeIsTorp0106()
+    [Arguments(".Column(\"section_id\").Columns(\"tenant_id\", \"section_id\")")]
+    [Arguments(".Columns(\"tenant_id\", \"section_id\").Column(\"section_id\")")]
+    public async Task ColumnAndColumnsTogetherAreTorp0116(string modifiers)
+    {
+        var (run, _) = Run(
+            SeatMapping($"ManyToOne<Section, SectionKey>(\"_section\"){modifiers};")
+        );
+
+        await Assert.That(run.Results.Single().Exception).IsNull();
+        await Assert.That(run.Diagnostics.Select(d => d.Id)).Contains("TORP0116");
+        await Assert.That(HasGenerated(run, "SeatMapping")).IsFalse();
+    }
+
+    [Test]
+    public async Task ASharedColumnOfAnotherTypeIsTorp0114()
     {
         var mapping = SeatMapping(
             "ManyToOne<Section, SectionKey>(\"_section\").Columns(\"tenant_zone\", \"section_id\");",

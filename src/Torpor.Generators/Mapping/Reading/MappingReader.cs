@@ -562,6 +562,16 @@ internal sealed class MappingReader
 
         var isKeyOnly = modifiers.Any(modifier => modifier.Method.Name == TorporNames.KeyOnly);
 
+        if (
+            modifiers.Any(modifier => modifier.Method.Name == TorporNames.Column)
+            && modifiers.Any(modifier => modifier.Method.Name == TorporNames.Columns)
+        )
+        {
+            Report(MappingDiagnostics.ColumnAndColumns, root.Call, written.FieldName);
+
+            return;
+        }
+
         var isNullable = target.NullableAnnotation != NullableAnnotation.NotAnnotated;
 
         var columnNames = settings.ColumnNames
@@ -1816,15 +1826,18 @@ internal sealed class MappingReader
     }
 
     /// <summary>
-    /// A composite reference's column that another member of the entity maps (not a reference, not
-    /// the tenant) is shared (ADR-0026, Decision 3): that member writes it, so the reference keeps only
-    /// the columns of its own. A reference that would keep none writes nothing (TORP0115).
+    /// Decides, once, which columns of a composite reference are shared (ADR-0026, Decision 3): those
+    /// another member of the entity maps, by exact name, when that member lends its columns
+    /// (<see cref="MemberMap.LendsItsColumns"/>). That member writes the column, so the reference keeps
+    /// only the columns of its own and records the shared ones; a column of a reference or of the
+    /// tenant stays the reference's, and is a duplicate (TORP0006). A reference that would keep none
+    /// writes nothing (TORP0115).
     /// </summary>
     private void ShareReferenceColumns()
     {
         var mapped = new HashSet<string>(
             _members
-                .Where(member => !member.IsReference && !member.IsTenant)
+                .Where(member => member.LendsItsColumns)
                 .SelectMany(member => member.Columns)
                 .Select(column => column.ColumnName),
             StringComparer.Ordinal
@@ -1848,7 +1861,16 @@ internal sealed class MappingReader
                 continue;
             }
 
-            _members[index] = member with { Columns = EquatableArray.From(own) };
+            _members[index] = member with
+            {
+                Columns = EquatableArray.From(own),
+                Reference = reference with
+                {
+                    SharedColumns = EquatableArray.From(
+                        reference.KeyColumns.Where(mapped.Contains)
+                    ),
+                },
+            };
         }
     }
 

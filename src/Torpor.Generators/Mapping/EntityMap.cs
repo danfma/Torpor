@@ -140,7 +140,30 @@ internal sealed record EntityMap(
                     .Where(collection => collection.IsKeyOwning)
                     .Select(collection => collection.ChildIdentity)
             ),
-            QualifiedPersistenceType
+            QualifiedPersistenceType,
+            LentColumns
+        );
+
+    /// <summary>
+    /// The columns a key-owning collection's composite key may share with this entity as its child
+    /// (ADR-0026, Decision 4): those of the members that lend their columns. A column a reference of
+    /// this entity also reads is left out unless it is a key or version column, because the session's
+    /// own check of the edges (<c>CollectionEdges</c>) cannot tell that member's column from the
+    /// reference's own; the two checks apply one rule.
+    /// </summary>
+    private EquatableArray<MappedColumn> LentColumns =>
+        EquatableArray.From(
+            Members
+                .Where(member => member.LendsItsColumns)
+                .SelectMany(member =>
+                    member.Columns.Where(column =>
+                        member.IsIdentity
+                        || member.IsVersion
+                        || !References.Any(reference =>
+                            reference.Reference!.SharedColumns.Contains(column.ColumnName)
+                        )
+                    )
+                )
         );
 
     /// <summary>What the per-assembly registry needs to register this mapping.</summary>
@@ -295,6 +318,14 @@ internal sealed record MemberMap(
 
     public bool IsReference => Kind == MemberKind.Reference;
 
+    /// <summary>
+    /// Whether a composite reference or a key-owning collection's composite key may share this
+    /// member's columns (ADR-0026, Decision 3): it writes them, and the other only reads them. The one
+    /// rule of sharing: any member but a reference and the tenant of column isolation, whose column
+    /// Torpor writes from the session.
+    /// </summary>
+    public bool LendsItsColumns => !IsReference && !IsTenant;
+
     public string AccessorName => Name;
 
     /// <summary>One accessor for the member, plus one per field of a component and one for the key of a reference.</summary>
@@ -364,6 +395,7 @@ internal sealed record ReferenceMap(
     MemberMap? TargetTenant = null,
     string? TargetPersistence = null,
     EquatableArray<string> KeyColumns = default,
+    EquatableArray<string> SharedColumns = default,
     EquatableArray<ReferenceLeaf> Leaves = default
 )
 {
@@ -421,7 +453,8 @@ internal sealed record ReferenceTarget(
     MemberMap? Tenant = null,
     EquatableArray<string> ColumnNames = default,
     EquatableArray<string> KeyedChildren = default,
-    string? Persistence = null
+    string? Persistence = null,
+    EquatableArray<MappedColumn> LentColumns = default
 );
 
 /// <summary>
