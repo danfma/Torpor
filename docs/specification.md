@@ -403,7 +403,13 @@ await factory.ValidateSchemaAsync(tenant);    // TenantIsolation.Database: one t
 - Under `TenantIsolation.Database` the factory's own provider is only the template: the call without
   a tenant refuses, and the application validates each route it cares about.
 - With `Torpor.Hosting`, `TorporOptions.ValidateSchemaOnStart = true` (off by default) runs it when
-  the host starts, so a mismatch fails startup; it is refused with database routing.
+  the host starts, so a mismatch fails startup; it is refused with database routing. It runs in the
+  `StartingAsync` of a lifecycle service, before any hosted service's `StartAsync`: migrate the
+  schema before the host starts (or in an `IHostedLifecycleService.StartingAsync` registered before
+  `AddTorpor`), never in an ordinary hosted service.
+- A domain is compared through its final base type, and its NOT NULL and DEFAULT count as the
+  column's. Nullability is compared on tables only (not views, materialized views or foreign
+  tables).
 
 ---
 
@@ -495,7 +501,7 @@ cannot drop a lock, or write a strength it does not know, without failing to com
 | Package | Installed in | Depends on | Contents |
 |---|---|---|---|
 | `Torpor` | Infrastructure project | BCL (`System.Data.Common`) and `Microsoft.Extensions.Logging.Abstractions` (statement logging, ADR-0028) | Core: `ISession`, `SessionFactory`, the SQL AST, `SqlQueryHandler`, mapping / `[UnsafeAccessor]` source generator, the **ports** adapters implement (SQL dialect (`ISqlDialect`, with the public AST nodes it renders; ADR-0006, Decision 1), parameter binding, failure classification (`IFailureClassifier`), schema reading (`ISchemaReader`, ADR-0029), L2 cache store), plus the provider's `WriteBatching` capability. PostgreSQL's dialect, failure classifier and schema reader live here. |
-| `Torpor.Npgsql` | Infrastructure project | `Torpor` (with its generator and build targets flowing to consumers, also through project references; ADR-0006 Decision 7), Npgsql | `NpgsqlProvider` (the core's PostgreSQL dialect + `NpgsqlParameterBinder`, with `WriteBatching.Atomic` and the core's `PostgreSqlFailureClassifier`): zero-boxing writes via `NpgsqlParameter<T>.TypedValue`, typed NULLs, Native AOT-safe with `NpgsqlSlimDataSourceBuilder` (ADR-0004, Slice 4). |
+| `Torpor.Npgsql` | Infrastructure project | `Torpor` (with its generator and build targets flowing to consumers, also through project references; ADR-0006 Decision 7), Npgsql | `NpgsqlProvider` (the core's PostgreSQL dialect + `NpgsqlParameterBinder`, with `WriteBatching.Atomic`, the core's `PostgreSqlFailureClassifier` and the core's `PostgreSqlSchemaReader`, ADR-0029): zero-boxing writes via `NpgsqlParameter<T>.TypedValue`, typed NULLs, Native AOT-safe with `NpgsqlSlimDataSourceBuilder` (ADR-0004, Slice 4). |
 | `Torpor.SqlClient` | Infrastructure project | `Torpor`, Microsoft.Data.SqlClient | *Planned:* `SqlClientProvider` (a core SQL Server dialect + the SqlClient parameter binder). |
 | `Torpor.Sqlite` | Infrastructure / tests | `Torpor`, Microsoft.Data.Sqlite | *Planned:* `SqliteProvider` (a core SQLite dialect + the Microsoft.Data.Sqlite parameter binder), also for fast in-memory tests. |
 

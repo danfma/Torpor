@@ -5,6 +5,10 @@
 - **Amends:** ADR-0002 (identifiers), ADR-0008 (foreign keys), ADR-0009 and ADR-0019
   (collection keys), ADR-0011 (identifier criteria), ADR-0017 (key batches). **Composes with**
   ADR-0022, which keeps refusing a full reference to a composite-key target (see Decision 3).
+- **Composed with** [ADR-0029](0029-schema-validation.md) (schema validation): generated
+  `ColumnDefinitions` describe each key leaf and foreign key column, and a key-owning
+  collection's `ForeignKey` columns pair with the owner's key columns by position in
+  `CompiledCatalog`'s expected tables (ADR-0029, Decision 3).
 
 ## Context
 

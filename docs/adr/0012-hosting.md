@@ -11,6 +11,10 @@
   `Microsoft.Extensions.DependencyInjection.Abstractions` transitively on net10.0. That is an
   abstraction package, not hosting: the rule below (no hosting dependency in the core, the core works
   without dependency injection) still holds.
+- **Amended by** [ADR-0029](0029-schema-validation.md), Decision 8: the startup service of
+  "Mapping verification" below also validates the database schema when the opt-in
+  `TorporOptions.ValidateSchemaOnStart` is set, in the same `StartingAsync`; it is then registered
+  even when `ValidateMappingsOnStart` is off.
 
 ## Context
 

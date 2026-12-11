@@ -1,6 +1,7 @@
 # ADR-0029: Validate the database schema against the mappings
 
-- **Status:** Proposed; implemented with the recommended defaults (2026-12-11).
+- **Status:** Proposed; implemented with the recommended defaults (2026-12-11), revised after
+  review round 1 (merged with ADR-0026's composite keys; domains, foreign tables).
 - **Date:** 2026-12-11
 - **Issue:** #85.
 - **Authority.** Two decisions are owner-confirmed (2026-12-11): the validation is a method the
@@ -36,9 +37,11 @@ What the runtime knows today, per entity:
   ordinal order, the key ordinals (a list, already shaped for composite keys), the version
   ordinal and whether the database generates it, the tenant ordinal. No column type and no
   nullability.
-- `EntityAssociations`: the many-to-one edges (their foreign key is one of the shape's columns)
-  and the one-to-many edges; a key-owning edge (ADR-0019) names a column of the child's table
-  that is **not** a column of the child's shape.
+- `EntityAssociations`: the many-to-one edges (their foreign key, a `KeyColumns` of one column
+  per key leaf since ADR-0026, is among the shape's columns) and the one-to-many edges; a
+  key-owning edge (ADR-0019) names, in `OneToManyEdge.ForeignKey`, the columns of the child's
+  table that hold the owner's key, in the key's leaf order: those the child does not map, plus
+  any it maps itself (a shared leaf such as `tenant_id`).
 - `MappingCatalog.EnumColumns`: one `EnumColumnDefinition` per enum column (ADR-0021,
   Decision 9): numeric, flags and text storage with the name of their check constraint and the
   values or labels; native storage with the type name and labels.
@@ -73,9 +76,13 @@ await factory.ValidateSchemaAsync(tenant, cancellationToken);   // a tenant's ro
 - **Async only** (default): it is one round of catalog I/O at startup, and every caller we know
   of (a host, a test, a `Main`) can await. A synchronous twin would duplicate the reader for no
   caller; it can be added additively.
-- A provider without a schema reader (Decision 4) makes the call throw
+- A provider without a schema reader (Decision 4) makes the call fail with
   `InvalidOperationException` naming the missing `DatabaseProvider.SchemaReader`. Connection and
-  catalog-query failures propagate unchanged: they are not mismatches.
+  catalog-query failures propagate unchanged: they are not mismatches. Both overloads are
+  `async`: every failure, a usage refusal included, faults the returned task; none is thrown
+  before it.
+- `SchemaValidationException` and `SchemaMismatch` have internal constructors: only the
+  comparison creates them.
 - The catalog queries are not statements of a session, so the statement log, tracing and
   metrics of ADR-0028 do not report them.
 
@@ -104,17 +111,22 @@ insert and never reads it into a member.
 
 Nullability is compared in both directions. Both are latent failures of the same kind as a type
 mismatch; an application whose `string?` member maps a `NOT NULL` column on purpose sees it
-reported and can make the member non-nullable. Nullability is not compared for a relation whose
-catalog cannot say (a view, a materialized view, a foreign table: PostgreSQL reports their
-columns as nullable).
+reported and can make the member non-nullable. Nullability is compared for tables and
+partitioned tables only: PostgreSQL reports the columns of a view and of a materialized view as
+nullable, and the NOT NULL of a foreign table is neither enforced nor reliable (PostgreSQL does
+not enforce constraints on foreign tables), so a foreign table declared without it would
+otherwise fail startup. A domain's NOT NULL counts as the column's own, at any depth of nested
+domains.
 
 The version column is a column like the others: a counter (`Version<int|long>`) must be
 `int4`/`int8` and `NOT NULL`; a generated version (`xmin`, ADR-0016) must be the system column of
-type `xid`, which the reader reports as a non-nullable column of every table.
+type `xid` (`oid` and `cid`, the other 32-bit identifiers Npgsql reads as `uint`, are accepted
+too), which the reader reports as a non-nullable column of every table.
 
 Enum check constraints: the comparison reads the values back from the constraint's definition
 as the database normalizes it (Decision 5). Flags constraints (`(col & ~mask) = 0`) are compared
-by presence only: the mask cannot be read back reliably from the normalized text.
+by presence only: the mask cannot be read back reliably from the normalized text. Enum check
+constraints are compared on tables only: a view has none.
 
 ### 3. Where the runtime learns column types: generated `ColumnDefinitions`
 
@@ -140,11 +152,18 @@ order (`InvalidOperationException`).
 - **Kept out of `EntityShape`.** The shape is on the hot path of every statement and its
   telescoping `Create` overloads are being reshaped for composite keys (ADR-0026); the
   definitions are a separate, read-once list, so neither branch has to rework the other.
-- **Composite keys (ADR-0026).** The definitions are per column, not per member, so a composite
-  identifier is several definitions and a composite many-to-one is several foreign key
-  definitions, with no change here. A key-owning collection's owner key is matched to the
-  owner's key column at the same position, so several owner-key columns map to several key
-  columns position by position. Nothing in this ADR assumes one key column.
+- **Composite keys (ADR-0026, merged).** The definitions are per column, not per member, so a
+  composite identifier is one definition per key leaf and a composite many-to-one one per foreign
+  key column, each with the provider type of the target's leaf; a leaf the reference shares with
+  the entity's own key (`tenant_id`) is the key's column, described once. A key-owning collection's
+  `ForeignKey` columns pair with the owner's key columns by position (`CompiledCatalog`'s
+  expected tables: column *i* takes the definition of `owner.Shape.KeyOrdinals[i]`), and a column
+  the child maps itself keeps the child's own definition, nullability included. When the two
+  counts differ (a catalog the factory would refuse anyway) the owner-key columns are compared by
+  name only.
+- **The default body.** Generated persistence always overrides `ColumnDefinitions`, so the
+  `static virtual` default (an empty list) runs only for hand-written persistence in the core's
+  JIT tests; it is not exercised under Native AOT.
 - **Native AOT.** `typeof(...)` tokens and `Type` equality only; no reflection, no
   `MakeGenericType`. `Type.IsArray`/`GetElementType` are used for array provider types; both are
   trim- and AOT-safe.
@@ -164,11 +183,15 @@ order (`InvalidOperationException`).
   `FailureClassifier`. `NpgsqlProvider.Create` sets `PostgreSqlSchemaReader.Instance`.
 - `PostgreSqlSchemaReader` lives in the core, in `Torpor.Sql.Schema`, as
   `PostgreSqlFailureClassifier` lives in `Torpor.Sql.Failures` and `PostgreSqlDialect` in
-  `Torpor.Sql.Dialects`: it speaks ADO.NET only (`DbCommand`, typed getters, one positional text
-  parameter per named schema, no arrays, so it needs neither `EnableArrays` nor an Npgsql type), and it is the PostgreSQL
+  `Torpor.Sql.Dialects`: it speaks ADO.NET only (`DbCommand`, typed getters, one text parameter
+  per named schema, no arrays, so it needs neither `EnableArrays` nor an Npgsql type). It writes
+  PostgreSQL's positional placeholders (`$1`, `$2`, ...) itself, as PostgreSQL SQL does, rather
+  than ask the provider's binder; an unnamed `DbParameter` fills each in order, and it is the PostgreSQL
   knowledge of the core, not of the driver. `Torpor.Npgsql` only wires it.
 - `Torpor.Sessions` builds the expected tables from the compiled catalog (models, collection
   edges, enum columns) and calls the comparison; `SessionFactory` exposes the method.
+- `Torpor.Sql.Enums` does not know the comparison: `SchemaComparer` dispatches over the enum
+  column types with a type switch, so the dependency runs one way (`Schema` uses `Enums`).
 - **Works without DI**: everything above is reachable from `SessionFactory.Create`.
   `Torpor.Hosting` only calls the same method (Decision 8).
 
@@ -181,7 +204,10 @@ nothing from Npgsql, and another PostgreSQL driver would have to copy it).
 The reader reads `pg_catalog` (not `information_schema`, which hides system columns such as
 `xmin` and the labels of enum types): `pg_class`, `pg_attribute`, `pg_type`, `pg_enum`,
 `pg_constraint`, and `current_schemas(false)`. A column of a domain type is compared through the
-domain's base type. Types are compared by `pg_type.typname`.
+domain's final base type, following nested domains with a recursive query over
+`pg_type.typbasetype`; the element of an array is resolved the same way (an array of a domain over
+`text` holds a `string[]`), and the domains' NOT NULL and DEFAULT count as the column's (for
+nullability and for the unmapped-required rule). Types are compared by `pg_type.typname`.
 
 | Provider type | Accepted PostgreSQL types |
 |---|---|
@@ -201,7 +227,7 @@ domain's base type. Types are compared by `pg_type.typname`.
 | `TimeOnly` | `time` |
 | `TimeSpan` | `interval`, `time` |
 | `byte[]` | `bytea` |
-| `uint` | `xid` (the generated version, ADR-0016) |
+| `uint` | `xid` (the generated version, ADR-0016), `oid`, `cid` |
 | `T[]` (other than `byte[]`) | an array whose element type accepts `T` |
 | `DatabaseType` named | exactly that type: `jsonb` for a document; the native enum's type, by name (and by schema when the mapping qualifies it) |
 | any other provider type | not compared (a converter's provider type the reader does not know, such as an Npgsql-specific type) |
@@ -209,7 +235,9 @@ domain's base type. Types are compared by `pg_type.typname`.
 Tolerated equivalences, deliberately: `varchar(n)`, `bpchar(n)` and `text` all hold a `string`
 (the mapping declares no length, so Torpor cannot know the intended one); `numeric(p, s)` with
 any precision and scale holds a `decimal`; `timestamp` and `timestamptz` both hold a `DateTime`
-(Npgsql picks by `DateTime.Kind`, which a schema cannot check). Integer widths are exact: an
+(Npgsql picks by `DateTime.Kind`, which a schema cannot check; a UTC `DateTime` written to a
+`timestamp` column is stored as is and read back without its kind, so it shifts if the
+application interprets it in the session's time zone). Integer widths are exact: an
 `int` member on an `int2` column reads but can overflow on write, and that is what a validation
 should catch. A `json` column is reported for a document: ADR-0027 stores and binds `jsonb`
 only, and a `json` column would keep the text unnormalized and unindexable as `jsonb`.
@@ -219,7 +247,8 @@ Enum check constraints: `pg_get_constraintdef` gives the normalized definition
 literals (with doubled quotes undone) and its integer literals (bare, or quoted and cast to
 `smallint`, `integer` or `bigint`, which is how PostgreSQL writes negative constants). A text
 enum's constraint must list exactly the mapping's labels, a numeric enum's exactly its values,
-compared as sets.
+compared as sets. The literal reading assumes `standard_conforming_strings = on` (the default
+since PostgreSQL 9.1), with which `pg_get_constraintdef` writes plain `'…'` literals.
 
 ### 6. Which table is compared: the one Torpor's statements reach
 
@@ -227,8 +256,11 @@ A schema-qualified table (`Schema("billing")`, an earlier feature) is looked up 
 An unqualified table is resolved as PostgreSQL resolves the statements Torpor sends: through the
 search path of the validating connection, `current_schemas(false)`, in order; the first schema
 that holds a relation of that name is the one compared. A native enum type is resolved the same
-way. Names are compared exactly (ordinal): Torpor quotes every identifier. Tables, views,
-materialized views, partitioned and foreign tables count as relations.
+way. Names are compared exactly (ordinal): Torpor quotes every identifier, so a mixed-case
+`"Gauges"` matches only `"Gauges"`. Tables, views, materialized views, partitioned and foreign
+tables count as relations; a mapped schema that does not exist is a `MissingTable`. The search
+path is the one of the provider's data source; a session over a supplied connection (ADR-0018)
+may run with another, which validation cannot see.
 
 ### 7. Tenancy (ADR-0013)
 
@@ -244,6 +276,10 @@ materialized views, partitioned and foreign tables count as relations.
   mapping against it. A schema-per-tenant route (`NpgsqlTenantSchema`) sets the search path of
   its connections to the tenant's schema, so its unqualified tables are compared in that schema,
   by Decision 6. The application validates each route it cares about.
+- **Limitation under database routing:** the tables an explicit `TenantScope.Global` session
+  reaches on the template provider cannot be validated, since the no-tenant call refuses; and
+  `ValidateSchemaAsync(tenant)` compares every mapping with the route, so an unqualified table that
+  only the template holds is reported as `MissingTable` there.
 - The tenant overload under any other isolation refuses (`InvalidOperationException`): there is
   no route to select, and the no-tenant overload is the one to call.
 
@@ -255,9 +291,15 @@ materialized views, partitioned and foreign tables count as relations.
   factory and awaits `ValidateSchemaAsync(cancellationToken)` in `StartingAsync`, so the host
   fails to start with the `SchemaValidationException` listing every mismatch. It runs even when
   `ValidateMappingsOnStart` is false (resolving the factory compiles the mappings anyway).
+- **Order:** `StartingAsync` of the lifecycle validator runs before any hosted service's
+  `StartAsync`, so the schema must be migrated before the host starts: by a step outside the host,
+  or by an `IHostedLifecycleService` whose `StartingAsync` migrates and that is registered before
+  `AddTorpor`. An application that migrates in an ordinary `IHostedService` fails startup with
+  this option on.
 - With database routing (`TenantIsolation.Database` or `TenantConnectionProvider`), `AddTorpor`
-  refuses the option (`InvalidOperationException`): startup cannot know which routes to validate
-  (Decision 7). The application validates its routes itself.
+  refuses the option with `ArgumentException`, the exception of its neighbouring conflicting-option
+  check: startup cannot know which routes to validate (Decision 7). The application validates its
+  routes itself.
 - When it is false (the default), nothing is sent to the database at startup, as today.
 
 ### 9. What is deliberately not compared
@@ -269,6 +311,10 @@ materialized views, partitioned and foreign tables count as relations.
   review, not a statement that fails. NHibernate's validator does not compare them either.
   A key-uniqueness check is a possible follow-up.
 - **Lengths, precision and scale**: the mapping declares none (Decision 5).
+- **Known limitations of the unmapped-required rule:** a NOT NULL column without a default that a
+  `BEFORE INSERT` trigger fills is reported (there is no suppression hook yet); a *mapped* column
+  that is `GENERATED ALWAYS` (identity or stored generated), which every insert of the mapping
+  would be refused, is not reported yet. Both are follow-ups.
 - **Defaults, collations, triggers, other check constraints, comments, ownership and grants.**
   Only the "required column no mapping writes" rule looks at defaults.
 - **Extra tables and extra nullable or defaulted columns**: legitimate in a shared database.
@@ -347,7 +393,15 @@ Each behavioural test is written and observed failing before the implementation.
 3. The `UnmappedRequiredColumn` rule (Decision 2), which goes beyond the issue.
 4. The tolerated equivalences of Decision 5 (`timestamp` for `DateTime`, any `varchar(n)`).
 5. Refusing the no-tenant overload and the hosting option under database routing (Decisions 7
-   and 8), instead of validating the template database.
+   and 8) instead of validating the template database, with the limitation of Decision 7:
+   template-only tables are not validated, and `ValidateSchemaAsync(tenant)` reports them as
+   missing.
 6. Names: `ValidateSchemaAsync`, `SchemaValidationException`, `SchemaMismatch(Kind)`,
    `ColumnDefinition`, `ISchemaReader`, `DatabaseProvider.SchemaReader`,
    `TorporOptions.ValidateSchemaOnStart`.
+7. The contract shape of Decision 3: a default-bodied `static virtual` list on
+   `IEntityPersistence`, kept out of `EntityShape`.
+8. The PostgreSQL reader in the core (Decision 4) rather than in `Torpor.Npgsql`.
+9. Not comparing keys, foreign keys and indexes (Decision 9).
+10. A `json` column reported for a document (Decision 5), and flags constraints compared by
+    presence only (Decision 2).
