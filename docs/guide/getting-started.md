@@ -211,7 +211,9 @@ builder.Services.AddTorpor(
     {
         OrderingMappings.AddTo(catalog);
         Ordering.App.TorporMappings.AddTo(catalog);
-    }
+    },
+    // Compares the mappings with the database when the host starts (ADR-0029); off by default.
+    options => options.ValidateSchemaOnStart = true
 );
 
 // The typed context is created per scope over the scope's session, which it does not own; the
@@ -258,6 +260,7 @@ The options are the third argument of `AddTorpor` (`TorporOptions`):
 | Option | Default | Effect |
 |---|---|---|
 | `ValidateMappingsOnStart` | `true` | compiles and verifies the mappings when the host starts |
+| `ValidateSchemaOnStart` | `false` | compares the mappings with the database when the host starts ([migrations](migrations.md#schema-validation)) |
 | `ValidateScopes` | `true` | refuses to resolve `ISession` from the root provider |
 | `DefaultFlushMode` | `FlushMode.Auto` | the flush mode of each scoped session ([sessions](sessions.md#flush-modes)) |
 | `LogParameterValues`, `TraceStatementText` | `false` | [observability](observability.md) opt-ins |

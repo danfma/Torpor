@@ -2,9 +2,8 @@
 
 **Torpor runs no DDL.** It creates no table, column, index, enum type or constraint, and never
 alters one. The schema belongs to the application and its migration tool. Torpor gives you the
-text of what it can derive (the enum types and constraints) and, once #85 lands, a check that the
-database matches the mappings.
-<!-- pending #85: reword "once #85 lands" when it merges. -->
+text of what it can derive (the enum types and constraints) and a check that the database matches
+the mappings.
 
 ## What a mapping expects of a table
 
@@ -25,8 +24,8 @@ Write the tables to match the mappings. The defaults:
   by; Torpor uses no index itself, but every lazy load and cascade filters on it.
 
 The sample's schema shows most of them; here are its `orders` and `order_lines` tables and their
-index (the script also creates `customers` and `order_notes`, and adds `customer_id` to an older
-`orders` table):
+index (the script also creates `customers` and `order_notes`, adds `customer_id` to an older
+`orders` table, and adds the enum check constraint of `Order.Status`):
 
 ```sql
 -- samples/Ordering/Ordering.Persistence/Schema/orders.postgresql.sql
@@ -49,6 +48,7 @@ CREATE TABLE IF NOT EXISTS order_lines (
     order_id uuid NOT NULL REFERENCES orders (id)
 );
 
+-- ...
 -- The lazy load of Order.Lines and the delete and orphan cascades filter by it.
 CREATE INDEX IF NOT EXISTS order_lines_order_id_idx ON order_lines (order_id);
 ```
@@ -125,40 +125,32 @@ Any tool that runs SQL (Flyway, DbUp, Liquibase, sqitch, a hand-written runner) 
 3. When an enum gains a member, write the `ALTER TYPE` or the constraint swap by hand; regenerate
    the DDL to see the new list.
 4. Run the migrations before the application starts. Keep `ValidateMappingsOnStart` on: it checks
-   the mappings against the entities, not against the database. Checking the database itself is
-   [schema validation](#schema-validation-pending-85), which is not on `main` yet.
+   the mappings against the entities, not against the database; [schema validation](#schema-validation)
+   checks the database, and must run after the migrations have finished.
 
-## Schema validation (pending #85)
 
-<!-- pending #85: written from ADR-0029 and specification §4.5 on branch feat/schema-validation
-(baa309d), not yet on main. Verify every name below (ValidateSchemaAsync, SchemaValidationException,
-SchemaMismatch, SchemaMismatchKind and its members, TorporOptions.ValidateSchemaOnStart), the sample's
-Program.cs line and its orders_status_enum_check once #85 merges; then drop
-"(on feat/schema-validation)" from the captions, the "(pending #85)" of the title and the note
-below, and remove this comment. -->
-
-> **Not on `main` yet.** This section describes #85, which is in review on the branch
-> `feat/schema-validation`. Its snippets come from that branch and do not compile against `main`.
+## Schema validation
 
 `factory.ValidateSchemaAsync()` compares every mapping with the database at once, like NHibernate's
 `hbm2ddl validate` ([ADR-0029](../adr/0029-schema-validation.md),
-[specification §4.5](../specification.md#45-schema-validation)). It throws one
-`SchemaValidationException` that lists every mismatch, or returns:
+[specification §4.5](../specification.md#45-schema-validation)). It returns when everything
+matches, and otherwise throws one `SchemaValidationException` that lists every mismatch:
 
 ```csharp
-// tests/Torpor.Npgsql.Scenarios/SchemaValidation/SchemaValidationScenarios.cs (on feat/schema-validation)
+// tests/Torpor.Npgsql.Scenarios/SchemaValidation/SchemaValidationScenarios.cs
 var exception = await Assert
     .That(() => Factory(schema.Provider).ValidateSchemaAsync())
     .Throws<SchemaValidationException>();
 
 await Assert.That(Described(exception!.Mismatches)).IsEqualTo(Described(BrokenMismatches));
-await Assert.That(exception.Message).Contains("(11 mismatches)");
+await Assert.That(exception.Message).Contains("(13 mismatches)");
 ```
 
-Under `TenantIsolation.Database`, validate a tenant's route; the call without a tenant is refused:
+Under `TenantIsolation.Database` the factory's own provider is only the template: validate each
+route with `ValidateSchemaAsync(tenant)`. The call without a tenant is refused:
 
 ```csharp
-// tests/Torpor.Npgsql.Scenarios/SchemaValidation/SchemaValidationScenarios.cs (on feat/schema-validation)
+// tests/Torpor.Npgsql.Scenarios/SchemaValidation/SchemaValidationScenarios.cs
 var factory = SessionFactory.Create(
     NpgsqlProvider.Create(database.DataSource),
     SchemaValidationMappings.AddTo,
@@ -175,11 +167,13 @@ await Assert.That(Described(exception!.Mismatches)).IsEqualTo(Described(BrokenMi
 await Assert.That(() => factory.ValidateSchemaAsync()).Throws<InvalidOperationException>();
 ```
 
-With `Torpor.Hosting`, `ValidateSchemaOnStart` runs it when the host starts, so a mismatch fails
-start-up. It is off by default; the sample turns it on:
+### At start-up
+
+With `Torpor.Hosting`, `TorporOptions.ValidateSchemaOnStart` runs it when the host starts, so a
+mismatch fails start-up. It is off by default; the sample turns it on:
 
 ```csharp
-// samples/Ordering/Ordering.App/Program.cs (on feat/schema-validation)
+// samples/Ordering/Ordering.App/Program.cs
 builder.Services.AddTorpor(
     services => NpgsqlProvider.Create(services.GetRequiredService<NpgsqlDataSource>()),
     catalog =>
@@ -192,25 +186,45 @@ builder.Services.AddTorpor(
 );
 ```
 
-**Compared:**
+- **Migrate first.** The check runs in the `StartingAsync` of a lifecycle service, which, with the
+  default sequential start, runs before any hosted service's `StartAsync`. Run the migrations
+  before the host starts (the sample runs its script after `Build()` and before `RunAsync()`), or
+  in an `IHostedLifecycleService.StartingAsync` registered before `AddTorpor`. Migrations in an
+  ordinary hosted service run too late: start-up fails.
+- With database routing (`TenantIsolation.Database` or `TenantConnectionProvider`), `AddTorpor`
+  refuses the option with an `ArgumentException`: start-up cannot know which routes to validate.
+- With the option off, nothing is sent to the database at start-up.
 
-- every mapped table, a schema-qualified one in its schema, an unqualified one through the
+### What is compared
+
+- every mapped table: a schema-qualified one in its schema, an unqualified one through the
   connection's search path, as Torpor's statements find it;
 - every mapped column: its type and its nullability, both ways;
 - the version column (`int4` or `int8` for a counter, the `xid` system column for `xmin`), the
-  tenant column, and the key column a key-owning collection adds to its child's table;
+  tenant column, and the key column a key-owning collection adds to its child's table (by type);
 - ADR-0021's native enum types (exactly the mapping's labels) and check constraints (present, on
   the column, listing exactly the values or labels; a flags constraint by presence only);
 - columns no mapping writes that are `NOT NULL` without a default: every insert would fail.
 
 **Types** are judged by the type exchanged with the driver: an `int` needs `int4` exactly; a
 `string` takes `text`, `varchar(n)`, `bpchar`, `citext` or `name`; a `decimal` any `numeric(p, s)`;
-a `DateTime` `timestamptz` or `timestamp`; a document exactly `jsonb`; a native enum its own type.
-A domain type is compared through its base type. A converter's provider type the reader does not
-know is not compared.
+a `uint` `xid`, `oid` or `cid`; a document exactly `jsonb`; a native enum its own type. A converter's
+provider type the reader does not know is not compared.
+
+- **A domain** is compared through its final base type, following nested domains, and the
+  domains' `NOT NULL` and `DEFAULT` count as the column's.
+- **Nullability and enum check constraints** are compared on tables (and partitioned tables) only:
+  PostgreSQL reports the columns of views as nullable, and does not enforce the `NOT NULL` of a
+  foreign table.
+- **`DateTime` accepts `timestamp` and `timestamptz`.** That tolerance has a cost: Npgsql sends a
+  UTC `DateTime` as `timestamptz`, and a `timestamp` column converts it through the session's
+  `TimeZone`, so the stored value shifts unless that time zone is UTC. Prefer `timestamptz`.
 
 **Not compared:** indexes, foreign keys, primary and unique constraints, lengths and precision,
-defaults, other check constraints, extra tables and extra optional columns.
+defaults (except for the required-column rule), other check constraints, extra tables and extra
+optional columns.
+
+### Reading the result
 
 `SchemaValidationException.Mismatches` holds each mismatch (`Kind`, `Table`, `Column`, `Entity`,
 `Message`), ordered by table and column. An application that only wants to log catches the
@@ -218,14 +232,10 @@ exception and reads them. The kinds (`SchemaMismatchKind`) are `MissingTable`, `
 `ColumnType`, `ColumnAllowsNull`, `ColumnRejectsNull`, `UnmappedRequiredColumn`, `MissingEnumType`,
 `EnumTypeLabels`, `MissingEnumConstraint` and `EnumConstraintValues`.
 
-The sample's first run with the option found a real mismatch: its script lacked the check
-constraint `factory.EnumDdl()` gives for `Order.Status` (`orders_status_enum_check`). The script on
-that branch now adds it.
-
 - It reads `pg_catalog` through one connection of the provider's data source and sends nothing
-  else. Building the factory never does it.
-- Under `TenantIsolation.Database` the factory's own provider is only a template, so
-  `ValidateSchemaOnStart` is refused too. Validate each route you care about with
-  `ValidateSchemaAsync(tenant)`.
-- Run it after the migrations, on a quiet database: a table dropped while the catalog is read can
-  fail the read.
+  else. Building the factory never does it. `NpgsqlProvider.Create` sets the reader
+  (`PostgreSqlSchemaReader`).
+- Run it on a quiet database: a table dropped while the catalog is read can fail the read.
+- The sample's first run with the option found a real mismatch: its script lacked the check
+  constraint `factory.EnumDdl()` gives for `Order.Status` (`orders_status_enum_check`). The script
+  now adds it.
