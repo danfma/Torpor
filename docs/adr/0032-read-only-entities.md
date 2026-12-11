@@ -1,11 +1,11 @@
 # ADR-0032: Read-only queries and read-only entities
 
-- **Status:** Proposed; implemented with the owner's decisions (2026-12-11), all four slices, on
-  `feat/read-only-entities`. Every decision below is the designer's recommended default. On
-  2026-12-11 the owner decided every open question, 1 to 13, with the recommended default of each
-  (see *Open questions for the owner*). NHibernate's behaviour is pinned by the reference tests at
-  `0eb28fd` (see *Evidence*). Where the implementation departs from the text, an *Implementation
-  note* says so.
+- **Status:** Accepted and implemented in
+  [#118](https://github.com/danfma/torpor/pull/118), all four slices. On 2026-12-11 the owner
+  decided every open question, 1 to 13, with the recommended default of each (see *Open questions
+  for the owner*), so every decision below is that default. NHibernate's behaviour is pinned by the
+  reference tests at `0eb28fd` (see *Evidence*). Where the implementation departs from the text, an
+  *Implementation note* says so.
 - **Date:** 2026-12-11
 - **Issue:** [#88](https://github.com/danfma/torpor/issues/88) (milestone "MVP 2 — Session
   usability").
@@ -287,6 +287,13 @@ resolved once per call (the query's flag, else `DefaultReadOnly`) and passed as 
 costs one comparison. The generated code is not involved: `Capture` is simply not called. No public
 type changes.
 
+*Implementation notes.* The query origin (`IQueryOrigin`) is the one resolver of a call's mode: an
+explicit read takes `ExplicitReadMode(the query's flag)`, an implicit one `ImplicitReadMode`, and
+`IEntityRowsSource.EntityRowsOf` takes no mode, since a native query resolves its own each time it
+runs. One call never stages a type in two trackings, because its fetches read in its mode (Decision
+4) and no lazy load runs while it reads; the staging set refuses a second tracking as a broken
+invariant.
+
 **Untracked is not a tracker mode** (changed after review; an earlier draft had a third value,
 `Untracked`, for ADR-0033). An untracked read appends nothing, so it needs nothing the tracker holds:
 no entry table, no staging, no identity map, no owner links. ADR-0033 supplies untracked rows at the
@@ -396,7 +403,7 @@ call is listed, with whether it promotes:
 | Hit point (on `main`) | Promotes |
 | --- | --- |
 | `Get`, `GetAsync`, `Get(id, association)` for the root (`Session.cs:164`, `:183`, `:199`, `:246`) | yes; a hit marked for deletion answers `null` and promotes nothing |
-| `Get(id, lockMode)` (`PessimisticLocks.cs:74`, `:109`; `ExplicitVersionIncrement.cs:329`) | yes, before the lock: so `Get(id, LockMode.Force)` of a read-only instance promotes it and then increments its version, while `Lock(entity, Force)` does not promote and is refused (Decision 6) |
+| `Get(id, lockMode)` (`PessimisticLocks.cs:74`, `:109`; `ExplicitVersionIncrement.cs:329`) | yes, once the lock has verified the row (*Implementation notes* below): so `Get(id, LockMode.Force)` of a read-only instance increments its version and then promotes it, while `Lock(entity, Force)` does not promote and is refused (Decision 6) |
 | a row of a criteria, native, `[Sql]` or signature query (`Materialize`, `MaterializeStaged`, `MaterializeLocked`, `EntityTracker.cs:886`, `:937`, `:911`) | yes, for the root rows and for the rows of the query's own `Fetch` statements |
 | a reference fetch's tracked target (`ReferenceFetch.Resolve`, `ReferenceFetch.cs:97`) | yes when the fetch belongs to a query the application runs; no when it belongs to `Initialize` |
 | a lazy collection load, a batched load, `Initialize` (their rows go through `Materialize` too) | **no** |
@@ -439,7 +446,27 @@ The cost is one integer read on an identity-map hit of a type that has read-only
   flush's refusal of a changed collection of a read-only owner says so.
 - `SetReadOnly(entity, true)` on a new entity is allowed: the flush inserts it, and it is read-only
   afterwards.
-- `SetReadOnly` is refused (`InvalidOperationException`) for an entry a flush is writing.
+- A member added to a collection while its owner was read-only, and not tracked, is not cascaded
+  to after a promotion: the promotion's baseline records it as unwritten, so while it stays
+  untracked a later flush neither inserts it nor counts it as a change of the owner, and removing
+  it changes nothing. A member added after the promotion is written as usual.
+- `SetReadOnly` is refused (`InvalidOperationException`) for an entry a flush is writing, the
+  version-only update the flush sends for the owner of a changed collection (ADR-0024) included.
+  `SetReadOnly(entity, true)` drops the pending changes, and with them an owner's version-only
+  update that is due and not yet being written, for example when code the flush calls makes the
+  owner read-only before the guards are sent.
+- A reference fetch promotes its tracked targets while it resolves the keys, before the call's
+  staging is published and before `Fill` writes any reference. A target that another tenant owns
+  fails the call with no reference written; a target promoted before it stays writable, as above.
+  `Fill` itself neither promotes nor verifies a tenant.
+- A locked read promotes only a row its lock verified, as a refused tenant leaves the entry
+  read-only (step 1): a stale row fails the call and leaves the entry read-only, with no snapshot
+  captured. A writable locked query's row that is stale against its read-only entity is not
+  promoted (`MaterializeLocked`), and neither is the instance of a locked `Get` whose row the
+  lock's verification finds stale (`Upgrade` and its kin), or whose version-only `UPDATE` affects
+  no row (`Force`): `Get(id, lockMode)` finds the instance without promoting it and promotes it
+  after the statement. `Force` verifies the tenant of the instance it will promote before it sends
+  the `UPDATE`, so it never writes for an instance that stays read-only.
 - `Get(id, LockMode.Force)` under `DefaultReadOnly` is a read-only call, so it does not promote:
   it is refused like `Lock(entity, Force)` (Decision 6).
 
