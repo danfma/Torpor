@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.Data;
 using System.Diagnostics;
+using System.Diagnostics.Metrics;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Torpor.Diagnostics;
@@ -27,16 +29,24 @@ public sealed class ObservabilityAllocationTests
     private const int Warmups = 4;
     private const int Tags = 10;
 
-    [Test]
-    public async Task NoActivityListenerIsAttachedWhileTheseTestsMeasure()
-    {
-        // The precondition of every measurement here (see NoReporterListener).
-        await Assert.That(TorporTelemetry.Source.HasListeners()).IsFalse();
-    }
+    private const string WhenAPinMoves =
+        "The bytes of an unobserved async flush or read moved: if the change is legitimate, update "
+        + "the pin; if it came with observation, the zero-cost guarantee (ADR-0028, Decision 7) broke.";
+
+    // Measured on this branch over the scripted driver (completes synchronously), no listener.
+    private const long AsyncFlushBytes = 1272;
+#if NET11_0_OR_GREATER
+    // The same read allocates 80 bytes less on net11.0 (measured; the runtime differs, not Torpor).
+    private const long AsyncReadBytes = 9144;
+#else
+    private const long AsyncReadBytes = 9224;
+#endif
 
     [Test]
     public async Task TheStatementCallsOfTheConnectionAllocateNothingWhenNothingObserves()
     {
+        await NoListenerIsAttached();
+
         var driver = new ScriptedDriver { RecordsEvents = false };
         var source = new ScriptedDataSource(driver);
         var observer = Observer(
@@ -75,6 +85,8 @@ public sealed class ObservabilityAllocationTests
     [Test]
     public async Task AFlushWithTheStatementLogOffAllocatesWhatItAllocatesWithoutALogger()
     {
+        await NoListenerIsAttached();
+
         var unobserved = FlushBytes(SessionDiagnostics.None, batches: true);
         var off = FlushBytes(
             new SessionDiagnostics { LoggerFactory = new LevelLog(LogLevel.Information) },
@@ -87,6 +99,8 @@ public sealed class ObservabilityAllocationTests
     [Test]
     public async Task ASingleWriteWithTheStatementLogOffAllocatesWhatItAllocatesWithoutALogger()
     {
+        await NoListenerIsAttached();
+
         var unobserved = FlushBytes(SessionDiagnostics.None, batches: false, count: 1);
         var off = FlushBytes(
             new SessionDiagnostics { LoggerFactory = new LevelLog(LogLevel.Error) },
@@ -100,6 +114,8 @@ public sealed class ObservabilityAllocationTests
     [Test]
     public async Task AReadWithTheStatementLogOffAllocatesWhatItAllocatesWithoutALogger()
     {
+        await NoListenerIsAttached();
+
         var unobserved = ReadBytes(SessionDiagnostics.None);
         var off = ReadBytes(
             new SessionDiagnostics { LoggerFactory = new LevelLog(LogLevel.Information) }
@@ -111,6 +127,8 @@ public sealed class ObservabilityAllocationTests
     [Test]
     public async Task TheMeasurementSeesTheObserverWhenAListenerIsAttached()
     {
+        await NoListenerIsAttached();
+
         var off = FlushBytes(SessionDiagnostics.None, batches: true);
         long on;
 
@@ -131,7 +149,82 @@ public sealed class ObservabilityAllocationTests
         await Assert.That(on).IsGreaterThan(off);
     }
 
-    private static long FlushBytes(SessionDiagnostics diagnostics, bool batches, int count = Tags)
+    [Test]
+    public async Task AnAsyncFlushWithTheStatementLogOffAllocatesExactlyItsPinnedBytes()
+    {
+        await NoListenerIsAttached();
+
+        var unobserved = FlushBytes(SessionDiagnostics.None, batches: true, asynchronous: true);
+        var off = FlushBytes(
+            new SessionDiagnostics { LoggerFactory = new LevelLog(LogLevel.Information) },
+            batches: true,
+            asynchronous: true
+        );
+
+        await Assert.That(off).IsEqualTo(unobserved);
+        await Assert.That(off).IsEqualTo(AsyncFlushBytes).Because(WhenAPinMoves);
+    }
+
+    [Test]
+    public async Task AnAsyncReadWithTheStatementLogOffAllocatesExactlyItsPinnedBytes()
+    {
+        await NoListenerIsAttached();
+
+        var unobserved = ReadBytes(SessionDiagnostics.None, asynchronous: true);
+        var off = ReadBytes(
+            new SessionDiagnostics { LoggerFactory = new LevelLog(LogLevel.Information) },
+            asynchronous: true
+        );
+
+        await Assert.That(off).IsEqualTo(unobserved);
+        await Assert.That(off).IsEqualTo(AsyncReadBytes).Because(WhenAPinMoves);
+    }
+
+    [Test]
+    public async Task AMeterListenerAloneObservesTheFlush()
+    {
+        await NoListenerIsAttached();
+
+        var statements = new List<int>();
+
+        using (var listener = new MeterListener())
+        {
+            listener.InstrumentPublished = (instrument, meter) =>
+            {
+                if (instrument.Name == TorporDiagnostics.FlushStatementsInstrument)
+                {
+                    meter.EnableMeasurementEvents(instrument);
+                }
+            };
+            listener.SetMeasurementEventCallback<int>((_, value, _, _) => statements.Add(value));
+            listener.Start();
+
+            var factory = Factory(
+                new ScriptedDriver { SupportsBatches = true },
+                SessionDiagnostics.None
+            );
+
+            using var session = factory.OpenSession();
+
+            session.Add(new Tag(Guid.NewGuid(), "one"));
+            session.Add(new Tag(Guid.NewGuid(), "two"));
+            session.Flush();
+        }
+
+        await Assert.That(TorporTelemetry.Source.HasListeners()).IsFalse();
+        await Assert.That(statements).IsEquivalentTo([2]);
+    }
+
+    private static async Task NoListenerIsAttached() =>
+        // The precondition of every measurement here (see NoReporterListener).
+        await Assert.That(TorporTelemetry.Source.HasListeners()).IsFalse();
+
+    private static long FlushBytes(
+        SessionDiagnostics diagnostics,
+        bool batches,
+        int count = Tags,
+        bool asynchronous = false
+    )
     {
         var driver = new ScriptedDriver { RecordsEvents = false, SupportsBatches = batches };
         var factory = Factory(driver, diagnostics);
@@ -145,13 +238,17 @@ public sealed class ObservabilityAllocationTests
                 session.Add(new Tag(Guid.NewGuid(), "probe"));
             }
 
-            return FlushMeter.BytesAllocatedBy(session.Flush);
+            return FlushMeter.BytesAllocatedBy(
+                asynchronous
+                    ? () => session.FlushAsync().AsTask().GetAwaiter().GetResult()
+                    : session.Flush
+            );
         }
 
         return Smallest(Once);
     }
 
-    private static long ReadBytes(SessionDiagnostics diagnostics)
+    private static long ReadBytes(SessionDiagnostics diagnostics, bool asynchronous = false)
     {
         var driver = new ScriptedDriver { RecordsEvents = false };
         var factory = Factory(driver, diagnostics);
@@ -164,7 +261,11 @@ public sealed class ObservabilityAllocationTests
 
             using var session = factory.OpenSession();
 
-            return FlushMeter.BytesAllocatedBy(() => session.Get<Tag, Guid>(id));
+            return FlushMeter.BytesAllocatedBy(
+                asynchronous
+                    ? () => session.GetAsync<Tag, Guid>(id).AsTask().GetAwaiter().GetResult()
+                    : () => session.Get<Tag, Guid>(id)
+            );
         }
 
         return Smallest(Once);

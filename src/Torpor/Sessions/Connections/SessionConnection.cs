@@ -272,12 +272,26 @@ internal abstract class SessionConnection : IDisposable, IAsyncDisposable
 
     /// <summary>Ends the running batch, after its rows were captured and before it is disposed.</summary>
     /// <param name="batch">The batch.</param>
-    public void EndStatement(DbBatch batch) => _observation?.EndBatch(InTransaction);
+    public void EndStatement(DbBatch batch) => _observation?.EndBatch(batch, InTransaction);
 
     /// <summary>
-    /// Ends the running statement as failed and logs its failure, when failures are logged or it was
-    /// observed. Returns <see langword="false"/>, so it can sit in an exception filter that never
-    /// catches.
+    /// Ends the running read as executed when something other than the driver failed after it ran
+    /// (the materializer, a conversion): the statement itself succeeded (ADR-0028, Decision 4). A
+    /// driver failure has already ended it, so this does nothing then. Returns
+    /// <see langword="false"/>, for an exception filter that never catches.
+    /// </summary>
+    /// <returns><see langword="false"/>.</returns>
+    public bool EndStatementBeforeClientFailure()
+    {
+        EndStatement();
+
+        return false;
+    }
+
+    /// <summary>
+    /// Ends the running statement as failed by the driver and logs its failure, when failures are
+    /// logged or it was observed. Returns <see langword="false"/>, so it can sit in an exception
+    /// filter that never catches. Never throws: a logger or listener that throws is ignored.
     /// </summary>
     /// <param name="command">The command that failed.</param>
     /// <param name="failure">What it threw.</param>

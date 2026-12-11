@@ -48,25 +48,28 @@ internal sealed class AutocommitStatement : WriteExecution
             sent = true;
             target.Connection.BeginStatement(command);
 
-            if (returnsVersion)
+            try
             {
-                returned = ReturnedVersion.ReadFrom(command);
-                affected = returned.Affected;
-            }
-            else
-            {
-                affected = command.ExecuteNonQuery();
-            }
+                if (returnsVersion)
+                {
+                    returned = ReturnedVersion.ReadFrom(command);
+                    affected = returned.Affected;
+                }
+                else
+                {
+                    affected = command.ExecuteNonQuery();
+                }
 
-            target.Connection.EndStatement(affected);
+                target.Connection.EndStatement(affected);
+            }
+            catch (Exception failure) when (target.Connection.FailStatement(command, failure))
+            {
+                // Never entered: FailStatement only observes (ADR-0028, Decision 1).
+                throw;
+            }
         }
         catch (Exception failure)
         {
-            if (sent)
-            {
-                target.Connection.FailStatement(command, failure);
-            }
-
             target.Autocommit.Settle(failure, sent);
 
             throw;
@@ -107,30 +110,33 @@ internal sealed class AutocommitStatement : WriteExecution
             sent = true;
             target.Connection.BeginStatement(command);
 
-            if (returnsVersion)
+            try
             {
-                returned = await ReturnedVersion
-                    .ReadFromAsync(command, cancellationToken)
-                    .ConfigureAwait(false);
+                if (returnsVersion)
+                {
+                    returned = await ReturnedVersion
+                        .ReadFromAsync(command, cancellationToken)
+                        .ConfigureAwait(false);
 
-                affected = returned.Affected;
+                    affected = returned.Affected;
+                }
+                else
+                {
+                    affected = await command
+                        .ExecuteNonQueryAsync(cancellationToken)
+                        .ConfigureAwait(false);
+                }
+
+                target.Connection.EndStatement(affected);
             }
-            else
+            catch (Exception failure) when (target.Connection.FailStatement(command, failure))
             {
-                affected = await command
-                    .ExecuteNonQueryAsync(cancellationToken)
-                    .ConfigureAwait(false);
+                // Never entered: FailStatement only observes (ADR-0028, Decision 1).
+                throw;
             }
-
-            target.Connection.EndStatement(affected);
         }
         catch (Exception failure)
         {
-            if (sent)
-            {
-                target.Connection.FailStatement(command, failure);
-            }
-
             target.Autocommit.Settle(failure, sent);
 
             throw;

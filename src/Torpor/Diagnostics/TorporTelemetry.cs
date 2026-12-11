@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
+using Torpor.Sessions;
 
 namespace Torpor.Diagnostics;
 
@@ -49,25 +50,31 @@ internal static class TorporTelemetry
     public static bool ObservesFlushes =>
         Source.HasListeners() || FlushStatements.Enabled || FlushTrackedEntities.Enabled;
 
-    /// <summary>Counts one stale-object failure of an entity type, when a listener is attached.</summary>
-    /// <param name="entityType">The entity whose row was stale.</param>
-    public static void StaleObject(Type entityType)
+    /// <summary>
+    /// Counts a stale-object failure Torpor is about to throw, when a listener is attached. Every
+    /// throw site calls it, so the counter sees each failure raised, never one only created.
+    /// </summary>
+    /// <param name="failure">The failure to throw.</param>
+    /// <returns><paramref name="failure"/>, for <c>throw TorporTelemetry.Raised(...)</c>.</returns>
+    public static StaleObjectStateException Raised(StaleObjectStateException failure)
     {
         if (!StaleObjectFailures.Enabled)
         {
-            return;
+            return failure;
         }
 
         try
         {
             StaleObjectFailures.Add(
                 1,
-                new KeyValuePair<string, object?>("torpor.entity.type", entityType.FullName)
+                new KeyValuePair<string, object?>("torpor.entity.type", failure.EntityType.FullName)
             );
         }
         catch (Exception)
         {
-            // An observer never changes an outcome (ADR-0028, Decision 4): the stale failure is about to propagate.
+            // A listener threw: an observer never changes an outcome (ADR-0028, Decision 4).
         }
+
+        return failure;
     }
 }

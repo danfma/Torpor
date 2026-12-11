@@ -53,6 +53,29 @@ public sealed class FlushMetricsTests
     }
 
     [Test]
+    public async Task AFlushThatFailsBeforeSendingAStatementRecordsNothing()
+    {
+        using var meter = new MeasurementCapture();
+        using var capture = new ActivityCapture();
+        var notes = new ObservedNotes();
+
+        notes.Driver.FailsOpen = true;
+
+        using var session = notes.Factory.OpenSession();
+
+        session.Add(new Note(1, "one"));
+
+        await Assert.That(session.Flush).Throws<InvalidOperationException>();
+
+        var flush = capture.Flushes.Single();
+
+        await Assert.That(meter.Of(TorporDiagnostics.FlushStatementsInstrument)).IsEmpty();
+        await Assert.That(meter.Of(TorporDiagnostics.FlushTrackedEntitiesInstrument)).IsEmpty();
+        await Assert.That(flush.Status).IsEqualTo(System.Diagnostics.ActivityStatusCode.Error);
+        await Assert.That(flush.GetTagItem("torpor.flush.statements")).IsEqualTo(0);
+    }
+
+    [Test]
     public async Task AStaleWriteIsCountedWithItsEntityType()
     {
         using var meter = new MeasurementCapture();

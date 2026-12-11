@@ -1,5 +1,6 @@
 using System;
 using System.Data.Common;
+using Torpor.Diagnostics;
 using Torpor.Sessions.Tracking;
 using Torpor.Sql;
 
@@ -69,7 +70,7 @@ internal struct VersionCheckedRows<TEntity> : IEntityRows<TEntity>
     {
         if (_stale is { } stale)
         {
-            throw stale;
+            throw TorporTelemetry.Raised(stale);
         }
     }
 }

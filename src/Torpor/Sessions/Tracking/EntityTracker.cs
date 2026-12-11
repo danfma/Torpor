@@ -691,7 +691,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
 
         if (affected == 0)
         {
-            throw StaleAt(write.Index);
+            throw TorporTelemetry.Raised(StaleAt(write.Index));
         }
     }
 
@@ -803,7 +803,9 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
             return TrackLoaded(reader, columns, id);
         }
 
-        return IsStaleRow(index, reader, columns) ? throw StaleAt(index) : Tracked(index);
+        return IsStaleRow(index, reader, columns)
+            ? throw TorporTelemetry.Raised(StaleAt(index))
+            : Tracked(index);
     }
 
     public override EntityStanding EntryOf(TEntity entity, out int index) =>
@@ -827,13 +829,8 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
         _ownership.Bind(sink);
     }
 
-    public override StaleObjectStateException StaleAt(int index)
-    {
-        // The one place Torpor raises a stale-object failure, so the one place it is counted (ADR-0028, Decision 6).
-        TorporTelemetry.StaleObject(typeof(TEntity));
-
-        return new(typeof(TEntity), _entries.IdAt(index));
-    }
+    public override StaleObjectStateException StaleAt(int index) =>
+        new(typeof(TEntity), _entries.IdAt(index));
 
     public override void PrepareIncrement(int index, DbCommand command, IParameterBinder binder) =>
         command.CommandText = PrepareWrite(
@@ -869,7 +866,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
 
         if (outcome.Returned is not { } version)
         {
-            throw StaleAt(index);
+            throw TorporTelemetry.Raised(StaleAt(index));
         }
 
         TPersistence.AcceptGeneratedVersion(entity, version);

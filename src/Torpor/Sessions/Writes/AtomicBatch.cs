@@ -60,26 +60,29 @@ internal sealed class AtomicBatch : WriteExecution
                 sent = true;
                 target.Connection.BeginStatement(batch);
 
-                if (checks.ReadsVersions)
+                try
                 {
-                    ReadBatchVersions(batch, in checks);
-                }
-                else
-                {
-                    batch.ExecuteNonQuery();
-                }
+                    if (checks.ReadsVersions)
+                    {
+                        ReadBatchVersions(batch, in checks);
+                    }
+                    else
+                    {
+                        batch.ExecuteNonQuery();
+                    }
 
-                // Before the finally disposes the batch, which takes its commands' counts with it.
-                checks.CaptureAffected(batch);
-                target.Connection.EndStatement(batch);
+                    // Before the finally disposes the batch, which takes its commands' counts with it.
+                    checks.CaptureAffected(batch);
+                    target.Connection.EndStatement(batch);
+                }
+                catch (Exception failure) when (target.Connection.FailStatement(batch, failure))
+                {
+                    // Never entered: FailStatement only observes (ADR-0028, Decision 1).
+                    throw;
+                }
             }
             catch (Exception failure)
             {
-                if (sent)
-                {
-                    target.Connection.FailStatement(batch, failure);
-                }
-
                 target.Autocommit.Settle(failure, sent);
 
                 throw;
@@ -131,26 +134,29 @@ internal sealed class AtomicBatch : WriteExecution
                 sent = true;
                 target.Connection.BeginStatement(batch);
 
-                if (checks.ReadsVersions)
+                try
                 {
-                    await ReadBatchVersionsAsync(batch, checks, cancellationToken)
-                        .ConfigureAwait(false);
-                }
-                else
-                {
-                    await batch.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-                }
+                    if (checks.ReadsVersions)
+                    {
+                        await ReadBatchVersionsAsync(batch, checks, cancellationToken)
+                            .ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        await batch.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                    }
 
-                checks.CaptureAffected(batch);
-                target.Connection.EndStatement(batch);
+                    checks.CaptureAffected(batch);
+                    target.Connection.EndStatement(batch);
+                }
+                catch (Exception failure) when (target.Connection.FailStatement(batch, failure))
+                {
+                    // Never entered: FailStatement only observes (ADR-0028, Decision 1).
+                    throw;
+                }
             }
             catch (Exception failure)
             {
-                if (sent)
-                {
-                    target.Connection.FailStatement(batch, failure);
-                }
-
                 target.Autocommit.Settle(failure, sent);
 
                 throw;

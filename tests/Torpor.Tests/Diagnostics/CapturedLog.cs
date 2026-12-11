@@ -28,6 +28,9 @@ internal sealed class CapturedLog(LogLevel minimum = LogLevel.Trace) : ILoggerFa
 
     public bool Throws { get; set; }
 
+    /// <summary>Gets or sets whether <c>IsEnabled</c> throws, as Microsoft's aggregate logger does when a provider throws.</summary>
+    public bool ThrowsOnIsEnabled { get; set; }
+
     public IReadOnlyList<CapturedEntry> Entries => [.. _entries];
 
     public IReadOnlyList<CapturedEntry> WithEvent(int id) =>
@@ -44,7 +47,12 @@ internal sealed class CapturedLog(LogLevel minimum = LogLevel.Trace) : ILoggerFa
         public IDisposable? BeginScope<TState>(TState state)
             where TState : notnull => null;
 
-        public bool IsEnabled(LogLevel logLevel) => logLevel >= log.Minimum;
+        public bool IsEnabled(LogLevel logLevel) =>
+            log.ThrowsOnIsEnabled
+                ? throw new AggregateException(
+                    new InvalidOperationException("Injected IsEnabled failure.")
+                )
+                : logLevel >= log.Minimum;
 
         public void Log<TState>(
             LogLevel logLevel,

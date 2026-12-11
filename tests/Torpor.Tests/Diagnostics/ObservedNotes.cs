@@ -19,7 +19,8 @@ internal sealed class ObservedNotes
     public ObservedNotes(
         SessionDiagnostics? diagnostics = null,
         bool batches = false,
-        PlaceholderStyle placeholders = PlaceholderStyle.Positional
+        PlaceholderStyle placeholders = PlaceholderStyle.Positional,
+        WriteBatching? writeBatching = null
     )
     {
         Driver = new ScriptedDriver
@@ -35,8 +36,15 @@ internal sealed class ObservedNotes
         );
 
         Factory = SessionFactory.Create(
-            provider,
-            static catalog => catalog.Add<NotePersistence, Note, int, NoteSnapshot>(),
+            provider with
+            {
+                WriteBatching = writeBatching ?? provider.WriteBatching,
+            },
+            static catalog =>
+            {
+                catalog.Add<NotePersistence, Note, int, NoteSnapshot>();
+                catalog.Add<StampPersistence, Stamp, int, StampSnapshot>();
+            },
             TenantIsolation.None,
             diagnostics ?? SessionDiagnostics.None
         );

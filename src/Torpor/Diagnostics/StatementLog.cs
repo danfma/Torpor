@@ -60,6 +60,21 @@ internal static partial class StatementLog
     );
 
     [LoggerMessage(
+        EventId = TorporDiagnostics.StatementCanceledEventId,
+        EventName = "StatementCanceled",
+        Level = LogLevel.Debug,
+        Message = "Canceled statement (session {SessionId}, transaction {TransactionId}) [{Parameters}]\n{Statement}"
+    )]
+    public static partial void StatementCanceled(
+        ILogger logger,
+        Exception exception,
+        long sessionId,
+        long transactionId,
+        string parameters,
+        string statement
+    );
+
+    [LoggerMessage(
         EventId = TorporDiagnostics.BatchFailedEventId,
         EventName = "BatchFailed",
         Level = LogLevel.Error,
