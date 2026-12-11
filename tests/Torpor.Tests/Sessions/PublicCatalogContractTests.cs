@@ -25,6 +25,8 @@ public sealed class PublicCatalogContractTests
                     + "MappingCatalog.Void AddComponent() | "
                     + "MappingCatalog.Void AddEnumColumn(EnumColumnDefinition) | "
                     + "MappingCatalog.Void AddEnumConversion(String) | "
+                    + "MappingCatalog.Void AddJsonbClassConversion(JsonTypeInfo<TDocument>) | "
+                    + "MappingCatalog.Void AddJsonbStructConversion(JsonTypeInfo<TDocument>) | "
                     + "MappingCatalog.Void AddNativeEnumConversion(String, String) | "
                     + "MappingCatalog.Void AddStructConversion()"
             );
@@ -43,6 +45,8 @@ public sealed class PublicCatalogContractTests
                     + "MappingCatalog.AddComponent<TComponent : struct>() | "
                     + "MappingCatalog.AddEnumConversion<TEnum : struct, Enum, TProvider, "
                     + "TConverter : IValueConverter<TEnum, TProvider>>(String) | "
+                    + "MappingCatalog.AddJsonbClassConversion<TDocument : class>(JsonTypeInfo<TDocument>) | "
+                    + "MappingCatalog.AddJsonbStructConversion<TDocument : struct>(JsonTypeInfo<TDocument>) | "
                     + "MappingCatalog.AddNativeEnumConversion<TEnum : struct, Enum, "
                     + "TConverter : IValueConverter<TEnum, String>>(String, String) | "
                     + "MappingCatalog.AddStructConversion<TDomain : struct, TProvider, "

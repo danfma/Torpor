@@ -93,7 +93,7 @@ internal sealed class PersistenceEmitter
     {
         var parameters = string.Join(
             ", ",
-            _map.Members.Select(member => $"{member.FieldType} {Parameter(member)}")
+            _map.Members.Select(member => $"{member.SnapshotType} {Parameter(member)}")
         );
 
         _code.Line($"/// <summary>State of {SeeEntity} as loaded, for dirty checking.</summary>");
@@ -111,7 +111,7 @@ internal sealed class PersistenceEmitter
         foreach (var member in _map.Members)
         {
             _code.Line();
-            _code.Line($"public {member.FieldType} {member.Name} {{ get; }}");
+            _code.Line($"public {member.SnapshotType} {member.Name} {{ get; }}");
         }
 
         _code.Close();
@@ -955,7 +955,7 @@ internal sealed class PersistenceEmitter
 
     private static string Changed(MemberEmission member)
     {
-        var comparer = $"{GeneratedSyntax.EqualityComparer}<{member.Map.FieldType}>.Default";
+        var comparer = $"{GeneratedSyntax.EqualityComparer}<{member.Map.SnapshotType}>.Default";
 
         return $"!{comparer}.Equals({member.Writer.SnapshotValue()}, snapshot.{member.Map.Name})";
     }

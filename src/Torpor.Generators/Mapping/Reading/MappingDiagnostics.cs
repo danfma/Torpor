@@ -453,6 +453,24 @@ internal static class MappingDiagnostics
         isEnabledByDefault: true
     );
 
+    public static readonly DiagnosticDescriptor UnsupportedJsonbStorage = new(
+        "TORP0108",
+        "The member cannot be stored as jsonb",
+        "AsJsonb cannot be applied to {0}: {1}",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor UnreadableJsonbMetadata = new(
+        "TORP0109",
+        "The jsonb metadata cannot be read",
+        "The metadata of {0} must be the JsonTypeInfo<{1}> of Context.Default.Member of a JsonSerializerContext, or an accessible static JsonTypeInfo<{1}> member: {2}",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
     public static readonly DiagnosticDescriptor MultipleSchemas = new(
         "TORP0044",
         "More than one Schema",

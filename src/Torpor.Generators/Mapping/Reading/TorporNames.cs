@@ -101,6 +101,10 @@ internal static class TorporNames
     public static bool IsEnumColumnMapping(INamedTypeSymbol type) =>
         type.MetadataName == "EnumColumnMapping" && IsMappingNamespace(type.ContainingNamespace);
 
+    /// <summary>The static class of the <c>AsJsonb</c> extensions.</summary>
+    public static bool IsJsonbColumnMapping(INamedTypeSymbol type) =>
+        type.MetadataName == "JsonbColumnMapping" && IsMappingNamespace(type.ContainingNamespace);
+
     public static bool IsVersionMapping(INamedTypeSymbol type) =>
         IsMappingType(type, "VersionMapping`1");
 
@@ -115,6 +119,7 @@ internal static class TorporNames
         IsColumnMapping(type)
         || IsVersionMapping(type)
         || IsNullableColumnConversion(type)
+        || IsJsonbColumnMapping(type)
         || IsEnumColumnMapping(type)
         || IsReferenceMapping(type)
         || IsOneToManyMapping(type);
