@@ -240,7 +240,7 @@ internal static class CollectionEdges
                     owner,
                     edge,
                     key.IsComposite && name == column
-                        ? $"its key column '{column}' is the tenant column of '{child.EntityName}' or a column its reference writes; a composite key shares only a column of the child's key, version or another plain member (ADR-0026)"
+                        ? $"its key column '{column}' is a column of '{child.EntityName}' that is not a leaf of its key; a composite key shares a column of the child only with its key (ADR-0026)"
                         : $"its key column '{column}' is a column of '{child.EntityName}' already ('{name}'); a key-owning collection's key is not a member of its child"
                 );
             }
@@ -262,36 +262,11 @@ internal static class CollectionEdges
 
     /// <summary>
     /// Whether a composite owner key may share the child's column (ADR-0026), by the rule the generator
-    /// applies (TORP0006): not the tenant column, which the session writes, and not a column a
-    /// reference of the child names, unless it is a key or version column, which a reference only
-    /// reads.
+    /// applies (TORP0117, TORP0006): only a leaf of the child's key lends its column, because no UPDATE
+    /// changes it.
     /// </summary>
-    private static bool LendsColumn(EntityModel child, int ordinal)
-    {
-        var shape = child.Shape;
-
-        if (ordinal == shape.TenantOrdinal)
-        {
-            return false;
-        }
-
-        if (ordinal == shape.VersionOrdinal || shape.KeyOrdinals.Contains(ordinal))
-        {
-            return true;
-        }
-
-        var column = shape.ColumnAt(ordinal);
-
-        foreach (var edge in child.Associations.ManyToOne)
-        {
-            if (edge.Columns.Contains(column))
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
+    private static bool LendsColumn(EntityModel child, int ordinal) =>
+        child.Shape.KeyOrdinals.Contains(ordinal);
 
     /// <summary>The ordinal of the child's column that has the name, ignoring case, or -1.</summary>
     private static int MatchingColumn(EntityModel child, string column)

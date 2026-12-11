@@ -546,6 +546,15 @@ internal static class MappingDiagnostics
         isEnabledByDefault: true
     );
 
+    public static readonly DiagnosticDescriptor SharedColumnNotAKeyLeaf = new(
+        "TORP0117",
+        "A shared column must be a key leaf",
+        "The column '{0}' of '{1}' is a column of {2}, which is not a leaf of the key; a composite reference or collection key shares a column only with a key leaf, because an update could change any other column alone",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
     public static readonly DiagnosticDescriptor UnsupportedJsonbStorage = new(
         "TORP0120",
         "The member cannot be stored as jsonb",

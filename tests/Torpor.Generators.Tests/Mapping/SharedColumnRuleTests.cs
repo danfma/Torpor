@@ -7,9 +7,11 @@ namespace Torpor.Generators.Tests.Mapping;
 
 /// <summary>
 /// The one rule of a shared column (ADR-0026, Decisions 3 and 4), as a composite reference and a
-/// key-owning collection's composite key apply it: a column is shared with a member that lends its
-/// columns (a key leaf, a plain field, the version), by exact name and of the key leaf's provider
-/// type; the tenant of column isolation and a reference's own column are never shared (TORP0006).
+/// key-owning collection's composite key apply it: a column is shared only with a leaf of the
+/// entity's own key, by exact name and of the key leaf's provider type. A plain field or a version
+/// does not lend its column (TORP0117): an UPDATE could change it alone. The tenant of column
+/// isolation and a reference's own column are never shared (TORP0006). The generated criteria and
+/// accessors of a composite reference's leaves are checked against the entity's other names.
 /// </summary>
 public sealed class SharedColumnRuleTests
 {
@@ -21,12 +23,21 @@ public sealed class SharedColumnRuleTests
 
         public readonly record struct DeckKey(Guid TenantId, Guid Id);
         public readonly record struct CabinKey(Guid TenantId, Guid Id);
+        public readonly record struct BunkKey(int TenantId, Guid Id);
 
         public sealed class Deck
         {
             private DeckKey _id;
             private Guid _tenant;
             private IList<Cabin> _cabins = new List<Cabin>();
+            private IList<Bunk> _bunks = new List<Bunk>();
+        }
+
+        public sealed class Bunk
+        {
+            private BunkKey _id;
+            private DeckKey? _deck;
+            private CabinKey? _wrongDeck;
         }
 
         public sealed class Cabin
@@ -35,6 +46,12 @@ public sealed class SharedColumnRuleTests
             private Guid _tenant;
             private int _zone;
             private Guid _owner;
+            private Guid? _maybeOwner;
+            private int _version;
+            private uint _xmin;
+            private Guid _deckId;
+            private Guid _deckIdWritten;
+            private int _idEq;
             private DeckKey? _deck;
         }
         """;
@@ -62,20 +79,126 @@ public sealed class SharedColumnRuleTests
     }
 
     [Test]
-    public async Task AReferenceSharesAPlainField()
+    [Arguments("Field<Guid>(\"_owner\").Column(\"lender\");")]
+    [Arguments("Field<Guid?>(\"_maybeOwner\").Column(\"lender\");")]
+    [Arguments("Version<int>(\"_version\").Column(\"lender\");")]
+    [Arguments("Version<uint>(\"_xmin\").Column(\"xmin\").Generated(VersionGeneration.Always);")]
+    public async Task AReferenceDoesNotShareAColumnThatIsNoKeyLeaf(string lender)
+    {
+        var (run, _) = Run(
+            Deck(""),
+            Cabin(
+                lender
+                    + $$"""
+                    ManyToOne<Deck?, DeckKey>("_deck").KeyOnly().Columns("{{Lent(
+                        lender
+                    )}}", "deck_id");
+                    """
+            )
+        );
+
+        await Assert.That(run.Results.Single().Exception).IsNull();
+        await Assert.That(Ids(run)).Contains("TORP0117");
+        await Assert.That(HasGenerated(run, "CabinMapping")).IsFalse();
+    }
+
+    [Test]
+    public async Task AReferenceSharesAKeyLeaf()
     {
         var (run, output) = Run(
             Deck(""),
             Cabin(
-                """
-                Field<Guid>("_owner").Column("owner_tenant");
-                ManyToOne<Deck?, DeckKey>("_deck").KeyOnly().Columns("owner_tenant", "deck_id");
-                """
+                """ManyToOne<Deck?, DeckKey>("_deck").KeyOnly().Columns("tenant_id", "deck_id");"""
             )
         );
 
         await Assert.That(run.Diagnostics).IsEmpty();
         await Assert.That(Errors(output)).IsEmpty();
+    }
+
+    [Test]
+    [Arguments("Field<Guid>(\"_owner\").Column(\"lender\");")]
+    [Arguments("Version<int>(\"_version\").Column(\"lender\");")]
+    [Arguments("Version<uint>(\"_xmin\").Column(\"xmin\").Generated(VersionGeneration.Always);")]
+    public async Task AKeyOwningCollectionDoesNotShareAColumnThatIsNoKeyLeafOfTheChild(
+        string lender
+    )
+    {
+        var (run, _) = Run(
+            Deck(
+                $$"""
+                OneToMany<Cabin>("_cabins").Key("{{Lent(
+                    lender
+                )}}", "deck_id").Cascade(Cascade.All | Cascade.DeleteOrphans);
+                """
+            ),
+            Cabin(lender)
+        );
+
+        await Assert.That(run.Results.Single().Exception).IsNull();
+        await Assert.That(string.Join(",", Ids(run))).Contains("TORP0117");
+    }
+
+    [Test]
+    public async Task ACompositeReferenceLeafWhoseCriteriaNameIsTakenIsTorp0040()
+    {
+        var (run, output) = Run(
+            Deck(""),
+            Cabin(
+                """
+                Field<Guid>("_deckId").Column("other_col");
+                ManyToOne<Deck?, DeckKey>("_deck").KeyOnly().Columns("tenant_id", "deck_id");
+                """
+            )
+        );
+
+        await Assert.That(run.Results.Single().Exception).IsNull();
+        await Assert.That(Ids(run)).Contains("TORP0040");
+        await Assert.That(Errors(output).Where(error => error.Contains("CS0102"))).IsEmpty();
+    }
+
+    [Test]
+    public async Task ACompositeReferenceLeafAccessorThatIsTakenIsTorp0008()
+    {
+        var (run, output) = Run(
+            Deck(""),
+            Cabin(
+                """
+                Field<Guid>("_deckIdWritten").Column("other_col");
+                ManyToOne<Deck?, DeckKey>("_deck").KeyOnly().Columns("tenant_id", "deck_id");
+                """
+            )
+        );
+
+        await Assert.That(run.Results.Single().Exception).IsNull();
+        await Assert.That(Ids(run)).Contains("TORP0008");
+        await Assert.That(Errors(output).Where(error => error.Contains("CS0111"))).IsEmpty();
+    }
+
+    [Test]
+    public async Task AReferenceKeyedByAnotherTypeThanTheCompositeKeyNamesTheKeyType()
+    {
+        var (run, _) = Run(
+            Deck(""),
+            Cabin(
+                """ManyToOne<Deck?, CabinKey>("_wrongDeck").KeyOnly().Columns("tenant_id", "deck_id");"""
+            )
+        );
+
+        var mismatch = run.Diagnostics.Single(diagnostic => diagnostic.Id == "TORP0029");
+
+        await Assert
+            .That(mismatch.GetMessage(System.Globalization.CultureInfo.InvariantCulture))
+            .Contains("DeckKey");
+    }
+
+    [Test]
+    public async Task AMemberNamedIdEqOnACompositeKeyIsTorp0040()
+    {
+        var (run, _) = Run(Deck(""), Cabin("Field<int>(\"_idEq\");"));
+
+        await Assert.That(run.Results.Single().Exception).IsNull();
+        await Assert.That(Ids(run)).Contains("TORP0040");
     }
 
     [Test]
@@ -132,20 +255,67 @@ public sealed class SharedColumnRuleTests
     }
 
     [Test]
-    public async Task AKeyOwningCollectionSharingAColumnOfAnotherTypeIsTorp0114()
+    public async Task AKeyOwningCollectionSharingAKeyLeafOfAnotherTypeIsTorp0114()
     {
         var (run, _) = Run(
             Deck(
                 """
-                OneToMany<Cabin>("_cabins").Key("zone", "deck_id").Cascade(Cascade.All | Cascade.DeleteOrphans);
+                OneToMany<Bunk>("_bunks").Key("tenant_id", "deck_id").Cascade(Cascade.All | Cascade.DeleteOrphans);
                 """
             ),
-            Cabin("Field<int>(\"_zone\").Column(\"zone\");")
+            Bunk
         );
 
         await Assert.That(run.Results.Single().Exception).IsNull();
         await Assert.That(Ids(run)).Contains("TORP0114");
     }
+
+    [Test]
+    public async Task AReferenceSharingAKeyLeafOfAnotherTypeIsTorp0114()
+    {
+        var (run, _) = Run(
+            Deck(""),
+            Bunk.Replace(
+                "Table(\"bunks\");",
+                "Table(\"bunks\"); ManyToOne<Deck?, DeckKey>(\"_deck\").KeyOnly().Columns(\"tenant_id\", \"deck_id\");"
+            )
+        );
+
+        await Assert.That(run.Results.Single().Exception).IsNull();
+        await Assert.That(Ids(run)).Contains("TORP0114");
+    }
+
+    private const string Bunk = """
+        #nullable enable
+        using System;
+        using Shop;
+        using Torpor.Mapping;
+
+        namespace Shop.Persistence;
+
+        public sealed class BunkMapping : ClassMapping<Bunk>
+        {
+            public BunkMapping()
+            {
+                Table("bunks");
+                ComponentAsId<BunkKey>("_id", key =>
+                {
+                    key.Property(k => k.TenantId).Column("tenant_id");
+                    key.Property(k => k.Id).Column("id");
+                });
+            }
+        }
+        """;
+
+    /// <summary>The column a lender declaration maps: a generated version must be <c>xmin</c>.</summary>
+    private static string Lent(string lender) => lender.Contains("xmin") ? "xmin" : "lender";
+
+    private static bool HasGenerated(GeneratorDriverRunResult run, string mapping) =>
+        run
+            .Results.Single()
+            .GeneratedSources.Any(source =>
+                source.HintName.EndsWith(mapping + ".g.cs", System.StringComparison.Ordinal)
+            );
 
     private static string Deck(string body) => $$"""
         #nullable enable

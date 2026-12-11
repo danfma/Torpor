@@ -119,6 +119,37 @@ public sealed class CollectionEdgesTests
     }
 
     [Test]
+    public async Task ACompositeOwnerKeyDoesNotShareAPlainColumnOfTheChild()
+    {
+        Graph<Tun>.Associations = Owning(KeyOwning<Tun, Keg>("_kegs", "weight", "tun_id"));
+        Graph<Keg>.Columns = ["id", "weight"];
+
+        await Assert
+            .That(() => Compile<Tun, Keg>())
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("_kegs")
+            .And.WithMessageContaining("'weight'")
+            .And.WithMessageContaining("not a leaf of its key");
+    }
+
+    [Test]
+    public async Task ACompositeOwnerKeyDoesNotShareTheVersionColumnOfTheChild()
+    {
+        Graph<Still>.Associations = Owning(
+            KeyOwning<Still, Flask>("_flasks", "row_version", "still_id")
+        );
+        Graph<Flask>.Columns = ["id", "row_version"];
+        Graph<Flask>.Version = "row_version";
+
+        await Assert
+            .That(() => Compile<Still, Flask>())
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("_flasks")
+            .And.WithMessageContaining("'row_version'")
+            .And.WithMessageContaining("not a leaf of its key");
+    }
+
+    [Test]
     public async Task ACompositeOwnerKeyDoesNotShareTheColumnOfAReferenceOfTheChild()
     {
         Graph<Kiln>.Associations = Owning(KeyOwning<Kiln, Pot>("_pots", "kiln_ref", "kiln_id"));
@@ -130,7 +161,7 @@ public sealed class CollectionEdgesTests
             .Throws<InvalidOperationException>()
             .WithMessageContaining("_pots")
             .And.WithMessageContaining("'kiln_ref'")
-            .And.WithMessageContaining("a column its reference writes");
+            .And.WithMessageContaining("not a leaf of its key");
     }
 
     [Test]
@@ -148,7 +179,7 @@ public sealed class CollectionEdgesTests
             .That(() => Compile<Loom, Thread>())
             .Throws<InvalidOperationException>()
             .WithMessageContaining("_threads")
-            .And.WithMessageContaining("the tenant column");
+            .And.WithMessageContaining("not a leaf of its key");
     }
 
     [Test]
@@ -395,6 +426,14 @@ public sealed class CollectionEdgesTests
 
     private sealed class Vat;
 
+    private sealed class Tun;
+
+    private sealed class Keg;
+
+    private sealed class Still;
+
+    private sealed class Flask;
+
     private sealed class Cask;
 
     private sealed class Kiln;
@@ -417,6 +456,8 @@ public sealed class CollectionEdgesTests
         public static string[] Columns { get; set; } = ["id"];
 
         public static string? Tenant { get; set; }
+
+        public static string? Version { get; set; }
     }
 
     private sealed class Persistence<TEntity> : IEntityPersistence<TEntity, int, Snapshot>
@@ -436,7 +477,7 @@ public sealed class CollectionEdgesTests
                 TableName.From("entities"),
                 Graph<TEntity>.Columns,
                 ["id"],
-                null,
+                Graph<TEntity>.Version,
                 Graph<TEntity>.Tenant,
                 Graph<TEntity>.Tenant is null ? null : typeof(Guid)
             );

@@ -20,8 +20,6 @@ internal sealed class ReferenceMemberWriter(
 {
     private const string ProbeText = "\"probe\"";
 
-    private const string WrittenKeySuffix = "WrittenKey";
-
     private ReferenceMap Reference => member.Reference!;
 
     private bool IsKeyOnly => Reference.IsKeyOnly;
@@ -59,7 +57,7 @@ internal sealed class ReferenceMemberWriter(
     private bool HasSharedLeaves => Reference.Leaves.Any(leaf => leaf.IsShared);
 
     /// <summary>The accessor of the key the row writes: checked against the shared columns when there are any.</summary>
-    private string WrittenKeyName => HasSharedLeaves ? $"{Name}{WrittenKeySuffix}" : KeyName;
+    private string WrittenKeyName => HasSharedLeaves ? $"{Name}{ReferenceWrittenKey}" : KeyName;
 
     /// <summary>The leaves the reference writes itself, in key order: the ones no other member maps.</summary>
     private IEnumerable<ReferenceLeaf> OwnLeaves => Reference.Leaves.Where(leaf => !leaf.IsShared);
@@ -455,7 +453,7 @@ internal sealed class ReferenceMemberWriter(
         }
 
         code.Line();
-        code.Open($"public static {member.FieldType} {Name}{WrittenKeySuffix}({Entity} entity)");
+        code.Open($"public static {member.FieldType} {Name}{ReferenceWrittenKey}({Entity} entity)");
         code.Line($"var key = {KeyName}(entity);");
         code.Line();
         code.Open("if (key is { } present)");
@@ -479,12 +477,10 @@ internal sealed class ReferenceMemberWriter(
         ];
         var leafValue = leaf.Column.ToProviderValue($"{Accessor(LeafAccessor(leaf))}(ref present)");
         var comparer = $"{GeneratedSyntax.EqualityComparer}<{leaf.Column.ProviderType}>.Default";
-        var local = $"shared{leaf.Name}";
 
+        // The lender is a key leaf, which is never NULL (TORP0111).
         var differs =
-            owner.Column.NullHandling == NullHandling.ReadAsNull
-                ? $"{ownerValue} is not {{ }} {local} || !{comparer}.Equals({leafValue}, {owner.Column.ToProviderValue(local)})"
-                : $"!{comparer}.Equals({leafValue}, {owner.Column.ToProviderValue(ownerValue)})";
+            $"!{comparer}.Equals({leafValue}, {owner.Column.ToProviderValue(ownerValue)})";
 
         var message =
             $"{GeneratedSyntax.Literal($"The reference '{member.FieldName}' of ")} + typeof({Entity}) + "
@@ -511,7 +507,7 @@ internal sealed class ReferenceMemberWriter(
 
     private static string LeafAccessor(ReferenceLeaf leaf) => leaf.Name;
 
-    private static string WrittenLeaf(ReferenceLeaf leaf) => leaf.Name + "Written";
+    private static string WrittenLeaf(ReferenceLeaf leaf) => leaf.Name + ReferenceWrittenLeaf;
 
     /// <summary>One probe per leaf field of a composite key, so a mismatch names the leaf.</summary>
     private void WriteLeafVerification(CodeWriter code)

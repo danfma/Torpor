@@ -71,19 +71,86 @@ internal static class ReferenceResolver
             )
             .ToList();
 
-        var all = EquatableArray.From(result.Diagnostics.Concat(diagnostics));
-
-        return members.Contains(null) || collections.Contains(null)
-            ? new MappingResult(null, all, result.EntityIdentity)
-            : new MappingResult(
-                map with
+        var resolved =
+            members.Contains(null) || collections.Contains(null)
+                ? null
+                : map with
                 {
                     Members = EquatableArray.From(members.OfType<MemberMap>()),
                     Collections = EquatableArray.From(collections.OfType<CollectionMap>()),
-                },
-                all,
-                result.EntityIdentity
+                };
+
+        if (resolved is not null && CompositeNameConflicts(resolved, diagnostics))
+        {
+            resolved = null;
+        }
+
+        var all = EquatableArray.From(result.Diagnostics.Concat(diagnostics));
+
+        return new MappingResult(resolved, all, result.EntityIdentity);
+    }
+
+    /// <summary>
+    /// The generated names of composite references' leaves (ADR-0026), which only the resolution
+    /// knows, checked by the reader's rules: a descriptor of the columns class (TORP0040) and an
+    /// accessor (TORP0008) must not collide with another. Reported on the reference.
+    /// </summary>
+    /// <returns><see langword="true"/> when one is reported.</returns>
+    private static bool CompositeNameConflicts(EntityMap map, List<PipelineDiagnostic> diagnostics)
+    {
+        if (!map.Members.Any(GeneratedNameConflicts.IsComposite))
+        {
+            return false;
+        }
+
+        var reported = false;
+
+        foreach (var conflict in GeneratedNameConflicts.Criteria(map))
+        {
+            var composite =
+                GeneratedNameConflicts.IsComposite(conflict.Member) ? conflict.Member
+                : conflict.Other is { } other && GeneratedNameConflicts.IsComposite(other) ? other
+                : null;
+
+            if (composite is null)
+            {
+                continue;
+            }
+
+            Report(
+                diagnostics,
+                MappingDiagnostics.CriteriaMemberConflict,
+                composite.Reference!,
+                conflict.Name,
+                conflict.Source,
+                conflict.Against
             );
+            reported = true;
+        }
+
+        foreach (var conflict in GeneratedNameConflicts.Accessors(map.Members, map.Collections))
+        {
+            var composite = conflict.Members.FirstOrDefault(member =>
+                member.CompositeAccessorNames.Any(name =>
+                    conflict.Names.Contains(name, StringComparer.OrdinalIgnoreCase)
+                )
+            );
+
+            if (composite is null)
+            {
+                continue;
+            }
+
+            Report(
+                diagnostics,
+                MappingDiagnostics.DuplicateMember,
+                composite.Reference!,
+                string.Join(", ", conflict.Names.Select(name => $"'{name}'"))
+            );
+            reported = true;
+        }
+
+        return reported;
     }
 
     /// <summary>The member completed, or <see langword="null"/> when its reference rejects the mapping.</summary>
@@ -126,7 +193,7 @@ internal static class ReferenceResolver
                 member.FieldName,
                 reference.TargetDisplay,
                 reference.IdDisplay,
-                target.IdColumn.FieldTypeDisplay
+                target.IdDisplay ?? target.IdColumn.FieldTypeDisplay
             );
 
             return null;
@@ -517,9 +584,10 @@ internal static class ReferenceResolver
     /// <see langword="null"/>. A key column that differs from a column of the child only in case is
     /// TORP0026's, because query results are matched ignoring case. A composite key (ADR-0026,
     /// Decision 4) shares a column of the child by the rule a reference does: by exact name, with a
-    /// member that lends its columns (<see cref="ReferenceTarget.LentColumns"/>), and of the provider
-    /// type of the owner's key leaf (TORP0114); any other column of the child, or any column of a
-    /// single-column key, is a duplicate (TORP0006). It is refused when every column is shared, as
+    /// leaf of the child's key (<see cref="ReferenceTarget.LentColumns"/>), and of the provider type
+    /// of the owner's key leaf (TORP0114). A column of a plain field or version of the child is
+    /// TORP0117; any other column of the child, or any column of a single-column key, is a duplicate
+    /// (TORP0006). It is refused when every column is shared, as
     /// nothing would be left to write (TORP0115).
     /// </summary>
     private static PipelineDiagnostic? KeyClash(
@@ -551,6 +619,16 @@ internal static class ReferenceResolver
             }
 
             var lent = child.LentColumns.FirstOrDefault(column => column.ColumnName == key);
+
+            if (composite && lent is null && child.UnlentColumns.Contains(key))
+            {
+                return Refusal(
+                    MappingDiagnostics.SharedColumnNotAKeyLeaf,
+                    key,
+                    collection.FieldName,
+                    $"'{child.Display}'"
+                );
+            }
 
             if (!composite || lent is null)
             {

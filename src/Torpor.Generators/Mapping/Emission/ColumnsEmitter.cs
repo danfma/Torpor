@@ -79,7 +79,9 @@ internal static class ColumnsEmitter
         code.Line(
             "/// <summary>Compares every column of the identifier with the key, in key order.</summary>"
         );
-        code.Line($"public static {criterion} IdEq({map.Identity.FieldType} id) =>");
+        code.Line(
+            $"public static {criterion} {GeneratedCodeNames.IdentifierEquality}({map.Identity.FieldType} id) =>"
+        );
         code.Line($"    {factory};");
     }
 

@@ -108,5 +108,6 @@ TORP0113 | Torpor.Mapping | Error | Invalid composite column list
 TORP0114 | Torpor.Mapping | Error | Shared key column has another type than the key's leaf
 TORP0115 | Torpor.Mapping | Error | Every key column is shared
 TORP0116 | Torpor.Mapping | Error | Column and Columns together
+TORP0117 | Torpor.Mapping | Error | A shared column must be a key leaf
 TORP0120 | Torpor.Mapping | Error | The member cannot be stored as jsonb
 TORP0121 | Torpor.Mapping | Error | The jsonb metadata cannot be read

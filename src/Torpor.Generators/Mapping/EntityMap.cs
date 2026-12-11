@@ -141,29 +141,27 @@ internal sealed record EntityMap(
                     .Select(collection => collection.ChildIdentity)
             ),
             QualifiedPersistenceType,
-            LentColumns
+            LentColumns,
+            UnlentColumns,
+            Identity.FieldTypeDisplay
         );
 
     /// <summary>
     /// The columns a key-owning collection's composite key may share with this entity as its child
-    /// (ADR-0026, Decision 4): those of the members that lend their columns. A column a reference of
-    /// this entity also reads is left out unless it is a key or version column, because the session's
-    /// own check of the edges (<c>CollectionEdges</c>) cannot tell that member's column from the
-    /// reference's own; the two checks apply one rule.
+    /// (ADR-0026, Decision 4): the leaves of its key, the one member that lends its columns.
     /// </summary>
     private EquatableArray<MappedColumn> LentColumns =>
         EquatableArray.From(
+            Members.Where(member => member.LendsItsColumns).SelectMany(member => member.Columns)
+        );
+
+    /// <summary>The columns of this entity's members that a composite key could name but may not share (TORP0117).</summary>
+    private EquatableArray<string> UnlentColumns =>
+        EquatableArray.From(
             Members
-                .Where(member => member.LendsItsColumns)
-                .SelectMany(member =>
-                    member.Columns.Where(column =>
-                        member.IsIdentity
-                        || member.IsVersion
-                        || !References.Any(reference =>
-                            reference.Reference!.SharedColumns.Contains(column.ColumnName)
-                        )
-                    )
-                )
+                .Where(member => member.RefusesToLend)
+                .SelectMany(member => member.Columns)
+                .Select(column => column.ColumnName)
         );
 
     /// <summary>What the per-assembly registry needs to register this mapping.</summary>
@@ -314,10 +312,15 @@ internal sealed record MemberMap(
     /// <summary>
     /// Whether a composite reference or a key-owning collection's composite key may share this
     /// member's columns (ADR-0026, Decision 3): it writes them, and the other only reads them. The one
-    /// rule of sharing: any member but a reference and the tenant of column isolation, whose column
-    /// Torpor writes from the session.
+    /// rule of sharing: only the entity's own key lends, because a key never changes while tracked,
+    /// so no UPDATE can write the shared column without the key that reads it (coordinator decision,
+    /// 2026-12-11). A plain field or a version would (TORP0117); the tenant of column isolation and
+    /// a reference lend nothing (TORP0006).
     /// </summary>
-    public bool LendsItsColumns => !IsReference && !IsTenant;
+    public bool LendsItsColumns => IsIdentity;
+
+    /// <summary>A member whose column a composite key could name but may not share (TORP0117): a plain field, a component or a version.</summary>
+    public bool RefusesToLend => !IsIdentity && !IsReference && !IsTenant;
 
     public string AccessorName => Name;
 
@@ -333,7 +336,7 @@ internal sealed record MemberMap(
     public IEnumerable<string> AccessorNames =>
         ComponentAccessorNames.Concat(ReferenceAccessorNames).Prepend(AccessorName);
 
-    /// <summary>The accessors of a reference: its written key, its target's identifier and the constructor of a probe target.</summary>
+    /// <summary>The accessors of a reference: its written key, its target's identifier and the constructor of a probe target, then those of a composite key's leaves.</summary>
     public IEnumerable<string> ReferenceAccessorNames =>
         IsReference
             ?
@@ -342,7 +345,29 @@ internal sealed record MemberMap(
                 Name + GeneratedCodeNames.ReferenceTargetId,
                 Name + GeneratedCodeNames.ReferenceReadKey,
                 Name + GeneratedCodeNames.ReferenceWriteTarget,
+                .. CompositeAccessorNames,
             ]
+            : [];
+
+    /// <summary>
+    /// The accessors of a composite reference's leaves (ADR-0026), known once the resolution named the
+    /// leaves after the target's key: one per leaf, the written reader of each own leaf, and the
+    /// checked written key when a leaf is shared. Empty before the resolution and for other members.
+    /// </summary>
+    public IEnumerable<string> CompositeAccessorNames =>
+        Reference is { IsComposite: true } reference
+            ? reference
+                .Leaves.Select(leaf => Name + leaf.Name)
+                .Concat(
+                    reference
+                        .Leaves.Where(leaf => !leaf.IsShared)
+                        .Select(leaf => Name + leaf.Name + GeneratedCodeNames.ReferenceWrittenLeaf)
+                )
+                .Concat(
+                    reference.Leaves.Any(leaf => leaf.IsShared)
+                        ? [Name + GeneratedCodeNames.ReferenceWrittenKey]
+                        : []
+                )
             : [];
 
     /// <summary>The accessors of a component's fields (<c>TotalAmount</c>); empty for other members.</summary>
@@ -455,7 +480,9 @@ internal sealed record ReferenceTarget(
     EquatableArray<string> ColumnNames = default,
     EquatableArray<string> KeyedChildren = default,
     string? Persistence = null,
-    EquatableArray<MappedColumn> LentColumns = default
+    EquatableArray<MappedColumn> LentColumns = default,
+    EquatableArray<string> UnlentColumns = default,
+    string? IdDisplay = null
 );
 
 /// <summary>

@@ -2015,6 +2015,14 @@ internal sealed class MappingReader
             StringComparer.Ordinal
         );
 
+        var unlent = new HashSet<string>(
+            _members
+                .Where(member => member.RefusesToLend)
+                .SelectMany(member => member.Columns)
+                .Select(column => column.ColumnName),
+            StringComparer.Ordinal
+        );
+
         for (var index = 0; index < _members.Count; index++)
         {
             var member = _members[index];
@@ -2024,7 +2032,31 @@ internal sealed class MappingReader
                 continue;
             }
 
-            var own = member.Columns.Where(column => !mapped.Contains(column.ColumnName)).ToList();
+            var refused = member
+                .Columns.Where(column => unlent.Contains(column.ColumnName))
+                .ToList();
+
+            foreach (var column in refused)
+            {
+                Add(
+                    MappingDiagnostics.SharedColumnNotAKeyLeaf,
+                    reference.Call,
+                    [column.ColumnName, member.FieldName, OwnerOf(column.ColumnName)]
+                );
+            }
+
+            var own = member
+                .Columns.Where(column =>
+                    !mapped.Contains(column.ColumnName) && !unlent.Contains(column.ColumnName)
+                )
+                .ToList();
+
+            if (refused.Count > 0)
+            {
+                _members[index] = member with { Columns = EquatableArray.From(own) };
+
+                continue;
+            }
 
             if (own.Count == 0)
             {
@@ -2045,6 +2077,13 @@ internal sealed class MappingReader
             };
         }
     }
+
+    /// <summary>The member that maps a column, for messages.</summary>
+    private string OwnerOf(string columnName) =>
+        _members
+            .Where(member => !member.IsReference)
+            .First(member => member.Columns.Any(column => column.ColumnName == columnName))
+            .Description;
 
     private void ReportDuplicateColumns(ClassDeclarationSyntax declaration)
     {
@@ -2268,35 +2307,27 @@ internal sealed class MappingReader
             : type;
 
     // Every query-nameable column, comparable or not: a query names a non-comparable column (the
-    // generated version) to get its refusal, so its name must be unique too.
+    // generated version) to get its refusal, so its name must be unique too. A composite reference's
+    // leaves are named only by the resolution, which checks the conflicts that involve them.
     private void ReportCriteriaNameConflicts(ClassDeclarationSyntax declaration, EntityMap map)
     {
-        var names = new Dictionary<string, string>(StringComparer.Ordinal);
-        var reserved = GeneratedCodeNames.ReservedCriteriaNames(map.TypeStem);
-
-        foreach (var criteria in map.CriteriaColumns)
+        foreach (var conflict in GeneratedNameConflicts.Criteria(map))
         {
-            var name = criteria.Name;
-            var member = criteria.Member;
-            var source =
-                member.FieldName + (member.IsComponent ? "." + criteria.Column.FieldName : "");
+            if (
+                GeneratedNameConflicts.IsComposite(conflict.Member)
+                || conflict.Other is { } other && GeneratedNameConflicts.IsComposite(other)
+            )
+            {
+                continue;
+            }
 
-            if (reserved.Contains(name) || names.ContainsKey(name))
-            {
-                Report(
-                    MappingDiagnostics.CriteriaMemberConflict,
-                    declaration.Identifier,
-                    name,
-                    source,
-                    names.TryGetValue(name, out var first)
-                        ? $"'{first}'"
-                        : $"the generated member '{name}' of {map.CriteriaType}; rename the member (or its mapping field) so its name is not '{name}'"
-                );
-            }
-            else
-            {
-                names.Add(name, source);
-            }
+            Report(
+                MappingDiagnostics.CriteriaMemberConflict,
+                declaration.Identifier,
+                conflict.Name,
+                conflict.Source,
+                conflict.Against
+            );
         }
     }
 
