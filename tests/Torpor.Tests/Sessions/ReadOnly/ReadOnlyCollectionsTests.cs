@@ -136,6 +136,38 @@ public sealed class ReadOnlyCollectionsTests
         await Assert.That(session.IsReadOnly(folio.Leaves.Single())).IsFalse();
     }
 
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AnOwnerMadeReadOnlyAfterItsGuardFailedIsGivenNoVersionOnlyUpdate(
+        SessionApi api
+    )
+    {
+        var world = new ReadOnlyWorld().WithFolio(1, "one").WithLeaf(10, 1).WithLeaf(11, 1);
+        await using var session = world.Factory.OpenSession();
+        var folio = (await session.Get<Folio, int>(api, 1))!;
+
+        await session.Initialize(api, folio.Leaves);
+        folio.Remove(folio.Leaves.Single(leaf => leaf.Id == 10));
+
+        // The guard's version-only update finds no row: the flush fails after marking it.
+        world.Affected = 0;
+
+        await Assert.That(async () => await session.Flush(api)).Throws<StaleObjectStateException>();
+
+        world.Affected = 1;
+        world.Writes.Clear();
+        session.SetReadOnly(folio, true);
+        session.SetReadOnly(folio, false);
+
+        await session.Flush(api);
+
+        // The failed flush's cascade had marked the orphan for deletion, and that delete stands; the
+        // promotion took the membership as its baseline, so the owner's version is not written.
+        await Assert.That(world.WritesTo("DELETE", "leaves")).Count().IsEqualTo(1);
+        await Assert.That(world.WritesTo("UPDATE", "folios")).IsEmpty();
+    }
+
     /// <summary>How a test makes its read-only owner writable.</summary>
     public enum Promotion
     {

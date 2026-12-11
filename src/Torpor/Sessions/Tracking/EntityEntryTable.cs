@@ -355,8 +355,12 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
     public bool IsReadOnly(int index) => (_flags[index] & EntryFlags.ReadOnly) != 0;
 
     /// <summary>
-    /// Makes an entry read-only: its snapshot slot goes back to <c>default</c> and the read-only count
-    /// grows (ADR-0032, Decision 5). Marking a read-only entry again does nothing.
+    /// Makes an entry read-only: its snapshot slot goes back to <c>default</c>, a guard that is due
+    /// is dropped, and the read-only count grows (ADR-0032, Decision 5). The guard is the owner's
+    /// pending version-only update (ADR-0024); a read-only entity is never updated, and the change
+    /// that made it due is dropped with the snapshot, as every change of a writable instance is. A
+    /// guard the flush is writing is not dropped: the tracker refuses the call first. Marking a
+    /// read-only entry again does nothing.
     /// </summary>
     /// <param name="index">The entry index.</param>
     public void MarkReadOnly(int index)
@@ -373,6 +377,11 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
         {
             _snapshots[index] = default;
         }
+
+        if (_versionDueCount != 0 && _versionDue[index] == VersionDue.Due)
+        {
+            SetVersionDue(index, VersionDue.None);
+        }
     }
 
     /// <summary>
@@ -380,7 +389,7 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
     /// <c>SetReadOnly(entity, false)</c> (ADR-0032, Decision 5). The snapshot array is allocated
     /// here if no entry needed it before.
     /// </summary>
-    /// <param name="index">The entry index, which must be read-only.</param>
+    /// <param name="index">The entry index.</param>
     /// <param name="snapshot">The entity's current state.</param>
     public void MarkWritable(int index, in TSnapshot snapshot)
     {
@@ -393,9 +402,14 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
     /// waiting for its insert, which takes its snapshot when the flush accepts it, or one marked for
     /// deletion of an instance the session never saw.
     /// </summary>
-    /// <param name="index">The entry index, which must be read-only.</param>
+    /// <param name="index">The entry index. Marking a writable entry writable does nothing.</param>
     public void MarkWritable(int index)
     {
+        if (!IsReadOnly(index))
+        {
+            return;
+        }
+
         _flags[index] &= ~EntryFlags.ReadOnly;
         _readOnlyCount--;
     }

@@ -140,7 +140,8 @@ public interface ISession : IDisposable, IAsyncDisposable
     /// <exception cref="ArgumentNullException"><paramref name="entity"/> is null.</exception>
     /// <exception cref="InvalidOperationException">
     /// The entity has no mapping in the factory, the session does not track the instance, a flush
-    /// is writing it, or the session must be discarded.
+    /// is writing it (its version-only update as the owner of a changed collection included), or the
+    /// session must be discarded.
     /// </exception>
     /// <exception cref="TenantMismatchException">Made writable, the instance belongs to another tenant; it stays read-only.</exception>
     /// <exception cref="ObjectDisposedException">The session is disposed.</exception>

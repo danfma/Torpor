@@ -572,6 +572,38 @@ public sealed class EntityEntryTableTests
     }
 
     [Test]
+    public async Task MarkingAnEntryReadOnlyDropsAGuardThatIsDueButNotOneBeingWritten()
+    {
+        var table = new EntityEntryTable<Item, int, ItemSnapshot>();
+
+        table.AddLoaded(0, new Item(), new ItemSnapshot(0));
+        table.AddLoaded(1, new Item(), new ItemSnapshot(1));
+        table.SetVersionDue(0, VersionDue.Due);
+        table.SetVersionDue(1, VersionDue.Writing);
+        table.MarkReadOnly(0);
+        table.MarkReadOnly(1);
+
+        await Assert.That(table.VersionDueAt(0)).IsEqualTo(VersionDue.None);
+        await Assert.That(table.VersionDueAt(1)).IsEqualTo(VersionDue.Writing);
+        await Assert.That(table.VersionDueCount).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task MarkingAnEntryWritableTwiceCountsItOnce()
+    {
+        var table = new EntityEntryTable<Item, int, ItemSnapshot>();
+
+        table.AddReadOnly(0, new Item());
+        table.AddReadOnly(1, new Item());
+        table.MarkWritable(0, new ItemSnapshot(0));
+        table.MarkWritable(0);
+        table.MarkWritable(0, new ItemSnapshot(0));
+
+        await Assert.That(table.IsReadOnly(0)).IsFalse();
+        await Assert.That(table.ReadOnlyCount).IsEqualTo(1);
+    }
+
+    [Test]
     public async Task AReadOnlyEntryKeepsItsFlagThroughADeleteAndALoadedAcceptWithoutASnapshot()
     {
         var table = new EntityEntryTable<Item, int, ItemSnapshot>();

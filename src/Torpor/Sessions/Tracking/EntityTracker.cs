@@ -559,7 +559,7 @@ internal abstract class EntityTracker<TEntity>
     /// </summary>
     /// <param name="entity">The instance, tracked by this tracker, marked for deletion or not.</param>
     /// <param name="readOnly"><see langword="true"/> for read-only.</param>
-    /// <exception cref="InvalidOperationException">The instance is not tracked, or a flush is writing it.</exception>
+    /// <exception cref="InvalidOperationException">The instance is not tracked, or a flush is writing it, its owner guard included (ADR-0024).</exception>
     public abstract void SetReadOnly(TEntity entity, bool readOnly);
 
     /// <summary>
@@ -1305,7 +1305,11 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
         var index = IndexOfTracked(entity);
         var state = _entries.StateAt(index);
 
-        if (state is EntryState.Inserting or EntryState.Updating or EntryState.Deleting)
+        // A loaded owner whose guard the flush is writing (ADR-0024) is being written too.
+        if (
+            state is EntryState.Inserting or EntryState.Updating or EntryState.Deleting
+            || _guards.IsWriting(index)
+        )
         {
             throw BeingWritten(_entries.IdAt(index), "change the read-only mode of");
         }
