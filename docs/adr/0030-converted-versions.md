@@ -128,6 +128,13 @@ Facts that shape the design:
 - **Schema validation follows the binding** (amends ADR-0029, Decision 5): a `uint` member is
   accepted on an `xid` column only (the generated `xmin`, or a user column of type `xid`). An `oid`
   or `cid` column reads as `uint` but refuses the `xid` that Torpor writes (**observed** for `oid`).
+  **This narrows what `main` does today:** the validation shipped with #110
+  (`PostgreSqlTypes`, `[typeof(uint)] = ["xid", "oid", "cid"]`) accepts all three. Until `uint` is
+  a provider type, a `uint` member is only a version (ADR-0016), normally `xmin`, so the narrowing
+  only rejects a `uint` version mapped to an `oid` or `cid` column; for any other `uint` member it
+  turns into a validation error a mapping that would otherwise fail at its first write.
+  The alternative, keeping `oid` and `cid`, needs the binder to write those columns another way
+  (open question 6).
 
 ## Decision 3: the mapping DSL of a converted or nullable version (#90)
 

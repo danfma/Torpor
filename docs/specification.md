@@ -438,7 +438,10 @@ point: Torpor's dialects live in the core, and a third party may ship its own. T
 entity statements (get by id, insert, update) are built by the core from `EntityShape` when the
 `SessionFactory` is built, not by the generator. Later compiled query styles can build the public
 nodes directly in generated code. Native SQL (`session.CreateSQLQuery($"...")`) does not go
-through the AST ([ADR-0006](adr/0006-query-runtime-contract.md), Decisions 1 and 2). A select that
+through the AST ([ADR-0006](adr/0006-query-runtime-contract.md), Decisions 1 and 2). A native
+entity row of a tracked entity refreshes it as `EntityRefresh` says (ADR-0023, Amendment 2):
+`Version` moves only the version, so a pending change of a member the native statement also wrote
+is flushed over the native value (owner decision, #92); only `Full` keeps the native value. A select that
 locks its rows is a `LockingSelectStatement` around the select, with one sealed lock node per
 clause under `SqlRowLock` (`UpdateLock`, `UpdateLockNoWait`, `NoKeyUpdateLock`), so a dialect
 cannot drop a lock, or write a strength it does not know, without failing to compile

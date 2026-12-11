@@ -224,6 +224,28 @@ var returned = await session
     .UniqueResult(api);
 ```
 
+`Version` suits a native write of one member while the session changes another: the flush checks
+the pending change against the row's new version and writes it. It does not guard a member both
+sides changed: a pending change of the member the native statement also wrote is flushed over the
+native value. When the native write must win, use `Full`, which discards the pending change:
+
+| Pending in memory | Native statement writes | Flush with `None` or `Version` | Flush with `Full` |
+|---|---|---|---|
+| `notes = "memory"` | `notes = 'native'` | the row's `notes` is `memory` | the row's `notes` stays `native` |
+
+```csharp
+// tests/Torpor.Npgsql.Scenarios/NativeSql/NativeSqlReturningScenarios.cs
+loaded.Annotate("memory");
+
+// The native write does not bump the counter, as a hand-written statement may forget to.
+_ = await session
+    .CreateSQLQuery($"UPDATE orders SET notes = 'native' WHERE id = {id} RETURNING *")
+    .AddEntity<Order>(refresh)
+    .UniqueResult(api);
+
+await session.Flush(api);
+```
+
 A `[Sql]` repository method takes the same setting as `[Sql("...", RefreshEntity = EntityRefresh.Full)]`.
 An entity that is new, or being written by a flush, is never refreshed, and a collection is not part
 of a row.
