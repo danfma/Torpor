@@ -18,6 +18,8 @@
 - **Amended by [ADR-0016](0016-database-generated-version.md), Decision 2 (2026-12-08):**
   `InsertStatement.Into` and `UpdateStatement.Of` take an optional `RETURNING` column list
   (`Returning`), which a dialect renders after the statement; no `ISqlDialect` member is added.
+- **Amended by [ADR-0027](0027-jsonb-columns.md), Decision 7 (2026-12-11):** Decision 5 gains a
+  JSON document registration claimed by its `JsonTypeInfo<T>` instance.
 - **Amends** [ADR-0004](0004-dialect-binding-and-runtime-contract.md):
   - Decision 1: the dialect's statement methods become one `Write` method per public AST node
     (double dispatch), and any assembly may implement `ISqlDialect`;
