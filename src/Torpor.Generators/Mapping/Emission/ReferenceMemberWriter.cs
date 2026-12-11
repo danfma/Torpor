@@ -413,7 +413,9 @@ internal sealed class ReferenceMemberWriter(MemberMap member, EntityMap map)
 
         if (Reference.IsNullable)
         {
-            code.Line($"return key is {{ }} present ? {accessor}(ref present) : default;");
+            // An explicit default(T?): a bare default would take the type of the other branch, so an
+            // absent Guid key would be written as the empty Guid instead of NULL.
+            code.Line($"return key is {{ }} present ? {accessor}(ref present) : default({type});");
         }
         else
         {

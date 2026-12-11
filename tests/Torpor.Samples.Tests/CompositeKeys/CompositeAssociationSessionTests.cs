@@ -17,16 +17,16 @@ namespace Torpor.Samples.Tests.CompositeKeys;
 public sealed class CompositeAssociationSessionTests
 {
     private const string SelectSeat =
-        "SELECT \"tenant_id\", \"id\", \"label\", \"class_group_id\", \"subject_code\" FROM \"academic\".\"seats\" WHERE \"tenant_id\" = $1 AND \"id\" = $2";
+        "SELECT \"tenant_id\", \"id\", \"label\", \"class_group_id\", \"subject_code\" FROM \"campus\".\"seats\" WHERE \"tenant_id\" = $1 AND \"id\" = $2";
 
     private const string SelectGroup =
-        "SELECT \"tenant_id\", \"id\", \"name\", \"version\" FROM \"academic\".\"class_groups\" WHERE \"tenant_id\" = $1 AND \"id\" = $2";
+        "SELECT \"tenant_id\", \"id\", \"name\", \"xmin\" FROM \"campus\".\"class_groups\" WHERE \"tenant_id\" = $1 AND \"id\" = $2";
 
     private const string SelectSeatsOfGroup =
-        "SELECT \"tenant_id\", \"id\", \"label\", \"class_group_id\", \"subject_code\" FROM \"academic\".\"seats\" WHERE \"tenant_id\" = $1 AND \"class_group_id\" = $2";
+        "SELECT \"tenant_id\", \"id\", \"label\", \"class_group_id\", \"subject_code\" FROM \"campus\".\"seats\" WHERE \"tenant_id\" = $1 AND \"class_group_id\" = $2";
 
     private const string SelectStaffOfGroup =
-        "SELECT \"tenant_id\", \"id\", \"role\" FROM \"academic\".\"staff_links\" WHERE \"tenant_id\" = $1 AND \"class_group_id\" = $2";
+        "SELECT \"tenant_id\", \"id\", \"role\" FROM \"campus\".\"staff_links\" WHERE \"tenant_id\" = $1 AND \"class_group_id\" = $2";
 
     private static readonly Guid Tenant = Guid.Parse("11111111-1111-1111-1111-111111111111");
     private static readonly Guid GroupId = Guid.Parse("a0000000-0000-0000-0000-00000000000a");
@@ -102,6 +102,7 @@ public sealed class CompositeAssociationSessionTests
 
         await using var session = scenario.Factory.OpenSession();
 
+        scenario.Database.ReturnsVersions(1u);
         session.Add(subject);
         session.Add(group);
 
@@ -114,7 +115,7 @@ public sealed class CompositeAssociationSessionTests
         await Assert
             .That(seatInsert.Sql)
             .IsEqualTo(
-                "INSERT INTO \"academic\".\"seats\" (\"tenant_id\", \"id\", \"label\", \"class_group_id\", \"subject_code\") VALUES ($1, $2, $3, $4, $5)"
+                "INSERT INTO \"campus\".\"seats\" (\"tenant_id\", \"id\", \"label\", \"class_group_id\", \"subject_code\") VALUES ($1, $2, $3, $4, $5)"
             );
         await Assert
             .That(seatInsert.ParameterText)
@@ -142,7 +143,7 @@ public sealed class CompositeAssociationSessionTests
         await Assert
             .That(update.Sql)
             .IsEqualTo(
-                "UPDATE \"academic\".\"seats\" SET \"subject_code\" = $1 WHERE \"tenant_id\" = $2 AND \"id\" = $3"
+                "UPDATE \"campus\".\"seats\" SET \"subject_code\" = $1 WHERE \"tenant_id\" = $2 AND \"id\" = $3"
             );
         await Assert
             .That(update.ParameterText)
@@ -183,6 +184,7 @@ public sealed class CompositeAssociationSessionTests
 
         await using var session = scenario.Factory.OpenSession();
 
+        scenario.Database.ReturnsVersions(1u);
         session.Add(group);
         session.Flush();
 
@@ -193,7 +195,7 @@ public sealed class CompositeAssociationSessionTests
         await Assert
             .That(insert.Sql)
             .IsEqualTo(
-                "INSERT INTO \"academic\".\"staff_links\" (\"tenant_id\", \"id\", \"role\", \"class_group_id\") VALUES ($1, $2, $3, $4)"
+                "INSERT INTO \"campus\".\"staff_links\" (\"tenant_id\", \"id\", \"role\", \"class_group_id\") VALUES ($1, $2, $3, $4)"
             );
         await Assert
             .That(insert.ParameterText)
@@ -213,7 +215,7 @@ public sealed class CompositeAssociationSessionTests
             ("tenant_id", Tenant),
             ("id", other),
             ("name", "Class B"),
-            ("version", 3),
+            ("xmin", 3u),
         ]);
         scenario.Database.ReturnsRow(SeatRow(SeatId, "A1", "MAT"));
 
@@ -228,11 +230,43 @@ public sealed class CompositeAssociationSessionTests
         await Assert
             .That(batch.Sql)
             .IsEqualTo(
-                "SELECT \"tenant_id\", \"id\", \"label\", \"class_group_id\", \"subject_code\" FROM \"academic\".\"seats\" WHERE (\"tenant_id\", \"class_group_id\") IN (SELECT * FROM unnest($1, $2))"
+                "SELECT \"tenant_id\", \"id\", \"label\", \"class_group_id\", \"subject_code\" FROM \"campus\".\"seats\" WHERE (\"tenant_id\", \"class_group_id\") IN (SELECT * FROM unnest($1, $2))"
             );
         await Assert
             .That(batch.ParameterText)
             .IsEqualTo($"Guid[]:{Tenant},{Tenant} | Guid[]:{GroupId},{other}");
+    }
+
+    [Test]
+    public async Task DetachingACompositeReferenceThatOwnsEveryColumnWritesNullInAllOfThem()
+    {
+        var scenario = Scenario();
+        var noteId = Guid.Parse("d0000000-0000-0000-0000-00000000000d");
+
+        await using var session = scenario.Factory.OpenSession();
+
+        scenario.Database.ReturnsRow([
+            ("id", noteId),
+            ("text", "n"),
+            ("group_tenant_id", Tenant),
+            ("group_id", GroupId),
+        ]);
+
+        var note = session.Get<Note, Guid>(noteId)!;
+
+        await Assert.That(note.GroupId).IsEqualTo(new ClassGroupKey(Tenant, GroupId));
+
+        note.Detach();
+        session.Flush();
+
+        var update = scenario.Database.Commands[^1];
+
+        await Assert
+            .That(update.Sql)
+            .IsEqualTo(
+                "UPDATE \"campus\".\"notes\" SET \"group_tenant_id\" = $1, \"group_id\" = $2 WHERE \"id\" = $3"
+            );
+        await Assert.That(update.ParameterText).IsEqualTo($"Guid:NULL | Guid:NULL | Guid:{noteId}");
     }
 
     private static SessionScenario Scenario() =>
@@ -242,6 +276,7 @@ public sealed class CompositeAssociationSessionTests
             catalog.Add<SubjectPersistence, Subject, SubjectKey, SubjectSnapshot>();
             catalog.Add<SeatPersistence, Seat, SeatKey, SeatSnapshot>();
             catalog.Add<StaffLinkPersistence, StaffLink, StaffLinkKey, StaffLinkSnapshot>();
+            catalog.Add<NotePersistence, Note, Guid, NoteSnapshot>();
         });
 
     private static (string Name, object? Value)[] SeatRow(Guid id, string label, string? subject) =>
@@ -254,7 +289,7 @@ public sealed class CompositeAssociationSessionTests
         ];
 
     private static (string Name, object? Value)[] GroupRow(string name) =>
-        [("tenant_id", Tenant), ("id", GroupId), ("name", name), ("version", 1)];
+        [("tenant_id", Tenant), ("id", GroupId), ("name", name), ("xmin", 1u)];
 
     private static (string Name, object? Value)[] SubjectRow(string code) =>
         [("tenant_id", Tenant), ("code", code), ("title", "Subject " + code)];

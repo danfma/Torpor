@@ -1,3 +1,4 @@
+using System;
 using Torpor.Mapping;
 using Torpor.Testing.Publishing.Classes;
 
@@ -8,7 +9,7 @@ public sealed class ClassGroupMapping : ClassMapping<ClassGroup>
 {
     public ClassGroupMapping()
     {
-        Schema("academic");
+        Schema("campus");
         Table("class_groups");
 
         ComponentAsId<ClassGroupKey>("_id", key =>
@@ -18,7 +19,7 @@ public sealed class ClassGroupMapping : ClassMapping<ClassGroup>
         });
 
         Field<string>("_name");
-        Version<int>("_version");
+        Version<uint>("_version").Column("xmin").Generated(VersionGeneration.Always);
 
         OneToMany<Seat>("_seats")
             .Inverse("_classGroup")
@@ -37,7 +38,7 @@ public sealed class SubjectMapping : ClassMapping<Subject>
 {
     public SubjectMapping()
     {
-        Schema("academic");
+        Schema("campus");
         Table("subjects");
 
         ComponentAsId<SubjectKey>("_id", key =>
@@ -55,7 +56,7 @@ public sealed class SeatMapping : ClassMapping<Seat>
 {
     public SeatMapping()
     {
-        Schema("academic");
+        Schema("campus");
         Table("seats");
 
         ComponentAsId<SeatKey>("_id", key =>
@@ -75,7 +76,7 @@ public sealed class StaffLinkMapping : ClassMapping<StaffLink>
 {
     public StaffLinkMapping()
     {
-        Schema("academic");
+        Schema("campus");
         Table("staff_links");
 
         ComponentAsId<StaffLinkKey>("_id", key =>
@@ -85,5 +86,18 @@ public sealed class StaffLinkMapping : ClassMapping<StaffLink>
         });
 
         Field<string>("_role");
+    }
+}
+
+/// <summary>A note whose composite reference owns both its columns, and is absent when both are NULL (ADR-0026).</summary>
+public sealed class NoteMapping : ClassMapping<Note>
+{
+    public NoteMapping()
+    {
+        Schema("campus");
+        Table("notes");
+        Id<Guid>("_id");
+        Field<string>("_text");
+        ManyToOne<ClassGroup?, ClassGroupKey>("_group").Columns("group_tenant_id", "group_id");
     }
 }

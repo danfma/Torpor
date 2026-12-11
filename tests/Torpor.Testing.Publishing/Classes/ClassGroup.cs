@@ -10,7 +10,7 @@ public sealed class ClassGroup
 {
     private readonly ClassGroupKey _id;
     private string _name;
-    private int _version;
+    private uint _version;
     private IList<Seat> _seats = new List<Seat>();
     private IList<StaffLink> _staff = new List<StaffLink>();
 
@@ -26,7 +26,7 @@ public sealed class ClassGroup
 
     public string Name => _name;
 
-    public int Version => _version;
+    public uint Version => _version;
 
     public IList<Seat> Seats => _seats;
 
