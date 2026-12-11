@@ -29,6 +29,12 @@ internal interface IQueryOrigin
     bool InUserTransaction { get; }
 
     /// <summary>
+    /// Gets the session's <c>DefaultReadOnly</c>: the mode of every load that does not say otherwise
+    /// (ADR-0032, Decision 1), read when a call resolves its <see cref="Tracking.ReadMode"/>.
+    /// </summary>
+    bool DefaultReadOnly { get; }
+
+    /// <summary>
     /// Throws when the session can no longer run a statement: disposed
     /// (<see cref="System.ObjectDisposedException"/>) or discarded
     /// (<see cref="System.InvalidOperationException"/>).

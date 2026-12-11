@@ -27,6 +27,14 @@ internal sealed class RecordingSession : ISession
 
     public FlushMode FlushMode { get; set; }
 
+    public bool DefaultReadOnly { get; set; }
+
+    public bool IsReadOnly<TEntity>(TEntity entity)
+        where TEntity : class => throw new NotSupportedException();
+
+    public void SetReadOnly<TEntity>(TEntity entity, bool readOnly)
+        where TEntity : class => throw new NotSupportedException();
+
     public SessionState State => SessionState.Open;
 
     public bool IsDirty() => false;

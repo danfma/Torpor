@@ -41,13 +41,15 @@ internal sealed class NoLoaderSession : ILoaderSession
 
     public List<TChild>[] FetchChildren<TChild>(
         CollectionBatchRequest request,
-        CallStaging? staging
+        CallStaging? staging,
+        ReadMode mode
     )
         where TChild : class => throw new NotSupportedException(Refusal);
 
     public ValueTask<List<TChild>[]> FetchChildrenAsync<TChild>(
         CollectionBatchRequest request,
         CallStaging? staging,
+        ReadMode mode,
         CancellationToken cancellationToken
     )
         where TChild : class => throw new NotSupportedException(Refusal);

@@ -20,6 +20,8 @@ internal sealed class UnflushedOrigin(IQueryOrigin session) : IQueryOrigin
 
     public bool InUserTransaction => session.InUserTransaction;
 
+    public bool DefaultReadOnly => session.DefaultReadOnly;
+
     public void ThrowIfUnusable() => session.ThrowIfUnusable();
 
     public QueryExecution ExecutionFor(StatementKind kind) => ExecuteOnly.Instance;

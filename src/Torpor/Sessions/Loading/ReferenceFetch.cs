@@ -13,7 +13,8 @@ namespace Torpor.Sessions.Loading;
 /// statement, and a key with no row throws <see cref="ObjectNotFoundException"/>. The rows stage into
 /// the call's staging, so a failure tracks nothing outside an explicit transaction, and the fields
 /// are written only in <see cref="Fill"/>, after the call's staging was published, because with no
-/// loader the field is the only place the result can go.
+/// loader the field is the only place the result can go. A tracked target is promoted when the fetch
+/// belongs to a writable query the application runs, never for <c>Initialize</c> (ADR-0032, Decision 5).
 /// </summary>
 /// <typeparam name="TEntity">The owner entity.</typeparam>
 /// <typeparam name="TTarget">The target entity.</typeparam>
@@ -25,13 +26,19 @@ internal sealed class ReferenceFetch<TEntity, TTarget, TId> : FetchedAssociation
 {
     private readonly ReferenceField<TEntity, TTarget, TId> _field;
     private readonly AssociationLoadScope _scope;
+    private readonly ReadMode _mode;
 
     private ReferenceResolution<TEntity, TTarget, TId>? _resolution;
 
-    public ReferenceFetch(ReferenceField<TEntity, TTarget, TId> field, AssociationLoadScope scope)
+    public ReferenceFetch(
+        ReferenceField<TEntity, TTarget, TId> field,
+        AssociationLoadScope scope,
+        ReadMode mode
+    )
     {
         _field = field;
         _scope = scope;
+        _mode = mode;
     }
 
     public override void Execute(IReadOnlyList<object> parents, CallStaging? staging)
@@ -40,7 +47,10 @@ internal sealed class ReferenceFetch<TEntity, TTarget, TId> : FetchedAssociation
 
         if (resolution.Missing.Count > 0)
         {
-            Complete(resolution, _scope.Targets.Read<TTarget, TId>(resolution.Missing, staging));
+            Complete(
+                resolution,
+                _scope.Targets.Read<TTarget, TId>(resolution.Missing, staging, _mode)
+            );
         }
     }
 
@@ -57,7 +67,12 @@ internal sealed class ReferenceFetch<TEntity, TTarget, TId> : FetchedAssociation
             Complete(
                 resolution,
                 await _scope
-                    .Targets.ReadAsync<TTarget, TId>(resolution.Missing, staging, cancellationToken)
+                    .Targets.ReadAsync<TTarget, TId>(
+                        resolution.Missing,
+                        staging,
+                        _mode,
+                        cancellationToken
+                    )
                     .ConfigureAwait(false)
             );
         }
@@ -94,7 +109,7 @@ internal sealed class ReferenceFetch<TEntity, TTarget, TId> : FetchedAssociation
                 continue;
             }
 
-            if (!tracker.TryFind(key, out var tracked))
+            if (!tracker.TryFind(key, _mode, out var tracked))
             {
                 // A target an earlier fetch of this call staged answers too: it is published before the fields are written.
                 resolution.Add(

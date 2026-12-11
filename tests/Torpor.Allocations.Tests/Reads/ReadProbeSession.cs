@@ -197,7 +197,7 @@ internal sealed class ReadProbeSession : IDisposable
         return () =>
         {
             var grouped = new GroupedEntityList<OrderLine, EntityRows<OrderLine>>(
-                new EntityRows<OrderLine>(_lines, _lineMaps, ProbeStatement).Staged(true),
+                new EntityRows<OrderLine>(_lines, _lineMaps, ProbeStatement, default).Staged(true),
                 keys,
                 KeyColumns.Of(OrderLineRowSet.Header[OrderLineRowSet.OrderColumn]),
                 new ExecutionProgress()

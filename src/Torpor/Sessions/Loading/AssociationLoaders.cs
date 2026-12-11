@@ -1,6 +1,7 @@
 using System;
 using Torpor.Sessions.Associations;
 using Torpor.Sessions.Collections;
+using Torpor.Sessions.Tracking;
 
 namespace Torpor.Sessions.Loading;
 
@@ -85,9 +86,9 @@ public sealed class AssociationLoaders : ICollectionLoaders
         };
     }
 
-    /// <summary>Creates the fetch of the collection at <paramref name="index"/> for one query call (ADR-0017).</summary>
-    internal FetchedAssociation Fetch<TChild>(int index)
-        where TChild : class => CollectionOf<TChild>(index).Fetch();
+    /// <summary>Creates the fetch of the collection at <paramref name="index"/> for one query call (ADR-0017), tracking in <paramref name="mode"/>.</summary>
+    internal FetchedAssociation Fetch<TChild>(int index, ReadMode mode)
+        where TChild : class => CollectionOf<TChild>(index).Fetch(mode);
 
     /// <summary>Moves the batch marks of the collection loaders after the owners' entry table compacted (ADR-0031, Decision 6).</summary>
     /// <param name="map">For each former entry index, the new one, or <c>-1</c> for a forgotten entry.</param>

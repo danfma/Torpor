@@ -59,6 +59,7 @@ internal sealed class Session
     private CollectionChildrenReader? _children;
     private ReferenceTargetsReader? _targets;
     private IUserTransaction? _transaction;
+    private bool _defaultReadOnly;
     private bool _disposed;
     private bool _discarded;
 
@@ -112,6 +113,14 @@ internal sealed class Session
 
     bool IQueryOrigin.InUserTransaction => InUserTransaction;
 
+    bool IQueryOrigin.DefaultReadOnly => _defaultReadOnly;
+
+    /// <summary>Gets the mode of an explicit read that does not say otherwise: <c>Get</c> and the queries the application runs (ADR-0032, Decision 5).</summary>
+    private ReadMode ExplicitMode => ReadMode.Explicit(_defaultReadOnly);
+
+    /// <summary>Gets the mode of an implicit read: <c>Initialize</c> and <c>Get(id, association)</c>'s association, which promote nothing.</summary>
+    private ReadMode ImplicitMode => ReadMode.Implicit(_defaultReadOnly);
+
     /// <summary>
     /// Gets whether the user's transaction (a <see cref="SessionTransaction"/>, or the application's
     /// supplied one) is active, which flushing and entity staging both read.
@@ -158,6 +167,45 @@ internal sealed class Session
         }
     }
 
+    public bool DefaultReadOnly
+    {
+        get => _defaultReadOnly;
+        set
+        {
+            ThrowIfUnusable();
+            _defaultReadOnly = value;
+        }
+    }
+
+    public bool IsReadOnly<TEntity>(TEntity entity)
+        where TEntity : class => TrackerOfTracked(entity).IsReadOnly(entity);
+
+    public void SetReadOnly<TEntity>(TEntity entity, bool readOnly)
+        where TEntity : class => TrackerOfTracked(entity).SetReadOnly(entity, readOnly);
+
+    /// <summary>
+    /// The tracker of an instance whose mode is read or set: the session must be usable and the type
+    /// mapped, and a type with no tracker yet tracks no instance.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The session tracks no instance of the type.</exception>
+    private EntityTracker<TEntity> TrackerOfTracked<TEntity>(TEntity entity)
+        where TEntity : class
+    {
+        ThrowIfUnusable();
+        ArgumentNullException.ThrowIfNull(entity);
+
+        if (_trackers.ExistingFor<TEntity>() is { } tracker)
+        {
+            return tracker;
+        }
+
+        ThrowIfUnmapped<TEntity>();
+
+        throw new InvalidOperationException(
+            $"The instance of '{typeof(TEntity).FullName}' is not tracked by this session, so it has no read-only mode. Load it or add it first."
+        );
+    }
+
     public TEntity? Get<TEntity, TId>(TId id)
         where TEntity : class
         where TId : notnull, IEquatable<TId>
@@ -166,7 +214,7 @@ internal sealed class Session
 
         var tracker = _trackers.For<TEntity, TId>();
 
-        return tracker.TryFind(id, out var tracked) ? tracked : Load(tracker, id);
+        return tracker.TryFind(id, ExplicitMode, out var tracked) ? tracked : Load(tracker, id);
     }
 
     public ValueTask<TEntity?> GetAsync<TEntity, TId>(
@@ -185,7 +233,7 @@ internal sealed class Session
             return ValueTask.FromCanceled<TEntity?>(cancellationToken);
         }
 
-        if (tracker.TryFind(id, out var tracked))
+        if (tracker.TryFind(id, ExplicitMode, out var tracked))
         {
             return new ValueTask<TEntity?>(tracked);
         }
@@ -201,7 +249,7 @@ internal sealed class Session
 
         var tracker = FetchingTracker<TEntity, TId>(fetch);
 
-        if (tracker.TryFind(id, out var tracked))
+        if (tracker.TryFind(id, ExplicitMode, out var tracked))
         {
             if (tracked is not null)
             {
@@ -220,13 +268,15 @@ internal sealed class Session
         // A miss is a statement: refused before the command is created or a converter binds the key.
         _connection.Guard.ThrowIfReading();
 
-        var collectionFetch = fetch.Accept(new AssociationFetch<TEntity>(ScopeOf<TEntity>()));
+        var collectionFetch = fetch.Accept(
+            new AssociationFetch<TEntity>(ScopeOf<TEntity>(), ImplicitMode)
+        );
         var command = SelectByIdCommand(tracker, id);
 
         return FetchingQueryRun.Run<TEntity, TEntity?, UniqueEntity<TEntity, EntityRows<TEntity>>>(
             new UnflushedOrigin(this),
             command,
-            new(new(tracker, _trackers.ColumnMapsOf<TEntity>(), command.CommandText)),
+            new(new(tracker, _trackers.ColumnMapsOf<TEntity>(), command.CommandText, ExplicitMode)),
             [collectionFetch]
         );
     }
@@ -248,7 +298,7 @@ internal sealed class Session
             return ValueTask.FromCanceled<TEntity?>(cancellationToken);
         }
 
-        if (tracker.TryFind(id, out var tracked))
+        if (tracker.TryFind(id, ExplicitMode, out var tracked))
         {
             return tracked is null
                 ? new ValueTask<TEntity?>(tracked)
@@ -260,7 +310,9 @@ internal sealed class Session
 
         try
         {
-            var collectionFetch = fetch.Accept(new AssociationFetch<TEntity>(ScopeOf<TEntity>()));
+            var collectionFetch = fetch.Accept(
+                new AssociationFetch<TEntity>(ScopeOf<TEntity>(), ImplicitMode)
+            );
             var command = SelectByIdCommand(tracker, id);
 
             return FetchingQueryRun.RunAsync<
@@ -270,7 +322,14 @@ internal sealed class Session
             >(
                 new UnflushedOrigin(this),
                 command,
-                new(new(tracker, _trackers.ColumnMapsOf<TEntity>(), command.CommandText)),
+                new(
+                    new(
+                        tracker,
+                        _trackers.ColumnMapsOf<TEntity>(),
+                        command.CommandText,
+                        ExplicitMode
+                    )
+                ),
                 [collectionFetch],
                 cancellationToken
             );
@@ -289,7 +348,7 @@ internal sealed class Session
         {
             ThrowIfUnusable();
 
-            return Increments.Get(_trackers.For<TEntity, TId>(), id);
+            return Increments.Get(_trackers.For<TEntity, TId>(), id, ExplicitMode);
         }
 
         if (lockMode.RowLock() is not { } rowLock)
@@ -299,7 +358,7 @@ internal sealed class Session
 
         ThrowIfUnusable();
 
-        return Locks.Get(_trackers.For<TEntity, TId>(), id, rowLock);
+        return Locks.Get(_trackers.For<TEntity, TId>(), id, rowLock, ExplicitMode);
     }
 
     public ValueTask<TEntity?> GetAsync<TEntity, TId>(
@@ -314,7 +373,12 @@ internal sealed class Session
         {
             ThrowIfUnusable();
 
-            return Increments.GetAsync(_trackers.For<TEntity, TId>(), id, cancellationToken);
+            return Increments.GetAsync(
+                _trackers.For<TEntity, TId>(),
+                id,
+                ExplicitMode,
+                cancellationToken
+            );
         }
 
         if (lockMode.RowLock() is not { } rowLock)
@@ -324,7 +388,13 @@ internal sealed class Session
 
         ThrowIfUnusable();
 
-        return Locks.GetAsync(_trackers.For<TEntity, TId>(), id, rowLock, cancellationToken);
+        return Locks.GetAsync(
+            _trackers.For<TEntity, TId>(),
+            id,
+            rowLock,
+            ExplicitMode,
+            cancellationToken
+        );
     }
 
     public void Lock<TEntity>(TEntity entity, LockMode lockMode)
@@ -590,7 +660,11 @@ internal sealed class Session
 
         var scope = ScopeOf<TEntity>();
 
-        StagedFetchRun.Run(association.Accept(new AssociationFetch<TEntity>(scope)), owners, scope);
+        StagedFetchRun.Run(
+            association.Accept(new AssociationFetch<TEntity>(scope, ImplicitMode)),
+            owners,
+            scope
+        );
     }
 
     public ValueTask InitializeAsync<TEntity>(
@@ -625,7 +699,7 @@ internal sealed class Session
         var scope = ScopeOf<TEntity>();
 
         return StagedFetchRun.RunAsync(
-            association.Accept(new AssociationFetch<TEntity>(scope)),
+            association.Accept(new AssociationFetch<TEntity>(scope, ImplicitMode)),
             owners,
             scope,
             cancellationToken
@@ -772,7 +846,7 @@ internal sealed class Session
     void IQueryOrigin.ThrowIfUnusable() => ThrowIfUnusable();
 
     EntityRows<TEntity> IEntityRowsSource.EntityRowsOf<TEntity>(string commandText) =>
-        new(_trackers.For<TEntity>(), _trackers.ColumnMapsOf<TEntity>(), commandText);
+        new(_trackers.For<TEntity>(), _trackers.ColumnMapsOf<TEntity>(), commandText, ExplicitMode);
 
     RowReader<TResult> IRowReaderSource.RowReaderOf<TResult>(
         ResultTransformer<TResult> transformer,
@@ -846,7 +920,7 @@ internal sealed class Session
 
         return SelectById(tracker, id)
             .Read<TEntity?, EntityById<TEntity, TId>>(
-                new EntityById<TEntity, TId>(tracker, id),
+                new EntityById<TEntity, TId>(tracker, id, ExplicitMode),
                 CommandBehavior.SingleRow
             );
     }
@@ -873,7 +947,7 @@ internal sealed class Session
         {
             return SelectById(tracker, id)
                 .ReadAsync<TEntity?, EntityById<TEntity, TId>>(
-                    new EntityById<TEntity, TId>(tracker, id),
+                    new EntityById<TEntity, TId>(tracker, id, ExplicitMode),
                     CommandBehavior.SingleRow,
                     cancellationToken
                 );
@@ -1200,14 +1274,16 @@ internal sealed class Session
 
     List<TChild>[] ICollectionSource.FetchChildren<TChild>(
         CollectionBatchRequest request,
-        CallStaging? staging
-    ) => Children.FetchChildren<TChild>(request, staging);
+        CallStaging? staging,
+        ReadMode mode
+    ) => Children.FetchChildren<TChild>(request, staging, mode);
 
     ValueTask<List<TChild>[]> ICollectionSource.FetchChildrenAsync<TChild>(
         CollectionBatchRequest request,
         CallStaging? staging,
+        ReadMode mode,
         CancellationToken cancellationToken
-    ) => Children.FetchChildrenAsync<TChild>(request, staging, cancellationToken);
+    ) => Children.FetchChildrenAsync<TChild>(request, staging, mode, cancellationToken);
 
     IOwnerLinks<TChild> ICollectionSource.OwnerLinksOf<TChild>() => _trackers.For<TChild>();
 

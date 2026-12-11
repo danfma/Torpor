@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Sessions.Associations;
 using Torpor.Sessions.Collections;
+using Torpor.Sessions.Tracking;
 using Torpor.Sql;
 
 namespace Torpor.Sessions.Loading;
@@ -102,13 +103,15 @@ internal sealed class SessionCollectionLoader<TChild> : CollectionLoader<TChild>
     }
 
     /// <summary>Creates the fetch of this edge for one query call (ADR-0017, Decision 5).</summary>
+    /// <param name="mode">How the call tracks the children.</param>
     /// <returns>A fetch whose bags are this loader's.</returns>
-    internal FetchedAssociation Fetch() =>
+    internal FetchedAssociation Fetch(ReadMode mode) =>
         new CollectionFetch<TChild>(
             _source,
             this,
             _field,
-            new FetchSelects(_select, _arraySelect, _foreignKey, _ownerKey)
+            new FetchSelects(_select, _arraySelect, _foreignKey, _ownerKey),
+            mode
         );
 
     internal override bool IsLoadedBy(object session) => ReferenceEquals(_source, session);

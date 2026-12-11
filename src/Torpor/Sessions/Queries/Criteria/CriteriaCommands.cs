@@ -32,6 +32,13 @@ internal readonly struct CriteriaCommands<TEntity>(
     /// <summary>Gets the session's tracker of the entity.</summary>
     public EntityTracker<TEntity> Tracker => tracker;
 
+    /// <summary>
+    /// Gets the mode of one execution, resolved when it runs: an explicit read in the session's
+    /// <c>DefaultReadOnly</c> mode, which promotes a read-only instance when writable (ADR-0032,
+    /// Decisions 3 and 5).
+    /// </summary>
+    public ReadMode Mode => ReadMode.Explicit(origin.DefaultReadOnly);
+
     /// <summary>Refuses a statement of a session that is disposed, discarded or reading another one.</summary>
     public void EnsureRunnable()
     {
@@ -50,8 +57,9 @@ internal readonly struct CriteriaCommands<TEntity>(
 
     /// <summary>The fetches of one call, in call order, each with its own state.</summary>
     /// <param name="definition">The definition that names the fetched associations.</param>
+    /// <param name="mode">The execution's mode, which its fetches read in too (ADR-0032, Decision 4).</param>
     /// <returns>The fetches; empty when the definition fetches nothing.</returns>
-    public FetchedAssociation[] FetchesOf(CriteriaDefinition<TEntity> definition)
+    public FetchedAssociation[] FetchesOf(CriteriaDefinition<TEntity> definition, ReadMode mode)
     {
         if (definition.Fetches.Length == 0)
         {
@@ -62,7 +70,7 @@ internal readonly struct CriteriaCommands<TEntity>(
 
         for (var i = 0; i < fetches.Length; i++)
         {
-            fetches[i] = definition.Fetches[i].Accept(new AssociationFetch<TEntity>(scope));
+            fetches[i] = definition.Fetches[i].Accept(new AssociationFetch<TEntity>(scope, mode));
         }
 
         return fetches;

@@ -19,8 +19,9 @@ internal interface IReferenceTargets
     /// <typeparam name="TId">The identifier type of the target.</typeparam>
     /// <param name="keys">The distinct keys no tracked target answers; at least one.</param>
     /// <param name="staging">The call's staging outside an explicit transaction; otherwise <see langword="null"/>.</param>
+    /// <param name="mode">How the fetch tracks the targets (ADR-0032, Decision 3).</param>
     /// <returns>The rows' entities, in row order; a key with no visible row has none.</returns>
-    List<TTarget> Read<TTarget, TId>(IReadOnlyList<TId> keys, CallStaging? staging)
+    List<TTarget> Read<TTarget, TId>(IReadOnlyList<TId> keys, CallStaging? staging, ReadMode mode)
         where TTarget : class
         where TId : notnull, IEquatable<TId>;
 
@@ -28,6 +29,7 @@ internal interface IReferenceTargets
     ValueTask<List<TTarget>> ReadAsync<TTarget, TId>(
         IReadOnlyList<TId> keys,
         CallStaging? staging,
+        ReadMode mode,
         CancellationToken cancellationToken
     )
         where TTarget : class

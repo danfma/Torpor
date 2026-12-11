@@ -53,7 +53,8 @@ internal sealed class SessionCriteria<TEntity>(
     {
         commands.EnsureRunnable();
 
-        var fetches = commands.FetchesOf(definition);
+        var mode = commands.Mode;
+        var fetches = commands.FetchesOf(definition, mode);
 
         return FetchingQueryRun.Run<
             TEntity,
@@ -62,7 +63,7 @@ internal sealed class SessionCriteria<TEntity>(
         >(
             commands.Origin,
             commands.Prepare(definition, definition.Select),
-            new(new(commands.Tracker, default, false)),
+            new(new(commands.Tracker, default, false, mode)),
             fetches
         );
     }
@@ -76,7 +77,8 @@ internal sealed class SessionCriteria<TEntity>(
             return ValueTask.FromCanceled<IList<TEntity>>(cancellationToken);
         }
 
-        var fetches = commands.FetchesOf(definition);
+        var mode = commands.Mode;
+        var fetches = commands.FetchesOf(definition, mode);
 
         return FetchingQueryRun.RunAsync<
             TEntity,
@@ -85,7 +87,7 @@ internal sealed class SessionCriteria<TEntity>(
         >(
             commands.Origin,
             commands.Prepare(definition, definition.Select),
-            new(new(commands.Tracker, default, false)),
+            new(new(commands.Tracker, default, false, mode)),
             fetches,
             cancellationToken
         );
@@ -95,7 +97,8 @@ internal sealed class SessionCriteria<TEntity>(
     {
         commands.EnsureRunnable();
 
-        var fetches = commands.FetchesOf(definition);
+        var mode = commands.Mode;
+        var fetches = commands.FetchesOf(definition, mode);
 
         return FetchingQueryRun.Run<
             TEntity,
@@ -104,7 +107,7 @@ internal sealed class SessionCriteria<TEntity>(
         >(
             commands.Origin,
             commands.Prepare(definition, definition.Select),
-            new(new(commands.Tracker, default, false)),
+            new(new(commands.Tracker, default, false, mode)),
             fetches
         );
     }
@@ -118,7 +121,8 @@ internal sealed class SessionCriteria<TEntity>(
             return ValueTask.FromCanceled<TEntity?>(cancellationToken);
         }
 
-        var fetches = commands.FetchesOf(definition);
+        var mode = commands.Mode;
+        var fetches = commands.FetchesOf(definition, mode);
 
         return FetchingQueryRun.RunAsync<
             TEntity,
@@ -127,7 +131,7 @@ internal sealed class SessionCriteria<TEntity>(
         >(
             commands.Origin,
             commands.Prepare(definition, definition.Select),
-            new(new(commands.Tracker, default, false)),
+            new(new(commands.Tracker, default, false, mode)),
             fetches,
             cancellationToken
         );

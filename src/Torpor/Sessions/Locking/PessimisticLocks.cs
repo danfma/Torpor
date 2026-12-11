@@ -58,22 +58,24 @@ internal readonly struct PessimisticLocks
     /// <param name="tracker">The session's tracker of the entity.</param>
     /// <param name="id">The identifier asked.</param>
     /// <param name="rowLock">The lock to take.</param>
+    /// <param name="mode">How the call reads: a writable one promotes a read-only instance before the lock (ADR-0032, Decision 5).</param>
     /// <returns>The entity; <see langword="null"/> when no visible row has the identifier, or it is marked for deletion.</returns>
     /// <exception cref="InvalidOperationException">The session has no user transaction, or another statement of it is reading.</exception>
     /// <exception cref="StaleObjectStateException">The row of a tracked entity is gone, changed or no longer visible.</exception>
     public TEntity? Get<TEntity, TId>(
         EntityTracker<TEntity, TId> tracker,
         TId id,
-        SqlRowLock rowLock
+        SqlRowLock rowLock,
+        ReadMode mode
     )
         where TEntity : class
         where TId : notnull, IEquatable<TId>
     {
         Rule.RequireTransaction();
 
-        if (!tracker.TryFind(id, out var tracked))
+        if (!tracker.TryFind(id, mode, out var tracked))
         {
-            return Load(tracker, id, rowLock);
+            return Load(tracker, id, rowLock, mode);
         }
 
         if (tracked is not null)
@@ -88,12 +90,14 @@ internal readonly struct PessimisticLocks
     /// <param name="tracker">The session's tracker of the entity.</param>
     /// <param name="id">The identifier asked.</param>
     /// <param name="rowLock">The lock to take.</param>
+    /// <param name="mode">How the call reads.</param>
     /// <param name="cancellationToken">Cancels the statement; a cancelled token sends nothing.</param>
     /// <returns>The entity, or <see langword="null"/>.</returns>
     public ValueTask<TEntity?> GetAsync<TEntity, TId>(
         EntityTracker<TEntity, TId> tracker,
         TId id,
         SqlRowLock rowLock,
+        ReadMode mode,
         CancellationToken cancellationToken
     )
         where TEntity : class
@@ -106,12 +110,12 @@ internal readonly struct PessimisticLocks
             return ValueTask.FromCanceled<TEntity?>(cancellationToken);
         }
 
-        if (!tracker.TryFind(id, out var tracked))
+        if (!tracker.TryFind(id, mode, out var tracked))
         {
             // A usage error, so it throws from the call itself, as the plain GetAsync does.
             _connection.Guard.ThrowIfReading();
 
-            return LoadAsync(tracker, id, rowLock, cancellationToken);
+            return LoadAsync(tracker, id, rowLock, mode, cancellationToken);
         }
 
         if (
@@ -183,7 +187,8 @@ internal readonly struct PessimisticLocks
     private TEntity? Load<TEntity, TId>(
         EntityTracker<TEntity, TId> tracker,
         TId id,
-        SqlRowLock rowLock
+        SqlRowLock rowLock,
+        ReadMode mode
     )
         where TEntity : class
         where TId : notnull, IEquatable<TId>
@@ -194,7 +199,7 @@ internal readonly struct PessimisticLocks
         {
             return LockedSelect(tracker, id, rowLock)
                 .Read<TEntity?, LockedEntityById<TEntity, TId>>(
-                    new LockedEntityById<TEntity, TId>(tracker, id),
+                    new LockedEntityById<TEntity, TId>(tracker, id, mode),
                     CommandBehavior.SingleRow
                 );
         }
@@ -210,6 +215,7 @@ internal readonly struct PessimisticLocks
         EntityTracker<TEntity, TId> tracker,
         TId id,
         SqlRowLock rowLock,
+        ReadMode mode,
         CancellationToken cancellationToken
     )
         where TEntity : class
@@ -219,7 +225,7 @@ internal readonly struct PessimisticLocks
         {
             return await LockedSelect(tracker, id, rowLock)
                 .ReadAsync<TEntity?, LockedEntityById<TEntity, TId>>(
-                    new LockedEntityById<TEntity, TId>(tracker, id),
+                    new LockedEntityById<TEntity, TId>(tracker, id, mode),
                     CommandBehavior.SingleRow,
                     cancellationToken
                 )

@@ -425,17 +425,20 @@ internal abstract class EntityTracker<TEntity>
     /// <exception cref="InvalidOperationException">The row's key reads as null.</exception>
     public TEntity Materialize<TColumns>(DbDataReader reader, TColumns columns, out bool added)
         where TColumns : struct, IColumnMap =>
-        Materialize(reader, columns, EntityRefresh.None, out added);
+        Materialize(reader, columns, EntityRefresh.None, default, out added);
 
     /// <summary>
     /// <see cref="Materialize{TColumns}(DbDataReader, TColumns, out bool)"/> for a query that
-    /// refreshes the entities it finds tracked (ADR-0023, Amendment 2): a tracked entity that is
-    /// loaded or marked for deletion takes the row as <paramref name="refresh"/> says; one that is
-    /// new, or being inserted, updated or deleted by a flush, is returned as it is.
+    /// refreshes the entities it finds tracked (ADR-0023, Amendment 2) and reads in a mode
+    /// (ADR-0032, Decision 3): a tracked entity that is loaded or marked for deletion takes the row
+    /// as <paramref name="refresh"/> says; one that is new, or being inserted, updated or deleted by
+    /// a flush, is returned as it is. A miss is tracked in the mode's tracking; a read-only loaded
+    /// hit is promoted when the mode promotes (ADR-0032, Decision 5).
     /// </summary>
     /// <param name="reader">The reader positioned on the row.</param>
     /// <param name="columns">Where each shape column is in the result, resolved for its header.</param>
     /// <param name="refresh">What a tracked row does to its entity.</param>
+    /// <param name="mode">How the call tracks what it reads.</param>
     /// <param name="added"><see langword="true"/> when the row created a new entity.</param>
     /// <returns>The tracked entity.</returns>
     /// <exception cref="InvalidOperationException">The row's key reads as null.</exception>
@@ -443,6 +446,7 @@ internal abstract class EntityTracker<TEntity>
         DbDataReader reader,
         TColumns columns,
         EntityRefresh refresh,
+        ReadMode mode,
         out bool added
     )
         where TColumns : struct, IColumnMap;
@@ -461,9 +465,29 @@ internal abstract class EntityTracker<TEntity>
     /// </param>
     /// <returns>The tracked entity.</returns>
     /// <exception cref="InvalidOperationException">The row's key reads as null.</exception>
+    public TEntity MaterializeLocked<TColumns>(
+        DbDataReader reader,
+        TColumns columns,
+        out int? stale
+    )
+        where TColumns : struct, IColumnMap =>
+        MaterializeLocked(reader, columns, default, out stale);
+
+    /// <summary>
+    /// <see cref="MaterializeLocked{TColumns}(DbDataReader, TColumns, out int?)"/> in a mode
+    /// (ADR-0032, Decision 3): a miss is tracked in the mode's tracking, and a read-only loaded hit
+    /// is promoted when the mode promotes.
+    /// </summary>
+    /// <param name="reader">The reader positioned on the row.</param>
+    /// <param name="columns">Where each shape column is in the result.</param>
+    /// <param name="mode">How the call tracks what it reads.</param>
+    /// <param name="stale">The entry whose entity is loaded with another version than the row holds.</param>
+    /// <returns>The tracked entity.</returns>
+    /// <exception cref="InvalidOperationException">The row's key reads as null.</exception>
     public abstract TEntity MaterializeLocked<TColumns>(
         DbDataReader reader,
         TColumns columns,
+        ReadMode mode,
         out int? stale
     )
         where TColumns : struct, IColumnMap;
@@ -491,15 +515,19 @@ internal abstract class EntityTracker<TEntity>
         out bool added
     )
         where TColumns : struct, IColumnMap =>
-        MaterializeStaged(reader, columns, EntityRefresh.None, out added);
+        MaterializeStaged(reader, columns, EntityRefresh.None, default, out added);
 
     /// <summary>
     /// <see cref="MaterializeStaged{TColumns}(DbDataReader, TColumns, out bool)"/> that refreshes
-    /// the entities it finds tracked, as <see cref="Materialize{TColumns}(DbDataReader, TColumns, EntityRefresh, out bool)"/> does.
+    /// the entities it finds tracked and reads in a mode, as
+    /// <see cref="Materialize{TColumns}(DbDataReader, TColumns, EntityRefresh, ReadMode, out bool)"/>
+    /// does. A staged row keeps the mode's tracking until the set is published; a promotion happens
+    /// at the hit and is not undone if the call fails (ADR-0032, Decision 5).
     /// </summary>
     /// <param name="reader">The reader positioned on the row.</param>
     /// <param name="columns">Where each shape column is in the result, resolved for its header.</param>
     /// <param name="refresh">What a tracked row does to its entity.</param>
+    /// <param name="mode">How the call tracks what it reads.</param>
     /// <param name="added"><see langword="true"/> when the row staged a new entity.</param>
     /// <returns>The tracked or staged entity.</returns>
     /// <exception cref="InvalidOperationException">No staging set is open, or the row's key reads as null.</exception>
@@ -507,6 +535,7 @@ internal abstract class EntityTracker<TEntity>
         DbDataReader reader,
         TColumns columns,
         EntityRefresh refresh,
+        ReadMode mode,
         out bool added
     )
         where TColumns : struct, IColumnMap;
@@ -539,6 +568,30 @@ internal abstract class EntityTracker<TEntity>
 
     /// <inheritdoc cref="IEntityStaging.PublishValidated"/>
     public abstract void PublishValidated();
+
+    /// <summary>Tells whether a tracked instance is read-only (ADR-0032, Decision 1).</summary>
+    /// <param name="entity">The instance, tracked by this tracker, marked for deletion or not.</param>
+    /// <returns><see langword="true"/> if the instance keeps no snapshot.</returns>
+    /// <exception cref="InvalidOperationException">The instance is not tracked.</exception>
+    public abstract bool IsReadOnly(TEntity entity);
+
+    /// <summary>
+    /// Changes the mode of a tracked instance (ADR-0032, Decision 5): read-only drops its snapshot;
+    /// writable verifies its tenant, then captures its current state as the snapshot, so a change
+    /// made while it was read-only is not written. Setting the mode it has does nothing.
+    /// </summary>
+    /// <param name="entity">The instance, tracked by this tracker, marked for deletion or not.</param>
+    /// <param name="readOnly"><see langword="true"/> for read-only.</param>
+    /// <exception cref="InvalidOperationException">The instance is not tracked, or a flush is writing it.</exception>
+    public abstract void SetReadOnly(TEntity entity, bool readOnly);
+
+    /// <summary>
+    /// Refuses an entry that is read-only, for <see cref="LockMode.Force"/>, whose version-only
+    /// update a read-only entity never takes (ADR-0032, Decision 6).
+    /// </summary>
+    /// <param name="index">The entry, as <see cref="EntryOf"/> found it.</param>
+    /// <exception cref="InvalidOperationException">The entry is read-only.</exception>
+    public abstract void EnsureWritable(int index);
 }
 
 /// <summary>The per-session state of one entity type, as <c>Get</c> sees it.</summary>
@@ -561,7 +614,20 @@ internal abstract class EntityTracker<TEntity, TId> : EntityTracker<TEntity>
     /// <see langword="true"/> if the identifier is tracked, even as removed: then <c>Get</c> answers
     /// <see langword="null"/> without asking the database.
     /// </returns>
-    public abstract bool TryFind(TId id, out TEntity? entity);
+    /// <remarks>It promotes nothing; see <see cref="TryFind(TId, ReadMode, out TEntity)"/>.</remarks>
+    public bool TryFind(TId id, out TEntity? entity) => TryFind(id, default, out entity);
+
+    /// <summary>
+    /// <see cref="TryFind(TId, out TEntity)"/> for a call that reads in a mode (ADR-0032, Decision 5):
+    /// a read-only loaded hit is promoted when the mode promotes; one marked for deletion answers
+    /// <see langword="null"/> and promotes nothing.
+    /// </summary>
+    /// <param name="id">The identifier.</param>
+    /// <param name="mode">How the call tracks what it reads.</param>
+    /// <param name="entity">The tracked entity, or <see langword="null"/>.</param>
+    /// <returns><see langword="true"/> if the identifier is tracked, even as removed.</returns>
+    /// <exception cref="TenantMismatchException">A promoted instance belongs to another tenant; it stays read-only.</exception>
+    public abstract bool TryFind(TId id, ReadMode mode, out TEntity? entity);
 
     /// <summary>
     /// Finds an entity a statement of the call in progress staged and that is not tracked yet
@@ -630,10 +696,19 @@ internal abstract class EntityTracker<TEntity, TId> : EntityTracker<TEntity>
     /// marked for deletion, because <c>Get</c> never returns a removed entity.
     /// </returns>
     /// <exception cref="InvalidOperationException">The row's key reads as null.</exception>
-    public abstract TEntity? Load(DbDataReader reader, TId requestedId);
+    public TEntity? Load(DbDataReader reader, TId requestedId) =>
+        Load(reader, requestedId, default);
+
+    /// <summary><see cref="Load(DbDataReader, TId)"/> in a mode (ADR-0032, Decision 3).</summary>
+    /// <param name="reader">The reader positioned on the row.</param>
+    /// <param name="requestedId">The identifier the row was selected by, already missed.</param>
+    /// <param name="mode">How the call tracks what it reads.</param>
+    /// <returns>The tracked entity; <see langword="null"/> when the row's own identifier is marked for deletion.</returns>
+    /// <exception cref="InvalidOperationException">The row's key reads as null.</exception>
+    public abstract TEntity? Load(DbDataReader reader, TId requestedId, ReadMode mode);
 
     /// <summary>
-    /// <see cref="Load"/> for a row read with a lock (ADR-0020, Decision 3). When the row's own
+    /// <see cref="Load(DbDataReader, TId)"/> for a row read with a lock (ADR-0020, Decision 3). When the row's own
     /// identifier is tracked as loaded, the row is locked already and is never hydrated again, so
     /// its version is compared with the tracked entity's.
     /// </summary>
@@ -642,7 +717,17 @@ internal abstract class EntityTracker<TEntity, TId> : EntityTracker<TEntity>
     /// <returns>The tracked entity; <see langword="null"/> when the row's own identifier is marked for deletion.</returns>
     /// <exception cref="InvalidOperationException">The row's key reads as null.</exception>
     /// <exception cref="StaleObjectStateException">The row's own identifier is tracked as loaded with another version.</exception>
-    public abstract TEntity? LoadLocked(DbDataReader reader, TId requestedId);
+    public TEntity? LoadLocked(DbDataReader reader, TId requestedId) =>
+        LoadLocked(reader, requestedId, default);
+
+    /// <summary><see cref="LoadLocked(DbDataReader, TId)"/> in a mode (ADR-0032, Decision 3).</summary>
+    /// <param name="reader">The reader positioned on the row.</param>
+    /// <param name="requestedId">The identifier the row was selected by, already missed.</param>
+    /// <param name="mode">How the call tracks what it reads.</param>
+    /// <returns>The tracked entity; <see langword="null"/> when the row's own identifier is marked for deletion.</returns>
+    /// <exception cref="InvalidOperationException">The row's key reads as null.</exception>
+    /// <exception cref="StaleObjectStateException">The row's own identifier is tracked as loaded with another version.</exception>
+    public abstract TEntity? LoadLocked(DbDataReader reader, TId requestedId, ReadMode mode);
 }
 
 /// <summary>
@@ -767,7 +852,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
         versions[write.Index] = version;
     }
 
-    public override bool TryFind(TId id, out TEntity? entity)
+    public override bool TryFind(TId id, ReadMode mode, out TEntity? entity)
     {
         if (!_entries.TryFindIndex(id, out var index))
         {
@@ -776,7 +861,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
             return false;
         }
 
-        entity = IsRemoved(_entries.StateAt(index)) ? null : _entries.EntityAt(index);
+        entity = Tracked(index, mode);
 
         return true;
     }
@@ -824,27 +909,27 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
         _ownership.Bind(sink);
     }
 
-    public override TEntity? Load(DbDataReader reader, TId requestedId)
+    public override TEntity? Load(DbDataReader reader, TId requestedId, ReadMode mode)
     {
         var columns = default(OrderedColumns);
 
         return TryFindEntryOfRow(reader, columns, requestedId, out var id, out var index)
-            ? Tracked(index)
-            : TrackLoaded(reader, columns, id);
+            ? Tracked(index, mode)
+            : TrackLoaded(reader, columns, id, mode.Tracking);
     }
 
-    public override TEntity? LoadLocked(DbDataReader reader, TId requestedId)
+    public override TEntity? LoadLocked(DbDataReader reader, TId requestedId, ReadMode mode)
     {
         var columns = default(OrderedColumns);
 
         if (!TryFindEntryOfRow(reader, columns, requestedId, out var id, out var index))
         {
-            return TrackLoaded(reader, columns, id);
+            return TrackLoaded(reader, columns, id, mode.Tracking);
         }
 
         return IsStaleRow(index, reader, columns)
             ? throw TorporTelemetry.Raised(StaleAt(index), typeof(TEntity))
-            : Tracked(index);
+            : Tracked(index, mode);
     }
 
     public override EntityStanding EntryOf(TEntity entity, out int index) =>
@@ -915,6 +1000,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
         DbDataReader reader,
         TColumns columns,
         EntityRefresh refresh,
+        ReadMode mode,
         out bool added
     )
     {
@@ -923,23 +1009,21 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
 
         if (_entries.TryFindIndex(id, out var index))
         {
-            RefreshTracked(index, reader, columns, refresh);
+            Hit(index, reader, columns, refresh, mode);
             added = false;
 
             return _entries.EntityAt(index);
         }
 
-        var entity = Hydrated(reader, columns, id);
-
-        _entries.AddLoaded(id, entity, TPersistence.Capture(entity));
         added = true;
 
-        return entity;
+        return TrackLoaded(reader, columns, id, mode.Tracking);
     }
 
     public override TEntity MaterializeLocked<TColumns>(
         DbDataReader reader,
         TColumns columns,
+        ReadMode mode,
         out int? stale
     )
     {
@@ -950,10 +1034,11 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
         {
             stale = null;
 
-            return TrackLoaded(reader, columns, id);
+            return TrackLoaded(reader, columns, id, mode.Tracking);
         }
 
         stale = IsStaleRow(index, reader, columns) ? index : null;
+        Hit(index, reader, columns, EntityRefresh.None, mode);
 
         return _entries.EntityAt(index);
     }
@@ -962,6 +1047,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
         DbDataReader reader,
         TColumns columns,
         EntityRefresh refresh,
+        ReadMode mode,
         out bool added
     )
     {
@@ -974,13 +1060,13 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
 
         if (_entries.TryFindIndex(id, out var index))
         {
-            RefreshTracked(index, reader, columns, refresh);
+            Hit(index, reader, columns, refresh, mode);
             added = false;
 
             return _entries.EntityAt(index);
         }
 
-        return Stage(staged, reader, columns, id, out added);
+        return Stage(staged, reader, columns, id, mode.Tracking, out added);
     }
 
     public override void OpenStaging() => (_staged ??= new()).Open();
@@ -1031,6 +1117,18 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
         try
         {
             _entries.Reserve(staged.Count);
+
+            if (staged.Tracking == EntityTracking.ReadOnly)
+            {
+                for (var index = 0; index < staged.Count; index++)
+                {
+                    var entry = staged.At(index);
+
+                    _entries.AddReadOnly(entry.Id, entry.Entity);
+                }
+
+                return;
+            }
 
             for (var index = 0; index < staged.Count; index++)
             {
@@ -1147,6 +1245,68 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
             );
         }
     }
+
+    public override bool IsReadOnly(TEntity entity) => _entries.IsReadOnly(IndexOfTracked(entity));
+
+    public override void SetReadOnly(TEntity entity, bool readOnly)
+    {
+        var index = IndexOfTracked(entity);
+        var state = _entries.StateAt(index);
+
+        if (state is EntryState.Inserting or EntryState.Updating or EntryState.Deleting)
+        {
+            throw BeingWritten(_entries.IdAt(index), "change the read-only mode of");
+        }
+
+        if (_entries.IsReadOnly(index) == readOnly)
+        {
+            return;
+        }
+
+        if (readOnly)
+        {
+            _entries.MarkReadOnly(index);
+
+            return;
+        }
+
+        if (state is EntryState.New || _entries.IsUnseen(index))
+        {
+            // No row state to compare with: an insert takes the snapshot when the flush accepts it,
+            // and a delete of an instance the session never saw needs none.
+            _entries.MarkWritable(index);
+
+            return;
+        }
+
+        // The scan skipped it while it was read-only, so its tenant is verified before it can be
+        // written (ADR-0032, Decision 5); a refusal leaves it read-only.
+        _ownership.Ensure(entity, TenantAssignment.Verify, TenantOperations.Promote);
+        _entries.MarkWritable(index, TPersistence.Capture(entity));
+    }
+
+    public override void EnsureWritable(int index)
+    {
+        if (ReadOnlyAt(index))
+        {
+            throw new InvalidOperationException(
+                $"LockMode.Force would update the version of the read-only '{typeof(TEntity).FullName}' with identifier '{_entries.IdAt(index)}', but a read-only entity is never updated. "
+                    + "Make it writable with ISession.SetReadOnly(entity, false) before locking it with LockMode.Force."
+            );
+        }
+    }
+
+    /// <summary>Finds the entry of a tracked instance, by its identifier or by reference, or refuses an instance this tracker does not hold.</summary>
+    private int IndexOfTracked(TEntity entity) =>
+        TryFindTracked(entity, out var index) || _entries.TryFindInstance(entity, out index)
+            ? index
+            : throw new InvalidOperationException(
+                $"The instance of '{typeof(TEntity).FullName}' with identifier '{TPersistence.IdOf(entity)}' is not tracked by this session, so it has no read-only mode. "
+                    + "Load it or add it first."
+            );
+
+    /// <summary>Tells whether an entry is read-only; one integer read for a type that has none.</summary>
+    private bool ReadOnlyAt(int index) => _entries.ReadOnlyCount != 0 && _entries.IsReadOnly(index);
 
     public override bool Contains(TEntity entity) =>
         (TryFindTracked(entity, out var index) || _entries.TryFindInstance(entity, out index))
@@ -1415,23 +1575,103 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
         }
 
         TPersistence.Refresh(entity, reader, columns);
-        _entries.ReplaceSnapshot(index, TPersistence.Capture(entity));
+
+        // A read-only entry takes the members and keeps no snapshot (ADR-0032, Decision 5).
+        if (!ReadOnlyAt(index))
+        {
+            _entries.ReplaceSnapshot(index, TPersistence.Capture(entity));
+        }
     }
 
-    /// <summary>Hydrates a row no entry tracks and tracks it as loaded.</summary>
-    private TEntity TrackLoaded<TColumns>(DbDataReader reader, TColumns columns, TId id)
+    /// <summary>
+    /// A row of a call that found its entry tracked: the entry is promoted when the call's mode
+    /// promotes it, otherwise refreshed as the call says (ADR-0032, Decision 5).
+    /// </summary>
+    private void Hit<TColumns>(
+        int index,
+        DbDataReader reader,
+        TColumns columns,
+        EntityRefresh refresh,
+        ReadMode mode
+    )
+        where TColumns : struct, IColumnMap
+    {
+        if (Promotes(index, mode))
+        {
+            VerifyBeforePromotion(index);
+            RefreshTracked(index, reader, columns, refresh);
+            Promote(index);
+
+            return;
+        }
+
+        RefreshTracked(index, reader, columns, refresh);
+    }
+
+    /// <summary>
+    /// Tells whether a hit of a call promotes its entry: the call is an explicit writable read and
+    /// the entry is loaded read-only. One integer read for a type that has no read-only entry.
+    /// </summary>
+    private bool Promotes(int index, ReadMode mode) =>
+        mode.Promotes && ReadOnlyAt(index) && _entries.StateAt(index) == EntryState.Loaded;
+
+    /// <summary>
+    /// The first step of a promotion: the tenant of an entry the ownership scan skipped while it was
+    /// read-only; a refusal fails the call and leaves the entry read-only.
+    /// </summary>
+    private void VerifyBeforePromotion(int index) =>
+        _ownership.Ensure(
+            _entries.EntityAt(index),
+            TenantAssignment.Verify,
+            TenantOperations.Promote
+        );
+
+    /// <summary>The last steps of a promotion: the snapshot of the entity as the call returns it, then the flag.</summary>
+    private void Promote(int index) =>
+        _entries.MarkWritable(index, TPersistence.Capture(_entries.EntityAt(index)));
+
+    /// <summary>Hydrates a row no entry tracks and tracks it as loaded, in the call's tracking.</summary>
+    private TEntity TrackLoaded<TColumns>(
+        DbDataReader reader,
+        TColumns columns,
+        TId id,
+        EntityTracking tracking
+    )
         where TColumns : struct, IColumnMap
     {
         var entity = Hydrated(reader, columns, id);
 
-        _entries.AddLoaded(id, entity, TPersistence.Capture(entity));
+        if (tracking == EntityTracking.ReadOnly)
+        {
+            _entries.AddReadOnly(id, entity);
+        }
+        else
+        {
+            _entries.AddLoaded(id, entity, TPersistence.Capture(entity));
+        }
 
         return entity;
     }
 
-    /// <summary>The entity of an entry as <c>Get</c> answers it: null when it is marked for deletion.</summary>
-    private TEntity? Tracked(int index) =>
-        IsRemoved(_entries.StateAt(index)) ? null : _entries.EntityAt(index);
+    /// <summary>
+    /// The entity of an entry as <c>Get</c> answers it: null when it is marked for deletion,
+    /// otherwise promoted first when the call's mode promotes it.
+    /// </summary>
+    private TEntity? Tracked(int index, ReadMode mode)
+    {
+        if (IsRemoved(_entries.StateAt(index)))
+        {
+            return null;
+        }
+
+        if (Promotes(index, mode))
+        {
+            VerifyBeforePromotion(index);
+            Promote(index);
+        }
+
+        return _entries.EntityAt(index);
+    }
 
     /// <summary>
     /// Tells whether the row of an entry holds another version than its loaded entity (ADR-0020,
@@ -1486,9 +1726,17 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
         }
     }
 
+    /// <summary>
+    /// Tells whether the scan refuses an entry: one that will be written and whose tenant is not the
+    /// session's. A read-only loaded entry writes nothing, so it is skipped (ADR-0032, Decision 2).
+    /// </summary>
     private bool RefusesOwnershipAt(int index) =>
-        _entries.StateAt(index) is EntryState.New or EntryState.Loaded or EntryState.Removed
-        && !HasValidMembership(_entries.EntityAt(index));
+        _entries.StateAt(index) switch
+        {
+            EntryState.New or EntryState.Removed => true,
+            EntryState.Loaded => !ReadOnlyAt(index),
+            _ => false,
+        } && !HasValidMembership(_entries.EntityAt(index));
 
     public override void CascadeCollections(ICollectionVisitor visitor)
     {
@@ -1523,7 +1771,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
 
             TPersistence.CascadeCollections(
                 entity,
-                inspection.Enter(entity, CascadeMode.Loaded, _loaders)
+                inspection.Enter(entity, LoadedMode(index), _loaders)
             );
 
             // A membership change writes the owner's version, if it has one (ADR-0024).
@@ -1555,13 +1803,17 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
             {
                 EntryState.Removed => CascadeMode.Removed,
                 EntryState.New => CascadeMode.Added,
-                _ => CascadeMode.Loaded,
+                _ => LoadedMode(index),
             };
 
             VerifyOwnershipThrough(index + 1);
             TPersistence.CascadeCollections(entity, pass.Enter(entity, mode, _loaders));
         }
     }
+
+    /// <summary>How the cascade visits a loaded owner: a read-only one only has its collections checked (ADR-0032, Decision 4).</summary>
+    private CascadeMode LoadedMode(int index) =>
+        ReadOnlyAt(index) ? CascadeMode.ReadOnly : CascadeMode.Loaded;
 
     public override bool MarkVersionDue(object owner)
     {
@@ -1570,6 +1822,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
             || owner is not TEntity entity
             || !TryFindTracked(entity, out var index)
             || _entries.StateAt(index) != EntryState.Loaded
+            || ReadOnlyAt(index)
         )
         {
             return false;
@@ -1735,7 +1988,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
             {
                 case EntryState.Inserting:
                     AcceptReturnedVersion(index);
-                    _entries.MarkLoaded(index, TPersistence.Capture(_entries.EntityAt(index)));
+                    SettleLoaded(index);
                     _pendingWrites--;
 
                     break;
@@ -1746,13 +1999,13 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
                     TPersistence.AdvanceVersion(_entries.EntityAt(index));
                     AcceptReturnedVersion(index);
                     _pendingWrites -= 1 + _guards.PendingWritesOf(index);
-                    _entries.MarkLoaded(index, TPersistence.Capture(_entries.EntityAt(index)));
+                    SettleLoaded(index);
 
                     break;
                 case EntryState.Loaded when _guards.IsWriting(index):
                     TPersistence.AdvanceVersion(_entries.EntityAt(index));
                     AcceptReturnedVersion(index);
-                    _entries.MarkLoaded(index, TPersistence.Capture(_entries.EntityAt(index)));
+                    SettleLoaded(index);
                     _pendingWrites--;
 
                     break;
@@ -1764,6 +2017,23 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
                     break;
             }
         }
+    }
+
+    /// <summary>
+    /// Marks an accepted entry loaded: a writable one with the snapshot of the state written, a
+    /// read-only one without any, so an accepted insert never allocates its snapshot (ADR-0032,
+    /// Decision 2).
+    /// </summary>
+    private void SettleLoaded(int index)
+    {
+        if (ReadOnlyAt(index))
+        {
+            _entries.MarkLoaded(index);
+
+            return;
+        }
+
+        _entries.MarkLoaded(index, TPersistence.Capture(_entries.EntityAt(index)));
     }
 
     bool ICollectionOwners.Tracks(object owner) =>
@@ -1937,7 +2207,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
                 write = new PendingWrite(this, index, WriteKind.Insert, default);
 
                 return true;
-            case WriteKind.Update when state == EntryState.Loaded:
+            case WriteKind.Update when state == EntryState.Loaded && !ReadOnlyAt(index):
                 var changes = TPersistence.Changes(
                     _entries.EntityAt(index),
                     in _entries.SnapshotAt(index)
@@ -1993,7 +2263,8 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
 
     /// <summary>
     /// Tracks a delete of an instance the session never loaded. The entry has no snapshot: it
-    /// reaches <see cref="EntryState.Loaded"/> only through <c>MarkLoaded</c>, which captures one.
+    /// reaches <see cref="EntryState.Loaded"/> only through <c>MarkLoaded</c>, which captures one, so
+    /// it allocates no snapshot array either.
     /// </summary>
     private void TrackUnseenRemoved(TId id, TEntity entity)
     {
@@ -2008,7 +2279,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
         // already be owned: a delete waits for no Add.
         Admit(entity, EntityOrigin.Unseen, TenantAssignment.AcceptUnset, TenantOperations.Delete);
 
-        var index = _entries.AddRemoved(id, entity, default);
+        var index = _entries.AddRemoved(id, entity);
 
         _entries.MarkUnseen(index);
     }
@@ -2107,15 +2378,17 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
     }
 
     /// <summary>
-    /// The miss of <see cref="MaterializeStaged{TColumns}(DbDataReader, TColumns, EntityRefresh, out bool)"/>: a duplicate row of the call gives the staged
+    /// The miss of <see cref="MaterializeStaged{TColumns}(DbDataReader, TColumns, EntityRefresh, ReadMode, out bool)"/>: a duplicate row of the call gives the staged
     /// instance; a new row is hydrated, then the identity map is probed again, because a converter
-    /// may have added the row's key while it hydrated, and only then staged.
+    /// may have added the row's key while it hydrated, and only then staged, with no snapshot when
+    /// the call reads read-only.
     /// </summary>
     private TEntity Stage<TColumns>(
         StagedEntities<TEntity, TId, TSnapshot> staged,
         DbDataReader reader,
         TColumns columns,
         TId id,
+        EntityTracking tracking,
         out bool added
     )
         where TColumns : struct, IColumnMap
@@ -2134,7 +2407,15 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
             throw AlreadyTracked(id);
         }
 
-        staged.Add(id, entity, TPersistence.Capture(entity));
+        if (tracking == EntityTracking.ReadOnly)
+        {
+            staged.AddReadOnly(id, entity);
+        }
+        else
+        {
+            staged.Add(id, entity, TPersistence.Capture(entity));
+        }
+
         added = true;
 
         return entity;

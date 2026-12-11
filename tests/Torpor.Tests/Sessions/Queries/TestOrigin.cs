@@ -22,6 +22,8 @@ internal sealed class TestOrigin(
 
     public bool InUserTransaction => Transactions.Current is not null;
 
+    public bool DefaultReadOnly { get; set; }
+
     public void ThrowIfUnusable() { }
 
     public QueryExecution ExecutionFor(StatementKind kind) => execution;

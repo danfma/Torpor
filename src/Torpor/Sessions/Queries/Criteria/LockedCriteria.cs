@@ -58,7 +58,8 @@ internal sealed class LockedCriteria<TEntity>(
     {
         EnsureLockable();
 
-        var fetches = commands.FetchesOf(definition);
+        var mode = commands.Mode;
+        var fetches = commands.FetchesOf(definition, mode);
 
         try
         {
@@ -69,7 +70,7 @@ internal sealed class LockedCriteria<TEntity>(
             >(
                 commands.Origin,
                 commands.Prepare(definition, definition.Select),
-                new(new(commands.Tracker)),
+                new(new(commands.Tracker, mode)),
                 fetches
             );
         }
@@ -90,7 +91,8 @@ internal sealed class LockedCriteria<TEntity>(
             return ValueTask.FromCanceled<IList<TEntity>>(cancellationToken);
         }
 
-        var fetches = commands.FetchesOf(definition);
+        var mode = commands.Mode;
+        var fetches = commands.FetchesOf(definition, mode);
 
         return ToldOfStaleRows(
             FetchingQueryRun.RunAsync<
@@ -100,7 +102,7 @@ internal sealed class LockedCriteria<TEntity>(
             >(
                 commands.Origin,
                 commands.Prepare(definition, definition.Select),
-                new(new(commands.Tracker)),
+                new(new(commands.Tracker, mode)),
                 fetches,
                 cancellationToken
             )
@@ -111,7 +113,8 @@ internal sealed class LockedCriteria<TEntity>(
     {
         EnsureLockable();
 
-        var fetches = commands.FetchesOf(definition);
+        var mode = commands.Mode;
+        var fetches = commands.FetchesOf(definition, mode);
 
         try
         {
@@ -122,7 +125,7 @@ internal sealed class LockedCriteria<TEntity>(
             >(
                 commands.Origin,
                 commands.Prepare(definition, definition.Select),
-                new(new(commands.Tracker)),
+                new(new(commands.Tracker, mode)),
                 fetches
             );
         }
@@ -143,7 +146,8 @@ internal sealed class LockedCriteria<TEntity>(
             return ValueTask.FromCanceled<TEntity?>(cancellationToken);
         }
 
-        var fetches = commands.FetchesOf(definition);
+        var mode = commands.Mode;
+        var fetches = commands.FetchesOf(definition, mode);
 
         return ToldOfStaleRows(
             FetchingQueryRun.RunAsync<
@@ -153,7 +157,7 @@ internal sealed class LockedCriteria<TEntity>(
             >(
                 commands.Origin,
                 commands.Prepare(definition, definition.Select),
-                new(new(commands.Tracker)),
+                new(new(commands.Tracker, mode)),
                 fetches,
                 cancellationToken
             )

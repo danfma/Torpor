@@ -35,4 +35,7 @@ public static class TenantOperations
 
     /// <summary>Reader-row admission.</summary>
     public const string RowAdmission = "row admission";
+
+    /// <summary>A read-only entity becoming writable: a promotion by an explicit read, or <c>SetReadOnly(entity, false)</c> (ADR-0032, Decision 5).</summary>
+    public const string Promote = "promotion of a read-only entity";
 }

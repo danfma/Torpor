@@ -1,5 +1,6 @@
 using System;
 using Torpor.Sessions.Associations;
+using Torpor.Sessions.Tracking;
 
 namespace Torpor.Sessions.Loading;
 
@@ -9,7 +10,7 @@ namespace Torpor.Sessions.Loading;
 /// object generated code created with closed types, which Native AOT compiles ahead of time. The
 /// catalog checked at build that the field belongs to the entity and target of its edge.
 /// </summary>
-internal sealed class ReferenceFetches(AssociationLoadScope scope)
+internal sealed class ReferenceFetches(AssociationLoadScope scope, ReadMode mode)
     : IReferenceFieldVisitor<FetchedAssociation>
 {
     public FetchedAssociation Visit<TEntity, TTarget, TId>(
@@ -18,5 +19,5 @@ internal sealed class ReferenceFetches(AssociationLoadScope scope)
         where TEntity : class
         where TTarget : class
         where TId : notnull, IEquatable<TId> =>
-        new ReferenceFetch<TEntity, TTarget, TId>(field, scope);
+        new ReferenceFetch<TEntity, TTarget, TId>(field, scope, mode);
 }

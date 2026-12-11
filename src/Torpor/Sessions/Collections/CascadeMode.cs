@@ -14,4 +14,10 @@ internal enum CascadeMode
 
     /// <summary>The owner is new and was forgotten before its insert: cancel the inserts of the members, loading nothing.</summary>
     Forgotten,
+
+    /// <summary>
+    /// The owner is loaded read-only (ADR-0032, Decision 4): its collections are only checked, and one
+    /// that was changed is refused, since nothing of a read-only owner is written.
+    /// </summary>
+    ReadOnly,
 }

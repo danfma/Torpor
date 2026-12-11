@@ -66,20 +66,21 @@ internal readonly struct ExplicitVersionIncrement
     /// <summary>Gets an entity the session tracks by identifier, after incrementing its version.</summary>
     /// <param name="tracker">The session's tracker of the entity.</param>
     /// <param name="id">The identifier asked.</param>
+    /// <param name="mode">How the call reads: a writable one promotes a read-only instance before the increment (ADR-0032, Decision 5).</param>
     /// <returns>The tracked instance; <see langword="null"/> when it is marked for deletion.</returns>
     /// <exception cref="InvalidOperationException">
     /// The session has no user transaction, the entity has no version, the session does not track the
-    /// identifier, or another statement of the session is reading.
+    /// identifier, the instance stays read-only, or another statement of the session is reading.
     /// </exception>
     /// <exception cref="StaleObjectStateException">The entity's row is gone, changed or no longer visible.</exception>
-    public TEntity? Get<TEntity, TId>(EntityTracker<TEntity, TId> tracker, TId id)
+    public TEntity? Get<TEntity, TId>(EntityTracker<TEntity, TId> tracker, TId id, ReadMode mode)
         where TEntity : class
         where TId : notnull, IEquatable<TId>
     {
         Rule.RequireTransaction();
         RequireVersion(tracker);
 
-        var tracked = TrackedBy(tracker, id);
+        var tracked = TrackedBy(tracker, id, mode);
 
         if (tracked is not null)
         {
@@ -92,11 +93,13 @@ internal readonly struct ExplicitVersionIncrement
     /// <summary>Gets an entity the session tracks by identifier, after incrementing its version, asynchronously; see <see cref="Get"/>.</summary>
     /// <param name="tracker">The session's tracker of the entity.</param>
     /// <param name="id">The identifier asked.</param>
+    /// <param name="mode">How the call reads.</param>
     /// <param name="cancellationToken">Cancels the statement; a cancelled token sends nothing.</param>
     /// <returns>The tracked instance, or <see langword="null"/>.</returns>
     public ValueTask<TEntity?> GetAsync<TEntity, TId>(
         EntityTracker<TEntity, TId> tracker,
         TId id,
+        ReadMode mode,
         CancellationToken cancellationToken
     )
         where TEntity : class
@@ -111,7 +114,7 @@ internal readonly struct ExplicitVersionIncrement
 
         RequireVersion(tracker);
 
-        var tracked = TrackedBy(tracker, id);
+        var tracked = TrackedBy(tracker, id, mode);
 
         if (tracked is null || !Admits(tracker, tracked, out var index))
         {
@@ -126,7 +129,7 @@ internal readonly struct ExplicitVersionIncrement
     /// <param name="entity">The entity.</param>
     /// <exception cref="InvalidOperationException">
     /// The session has no user transaction, the entity has no version, the session does not track it
-    /// or it is marked for deletion, or another statement of the session is reading.
+    /// or it is marked for deletion, it is read-only, or another statement of the session is reading.
     /// </exception>
     /// <exception cref="StaleObjectStateException">The entity's row is gone, changed or no longer visible.</exception>
     public void Lock<TEntity>(EntityTracker<TEntity> tracker, TEntity entity)
@@ -215,8 +218,9 @@ internal readonly struct ExplicitVersionIncrement
 
     /// <summary>
     /// The checks that come before any statement, in their one order, so no entry point can skip
-    /// one: the instance must be a loaded entity (a new one needs no statement), its identifier must
-    /// be the one it is tracked under, and no other statement of the session may be reading. All are
+    /// one: the instance must be a loaded entity (a new one needs no statement) that is not read-only
+    /// (ADR-0032, Decision 6), its identifier must be the one it is tracked under, and no other
+    /// statement of the session may be reading. All are
     /// usage errors, so the async twins throw them from the call itself.
     /// </summary>
     /// <returns><see langword="true"/> when a statement is to be sent for the entry at <paramref name="index"/>.</returns>
@@ -228,6 +232,7 @@ internal readonly struct ExplicitVersionIncrement
             return false;
         }
 
+        tracker.EnsureWritable(index);
         tracker.EnsureIdentifierUnaltered(index);
         _connection.Guard.ThrowIfReading();
 
@@ -323,10 +328,14 @@ internal readonly struct ExplicitVersionIncrement
 
     /// <summary>Finds the instance the session tracks under an identifier: a miss is refused, a removed entity is <see langword="null"/>.</summary>
     /// <exception cref="InvalidOperationException">The session does not track the identifier.</exception>
-    private static TEntity? TrackedBy<TEntity, TId>(EntityTracker<TEntity, TId> tracker, TId id)
+    private static TEntity? TrackedBy<TEntity, TId>(
+        EntityTracker<TEntity, TId> tracker,
+        TId id,
+        ReadMode mode
+    )
         where TEntity : class
         where TId : notnull, IEquatable<TId> =>
-        tracker.TryFind(id, out var tracked)
+        tracker.TryFind(id, mode, out var tracked)
             ? tracked
             : throw new InvalidOperationException(
                 $"LockMode.Force applies to an entity the session already loaded, and {typeof(TEntity)} with this identifier is not tracked: Get it first (with LockMode.Upgrade if its row must be locked), then Lock(entity, LockMode.Force)."

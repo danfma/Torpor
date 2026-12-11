@@ -20,6 +20,13 @@ internal static class CollectionField
                 return CollectionFieldState.Refused;
             }
 
+            // A read-only owner's own bag that nothing changed is left alone, initialized or not:
+            // the owner writes nothing, so its members are never cascaded to (ADR-0032, Decision 4).
+            if (visit.Mode == CascadeMode.ReadOnly)
+            {
+                return bag.Modified ? CollectionFieldState.Changed : CollectionFieldState.Untouched;
+            }
+
             return
                 visit.Mode == CascadeMode.Loaded
                 && !bag.Modified

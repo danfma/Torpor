@@ -10,7 +10,9 @@ namespace Torpor.Sessions.Tracking;
 /// flush walks memory in order. A deleted or evicted entry is only forgotten (<see cref="Forget"/>):
 /// it keeps its slot, so an index stays valid until <see cref="Compact"/> removes the forgotten
 /// slots, which the tracker runs only where no index is held: outside a flush and outside a
-/// statement (ADR-0031, Decision 6).
+/// statement (ADR-0031, Decision 6). A read-only entry (ADR-0032, Decision 2) is tracked like any
+/// other but keeps no snapshot; the snapshot array is allocated only once an entry needs one, so a
+/// type whose entries are all read-only never allocates it.
 /// </summary>
 /// <remarks>Not thread-safe, like the session that owns it.</remarks>
 internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
@@ -29,13 +31,14 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
     private TSnapshot[] _snapshots = [];
     private EntryState[] _states = [];
     private TId[] _ids = [];
-    private bool[] _unseen = [];
+    private EntryFlags[] _flags = [];
     private VersionDue[] _versionDue = [];
     private int _count;
     private int _newCount;
     private int _removedCount;
     private int _versionDueCount;
     private int _forgottenCount;
+    private int _readOnlyCount;
 
     /// <summary>
     /// Gets the number of entries, forgotten ones included until the next <see cref="Compact"/>: the
@@ -56,6 +59,18 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
     public int VersionDueCount => _versionDueCount;
 
     /// <summary>
+    /// Gets the number of read-only entries (ADR-0032, Decision 2), so a path that would consult the
+    /// flag of each entry reads one integer when the type has none.
+    /// </summary>
+    public int ReadOnlyCount => _readOnlyCount;
+
+    /// <summary>
+    /// Gets the length of the snapshot array: 0 until the first entry that needs a snapshot, then the
+    /// table's capacity (ADR-0032, Decision 2).
+    /// </summary>
+    public int SnapshotCapacity => _snapshots.Length;
+
+    /// <summary>
     /// Gets whether enough slots are forgotten to compact: at least 16, and at least half of the
     /// entries (ADR-0031, Decision 6). One comparison when none is forgotten.
     /// </summary>
@@ -68,25 +83,65 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
     /// <returns><see langword="true"/> if the identifier is tracked.</returns>
     public bool TryFindIndex(TId id, out int index) => _identityMap.TryGetValue(id, out index);
 
-    /// <summary>Tracks an entity added to the session; it has no snapshot until it is inserted.</summary>
+    /// <summary>
+    /// Tracks an entity added to the session; it has no snapshot until it is inserted. The snapshot
+    /// array is allocated here if it does not exist yet, because the insert will need a slot: the
+    /// flush that writes it then allocates no array of its own, as before read-only entries.
+    /// </summary>
     /// <param name="id">Its identifier, which must not be tracked yet.</param>
     /// <param name="entity">The entity.</param>
-    public void AddNew(TId id, TEntity entity) => Append(id, entity, default, EntryState.New);
+    public void AddNew(TId id, TEntity entity)
+    {
+        Append(id, entity, EntryState.New, EntryFlags.None);
+        EnsureSnapshots();
+    }
 
     /// <summary>Tracks an entity read from the database.</summary>
     /// <param name="id">Its identifier, which must not be tracked yet.</param>
     /// <param name="entity">The entity.</param>
     /// <param name="snapshot">Its state as read.</param>
-    public void AddLoaded(TId id, TEntity entity, in TSnapshot snapshot) =>
-        Append(id, entity, snapshot, EntryState.Loaded);
+    public void AddLoaded(TId id, TEntity entity, in TSnapshot snapshot)
+    {
+        var index = Append(id, entity, EntryState.Loaded, EntryFlags.None);
+
+        WriteSnapshot(index, snapshot);
+    }
+
+    /// <summary>
+    /// Tracks an entity read from the database in read-only mode: it keeps no snapshot, so it is
+    /// never dirty-checked and never updated (ADR-0032, Decision 2).
+    /// </summary>
+    /// <param name="id">Its identifier, which must not be tracked yet.</param>
+    /// <param name="entity">The entity.</param>
+    public void AddReadOnly(TId id, TEntity entity)
+    {
+        Append(id, entity, EntryState.Loaded, EntryFlags.ReadOnly);
+        _readOnlyCount++;
+    }
 
     /// <summary>Tracks an entity as marked for deletion, so the next flush deletes its row.</summary>
     /// <param name="id">Its identifier, which must not be tracked yet.</param>
     /// <param name="entity">The entity.</param>
     /// <param name="snapshot">Its state as the session found it.</param>
     /// <returns>The index of the new entry.</returns>
-    public int AddRemoved(TId id, TEntity entity, in TSnapshot snapshot) =>
-        Append(id, entity, snapshot, EntryState.Removed);
+    public int AddRemoved(TId id, TEntity entity, in TSnapshot snapshot)
+    {
+        var index = AddRemoved(id, entity);
+
+        WriteSnapshot(index, snapshot);
+
+        return index;
+    }
+
+    /// <summary>
+    /// Tracks an entity as marked for deletion without a snapshot: the session never saw its row, so it
+    /// has nothing to compare it with.
+    /// </summary>
+    /// <param name="id">Its identifier, which must not be tracked yet.</param>
+    /// <param name="entity">The entity.</param>
+    /// <returns>The index of the new entry.</returns>
+    public int AddRemoved(TId id, TEntity entity) =>
+        Append(id, entity, EntryState.Removed, EntryFlags.None);
 
     /// <summary>
     /// Makes room for <paramref name="additional"/> more entries in one step, so a publication of
@@ -149,9 +204,20 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
         Leave(_states[index]);
         _identityMap.Remove(_ids[index]);
         _entities[index] = null!;
-        _snapshots[index] = default;
+
+        if (_snapshots.Length != 0)
+        {
+            _snapshots[index] = default;
+        }
+
         _ids[index] = default!;
-        _unseen[index] = false;
+
+        if (IsReadOnly(index))
+        {
+            _readOnlyCount--;
+        }
+
+        _flags[index] = EntryFlags.None;
         ClearVersionDue(index);
         _states[index] = EntryState.Gone;
         _forgottenCount++;
@@ -198,7 +264,9 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
 
     /// <summary>
     /// Forgets every entry and keeps the capacity, as <see cref="List{T}.Clear"/> does, so a loop
-    /// that clears after each page reuses the arrays and the identity map (ADR-0031, Decision 4).
+    /// that clears after each page reuses the arrays and the identity map (ADR-0031, Decision 4). An
+    /// allocated snapshot array is kept with the others; one never allocated stays so (ADR-0032,
+    /// Decision 9).
     /// </summary>
     public void Clear()
     {
@@ -209,15 +277,21 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
         _removedCount = 0;
         _versionDueCount = 0;
         _forgottenCount = 0;
+        _readOnlyCount = 0;
     }
 
     private void MoveEntry(int from, int to)
     {
         _entities[to] = _entities[from];
-        _snapshots[to] = _snapshots[from];
+
+        if (_snapshots.Length != 0)
+        {
+            _snapshots[to] = _snapshots[from];
+        }
+
         _states[to] = _states[from];
         _ids[to] = _ids[from];
-        _unseen[to] = _unseen[from];
+        _flags[to] = _flags[from];
         _versionDue[to] = _versionDue[from];
     }
 
@@ -227,10 +301,15 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
         var length = end - start;
 
         Array.Clear(_entities, start, length);
-        Array.Clear(_snapshots, start, length);
+
+        if (_snapshots.Length != 0)
+        {
+            Array.Clear(_snapshots, start, length);
+        }
+
         Array.Clear(_states, start, length);
         Array.Clear(_ids, start, length);
-        Array.Clear(_unseen, start, length);
+        Array.Clear(_flags, start, length);
         Array.Clear(_versionDue, start, length);
     }
 
@@ -243,11 +322,11 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
 
     /// <summary>
     /// Records that an entry came from a delete of an instance the session never saw. The mark
-    /// outlives state changes, so a failed flush keeps it; <see cref="MarkLoaded"/> and
+    /// outlives state changes, so a failed flush keeps it; <see cref="MarkLoaded(int)"/> and
     /// <see cref="Forget"/> clear it.
     /// </summary>
     /// <param name="index">The entry index.</param>
-    public void MarkUnseen(int index) => _unseen[index] = true;
+    public void MarkUnseen(int index) => _flags[index] |= EntryFlags.Unseen;
 
     /// <summary>
     /// Tells whether an entry came from a delete of an instance the session never saw and has not
@@ -255,7 +334,61 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
     /// </summary>
     /// <param name="index">The entry index.</param>
     /// <returns><see langword="true"/> if the session knows the instance only by its delete.</returns>
-    public bool IsUnseen(int index) => _unseen[index];
+    public bool IsUnseen(int index) => (_flags[index] & EntryFlags.Unseen) != 0;
+
+    /// <summary>
+    /// Tells whether an entry is read-only: tracked without a snapshot, never dirty-checked and never
+    /// updated (ADR-0032, Decision 2).
+    /// </summary>
+    /// <param name="index">The entry index.</param>
+    /// <returns><see langword="true"/> if the entry is read-only.</returns>
+    public bool IsReadOnly(int index) => (_flags[index] & EntryFlags.ReadOnly) != 0;
+
+    /// <summary>
+    /// Makes an entry read-only: its snapshot slot goes back to <c>default</c> and the read-only count
+    /// grows (ADR-0032, Decision 5). Marking a read-only entry again does nothing.
+    /// </summary>
+    /// <param name="index">The entry index.</param>
+    public void MarkReadOnly(int index)
+    {
+        if (IsReadOnly(index))
+        {
+            return;
+        }
+
+        _flags[index] |= EntryFlags.ReadOnly;
+        _readOnlyCount++;
+
+        if (_snapshots.Length != 0)
+        {
+            _snapshots[index] = default;
+        }
+    }
+
+    /// <summary>
+    /// Makes a read-only entry writable with a snapshot of its current state: a promotion or
+    /// <c>SetReadOnly(entity, false)</c> (ADR-0032, Decision 5). The snapshot array is allocated
+    /// here if no entry needed it before.
+    /// </summary>
+    /// <param name="index">The entry index, which must be read-only.</param>
+    /// <param name="snapshot">The entity's current state.</param>
+    public void MarkWritable(int index, in TSnapshot snapshot)
+    {
+        WriteSnapshot(index, snapshot);
+        MarkWritable(index);
+    }
+
+    /// <summary>
+    /// Makes a read-only entry writable without a snapshot, for an entry that has none to take: one
+    /// waiting for its insert, which takes its snapshot when the flush accepts it, or one marked for
+    /// deletion of an instance the session never saw.
+    /// </summary>
+    /// <param name="index">The entry index, which must be read-only.</param>
+    public void MarkWritable(int index)
+    {
+        _flags[index] &= ~EntryFlags.ReadOnly;
+        _readOnlyCount--;
+    }
 
     /// <summary>Gets where the owner guard of an entry stands (ADR-0024).</summary>
     /// <param name="index">The entry index.</param>
@@ -290,6 +423,7 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
     /// <summary>Gets the snapshot of an entry, by reference, so it is never copied to compare.</summary>
     /// <param name="index">The entry index.</param>
     /// <returns>A read-only reference to the snapshot.</returns>
+    /// <remarks>Only a writable entry that has been loaded or written has one; the array may not exist otherwise.</remarks>
     public ref readonly TSnapshot SnapshotAt(int index) => ref _snapshots[index];
 
     /// <summary>Gets the state of an entry.</summary>
@@ -313,7 +447,7 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
     /// </summary>
     /// <param name="index">The entry index.</param>
     /// <param name="snapshot">The entity's state as the row gave it.</param>
-    public void ReplaceSnapshot(int index, in TSnapshot snapshot) => _snapshots[index] = snapshot;
+    public void ReplaceSnapshot(int index, in TSnapshot snapshot) => WriteSnapshot(index, snapshot);
 
     /// <summary>
     /// Records that an entry matches the database again, which also makes it seen: the session no
@@ -323,14 +457,40 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
     /// <param name="snapshot">Its state as written.</param>
     public void MarkLoaded(int index, in TSnapshot snapshot)
     {
+        WriteSnapshot(index, snapshot);
+        MarkLoaded(index);
+    }
+
+    /// <summary>
+    /// Records that an entry matches the database again without taking a snapshot: a read-only entry
+    /// whose owner guard or delete was written keeps its mode and its empty slot (ADR-0032, Decision 2).
+    /// </summary>
+    /// <param name="index">The entry index.</param>
+    public void MarkLoaded(int index)
+    {
         Leave(_states[index]);
-        _snapshots[index] = snapshot;
         _states[index] = EntryState.Loaded;
-        _unseen[index] = false;
+        _flags[index] &= ~EntryFlags.Unseen;
         ClearVersionDue(index);
     }
 
-    private int Append(TId id, TEntity entity, in TSnapshot snapshot, EntryState state)
+    /// <summary>Writes the snapshot of an entry, allocating the array the first time.</summary>
+    private void WriteSnapshot(int index, in TSnapshot snapshot)
+    {
+        EnsureSnapshots();
+        _snapshots[index] = snapshot;
+    }
+
+    /// <summary>Allocates the snapshot array at the table's capacity, once; later it grows with the other arrays.</summary>
+    private void EnsureSnapshots()
+    {
+        if (_snapshots.Length == 0)
+        {
+            _snapshots = new TSnapshot[_entities.Length];
+        }
+    }
+
+    private int Append(TId id, TEntity entity, EntryState state, EntryFlags flags)
     {
         if (!_identityMap.TryAdd(id, _count))
         {
@@ -345,10 +505,9 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
         }
 
         _entities[_count] = entity;
-        _snapshots[_count] = snapshot;
         _states[_count] = state;
         _ids[_count] = id;
-        _unseen[_count] = false;
+        _flags[_count] = flags;
         Enter(state);
 
         return _count++;
@@ -392,10 +551,28 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
     private void Resize(int capacity)
     {
         Array.Resize(ref _entities, capacity);
-        Array.Resize(ref _snapshots, capacity);
+
+        if (_snapshots.Length != 0)
+        {
+            Array.Resize(ref _snapshots, capacity);
+        }
+
         Array.Resize(ref _states, capacity);
         Array.Resize(ref _ids, capacity);
-        Array.Resize(ref _unseen, capacity);
+        Array.Resize(ref _flags, capacity);
         Array.Resize(ref _versionDue, capacity);
+    }
+
+    /// <summary>The marks of an entry, one byte per slot (ADR-0032, Decision 2).</summary>
+    [Flags]
+    private enum EntryFlags : byte
+    {
+        None = 0,
+
+        /// <summary>The entry came from a delete of an instance the session never saw.</summary>
+        Unseen = 1,
+
+        /// <summary>The entry keeps no snapshot: never dirty-checked, never updated.</summary>
+        ReadOnly = 2,
     }
 }

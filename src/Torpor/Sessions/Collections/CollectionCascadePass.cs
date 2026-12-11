@@ -162,6 +162,11 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
 
         var loader = visit.Loaders.Collection<TChild>(index);
 
+        if (visit.Mode == CascadeMode.ReadOnly)
+        {
+            throw ReadOnlyOwnerChanged(loader, ownerId);
+        }
+
         EnsureNonPersistingMembership(visit, loader, field);
 
         switch (visit.Mode)
@@ -188,6 +193,21 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
                 break;
         }
     }
+
+    /// <summary>
+    /// The refusal of a changed collection of a read-only owner (ADR-0032, Decision 4): the change
+    /// would be lost, so the flush fails before it writes anything.
+    /// </summary>
+    private static InvalidOperationException ReadOnlyOwnerChanged<TChild, TOwnerId>(
+        CollectionLoader<TChild> loader,
+        TOwnerId ownerId
+    )
+        where TChild : class
+        where TOwnerId : notnull =>
+        new(
+            $"The collection '{loader.Collection}' of the read-only '{loader.OwnerType.FullName}' with identifier '{ownerId}' was changed, but a read-only entity is never written. "
+                + "Make the owner writable with ISession.SetReadOnly(owner, false) before changing its collections."
+        );
 
     private void EnsureNonPersistingMembership<TChild>(
         in CollectionCascade visit,
