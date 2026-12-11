@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Data.Common;
+using Torpor.Diagnostics;
 using Torpor.Sessions.Connections;
 using Torpor.Sessions.MultiTenancy;
 using Torpor.Sessions.Writes;
@@ -23,16 +24,19 @@ public sealed class SessionFactory
 {
     private readonly CompiledCatalog _catalog;
     private readonly SessionOpeningPolicy _opening;
+    private readonly StatementObserver _observer;
 
     private SessionFactory(
         DatabaseProvider provider,
         CompiledCatalog catalog,
         WriteExecutionFactory writeExecutions,
-        TenantIsolation tenantIsolation
+        TenantIsolation tenantIsolation,
+        SessionDiagnostics diagnostics
     )
     {
         Provider = provider;
         _catalog = catalog;
+        _observer = StatementObserver.For(diagnostics, provider);
         _opening = SessionOpeningPolicy.For(
             tenantIsolation,
             catalog.HasTenantMappings,
@@ -48,6 +52,12 @@ public sealed class SessionFactory
     /// talks to the provider of its route. It is never a fallback for a tenant without a route.
     /// </summary>
     public DatabaseProvider Provider { get; }
+
+    /// <summary>
+    /// Gets how the factory's sessions report their statements (ADR-0028): the logger factory and
+    /// the opt-ins it was built with; <see cref="SessionDiagnostics.None"/> by default.
+    /// </summary>
+    public SessionDiagnostics Diagnostics => _observer.Diagnostics;
 
     /// <summary>
     /// Gives the DDL of the factory's enum columns with the provider's dialect: every native
@@ -137,7 +147,14 @@ public sealed class SessionFactory
     private Session Open(SessionOpening opening) => Open(opening, OwnedBySession.Instance);
 
     private Session Open(SessionOpening opening, SessionOwnership ownership) =>
-        new(opening.Provider, _catalog, opening.WriteExecutions, ownership, opening.Tenant);
+        new(
+            opening.Provider,
+            _catalog,
+            opening.WriteExecutions,
+            ownership,
+            _observer,
+            opening.Tenant
+        );
 
     /// <summary>
     /// Builds a factory: registers the mappings, freezes them, verifies each against its entity and
@@ -176,8 +193,26 @@ public sealed class SessionFactory
         DatabaseProvider provider,
         Action<MappingCatalog> register,
         TenantIsolation tenantIsolation
+    ) => Create(provider, register, tenantIsolation, SessionDiagnostics.None);
+
+    /// <summary>
+    /// Builds a factory with explicit tenant isolation and diagnostics options: the logger of the
+    /// statement log and its opt-ins (ADR-0028). Tracing and metrics need no option; they report to
+    /// any listener of the <c>Torpor</c> activity source or meter.
+    /// </summary>
+    /// <param name="provider">The database provider.</param>
+    /// <param name="register">Registers the mappings.</param>
+    /// <param name="tenantIsolation">The immutable isolation options.</param>
+    /// <param name="diagnostics">How the factory's sessions report their statements.</param>
+    /// <returns>The factory.</returns>
+    public static SessionFactory Create(
+        DatabaseProvider provider,
+        Action<MappingCatalog> register,
+        TenantIsolation tenantIsolation,
+        SessionDiagnostics diagnostics
     )
     {
+        ArgumentNullException.ThrowIfNull(diagnostics);
         ArgumentNullException.ThrowIfNull(tenantIsolation);
         ArgumentNullException.ThrowIfNull(provider);
         ArgumentNullException.ThrowIfNull(register);
@@ -190,7 +225,8 @@ public sealed class SessionFactory
             provider,
             CompiledCatalog.Compile(registrations, provider),
             WriteExecutionFactory.Create(provider),
-            tenantIsolation
+            tenantIsolation,
+            diagnostics
         );
     }
 }

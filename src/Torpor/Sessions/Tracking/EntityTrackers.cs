@@ -89,6 +89,20 @@ internal readonly struct EntityTrackers : ICascadeTrackers
     public PendingWriteCursor PendingWritesAfterCascade(bool guardsDue) =>
         guardsDue ? new(_flushOrder) : PendingWriteCursor.WithoutGuards(_flushOrder);
 
+    /// <summary>Counts the entities every tracker tracks now, for the flush instrument (ADR-0028).</summary>
+    /// <returns>The tracked entities.</returns>
+    public int TrackedEntities()
+    {
+        var count = 0;
+
+        foreach (var tracker in _flushOrder)
+        {
+            count += tracker.TrackedCount;
+        }
+
+        return count;
+    }
+
     public void BeginFlush()
     {
         foreach (var tracker in _flushOrder)

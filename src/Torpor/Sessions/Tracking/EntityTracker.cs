@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
+using Torpor.Diagnostics;
 using Torpor.Sessions.Associations;
 using Torpor.Sessions.Collections;
 using Torpor.Sessions.Loading;
@@ -96,6 +97,9 @@ internal abstract class EntityTracker : ICollectionOwnership
     /// The provider did not report affected rows for the checked write (a contract violation).
     /// </exception>
     public virtual void VerifyAffected(in PendingWrite write, int affected) { }
+
+    /// <summary>Gets the entities this tracker tracks now (forgotten ones excluded), for the flush instrument (ADR-0028).</summary>
+    public virtual int TrackedCount => 0;
 
     /// <summary>
     /// Gets whether the entity type has a version the database generates (ADR-0016), so a flush that
@@ -687,9 +691,11 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
 
         if (affected == 0)
         {
-            throw new StaleObjectStateException(typeof(TEntity), _entries.IdAt(write.Index));
+            throw TorporTelemetry.Raised(StaleAt(write.Index), typeof(TEntity));
         }
     }
+
+    public override int TrackedCount => _entries.TrackedCount;
 
     public override bool HasGeneratedVersion => _isVersionGenerated;
 
@@ -797,7 +803,9 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
             return TrackLoaded(reader, columns, id);
         }
 
-        return IsStaleRow(index, reader, columns) ? throw StaleAt(index) : Tracked(index);
+        return IsStaleRow(index, reader, columns)
+            ? throw TorporTelemetry.Raised(StaleAt(index), typeof(TEntity))
+            : Tracked(index);
     }
 
     public override EntityStanding EntryOf(TEntity entity, out int index) =>
@@ -858,7 +866,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
 
         if (outcome.Returned is not { } version)
         {
-            throw StaleAt(index);
+            throw TorporTelemetry.Raised(StaleAt(index), typeof(TEntity));
         }
 
         TPersistence.AcceptGeneratedVersion(entity, version);

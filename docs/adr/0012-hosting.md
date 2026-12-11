@@ -6,6 +6,11 @@
   work, owns its connection, and must be discarded after rollback or an outcome that may have
   diverged from the database.
 - **Scope:** Phase 7 of `plans/developer-journey-8020.md`.
+- **Amended by** [ADR-0028](0028-statement-observability.md): the core package now references
+  `Microsoft.Extensions.Logging.Abstractions`, which brings
+  `Microsoft.Extensions.DependencyInjection.Abstractions` transitively on net10.0. That is an
+  abstraction package, not hosting: the rule below (no hosting dependency in the core, the core works
+  without dependency injection) still holds.
 
 ## Context
 

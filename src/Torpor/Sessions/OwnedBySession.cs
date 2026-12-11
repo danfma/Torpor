@@ -1,4 +1,5 @@
 using System;
+using Torpor.Diagnostics;
 using Torpor.Sessions.Connections;
 using Torpor.Sessions.Transactions;
 using Torpor.Sql.Providers;
@@ -17,8 +18,10 @@ internal sealed class OwnedBySession : SessionOwnership
 
     private OwnedBySession() { }
 
-    public override SessionConnection Connect(DatabaseProvider provider) =>
-        new OwnedConnection(provider.DataSource);
+    public override SessionConnection Connect(
+        DatabaseProvider provider,
+        StatementObserver observer
+    ) => new OwnedConnection(provider.DataSource, observer);
 
     public override IUserTransaction? InitialTransaction(Action discardSession) => null;
 }

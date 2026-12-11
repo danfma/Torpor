@@ -1,3 +1,4 @@
+using System;
 using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Sessions.Tracking;
@@ -59,17 +60,28 @@ internal sealed class BatchInTransaction : WriteExecution
         try
         {
             target.Connection.OpenFor(batch);
+            target.Connection.BeginStatement(batch);
 
-            if (checks.ReadsVersions)
+            try
             {
-                ReadBatchVersions(batch, in checks);
+                if (checks.ReadsVersions)
+                {
+                    ReadBatchVersions(batch, in checks);
+                }
+                else
+                {
+                    batch.ExecuteNonQuery();
+                }
+
+                checks.CaptureAffected(batch);
+                target.Connection.EndStatement(batch);
             }
-            else
+            catch (Exception failure) when (target.Connection.FailStatement(batch, failure))
             {
-                batch.ExecuteNonQuery();
+                // Never entered: FailStatement only observes (ADR-0028, Decision 1).
+                throw;
             }
 
-            checks.CaptureAffected(batch);
             VerifyAndRelease(ref checks);
         }
         finally
@@ -131,17 +143,29 @@ internal sealed class BatchInTransaction : WriteExecution
                     .Connection.OpenForAsync(batch, cancellationToken)
                     .ConfigureAwait(false);
 
-                if (checks.ReadsVersions)
+                target.Connection.BeginStatement(batch);
+
+                try
                 {
-                    await ReadBatchVersionsAsync(batch, checks, cancellationToken)
-                        .ConfigureAwait(false);
+                    if (checks.ReadsVersions)
+                    {
+                        await ReadBatchVersionsAsync(batch, checks, cancellationToken)
+                            .ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        await batch.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                    }
+
+                    checks.CaptureAffected(batch);
+                    target.Connection.EndStatement(batch);
                 }
-                else
+                catch (Exception failure) when (target.Connection.FailStatement(batch, failure))
                 {
-                    await batch.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                    // Never entered: FailStatement only observes (ADR-0028, Decision 1).
+                    throw;
                 }
 
-                checks.CaptureAffected(batch);
                 VerifyAndRelease(ref checks);
             }
             finally

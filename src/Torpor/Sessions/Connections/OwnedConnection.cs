@@ -1,5 +1,6 @@
 using System.Data.Common;
 using System.Threading.Tasks;
+using Torpor.Diagnostics;
 
 namespace Torpor.Sessions.Connections;
 
@@ -14,8 +15,14 @@ internal sealed class OwnedConnection : SessionConnection
 
     /// <summary>Creates the connection of a session over a data source.</summary>
     /// <param name="dataSource">The provider's data source.</param>
-    public OwnedConnection(DbDataSource dataSource)
-        : base(connection: null, transaction: null, opened: false) => _dataSource = dataSource;
+    /// <param name="observer">What the factory reports its statements through; none by default.</param>
+    public OwnedConnection(DbDataSource dataSource, StatementObserver? observer = null)
+        : base(
+            connection: null,
+            transaction: null,
+            opened: false,
+            observer ?? StatementObserver.Off
+        ) => _dataSource = dataSource;
 
     public override void Dispose()
     {

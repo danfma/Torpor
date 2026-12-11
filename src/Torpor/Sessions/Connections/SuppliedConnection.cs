@@ -2,6 +2,7 @@ using System;
 using System.Data.Common;
 using System.Diagnostics;
 using System.Threading.Tasks;
+using Torpor.Diagnostics;
 
 namespace Torpor.Sessions.Connections;
 
@@ -16,8 +17,13 @@ internal sealed class SuppliedConnection : SessionConnection
     /// <summary>Creates the connection of a session over what the application supplied.</summary>
     /// <param name="connection">The application's open connection.</param>
     /// <param name="transaction">The application's active transaction on that connection.</param>
-    public SuppliedConnection(DbConnection connection, DbTransaction transaction)
-        : base(connection, transaction, opened: true) { }
+    /// <param name="observer">What the factory reports its statements through; none by default.</param>
+    public SuppliedConnection(
+        DbConnection connection,
+        DbTransaction transaction,
+        StatementObserver? observer = null
+    )
+        : base(connection, transaction, opened: true, observer ?? StatementObserver.Off) { }
 
     public override void Dispose() => _ = Detached();
 
