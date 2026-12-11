@@ -139,6 +139,16 @@ internal sealed class ReadOnlyWorld
             return CountOf(_folios.Count);
         }
 
+        // The verification of a folio's lock binds the tracked id, then the version the instance
+        // holds: the row answers only while it holds that version.
+        if (
+            text.StartsWith("SELECT \"id\" FROM \"folios\"", StringComparison.Ordinal)
+            && text.Contains("\"version\" = $2", StringComparison.Ordinal)
+        )
+        {
+            return FolioOfVersion(LastKeys(2));
+        }
+
         if (text.StartsWith("SELECT \"id\" FROM \"folios\"", StringComparison.Ordinal))
         {
             return FolioIds();
@@ -173,6 +183,14 @@ internal sealed class ReadOnlyWorld
         return FoliosOf(
             text.Contains("\"id\" = $1", StringComparison.Ordinal) ? [LastKey()] : null
         );
+    }
+
+    private DataTableReader FolioOfVersion(int[] idAndVersion)
+    {
+        var id = idAndVersion[0];
+        var version = idAndVersion[1];
+
+        return FoliosOf(_folios.TryGetValue(id, out var row) && row.Version == version ? [id] : []);
     }
 
     private static DataTableReader CountOf(long count)
@@ -307,6 +325,14 @@ internal sealed class ReadOnlyWorld
         text.Contains($"\"{column}\" = ANY(", StringComparison.Ordinal) ? LastArray() : [LastKey()];
 
     private int LastKey() => int.Parse(Argument("Add<Int32>("), CultureInfo.InvariantCulture);
+
+    /// <summary>The last integers bound, in the order they were bound.</summary>
+    private int[] LastKeys(int count) =>
+        Binder
+            .Calls.Where(call => call.StartsWith("Add<Int32>(", StringComparison.Ordinal))
+            .TakeLast(count)
+            .Select(call => int.Parse(call["Add<Int32>(".Length..^1], CultureInfo.InvariantCulture))
+            .ToArray();
 
     private int[] LastArray() =>
         Argument("AddArray<Int32>(")

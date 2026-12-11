@@ -82,7 +82,7 @@ public sealed class ReadOnlyPromotionTests
     [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
-    public async Task ALockedGetPromotesTheInstanceBeforeItLocksTheRow(SessionApi api)
+    public async Task ALockedGetPromotesTheInstanceOnceItsLockVerifiedTheRow(SessionApi api)
     {
         var world = new ReadOnlyWorld().WithFolio(1, "one");
         await using var session = world.Factory.OpenSession();
@@ -104,7 +104,9 @@ public sealed class ReadOnlyPromotionTests
     [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
-    public async Task AGetWithForcePromotesTheInstanceAndThenIncrementsItsVersion(SessionApi api)
+    public async Task AGetWithForceIncrementsTheVersionOfTheInstanceAndThenPromotesIt(
+        SessionApi api
+    )
     {
         var world = new ReadOnlyWorld().WithFolio(1, "one", version: 5);
         await using var session = world.Factory.OpenSession();
@@ -126,6 +128,40 @@ public sealed class ReadOnlyPromotionTests
             );
         await Assert.That(folio!.Version).IsEqualTo(6);
         await Assert.That(session.IsReadOnly(folio)).IsFalse();
+
+        // The snapshot was captured after the increment: the instance is clean at its new version.
+        await Assert.That(session.IsDirty()).IsFalse();
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync, LockMode.Upgrade)]
+    [Arguments(SessionApi.Async, LockMode.Upgrade)]
+    [Arguments(SessionApi.Sync, LockMode.Force)]
+    [Arguments(SessionApi.Async, LockMode.Force)]
+    public async Task AStaleRowOfAWritableLockedGetPromotesNothing(
+        SessionApi api,
+        LockMode lockMode
+    )
+    {
+        var world = new ReadOnlyWorld().WithFolio(1, "one");
+        await using var session = world.Factory.OpenSession();
+
+        session.DefaultReadOnly = true;
+
+        await using var transaction = await session.Begin(api);
+        var folio = (await session.Get<Folio, int>(api, 1))!;
+
+        // Changed elsewhere since it was read: the lock's verification finds no row of the version
+        // read, and Force's version-only update affects none.
+        world.WithFolio(1, "changed elsewhere", version: 2);
+        world.Affected = 0;
+        session.DefaultReadOnly = false;
+
+        await Assert
+            .That(async () => await session.Get<Folio, int>(api, 1, lockMode))
+            .ThrowsExactly<StaleObjectStateException>();
+        await Assert.That(session.IsReadOnly(folio)).IsTrue();
+        await Assert.That(folio.Version).IsEqualTo(1);
     }
 
     [Test]

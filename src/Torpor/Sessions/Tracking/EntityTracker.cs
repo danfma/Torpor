@@ -283,6 +283,11 @@ internal abstract class EntityTracker<TEntity>
     /// <returns>The exception, naming the entity type and the key the entry is tracked under.</returns>
     public abstract StaleObjectStateException StaleAt(int index);
 
+    /// <summary>Gets the identifier an entry is tracked under, boxed, for a message.</summary>
+    /// <param name="index">The entry.</param>
+    /// <returns>The tracked identifier.</returns>
+    public abstract object IdentifierAt(int index);
+
     /// <summary>
     /// Writes into a command the statement of <see cref="LockMode.Force"/> (ADR-0020, Amendment 4):
     /// the version-only update of a loaded entry, the one an owner guard sends (ADR-0024,
@@ -570,12 +575,43 @@ internal abstract class EntityTracker<TEntity>
         );
 
     /// <summary>
-    /// Refuses an entry that is read-only, for <see cref="LockMode.Force"/>, whose version-only
-    /// update a read-only entity never takes (ADR-0032, Decision 6).
+    /// Gets whether the type can be written: <see langword="false"/> for a type mapped
+    /// <c>Mutable(false)</c>, whose every instance is read-only (ADR-0032, Decision 7).
     /// </summary>
-    /// <param name="index">The entry, as <see cref="EntryOf"/> found it.</param>
-    /// <exception cref="InvalidOperationException">The entry is read-only.</exception>
-    public abstract void EnsureWritable(int index);
+    public abstract bool IsMutableType { get; }
+
+    /// <summary>Tells whether an entry is read-only; one integer read for a type that has none.</summary>
+    /// <param name="index">The entry.</param>
+    /// <returns><see langword="true"/> if the entry keeps no snapshot.</returns>
+    public abstract bool ReadOnlyAt(int index);
+
+    /// <summary>
+    /// Tells whether a hit of a call promotes its entry: the call is an explicit writable read and
+    /// the entry is loaded read-only, of a type that is not mapped <c>Mutable(false)</c>, which is
+    /// never promoted (ADR-0032, Decisions 5 and 7). One integer read for a type that has no
+    /// read-only entry.
+    /// </summary>
+    /// <param name="index">The entry the call found.</param>
+    /// <param name="mode">How the call reads.</param>
+    /// <returns><see langword="true"/> if the call makes the entry writable.</returns>
+    public abstract bool Promotes(int index, ReadMode mode);
+
+    /// <summary>
+    /// Verifies the tenant of an entry a call will promote once its statement succeeded, before
+    /// that statement is sent (ADR-0032, Decision 5, step 1): <c>Get(id, LockMode.Force)</c>
+    /// promotes only after its increment, but must not write for an instance it cannot promote.
+    /// </summary>
+    /// <param name="index">The entry.</param>
+    /// <exception cref="TenantMismatchException">The instance belongs to another tenant; it stays read-only.</exception>
+    public abstract void EnsurePromotable(int index);
+
+    /// <summary>
+    /// Makes a read-only loaded entry writable, refreshing nothing (ADR-0032, Decision 5): a locked
+    /// <c>Get</c> calls it once its lock has verified the row, so a stale row promotes nothing.
+    /// </summary>
+    /// <param name="index">The entry, which <see cref="Promotes"/> answered for.</param>
+    /// <exception cref="TenantMismatchException">The instance belongs to another tenant; it stays read-only.</exception>
+    public abstract void Promote(int index);
 }
 
 /// <summary>The per-session state of one entity type, as <c>Get</c> sees it.</summary>
@@ -605,6 +641,19 @@ internal abstract class EntityTracker<TEntity, TId> : EntityTracker<TEntity>
     /// </returns>
     /// <exception cref="TenantMismatchException">A promoted instance belongs to another tenant; it stays read-only.</exception>
     public abstract bool TryFind(TId id, ReadMode mode, out TEntity? entity);
+
+    /// <summary>
+    /// Looks an identifier up in the identity map and promotes nothing: a locked <c>Get</c> finds
+    /// its instance before the lock and promotes it once the lock has verified the row (ADR-0032,
+    /// Decision 5).
+    /// </summary>
+    /// <param name="id">The identifier.</param>
+    /// <param name="entity">
+    /// The tracked entity; <see langword="null"/> when the identifier is not tracked, or its entity
+    /// is marked for deletion.
+    /// </param>
+    /// <returns><see langword="true"/> if the identifier is tracked, even as removed.</returns>
+    public abstract bool TryFind(TId id, out TEntity? entity);
 
     /// <summary>
     /// Finds an entity a statement of the call in progress staged and that is not tracked yet
@@ -837,6 +886,20 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
         return true;
     }
 
+    public override bool TryFind(TId id, out TEntity? entity)
+    {
+        if (!_entries.TryFindIndex(id, out var index))
+        {
+            entity = null;
+
+            return false;
+        }
+
+        entity = IsRemoved(_entries.StateAt(index)) ? null : _entries.EntityAt(index);
+
+        return true;
+    }
+
     public override void PrepareSelectById(TId id, DbCommand command, IParameterBinder binder)
     {
         command.CommandText = _statements.SelectById;
@@ -926,6 +989,8 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
 
     public override StaleObjectStateException StaleAt(int index) =>
         new(typeof(TEntity), _entries.IdAt(index));
+
+    public override object IdentifierAt(int index) => _entries.IdAt(index);
 
     public override void PrepareIncrement(int index, DbCommand command, IParameterBinder binder) =>
         command.CommandText = PrepareWrite(
@@ -1277,24 +1342,14 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
         Promote(index);
     }
 
-    public override void EnsureWritable(int index)
-    {
-        if (!IsMutable)
-        {
-            throw new InvalidOperationException(
-                $"LockMode.Force would update the version of '{typeof(TEntity).FullName}' with identifier '{_entries.IdAt(index)}', but its type is mapped Mutable(false), so it is never updated. "
-                    + "Lock its row with LockMode.Upgrade instead, which writes nothing."
-            );
-        }
+    public override bool IsMutableType => IsMutable;
 
-        if (ReadOnlyAt(index))
-        {
-            throw new InvalidOperationException(
-                $"LockMode.Force would update the version of the read-only '{typeof(TEntity).FullName}' with identifier '{_entries.IdAt(index)}', but a read-only entity is never updated. "
-                    + "Make it writable with ISession.SetReadOnly(entity, false) before locking it with LockMode.Force."
-            );
-        }
-    }
+    public override void EnsurePromotable(int index) =>
+        _ownership.Ensure(
+            _entries.EntityAt(index),
+            TenantAssignment.Verify,
+            TenantOperations.Promote
+        );
 
     /// <summary>Finds the entry of a tracked instance, by its identifier or by reference, or refuses an instance this tracker does not hold.</summary>
     private int IndexOfTracked(TEntity entity) =>
@@ -1302,8 +1357,8 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
             ? index
             : throw HasNoMode(TPersistence.IdOf(entity));
 
-    /// <summary>Tells whether an entry is read-only; one integer read for a type that has none.</summary>
-    private bool ReadOnlyAt(int index) => _entries.ReadOnlyCount != 0 && _entries.IsReadOnly(index);
+    public override bool ReadOnlyAt(int index) =>
+        _entries.ReadOnlyCount != 0 && _entries.IsReadOnly(index);
 
     public override bool Contains(TEntity entity) =>
         (TryFindTracked(entity, out var index) || _entries.TryFindInstance(entity, out index))
@@ -1603,19 +1658,14 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
         RefreshTracked(index, reader, columns, refresh);
     }
 
-    /// <summary>
-    /// Tells whether a hit of a call promotes its entry: the call is an explicit writable read and
-    /// the entry is loaded read-only, of a type that is not mapped <c>Mutable(false)</c>, which is
-    /// never promoted (ADR-0032, Decision 7). One integer read for a type that has no read-only entry.
-    /// </summary>
-    private bool Promotes(int index, ReadMode mode) =>
+    public override bool Promotes(int index, ReadMode mode) =>
         mode.Promotes
         && ReadOnlyAt(index)
         && IsMutable
         && _entries.StateAt(index) == EntryState.Loaded;
 
-    /// <summary>A promotion that refreshes nothing: <c>Get</c>'s hit and <c>SetReadOnly(entity, false)</c>.</summary>
-    private void Promote(int index) =>
+    /// <summary>A promotion that refreshes nothing: <c>Get</c>'s hit, a locked <c>Get</c> once its lock verified the row, and <c>SetReadOnly(entity, false)</c>.</summary>
+    public override void Promote(int index) =>
         Promote(index, reader: null, default(OrderedColumns), EntityRefresh.None);
 
     /// <summary>
@@ -1636,7 +1686,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
     {
         var entity = _entries.EntityAt(index);
 
-        _ownership.Ensure(entity, TenantAssignment.Verify, TenantOperations.Promote);
+        EnsurePromotable(index);
 
         if (reader is not null)
         {
