@@ -3,6 +3,7 @@ using Ordering.Domain.Orders;
 using Ordering.Persistence;
 using Torpor.Npgsql.Scenarios.Albums;
 using Torpor.Npgsql.Scenarios.Parcels;
+using Torpor.Npgsql.Scenarios.ReadOnly;
 using Torpor.Npgsql.Scenarios.SqlQueries;
 using Torpor.Npgsql.Scenarios.Topics;
 using Torpor.Sessions;
@@ -30,6 +31,7 @@ public static class ScenarioMappings
         catalog.Add<GuestPersistence, Guest, Guid, GuestSnapshot>();
         catalog.Add<VoucherPersistence, Voucher, Guid, VoucherSnapshot>();
         catalog.Add<RedemptionPersistence, Redemption, Guid, RedemptionSnapshot>();
+        catalog.Add<BulletinPersistence, Bulletin, Guid, BulletinSnapshot>();
         catalog.AddStructConversion<OrderId, Guid, CountingOrderIdConverter>();
     }
 }

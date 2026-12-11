@@ -105,6 +105,8 @@ internal static class ScenarioSchema
                 + "\n"
                 + Documents.DocumentScenarios.Ddl
                 + "\n"
+                + ReadOnly.ImmutableEntityScenarios.Ddl
+                + "\n"
                 + SchemaValidation.SchemaValidationScenarios.RegistryDdl
         );
 
