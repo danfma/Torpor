@@ -230,6 +230,38 @@ public sealed class SqlQueryEmissionTests
         await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
     }
 
+    /// <summary>
+    /// <c>ReadOnly = true</c> makes the query read its entities read-only, with <c>SetReadOnly(true)</c>
+    /// before the <c>AddEntity</c> that consumes the query (ADR-0032, Decision 1); left out or
+    /// <see langword="false"/>, the query reads in the session's default and says nothing.
+    /// </summary>
+    [Test]
+    [Arguments("", "")]
+    [Arguments(", ReadOnly = false", "")]
+    [Arguments(", ReadOnly = true", ".SetReadOnly(true)")]
+    [Arguments(
+        ", ReadOnly = true, RefreshEntity = Torpor.Sessions.EntityRefresh.Full",
+        ".SetReadOnly(true)"
+    )]
+    public async Task AReadOnlyEntityQuerySetsItsModeBeforeAddEntity(
+        string argument,
+        string modifier
+    )
+    {
+        var (source, output) = Run(
+            $"[Sql(\"SELECT * FROM {{Customer}}\"{argument})] public partial ValueTask<IList<Customer>> Find();"
+        );
+        var refresh = argument.Contains("Full", System.StringComparison.Ordinal) ? "Full" : "None";
+
+        await Assert
+            .That(ContextHarness.ImplementationOf(source, "Find"))
+            .Contains(
+                $"\"){modifier}.AddEntity<global::Shop.Customer>({Refresh}.{refresh}).ListAsync()"
+            );
+
+        await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
+    }
+
     /// <summary>A name bound twice is bound twice; <c>::</c>, <c>:=</c> and <c>[1:2]</c> are left alone, and so is a positional marker.</summary>
     [Test]
     public async Task ParametersAreHolesAndCastsSlicesAndAssignmentsAreLeftAlone()

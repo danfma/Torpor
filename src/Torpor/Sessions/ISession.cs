@@ -88,8 +88,10 @@ public interface ISession : IDisposable, IAsyncDisposable
     /// <summary>
     /// Gets or sets whether the entities the session loads are read-only unless a call says otherwise
     /// (ADR-0032): <c>Get</c>, criteria, native and generated queries, their fetches, lazy and batched
-    /// collection loads and <c>Initialize</c>. <see langword="false"/> by default. Changing it changes
-    /// no entity already tracked, and it can change at any time; an entity added with
+    /// collection loads and <c>Initialize</c>. <see langword="false"/> by default. A criteria or a
+    /// native query says otherwise with its own <c>SetReadOnly</c>, in both directions, and a
+    /// <c>[Sql]</c> method with <c>ReadOnly = true</c> reads read-only. Changing it changes no entity
+    /// already tracked, and it can change at any time; an entity added with
     /// <see cref="Add{TEntity}"/> is writable whatever it says.
     /// </summary>
     /// <remarks>

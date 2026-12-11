@@ -345,6 +345,47 @@ public sealed class SqlQueryDiagnosticTests
             .Contains(Refusal("Find"));
     }
 
+    /// <summary>
+    /// <c>ReadOnly = true</c> on a query that returns no entity is TORP0077 with a reason of its own
+    /// (ADR-0032, Decision 8): a class, a scalar or a command tracks nothing.
+    /// </summary>
+    [Test]
+    [Arguments("ValueTask<IList<Summary>>")]
+    [Arguments("ValueTask<long>")]
+    [Arguments("ValueTask<IList<Guid?>>")]
+    [Arguments("ValueTask")]
+    public async Task ReadOnlyNeedsAnEntityResultAndTheRefusalIsTorp0077(string type)
+    {
+        var declaration = $$"""
+            [Sql("SELECT 1 AS number", ReadOnly = true)] public partial {{type}} Find();
+
+            public sealed class Summary
+            {
+                public OrderNumber Number { get; set; }
+            }
+            """;
+        var (diagnostics, source) = Run(declaration);
+        var diagnostic = diagnostics.Single();
+
+        await Assert.That(diagnostic.Id).IsEqualTo("TORP0077");
+
+        await Assert
+            .That(MessageOf(diagnostic))
+            .StartsWith(
+                "'Find' cannot be a repository query: it sets ReadOnly, which only a query that returns entities can use; "
+            );
+
+        await Assert.That(TextAt(diagnostic, declaration)).IsEqualTo("Find");
+        await Assert
+            .That(ContextHarness.ImplementationOf(source, "Find"))
+            .Contains(Refusal("Find"));
+
+        // ReadOnly = false asks nothing, so the same method is a query.
+        var (writable, _) = Run(declaration.Replace("ReadOnly = true", "ReadOnly = false"));
+
+        await Assert.That(writable).IsEmpty();
+    }
+
     [Test]
     public async Task AVersionRefreshOfAnEntityWithNoVersionIsTorp0077WithItsOwnReason()
     {

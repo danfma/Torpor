@@ -11,13 +11,15 @@ namespace Torpor.Generators.Contexts.Queries.Sql;
 
 /// <summary>
 /// Reads what a <c>[Sql]</c> method holds of its own: the text of its attribute, scanned, with the
-/// map from the text to the source, the refresh it asks for, and the projection its return type
-/// would be read into were it a class (ADR-0023, Decisions 6 and 7). It reads source that may be
+/// map from the text to the source, the refresh it asks for, whether it reads its entities
+/// read-only (ADR-0032, Decision 1), and the projection its return type would be read into were it
+/// a class (ADR-0023, Decisions 6 and 7). It reads source that may be
 /// half typed and never throws.
 /// </summary>
 internal static class SqlSourceReader
 {
     private const string RefreshArgument = "RefreshEntity";
+    private const string ReadOnlyArgument = "ReadOnly";
 
     public static SqlSource Read(
         AttributeData attribute,
@@ -40,6 +42,7 @@ internal static class SqlSourceReader
             EquatableArray.From(SqlTemplateScanner.Scan(text)),
             MapOf(attributeSyntax as AttributeSyntax, syntax),
             RefreshOf(attribute),
+            ReadOnlyOf(attribute),
             DtoOf(method, syntax, compilation)
         );
     }
@@ -66,6 +69,12 @@ internal static class SqlSourceReader
                     : SqlRefresh.Undefined
             )
             .FirstOrDefault();
+
+    /// <summary>Whether the attribute sets <c>ReadOnly</c> to <see langword="true"/>; <see langword="false"/> when it names none.</summary>
+    private static bool ReadOnlyOf(AttributeData attribute) =>
+        attribute.NamedArguments.Any(argument =>
+            argument.Key == ReadOnlyArgument && argument.Value.Value is true
+        );
 
     /// <summary>
     /// The projection of the class the method returns rows of, which binding uses when the type

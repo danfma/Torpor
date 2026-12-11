@@ -58,6 +58,11 @@ internal sealed class SqlQueryBinder
             refusals.Add(refresh);
         }
 
+        if (result is not null && ReadOnlyRefusalOf(method, source.ReadOnly, result) is { } mode)
+        {
+            refusals.Add(mode);
+        }
+
         var template = new SqlTemplateBinder(_selection, _entity, method, source, values);
         var pieces = template.Bind();
 
@@ -84,6 +89,7 @@ internal sealed class SqlQueryBinder
                 result.ElementIsValueType,
                 token,
                 source.Refresh,
+                source.ReadOnly,
                 result.Projection
             ),
             warnings
@@ -132,6 +138,22 @@ internal sealed class SqlQueryBinder
             )
             : null;
     }
+
+    /// <summary>
+    /// TORP0077 for <c>ReadOnly = true</c> on a query that returns no entity (ADR-0032, Decision 8):
+    /// a class, a scalar or a command tracks nothing, so it has no mode to set.
+    /// </summary>
+    private static PipelineDiagnostic? ReadOnlyRefusalOf(
+        QueryMethod method,
+        bool readOnly,
+        SqlResult result
+    ) =>
+        readOnly && result.Kind != SqlResultKind.Entity
+            ? DeclarationRules.NotAQuery(
+                method,
+                "it sets ReadOnly, which only a query that returns entities can use"
+            )
+            : null;
 
     /// <summary>
     /// What the rows are read as, decided in this order: a mapped entity, a scalar, a class to
