@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Sessions.Associations;
@@ -68,6 +69,36 @@ public interface ICriteria<TEntity>
     /// increments the version of a loaded entity and locks no rows of a query.
     /// </exception>
     ICriteria<TEntity> SetLockMode(LockMode lockMode);
+
+    /// <summary>
+    /// Reads the entities of this criteria read-only, or writable, whatever the session's
+    /// <see cref="ISession.DefaultReadOnly"/> says (ADR-0032, Decision 1); NHibernate's name. Like
+    /// every modifier it returns a new criteria, and the last call wins; a criteria that never calls
+    /// it reads in the session's default mode as it is when the criteria runs.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A read-only entity is tracked (the identity map returns it, its lazy collections load) but
+    /// keeps no snapshot, so the session <b>never writes a change made to it</b>: the change is
+    /// ignored without notice. The rows of the criteria's <see cref="Fetch"/> statements are read in
+    /// the same mode; a later lazy or batched load, or <c>Initialize</c>, reads in the session's
+    /// default.
+    /// </para>
+    /// <para>
+    /// A returned row whose entity the session already tracks gives the tracked instance. A
+    /// read-only criteria leaves its mode as it is; a writable one makes a read-only instance
+    /// writable, with its current state as the state to compare with (a promotion, ADR-0032,
+    /// Decision 5), and so do its fetches. <c>Count</c> reads no entity and ignores the mode.
+    /// </para>
+    /// </remarks>
+    /// <param name="readOnly"><see langword="true"/> for read-only entities, <see langword="false"/> for writable ones.</param>
+    /// <returns>A new criteria with the mode.</returns>
+    [SuppressMessage(
+        "Naming",
+        "CA1716:Identifiers should not match keywords",
+        Justification = "ADR-0032 Decision 1 keeps NHibernate's parameter name; Torpor targets C# consumers."
+    )]
+    ICriteria<TEntity> SetReadOnly(bool readOnly);
 
     /// <summary>Returns tracked entities in database row order.</summary>
     IList<TEntity> List();

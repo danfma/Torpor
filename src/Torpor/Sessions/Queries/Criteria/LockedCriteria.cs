@@ -54,12 +54,13 @@ internal sealed class LockedCriteria<TEntity>(
             ? Bind(definition.Lock(rowLock))
             : new SessionCriteria<TEntity>(commands, definition.Lock(null));
 
+    public ICriteria<TEntity> SetReadOnly(bool readOnly) => Bind(definition.SetReadOnly(readOnly));
+
     public IList<TEntity> List()
     {
         EnsureLockable();
 
-        var mode = commands.Mode;
-        var fetches = commands.FetchesOf(definition, mode);
+        var execution = commands.ExecutionOf(definition);
 
         try
         {
@@ -70,8 +71,8 @@ internal sealed class LockedCriteria<TEntity>(
             >(
                 commands.Origin,
                 commands.Prepare(definition, definition.Select),
-                new(new(commands.Tracker, mode)),
-                fetches
+                new(new(commands.Tracker, execution.Mode)),
+                execution.Fetches
             );
         }
         catch (StaleObjectStateException)
@@ -91,8 +92,7 @@ internal sealed class LockedCriteria<TEntity>(
             return ValueTask.FromCanceled<IList<TEntity>>(cancellationToken);
         }
 
-        var mode = commands.Mode;
-        var fetches = commands.FetchesOf(definition, mode);
+        var execution = commands.ExecutionOf(definition);
 
         return ToldOfStaleRows(
             FetchingQueryRun.RunAsync<
@@ -102,8 +102,8 @@ internal sealed class LockedCriteria<TEntity>(
             >(
                 commands.Origin,
                 commands.Prepare(definition, definition.Select),
-                new(new(commands.Tracker, mode)),
-                fetches,
+                new(new(commands.Tracker, execution.Mode)),
+                execution.Fetches,
                 cancellationToken
             )
         );
@@ -113,8 +113,7 @@ internal sealed class LockedCriteria<TEntity>(
     {
         EnsureLockable();
 
-        var mode = commands.Mode;
-        var fetches = commands.FetchesOf(definition, mode);
+        var execution = commands.ExecutionOf(definition);
 
         try
         {
@@ -125,8 +124,8 @@ internal sealed class LockedCriteria<TEntity>(
             >(
                 commands.Origin,
                 commands.Prepare(definition, definition.Select),
-                new(new(commands.Tracker, mode)),
-                fetches
+                new(new(commands.Tracker, execution.Mode)),
+                execution.Fetches
             );
         }
         catch (StaleObjectStateException)
@@ -146,8 +145,7 @@ internal sealed class LockedCriteria<TEntity>(
             return ValueTask.FromCanceled<TEntity?>(cancellationToken);
         }
 
-        var mode = commands.Mode;
-        var fetches = commands.FetchesOf(definition, mode);
+        var execution = commands.ExecutionOf(definition);
 
         return ToldOfStaleRows(
             FetchingQueryRun.RunAsync<
@@ -157,8 +155,8 @@ internal sealed class LockedCriteria<TEntity>(
             >(
                 commands.Origin,
                 commands.Prepare(definition, definition.Select),
-                new(new(commands.Tracker, mode)),
-                fetches,
+                new(new(commands.Tracker, execution.Mode)),
+                execution.Fetches,
                 cancellationToken
             )
         );

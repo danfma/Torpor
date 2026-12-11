@@ -16,7 +16,7 @@ internal sealed class CriteriaDefinition<TEntity>
     private readonly int? _take;
 
     internal CriteriaDefinition(EntityShape shape)
-        : this(shape, null, [], 0, null, [], null) { }
+        : this(shape, null, [], 0, null, [], null, null) { }
 
     private CriteriaDefinition(
         EntityShape shape,
@@ -25,7 +25,8 @@ internal sealed class CriteriaDefinition<TEntity>
         int skip,
         int? take,
         Association<TEntity>[] fetches,
-        SqlRowLock? rowLock
+        SqlRowLock? rowLock,
+        bool? readOnly
     )
     {
         Shape = shape;
@@ -35,6 +36,7 @@ internal sealed class CriteriaDefinition<TEntity>
         _take = take;
         Fetches = fetches;
         RowLock = rowLock;
+        ReadOnly = readOnly;
         Select = new SelectShape<TEntity>(shape, orders, skip, take, rowLock);
         Count = new CountShape(shape);
     }
@@ -54,6 +56,13 @@ internal sealed class CriteriaDefinition<TEntity>
     /// <summary>Gets the fetched associations, in call order, each once (ADR-0017, Decision 5).</summary>
     internal Association<TEntity>[] Fetches { get; }
 
+    /// <summary>
+    /// Gets the mode the criteria reads its entities in, its fetches included (ADR-0032, Decisions 1
+    /// and 4), which every modifier carries to the definition it returns; <see langword="null"/>
+    /// reads in the session's <c>DefaultReadOnly</c> mode, resolved when the criteria runs.
+    /// </summary>
+    internal bool? ReadOnly { get; }
+
     internal CriteriaDefinition<TEntity> Where(Criterion<TEntity> criterion)
     {
         ArgumentNullException.ThrowIfNull(criterion);
@@ -66,7 +75,8 @@ internal sealed class CriteriaDefinition<TEntity>
             _skip,
             _take,
             Fetches,
-            RowLock
+            RowLock,
+            ReadOnly
         );
     }
 
@@ -74,19 +84,28 @@ internal sealed class CriteriaDefinition<TEntity>
     {
         ArgumentNullException.ThrowIfNull(order);
         order.Validate(Shape);
-        return new(Shape, _predicate, [.. _orders, order], _skip, _take, Fetches, RowLock);
+        return new(
+            Shape,
+            _predicate,
+            [.. _orders, order],
+            _skip,
+            _take,
+            Fetches,
+            RowLock,
+            ReadOnly
+        );
     }
 
     internal CriteriaDefinition<TEntity> Skip(int count)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(count);
-        return new(Shape, _predicate, _orders, count, _take, Fetches, RowLock);
+        return new(Shape, _predicate, _orders, count, _take, Fetches, RowLock, ReadOnly);
     }
 
     internal CriteriaDefinition<TEntity> Take(int count)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(count);
-        return new(Shape, _predicate, _orders, _skip, count, Fetches, RowLock);
+        return new(Shape, _predicate, _orders, _skip, count, Fetches, RowLock, ReadOnly);
     }
 
     /// <summary>Adds a validated fetch; an association fetched already is one fetch.</summary>
@@ -100,12 +119,25 @@ internal sealed class CriteriaDefinition<TEntity>
             }
         }
 
-        return new(Shape, _predicate, _orders, _skip, _take, [.. Fetches, association], RowLock);
+        return new(
+            Shape,
+            _predicate,
+            _orders,
+            _skip,
+            _take,
+            [.. Fetches, association],
+            RowLock,
+            ReadOnly
+        );
     }
 
     /// <summary>Replaces the lock of the select; <see langword="null"/> takes it away. The count never locks.</summary>
     internal CriteriaDefinition<TEntity> Lock(SqlRowLock? rowLock) =>
-        new(Shape, _predicate, _orders, _skip, _take, Fetches, rowLock);
+        new(Shape, _predicate, _orders, _skip, _take, Fetches, rowLock, ReadOnly);
+
+    /// <summary>Replaces the mode the criteria reads its entities in. The count reads no entity.</summary>
+    internal CriteriaDefinition<TEntity> SetReadOnly(bool readOnly) =>
+        new(Shape, _predicate, _orders, _skip, _take, Fetches, RowLock, readOnly);
 
     internal string Render(CriteriaRenderContext context, CriteriaCommandShape shape) =>
         shape.Render(context, _predicate);
