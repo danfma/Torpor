@@ -1,5 +1,4 @@
 using Torpor.Generators.Contexts;
-using Torpor.Generators.Contexts.Binding;
 using Torpor.Generators.Contexts.Queries;
 using Torpor.Generators.Emission;
 
@@ -10,7 +9,7 @@ internal sealed record ProbeQueryPlan : QueryPlan
     public override void Write(
         CodeWriter code,
         QueryMethod method,
-        BoundRepository repository,
+        QueryTarget target,
         string name,
         string modifiers
     ) =>

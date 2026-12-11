@@ -1,6 +1,6 @@
 using Microsoft.CodeAnalysis;
 
-namespace Torpor.Generators.Contexts.Binding;
+namespace Torpor.Generators.Contexts;
 
 /// <summary>The diagnostics of a session context (ADR-0023, Decision 13).</summary>
 internal static class ContextDiagnostics
@@ -55,7 +55,7 @@ internal static class ContextDiagnostics
     public static readonly DiagnosticDescriptor NotARepositoryQuery = new(
         "TORP0077",
         "The method cannot be a repository query",
-        "'{0}' cannot be a repository query: {1}; a repository query is a partial instance method whose value parameters are equality filters by name, with at most one CancellationToken; write anything else by hand over Query()",
+        "'{0}' cannot be a repository query: {1}; a repository query is a partial instance method with value parameters, at most one CancellationToken, and one of: no attribute (equality filters by parameter name) or [Sql]; write anything else by hand over Query()",
         Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true
@@ -82,7 +82,7 @@ internal static class ContextDiagnostics
     public static readonly DiagnosticDescriptor ParameterMatchesNoMember = new(
         "TORP0080",
         "The parameter matches no mapped member, or not exactly one",
-        "Parameter '{0}' of '{1}' {2}, so it cannot be an equality filter; the members are: {3}; write anything else by hand over Query()",
+        "Parameter '{0}' of '{1}' {2}, so it cannot be an equality filter; the members are: {3}; use [Sql] for anything else, or write it by hand over Query()",
         Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true
@@ -101,6 +101,60 @@ internal static class ContextDiagnostics
         "TORP0082",
         "The member cannot be compared",
         "{0}: '{1}' cannot be compared: {2}",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor MalformedSqlPlaceholder = new(
+        "TORP0083",
+        "The SQL placeholder is malformed",
+        "SQL: {0}",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor UnknownSqlEntity = new(
+        "TORP0084",
+        "The SQL placeholder names no mapped entity or alias",
+        "SQL placeholder '{0}' {1}; entities: {2}; aliases registered with {{Entity alias}}: {3}",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor UnknownMappedMember = new(
+        "TORP0085",
+        "The entity has no such mapped member",
+        "{0}: '{1}' has no mapped member '{2}'; the members are: {3}",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor UnknownSqlParameter = new(
+        "TORP0086",
+        "The SQL names a parameter the method does not have",
+        "SQL: ':{0}' is not a parameter of '{1}'; the parameters are: {2}; a cast is written '::', and a ':' that is not a parameter is followed by a space",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor ParameterNotUsed = new(
+        "TORP0087",
+        "The parameter is not used by the query",
+        "Parameter '{0}' of '{1}' is not used by its query",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor ParameterCannotBeBound = new(
+        "TORP0088",
+        "The parameter is a type SQL cannot bind",
+        "Parameter '{0}' is '{1}', a mapped {2}, which SQL cannot bind; pass its identifier or one of its members",
         Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true

@@ -3,7 +3,6 @@ using System.Threading;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Torpor.Generators.Contexts;
-using Torpor.Generators.Contexts.Binding;
 using Torpor.Generators.Contexts.Queries;
 using Torpor.Generators.Contexts.Queries.Signatures;
 
@@ -31,8 +30,13 @@ internal sealed record ProbeQueryKind(
             )
             : IsAccepted;
 
-    public QueryMethod Read(IMethodSymbol method, MethodDeclarationSyntax syntax) =>
-        new SignatureQueryKind().Read(method, syntax) with
+    public QueryMethod Read(
+        IMethodSymbol method,
+        MethodDeclarationSyntax syntax,
+        Compilation compilation,
+        CancellationToken cancellation
+    ) =>
+        new SignatureQueryKind().Read(method, syntax, compilation, cancellation) with
         {
             Kind = Key,
         };

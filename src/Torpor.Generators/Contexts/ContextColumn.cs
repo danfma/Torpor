@@ -1,11 +1,21 @@
 namespace Torpor.Generators.Contexts;
 
 /// <summary>
-/// One member of an entity's <c>&lt;Stem&gt;Columns</c>: its name there (<c>Status</c>,
-/// <c>CustomerId</c>, <c>TotalAmount</c>), the type its values have, as generated code names it,
-/// and whether it can be compared: a database-generated version has no descriptor (ADR-0016).
+/// One physical column of an entity, as the generated <c>&lt;Stem&gt;Columns</c> names it:
+/// its name there (<c>Status</c>, <c>CustomerId</c>, <c>TotalAmount</c>), the type its values
+/// have, as generated code names it, whether it can be compared (a database-generated version has
+/// no descriptor, ADR-0016) and its ordinal in the entity's shape. A field of a component also
+/// says the member that holds the component and its own name in it (<c>Total</c> and
+/// <c>Amount</c>), which is how a query writes its path.
 /// </summary>
-internal sealed record ContextColumn(string Name, string ValueType, bool IsComparable)
+internal sealed record ContextColumn(
+    string Name,
+    string ValueType,
+    bool IsComparable,
+    int Ordinal = 0,
+    string? ComponentMember = null,
+    string? ComponentField = null
+)
 {
     private const string GlobalPrefix = "global::";
 
@@ -14,4 +24,7 @@ internal sealed record ContextColumn(string Name, string ValueType, bool IsCompa
 
     /// <summary>The compared type as messages name it: <c>Shop.OrderStatus</c>, <c>decimal</c>.</summary>
     public string ComparedTypeDisplay => ComparedType.Replace(GlobalPrefix, "");
+
+    /// <summary>The member path a query writes for the column: <c>Status</c>, or <c>Total.Amount</c> for a field of a component.</summary>
+    public string Path => ComponentMember is null ? Name : $"{ComponentMember}.{ComponentField}";
 }

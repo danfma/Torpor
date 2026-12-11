@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using System.Linq;
-using Torpor.Generators.Contexts.Binding;
 using Torpor.Generators.Emission;
 
 namespace Torpor.Generators.Contexts.Queries.Signatures;
@@ -12,7 +11,7 @@ internal static class SignatureQueryEmitter
         CodeWriter code,
         QueryMethod method,
         SignatureQuery plan,
-        BoundRepository repository,
+        QueryTarget target,
         string name,
         string modifiers
     )
@@ -20,23 +19,19 @@ internal static class SignatureQueryEmitter
         var isAwaited = plan.Shape is ReturnShape.Single or ReturnShape.Exists;
 
         code.Line($"{modifiers}{(isAwaited ? "async " : "")}partial {method.Signature} =>");
-        code.Lines(BodyOf(plan, repository, name).Select(line => "    " + line));
+        code.Lines(BodyOf(plan, target, name).Select(line => "    " + line));
     }
 
-    private static IEnumerable<string> BodyOf(
-        SignatureQuery plan,
-        BoundRepository repository,
-        string name
-    )
+    private static IEnumerable<string> BodyOf(SignatureQuery plan, QueryTarget target, string name)
     {
-        var entity = repository.Entity;
+        var entity = target.Entity;
 
         var filters = plan.Filters.Select(filter =>
             $".Where({entity.ColumnsType}.{filter.Column}.Eq(@{filter.Parameter}))"
         );
 
         var criteria =
-            $"this.{repository.SessionField}.Query<{entity.Type}>()" + string.Concat(filters);
+            $"this.{target.SessionField}.Query<{entity.Type}>()" + string.Concat(filters);
 
         var token = plan.CancellationToken is { } parameter ? "@" + parameter : "";
 

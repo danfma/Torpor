@@ -1,7 +1,7 @@
 using System.Collections.Generic;
 using System.Linq;
 
-namespace Torpor.Generators.Contexts.Binding;
+namespace Torpor.Generators.Contexts.Queries;
 
 /// <summary>
 /// A member every repository gets, which forwards to the session member of the same name

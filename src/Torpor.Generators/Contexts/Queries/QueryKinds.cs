@@ -4,7 +4,6 @@ using System.Linq;
 using System.Threading;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
-using Torpor.Generators.Contexts.Binding;
 using Torpor.Generators.Pipeline;
 
 namespace Torpor.Generators.Contexts.Queries;
