@@ -23,10 +23,12 @@ Enum columns work without a converter: an integer by default, text by name or a 
 enum on request, with a naming policy and the `CHECK` constraint and `CREATE TYPE` text for your
 migrations (`factory.EnumDdl()`, ADR-0021).
 
-Every statement can be logged through `Microsoft.Extensions.Logging` (text, duration, rows, session
-and transaction; parameter values masked unless you opt in), traced with one OpenTelemetry-style
-`Activity` per statement and per flush, and counted with `Meter` instruments, at no cost when nothing
-listens (ADR-0028, spec §4.4).
+Every statement a session sends (transaction control and tenant route verification aside) can be
+logged through `Microsoft.Extensions.Logging` (text, duration, rows, session and transaction;
+parameter values masked unless you opt in), traced with one OpenTelemetry-style `Activity` per
+statement and per flush, and counted with `Meter` instruments, at no cost when nothing listens
+(ADR-0028, spec §4.4). Subscribe with a filter (`AddSource("Torpor")`): a listener of every source
+turns tracing on.
 
 A session can also run over a connection and a transaction the application owns
 (`factory.WithOptions().Connection(c).Transaction(t).OpenSession()`, ADR-0018): Torpor never commits

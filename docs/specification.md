@@ -304,23 +304,31 @@ var factory = SessionFactory.Create(provider, OrderingMappings.AddTo, TenantIsol
 - **Logging** through `Microsoft.Extensions.Logging`, category `Torpor.Statements`, with
   source-generated (AOT-safe) events: each executed statement at `Debug` (event 1001; a batch's
   statements 1003) with its text, duration, rows, session id and transaction id (`0` outside a
-  transaction); a failed statement or batch at `Error` (1002, 1004) with the exception. Parameters
-  are masked (`$1=?`) unless `LogParameterValues` is set. With `Torpor.Hosting`, `AddTorpor` passes
+  transaction); a statement or batch the driver failed at `Error` (1002, 1004) with the exception;
+  a cancelled one at `Debug` (1005). What Torpor raises after a statement succeeded (no unique row, a
+  hydration error, a stale row) leaves it logged as executed. Parameters are masked (`$1=?`) unless
+  `LogParameterValues` is set. Masking covers what Torpor writes; the exception object of an `Error`
+  event is the application's logging configuration to filter, and a span's status description holds
+  the database's message only with `TraceStatementText`. A logger or listener that throws never
+  changes a statement's outcome. With `Torpor.Hosting`, `AddTorpor` passes
   the container's `ILoggerFactory`, and `TorporOptions.LogParameterValues` and
   `TraceStatementText` carry the opt-ins.
 - **Tracing:** the `Torpor` `ActivitySource` starts one `Client` activity per statement (span name
   `SELECT`, `INSERT`, …, or `BATCH INSERT`; tags `db.system.name`, `db.operation.name`,
   `db.operation.batch.size`, `db.namespace`, `db.response.returned_rows`, `torpor.rows_affected`,
-  `error.type`; `db.query.text` only with `TraceStatementText`) and one `torpor.flush` activity per
-  flush that sends a statement, the parent of its statements.
+  `error.type` and `db.response.status_code` (the SQLSTATE); `db.query.text` only with
+  `TraceStatementText`) and one `torpor.flush` activity per flush that sends a statement, the parent
+  of its statements. Subscribing to Npgsql's source as well gives two client spans per statement,
+  and Npgsql's carries the text by default (ADR-0028, Decision 5).
 - **Metrics:** the `Torpor` `Meter` records `torpor.flush.statements` and
   `torpor.flush.tracked_entities` per flush that sends a statement, and counts
   `torpor.stale_object.failures` by entity type.
 - **Cost when off** (no logger at `Debug`, no listener): a check per statement and per flush, no
   allocation, pinned by `tests/Torpor.Allocations.Tests`. A listener that subscribes to every
-  activity source (TUnit's HTML reporter is one) turns tracing on.
+  activity source (TUnit's HTML reporter is one) turns tracing on: give it a `ShouldListenTo` filter.
 - The core references `Microsoft.Extensions.Logging.Abstractions` (Npgsql already does).
-  Transactions (`BEGIN`, `COMMIT`, `ROLLBACK`) are not observed yet.
+  Transactions (`BEGIN`, `COMMIT`, `ROLLBACK`) and the tenant schema verification of
+  `Torpor.Npgsql` are not observed.
 
 ---
 
