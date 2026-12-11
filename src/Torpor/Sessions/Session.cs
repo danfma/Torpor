@@ -421,6 +421,14 @@ internal sealed class Session
         tracker.Delete(entity);
     }
 
+    public bool Contains<TEntity>(TEntity entity)
+        where TEntity : class => throw new NotImplementedException();
+
+    public void Evict<TEntity>(TEntity entity)
+        where TEntity : class => throw new NotImplementedException();
+
+    public void Clear() => throw new NotImplementedException();
+
     public void Flush()
     {
         ThrowIfUnusable();
