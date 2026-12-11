@@ -1,3 +1,4 @@
+using System.Linq;
 using Torpor.Generators.Emission;
 using Torpor.Layout;
 using static Torpor.Generators.Mapping.GeneratedCodeNames;
@@ -34,7 +35,7 @@ internal sealed class CollectionMemberWriter(CollectionMap collection, EntityMap
 
     public string Edge() =>
         $"new {TorporRuntime.OneToManyEdge}(typeof({Child}), "
-        + $"{GeneratedSyntax.Literal(collection.ForeignKeyColumn!)}, "
+        + $"{ForeignKeyExpression()}, "
         + $"({TorporRuntime.Cascade}){collection.Cascade}, "
         + $"{GeneratedSyntax.Literal(collection.FieldName)}, "
         + (
@@ -46,6 +47,11 @@ internal sealed class CollectionMemberWriter(CollectionMap collection, EntityMap
         + (collection.IsKeyOwning ? ", OwnsKey: true" : "")
         + (collection.OptimisticLock ? "" : ", OptimisticLock: false")
         + ")";
+
+    private string ForeignKeyExpression() =>
+        collection.ForeignKeyColumns.Count > 1
+            ? $"{TorporRuntime.KeyColumns}.Of({string.Join(", ", collection.ForeignKeyColumns.Select(GeneratedSyntax.Literal))})"
+            : GeneratedSyntax.Literal(collection.ForeignKeyColumns[0]);
 
     private string LoaderName => $"collection{Index}";
 

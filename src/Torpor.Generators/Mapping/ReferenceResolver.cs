@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using Torpor.Generators.Mapping.Reading;
 using Torpor.Generators.Pipeline;
@@ -117,6 +118,23 @@ internal static class ReferenceResolver
             return null;
         }
 
+        var columnCount = reference.IsComposite ? reference.KeyColumns.Count : 1;
+
+        if (columnCount != target.IdColumns.Count)
+        {
+            Report(
+                diagnostics,
+                MappingDiagnostics.KeyColumnCountMismatch,
+                reference,
+                member.FieldName,
+                columnCount.ToString(CultureInfo.InvariantCulture),
+                reference.TargetDisplay,
+                target.IdColumns.Count.ToString(CultureInfo.InvariantCulture)
+            );
+
+            return null;
+        }
+
         if (map.Tenant is null && target.IsTenantScoped)
         {
             Report(
@@ -144,6 +162,11 @@ internal static class ReferenceResolver
             return null;
         }
 
+        if (reference.IsComposite)
+        {
+            return CompositeResolved(member, map, target, diagnostics);
+        }
+
         return member with
         {
             Columns = EquatableArray.From([KeyColumn(member, target)]),
@@ -151,6 +174,82 @@ internal static class ReferenceResolver
             {
                 TargetId = target.IdAccessor,
                 TargetTenant = target.Tenant,
+            },
+        };
+    }
+
+    /// <summary>
+    /// A reference to a composite key (ADR-0026, Decision 3): each leaf of the target's key gives its
+    /// type, converter and getter to the column at its position. A column another member of the entity
+    /// maps is shared: its type must be the leaf's (TORP0106), and the reference keeps only its own
+    /// columns as physical ones. <see langword="null"/> when it is reported.
+    /// </summary>
+    private static MemberMap? CompositeResolved(
+        MemberMap member,
+        EntityMap map,
+        ReferenceTarget target,
+        List<PipelineDiagnostic> diagnostics
+    )
+    {
+        var reference = member.Reference!;
+        var own = new HashSet<string>(member.Columns.Select(column => column.ColumnName));
+
+        var mapped = map
+            .Members.Where(other => !other.IsReference && !other.IsTenant)
+            .SelectMany(other => other.Columns)
+            .ToList();
+
+        var leaves = new List<ReferenceLeaf>();
+
+        for (var position = 0; position < target.IdColumns.Count; position++)
+        {
+            var leaf = target.IdColumns[position];
+            var name = reference.KeyColumns[position];
+            var isShared = !own.Contains(name);
+
+            if (isShared && mapped.First(column => column.ColumnName == name) is { } other)
+            {
+                if (other.ProviderType != leaf.ProviderType)
+                {
+                    Report(
+                        diagnostics,
+                        MappingDiagnostics.SharedColumnTypeMismatch,
+                        reference,
+                        name,
+                        member.FieldName,
+                        other.ProviderType,
+                        leaf.ProviderType
+                    );
+
+                    return null;
+                }
+            }
+
+            leaves.Add(
+                new ReferenceLeaf(
+                    leaf.Name,
+                    leaf with
+                    {
+                        ColumnName = name,
+                        NullHandling = reference.IsNullable
+                            ? NullHandling.ReadAsNull
+                            : NullHandling.None,
+                    },
+                    isShared
+                )
+            );
+        }
+
+        return member with
+        {
+            Columns = EquatableArray.From(
+                leaves.Where(leaf => !leaf.IsShared).Select(leaf => leaf.Column)
+            ),
+            Reference = reference with
+            {
+                TargetId = target.IdAccessor,
+                TargetTenant = target.Tenant,
+                Leaves = EquatableArray.From(leaves),
             },
         };
     }
@@ -231,7 +330,7 @@ internal static class ReferenceResolver
 
         return collection with
         {
-            InverseColumn = inverse.ColumnName,
+            InverseColumns = inverse.ColumnNames,
             BackReferenceType = inverse.LazyRefType,
         };
     }
@@ -250,30 +349,27 @@ internal static class ReferenceResolver
         List<PipelineDiagnostic> diagnostics
     )
     {
-        var key = collection.KeyColumn!;
-
-        // Ignoring case, unlike the neighbouring comparisons: a key that differs from a column only in
-        // case is TORP0026's, because query results are matched ignoring case.
-        if (
-            child.ColumnNames.FirstOrDefault(name =>
-                string.Equals(name, key, StringComparison.OrdinalIgnoreCase)
-            ) is
-            { } clash
-        )
+        if (collection.KeyColumns.Count != map.Identity.Columns.Count)
         {
             diagnostics.Add(
-                clash == key
-                    ? PipelineDiagnostic.OfSpan(
-                        MappingDiagnostics.DuplicateColumn,
-                        collection.Call,
-                        EquatableArray.From([key])
-                    )
-                    : PipelineDiagnostic.OfSpan(
-                        MappingDiagnostics.ColumnsDifferOnlyInCase,
-                        collection.Call,
-                        EquatableArray.From([$"'{clash}', '{key}'"])
-                    )
+                PipelineDiagnostic.OfSpan(
+                    MappingDiagnostics.KeyColumnCountMismatch,
+                    collection.Call,
+                    EquatableArray.From([
+                        collection.FieldName,
+                        collection.KeyColumns.Count.ToString(CultureInfo.InvariantCulture),
+                        map.EntityDisplayName,
+                        map.Identity.Columns.Count.ToString(CultureInfo.InvariantCulture),
+                    ])
+                )
             );
+
+            return null;
+        }
+
+        if (KeyClash(collection, child) is { } clash)
+        {
+            diagnostics.Add(clash);
 
             return null;
         }
@@ -309,6 +405,60 @@ internal static class ReferenceResolver
         }
 
         return collection;
+    }
+
+    /// <summary>
+    /// The refusal of a key-owning collection whose key column is a column of the child (ADR-0019), or
+    /// <see langword="null"/>. The comparison ignores case, unlike the neighbouring ones: a key that
+    /// differs from a column only in case is TORP0026's, because query results are matched ignoring
+    /// case. A composite key (ADR-0026, Decision 4) may share some of its columns with the child, which
+    /// writes them; it is refused only when every column is shared, as nothing would be left to write.
+    /// </summary>
+    private static PipelineDiagnostic? KeyClash(CollectionMap collection, ReferenceTarget child)
+    {
+        var keys = collection.KeyColumns;
+        var composite = keys.Count > 1;
+        var exact = 0;
+
+        foreach (var key in keys)
+        {
+            var clash = child.ColumnNames.FirstOrDefault(name =>
+                string.Equals(name, key, StringComparison.OrdinalIgnoreCase)
+            );
+
+            if (clash is null)
+            {
+                continue;
+            }
+
+            if (clash != key)
+            {
+                return PipelineDiagnostic.OfSpan(
+                    MappingDiagnostics.ColumnsDifferOnlyInCase,
+                    collection.Call,
+                    EquatableArray.From([$"'{clash}', '{key}'"])
+                );
+            }
+
+            exact++;
+
+            if (!composite)
+            {
+                return PipelineDiagnostic.OfSpan(
+                    MappingDiagnostics.DuplicateColumn,
+                    collection.Call,
+                    EquatableArray.From([key])
+                );
+            }
+        }
+
+        return composite && exact == keys.Count
+            ? PipelineDiagnostic.OfSpan(
+                MappingDiagnostics.EveryKeyColumnShared,
+                collection.Call,
+                EquatableArray.From([collection.FieldName])
+            )
+            : null;
     }
 
     /// <summary>What makes a second member name the owner of the child's key, or <see langword="null"/>: a reference of the child to this entity, or another key-owning collection.</summary>

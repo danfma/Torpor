@@ -21,7 +21,8 @@ internal sealed class SessionCollectionLoader<TChild> : CollectionLoader<TChild>
     private readonly ICollectionOwnerKey _ownerKey;
     private readonly string _select;
     private readonly string _arraySelect;
-    private readonly string _foreignKeyColumn;
+    private readonly ICollectionOwnerKey _ownedKey;
+    private readonly KeyColumns _foreignKey;
     private readonly BatchSize _batchSize;
     private readonly CollectionFieldReader _field;
     private readonly ICollectionOwners? _owners;
@@ -43,14 +44,17 @@ internal sealed class SessionCollectionLoader<TChild> : CollectionLoader<TChild>
         _select = support.Selects[index];
         _arraySelect = support.ArraySelects[index];
         _ownerKey = support.OwnerKey;
-        _foreignKeyColumn = edge.ForeignKeyColumn;
+        _foreignKey = edge.ForeignKey;
+        _ownedKey = support.OwnedKeys[index] is { } owned
+            ? new PartialOwnerKey(_ownerKey, owned)
+            : _ownerKey;
         _batchSize = edge.BatchSize;
         _field = edge.Field;
         _owners = owners;
         _ownsKey = edge.OwnsKey;
     }
 
-    internal override ICollectionOwnerKey? OwnedKey => _ownsKey ? _ownerKey : null;
+    internal override ICollectionOwnerKey? OwnedKey => _ownsKey ? _ownedKey : null;
 
     internal override void LinkLoaded(IList<TChild> members, object owner)
     {
@@ -63,7 +67,7 @@ internal sealed class SessionCollectionLoader<TChild> : CollectionLoader<TChild>
 
         foreach (var member in members)
         {
-            if (!links.TryLinkOwner(member, owner, _ownerKey, out var linked))
+            if (!links.TryLinkOwner(member, owner, _ownedKey, out var linked))
             {
                 throw OwnerChangeRefusal.BelongsToAnotherOwner(
                     typeof(TChild).Name,
@@ -72,7 +76,7 @@ internal sealed class SessionCollectionLoader<TChild> : CollectionLoader<TChild>
                     Collection,
                     linked,
                     owner,
-                    _ownerKey
+                    _ownedKey
                 );
             }
         }
@@ -85,7 +89,7 @@ internal sealed class SessionCollectionLoader<TChild> : CollectionLoader<TChild>
             _source,
             this,
             _field,
-            new FetchSelects(_select, _arraySelect, _foreignKeyColumn, _ownerKey)
+            new FetchSelects(_select, _arraySelect, _foreignKey, _ownerKey)
         );
 
     internal override bool IsLoadedBy(object session) => ReferenceEquals(_source, session);
@@ -210,7 +214,7 @@ internal sealed class SessionCollectionLoader<TChild> : CollectionLoader<TChild>
     }
 
     private CollectionBatchRequest Request(object touched, Batch batch) =>
-        new(_arraySelect, _foreignKeyColumn, _ownerKey, touched, batch.Owners);
+        new(_arraySelect, _foreignKey, _ownerKey, touched, batch.Owners);
 
     /// <summary>Gives each other owner's bag its rows, empty when it has none, then the touched owner its own.</summary>
     private List<TChild> Distribute(List<TChild>[] rows, Batch batch)

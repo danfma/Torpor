@@ -1105,7 +1105,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
 
     private InvalidOperationException UnownedChild(int index, OwnerKeyEdge edge) =>
         new(
-            $"'{typeof(TEntity).Name}' with identifier '{_entries.IdAt(index)}' is a child of the collection {edge.Owner}.{edge.Collection}, which owns its NOT NULL key '{edge.Column}', but it is in no {edge.Owner}'s collection: add it to its owner's collection."
+            $"'{typeof(TEntity).Name}' with identifier '{_entries.IdAt(index)}' is a child of the collection {edge.Owner}.{edge.Collection}, which owns its NOT NULL key {edge.Columns}, but it is in no {edge.Owner}'s collection: add it to its owner's collection."
         );
 
     private bool TryFindTracked(TEntity entity, out int index) =>

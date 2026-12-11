@@ -2,6 +2,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Torpor.Generators.Contexts;
 using Torpor.Generators.Mapping;
+using Torpor.Generators.Pipeline;
 using RuntimeCascade = global::Torpor.Mapping.Cascade;
 
 namespace Torpor.Generators.Tests.Contexts;
@@ -59,6 +60,6 @@ public sealed class ChildCollectionTests
             keyColumn is null ? "_order" : null,
             (int)cascade,
             null,
-            KeyColumn: keyColumn
+            KeyColumns: keyColumn is null ? default : EquatableArray.From([keyColumn])
         );
 }

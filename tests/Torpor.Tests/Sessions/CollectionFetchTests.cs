@@ -28,7 +28,7 @@ public sealed class CollectionFetchTests
             new NoLoaderSession(),
             loader,
             CollectionFieldReader.For<Parent, Child>(static owner => owner.Children),
-            new FetchSelects("scalar", "array", "parent_id", new OwnerKey())
+            new FetchSelects("scalar", "array", KeyColumns.Of("parent_id"), new OwnerKey())
         );
 
         if (asynchronous)

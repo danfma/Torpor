@@ -84,3 +84,7 @@ TORP0100 | Torpor.Context | Error | The member cannot replace a public instance 
 TORP0101 | Torpor.Mapping | Error | The OneToMany OptimisticLock is not a constant
 TORP0102 | Torpor.Mapping | Error | Invalid component identifier
 TORP0103 | Torpor.Mapping | Error | Nullable component identifier leaf
+TORP0104 | Torpor.Mapping | Error | Key column count differs from the key's leaves
+TORP0105 | Torpor.Mapping | Error | Invalid composite column list
+TORP0106 | Torpor.Mapping | Error | Shared key column has another type than the key's leaf
+TORP0107 | Torpor.Mapping | Error | Every key column is shared

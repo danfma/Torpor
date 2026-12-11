@@ -19,15 +19,26 @@ namespace Torpor.Sessions.Loading;
 internal sealed class KeyCollector : IParameterBinder
 {
     private readonly IParameterBinder _binder;
+    private readonly CompositeKeyBatch? _composite;
 
     private KeyBatch? _batch;
     private int _valuesOfKey;
 
-    public KeyCollector(IParameterBinder binder)
+    /// <summary>Creates a collector of keys with <paramref name="width"/> columns.</summary>
+    /// <param name="binder">The binder of the driver that binds the arrays.</param>
+    /// <param name="width">The number of values each key binds: one for an ordinary key, one per leaf for a composite one (ADR-0026).</param>
+    public KeyCollector(IParameterBinder binder, int width = 1)
     {
         ArgumentNullException.ThrowIfNull(binder);
+        ArgumentOutOfRangeException.ThrowIfLessThan(width, 1);
 
         _binder = binder;
+
+        if (width > 1)
+        {
+            _composite = new CompositeKeyBatch(width);
+            _batch = _composite;
+        }
     }
 
     /// <summary>Gets the empty collection a <see cref="ParameterSink"/> over this collector holds.</summary>
@@ -50,6 +61,13 @@ internal sealed class KeyCollector : IParameterBinder
     /// <exception cref="InvalidOperationException">The key bound no value or more than one.</exception>
     public void EndKey()
     {
+        if (_composite is { } composite)
+        {
+            composite.EndKey();
+
+            return;
+        }
+
         var values = _valuesOfKey;
 
         _valuesOfKey = 0;
@@ -86,6 +104,13 @@ internal sealed class KeyCollector : IParameterBinder
     public void Add<T>(DbParameterCollection parameters, T value)
         where T : notnull
     {
+        if (_composite is { } composite)
+        {
+            composite.Add(value);
+
+            return;
+        }
+
         _valuesOfKey++;
 
         _batch ??= new KeyBatch<T>();
@@ -98,7 +123,14 @@ internal sealed class KeyCollector : IParameterBinder
 
     /// <inheritdoc />
     public void AddNull<T>(DbParameterCollection parameters)
-        where T : notnull => throw SingleColumn();
+        where T : notnull =>
+        throw (
+            _composite is null
+                ? SingleColumn()
+                : new InvalidOperationException(
+                    "A key of a batch load needs a value in every column."
+                )
+        );
 
     /// <inheritdoc />
     public void AddArray<T>(DbParameterCollection parameters, T[] values)

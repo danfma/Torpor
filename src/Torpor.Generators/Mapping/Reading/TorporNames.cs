@@ -46,6 +46,9 @@ internal static class TorporNames
 
     public const string Column = "Column";
 
+    /// <summary>The composite spelling of <c>Column</c>, for a reference to a composite key (ADR-0026).</summary>
+    public const string Columns = "Columns";
+
     public const string ConvertedBy = "ConvertedBy";
 
     public const string DeclaredOn = "DeclaredOn";

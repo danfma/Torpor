@@ -155,7 +155,9 @@ public sealed class CollectionEdgesTests
         var keys = CollectionEdges.Of(catalog.Models).OwnerKeys;
 
         await Assert.That(keys.Count(key => key is not null)).IsEqualTo(1);
-        await Assert.That(keys.Single(key => key is not null)!.Column).IsEqualTo("silo_id");
+        await Assert
+            .That(keys.Single(key => key is not null)!.Columns.ToString())
+            .IsEqualTo("'silo_id'");
     }
 
     [Test]
@@ -238,7 +240,7 @@ public sealed class CollectionEdgesTests
         where TChild : class =>
         new(
             typeof(TChild),
-            column,
+            KeyColumns.Of(column),
             Cascade.All | Cascade.DeleteOrphans,
             name,
             BatchSize.One,

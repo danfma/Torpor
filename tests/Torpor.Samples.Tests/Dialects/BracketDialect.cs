@@ -51,6 +51,9 @@ internal sealed class BracketDialect : ISqlDialect
     public void Write(InArrayPredicate expression, SqlTextWriter writer) =>
         Torpor.Sql.Dialects.PostgreSqlDialect.Instance.Write(expression, writer);
 
+    public void Write(InKeysPredicate expression, SqlTextWriter writer) =>
+        Torpor.Sql.Dialects.PostgreSqlDialect.Instance.Write(expression, writer);
+
     public void Write(AscendingOrder expression, SqlTextWriter writer) =>
         Torpor.Sql.Dialects.PostgreSqlDialect.Instance.Write(expression, writer);
 

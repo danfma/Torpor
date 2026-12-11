@@ -195,15 +195,11 @@ internal sealed class CompiledCatalog
                 // all is not checked here.
                 if (
                     owner.Shape.IsTenantScoped
-                    && string.Equals(
-                        edge.Column,
-                        owner.Shape.ColumnAt(owner.Shape.TenantOrdinal),
-                        StringComparison.Ordinal
-                    )
+                    && edge.Columns.Contains(owner.Shape.ColumnAt(owner.Shape.TenantOrdinal))
                 )
                 {
                     throw new InvalidOperationException(
-                        $"Association of '{owner.EntityName}' cannot use column '{edge.Column}' as both tenant ownership and foreign key."
+                        $"Association of '{owner.EntityName}' cannot use column '{owner.Shape.ColumnAt(owner.Shape.TenantOrdinal)}' as both tenant ownership and foreign key."
                     );
                 }
 

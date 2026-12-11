@@ -103,6 +103,7 @@ internal sealed record EntityMap(
             EntityDisplayName,
             IdIdentity,
             Identity.Columns[0],
+            Identity.Columns,
             new TargetIdAccessor(Identity.DeclaringType, Identity.FieldName, Identity.FieldType),
             EquatableArray.From(References.Select(member => member.Reference!.TargetIdentity)),
             EquatableArray.From(
@@ -110,7 +111,10 @@ internal sealed record EntityMap(
                     member.FieldName,
                     member.Reference!.TargetIdentity,
                     member.Columns[0].ColumnName,
-                    member.Reference.LazyRefType
+                    member.Reference.LazyRefType,
+                    member.Reference.IsComposite
+                        ? member.Reference.KeyColumns
+                        : EquatableArray.From([member.Columns[0].ColumnName])
                 ))
             ),
             Tenant is not null,
@@ -277,7 +281,9 @@ internal sealed record MemberMap(
 
     /// <summary>The descriptor name, based on the mapped field rather than its SQL column.</summary>
     public string CriteriaNameOf(MappedColumn column) =>
-        IsComponent ? AccessorOf(column) : Name + (IsReference ? "Id" : "");
+        IsComponent || Reference is { IsComposite: true }
+            ? AccessorOf(column)
+            : Name + (IsReference ? "Id" : "");
 
     /// <summary>How a component field is named in <c>Verify()</c> messages.</summary>
     public string DescriptionOf(MappedColumn column) => $"{FieldTypeDisplay}.{column.Description}";
@@ -305,8 +311,21 @@ internal sealed record ReferenceMap(
     string LazyRefDefinition,
     SourceSpan? Call,
     TargetIdAccessor? TargetId = null,
-    MemberMap? TargetTenant = null
-);
+    MemberMap? TargetTenant = null,
+    EquatableArray<string> KeyColumns = default,
+    EquatableArray<ReferenceLeaf> Leaves = default
+)
+{
+    /// <summary>Whether the reference names several foreign key columns, one per leaf of a composite key (ADR-0026).</summary>
+    public bool IsComposite => KeyColumns.Count > 1;
+}
+
+/// <summary>
+/// One leaf of a composite reference's key (ADR-0026): the target's leaf name, the column that holds
+/// it, typed as the target's leaf, and whether another member of the entity writes that column
+/// (shared), so the reference only reads it.
+/// </summary>
+internal sealed record ReferenceLeaf(string Name, MappedColumn Column, bool IsShared);
 
 /// <summary>
 /// Where the identifier of a target entity lives, so another persistence can read it through an
@@ -325,6 +344,7 @@ internal sealed record ReferenceTarget(
     string Display,
     string IdIdentity,
     MappedColumn IdColumn,
+    EquatableArray<MappedColumn> IdColumns,
     TargetIdAccessor IdAccessor,
     EquatableArray<string> References,
     EquatableArray<BackReferenceTarget> BackReferences,
@@ -343,7 +363,8 @@ internal sealed record BackReferenceTarget(
     string FieldName,
     string TargetIdentity,
     string ColumnName,
-    string LazyRefType
+    string LazyRefType,
+    EquatableArray<string> ColumnNames = default
 );
 
 /// <summary>
@@ -351,7 +372,7 @@ internal sealed record BackReferenceTarget(
 /// and the child's field named by <c>Inverse</c>, and the cascade as the integer of the flags.
 /// <see cref="Index"/> is the position among the mapping's collections in declaration order, the one
 /// place that order lives (edge, loader and cascade call all follow it). The resolver completes
-/// <see cref="InverseColumn"/> and <see cref="BackReferenceType"/> from the child's mapping.
+/// <see cref="InverseColumns"/> and <see cref="BackReferenceType"/> from the child's mapping.
 /// </summary>
 internal sealed record CollectionMap(
     int Index,
@@ -364,15 +385,15 @@ internal sealed record CollectionMap(
     int Cascade,
     SourceSpan? Call,
     int BatchSize = 1,
-    string? InverseColumn = null,
+    EquatableArray<string> InverseColumns = default,
     string? BackReferenceType = null,
     bool ChildIsPublic = true,
-    string? KeyColumn = null,
+    EquatableArray<string> KeyColumns = default,
     bool OptimisticLock = true
 )
 {
-    /// <summary>Whether the collection owns the key column (<c>.Key</c>, ADR-0019) instead of the child's <c>ManyToOne</c> (<c>.Inverse</c>).</summary>
-    public bool IsKeyOwning => KeyColumn is not null;
+    /// <summary>Whether the collection owns the key columns (<c>.Key</c>, ADR-0019) instead of the child's <c>ManyToOne</c> (<c>.Inverse</c>).</summary>
+    public bool IsKeyOwning => KeyColumns.Count > 0;
 
     /// <summary>
     /// Whether the collection owns its children: its cascade saves them with their owner, deletes
@@ -381,8 +402,8 @@ internal sealed record CollectionMap(
     /// </summary>
     public bool OwnsItsChildren => (Cascade & CascadeFlags.Owning) == CascadeFlags.Owning;
 
-    /// <summary>The child's column that holds the owner's key: the one declared by <c>.Key</c>, or the inverse reference's.</summary>
-    public string? ForeignKeyColumn => KeyColumn ?? InverseColumn;
+    /// <summary>The child's columns that hold the owner's key, in key order: the ones declared by <c>.Key</c>, or the inverse reference's.</summary>
+    public EquatableArray<string> ForeignKeyColumns => IsKeyOwning ? KeyColumns : InverseColumns;
 
     /// <summary>The accessors of a collection: its field, the child's key field and the reader of that key.</summary>
     public IEnumerable<string> AccessorNames =>

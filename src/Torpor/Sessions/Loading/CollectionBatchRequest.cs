@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Torpor.Sessions.Associations;
 using Torpor.Sessions.Collections;
 
 namespace Torpor.Sessions.Loading;
@@ -13,14 +14,14 @@ namespace Torpor.Sessions.Loading;
 /// fetches, which may have only one owner; lazy batches always have candidates.
 /// </remarks>
 /// <param name="Select">The select by an array of owner keys.</param>
-/// <param name="ForeignKeyColumn">The child's column that holds the owner's key, read back from every row.</param>
+/// <param name="ForeignKey">The child's columns that hold the owner's key, read back from every row.</param>
 /// <param name="OwnerKey">The owner's key, as its persistence binds it.</param>
 /// <param name="Touched">The owner whose collection was read.</param>
 /// <param name="Candidates">The other owners, verified by the scan.</param>
 /// <param name="ScalarSelect">The scalar select for a fetch with one owner.</param>
 internal readonly record struct CollectionBatchRequest(
     string Select,
-    string ForeignKeyColumn,
+    KeyColumns ForeignKey,
     ICollectionOwnerKey OwnerKey,
     object Touched,
     List<object> Candidates,

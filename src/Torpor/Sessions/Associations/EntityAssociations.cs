@@ -56,7 +56,7 @@ public sealed class EntityAssociations
     {
         foreach (var edge in manyToOne)
         {
-            if (edge.Target is null || string.IsNullOrWhiteSpace(edge.Column))
+            if (edge.Target is null || edge.Columns is not { } columns || !columns.IsComplete())
             {
                 throw new ArgumentException(
                     "An association edge must name its target and the column that holds the key.",
@@ -67,7 +67,7 @@ public sealed class EntityAssociations
 
         foreach (var edge in oneToMany)
         {
-            if (edge.Child is null || string.IsNullOrWhiteSpace(edge.ForeignKeyColumn))
+            if (edge.Child is null || edge.ForeignKey is not { } key || !key.IsComplete())
             {
                 throw new ArgumentException(
                     "A collection edge must name its child and the child's foreign key column.",

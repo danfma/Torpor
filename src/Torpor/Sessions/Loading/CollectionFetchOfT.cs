@@ -106,7 +106,7 @@ internal sealed class CollectionFetch<TChild> : CollectionFetch
     private CollectionBatchRequest Request() =>
         new(
             _selects.Array,
-            _selects.ForeignKeyColumn,
+            _selects.ForeignKey,
             _selects.OwnerKey,
             _owners[0],
             _owners.GetRange(1, _owners.Count - 1),

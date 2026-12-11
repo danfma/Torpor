@@ -471,6 +471,42 @@ internal static class MappingDiagnostics
         isEnabledByDefault: true
     );
 
+    public static readonly DiagnosticDescriptor KeyColumnCountMismatch = new(
+        "TORP0104",
+        "Key column count differs from the key's leaves",
+        "'{0}' names {1} column(s) for a key of '{2}' that has {3} leaf(s); name one column per leaf",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor InvalidColumnList = new(
+        "TORP0105",
+        "Invalid composite column list",
+        "The columns of '{0}' must be one or more distinct non-empty compile-time string constants, written as arguments",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor SharedColumnTypeMismatch = new(
+        "TORP0106",
+        "Shared key column has another type than the key's leaf",
+        "The column '{0}' of '{1}' is shared with another member of the entity, but that member reads '{2}' and the key's leaf is '{3}'",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor EveryKeyColumnShared = new(
+        "TORP0107",
+        "Every key column is shared",
+        "Every column of '{0}' is mapped by another member, so it would write nothing; leave at least one column its own",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
     public static readonly DiagnosticDescriptor MultipleSchemas = new(
         "TORP0044",
         "More than one Schema",
