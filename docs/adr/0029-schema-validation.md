@@ -114,14 +114,14 @@ mismatch; an application whose `string?` member maps a `NOT NULL` column on purp
 reported and can make the member non-nullable. Nullability is compared for tables and
 partitioned tables only: PostgreSQL reports the columns of a view and of a materialized view as
 nullable, and the NOT NULL of a foreign table is neither enforced nor reliable (PostgreSQL does
-not enforce constraints on foreign tables), so a foreign table declared without it would
+not enforce constraints on foreign tables; coordinator decision, review round 1, 2026-12-11,
+Open item 11), so a foreign table declared without it would
 otherwise fail startup. A domain's NOT NULL counts as the column's own, at any depth of nested
 domains.
 
 The version column is a column like the others: a counter (`Version<int|long>`) must be
 `int4`/`int8` and `NOT NULL`; a generated version (`xmin`, ADR-0016) must be the system column of
-type `xid` (`oid` and `cid`, the other 32-bit identifiers Npgsql reads as `uint`, are accepted
-too), which the reader reports as a non-nullable column of every table.
+type `xid`, which the reader reports as a non-nullable column of every table.
 
 Enum check constraints: the comparison reads the values back from the constraint's definition
 as the database normalizes it (Decision 5). Flags constraints (`(col & ~mask) = 0`) are compared
@@ -158,9 +158,10 @@ order (`InvalidOperationException`).
   the entity's own key (`tenant_id`) is the key's column, described once. A key-owning collection's
   `ForeignKey` columns pair with the owner's key columns by position (`CompiledCatalog`'s
   expected tables: column *i* takes the definition of `owner.Shape.KeyOrdinals[i]`), and a column
-  the child maps itself keeps the child's own definition, nullability included. When the two
-  counts differ (a catalog the factory would refuse anyway) the owner-key columns are compared by
-  name only.
+  the child maps itself keeps the child's own definition, nullability included. Compiling the
+  catalog refuses a key-owning collection whose key has another number of columns than its
+  owner's (`CollectionEdges`, `InvalidOperationException`, the runtime guard of TORP0112), so the
+  pairing can rely on equal counts and treats a difference as a broken invariant.
 - **The default body.** Generated persistence always overrides `ColumnDefinitions`, so the
   `static virtual` default (an empty list) runs only for hand-written persistence in the core's
   JIT tests; it is not exercised under Native AOT.
@@ -235,9 +236,11 @@ nullability and for the unmapped-required rule). Types are compared by `pg_type.
 Tolerated equivalences, deliberately: `varchar(n)`, `bpchar(n)` and `text` all hold a `string`
 (the mapping declares no length, so Torpor cannot know the intended one); `numeric(p, s)` with
 any precision and scale holds a `decimal`; `timestamp` and `timestamptz` both hold a `DateTime`
-(Npgsql picks by `DateTime.Kind`, which a schema cannot check; a UTC `DateTime` written to a
-`timestamp` column is stored as is and read back without its kind, so it shifts if the
-application interprets it in the session's time zone). Integer widths are exact: an
+(Npgsql picks by `DateTime.Kind`, which a schema cannot check). The tolerance has a cost: Npgsql
+sends a UTC `DateTime` as `timestamptz`, and PostgreSQL's assignment cast to a `timestamp`
+column converts it through the session's `TimeZone`, so the value stored shifts on write unless
+that time zone is UTC (observed on PostgreSQL 18: with `America/Sao_Paulo`, `12:00+00` is stored
+as `09:00`). Integer widths are exact: an
 `int` member on an `int2` column reads but can overflow on write, and that is what a validation
 should catch. A `json` column is reported for a document: ADR-0027 stores and binds `jsonb`
 only, and a `json` column would keep the text unnormalized and unindexable as `jsonb`.
@@ -291,8 +294,9 @@ may run with another, which validation cannot see.
   factory and awaits `ValidateSchemaAsync(cancellationToken)` in `StartingAsync`, so the host
   fails to start with the `SchemaValidationException` listing every mismatch. It runs even when
   `ValidateMappingsOnStart` is false (resolving the factory compiles the mappings anyway).
-- **Order:** `StartingAsync` of the lifecycle validator runs before any hosted service's
-  `StartAsync`, so the schema must be migrated before the host starts: by a step outside the host,
+- **Order:** with the default sequential start (`HostOptions.ServicesStartConcurrently = false`),
+  `StartingAsync` of the lifecycle validator runs before any hosted service's `StartAsync`, so
+  the schema must be migrated before the host starts (the recommended way: before the host runs): by a step outside the host,
   or by an `IHostedLifecycleService` whose `StartingAsync` migrates and that is registered before
   `AddTorpor`. An application that migrates in an ordinary `IHostedService` fails startup with
   this option on.
@@ -354,15 +358,26 @@ Each behavioural test is written and observed failing before the implementation.
    search-path resolution, the owner-key column, an entity without definitions, and one test
    with mismatches in several tables that asserts **all** of them are reported in one
    exception, in a stable order. The PostgreSQL type rules and the check-constraint literal
-   reading are unit-tested on their own.
+   reading are unit-tested on their own. Round 1 added: a composite owner key paired by
+   position (`VaultKey(Guid, long)`, with a shared `tenant_id`), the enum constraints of a
+   relation that is no table, the faulted task of a refusal, the public contract of
+   `ColumnDefinition`, and the refusal of a key-owning collection whose key has another number of
+   columns than its owner's (`CollectionEdgesTests`).
 2. **Generator.** The emitted `ColumnDefinitions` for scalars, nullable value and reference
    members, converters, references, components, the counter and `xmin` versions, the tenant,
-   `jsonb` and every enum storage; compiled and run through the harness.
+   `jsonb` and every enum storage, a many-to-one key (a `Guid` and a converted identifier), a
+   component with a nullable field, a composite identifier with a reference sharing a key leaf,
+   and a key-owning child; compiled through the harness.
 3. **PostgreSQL scenarios** (`Torpor.Npgsql.Scenarios`, run under JIT by a `Container*` suite and
    under Native AOT by an `Environment*` suite): mappings covering every column kind validated
    against a matching schema (no exception), and against a deliberately broken schema (one
    exception carrying every expected mismatch); the tenant-route overload against two schema
-   routes, one matching and one broken; the refusals.
+   routes, one matching and one broken; the refusals. Round 1 added domain columns (a domain over
+   a domain, a NOT NULL domain, a NOT NULL domain with a default, an array of a domain) to the
+   matching schema and two NOT NULL-domain mismatches to the broken one (13 in all), and a
+   catalog-rules scenario: identity and stored generated columns, a view, a partitioned table,
+   mixed-case names, a component and a schema that does not exist. A foreign table is not covered
+   by a scenario: it needs a foreign-data wrapper in the test database.
 4. **Hosting.** The option off by default (the host starts against a broken schema, and no
    connection is opened), on (the host fails to start with the exception), and refused with
    database routing.
@@ -405,3 +420,5 @@ Each behavioural test is written and observed failing before the implementation.
 9. Not comparing keys, foreign keys and indexes (Decision 9).
 10. A `json` column reported for a document (Decision 5), and flags constraints compared by
     presence only (Decision 2).
+11. Foreign tables: their nullability is not compared (Decision 2; coordinator decision, review
+    round 1, 2026-12-11), since PostgreSQL does not enforce their NOT NULL.

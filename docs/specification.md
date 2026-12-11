@@ -404,12 +404,13 @@ await factory.ValidateSchemaAsync(tenant);    // TenantIsolation.Database: one t
   a tenant refuses, and the application validates each route it cares about.
 - With `Torpor.Hosting`, `TorporOptions.ValidateSchemaOnStart = true` (off by default) runs it when
   the host starts, so a mismatch fails startup; it is refused with database routing. It runs in the
-  `StartingAsync` of a lifecycle service, before any hosted service's `StartAsync`: migrate the
-  schema before the host starts (or in an `IHostedLifecycleService.StartingAsync` registered before
-  `AddTorpor`), never in an ordinary hosted service.
+  `StartingAsync` of a lifecycle service, which with the default sequential start
+  (`HostOptions.ServicesStartConcurrently = false`) comes before any hosted service's `StartAsync`:
+  migrate the schema before the host runs (or in an `IHostedLifecycleService.StartingAsync`
+  registered before `AddTorpor`), never in an ordinary hosted service.
 - A domain is compared through its final base type, and its NOT NULL and DEFAULT count as the
-  column's. Nullability is compared on tables only (not views, materialized views or foreign
-  tables).
+  column's. Nullability and enum check constraints are compared on tables only (not views,
+  materialized views or foreign tables).
 
 ---
 
