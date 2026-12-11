@@ -201,9 +201,7 @@ internal sealed class Session
 
         ThrowIfUnmapped<TEntity>();
 
-        throw new InvalidOperationException(
-            $"The instance of '{typeof(TEntity).FullName}' is not tracked by this session, so it has no read-only mode. Load it or add it first."
-        );
+        throw EntityTracker<TEntity>.HasNoMode(id: null);
     }
 
     public TEntity? Get<TEntity, TId>(TId id)

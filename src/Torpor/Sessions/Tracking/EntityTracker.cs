@@ -544,6 +544,18 @@ internal abstract class EntityTracker<TEntity>
     public abstract void SetReadOnly(TEntity entity, bool readOnly);
 
     /// <summary>
+    /// The refusal of <c>IsReadOnly</c> and <c>SetReadOnly</c> for an instance the session does not
+    /// track (ADR-0032, Decision 1), the one message of both the session and the tracker.
+    /// </summary>
+    /// <param name="id">The instance's identifier, when the tracker can read it.</param>
+    /// <returns>The exception to throw.</returns>
+    public static InvalidOperationException HasNoMode(object? id) =>
+        new(
+            $"The instance of '{typeof(TEntity).FullName}'{(id is null ? null : $" with identifier '{id}'")} is not tracked by this session, so it has no read-only mode. "
+                + "Load it or add it first."
+        );
+
+    /// <summary>
     /// Refuses an entry that is read-only, for <see cref="LockMode.Force"/>, whose version-only
     /// update a read-only entity never takes (ADR-0032, Decision 6).
     /// </summary>
@@ -1213,10 +1225,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
             return;
         }
 
-        // The scan skipped it while it was read-only, so its tenant is verified before it can be
-        // written (ADR-0032, Decision 5); a refusal leaves it read-only.
-        _ownership.Ensure(entity, TenantAssignment.Verify, TenantOperations.Promote);
-        _entries.MarkWritable(index, TPersistence.Capture(entity));
+        Promote(index);
     }
 
     public override void EnsureWritable(int index)
@@ -1234,10 +1243,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
     private int IndexOfTracked(TEntity entity) =>
         TryFindTracked(entity, out var index) || _entries.TryFindInstance(entity, out index)
             ? index
-            : throw new InvalidOperationException(
-                $"The instance of '{typeof(TEntity).FullName}' with identifier '{TPersistence.IdOf(entity)}' is not tracked by this session, so it has no read-only mode. "
-                    + "Load it or add it first."
-            );
+            : throw HasNoMode(TPersistence.IdOf(entity));
 
     /// <summary>Tells whether an entry is read-only; one integer read for a type that has none.</summary>
     private bool ReadOnlyAt(int index) => _entries.ReadOnlyCount != 0 && _entries.IsReadOnly(index);
@@ -1518,8 +1524,8 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
     }
 
     /// <summary>
-    /// A row of a call that found its entry tracked: the entry is promoted when the call's mode
-    /// promotes it, otherwise refreshed as the call says (ADR-0032, Decision 5).
+    /// A row of a call that found its entry tracked: the entry is refreshed as the call says, and
+    /// promoted around that refresh when the call's mode promotes it (ADR-0032, Decision 5).
     /// </summary>
     private void Hit<TColumns>(
         int index,
@@ -1532,9 +1538,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
     {
         if (Promotes(index, mode))
         {
-            VerifyBeforePromotion(index);
-            RefreshTracked(index, reader, columns, refresh);
-            Promote(index);
+            Promote(index, reader, columns, refresh);
 
             return;
         }
@@ -1549,20 +1553,35 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
     private bool Promotes(int index, ReadMode mode) =>
         mode.Promotes && ReadOnlyAt(index) && _entries.StateAt(index) == EntryState.Loaded;
 
-    /// <summary>
-    /// The first step of a promotion: the tenant of an entry the ownership scan skipped while it was
-    /// read-only; a refusal fails the call and leaves the entry read-only.
-    /// </summary>
-    private void VerifyBeforePromotion(int index) =>
-        _ownership.Ensure(
-            _entries.EntityAt(index),
-            TenantAssignment.Verify,
-            TenantOperations.Promote
-        );
-
-    /// <summary>The last steps of a promotion: the snapshot of the entity as the call returns it, then the flag.</summary>
+    /// <summary>A promotion that refreshes nothing: <c>Get</c>'s hit and <c>SetReadOnly(entity, false)</c>.</summary>
     private void Promote(int index) =>
-        _entries.MarkWritable(index, TPersistence.Capture(_entries.EntityAt(index)));
+        Promote(index, reader: null, default(OrderedColumns), EntityRefresh.None);
+
+    /// <summary>
+    /// Makes a read-only loaded entry writable, in ADR-0032 Decision 5's order, so the snapshot
+    /// describes the instance as the call returns it: the tenant the ownership scan skipped while
+    /// the entry was read-only is verified (a refusal fails the call and leaves it read-only); the
+    /// row's refresh is applied; then the snapshot is captured and the flag cleared.
+    /// </summary>
+    private void Promote<TColumns>(
+        int index,
+        DbDataReader? reader,
+        TColumns columns,
+        EntityRefresh refresh
+    )
+        where TColumns : struct, IColumnMap
+    {
+        var entity = _entries.EntityAt(index);
+
+        _ownership.Ensure(entity, TenantAssignment.Verify, TenantOperations.Promote);
+
+        if (reader is not null)
+        {
+            RefreshTracked(index, reader, columns, refresh);
+        }
+
+        _entries.MarkWritable(index, TPersistence.Capture(entity));
+    }
 
     /// <summary>Hydrates a row no entry tracks and tracks it as loaded, in the call's tracking.</summary>
     private TEntity TrackLoaded<TColumns>(
@@ -1600,7 +1619,6 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
 
         if (Promotes(index, mode))
         {
-            VerifyBeforePromotion(index);
             Promote(index);
         }
 
