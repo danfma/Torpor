@@ -13,7 +13,7 @@ namespace Torpor.Tests.Conversion;
 public sealed class PublicConversionContractTests
 {
     [Test]
-    public async Task TheNamespaceExportsOnlyTheConverterAndTheRegistry()
+    public async Task TheNamespaceExportsOnlyTheConverterTheRegistryAndTheDocumentCalls()
     {
         var exported = typeof(ValueConversions)
             .Assembly.GetExportedTypes()
@@ -23,7 +23,7 @@ public sealed class PublicConversionContractTests
 
         await Assert
             .That(string.Join(",", exported))
-            .IsEqualTo("IValueConverter`2,ValueConversions");
+            .IsEqualTo("IValueConverter`2,JsonbDocuments,ValueConversions");
     }
 
     [Test]

@@ -55,7 +55,8 @@ public interface IParameterBinder
 
     /// <summary>
     /// Appends one text parameter that names the database type it is written as, for a column whose
-    /// type the database does not infer from text (a native enum, ADR-0021).
+    /// type the database does not infer from text: a native enum (ADR-0021), or a JSON document
+    /// written as <c>jsonb</c> (ADR-0027).
     /// </summary>
     /// <remarks>
     /// The core carries only a provider-neutral type name; what it means (casting, quoting, how the
@@ -65,7 +66,7 @@ public interface IParameterBinder
     /// <param name="parameters">
     /// The parameters of the command receiving it, in placeholder order.
     /// </param>
-    /// <param name="value">The text, such as the label of an enum member; never null.</param>
+    /// <param name="value">The text, such as the label of an enum member or a serialized document; never null.</param>
     /// <param name="databaseType">The database type the value is written as; never empty.</param>
     void AddWithDatabaseType(DbParameterCollection parameters, string value, string databaseType);
 

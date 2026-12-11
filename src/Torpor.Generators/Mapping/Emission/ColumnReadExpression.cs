@@ -35,20 +35,23 @@ internal static class ColumnReadExpression
 
         var value = column.ReadValue(provided, table);
 
-        return column.NullHandling switch
+        // An explicit default(T?): a bare `default` would take the type of the other branch, so
+        // a NULL DateTimeOffset? column would become 0001-01-01 instead of null.
+        if (column.NullHandling == NullHandling.ReadAsNull)
         {
-            // An explicit default(T?): a bare `default` would take the type of the other branch, so
-            // a NULL DateTimeOffset? column would become 0001-01-01 instead of null.
-            NullHandling.ReadAsNull =>
-                $"{ReaderParameter}.IsDBNull({ordinal}) ? default({column.FieldType}) : {value}",
+            return $"{ReaderParameter}.IsDBNull({ordinal}) ? default({column.FieldType}) : {value}";
+        }
 
-            // A non-nullable reference type is the same runtime type as its nullable form, so
-            // without this check NULL would surface as an obscure provider cast error.
-            NullHandling.Reject =>
-                $"{ReaderParameter}.IsDBNull({ordinal}) ? throw {NullColumnError(column, table)} : {value}",
+        // A non-nullable reference type is the same runtime type as its nullable form, and a
+        // non-nullable struct read from a reference provider (a JSON document's text) meets NULL
+        // in the getter: without this check NULL would surface as an obscure provider cast error.
+        var refusesNull =
+            column.NullHandling == NullHandling.Reject
+            || column.Conversion?.RefusesNullBeforeRead == true;
 
-            _ => value,
-        };
+        return refusesNull
+            ? $"{ReaderParameter}.IsDBNull({ordinal}) ? throw {NullColumnError(column, table)} : {value}"
+            : value;
     }
 
     /// <summary>The provider value: a typed getter never boxes, whatever the provider.</summary>
