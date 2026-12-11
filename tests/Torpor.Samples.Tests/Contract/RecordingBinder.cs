@@ -45,12 +45,24 @@ internal sealed class RecordingBinder : IParameterBinder
             )
         );
 
+    public void AddWithDatabaseType(
+        DbParameterCollection parameters,
+        string value,
+        string databaseType
+    ) => _parameters.Add(new BoundParameter(typeof(string), $"{value}::{databaseType}"));
+
+    public void AddNullWithDatabaseType(DbParameterCollection parameters, string databaseType) =>
+        _parameters.Add(new BoundParameter(typeof(string), null, databaseType));
+
     /// <summary>The parameters in binding order: <c>Type:value</c>, or <c>Type:NULL</c> for AddNull.</summary>
     public override string ToString() => string.Join(" | ", _parameters);
 }
 
 /// <summary>One recorded parameter; <see cref="Value"/> is null only for a typed NULL.</summary>
-internal sealed record BoundParameter(Type Type, string? Value)
+internal sealed record BoundParameter(Type Type, string? Value, string? DatabaseType = null)
 {
-    public override string ToString() => $"{Type.Name}:{Value ?? "NULL"}";
+    public override string ToString() =>
+        DatabaseType is null
+            ? $"{Type.Name}:{Value ?? "NULL"}"
+            : $"{Type.Name}:{Value ?? "NULL"}@{DatabaseType}";
 }

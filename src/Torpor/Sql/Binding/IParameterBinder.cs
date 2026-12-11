@@ -52,4 +52,27 @@ public interface IParameterBinder
     /// <param name="values">The elements; an empty array matches nothing.</param>
     void AddArray<T>(DbParameterCollection parameters, T[] values)
         where T : notnull;
+
+    /// <summary>
+    /// Appends one text parameter that names the database type it is written as, for a column whose
+    /// type the database does not infer from text (a native enum, ADR-0021).
+    /// </summary>
+    /// <remarks>
+    /// The core carries only a provider-neutral type name; what it means (casting, quoting, how the
+    /// type is found) is the driver's. The name is the unquoted type name, as the application
+    /// declared it, optionally qualified by its schema.
+    /// </remarks>
+    /// <param name="parameters">
+    /// The parameters of the command receiving it, in placeholder order.
+    /// </param>
+    /// <param name="value">The text, such as the label of an enum member; never null.</param>
+    /// <param name="databaseType">The database type the value is written as; never empty.</param>
+    void AddWithDatabaseType(DbParameterCollection parameters, string value, string databaseType);
+
+    /// <summary>Appends a NULL parameter that names the database type of the column it is written to.</summary>
+    /// <param name="parameters">
+    /// The parameters of the command receiving it, in placeholder order.
+    /// </param>
+    /// <param name="databaseType">The database type of the column; never empty.</param>
+    void AddNullWithDatabaseType(DbParameterCollection parameters, string databaseType);
 }
