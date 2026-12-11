@@ -444,8 +444,10 @@ internal abstract class EntityTracker<TEntity>
     /// <summary>
     /// <see cref="Materialize{TColumns}(DbDataReader, TColumns, EntityRefresh, ReadMode, out bool)"/> for a row read with a lock (ADR-0020, Decision 5): a tracked row
     /// returns the tracked instance, in any state and never overwritten, and tells when the instance
-    /// is loaded with another version than the row's; a miss hydrates the row and tracks it as
-    /// loaded. It never stages: a lock is read inside the user's transaction.
+    /// is loaded with another version than the row's; a miss hydrates the row and tracks it in the
+    /// mode's tracking (ADR-0032, Decision 3). A read-only loaded hit whose row agrees is promoted
+    /// when the mode promotes; a stale one is left as it is. It never stages: a lock is read inside
+    /// the user's transaction.
     /// </summary>
     /// <param name="reader">The reader positioned on the row.</param>
     /// <param name="columns">Where each shape column is in the result.</param>
@@ -983,7 +985,16 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
             return TrackLoaded(reader, columns, id, mode.Tracking);
         }
 
-        stale = IsStaleRow(index, reader, columns) ? index : null;
+        // A stale row fails the call once its rows are read, so it promotes nothing, as LoadLocked
+        // refuses a stale row before it promotes.
+        if (IsStaleRow(index, reader, columns))
+        {
+            stale = index;
+
+            return _entries.EntityAt(index);
+        }
+
+        stale = null;
         Hit(index, reader, columns, EntityRefresh.None, mode);
 
         return _entries.EntityAt(index);

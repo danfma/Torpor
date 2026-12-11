@@ -173,6 +173,28 @@ public sealed class ReadOnlyPromotionTests
     [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
+    public async Task AStaleRowOfAWritableLockedQueryPromotesNothing(SessionApi api)
+    {
+        var world = new ReadOnlyWorld().WithFolio(1, "one");
+        await using var session = world.Factory.OpenSession();
+
+        session.DefaultReadOnly = true;
+
+        await using var transaction = await session.Begin(api);
+        var folio = (await session.Get<Folio, int>(api, 1))!;
+
+        world.WithFolio(1, "changed elsewhere", version: 2);
+        session.DefaultReadOnly = false;
+
+        await Assert
+            .That(async () => await session.Query<Folio>().SetLockMode(LockMode.Upgrade).List(api))
+            .ThrowsExactly<StaleObjectStateException>();
+        await Assert.That(session.IsReadOnly(folio)).IsTrue();
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
     public async Task ARowOfAWritableNativeQueryPromotes(SessionApi api)
     {
         var world = new ReadOnlyWorld().WithFolio(1, "one");
