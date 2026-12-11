@@ -58,6 +58,7 @@ internal sealed class AtomicBatch : WriteExecution
 
                 target.Connection.OpenFor(batch);
                 sent = true;
+                target.Connection.BeginStatement(batch);
 
                 if (checks.ReadsVersions)
                 {
@@ -70,9 +71,15 @@ internal sealed class AtomicBatch : WriteExecution
 
                 // Before the finally disposes the batch, which takes its commands' counts with it.
                 checks.CaptureAffected(batch);
+                target.Connection.EndStatement(batch);
             }
             catch (Exception failure)
             {
+                if (sent)
+                {
+                    target.Connection.FailStatement(batch, failure);
+                }
+
                 target.Autocommit.Settle(failure, sent);
 
                 throw;
@@ -122,6 +129,7 @@ internal sealed class AtomicBatch : WriteExecution
 
                 cancellationToken.ThrowIfCancellationRequested();
                 sent = true;
+                target.Connection.BeginStatement(batch);
 
                 if (checks.ReadsVersions)
                 {
@@ -134,9 +142,15 @@ internal sealed class AtomicBatch : WriteExecution
                 }
 
                 checks.CaptureAffected(batch);
+                target.Connection.EndStatement(batch);
             }
             catch (Exception failure)
             {
+                if (sent)
+                {
+                    target.Connection.FailStatement(batch, failure);
+                }
+
                 target.Autocommit.Settle(failure, sent);
 
                 throw;

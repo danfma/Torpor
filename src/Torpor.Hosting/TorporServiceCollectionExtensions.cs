@@ -2,7 +2,9 @@ using System;
 using System.Linq;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Torpor.Diagnostics;
 using Torpor.Hosting.MultiTenancy;
 using Torpor.Sessions;
 using Torpor.Sql.Providers;
@@ -92,6 +94,8 @@ public static class TorporServiceCollectionExtensions
         var validateMappingsOnStart = options.ValidateMappingsOnStart;
         var validateScopes = options.ValidateScopes;
         var defaultFlushMode = options.DefaultFlushMode;
+        var logParameterValues = options.LogParameterValues;
+        var traceStatementText = options.TraceStatementText;
         var tenantIsolation = HostedTenantIsolation.From(options);
 
         var tenantResolver = OwnedTenantResolver.AdoptFrom(services, options.TenantResolver);
@@ -106,7 +110,13 @@ public static class TorporServiceCollectionExtensions
             var factory = SessionFactory.Create(
                 provider(serviceProvider),
                 register,
-                tenantIsolation.For(serviceProvider)
+                tenantIsolation.For(serviceProvider),
+                new SessionDiagnostics
+                {
+                    LoggerFactory = serviceProvider.GetService<ILoggerFactory>(),
+                    LogParameterValues = logParameterValues,
+                    TraceStatementText = traceStatementText,
+                }
             );
 
             var resolverFactory = OwnedTenantResolver.FactoryIn(serviceProvider);

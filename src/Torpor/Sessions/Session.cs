@@ -5,6 +5,7 @@ using System.Data.Common;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
+using Torpor.Diagnostics;
 using Torpor.Sessions.Associations;
 using Torpor.Sessions.Collections;
 using Torpor.Sessions.Connections;
@@ -61,6 +62,7 @@ internal sealed class Session
         CompiledCatalog catalog,
         WriteExecutionFactory writeExecutions,
         SessionOwnership ownership,
+        StatementObserver observer,
         TenantIdentifier? tenant = null
     )
     {
@@ -71,7 +73,7 @@ internal sealed class Session
         _binder = provider.Binder;
         _catalog = catalog;
         _dialect = provider.Dialect;
-        _connection = ownership.Connect(provider);
+        _connection = ownership.Connect(provider, observer);
         _implicitTransaction = new ImplicitTransaction(_connection, discard);
         _autocommit = new AutocommitOutcome(_connection, provider.FailureClassifier, discard);
         _trackers = new EntityTrackers(catalog, this);
@@ -915,12 +917,15 @@ internal sealed class Session
 
             var execution = _writeExecutions.For(ProfileOf(writes, first, intoImplicitTransaction));
 
+            _connection.BeginFlush();
             execution.Execute(this, ref writes, first);
+            EndFlushObservation(failure: null);
 
             return true;
         }
-        catch
+        catch (Exception failure)
         {
+            EndFlushObservation(failure);
             FailFlush();
             _implicitTransaction.TryRollback();
 
@@ -967,14 +972,19 @@ internal sealed class Session
 
             var execution = _writeExecutions.For(ProfileOf(writes, first, intoImplicitTransaction));
 
+            _connection.BeginFlush();
+
             await execution
                 .ExecuteAsync(this, writes, first, cancellationToken)
                 .ConfigureAwait(false);
 
+            EndFlushObservation(failure: null);
+
             return true;
         }
-        catch
+        catch (Exception failure)
         {
+            EndFlushObservation(failure);
             FailFlush();
             await _implicitTransaction.TryRollbackAsync().ConfigureAwait(false);
 
@@ -983,6 +993,18 @@ internal sealed class Session
         finally
         {
             _connection.Guard.Exit();
+        }
+    }
+
+    /// <summary>
+    /// Ends the observation of a flush (ADR-0028, Decision 5), counting the tracked entities only
+    /// when a flush is observed.
+    /// </summary>
+    private void EndFlushObservation(Exception? failure)
+    {
+        if (_connection.ObservesFlush)
+        {
+            _connection.EndFlush(_trackers.TrackedEntities(), failure);
         }
     }
 

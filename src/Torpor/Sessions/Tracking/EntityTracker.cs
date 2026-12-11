@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
+using Torpor.Diagnostics;
 using Torpor.Sessions.Associations;
 using Torpor.Sessions.Collections;
 using Torpor.Sessions.Loading;
@@ -96,6 +97,9 @@ internal abstract class EntityTracker : ICollectionOwnership
     /// The provider did not report affected rows for the checked write (a contract violation).
     /// </exception>
     public virtual void VerifyAffected(in PendingWrite write, int affected) { }
+
+    /// <summary>Gets the entities this tracker tracks now (forgotten ones excluded), for the flush instrument (ADR-0028).</summary>
+    public virtual int TrackedCount => 0;
 
     /// <summary>
     /// Gets whether the entity type has a version the database generates (ADR-0016), so a flush that
@@ -687,9 +691,11 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
 
         if (affected == 0)
         {
-            throw new StaleObjectStateException(typeof(TEntity), _entries.IdAt(write.Index));
+            throw StaleAt(write.Index);
         }
     }
+
+    public override int TrackedCount => _entries.TrackedCount;
 
     public override bool HasGeneratedVersion => _isVersionGenerated;
 
@@ -821,8 +827,13 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
         _ownership.Bind(sink);
     }
 
-    public override StaleObjectStateException StaleAt(int index) =>
-        new(typeof(TEntity), _entries.IdAt(index));
+    public override StaleObjectStateException StaleAt(int index)
+    {
+        // The one place Torpor raises a stale-object failure, so the one place it is counted (ADR-0028, Decision 6).
+        TorporTelemetry.StaleObject(typeof(TEntity));
+
+        return new(typeof(TEntity), _entries.IdAt(index));
+    }
 
     public override void PrepareIncrement(int index, DbCommand command, IParameterBinder binder) =>
         command.CommandText = PrepareWrite(

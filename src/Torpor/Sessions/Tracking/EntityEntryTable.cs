@@ -36,6 +36,9 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
     /// </summary>
     public int Count => _count;
 
+    /// <summary>Gets the number of entities tracked now: the identity map's, forgotten entries excluded.</summary>
+    public int TrackedCount => _identityMap.Count;
+
     /// <summary>Gets the number of entries waiting for an insert (<see cref="EntryState.New"/>).</summary>
     public int NewCount => _newCount;
 

@@ -1,0 +1,67 @@
+using Microsoft.Extensions.Logging;
+using Torpor.Sql;
+using Torpor.Sql.Dialects;
+using Torpor.Sql.Providers;
+
+namespace Torpor.Diagnostics;
+
+/// <summary>
+/// What a factory's sessions report their statements through (ADR-0028): the statement logger, the
+/// opt-ins, and what names the statements (placeholders, database system). Immutable and shared by
+/// every session of the factory; the per-session state is a <see cref="SessionObservation"/>.
+/// </summary>
+internal sealed class StatementObserver
+{
+    private readonly ILogger? _logger;
+
+    private StatementObserver(
+        SessionDiagnostics diagnostics,
+        PlaceholderStyle placeholders,
+        string? systemName
+    )
+    {
+        Diagnostics = diagnostics;
+        _logger = diagnostics.LoggerFactory?.CreateLogger(TorporDiagnostics.StatementLogCategory);
+        Placeholders = placeholders;
+        SystemName = systemName;
+    }
+
+    /// <summary>Gets the observer of a factory that logs nothing; listeners still see its statements.</summary>
+    public static StatementObserver Off { get; } =
+        new(SessionDiagnostics.None, PlaceholderStyle.Positional, null);
+
+    /// <summary>Gets the options the factory was built with.</summary>
+    public SessionDiagnostics Diagnostics { get; }
+
+    /// <summary>Gets the statement logger, or <see langword="null"/> when the factory has none.</summary>
+    public ILogger? Logger => _logger;
+
+    /// <summary>Gets how the statements name their parameters, for the log.</summary>
+    public PlaceholderStyle Placeholders { get; }
+
+    /// <summary>Gets the <c>db.system.name</c> of the provider's database, when the dialect has one.</summary>
+    public string? SystemName { get; }
+
+    /// <summary>Gets whether executed statements are logged now.</summary>
+    public bool LogsStatements => _logger is not null && _logger.IsEnabled(LogLevel.Debug);
+
+    /// <summary>Gets whether failed statements are logged now.</summary>
+    public bool LogsFailures => _logger is not null && _logger.IsEnabled(LogLevel.Error);
+
+    /// <summary>
+    /// Gets whether a statement that begins now is observed: logged, or traced for a listener. The
+    /// whole cost of a statement when nothing observes it (ADR-0028, Decision 7).
+    /// </summary>
+    public bool ObservesStatements => LogsStatements || TorporTelemetry.Source.HasListeners();
+
+    /// <summary>Creates the observer of a factory.</summary>
+    /// <param name="diagnostics">The factory's options.</param>
+    /// <param name="provider">The provider the factory's SQL was compiled for.</param>
+    /// <returns>The observer.</returns>
+    public static StatementObserver For(SessionDiagnostics diagnostics, DatabaseProvider provider)
+    {
+        var systemName = provider.Dialect is PostgreSqlDialect ? "postgresql" : null;
+
+        return new StatementObserver(diagnostics, provider.Binder.Placeholders, systemName);
+    }
+}

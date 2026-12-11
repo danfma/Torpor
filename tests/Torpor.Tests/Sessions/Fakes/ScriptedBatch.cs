@@ -81,7 +81,7 @@ internal sealed class ScriptedBatch(ScriptedDriver driver) : DbBatch
         public override int RecordsAffected => driver.BatchAffectedFor?.Invoke(this) ?? 1;
 
         protected override DbParameterCollection DbParameterCollection { get; } =
-            new Conversion.Fakes.InertParameters();
+            driver.CreateParameters?.Invoke() ?? new Conversion.Fakes.InertParameters();
     }
 
     private sealed class ScriptedBatchCommands : DbBatchCommandCollection

@@ -3,6 +3,7 @@ using System.Data;
 using System.Data.Common;
 using System.Threading;
 using System.Threading.Tasks;
+using Torpor.Diagnostics;
 
 namespace Torpor.Sessions.Connections;
 
@@ -27,6 +28,13 @@ namespace Torpor.Sessions.Connections;
 /// disposing it only drops the references. Where the session began a transaction, the caller that
 /// began it owns it: it ends it, detaches it and disposes it.
 /// </para>
+/// <para>
+/// It is also the one seam of statement observation (ADR-0028, Decision 1): every execution calls
+/// <see cref="BeginStatement(DbCommand)"/> right after <see cref="OpenFor(DbCommand)"/>, then one of
+/// the <c>EndStatement</c> overloads, or <see cref="FailStatement(DbCommand, Exception)"/> from an
+/// exception filter. The running statement's record lives here, not in the caller, so an async
+/// execution hoists nothing new; when nothing observes, each call is a check and nothing else.
+/// </para>
 /// </remarks>
 internal abstract class SessionConnection : IDisposable, IAsyncDisposable
 {
@@ -35,16 +43,25 @@ internal abstract class SessionConnection : IDisposable, IAsyncDisposable
     private bool _opened;
     private bool _disposed;
     private OpenReaderGuard _guard;
+    private readonly StatementObserver _observer;
+    private SessionObservation? _observation;
 
     /// <summary>Creates the connection state a strategy starts from.</summary>
     /// <param name="connection">The connection, or <see langword="null"/> to create it on first use.</param>
     /// <param name="transaction">The transaction the commands join from the start, if any.</param>
     /// <param name="opened">Whether the connection counts as opened by the session already.</param>
-    protected SessionConnection(DbConnection? connection, DbTransaction? transaction, bool opened)
+    /// <param name="observer">What the factory reports its statements through (ADR-0028).</param>
+    protected SessionConnection(
+        DbConnection? connection,
+        DbTransaction? transaction,
+        bool opened,
+        StatementObserver observer
+    )
     {
         _connection = connection;
         _transaction = transaction;
         _opened = opened;
+        _observer = observer;
     }
 
     /// <summary>
@@ -178,6 +195,7 @@ internal abstract class SessionConnection : IDisposable, IAsyncDisposable
         ThrowIfInTransaction();
 
         _transaction = Open().BeginTransaction();
+        _observation?.TransactionChanged();
 
         return _transaction;
     }
@@ -196,6 +214,8 @@ internal abstract class SessionConnection : IDisposable, IAsyncDisposable
             .BeginTransactionAsync(cancellationToken)
             .ConfigureAwait(false);
 
+        _observation?.TransactionChanged();
+
         return _transaction;
     }
 
@@ -206,8 +226,103 @@ internal abstract class SessionConnection : IDisposable, IAsyncDisposable
         if (ReferenceEquals(_transaction, transaction))
         {
             _transaction = null;
+            _observation?.TransactionChanged();
         }
     }
+
+    /// <summary>
+    /// Gets whether a flush is being observed, so the session counts its tracked entities for
+    /// <see cref="EndFlush"/> only then.
+    /// </summary>
+    public bool ObservesFlush => _observation is { Flushing: true };
+
+    /// <summary>
+    /// Begins observing the command about to execute, when something observes statements. Call it
+    /// right after <see cref="OpenFor(DbCommand)"/>, in the method that calls the driver, so the
+    /// statement's activity is current during the driver call.
+    /// </summary>
+    /// <param name="command">The command, opened and enlisted.</param>
+    public void BeginStatement(DbCommand command)
+    {
+        if (_observation is not null || _observer.ObservesStatements)
+        {
+            Observation().Begin(command, InTransaction);
+        }
+    }
+
+    /// <summary>Begins observing the batch about to execute; see <see cref="BeginStatement(DbCommand)"/>.</summary>
+    /// <param name="batch">The batch, opened and enlisted.</param>
+    public void BeginStatement(DbBatch batch)
+    {
+        if (_observation is not null || _observer.ObservesStatements)
+        {
+            Observation().Begin(batch, InTransaction);
+        }
+    }
+
+    /// <summary>Records a row the running read returned.</summary>
+    public void RowRead() => _observation?.RowRead();
+
+    /// <summary>Ends the running read, once its reader is closed.</summary>
+    public void EndStatement() => _observation?.EndRead(InTransaction);
+
+    /// <summary>Ends the running command with the rows it affected.</summary>
+    /// <param name="affected">The rows the driver reported.</param>
+    public void EndStatement(int affected) => _observation?.EndAffected(affected, InTransaction);
+
+    /// <summary>Ends the running batch, after its rows were captured and before it is disposed.</summary>
+    /// <param name="batch">The batch.</param>
+    public void EndStatement(DbBatch batch) => _observation?.EndBatch(InTransaction);
+
+    /// <summary>
+    /// Ends the running statement as failed and logs its failure, when failures are logged or it was
+    /// observed. Returns <see langword="false"/>, so it can sit in an exception filter that never
+    /// catches.
+    /// </summary>
+    /// <param name="command">The command that failed.</param>
+    /// <param name="failure">What it threw.</param>
+    /// <returns><see langword="false"/>.</returns>
+    public bool FailStatement(DbCommand command, Exception failure)
+    {
+        if (_observation is not null || _observer.LogsFailures)
+        {
+            Observation().Fail(command, failure, InTransaction);
+        }
+
+        return false;
+    }
+
+    /// <summary>Ends the running batch as failed; see <see cref="FailStatement(DbCommand, Exception)"/>.</summary>
+    /// <param name="batch">The batch that failed.</param>
+    /// <param name="failure">What it threw.</param>
+    /// <returns><see langword="false"/>.</returns>
+    public bool FailStatement(DbBatch batch, Exception failure)
+    {
+        if (_observation is not null || _observer.LogsFailures)
+        {
+            Observation().Fail(batch, failure, InTransaction);
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Begins observing a flush that has a statement to send, when a listener of the source or of
+    /// a flush instrument is attached. Call it before the first write executes.
+    /// </summary>
+    public void BeginFlush()
+    {
+        if (_observation is not null || TorporTelemetry.ObservesFlushes)
+        {
+            Observation().BeginFlush();
+        }
+    }
+
+    /// <summary>Ends the observed flush, if any.</summary>
+    /// <param name="trackedEntities">The entities the session tracks now.</param>
+    /// <param name="failure">What the flush threw, or <see langword="null"/>.</param>
+    public void EndFlush(int trackedEntities, Exception? failure) =>
+        _observation?.EndFlush(trackedEntities, failure);
 
     /// <summary>Releases what this connection owns, according to its strategy.</summary>
     public abstract void Dispose();
@@ -235,6 +350,8 @@ internal abstract class SessionConnection : IDisposable, IAsyncDisposable
 
         return held;
     }
+
+    private SessionObservation Observation() => _observation ??= new SessionObservation(_observer);
 
     /// <summary>
     /// The connection, created on first use. After dispose it throws instead of creating a second

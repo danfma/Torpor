@@ -291,6 +291,37 @@ var page = await session.Query<Job>()
 - Not offered: NHibernate's `Read` and `Write`; `FOR SHARE`, `FOR KEY SHARE` and
   `SKIP LOCKED` (raw SQL covers them); `Refresh`.
 
+### 4.4 Statement observability: logging, tracing, metrics
+
+Every statement a session sends can be logged, traced and counted
+([ADR-0028](adr/0028-statement-observability.md)):
+
+```csharp
+var factory = SessionFactory.Create(provider, OrderingMappings.AddTo, TenantIsolation.None,
+    new SessionDiagnostics { LoggerFactory = loggerFactory }); // LogParameterValues, TraceStatementText: opt-in
+```
+
+- **Logging** through `Microsoft.Extensions.Logging`, category `Torpor.Statements`, with
+  source-generated (AOT-safe) events: each executed statement at `Debug` (event 1001; a batch's
+  statements 1003) with its text, duration, rows, session id and transaction id (`0` outside a
+  transaction); a failed statement or batch at `Error` (1002, 1004) with the exception. Parameters
+  are masked (`$1=?`) unless `LogParameterValues` is set. With `Torpor.Hosting`, `AddTorpor` passes
+  the container's `ILoggerFactory`, and `TorporOptions.LogParameterValues` and
+  `TraceStatementText` carry the opt-ins.
+- **Tracing:** the `Torpor` `ActivitySource` starts one `Client` activity per statement (span name
+  `SELECT`, `INSERT`, …, or `BATCH INSERT`; tags `db.system.name`, `db.operation.name`,
+  `db.operation.batch.size`, `db.namespace`, `db.response.returned_rows`, `torpor.rows_affected`,
+  `error.type`; `db.query.text` only with `TraceStatementText`) and one `torpor.flush` activity per
+  flush that sends a statement, the parent of its statements.
+- **Metrics:** the `Torpor` `Meter` records `torpor.flush.statements` and
+  `torpor.flush.tracked_entities` per flush that sends a statement, and counts
+  `torpor.stale_object.failures` by entity type.
+- **Cost when off** (no logger at `Debug`, no listener): a check per statement and per flush, no
+  allocation, pinned by `tests/Torpor.Allocations.Tests`. A listener that subscribes to every
+  activity source (TUnit's HTML reporter is one) turns tracing on.
+- The core references `Microsoft.Extensions.Logging.Abstractions` (Npgsql already does).
+  Transactions (`BEGIN`, `COMMIT`, `ROLLBACK`) are not observed yet.
+
 ---
 
 ## 5. AOT query architecture
@@ -380,7 +411,7 @@ cannot drop a lock, or write a strength it does not know, without failing to com
 
 | Package | Installed in | Depends on | Contents |
 |---|---|---|---|
-| `Torpor` | Infrastructure project | BCL (`System.Data.Common`) only | Core: `ISession`, `SessionFactory`, the SQL AST, `SqlQueryHandler`, mapping / `[UnsafeAccessor]` source generator, the **ports** adapters implement (SQL dialect (`ISqlDialect`, with the public AST nodes it renders; ADR-0006, Decision 1), parameter binding, failure classification (`IFailureClassifier`), L2 cache store), plus the provider's `WriteBatching` capability. PostgreSQL's dialect and failure classifier live here. |
+| `Torpor` | Infrastructure project | BCL (`System.Data.Common`) and `Microsoft.Extensions.Logging.Abstractions` (statement logging, ADR-0028) | Core: `ISession`, `SessionFactory`, the SQL AST, `SqlQueryHandler`, mapping / `[UnsafeAccessor]` source generator, the **ports** adapters implement (SQL dialect (`ISqlDialect`, with the public AST nodes it renders; ADR-0006, Decision 1), parameter binding, failure classification (`IFailureClassifier`), L2 cache store), plus the provider's `WriteBatching` capability. PostgreSQL's dialect and failure classifier live here. |
 | `Torpor.Npgsql` | Infrastructure project | `Torpor` (with its generator and build targets flowing to consumers, also through project references; ADR-0006 Decision 7), Npgsql | `NpgsqlProvider` (the core's PostgreSQL dialect + `NpgsqlParameterBinder`, with `WriteBatching.Atomic` and the core's `PostgreSqlFailureClassifier`): zero-boxing writes via `NpgsqlParameter<T>.TypedValue`, typed NULLs, Native AOT-safe with `NpgsqlSlimDataSourceBuilder` (ADR-0004, Slice 4). |
 | `Torpor.SqlClient` | Infrastructure project | `Torpor`, Microsoft.Data.SqlClient | *Planned:* `SqlClientProvider` (a core SQL Server dialect + the SqlClient parameter binder). |
 | `Torpor.Sqlite` | Infrastructure / tests | `Torpor`, Microsoft.Data.Sqlite | *Planned:* `SqliteProvider` (a core SQLite dialect + the Microsoft.Data.Sqlite parameter binder), also for fast in-memory tests. |

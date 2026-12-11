@@ -80,6 +80,12 @@ internal sealed class ScriptedDriver
 
     public Func<DbBatchCommand, int>? BatchAffectedFor { get; set; }
 
+    /// <summary>
+    /// Gets or sets what creates the parameter collection of each command and batch command; by
+    /// default one that stores nothing. The statement log tests read the parameters back.
+    /// </summary>
+    public Func<DbParameterCollection>? CreateParameters { get; set; }
+
     public int Commits { get; private set; }
 
     public int Rollbacks { get; private set; }

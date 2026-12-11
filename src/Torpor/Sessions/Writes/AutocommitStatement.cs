@@ -46,6 +46,7 @@ internal sealed class AutocommitStatement : WriteExecution
             Prepare(command, first, target.Binder);
             target.Connection.OpenFor(command);
             sent = true;
+            target.Connection.BeginStatement(command);
 
             if (returnsVersion)
             {
@@ -56,9 +57,16 @@ internal sealed class AutocommitStatement : WriteExecution
             {
                 affected = command.ExecuteNonQuery();
             }
+
+            target.Connection.EndStatement(affected);
         }
         catch (Exception failure)
         {
+            if (sent)
+            {
+                target.Connection.FailStatement(command, failure);
+            }
+
             target.Autocommit.Settle(failure, sent);
 
             throw;
@@ -97,6 +105,7 @@ internal sealed class AutocommitStatement : WriteExecution
             await target.Connection.OpenForAsync(command, cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
             sent = true;
+            target.Connection.BeginStatement(command);
 
             if (returnsVersion)
             {
@@ -112,9 +121,16 @@ internal sealed class AutocommitStatement : WriteExecution
                     .ExecuteNonQueryAsync(cancellationToken)
                     .ConfigureAwait(false);
             }
+
+            target.Connection.EndStatement(affected);
         }
         catch (Exception failure)
         {
+            if (sent)
+            {
+                target.Connection.FailStatement(command, failure);
+            }
+
             target.Autocommit.Settle(failure, sent);
 
             throw;

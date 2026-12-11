@@ -127,36 +127,49 @@ internal readonly struct QueryCommand
                 _connection.OpenFor(command);
 
                 driverInvoked = true;
-
-                var reader = ExecuteReader(command, behavior, reaction);
+                _connection.BeginStatement(command);
 
                 try
                 {
-                    var completed = false;
+                    var reader = ExecuteReader(command, behavior, reaction);
 
                     try
                     {
-                        materializer.Begin(reader);
+                        var completed = false;
 
-                        while (ReadRow(reader, reaction))
+                        try
                         {
-                            if (!materializer.Take(reader))
+                            materializer.Begin(reader);
+
+                            while (ReadRow(reader, reaction))
                             {
-                                break;
+                                _connection.RowRead();
+
+                                if (!materializer.Take(reader))
+                                {
+                                    break;
+                                }
                             }
+
+                            completed = true;
+                        }
+                        finally
+                        {
+                            Close(reader, reaction, completed);
                         }
 
-                        completed = true;
-                    }
-                    finally
-                    {
-                        Close(reader, reaction, completed);
-                    }
+                        _connection.EndStatement();
 
-                    return materializer.Result;
+                        return materializer.Result;
+                    }
+                    catch when (TReaction.CoversTheWholeStatement && reaction.DriverCallFailed())
+                    {
+                        throw;
+                    }
                 }
-                catch when (TReaction.CoversTheWholeStatement && reaction.DriverCallFailed())
+                catch (Exception failure) when (_connection.FailStatement(command, failure))
                 {
+                    // Never entered: FailStatement only observes (ADR-0028, Decision 1).
                     throw;
                 }
             }
@@ -248,12 +261,19 @@ internal readonly struct QueryCommand
                 _connection.OpenFor(command);
 
                 driverInvoked = true;
+                _connection.BeginStatement(command);
 
                 try
                 {
-                    return command.ExecuteNonQuery();
+                    var affected = command.ExecuteNonQuery();
+
+                    _connection.EndStatement(affected);
+
+                    return affected;
                 }
-                catch when (reaction.DriverCallFailed())
+                catch (Exception failure)
+                    when (reaction.DriverCallFailed() || _connection.FailStatement(command, failure)
+                    )
                 {
                     throw;
                 }
@@ -322,81 +342,99 @@ internal readonly struct QueryCommand
             cancellationToken.ThrowIfCancellationRequested();
 
             driverInvoked = true;
-
-            DbDataReader reader;
-
-            try
-            {
-                reader = await command
-                    .ExecuteReaderAsync(behavior, cancellationToken)
-                    .ConfigureAwait(false);
-            }
-            catch when (reaction.DriverCallFailed())
-            {
-                throw;
-            }
+            connection.BeginStatement(command);
 
             try
             {
-                var completed = false;
+                DbDataReader reader;
 
                 try
                 {
-                    materializer.Begin(reader);
-
-                    while (true)
-                    {
-                        bool hasRow;
-
-                        try
-                        {
-                            hasRow = await reader
-                                .ReadAsync(cancellationToken)
-                                .ConfigureAwait(false);
-                        }
-                        catch when (reaction.DriverCallFailed())
-                        {
-                            throw;
-                        }
-
-                        if (!hasRow || !materializer.Take(reader))
-                        {
-                            break;
-                        }
-                    }
-
-                    completed = true;
+                    reader = await command
+                        .ExecuteReaderAsync(behavior, cancellationToken)
+                        .ConfigureAwait(false);
                 }
-                finally
+                catch when (reaction.DriverCallFailed())
                 {
-                    if (completed)
+                    throw;
+                }
+
+                try
+                {
+                    var completed = false;
+
+                    try
                     {
-                        try
+                        materializer.Begin(reader);
+
+                        while (true)
                         {
-                            await reader.DisposeAsync().ConfigureAwait(false);
+                            bool hasRow;
+
+                            try
+                            {
+                                hasRow = await reader
+                                    .ReadAsync(cancellationToken)
+                                    .ConfigureAwait(false);
+                            }
+                            catch when (reaction.DriverCallFailed())
+                            {
+                                throw;
+                            }
+
+                            if (!hasRow)
+                            {
+                                break;
+                            }
+
+                            connection.RowRead();
+
+                            if (!materializer.Take(reader))
+                            {
+                                break;
+                            }
                         }
-                        catch when (reaction.DriverCallFailed())
-                        {
-                            // Never entered: see the remarks on the type.
-                        }
+
+                        completed = true;
                     }
-                    else
+                    finally
                     {
-                        try
+                        if (completed)
                         {
-                            await reader.DisposeAsync().ConfigureAwait(false);
+                            try
+                            {
+                                await reader.DisposeAsync().ConfigureAwait(false);
+                            }
+                            catch when (reaction.DriverCallFailed())
+                            {
+                                // Never entered: see the remarks on the type.
+                            }
                         }
-                        catch (Exception)
+                        else
                         {
-                            // Swallowed on purpose: reading or materializing failed first, and that
-                            // failure is the one to report. The close is still a failed driver call.
-                            _ = reaction.DriverCallFailed();
+                            try
+                            {
+                                await reader.DisposeAsync().ConfigureAwait(false);
+                            }
+                            catch (Exception)
+                            {
+                                // Swallowed on purpose: reading or materializing failed first, and that
+                                // failure is the one to report. The close is still a failed driver call.
+                                _ = reaction.DriverCallFailed();
+                            }
                         }
                     }
                 }
+                catch when (TReaction.CoversTheWholeStatement && reaction.DriverCallFailed())
+                {
+                    throw;
+                }
+
+                connection.EndStatement();
             }
-            catch when (TReaction.CoversTheWholeStatement && reaction.DriverCallFailed())
+            catch (Exception failure) when (connection.FailStatement(command, failure))
             {
+                // Never entered: FailStatement only observes (ADR-0028, Decision 1).
                 throw;
             }
         }
@@ -455,14 +493,18 @@ internal readonly struct QueryCommand
             cancellationToken.ThrowIfCancellationRequested();
 
             driverInvoked = true;
+            connection.BeginStatement(command);
 
             try
             {
                 affected = await command
                     .ExecuteNonQueryAsync(cancellationToken)
                     .ConfigureAwait(false);
+
+                connection.EndStatement(affected);
             }
-            catch when (reaction.DriverCallFailed())
+            catch (Exception failure)
+                when (reaction.DriverCallFailed() || connection.FailStatement(command, failure))
             {
                 throw;
             }

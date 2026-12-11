@@ -172,8 +172,9 @@ All events are `[LoggerMessage]` definitions in `Torpor.Diagnostics.StatementLog
 `PlaceholderStyle.Positional`, `@p0`, `@p1` for `Named`, joined by `, `.
 
 - Masked (the default): `$1=?, $2=?`. Nothing about the value is read, not even whether it is NULL.
-- With `LogParameterValues`: `$1='Ada', $2=42, $3=NULL`. Text, characters, GUIDs and dates are
-  quoted; numbers and booleans are written with the invariant culture; `byte[]` as
+- With `LogParameterValues`: `$1='Ada', $2=42, $3=NULL`. Text, characters and GUIDs are quoted
+  (a quote doubled); dates and times are quoted in the round-trip format (`'2026-12-11T10:30:00.0000000Z'`,
+  a `TimeSpan` in `c`); numbers and booleans are written with the invariant culture; `byte[]` as
   `<16 bytes>`; an array as `{1, 2, 3}`. Reading a value boxes it (`DbParameter.Value`); only an
   application that opted in pays that.
 
@@ -231,7 +232,13 @@ instruments.
 - A stale-object failure reads `Counter.Enabled` before recording.
 - Per session, the connection carries two more references (16 bytes on 64-bit).
 
-**How it is tested.** `tests/Torpor.Allocations.Tests` measures, over the scripted driver, a
+A listener that subscribes to every activity source counts as attached, even when it samples
+Torpor's activities out: `ActivitySource.HasListeners()` cannot tell. TUnit's HTML reporter is such a
+listener, so every TUnit test process observes Torpor's statements; some APM agents are others.
+
+**How it is tested.** `tests/Torpor.Allocations.Tests` turns TUnit's HTML reporter off in a module
+initializer (`TUNIT_DISABLE_HTML_REPORTER`) and asserts first that the `Torpor` source has no
+listener. It then measures, over the scripted driver, a
 session's read by identifier and its flush with a factory configured with a disabled logger and no
 listener, and asserts that both allocate exactly what the same work allocates with an unconfigured
 factory; and that the connection's statement calls allocate nothing when off. A further test

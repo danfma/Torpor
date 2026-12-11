@@ -1,9 +1,11 @@
 using System;
 using System.Threading.Tasks;
 using Npgsql;
+using Torpor.Diagnostics;
 using Torpor.Npgsql.Scenarios.Database;
 using Torpor.Npgsql.Scenarios.Diagnostics;
 using Torpor.Sessions;
+using Torpor.Sessions.MultiTenancy;
 using Torpor.Sql.Providers;
 
 namespace Torpor.Npgsql.Scenarios;
@@ -22,7 +24,8 @@ internal sealed class NpgsqlScenario : IAsyncDisposable
         NpgsqlDataSource dataSource,
         CommandLog log,
         WriteBatching? batching,
-        string applicationName
+        string applicationName,
+        SessionDiagnostics? diagnostics
     )
     {
         _dataSource = dataSource;
@@ -41,7 +44,9 @@ internal sealed class NpgsqlScenario : IAsyncDisposable
                 Binder = Binder,
                 WriteBatching = batching ?? provider.WriteBatching,
             },
-            ScenarioMappings.AddTo
+            ScenarioMappings.AddTo,
+            TenantIsolation.None,
+            diagnostics ?? SessionDiagnostics.None
         );
     }
 
@@ -83,12 +88,16 @@ internal sealed class NpgsqlScenario : IAsyncDisposable
     /// <param name="role">
     /// The role the scenario's connections log in as; by default, the database's user.
     /// </param>
+    /// <param name="diagnostics">
+    /// How the factory's sessions report their statements (ADR-0028); by default, not at all.
+    /// </param>
     /// <returns>The scenario.</returns>
     public static NpgsqlScenario Open(
         ScenarioDatabase database,
         WriteBatching? batching = null,
         TimeSpan? lockTimeout = null,
-        LoginRole? role = null
+        LoginRole? role = null,
+        SessionDiagnostics? diagnostics = null
     )
     {
         var log = new CommandLog();
@@ -101,7 +110,14 @@ internal sealed class NpgsqlScenario : IAsyncDisposable
             .EnableArrays()
             .Build();
 
-        return new NpgsqlScenario(database, dataSource, log, batching, applicationName);
+        return new NpgsqlScenario(
+            database,
+            dataSource,
+            log,
+            batching,
+            applicationName,
+            diagnostics
+        );
     }
 
     /// <summary>
