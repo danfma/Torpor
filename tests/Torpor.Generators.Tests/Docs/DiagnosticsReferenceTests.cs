@@ -17,7 +17,8 @@ namespace Torpor.Generators.Tests.Docs;
 /// Keeps the user guide's diagnostics reference (<c>docs/guide/diagnostics-reference.md</c>) honest:
 /// every rule the generator declares, and every rule its release files list, has exactly one entry,
 /// with its descriptor's title, message, severity and category, and the page documents no other id.
-/// The release files carry the same title, severity and category. The project copies the page and
+/// The release files carry the same title, severity and category, and the page's suppression
+/// table is <see cref="MappedFieldSuppressor"/>'s own. The project copies the page and
 /// the release files next to the test assembly.
 /// </summary>
 public sealed partial class DiagnosticsReferenceTests
@@ -72,6 +73,20 @@ public sealed partial class DiagnosticsReferenceTests
                 .Because(descriptor.Id);
             await Assert.That(row.Category).IsEqualTo(descriptor.Category).Because(descriptor.Id);
         }
+    }
+
+    [Test]
+    public async Task TheSuppressionTableIsTheSuppressorsOwn()
+    {
+        var documented = SuppressionRows().Order().ToList();
+        var declared = new MappedFieldSuppressor()
+            .SupportedSuppressions.Select(suppression =>
+                $"{suppression.Id}|{suppression.SuppressedDiagnosticId}|{suppression.Justification.ToString(CultureInfo.InvariantCulture)}"
+            )
+            .Order()
+            .ToList();
+
+        await Assert.That(documented).IsEquivalentTo(declared);
     }
 
     [Test]
@@ -140,6 +155,17 @@ public sealed partial class DiagnosticsReferenceTests
             .ToString(CultureInfo.InvariantCulture)
             .Replace("{{", "{", StringComparison.Ordinal)
             .Replace("}}", "}", StringComparison.Ordinal);
+
+    /// <summary>The rows of the page's suppression table, as <c>id|suppressed id|justification</c>.</summary>
+    private static List<string> SuppressionRows() =>
+        [
+            .. File.ReadLines(Path.Combine(Docs, "diagnostics-reference.md"))
+                .Select(line => SuppressionRow().Match(line))
+                .Where(match => match.Success)
+                .Select(match =>
+                    $"{match.Groups[1].Value}|{match.Groups[2].Value}|{match.Groups[3].Value}"
+                ),
+        ];
 
     /// <summary>The ids the release files add and do not remove, from both files.</summary>
     private static List<string> ReleasedRules()
@@ -210,6 +236,9 @@ public sealed partial class DiagnosticsReferenceTests
 
     [GeneratedRegex(@"^(TORP\d{4})\s*\|\s*([^|]+?)\s*\|\s*(\w+)\s*\|\s*(.+?)\s*$")]
     private static partial Regex ReleaseLine();
+
+    [GeneratedRegex(@"^\| (TORPS\d{4}) \| (\w+) \| (.+) \|$")]
+    private static partial Regex SuppressionRow();
 
     private sealed class Entry(string id, string title)
     {

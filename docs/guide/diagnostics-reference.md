@@ -4,7 +4,8 @@ Every build diagnostic Torpor's generator reports, by id. The ids, titles and se
 of `src/Torpor.Generators/AnalyzerReleases.Unshipped.md` and the descriptors in
 `MappingDiagnostics`, `ProjectionDiagnostics` and `ContextDiagnostics`; a test
 (`tests/Torpor.Generators.Tests/Docs/DiagnosticsReferenceTests.cs`) fails when an id is missing here,
-listed twice, or differs from its descriptor in title, message, severity or category.
+listed twice, or differs from its descriptor in title, message, severity or category, and when
+the [suppressions](#suppressions) table differs from the suppressor's own.
 
 Each entry gives the severity, the category, the message (`{0}`, `{1}`... are filled in), the
 cause, the fix and the ADR with the rationale. An error leaves that mapping, or that query, without
@@ -22,7 +23,7 @@ To find one, search this page for its id.
 - [Mappings](#mappings) (`Torpor.Mapping`)
 - [Projections](#projections) (`Torpor.Projections`)
 - [Session contexts and repositories](#session-contexts-and-repositories) (`Torpor.Context`)
-- [Suppressions (pending #105)](#suppressions-pending-105)
+- [Suppressions](#suppressions)
 
 ## Mappings
 
@@ -1096,16 +1097,7 @@ Error, `Torpor.Context`. See [ADR-0023](../adr/0023-session-context-and-reposito
 
 **Fix.** Make it a public instance member, or rename it.
 
-## Suppressions (pending #105)
-
-<!-- pending #105: written from origin/feat/unwritten-field-suppressor at 337b355 (PR #111):
-MappedFieldSuppressor.cs, the ADR-0002 amendment "Diagnostics on mapped fields" and specification
-§6. Once #111 merges, check the ids, the suppressed diagnostics and the texts against main, drop
-"(pending #105)" from this title and from the list at the top, remove the note below and remove
-this comment. -->
-
-> **Not on `main` yet.** The suppressor is in review in #111 (#105); until it merges, these
-> warnings are reported.
+## Suppressions
 
 These are not diagnostics but suppressions. `MappedFieldSuppressor`, in the `Torpor` package's
 analyzer assembly next to the mapping generator, hides the compiler's and the IDE's field-use

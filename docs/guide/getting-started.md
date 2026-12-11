@@ -105,6 +105,9 @@ Fields that only Torpor writes look unassigned to the compiler (`CS0649`) and re
 <NoWarn>$(NoWarn);CS0649;IDE0044</NoWarn>
 ```
 
+When the entities and their mappings are in one project, Torpor's analyzer suppresses these
+warnings on the mapped fields itself ([suppressions](diagnostics-reference.md#suppressions)).
+
 ## A mapping
 
 A mapping is a class named `<Entity>Mapping` that derives from `ClassMapping<TEntity>`. The
