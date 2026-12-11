@@ -4,6 +4,7 @@ using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using Torpor.Samples.Tests.Sessions;
 using Torpor.Sessions;
+using Torpor.Sessions.Queries.Criteria;
 using Torpor.Testing.Sessions;
 
 namespace Torpor.Samples.Tests.CompositeKeys;
@@ -12,6 +13,8 @@ public sealed class CompositeSessionTests
 {
     private const string Select =
         "SELECT \"name\", \"tenant_id\", \"code\", \"version\" FROM \"academic\".\"groups\" WHERE \"tenant_id\" = $1 AND \"code\" = $2";
+
+    private const string WholeKey = " WHERE \"tenant_id\" = $1 AND \"code\" = $2";
 
     [Test]
     [Arguments(SessionApi.Sync)]
@@ -172,6 +175,51 @@ public sealed class CompositeSessionTests
             .Throws<InvalidOperationException>()
             .WithMessageContaining("was altered");
         await Assert.That(scenario.Database.Commands).Count().IsEqualTo(2);
+    }
+
+    [Test]
+    public async Task AWholeKeyCriterionComparesEveryLeafInKeyOrder()
+    {
+        var scenario = Scenario();
+        var id = new GroupKey(Guid.NewGuid(), "class-a");
+
+        await using var session = scenario.Factory.OpenSession();
+
+        scenario.Database.ReturnsRow(Row(id));
+
+        var groups = await session.Query<Group>().Where(GroupColumns.IdEq(id)).ListAsync();
+
+        await Assert.That(groups).Count().IsEqualTo(1);
+        await Assert.That(groups[0].Id).IsEqualTo(id);
+        await Assert.That(scenario.Database.Commands[0].Sql).EndsWith(WholeKey);
+        await Assert.That(scenario.Database.Commands[0].ParameterText).IsEqualTo(Parameters(id));
+    }
+
+    [Test]
+    public async Task WholeKeyCriteriaComposeWithOtherCriteriaAndNumberTheirParameters()
+    {
+        var scenario = Scenario();
+        var first = new GroupKey(Guid.NewGuid(), "class-a");
+        var second = new GroupKey(Guid.NewGuid(), "class-b");
+
+        await using var session = scenario.Factory.OpenSession();
+
+        scenario.Database.ReturnsRow(Row(first));
+
+        await session
+            .Query<Group>()
+            .Where(Restrictions.Or(GroupColumns.IdEq(first), GroupColumns.IdEq(second)))
+            .Where(GroupColumns.Name.Eq("Class A"))
+            .ListAsync();
+
+        await Assert
+            .That(scenario.Database.Commands[0].Sql)
+            .EndsWith(
+                " WHERE (\"tenant_id\" = $1 AND \"code\" = $2 OR \"tenant_id\" = $3 AND \"code\" = $4) AND \"name\" = $5"
+            );
+        await Assert
+            .That(scenario.Database.Commands[0].ParameterText)
+            .IsEqualTo(Parameters(first) + " | " + Parameters(second) + " | String:Class A");
     }
 
     private static SessionScenario Scenario() =>

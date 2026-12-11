@@ -1024,7 +1024,8 @@ internal sealed class MappingReader
                 TypeDisplay.Qualified(component),
                 TypeDisplay.Readable(component),
                 EquatableArray.From(columns),
-                ProviderTypes.Contains(component)
+                ProviderTypes.Contains(component),
+                TypeIsPublic: PublicType(component)
             )
         );
     }

@@ -126,6 +126,47 @@ public sealed class CompositeIdentifierTests
     }
 
     [Test]
+    public async Task GeneratesAWholeKeyCriterionOnlyForACompositeIdentifier()
+    {
+        var domain =
+            Domain + " public sealed class Other { public System.Guid Id { get; private set; } }";
+
+        var mapping =
+            Mapping($"ComponentAsId<GroupKey>(\"_id\", key => {{ {Leaves} }});")
+            + """
+
+                public sealed class OtherMapping : ClassMapping<Other>
+                {
+                    public OtherMapping()
+                    {
+                        Table("others");
+                        Id<System.Guid>("<Id>k__BackingField");
+                    }
+                }
+                """;
+
+        var (run, output) = Run(domain, mapping);
+
+        await Assert.That(run.Diagnostics).IsEmpty();
+        await Assert
+            .That(output.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error))
+            .IsEmpty();
+
+        var sources = run.Results.Single().GeneratedSources;
+
+        string Columns(string mappingName) =>
+            sources
+                .Single(s =>
+                    s.HintName.EndsWith(mappingName + ".Columns.g.cs", StringComparison.Ordinal)
+                )
+                .SourceText.ToString();
+
+        await Assert.That(Columns("GroupMapping")).Contains("IdEq(global::Keys.GroupKey id)");
+        await Assert.That(Columns("GroupMapping")).Contains("IdentifierCriteria.Eq<");
+        await Assert.That(Columns("OtherMapping")).DoesNotContain("IdEq");
+    }
+
+    [Test]
     public async Task RefusedKeyLeavesUnrelatedGeneratedOutputCompilable()
     {
         var domain =

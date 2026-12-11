@@ -56,11 +56,17 @@ internal sealed record EntityMap(
     public MemberMap Identity => Members.First(member => member.IsIdentity);
 
     /// <summary>Whether a public repository may expose the mapped identifier's value type.</summary>
-    public bool IdentifierIsPublic => Identity.Columns[0].ValueIsPublic;
+    public bool IdentifierIsPublic =>
+        Identity.IsComponent
+            ? Identity.TypeIsPublic && Identity.Columns.All(column => column.ValueIsPublic)
+            : Identity.Columns[0].ValueIsPublic;
 
     /// <summary>Whether the generated columns class may expose every mapped value type.</summary>
     public bool CriteriaIsPublic =>
-        MappingIsPublic && EntityIsPublic && Columns.All(column => column.ValueIsPublic);
+        MappingIsPublic
+        && EntityIsPublic
+        && IdentifierIsPublic
+        && Columns.All(column => column.ValueIsPublic);
 
     /// <summary>Whether the generated associations class may expose every collection's child type.</summary>
     public bool AssociationsArePublic =>
@@ -222,7 +228,8 @@ internal sealed record MemberMap(
     string FieldTypeDisplay,
     EquatableArray<MappedColumn> Columns,
     bool IsProviderType = false,
-    ReferenceMap? Reference = null
+    ReferenceMap? Reference = null,
+    bool TypeIsPublic = true
 )
 {
     /// <summary>The identifier is never compared for dirty checking.</summary>
