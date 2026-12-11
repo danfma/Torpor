@@ -87,8 +87,8 @@ internal sealed class JsonbStorageReader
     /// Why a document type is one the driver or Torpor already binds as a value, so registering it
     /// by type would take over every parameter, scalar and projection member of that type: a
     /// provider type, <c>object</c>, an enum (ADR-0021 stores those), or a collection of a provider
-    /// type (an array, or a type that implements <c>IEnumerable&lt;T&gt;</c> of one), which the
-    /// driver binds as an array. Null for any other type.
+    /// type or of its nullable (an array, or a type that implements <c>IEnumerable&lt;T&gt;</c> of
+    /// one), which the driver binds as an array. Null for any other type.
     /// </summary>
     private static string? BoundAsAValue(ITypeSymbol document)
     {
@@ -109,10 +109,16 @@ internal sealed class JsonbStorageReader
             return $"{name} is an enum, stored by AsInteger, AsString or AsNativeEnum";
         }
 
-        return ElementsOf(document).Any(ProviderTypes.Contains)
+        return ElementsOf(document).Select(WithoutNullable).Any(ProviderTypes.Contains)
             ? $"{name} is a collection of a provider type, which the driver binds as an array and a registration by type would take over"
             : null;
     }
+
+    /// <summary><c>int?</c> → <c>int</c>: the driver binds <c>int?[]</c> as an array too.</summary>
+    private static ITypeSymbol WithoutNullable(ITypeSymbol type) =>
+        type.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T
+            ? ((INamedTypeSymbol)type).TypeArguments[0]
+            : type;
 
     /// <summary>The element type of an array, and the <c>T</c> of each <c>IEnumerable&lt;T&gt;</c> the type is or implements.</summary>
     private static IEnumerable<ITypeSymbol> ElementsOf(ITypeSymbol type)

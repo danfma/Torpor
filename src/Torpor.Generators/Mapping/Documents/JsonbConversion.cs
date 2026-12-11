@@ -21,7 +21,11 @@ internal sealed record JsonbConversion(string Metadata, string Document, bool Is
 
     public override bool AllowsCriteria => false;
 
-    /// <summary>A struct document is read from text, so SQL NULL is refused naming the column.</summary>
+    /// <summary>
+    /// Every document is read from text, so SQL NULL in a non-nullable member is refused naming the
+    /// column; it matters for a struct document, whose field type alone would not refuse it (a
+    /// class document is refused already by its non-nullable reference handling).
+    /// </summary>
     public override bool RefusesNullBeforeRead => true;
 
     /// <summary>The document by its metadata, once per metadata whatever the column.</summary>

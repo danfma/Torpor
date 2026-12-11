@@ -56,6 +56,9 @@ public sealed class JsonbMappingTests
             private List<string> _labels = [];
             private int[] _counts = [];
             private object _any = new();
+            private int?[] _scores = [];
+            private List<Guid?> _owners = [];
+            private DateTime?[] _dates = [];
 
             public Preferences Settings { get; set; } = new();
         }
@@ -459,6 +462,15 @@ public sealed class JsonbMappingTests
         "System.Collections.Generic.List<string> is a collection of a provider type"
     )]
     [Arguments("Field<int[]>(\"_counts\")", "int[] is a collection of a provider type")]
+    [Arguments("Field<int?[]>(\"_scores\")", "int?[] is a collection of a provider type")]
+    [Arguments(
+        "Field<System.Collections.Generic.List<Guid?>>(\"_owners\")",
+        "System.Collections.Generic.List<System.Guid?> is a collection of a provider type"
+    )]
+    [Arguments(
+        "Field<DateTime?[]>(\"_dates\")",
+        "System.DateTime?[] is a collection of a provider type"
+    )]
     [Arguments("Field<object>(\"_any\")", "object names no document type")]
     [Arguments("Field<DayOfWeek>(\"_day\")", "System.DayOfWeek is an enum")]
     public async Task ATypeTheDriverOrTorporAlreadyBindsIsRefusedAsADocument(

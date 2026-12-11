@@ -37,8 +37,9 @@ internal static class ProviderTypes
         typeof(TimeSpan),
     ];
 
-    // IEnumerable<T> of each provider type, written out so the check needs no MakeGenericType
-    // (Native AOT) and no GetInterfaces (trimming).
+    // IEnumerable<T> of each provider type and of the nullable of each value provider type (the
+    // driver binds int?[] as an array too), written out so the check needs no MakeGenericType
+    // (Native AOT) and no GetInterfaces (trimming). A test keeps it in step with Types.
     private static readonly Type[] Collections =
     [
         typeof(IEnumerable<bool>),
@@ -59,6 +60,22 @@ internal static class ProviderTypes
         typeof(IEnumerable<DateOnly>),
         typeof(IEnumerable<TimeOnly>),
         typeof(IEnumerable<TimeSpan>),
+        typeof(IEnumerable<bool?>),
+        typeof(IEnumerable<byte?>),
+        typeof(IEnumerable<short?>),
+        typeof(IEnumerable<int?>),
+        typeof(IEnumerable<long?>),
+        typeof(IEnumerable<float?>),
+        typeof(IEnumerable<double?>),
+        typeof(IEnumerable<decimal?>),
+        typeof(IEnumerable<char?>),
+        typeof(IEnumerable<Guid?>),
+        typeof(IEnumerable<DateTime?>),
+        typeof(IEnumerable<sbyte?>),
+        typeof(IEnumerable<DateTimeOffset?>),
+        typeof(IEnumerable<DateOnly?>),
+        typeof(IEnumerable<TimeOnly?>),
+        typeof(IEnumerable<TimeSpan?>),
     ];
 
     /// <summary>Gets the provider types, in the order the ADR lists them.</summary>
@@ -68,8 +85,9 @@ internal static class ProviderTypes
     public static bool Contains(Type type) => Array.IndexOf(Types, type) >= 0;
 
     /// <summary>
-    /// Whether <paramref name="type"/> is a collection of a provider type, which the driver binds as
-    /// an array: an array of one, or a type that implements <see cref="IEnumerable{T}"/> of one.
+    /// Whether <paramref name="type"/> is a collection of a provider type or of its nullable, which
+    /// the driver binds as an array: an array of one, or a type that implements
+    /// <see cref="IEnumerable{T}"/> of one.
     /// </summary>
     public static bool ContainsElementsOf(Type type) =>
         Array.Exists(Collections, collection => collection.IsAssignableFrom(type));

@@ -258,6 +258,18 @@ public sealed class JsonbConversionTests
             .Throws<ArgumentException>()
             .WithMessageContaining("collection of a provider type");
         await Assert
+            .That(() =>
+                catalog.AddJsonbClassConversion(DocumentsJsonContext.Default.NullableInt32Array)
+            )
+            .Throws<ArgumentException>()
+            .WithMessageContaining("collection of a provider type");
+        await Assert
+            .That(() =>
+                catalog.AddJsonbClassConversion(DocumentsJsonContext.Default.ListNullableGuid)
+            )
+            .Throws<ArgumentException>()
+            .WithMessageContaining("collection of a provider type");
+        await Assert
             .That(() => catalog.AddJsonbClassConversion(DocumentsJsonContext.Default.Object))
             .Throws<ArgumentException>()
             .WithMessageContaining("object");
