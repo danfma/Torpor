@@ -5,8 +5,10 @@ using Torpor.Samples.Tests.Sessions;
 using Torpor.Sessions;
 using Torpor.Sessions.Queries;
 using Torpor.Sql.Dialects;
+using Torpor.Sql.Enums;
 using Torpor.Testing.Appointments;
 using Torpor.Testing.Sessions;
+using Torpor.Testing.Visits;
 
 namespace Torpor.Samples.Tests.Enums;
 
@@ -318,8 +320,8 @@ public sealed class EnumPersistenceTests
 
         AppointmentMappings.AddTo(catalog);
 
-        var statements = catalog
-            .EnumDdl(PostgreSqlDialect.Instance)
+        var statements = EnumDdlScript
+            .For(catalog.EnumColumns, PostgreSqlDialect.Instance)
             .Select(statement => statement.Sql)
             .ToList();
 
@@ -346,6 +348,134 @@ public sealed class EnumPersistenceTests
             .Contains("CREATE TYPE \"enum_scenarios\".\"mood\" AS ENUM ('Happy', 'Sad')");
 
         await Assert.That(statements.First()).StartsWith("CREATE TYPE");
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AnUndeclaredValueIsRefusedOnTheWriteInEveryStorage(SessionApi api)
+    {
+        await AssertWriteRefused(
+            api,
+            (AppointmentStatus)9,
+            AppointmentKind.Call,
+            Access.Read,
+            Mood.Sad,
+            "9 is not a declared member of Torpor.Testing.Appointments.AppointmentStatus"
+        );
+
+        await AssertWriteRefused(
+            api,
+            AppointmentStatus.Draft,
+            (AppointmentKind)9,
+            Access.Read,
+            Mood.Sad,
+            "9 is not a value of Torpor.Testing.Appointments.AppointmentKind"
+        );
+
+        await AssertWriteRefused(
+            api,
+            AppointmentStatus.Draft,
+            AppointmentKind.Call,
+            (Access)8,
+            Mood.Sad,
+            "8 has bits Torpor.Testing.Appointments.Access does not declare"
+        );
+
+        await AssertWriteRefused(
+            api,
+            AppointmentStatus.Draft,
+            AppointmentKind.Call,
+            Access.Read,
+            (Mood)9,
+            "9 is not a declared member of Torpor.Testing.Appointments.Mood"
+        );
+    }
+
+    [Test]
+    public async Task AnUndeclaredValueIsRefusedWhenACriterionBindsIt()
+    {
+        var scenario = Scenario();
+
+        await using var session = scenario.Factory.OpenSession();
+
+        await Assert
+            .That(() =>
+                session
+                    .Query<Appointment>()
+                    .Where(AppointmentColumns.Kind.Eq((AppointmentKind)9))
+                    .List()
+            )
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining(
+                "9 is not a value of Torpor.Testing.Appointments.AppointmentKind"
+            );
+
+        await Assert.That(scenario.Database.Commands).IsEmpty();
+    }
+
+    private static async Task AssertWriteRefused(
+        SessionApi api,
+        AppointmentStatus status,
+        AppointmentKind kind,
+        Access access,
+        Mood mood,
+        string message
+    )
+    {
+        var scenario = Scenario();
+
+        await using var session = scenario.Factory.OpenSession();
+
+        session.Add(new Appointment(Id, status, kind, access, mood));
+
+        await Assert
+            .That(async () => await session.Flush(api))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining(message);
+
+        await Assert.That(scenario.Database.Persisted).IsEmpty();
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task TwoAssembliesThatStoreAnEnumTheSameWayMakeOneClaimAndProject(SessionApi api)
+    {
+        var scenario = new SessionScenario(register: catalog =>
+        {
+            AppointmentMappings.AddTo(catalog);
+            VisitMappings.AddTo(catalog);
+        });
+
+        scenario.Database.ReturnsRow([
+            ("status", "no_show"),
+            ("previous", null),
+            ("kind", (short)2),
+            ("access", 5),
+            ("mood", "Sad"),
+            ("backup", "Happy"),
+        ]);
+
+        await using var session = scenario.Factory.OpenSession();
+
+        var summary = await session
+            .CreateSQLQuery(
+                $"SELECT status, previous, kind, access, mood, backup FROM enum_scenarios.appointments"
+            )
+            .SetResultTransformer(Transformers.AliasToBean<AppointmentSummary>())
+            .UniqueResult(api);
+
+        await Assert.That(summary!.Status).IsEqualTo(AppointmentStatus.NoShow);
+
+        scenario.Database.ReturnsNoRow(["id", "status"]);
+
+        await session
+            .CreateSQLQuery($"SELECT * FROM visits WHERE status = {AppointmentStatus.Placed}")
+            .AddEntity<Visit>()
+            .List(api);
+
+        await Assert.That(scenario.Database.Commands[1].ParameterText).IsEqualTo("String:placed");
     }
 
     private static SessionScenario Scenario() =>

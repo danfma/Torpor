@@ -47,11 +47,11 @@ public sealed class KeyCollectorTests
         await Assert
             .That(() => sink.AddWithDatabaseType("Draft", "order_status"))
             .Throws<InvalidOperationException>()
-            .WithMessageContaining("single-column key");
+            .WithMessageContaining("database-typed value, such as an enum, is never a key");
         await Assert
             .That(() => sink.AddNullWithDatabaseType("order_status"))
             .Throws<InvalidOperationException>()
-            .WithMessageContaining("single-column key");
+            .WithMessageContaining("database-typed value, such as an enum, is never a key");
     }
 
     [Test]

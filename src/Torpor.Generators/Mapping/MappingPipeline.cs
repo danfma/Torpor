@@ -90,7 +90,7 @@ internal static class MappingPipeline
             .WithTrackingName(EnumStorageStep);
 
         context.RegisterSourceOutput(storages, static (production, storage) =>
-            production.AddSource(storage.HintName, EnumConverterEmitter.Emit(storage))
+            production.AddSource(storage.HintName, storage.Emit())
         );
 
         // Diagnostics need the compilation to find their syntax tree, so only mappings that have

@@ -33,15 +33,7 @@ internal static class ColumnReadExpression
         // runs for a non-NULL value.
         var provided = Provided(column, ordinal);
 
-        var value = column.Conversion switch
-        {
-            // An enum's converter names the column and the table when the value is not a declared one.
-            { Enum: not null } conversion =>
-                $"{conversion.Converter}.FromProviderOrThrow({provided}, {GeneratedSyntax.Literal(column.ColumnName)}, {GeneratedSyntax.Literal(table)})",
-            { } conversion =>
-                $"{FromProvider}<{conversion.Converter}, {conversion.Domain}, {conversion.Provider}>({provided})",
-            _ => provided,
-        };
+        var value = column.ReadValue(provided, table);
 
         return column.NullHandling switch
         {

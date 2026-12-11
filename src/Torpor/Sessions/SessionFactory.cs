@@ -1,10 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Data.Common;
-using Torpor.Mapping;
 using Torpor.Sessions.Connections;
 using Torpor.Sessions.MultiTenancy;
 using Torpor.Sessions.Writes;
+using Torpor.Sql.Enums;
 using Torpor.Sql.Providers;
 
 namespace Torpor.Sessions;
@@ -57,7 +57,7 @@ public sealed class SessionFactory
     /// <returns>The statements, types first, in a stable order.</returns>
     /// <exception cref="InvalidOperationException">Two columns declare one native type or constraint differently.</exception>
     public IReadOnlyList<EnumDdlStatement> EnumDdl() =>
-        EnumDdlWriter.Write(_catalog.EnumColumns, Provider.Dialect);
+        EnumDdlScript.For(_catalog.EnumColumns, Provider.Dialect);
 
     /// <summary>Gets whether opening requires an explicit tenant.</summary>
     public bool RequiresTenant => _opening.RequiresTenant;

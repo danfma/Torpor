@@ -1,8 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Torpor.Conversion;
-using Torpor.Mapping;
-using Torpor.Sql.Syntax;
+using Torpor.Sql.Enums;
 
 namespace Torpor.Sessions;
 
@@ -101,8 +100,9 @@ public sealed class MappingCatalog
         _conversions.AddNativeEnum<TEnum, TConverter>(storageKey, databaseType);
 
     /// <summary>
-    /// Registers an enum column, so <see cref="EnumDdl"/> can give the DDL that keeps it to the values
-    /// its mapping accepts (ADR-0021, Decision 9). The generated <c>AddTo</c> calls it once per enum column.
+    /// Registers an enum column, so <see cref="EnumColumns"/> lists it and
+    /// <c>EnumDdlScript.For</c> can give the DDL that keeps it to the values its mapping accepts
+    /// (ADR-0021, Decision 9). The generated <c>AddTo</c> calls it once per enum column.
     /// </summary>
     /// <param name="column">The column.</param>
     /// <exception cref="ArgumentNullException"><paramref name="column"/> is null.</exception>
@@ -114,16 +114,11 @@ public sealed class MappingCatalog
     }
 
     /// <summary>
-    /// Gives the DDL of the enum columns registered so far: every native <c>CREATE TYPE</c>, then
-    /// every check constraint, with identifiers quoted by <paramref name="dialect"/>. Torpor runs
-    /// none of it; the application's migrations do. It needs no database and no session factory.
+    /// Gets the enum columns registered so far: what an application's migrations read, with
+    /// <c>EnumDdlScript.For(catalog.EnumColumns, dialect)</c>, to constrain them. It needs no
+    /// database and no session factory.
     /// </summary>
-    /// <param name="dialect">The dialect that quotes the identifiers.</param>
-    /// <returns>The statements, types first, in a stable order.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="dialect"/> is null.</exception>
-    /// <exception cref="InvalidOperationException">Two columns declare one native type or constraint differently.</exception>
-    public IReadOnlyList<EnumDdlStatement> EnumDdl(ISqlDialect dialect) =>
-        EnumDdlWriter.Write(_enumColumns, dialect);
+    public IReadOnlyList<EnumColumnDefinition> EnumColumns => [.. _enumColumns];
 
     /// <summary>
     /// Registers a class value object, so a parameter, a scalar or a projection member of that type
@@ -156,9 +151,6 @@ public sealed class MappingCatalog
     /// <summary>Builds the value conversions registered so far; later registrations do not reach them.</summary>
     /// <returns>The registry of the session factory.</returns>
     internal ValueConversions BuildConversions() => _conversions.Build();
-
-    /// <summary>Gets a copy of the enum columns registered so far.</summary>
-    internal IReadOnlyList<EnumColumnDefinition> EnumColumns => [.. _enumColumns];
 
     /// <summary>Registers the persistence of one entity.</summary>
     /// <typeparam name="TPersistence">The generated persistence type.</typeparam>

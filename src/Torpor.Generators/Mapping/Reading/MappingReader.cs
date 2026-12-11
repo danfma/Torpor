@@ -1345,7 +1345,7 @@ internal sealed class MappingReader
         RequireLiftedForNullable(convertedBy, target);
         RequireNonNullableProvider(convertedBy, converter, provider);
 
-        var conversion = new ColumnConversion(
+        var conversion = new ConverterConversion(
             TypeDisplay.Qualified(converter),
             TypeDisplay.Qualified(domain),
             TypeDisplay.Qualified(provider),

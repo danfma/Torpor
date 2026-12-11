@@ -9,6 +9,20 @@ namespace Torpor.Mapping;
 /// A column with none of them is stored as an integer. They cannot be combined with each other or
 /// with <c>ConvertedBy</c>.
 /// </summary>
+/// <remarks>
+/// <para>
+/// <b>The stored names are not always the member names.</b> The default policy,
+/// <see cref="EnumNaming.PascalCase"/>, re-splits and re-joins the words of a member name, so
+/// <c>HTTPError</c> is stored as <c>HttpError</c>. To store the C# member name exactly, pass
+/// <see cref="EnumNaming.AsDeclared"/>. This holds for text and for the labels of a native enum alike.
+/// </para>
+/// <para>
+/// <b>One enum, one storage per session factory.</b> Mapped columns may store one enum in different
+/// ways, but a parameter, scalar or DTO member of that enum then has two registered storages, and
+/// using it throws an ambiguity error naming both. Keep one storage per enum across the mappings of
+/// a factory.
+/// </para>
+/// </remarks>
 public static class EnumColumnMapping
 {
     /// <summary>Stores the enum as its integer value (the default): <c>smallint</c>, <c>integer</c> or <c>bigint</c> by its underlying type.</summary>
@@ -25,7 +39,11 @@ public static class EnumColumnMapping
     public static ColumnMapping<TEnum?> AsInteger<TEnum>(this ColumnMapping<TEnum?> column)
         where TEnum : struct, Enum => throw MappingIsCompiled.Error();
 
-    /// <summary>Stores the enum as text: the name of the member, by a naming policy (NHibernate's <c>EnumStringType</c>).</summary>
+    /// <summary>
+    /// Stores the enum as text: the name of the member by a naming policy (NHibernate's
+    /// <c>EnumStringType</c>). The default policy can change the name (<c>HTTPError</c> is stored as
+    /// <c>HttpError</c>); <see cref="EnumNaming.AsDeclared"/> stores the member name exactly.
+    /// </summary>
     /// <typeparam name="TEnum">The enum; not a <c>[Flags]</c> enum, and no two members share a value.</typeparam>
     /// <param name="column">The mapped column.</param>
     /// <param name="naming">The naming policy, a constant; <see cref="EnumNaming.PascalCase"/> by default.</param>
@@ -73,10 +91,16 @@ public static class EnumColumnMapping
     )
         where TEnum : struct, Enum => throw MappingIsCompiled.Error();
 
-    /// <summary>Stores the enum as a native PostgreSQL enum type whose labels are the member names.</summary>
+    /// <summary>
+    /// Stores the enum as a native PostgreSQL enum type whose labels are the member names by a naming
+    /// policy (<c>HTTPError</c> is labelled <c>HttpError</c> by the default;
+    /// <see cref="EnumNaming.AsDeclared"/> labels the member name exactly).
+    /// </summary>
     /// <remarks>
     /// The type must exist before the application's data source first connects: Npgsql knows only the
-    /// types that existed then. <see cref="Torpor.Sessions.MappingCatalog.EnumDdl"/> gives the <c>CREATE TYPE</c> text.
+    /// types that existed then. <c>EnumDdlScript.For(catalog.EnumColumns, dialect)</c> gives the
+    /// <c>CREATE TYPE</c> text. The type name is spelled one way: <c>mood</c> and <c>public.mood</c>
+    /// are two names to Torpor.
     /// </remarks>
     /// <typeparam name="TEnum">The enum; not a <c>[Flags]</c> enum, and no two members share a value.</typeparam>
     /// <param name="column">The mapped column.</param>

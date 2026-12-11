@@ -7,7 +7,7 @@ namespace Torpor.Tests.Sessions;
 /// <summary>
 /// The generated <c>TorporMappings.AddTo</c> calls <see cref="MappingCatalog"/>, so its public
 /// members are a binary contract with generated code (ADR-0006, Decision 7): this list changes only
-/// with a break marked <c>!</c>. <c>EnumDdl</c> is the one member an application's migrations call
+/// with a break marked <c>!</c>. <c>EnumColumns</c> is the one member an application's migrations read
 /// (ADR-0021, Decision 9).
 /// </summary>
 public sealed class PublicCatalogContractTests
@@ -19,7 +19,7 @@ public sealed class PublicCatalogContractTests
             .That(string.Join(" | ", PublicSurface.Of(typeof(MappingCatalog))))
             .IsEqualTo(
                 "MappingCatalog..ctor() | "
-                    + "MappingCatalog.IReadOnlyList<EnumDdlStatement> EnumDdl(ISqlDialect) | "
+                    + "MappingCatalog.IReadOnlyList<EnumColumnDefinition> EnumColumns { get; } | "
                     + "MappingCatalog.Void Add() | "
                     + "MappingCatalog.Void AddClassConversion() | "
                     + "MappingCatalog.Void AddComponent() | "

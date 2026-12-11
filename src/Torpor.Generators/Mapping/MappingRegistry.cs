@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using Torpor.Generators.Mapping.Enums;
 using Torpor.Generators.Pipeline;
 
 namespace Torpor.Generators.Mapping;
@@ -16,7 +15,7 @@ internal sealed record MappingRegistry(
     EquatableArray<DuplicateMapping> Duplicates,
     EquatableArray<ValueConversionEntry> ValueConversions,
     EquatableArray<string> ComponentTypes,
-    EquatableArray<EnumColumnEntry> EnumColumns
+    EquatableArray<string> EnumStatements
 )
 {
     /// <summary>Whether <c>AddTo</c> can be emitted: no entity is registered twice.</summary>
@@ -29,14 +28,14 @@ internal sealed record MappingRegistry(
 
         var conversions = ordered.SelectMany(entry => entry.ValueConversions).Distinct();
         var components = ordered.SelectMany(entry => entry.ComponentTypes).Distinct();
-        var enumColumns = ordered.SelectMany(entry => entry.EnumColumns).Distinct();
+        var enumStatements = ordered.SelectMany(entry => entry.EnumStatements).Distinct();
 
         return new MappingRegistry(
             EquatableArray.From(ordered),
             DuplicateMapping.In(ordered),
             EquatableArray.From(conversions),
             EquatableArray.From(components),
-            EquatableArray.From(enumColumns)
+            EquatableArray.From(enumStatements)
         );
     }
 }

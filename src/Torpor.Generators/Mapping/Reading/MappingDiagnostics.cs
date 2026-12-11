@@ -499,16 +499,16 @@ internal static class MappingDiagnostics
     );
 
     public static readonly DiagnosticDescriptor InvalidNativeTypeName = new(
-        "TORP0068",
+        "TORP0102",
         "Invalid native enum type name",
-        "'{0}' is not a native enum type name: use an unquoted identifier or schema.identifier, with no white space or quotes",
+        "'{0}' is not a native enum type name: use an unquoted identifier or schema.identifier, with no white space or quotes and at most 63 bytes in each part",
         Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true
     );
 
     public static readonly DiagnosticDescriptor UnusableEnumName = new(
-        "TORP0069",
+        "TORP0103",
         "An enum member name cannot be used",
         "'{0}' stores {1}; every member needs one non-empty name, unique among the members",
         Category,
@@ -517,7 +517,7 @@ internal static class MappingDiagnostics
     );
 
     public static readonly DiagnosticDescriptor UnreadableEnumNames = new(
-        "TORP0070",
+        "TORP0104",
         "The custom enum names cannot be read",
         "The custom names are not usable: {0}",
         Category,
@@ -526,9 +526,18 @@ internal static class MappingDiagnostics
     );
 
     public static readonly DiagnosticDescriptor LongNativeLabel = new(
-        "TORP0071",
+        "TORP0105",
         "A native enum label is too long",
         "'{0}' would store the label '{1}' in a native enum, and PostgreSQL limits a label to 63 bytes",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor EmptyEnum = new(
+        "TORP0106",
+        "An enum with no members cannot be stored",
+        "'{0}' declares no member, so no value could be stored or accepted. Give it a member, or map a different type.",
         Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true

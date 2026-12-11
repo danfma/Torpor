@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Torpor.Generators.Emission;
 using Torpor.Generators.Mapping.Enums;
 using Torpor.Generators.Pipeline;
 using Torpor.Layout;
@@ -130,7 +131,7 @@ internal sealed record EntityMap(
             QualifiedSnapshotType,
             EquatableArray.From(ValueConversions),
             EquatableArray.From(ComponentTypes),
-            EquatableArray.From(EnumColumns)
+            EquatableArray.From(EnumStatements)
         );
 
     /// <summary>The mapping with its namespace, unique per compilation.</summary>
@@ -150,22 +151,34 @@ internal sealed record EntityMap(
                 conversion.Registration,
                 conversion.Domain,
                 conversion.Provider,
-                conversion.Converter,
-                conversion.Enum?.StorageKey,
-                conversion.Enum?.DatabaseType
+                conversion.Converter
             ))
             .Distinct();
 
     /// <summary>The distinct enum storages of this mapping's columns, each of which has a generated converter.</summary>
     public IEnumerable<EnumStorage> EnumStorages =>
-        Columns.Select(column => column.Conversion?.Enum).OfType<EnumStorage>().Distinct();
-
-    /// <summary>The enum columns of this mapping, as the DDL registration of <c>AddTo</c> needs them (ADR-0021, Decision 9).</summary>
-    public IEnumerable<EnumColumnEntry> EnumColumns =>
         Columns
-            .Where(column => column.Conversion?.Enum is not null)
-            .Select(column =>
-                EnumColumnEntry.Of(Table, column.ColumnName, column.Conversion!.Enum!)
+            .Select(column => column.Conversion)
+            .OfType<EnumConversion>()
+            .Select(c => c.Storage)
+            .Distinct();
+
+    /// <summary>
+    /// The statements of <c>AddTo</c> that register this mapping's enums: each storage once, and each
+    /// enum column for the DDL that constrains it (ADR-0021, Decision 9).
+    /// </summary>
+    public IEnumerable<string> EnumStatements =>
+        EnumStorages
+            .Select(storage => storage.ConversionStatement())
+            .Concat(
+                Columns
+                    .Where(column => column.Conversion is EnumConversion)
+                    .Select(column =>
+                        ((EnumConversion)column.Conversion!).Storage.ColumnStatement(
+                            Table,
+                            column.ColumnName
+                        )
+                    )
             )
             .Distinct();
 
@@ -472,6 +485,20 @@ internal sealed record MappedColumn(
 
     public string CriteriaValueType => Conversion?.Domain ?? ReadType;
 
+    /// <summary>The expression that turns the provider value read into the field's value.</summary>
+    public string ReadValue(string provided, string table) =>
+        Conversion?.ReadCall(provided, ColumnName, table) ?? provided;
+
+    /// <summary>The expression that turns the field's value into the provider value.</summary>
+    public string ToProviderValue(string value) => Conversion?.ToProviderCall(value) ?? value;
+
+    /// <summary>The statement that binds an already converted value.</summary>
+    public string BindValue(string providerValue) =>
+        Conversion?.BindCall(providerValue) ?? $"sink.Add<{ProviderType}>({providerValue})";
+
+    /// <summary>The statement that binds NULL, typed with the provider type.</summary>
+    public string BindNull() => Conversion?.BindNullCall() ?? $"sink.AddNull<{ProviderType}>()";
+
     /// <summary>How the field is named in <c>Verify()</c> messages.</summary>
     public string Description =>
         Source == ColumnSource.Property
@@ -483,17 +510,69 @@ internal sealed record MappedColumn(
 internal sealed record PhysicalColumn(MemberMap Member, MappedColumn Column, int Ordinal);
 
 /// <summary>
-/// A converter, with the domain and provider types it declares; the domain type may differ from the
-/// field type in nullability only (an oblivious field is read as nullable). <see cref="Registration"/>
-/// says how <c>AddTo</c> registers its domain type.
+/// How a column's value is converted: the type that does it, the domain and provider types it
+/// declares (the domain type may differ from the field type in nullability only: an oblivious field
+/// is read as nullable), and the code that reads, converts and binds through it. The two variants
+/// emit differently, so the emitters ask the conversion instead of testing which it is.
 /// </summary>
-internal sealed record ColumnConversion(
+internal abstract record ColumnConversion(string Converter, string Domain, string Provider)
+{
+    /// <summary>How <c>AddTo</c> registers the domain type (ADR-0006, Decision 5).</summary>
+    public abstract DomainRegistration Registration { get; }
+
+    /// <summary>The expression that turns the provider value read into the domain value.</summary>
+    public abstract string ReadCall(string provided, string columnName, string table);
+
+    /// <summary>The expression that turns a domain value into the provider value.</summary>
+    public abstract string ToProviderCall(string value);
+
+    /// <summary>The statement that binds an already converted value.</summary>
+    public virtual string BindCall(string providerValue) =>
+        $"sink.Add<{Provider}>({providerValue})";
+
+    /// <summary>The statement that binds NULL.</summary>
+    public virtual string BindNullCall() => $"sink.AddNull<{Provider}>()";
+}
+
+/// <summary>
+/// A converter the mapping names (<c>ConvertedBy</c>), called through the generic helpers of the
+/// persistence. <see cref="Registration"/> says how <c>AddTo</c> registers its domain type.
+/// </summary>
+internal sealed record ConverterConversion(
     string Converter,
     string Domain,
     string Provider,
-    DomainRegistration Registration,
-    EnumStorage? Enum = null
-);
+    DomainRegistration Registration
+) : ColumnConversion(Converter, Domain, Provider)
+{
+    public override DomainRegistration Registration { get; } = Registration;
+
+    public override string ReadCall(string provided, string columnName, string table) =>
+        $"{GeneratedCodeNames.FromProvider}<{Converter}, {Domain}, {Provider}>({provided})";
+
+    public override string ToProviderCall(string value) =>
+        $"{GeneratedCodeNames.ToProvider}<{Converter}, {Domain}, {Provider}>({value})";
+}
+
+/// <summary>
+/// An enum stored by the generator (ADR-0021): the converter it generated, called directly. It
+/// registers through its own statements, not as a converter of its domain type.
+/// </summary>
+internal sealed record EnumConversion(EnumStorage Storage)
+    : ColumnConversion(Storage.ConverterType, Storage.EnumType, Storage.ProviderType)
+{
+    public override DomainRegistration Registration => DomainRegistration.None;
+
+    /// <summary>The converter names the column and the table when the stored value is not a declared one.</summary>
+    public override string ReadCall(string provided, string columnName, string table) =>
+        $"{Converter}.FromProviderOrThrow({provided}, {GeneratedSyntax.Literal(columnName)}, {GeneratedSyntax.Literal(table)})";
+
+    public override string ToProviderCall(string value) => $"{Converter}.ToProvider({value})";
+
+    public override string BindCall(string providerValue) => Storage.BindCall(providerValue);
+
+    public override string BindNullCall() => Storage.BindNullCall();
+}
 
 /// <summary>How <c>AddTo</c> registers a converter's domain type (ADR-0006, Decision 5).</summary>
 internal enum DomainRegistration
@@ -509,9 +588,6 @@ internal enum DomainRegistration
 
     /// <summary>A reference type: <c>MappingCatalog.AddClassConversion</c>.</summary>
     Class,
-
-    /// <summary>An enum stored by the generator (ADR-0021): <c>AddEnumConversion</c> or <c>AddNativeEnumConversion</c>, claimed by its storage key.</summary>
-    Enum,
 }
 
 /// <summary>
@@ -522,9 +598,7 @@ internal sealed record ValueConversionEntry(
     DomainRegistration Registration,
     string Domain,
     string Provider,
-    string Converter,
-    string? StorageKey = null,
-    string? DatabaseType = null
+    string Converter
 );
 
 /// <summary>
@@ -544,7 +618,7 @@ internal sealed record RegistryEntry(
     string Snapshot,
     EquatableArray<ValueConversionEntry> ValueConversions,
     EquatableArray<string> ComponentTypes,
-    EquatableArray<EnumColumnEntry> EnumColumns
+    EquatableArray<string> EnumStatements
 );
 
 /// <summary>

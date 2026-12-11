@@ -1,4 +1,7 @@
 using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
 using Torpor.Sql.Syntax;
 
 namespace Torpor.Sql.Dialects;
@@ -387,6 +390,93 @@ public sealed class PostgreSqlDialect : ISqlDialect
 
         writer.Write("FOR NO KEY UPDATE");
     }
+
+    /// <inheritdoc />
+    public void Write(CreateEnumTypeStatement statement, SqlTextWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(statement);
+        ArgumentNullException.ThrowIfNull(writer);
+        writer.Write("CREATE TYPE ");
+
+        if (statement.Type.Schema is { } schema)
+        {
+            writer.WriteIdentifier(schema);
+            writer.Write('.');
+        }
+
+        writer.WriteIdentifier(statement.Type.Name);
+        writer.Write(" AS ENUM (");
+        WriteLiterals(statement.Labels, writer);
+        writer.Write(')');
+    }
+
+    /// <inheritdoc />
+    public void Write(AddCheckConstraintStatement statement, SqlTextWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(statement);
+        ArgumentNullException.ThrowIfNull(writer);
+        writer.Write("ALTER TABLE ");
+        WriteTable(statement.Table, writer);
+        writer.Write(" ADD CONSTRAINT ");
+        writer.WriteIdentifier(statement.ConstraintName);
+        writer.Write(" CHECK (");
+        statement.Check.Accept(writer);
+        writer.Write(')');
+    }
+
+    /// <inheritdoc />
+    public void Write(TextEnumCheck check, SqlTextWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(check);
+        ArgumentNullException.ThrowIfNull(writer);
+        writer.WriteIdentifier(check.Column);
+        writer.Write(" IN (");
+        WriteLiterals(check.Labels, writer);
+        writer.Write(')');
+    }
+
+    /// <inheritdoc />
+    public void Write(NumericEnumCheck check, SqlTextWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(check);
+        ArgumentNullException.ThrowIfNull(writer);
+        writer.WriteIdentifier(check.Column);
+        writer.Write(" IN (");
+        writer.Write(
+            string.Join(
+                ", ",
+                check.Values.Select(value => value.ToString(CultureInfo.InvariantCulture))
+            )
+        );
+        writer.Write(')');
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// A negative mask is parenthesized, so <c>~</c> binds to the whole number: <c>~(-8)</c>.
+    /// </remarks>
+    public void Write(FlagsEnumCheck check, SqlTextWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(check);
+        ArgumentNullException.ThrowIfNull(writer);
+
+        var mask = check.Mask.ToString(CultureInfo.InvariantCulture);
+
+        writer.Write('(');
+        writer.WriteIdentifier(check.Column);
+        writer.Write(" & ~");
+        writer.Write(check.Mask < 0 ? $"({mask})" : mask);
+        writer.Write(") = 0");
+    }
+
+    /// <summary>Single-quoted text literals, each with its quotes doubled.</summary>
+    private static void WriteLiterals(IEnumerable<string> labels, SqlTextWriter writer) =>
+        writer.Write(
+            string.Join(
+                ", ",
+                labels.Select(label => $"'{label.Replace("'", "''", StringComparison.Ordinal)}'")
+            )
+        );
 
     private static void WriteComparison(
         SqlExpression left,

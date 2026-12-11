@@ -3,9 +3,9 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Npgsql;
-using Torpor.Mapping;
 using Torpor.Sessions;
 using Torpor.Sql.Dialects;
+using Torpor.Sql.Enums;
 using Torpor.Testing.Appointments;
 
 namespace Torpor.Npgsql.Scenarios.Enums;
@@ -32,7 +32,7 @@ internal static class EnumSchema
 
         AppointmentMappings.AddTo(catalog);
 
-        return [.. catalog.EnumDdl(PostgreSqlDialect.Instance)];
+        return [.. EnumDdlScript.For(catalog.EnumColumns, PostgreSqlDialect.Instance)];
     }
 
     public static async Task EnsureAsync(NpgsqlDataSource dataSource)
@@ -62,7 +62,7 @@ internal static class EnumSchema
 
         await Run(dataSource, $"DROP SCHEMA IF EXISTS {Name} CASCADE; CREATE SCHEMA {Name};");
 
-        foreach (var type in ddl.Where(statement => statement.Kind == EnumDdlKind.CreateType))
+        foreach (var type in ddl.OfType<CreateEnumTypeDdl>())
         {
             await Run(dataSource, type.Sql);
         }
@@ -95,10 +95,8 @@ internal static class EnumSchema
 
         // The constraints of the constrained table only: the legacy table keeps accepting anything.
         foreach (
-            var constraint in ddl.Where(statement =>
-                statement.Kind == EnumDdlKind.AddCheckConstraint
-                && statement.Table?.Name == "appointments"
-            )
+            var constraint in ddl.OfType<AddEnumConstraintDdl>()
+                .Where(statement => statement.Table.Name == "appointments")
         )
         {
             await Run(dataSource, constraint.Sql);

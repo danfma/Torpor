@@ -35,6 +35,13 @@ public sealed class EnumMappingTests
 
             public enum Clash { FooBar, Foo_Bar }
 
+            public enum Nothing { }
+
+            [Flags]
+            public enum NoFlags { }
+
+            public enum Pair { First, Second }
+
             public enum LongLabel { ThisMemberNameIsDeliberatelyMuchLongerThanSixtyThreeBytesWhichPostgreSqlRefuses }
 
             public sealed class Order
@@ -49,6 +56,10 @@ public sealed class EnumMappingTests
                 private Alias _alias;
                 private Clash _clash;
                 private LongLabel _label;
+                private Nothing _nothing;
+                private NoFlags _noFlags;
+                private Pair _pairA;
+                private Pair _pairB;
                 private Shipping.Status _shipping;
                 private Billing.Status _billing;
             }
@@ -290,38 +301,37 @@ public sealed class EnumMappingTests
     {
         var (run, _) = Run(AllStorages);
         var registry = Registry(run);
-        const string definition =
-            "catalog.AddEnumColumn(global::Torpor.Mapping.EnumColumnDefinition.";
+        const string definition = "catalog.AddEnumColumn(global::Torpor.Sql.Enums.";
 
         await Assert
             .That(registry)
             .Contains(
                 definition
-                    + "Text(\"shop\", \"orders\", \"status\", \"orders_status_check\", \"draft\", \"placed\", \"http_error\"));"
+                    + "TextEnumColumn.Of(\"shop\", \"orders\", \"status\", \"orders_status_check\", \"draft\", \"placed\", \"http_error\"));"
             );
         await Assert
             .That(registry)
             .Contains(
                 definition
-                    + "Native(\"shop\", \"orders\", \"previous\", \"billing.order_status\", \"Draft\", \"Placed\", \"HttpError\"));"
+                    + "NativeEnumColumn.Of(\"shop\", \"orders\", \"previous\", \"billing.order_status\", \"Draft\", \"Placed\", \"HttpError\"));"
             );
         await Assert
             .That(registry)
             .Contains(
                 definition
-                    + "Flags(\"shop\", \"orders\", \"permissions\", \"orders_permissions_check\", 7));"
+                    + "FlagsEnumColumn.Of(\"shop\", \"orders\", \"permissions\", \"orders_permissions_check\", 7));"
             );
         await Assert
             .That(registry)
             .Contains(
                 definition
-                    + "Numeric(\"shop\", \"orders\", \"level\", \"orders_level_check\", 1, 2));"
+                    + "NumericEnumColumn.Of(\"shop\", \"orders\", \"level\", \"orders_level_check\", 1, 2));"
             );
         await Assert
             .That(registry)
             .Contains(
                 definition
-                    + "Numeric(\"shop\", \"orders\", \"big\", \"orders_big_check\", 1, 5000000000));"
+                    + "NumericEnumColumn.Of(\"shop\", \"orders\", \"big\", \"orders_big_check\", 1, 5000000000));"
             );
     }
 
@@ -422,7 +432,7 @@ public sealed class EnumMappingTests
     {
         var (run, _) = Run($$"""Field<OrderStatus>("_status").AsNativeEnum("{{name}}");""");
 
-        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0068"]);
+        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0102"]);
     }
 
     [Test]
@@ -456,7 +466,7 @@ public sealed class EnumMappingTests
         var (run, _) = Run("""Field<Clash>("_clash").AsString(EnumNaming.SnakeCase);""");
         var (declared, _) = Run("""Field<Clash>("_clash").AsString(EnumNaming.AsDeclared);""");
 
-        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0069"]);
+        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0103"]);
         await Assert.That(declared.Diagnostics).IsEmpty();
     }
 
@@ -481,8 +491,8 @@ public sealed class EnumMappingTests
             """
         );
 
-        await Assert.That(Ids(repeated)).IsEquivalentTo(["TORP0069"]);
-        await Assert.That(Ids(empty)).IsEquivalentTo(["TORP0069"]);
+        await Assert.That(Ids(repeated)).IsEquivalentTo(["TORP0103"]);
+        await Assert.That(Ids(empty)).IsEquivalentTo(["TORP0103"]);
     }
 
     [Test]
@@ -521,10 +531,10 @@ public sealed class EnumMappingTests
             """
         );
 
-        await Assert.That(Ids(missing)).Contains("TORP0070");
-        await Assert.That(Ids(twice)).Contains("TORP0070");
-        await Assert.That(Ids(computed)).IsEquivalentTo(["TORP0070"]);
-        await Assert.That(Ids(block)).IsEquivalentTo(["TORP0070"]);
+        await Assert.That(Ids(missing)).Contains("TORP0104");
+        await Assert.That(Ids(twice)).Contains("TORP0104");
+        await Assert.That(Ids(computed)).IsEquivalentTo(["TORP0104"]);
+        await Assert.That(Ids(block)).IsEquivalentTo(["TORP0104"]);
         await Assert.That(Problems(output)).IsEmpty();
     }
 
@@ -534,7 +544,7 @@ public sealed class EnumMappingTests
         var (native, _) = Run("""Field<LongLabel>("_label").AsNativeEnum("label");""");
         var (text, _) = Run("""Field<LongLabel>("_label").AsString();""");
 
-        await Assert.That(Ids(native)).IsEquivalentTo(["TORP0071"]);
+        await Assert.That(Ids(native)).IsEquivalentTo(["TORP0105"]);
         await Assert.That(text.Diagnostics).IsEmpty();
     }
 
@@ -544,6 +554,77 @@ public sealed class EnumMappingTests
         var (run, _) = Run("""Field<OrderStatus>("_status").AsString(Policy);""");
 
         await Assert.That(Ids(run)).Contains("TORP0002");
+    }
+
+    [Test]
+    public async Task AnEnumWithNoMembersIsRefusedInEveryStorageExceptAsFlags()
+    {
+        var (byDefault, output) = Run("""Field<Nothing>("_nothing");""");
+        var (integer, _) = Run("""Field<Nothing>("_nothing").AsInteger();""");
+        var (text, _) = Run("""Field<Nothing>("_nothing").AsString();""");
+        var (native, _) = Run("""Field<Nothing>("_nothing").AsNativeEnum("nothing");""");
+        var (flags, flagsOutput) = Run("""Field<NoFlags>("_noFlags");""");
+
+        await Assert.That(Ids(byDefault)).IsEquivalentTo(["TORP0106"]);
+        await Assert.That(Ids(integer)).IsEquivalentTo(["TORP0106"]);
+        await Assert.That(Ids(text)).IsEquivalentTo(["TORP0106"]);
+        await Assert.That(Ids(native)).IsEquivalentTo(["TORP0106"]);
+        await Assert.That(Problems(output)).IsEmpty();
+        await Assert.That(flags.Diagnostics).IsEmpty();
+        await Assert.That(Problems(flagsOutput)).IsEmpty();
+        await Assert.That(Converter(flags, "NoFlags_AsInteger_")).Contains("(value & ~0) == 0;");
+    }
+
+    [Test]
+    public async Task NamesThatJoinToTheSameTextHaveDifferentStorageKeysAndConverters()
+    {
+        var (run, output) = Run(
+            """
+            Field<Pair>("_pairA").AsString(names => names
+                .Name(Pair.First, "a,b")
+                .Name(Pair.Second, "c"));
+            Field<Pair>("_pairB").AsString(names => names
+                .Name(Pair.First, "a")
+                .Name(Pair.Second, "b,c"));
+            """
+        );
+
+        var registry = Registry(run);
+
+        await Assert.That(run.Diagnostics).IsEmpty();
+        await Assert.That(Problems(output)).IsEmpty();
+        await Assert.That(Converters(run)).Count().IsEqualTo(2);
+        await Assert.That(registry).Contains(">(\"string:a\\\\,b,c\");");
+        await Assert.That(registry).Contains(">(\"string:a,b\\\\,c\");");
+    }
+
+    [Test]
+    public async Task AnUndeclaredValueIsRefusedOnTheWriteOfAnIntegerAndOfAFlagsEnum()
+    {
+        var (run, _) = Run(AllStorages);
+
+        await Assert
+            .That(Converter(run, "Level_AsInteger_"))
+            .Contains("return IsDeclared(provider) ? provider : throw new");
+        await Assert
+            .That(Converter(run, "Permissions_AsInteger_"))
+            .Contains("return IsDeclared(provider) ? provider : throw new");
+    }
+
+    [Test]
+    [Arguments(63, true)]
+    [Arguments(64, false)]
+    public async Task EachPartOfANativeTypeNameIsLimitedToSixtyThreeBytes(int length, bool accepted)
+    {
+        var name = new string('t', length);
+
+        var (plain, _) = Run($$"""Field<OrderStatus>("_status").AsNativeEnum("{{name}}");""");
+        var (qualified, _) = Run(
+            $$"""Field<OrderStatus>("_status").AsNativeEnum("{{name}}.mood");"""
+        );
+
+        await Assert.That(plain.Diagnostics.Length == 0).IsEqualTo(accepted);
+        await Assert.That(qualified.Diagnostics.Length == 0).IsEqualTo(accepted);
     }
 
     private static (GeneratorDriverRunResult Run, Compilation Output) Run(string members)

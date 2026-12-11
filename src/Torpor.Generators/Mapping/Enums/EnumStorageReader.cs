@@ -29,6 +29,9 @@ internal sealed class EnumStorageReader
     private const string NameMethod = "Name";
     private const int PostgreSqlIdentifierBytes = 63;
 
+    private const string UnreadableReason =
+        "the lambda must be a chain of names.Name(member, \"text\") calls with constant arguments";
+
     private readonly SemanticModel _model;
     private readonly string _converterNamespace;
     private readonly CancellationToken _cancellation;
@@ -81,7 +84,7 @@ internal sealed class EnumStorageReader
             _ => Native(call, method, enumType),
         };
 
-    private ColumnConversion? Integer(INamedTypeSymbol enumType, SyntaxNode at)
+    private EnumConversion? Integer(INamedTypeSymbol enumType, SyntaxNode at)
     {
         var provider = ProviderOf(enumType);
 
@@ -92,12 +95,40 @@ internal sealed class EnumStorageReader
             return null;
         }
 
-        var members = Members(enumType).Select(m => new EnumMemberMap(m.Name, m.Value, null));
+        var members = Members(enumType);
 
-        return Conversion(enumType, EnumStorageKind.Integer, provider, members, null);
+        // A flags enum with no member accepts only 0; any other enum with none accepts nothing.
+        if (members.Count == 0 && !IsFlags(enumType))
+        {
+            _report(MappingDiagnostics.EmptyEnum, at, [TypeDisplay.Readable(enumType)]);
+
+            return null;
+        }
+
+        var mapped = EquatableArray.From(
+            members.Select(member => new EnumMemberMap(member.Name, member.Value, null))
+        );
+
+        EnumStorage storage = IsFlags(enumType)
+            ? new FlagsEnumStorage(
+                TypeDisplay.Qualified(enumType),
+                TypeDisplay.Readable(enumType),
+                mapped,
+                _converterNamespace,
+                provider
+            )
+            : new IntegerEnumStorage(
+                TypeDisplay.Qualified(enumType),
+                TypeDisplay.Readable(enumType),
+                mapped,
+                _converterNamespace,
+                provider
+            );
+
+        return new EnumConversion(storage);
     }
 
-    private ColumnConversion? Native(
+    private EnumConversion? Native(
         InvocationExpressionSyntax call,
         IMethodSymbol method,
         INamedTypeSymbol enumType
@@ -108,7 +139,7 @@ internal sealed class EnumStorageReader
         return typeName is null ? null : Text(call, method, enumType, typeName);
     }
 
-    private ColumnConversion? Text(
+    private EnumConversion? Text(
         InvocationExpressionSyntax call,
         IMethodSymbol method,
         INamedTypeSymbol enumType,
@@ -121,6 +152,13 @@ internal sealed class EnumStorageReader
         if (IsFlags(enumType))
         {
             _report(MappingDiagnostics.FlagsAsText, call, [display, method.Name]);
+
+            return null;
+        }
+
+        if (members.Count == 0)
+        {
+            _report(MappingDiagnostics.EmptyEnum, call, [display]);
 
             return null;
         }
@@ -142,13 +180,19 @@ internal sealed class EnumStorageReader
             return null;
         }
 
-        var named = members.Select(
-            (member, index) => new EnumMemberMap(member.Name, member.Value, names[index])
+        var named = EquatableArray.From(
+            members.Select(
+                (member, index) => new EnumMemberMap(member.Name, member.Value, names[index])
+            )
         );
 
-        var kind = nativeType is null ? EnumStorageKind.String : EnumStorageKind.Native;
+        var qualified = TypeDisplay.Qualified(enumType);
 
-        return Conversion(enumType, kind, "string", named, nativeType);
+        EnumStorage storage = nativeType is null
+            ? new TextEnumStorage(qualified, display, named, _converterNamespace)
+            : new NativeEnumStorage(qualified, display, named, _converterNamespace, nativeType);
+
+        return new EnumConversion(storage);
     }
 
     private string[]? NamesOf(
@@ -257,9 +301,6 @@ internal sealed class EnumStorageReader
 
         return ok ? [.. names.Select(name => name!)] : null;
     }
-
-    private const string UnreadableReason =
-        "the lambda must be a chain of names.Name(member, \"text\") calls with constant arguments";
 
     /// <summary>The (member value, text) pairs of the chain, in call order; null when it is not a chain of constants.</summary>
     private List<(long Member, string Text)>? NamedPairs(ExpressionSyntax argument)
@@ -383,7 +424,7 @@ internal sealed class EnumStorageReader
         return name;
     }
 
-    /// <summary>An unquoted name or <c>schema.name</c>: no quote, white space or control character, no empty part.</summary>
+    /// <summary>An unquoted name or <c>schema.name</c>: no quote, white space or control character, no empty part, and each part within PostgreSQL's 63 bytes.</summary>
     private static bool IsTypeName(string name)
     {
         var parts = name.Split('.');
@@ -391,40 +432,13 @@ internal sealed class EnumStorageReader
         return parts.Length <= 2
             && parts.All(part =>
                 part.Length > 0
+                && Encoding.UTF8.GetByteCount(part) <= PostgreSqlIdentifierBytes
                 && part.All(character =>
                     !char.IsWhiteSpace(character)
                     && !char.IsControl(character)
                     && character is not ('"' or '\'' or '`')
                 )
             );
-    }
-
-    private ColumnConversion Conversion(
-        INamedTypeSymbol enumType,
-        EnumStorageKind kind,
-        string provider,
-        IEnumerable<EnumMemberMap> members,
-        string? databaseType
-    )
-    {
-        var storage = new EnumStorage(
-            kind,
-            TypeDisplay.Qualified(enumType),
-            TypeDisplay.Readable(enumType),
-            provider,
-            EquatableArray.From(members),
-            IsFlags(enumType),
-            databaseType,
-            _converterNamespace
-        );
-
-        return new ColumnConversion(
-            storage.ConverterType,
-            storage.EnumType,
-            storage.ProviderType,
-            DomainRegistration.Enum,
-            storage
-        );
     }
 
     /// <summary>The provider type of the enum's underlying type, or null for <c>ulong</c>, which no integer column holds.</summary>

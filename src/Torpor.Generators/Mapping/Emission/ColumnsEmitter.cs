@@ -1,6 +1,5 @@
 using System;
 using Torpor.Generators.Emission;
-using Torpor.Generators.Mapping.Enums;
 
 namespace Torpor.Generators.Mapping.Emission;
 
@@ -36,17 +35,7 @@ internal static class ColumnsEmitter
             var descriptor =
                 $"global::Torpor.Sessions.Queries.Criteria.{DescriptorTypeOf(kind)}<{map.EntityType}, {criteria.ValueType}>";
 
-            var value = column.Conversion switch
-            {
-                { Enum: not null } conversion => $"{conversion.Converter}.ToProvider(value)",
-                { } conversion =>
-                    $"{GeneratedCodeNames.ToProvider}<{conversion.Converter}, {conversion.Domain}, {conversion.Provider}>(value)",
-                _ => "value",
-            };
-
-            var bind = column.Conversion?.Enum is { Kind: EnumStorageKind.Native } native
-                ? $"sink.AddWithDatabaseType({value}, {GeneratedSyntax.Literal(native.DatabaseType!)})"
-                : $"sink.Add<{column.ProviderType}>({value})";
+            var bind = column.BindValue(column.ToProviderValue("value"));
 
             code.Line($"/// <summary>The {column.ColumnName} column.</summary>");
             code.Line($"public static readonly {descriptor} {criteria.Name} =");

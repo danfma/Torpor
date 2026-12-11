@@ -1,10 +1,8 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Linq;
 using Microsoft.CodeAnalysis.CSharp;
 using Torpor.Generators.Emission;
-using Torpor.Generators.Mapping.Enums;
 using static Torpor.Generators.Mapping.GeneratedCodeNames;
 
 namespace Torpor.Generators.Mapping.Emission;
@@ -133,7 +131,7 @@ internal static class MappingRegistryEmitter
             code.Line(statement);
         }
 
-        WriteEnumColumns(code, registry);
+        WriteEnumStatements(code, registry);
 
         code.Close();
     }
@@ -145,66 +143,35 @@ internal static class MappingRegistryEmitter
             .Concat(registry.ComponentTypes.Select(type => $"catalog.AddComponent<{type}>();"))
             .OrderBy(statement => statement, StringComparer.Ordinal);
 
-    /// <summary>One <c>AddEnumColumn</c> per enum column, so the catalog can give the DDL that constrains it (ADR-0021, Decision 9).</summary>
-    private static void WriteEnumColumns(CodeWriter code, MappingRegistry registry)
+    /// <summary>
+    /// The registrations of the enums (ADR-0021): each storage by its key, and each enum column for the
+    /// DDL that constrains it, which each storage writes for itself.
+    /// </summary>
+    private static void WriteEnumStatements(CodeWriter code, MappingRegistry registry)
     {
-        var columns = registry
-            .EnumColumns.Select(EnumColumnStatement)
-            .OrderBy(statement => statement, StringComparer.Ordinal)
+        var statements = registry
+            .EnumStatements.OrderBy(statement => statement, StringComparer.Ordinal)
             .ToList();
 
-        if (columns.Count > 0)
+        if (statements.Count > 0)
         {
             code.Line();
         }
 
-        foreach (var statement in columns)
+        foreach (var statement in statements)
         {
             code.Line(statement);
         }
     }
 
-    private static string EnumColumnStatement(EnumColumnEntry column)
-    {
-        var schema = column.Schema is null ? "null" : GeneratedSyntax.Literal(column.Schema);
-        var table = GeneratedSyntax.Literal(column.Table);
-        var name = GeneratedSyntax.Literal(column.Column);
-        var constraint = GeneratedSyntax.Literal(column.Name);
-        var arguments = $"{schema}, {table}, {name}, {constraint}";
-
-        var factory =
-            column.Kind == EnumStorageKind.Integer
-                ? column.IsFlags
-                    ? $"Flags({arguments}, {column.Values[0].ToString(CultureInfo.InvariantCulture)})"
-                    : $"Numeric({arguments}, {string.Join(", ", column.Values.Select(value => value.ToString(CultureInfo.InvariantCulture)))})"
-                : $"{(column.Kind == EnumStorageKind.Native ? "Native" : "Text")}({arguments}, "
-                    + $"{string.Join(", ", column.Labels.Select(GeneratedSyntax.Literal))})";
-
-        return $"catalog.AddEnumColumn({TorporRuntime.EnumColumnDefinition}.{factory});";
-    }
-
     private static string ConversionStatement(ValueConversionEntry conversion)
     {
-        if (conversion.Registration == DomainRegistration.Enum)
-        {
-            return EnumConversionStatement(conversion);
-        }
-
         var method =
             conversion.Registration == DomainRegistration.Struct
                 ? "AddStructConversion"
                 : "AddClassConversion";
 
         return $"catalog.{method}<{conversion.Domain}, {conversion.Provider}, {conversion.Converter}>();";
-    }
-
-    private static string EnumConversionStatement(ValueConversionEntry conversion)
-    {
-        var key = GeneratedSyntax.Literal(conversion.StorageKey!);
-
-        return conversion.DatabaseType is { } databaseType
-            ? $"catalog.AddNativeEnumConversion<{conversion.Domain}, {conversion.Converter}>({key}, {GeneratedSyntax.Literal(databaseType)});"
-            : $"catalog.AddEnumConversion<{conversion.Domain}, {conversion.Provider}, {conversion.Converter}>({key});";
     }
 
     private static string TypeArguments(RegistryEntry mapping) =>

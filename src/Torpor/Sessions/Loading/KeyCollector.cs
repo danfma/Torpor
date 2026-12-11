@@ -110,11 +110,16 @@ internal sealed class KeyCollector : IParameterBinder
         DbParameterCollection parameters,
         string value,
         string databaseType
-    ) => throw SingleColumn();
+    ) => throw DatabaseTyped();
 
     /// <inheritdoc />
     public void AddNullWithDatabaseType(DbParameterCollection parameters, string databaseType) =>
-        throw SingleColumn();
+        throw DatabaseTyped();
+
+    private static InvalidOperationException DatabaseTyped() =>
+        new(
+            "A database-typed value, such as an enum, is never a key: keys are single-column provider values."
+        );
 
     private static InvalidOperationException SingleColumn() =>
         new("Batch and fetch loading need a single-column key with a value.");

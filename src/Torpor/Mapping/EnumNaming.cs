@@ -1,3 +1,5 @@
+using Torpor.Layout;
+
 namespace Torpor.Mapping;
 
 /// <summary>
@@ -13,17 +15,17 @@ namespace Torpor.Mapping;
 public enum EnumNaming
 {
     /// <summary>The words with their first letter upper-case, joined: <c>HTTPError</c> is <c>HttpError</c>. The default.</summary>
-    PascalCase = 0,
+    PascalCase = EnumNamingValues.PascalCase,
 
     /// <summary>The words lower-case, joined with an underscore: <c>OrderPlaced</c> is <c>order_placed</c>.</summary>
-    SnakeCase = 1,
+    SnakeCase = EnumNamingValues.SnakeCase,
 
     /// <summary>The words lower-case, joined with a hyphen: <c>OrderPlaced</c> is <c>order-placed</c>.</summary>
-    KebabCase = 2,
+    KebabCase = EnumNamingValues.KebabCase,
 
     /// <summary>The words upper-case, joined with an underscore: <c>OrderPlaced</c> is <c>ORDER_PLACED</c>.</summary>
-    UpperSnakeCase = 3,
+    UpperSnakeCase = EnumNamingValues.UpperSnakeCase,
 
     /// <summary>The C# member name exactly as declared, with no transformation.</summary>
-    AsDeclared = 4,
+    AsDeclared = EnumNamingValues.AsDeclared,
 }

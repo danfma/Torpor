@@ -6,6 +6,7 @@ using Torpor.Sessions.Associations;
 using Torpor.Sessions.Loading;
 using Torpor.Sessions.Tracking;
 using Torpor.Sql;
+using Torpor.Sql.Enums;
 using Torpor.Sql.Providers;
 
 namespace Torpor.Sessions;

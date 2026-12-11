@@ -1,6 +1,7 @@
 using System;
 using System.Threading.Tasks;
 using Torpor.Generators.Mapping.Enums;
+using Torpor.Mapping;
 
 namespace Torpor.Generators.Tests.Mapping;
 
@@ -86,5 +87,20 @@ public sealed class EnumNamePolicyTests
     public async Task OnlyTheDeclaredPoliciesAreKnown(int value, bool known)
     {
         await Assert.That(EnumNamePolicy.IsKnown(value)).IsEqualTo(known);
+    }
+
+    [Test]
+    public async Task TheGeneratorKnowsEveryRuntimePolicyByTheSameNumber()
+    {
+        var runtime = Enum.GetValues<EnumNaming>();
+
+        foreach (var policy in runtime)
+        {
+            await Assert
+                .That((int)Enum.Parse<NamingPolicy>(policy.ToString()))
+                .IsEqualTo((int)policy);
+        }
+
+        await Assert.That(Enum.GetValues<NamingPolicy>()).Count().IsEqualTo(runtime.Length);
     }
 }

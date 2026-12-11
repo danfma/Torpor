@@ -3,7 +3,7 @@ using System;
 namespace Torpor.Testing.Appointments;
 
 /// <summary>
-/// The same enums in a table that carries no constraint, so a scenario can store a value the enum
+/// The same enums in a table the scenarios apply no constraint to, so a scenario can store a value the enum
 /// does not declare and watch the read refuse it.
 /// </summary>
 public sealed class LegacyAppointment

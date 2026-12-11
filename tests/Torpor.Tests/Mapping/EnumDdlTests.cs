@@ -1,18 +1,20 @@
 using System;
 using System.Linq;
 using System.Threading.Tasks;
-using Torpor.Mapping;
 using Torpor.Sessions;
 using Torpor.Sql;
 using Torpor.Sql.Dialects;
+using Torpor.Sql.Enums;
 using Torpor.Sql.Providers;
+using Torpor.Sql.Syntax;
 using Torpor.Tests.Sql.Providers;
+using Torpor.Tests.Sql.Syntax;
 
 namespace Torpor.Tests.Mapping;
 
 /// <summary>
-/// The DDL a catalog derives from its enum columns (ADR-0021, Decision 9): the native types first,
-/// then the check constraints, quoted by the dialect.
+/// The DDL a catalog derives from its enum columns (ADR-0021, Decision 9): the core builds syntax
+/// nodes, the dialect writes them, the native types come first and then the check constraints.
 /// </summary>
 public sealed class EnumDdlTests
 {
@@ -22,22 +24,15 @@ public sealed class EnumDdlTests
     public async Task ATextColumnGetsACheckConstraintOverItsLabels()
     {
         var statements = Ddl(
-            EnumColumnDefinition.Text(
-                "shop",
-                "orders",
-                "status",
-                "orders_status_check",
-                "Draft",
-                "Placed"
-            )
+            TextEnumColumn.Of("shop", "orders", "status", "orders_status_check", "Draft", "Placed")
         );
 
-        await Assert.That(statements).HasSingleItem();
-        await Assert.That(statements[0].Kind).IsEqualTo(EnumDdlKind.AddCheckConstraint);
-        await Assert.That(statements[0].Table).IsEqualTo(TableName.From("shop", "orders"));
-        await Assert.That(statements[0].Name).IsEqualTo("orders_status_check");
+        var constraint = await Assert.That(statements.Single()).IsTypeOf<AddEnumConstraintDdl>();
+
+        await Assert.That(constraint!.Table).IsEqualTo(TableName.From("shop", "orders"));
+        await Assert.That(constraint.ConstraintName).IsEqualTo("orders_status_check");
         await Assert
-            .That(statements[0].Sql)
+            .That(constraint.Sql)
             .IsEqualTo(
                 "ALTER TABLE \"shop\".\"orders\" ADD CONSTRAINT \"orders_status_check\" CHECK (\"status\" IN ('Draft', 'Placed'))"
             );
@@ -47,11 +42,11 @@ public sealed class EnumDdlTests
     public async Task AnIntegerColumnGetsACheckConstraintOverItsValues()
     {
         var statements = Ddl(
-            EnumColumnDefinition.Numeric(null, "orders", "kind", "orders_kind_check", 0, 1, 2)
+            NumericEnumColumn.Of(null, "orders", "kind", "orders_kind_check", 0, 1, 2)
         );
 
         await Assert
-            .That(statements[0].Sql)
+            .That(statements.Single().Sql)
             .IsEqualTo(
                 "ALTER TABLE \"orders\" ADD CONSTRAINT \"orders_kind_check\" CHECK (\"kind\" IN (0, 1, 2))"
             );
@@ -61,50 +56,40 @@ public sealed class EnumDdlTests
     public async Task AFlagsColumnGetsACheckConstraintOverItsMask()
     {
         var statements = Ddl(
-            EnumColumnDefinition.Flags(null, "users", "permissions", "users_permissions_check", 7),
-            EnumColumnDefinition.Flags(null, "users", "legacy", "users_legacy_check", -8)
+            FlagsEnumColumn.Of(null, "users", "permissions", "users_permissions_check", 7),
+            FlagsEnumColumn.Of(null, "users", "legacy", "users_legacy_check", -8)
         );
 
         await Assert
-            .That(statements.Select(statement => statement.Sql))
-            .IsEquivalentTo([
-                "ALTER TABLE \"users\" ADD CONSTRAINT \"users_legacy_check\" CHECK ((\"legacy\" & ~(-8)) = 0)",
-                "ALTER TABLE \"users\" ADD CONSTRAINT \"users_permissions_check\" CHECK ((\"permissions\" & ~7) = 0)",
-            ]);
+            .That(string.Join("\n", statements.Select(statement => statement.Sql)))
+            .IsEqualTo(
+                "ALTER TABLE \"users\" ADD CONSTRAINT \"users_legacy_check\" CHECK ((\"legacy\" & ~(-8)) = 0)\n"
+                    + "ALTER TABLE \"users\" ADD CONSTRAINT \"users_permissions_check\" CHECK ((\"permissions\" & ~7) = 0)"
+            );
     }
 
     [Test]
     public async Task ANativeEnumGetsItsTypeAndNoConstraint()
     {
         var statements = Ddl(
-            EnumColumnDefinition.Native(
-                "shop",
-                "orders",
-                "mood",
-                "billing.order_status",
-                "Draft",
-                "Placed"
-            )
+            NativeEnumColumn.Of("shop", "orders", "mood", "billing.order_status", "Draft", "Placed")
         );
 
-        await Assert.That(statements).HasSingleItem();
-        await Assert.That(statements[0].Kind).IsEqualTo(EnumDdlKind.CreateType);
-        await Assert.That(statements[0].Table).IsNull();
-        await Assert.That(statements[0].Name).IsEqualTo("billing.order_status");
+        var type = await Assert.That(statements.Single()).IsTypeOf<CreateEnumTypeDdl>();
+
+        await Assert.That(type!.Type).IsEqualTo(DatabaseTypeName.From("billing.order_status"));
         await Assert
-            .That(statements[0].Sql)
+            .That(type.Sql)
             .IsEqualTo("CREATE TYPE \"billing\".\"order_status\" AS ENUM ('Draft', 'Placed')");
     }
 
     [Test]
     public async Task AnUnqualifiedNativeTypeIsQuotedOnItsOwn()
     {
-        var statements = Ddl(
-            EnumColumnDefinition.Native(null, "orders", "mood", "OrderStatus", "Draft")
-        );
+        var statements = Ddl(NativeEnumColumn.Of(null, "orders", "mood", "OrderStatus", "Draft"));
 
         await Assert
-            .That(statements[0].Sql)
+            .That(statements.Single().Sql)
             .IsEqualTo("CREATE TYPE \"OrderStatus\" AS ENUM ('Draft')");
     }
 
@@ -112,86 +97,129 @@ public sealed class EnumDdlTests
     public async Task TypesComeFirstAndEachStatementOnceInAStableOrder()
     {
         var statements = Ddl(
-            EnumColumnDefinition.Text(null, "orders", "status", "orders_status_check", "A"),
-            EnumColumnDefinition.Native(null, "orders", "mood", "mood", "Happy", "Sad"),
-            EnumColumnDefinition.Native(null, "parcels", "mood", "mood", "Happy", "Sad"),
-            EnumColumnDefinition.Numeric("a", "parcels", "kind", "parcels_kind_check", 1),
-            EnumColumnDefinition.Text(null, "orders", "status", "orders_status_check", "A")
+            TextEnumColumn.Of(null, "orders", "status", "orders_status_check", "A"),
+            NativeEnumColumn.Of(null, "orders", "mood", "mood", "Happy", "Sad"),
+            NativeEnumColumn.Of(null, "parcels", "mood", "mood", "Happy", "Sad"),
+            NumericEnumColumn.Of("a", "parcels", "kind", "parcels_kind_check", 1),
+            TextEnumColumn.Of(null, "orders", "status", "orders_status_check", "A")
         );
 
         await Assert
-            .That(statements.Select(statement => $"{statement.Kind}:{statement.Name}"))
-            .IsEquivalentTo([
-                "CreateType:mood",
-                "AddCheckConstraint:parcels_kind_check",
-                "AddCheckConstraint:orders_status_check",
-            ]);
+            .That(
+                string.Join(
+                    ", ",
+                    statements.Select(statement =>
+                        statement switch
+                        {
+                            CreateEnumTypeDdl type => $"type {type.Type}",
+                            AddEnumConstraintDdl constraint => $"check {constraint.ConstraintName}",
+                            _ => throw new InvalidOperationException(),
+                        }
+                    )
+                )
+            )
+            .IsEqualTo("type mood, check orders_status_check, check parcels_kind_check");
     }
 
     [Test]
     public async Task ALabelWithAQuoteIsEscaped()
     {
-        var statements = Ddl(EnumColumnDefinition.Text(null, "orders", "status", "c", "it's"));
+        var statements = Ddl(TextEnumColumn.Of(null, "orders", "status", "c", "it's"));
 
-        await Assert.That(statements[0].Sql).Contains("IN ('it''s')");
+        await Assert.That(statements.Single().Sql).Contains("IN ('it''s')");
     }
 
     [Test]
     public async Task TwoMappingsThatDeclareOneNativeTypeDifferentlyAreRefused()
     {
-        var catalog = new MappingCatalog();
-
-        catalog.AddEnumColumn(EnumColumnDefinition.Native(null, "orders", "mood", "mood", "Happy"));
-        catalog.AddEnumColumn(EnumColumnDefinition.Native(null, "parcels", "mood", "mood", "Sad"));
+        var columns = new EnumColumnDefinition[]
+        {
+            NativeEnumColumn.Of(null, "orders", "mood", "mood", "Happy"),
+            NativeEnumColumn.Of(null, "parcels", "mood", "mood", "Sad"),
+        };
 
         await Assert
-            .That(() => catalog.EnumDdl(Dialect))
+            .That(() => EnumDdlScript.For(columns, Dialect))
             .Throws<InvalidOperationException>()
             .WithMessageContaining("native enum type 'mood'");
     }
 
     [Test]
-    public async Task ADefinitionExposesWhatItWasGiven()
+    public async Task ATypeSpelledTwoWaysIsTwoTypes()
     {
-        var definition = EnumColumnDefinition.Text("shop", "orders", "status", "c", "A", "B");
+        var statements = Ddl(
+            NativeEnumColumn.Of(null, "orders", "mood", "mood", "Happy"),
+            NativeEnumColumn.Of(null, "parcels", "mood", "public.mood", "Happy")
+        );
 
-        await Assert.That(definition.Kind).IsEqualTo(EnumColumnKind.Text);
-        await Assert.That(definition.Table).IsEqualTo(TableName.From("shop", "orders"));
-        await Assert.That(definition.Column).IsEqualTo("status");
-        await Assert.That(definition.Labels).IsEquivalentTo(["A", "B"]);
-        await Assert.That(definition.Values).IsEmpty();
+        await Assert.That(statements).Count().IsEqualTo(2);
     }
 
     [Test]
-    public async Task ADefinitionRejectsBlankNamesAndNullLists()
+    public async Task EachVariantExposesWhatItWasGiven()
+    {
+        var text = TextEnumColumn.Of("shop", "orders", "status", "c", "A", "B");
+        var numeric = NumericEnumColumn.Of("shop", "orders", "kind", "k", 1, 2);
+        var flags = FlagsEnumColumn.Of("shop", "orders", "access", "f", 7);
+        var native = NativeEnumColumn.Of("shop", "orders", "mood", "billing.mood", "A");
+
+        await Assert.That(text.Table).IsEqualTo(TableName.From("shop", "orders"));
+        await Assert.That(text.Column).IsEqualTo("status");
+        await Assert.That(string.Join(",", text.Labels)).IsEqualTo("A,B");
+        await Assert.That(string.Join(",", numeric.Values)).IsEqualTo("1,2");
+        await Assert.That(flags.Mask).IsEqualTo(7L);
+        await Assert.That(native.Type.Schema).IsEqualTo("billing");
+        await Assert.That(native.Type.Name).IsEqualTo("mood");
+    }
+
+    [Test]
+    public async Task ADefinitionRejectsBlankNamesAndEmptyLists()
     {
         await Assert
-            .That(() => EnumColumnDefinition.Text(null, " ", "status", "c", "A"))
+            .That(() => TextEnumColumn.Of(null, " ", "status", "c", "A"))
             .Throws<ArgumentException>();
         await Assert
-            .That(() => EnumColumnDefinition.Text(null, "orders", "", "c", "A"))
+            .That(() => TextEnumColumn.Of(null, "orders", "", "c", "A"))
             .Throws<ArgumentException>();
         await Assert
-            .That(() => EnumColumnDefinition.Text(null, "orders", "status", null!, "A"))
+            .That(() => TextEnumColumn.Of(null, "orders", "status", null!, "A"))
             .Throws<ArgumentException>();
         await Assert
-            .That(() => EnumColumnDefinition.Text(null, "orders", "status", "c", null!))
+            .That(() => TextEnumColumn.Of(null, "orders", "status", "c", null!))
+            .Throws<ArgumentNullException>();
+        await Assert
+            .That(() => NumericEnumColumn.Of(null, "orders", "kind", "c"))
+            .Throws<ArgumentException>();
+        await Assert
+            .That(() => NativeEnumColumn.Of(null, "orders", "mood", "a.b.c", "A"))
+            .Throws<ArgumentException>();
+    }
+
+    [Test]
+    public async Task TheScriptRejectsNullColumnsAndANullDialect()
+    {
+        await Assert.That(() => EnumDdlScript.For(null!, Dialect)).Throws<ArgumentNullException>();
+        await Assert.That(() => EnumDdlScript.For([], null!)).Throws<ArgumentNullException>();
+        await Assert
+            .That(() => new MappingCatalog().AddEnumColumn(null!))
             .Throws<ArgumentNullException>();
     }
 
     [Test]
-    public async Task ACatalogRejectsANullDefinitionAndANullDialect()
+    public async Task ADialectWritesTheNodesItIsGiven()
     {
-        var catalog = new MappingCatalog();
+        var writer = new SqlTextWriter(new QuotingBracketDialect(), PlaceholderStyle.Positional);
 
-        await Assert.That(() => catalog.AddEnumColumn(null!)).Throws<ArgumentNullException>();
-        await Assert.That(() => catalog.EnumDdl(null!)).Throws<ArgumentNullException>();
+        TextEnumCheck.Of("status", ["a"]).Accept(writer);
+
+        await Assert.That(writer.ToString()).IsEqualTo("[status] IN ('a')");
     }
 
     [Test]
     public async Task AFactoryGivesTheDdlOfItsCatalogWithItsOwnDialect()
     {
         await using var source = new NoopDataSource();
+
         var provider = new DatabaseProvider(Dialect, new NoopBinder(), source)
         {
             WriteBatching = WriteBatching.None,
@@ -199,24 +227,23 @@ public sealed class EnumDdlTests
 
         var factory = SessionFactory.Create(provider, catalog =>
             catalog.AddEnumColumn(
-                EnumColumnDefinition.Text(null, "orders", "status", "orders_status_check", "A")
+                TextEnumColumn.Of(null, "orders", "status", "orders_status_check", "A")
             )
         );
 
-        await Assert
-            .That(factory.EnumDdl().Select(statement => statement.Name))
-            .IsEquivalentTo(["orders_status_check"]);
+        await Assert.That(factory.EnumDdl().Single()).IsTypeOf<AddEnumConstraintDdl>();
     }
 
-    private static EnumDdlStatement[] Ddl(params EnumColumnDefinition[] columns)
+    [Test]
+    public async Task ACatalogListsTheColumnsItWasGiven()
     {
         var catalog = new MappingCatalog();
 
-        foreach (var column in columns)
-        {
-            catalog.AddEnumColumn(column);
-        }
+        catalog.AddEnumColumn(TextEnumColumn.Of(null, "orders", "status", "c", "A"));
 
-        return [.. catalog.EnumDdl(Dialect)];
+        await Assert.That(catalog.EnumColumns).Count().IsEqualTo(1);
     }
+
+    private static EnumDdlStatement[] Ddl(params EnumColumnDefinition[] columns) =>
+        [.. EnumDdlScript.For(columns, Dialect)];
 }
