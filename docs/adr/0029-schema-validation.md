@@ -4,6 +4,9 @@
   review round 1 (merged with ADR-0026's composite keys; domains, foreign tables).
 - **Date:** 2026-12-11
 - **Issue:** #85.
+- **Amended by [ADR-0030](0030-converted-versions.md), Decision 2 (2026-12-11):** Decision 5 accepts
+  `uint` on an `xid` column only, because the Npgsql binder writes a `uint` as `xid`; a version's
+  `ColumnDefinition` is non-nullable even when its member is nullable.
 - **Authority.** Two decisions are owner-confirmed (2026-12-11): the validation is a method the
   application can always call, **and** `Torpor.Hosting` offers an opt-in option, off by default,
   that fails startup on a mismatch (Decisions 1 and 8). Every other decision is the implementer's
