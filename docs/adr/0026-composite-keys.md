@@ -1,6 +1,6 @@
 # ADR-0026: A composite primary key is one value object
 
-- **Status:** Decided for implementation; slices below are ordered checkpoints.
+- **Status:** Built (2026-12-10) in the slices below. Open: Native AOT run of the PostgreSQL scenarios (the supervisor runs it), and the items under "Not built".
 - **Date:** 2026-12-10
 - **Amends:** ADR-0002 (identifiers), ADR-0008 (foreign keys), ADR-0009 and ADR-0019
   (collection keys), ADR-0011 (identifier criteria), ADR-0017 (key batches).
@@ -194,19 +194,31 @@ must know: a reference's `Columns` may name a column another member writes.
 2. **Tracker and runtime statements.** Tests that pin whole-key equality, same local id in
    different tenants, original identifier, changed-key refusal, `Get`, delete, all lock
    modes and version-only updates.
-3. **Criteria.** Generated `IdEq`.
-4. **Associations.** Ordered `Columns`, shared columns, whole-key reads and writes, edge
-   metadata with ordered columns, count/type diagnostics.
-5. **Collections and key batches.** Multi-column owner links, key-owning INSERTs with
-   shared columns, complete-key selects, the unnest array select, `KeyCollector` and
-   `GroupedEntityList` with several columns.
-6. **PostgreSQL scenarios.** Shared JIT/AOT scenarios with tenant-first keys, natural text
-   leaves, client UUID v7, identity reuse, stale counter and `xmin` writes, locks, references,
-   both collection forms and batched loads. Run the AOT project under JIT here; Native AOT
-   is run by the supervisor.
+3. **Criteria.** Generated `IdEq` (`IdentifierCriteria`, over the persistence's own `BindId`).
+4. **Associations and collections.** `Columns`, shared columns, `KeyColumns` on the edges,
+   whole-key reads and writes, `Key(params)`, complete-key selects, `InKeysPredicate` and the
+   unnest array select, `CompositeKeyBatch`, the filtering `PartialOwnerKey`, TORP0104 to
+   TORP0107. Built as one commit because the edge types are shared; the tests are the
+   generator suite, the fake-database samples and the `Torpor.Tests` units.
+5. **PostgreSQL scenarios.** `CompositeKeyScenarios` in the shared set, so the JIT and the
+   AOT suites run them: tenant-first keys, client UUID v7 ids, a natural text leaf, the shared
+   tenant column, a reference that owns both its columns (NULL in both, and half a key is
+   refused), `xmin` stale writes, locks of one tenant's row, both collection forms, batched and
+   fetched loads of two tenants that share a local id, the owner's `xmin` guard, and `IdEq`.
+   The scenarios found one generator bug (an absent composite reference wrote the empty
+   `Guid`); it is fixed with a fake-database regression test.
 
-Each completed slice is committed separately. If a later slice exceeds this estimate,
-retain completed slices and report the exact remaining paths and coverage.
+## Not built
+
+- **Native AOT run.** The scenarios ran under JIT here; the pre-commit hook runs the AOT suite
+  with them only when the supervisor's environment has the database.
+- **A batch loader of many-to-one targets.** `SelectByKeys` renders the unnest form for a
+  composite key and is unit tested, but no runtime path batches reference targets yet (ADR-0017
+  planned it); the first one must use `KeyCollector` with the key's width.
+- **Shared columns with `Tenant(...)`** (open question 1), and shared columns for a
+  single-column reference.
+- **Unit tests of `CollectionEdges` for composite edges.** The fake-database and PostgreSQL
+  scenarios cover them through the generated edges.
 
 ## Open questions
 
