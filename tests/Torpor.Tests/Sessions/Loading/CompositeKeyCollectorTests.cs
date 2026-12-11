@@ -2,6 +2,7 @@ using System;
 using System.Data;
 using System.Threading.Tasks;
 using Torpor.Sessions.Loading;
+using Torpor.Sql;
 using Torpor.Sql.Binding;
 using Torpor.Tests.Conversion.Fakes;
 
@@ -12,6 +13,7 @@ public sealed class CompositeKeyCollectorTests
 {
     private static readonly Guid Tenant = Guid.Parse("00000000-0000-0000-0000-0000000000a1");
     private static readonly Guid OtherTenant = Guid.Parse("00000000-0000-0000-0000-0000000000a2");
+    private static readonly KeyColumns Columns = KeyColumns.Of("tenant_id", "code");
 
     [Test]
     public async Task BindsOneArrayPerLeafInKeyOrder()
@@ -51,11 +53,13 @@ public sealed class CompositeKeyCollectorTests
 
         using var reader = Rows((OtherTenant, "a"), (Tenant, "b"), (Tenant, "a"));
 
-        await Assert.That(collector.Keys.SlotOf(reader, [0, 1])).IsEqualTo(1);
+        collector.Keys.ReadKeysFrom(reader, Columns);
+
+        await Assert.That(collector.Keys.SlotOf(reader)).IsEqualTo(1);
         reader.Read();
-        await Assert.That(collector.Keys.SlotOf(reader, [0, 1])).IsEqualTo(2);
+        await Assert.That(collector.Keys.SlotOf(reader)).IsEqualTo(2);
         reader.Read();
-        await Assert.That(collector.Keys.SlotOf(reader, [0, 1])).IsEqualTo(0);
+        await Assert.That(collector.Keys.SlotOf(reader)).IsEqualTo(0);
     }
 
     [Test]
@@ -67,8 +71,10 @@ public sealed class CompositeKeyCollectorTests
 
         using var reader = Rows((OtherTenant, "a"));
 
+        collector.Keys.ReadKeysFrom(reader, Columns);
+
         await Assert
-            .That(() => collector.Keys.SlotOf(reader, [0, 1]))
+            .That(() => collector.Keys.SlotOf(reader))
             .Throws<InvalidOperationException>()
             .WithMessageContaining("not asked for");
     }
@@ -125,6 +131,62 @@ public sealed class CompositeKeyCollectorTests
         await Assert.That(() => BindKey(collector, Tenant, 5)).Throws<InvalidOperationException>();
     }
 
+    [Test]
+    public async Task KeysWhoseHashesCollideKeepTheirOwnSlots()
+    {
+        var collector = new KeyCollector(new RecordingBinder(), width: 2);
+
+        BindKey(collector, new Colliding(1), "a");
+        BindKey(collector, new Colliding(2), "a");
+        BindKey(collector, new Colliding(1), "b");
+
+        var table = new DataTable();
+
+        table.Columns.Add("tenant_id", typeof(Colliding));
+        table.Columns.Add("code", typeof(string));
+        table.Rows.Add(new Colliding(2), "a");
+        table.Rows.Add(new Colliding(1), "b");
+        table.Rows.Add(new Colliding(1), "a");
+
+        using var reader = table.CreateDataReader();
+
+        collector.Keys.ReadKeysFrom(reader, Columns);
+        reader.Read();
+        await Assert.That(collector.Keys.SlotOf(reader)).IsEqualTo(1);
+        reader.Read();
+        await Assert.That(collector.Keys.SlotOf(reader)).IsEqualTo(2);
+        reader.Read();
+        await Assert.That(collector.Keys.SlotOf(reader)).IsEqualTo(0);
+        await Assert
+            .That(() => BindKey(collector, new Colliding(2), "a"))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("same provider values");
+    }
+
+    [Test]
+    public async Task ARefusedKeyLeavesTheBatchAsItWas()
+    {
+        var binder = new RecordingBinder();
+        var collector = new KeyCollector(binder, width: 2);
+
+        BindKey(collector, Tenant, "a");
+
+        await Assert
+            .That(() => BindKey(collector, Tenant, "a"))
+            .Throws<InvalidOperationException>();
+
+        collector.Sink().Add(OtherTenant);
+
+        await Assert.That(() => collector.EndKey()).Throws<InvalidOperationException>();
+
+        BindKey(collector, OtherTenant, "b");
+        collector.BindArray(new InertParameters());
+
+        await Assert.That(collector.Count).IsEqualTo(2);
+        await Assert.That(binder.Calls[0]).IsEqualTo($"AddArray<Guid>({Tenant},{OtherTenant})");
+        await Assert.That(binder.Calls[1]).IsEqualTo("AddArray<String>(a,b)");
+    }
+
     private static void BindKey<TFirst, TSecond>(
         KeyCollector collector,
         TFirst first,
@@ -157,5 +219,11 @@ public sealed class CompositeKeyCollectorTests
         reader.Read();
 
         return reader;
+    }
+
+    /// <summary>A provider value whose every instance has the same hash, so keys collide on purpose.</summary>
+    private readonly record struct Colliding(int Value)
+    {
+        public override int GetHashCode() => 42;
     }
 }

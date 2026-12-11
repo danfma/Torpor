@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using System.Data.Common;
-using Torpor.Sessions.Associations;
 using Torpor.Sessions.Loading;
 using Torpor.Sessions.Tracking;
 using Torpor.Sql;
@@ -27,9 +26,6 @@ internal struct GroupedEntityList<TEntity, TRows> : IEntityMaterializer<List<TEn
 #pragma warning disable IDE0044
     private TRows _rows;
 #pragma warning restore IDE0044
-
-    private int[] _foreignKeyOrdinals = [];
-    private int _foreignKeyOrdinal;
 
     public GroupedEntityList(
         TRows rows,
@@ -67,28 +63,12 @@ internal struct GroupedEntityList<TEntity, TRows> : IEntityMaterializer<List<TEn
     {
         _progress.Reading = true;
         _rows.Begin(reader);
-        _foreignKeyOrdinal = reader.GetOrdinal(_foreignKey[0]);
-
-        if (!_foreignKey.IsComposite)
-        {
-            return;
-        }
-
-        _foreignKeyOrdinals = new int[_foreignKey.Count];
-
-        for (var leaf = 0; leaf < _foreignKeyOrdinals.Length; leaf++)
-        {
-            _foreignKeyOrdinals[leaf] = reader.GetOrdinal(_foreignKey[leaf]);
-        }
+        _keys.ReadKeysFrom(reader, _foreignKey);
     }
 
     public bool Take(DbDataReader reader)
     {
-        var slot = _foreignKey.IsComposite
-            ? _keys.SlotOf(reader, _foreignKeyOrdinals)
-            : _keys.SlotOf(reader, _foreignKeyOrdinal);
-
-        _groups[slot].Add(_rows.Read(reader));
+        _groups[_keys.SlotOf(reader)].Add(_rows.Read(reader));
 
         return true;
     }

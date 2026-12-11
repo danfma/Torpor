@@ -19,10 +19,8 @@ namespace Torpor.Sessions.Loading;
 internal sealed class KeyCollector : IParameterBinder
 {
     private readonly IParameterBinder _binder;
-    private readonly CompositeKeyBatch? _composite;
 
     private KeyBatch? _batch;
-    private int _valuesOfKey;
 
     /// <summary>Creates a collector of keys with <paramref name="width"/> columns.</summary>
     /// <param name="binder">The binder of the driver that binds the arrays.</param>
@@ -34,11 +32,8 @@ internal sealed class KeyCollector : IParameterBinder
 
         _binder = binder;
 
-        if (width > 1)
-        {
-            _composite = new CompositeKeyBatch(width);
-            _batch = _composite;
-        }
+        // A key of one column is typed by its first value; a composite key types each leaf so.
+        _batch = width == 1 ? null : new CompositeKeyBatch(width);
     }
 
     /// <summary>Gets the empty collection a <see cref="ParameterSink"/> over this collector holds.</summary>
@@ -50,35 +45,18 @@ internal sealed class KeyCollector : IParameterBinder
     /// <summary>Gets the number of keys collected.</summary>
     public int Count => _batch?.Count ?? 0;
 
-    /// <summary>Gets the collected keys, whatever their provider type.</summary>
+    /// <summary>Gets the collected keys, whatever their provider types.</summary>
     /// <exception cref="InvalidOperationException">No key was collected.</exception>
     public KeyBatch Keys => _batch ?? throw new InvalidOperationException("No key was collected.");
 
     /// <summary>Gets the sink one key is bound into.</summary>
     public ParameterSink Sink() => new(NoParameters, this);
 
-    /// <summary>Closes one key: it bound exactly one value.</summary>
-    /// <exception cref="InvalidOperationException">The key bound no value or more than one.</exception>
-    public void EndKey()
-    {
-        if (_composite is { } composite)
-        {
-            composite.EndKey();
+    /// <summary>Closes one key: it bound one value per key column.</summary>
+    /// <exception cref="InvalidOperationException">The key bound another number of values, or repeats a key.</exception>
+    public void EndKey() => (_batch ?? throw MissingValue()).EndKey();
 
-            return;
-        }
-
-        var values = _valuesOfKey;
-
-        _valuesOfKey = 0;
-
-        if (values != 1)
-        {
-            throw SingleColumn();
-        }
-    }
-
-    /// <summary>Gets the typed collection of the keys.</summary>
+    /// <summary>Gets the typed collection of the keys of one column.</summary>
     /// <typeparam name="T">The provider type the keys bound.</typeparam>
     /// <exception cref="InvalidOperationException">No key was collected, or they bound another type.</exception>
     public KeyBatch<T> Batch<T>()
@@ -88,8 +66,8 @@ internal sealed class KeyCollector : IParameterBinder
             $"The collected keys are not of provider type '{typeof(T).Name}'."
         );
 
-    /// <summary>Appends the keys as one array parameter through the real binder.</summary>
-    /// <param name="parameters">The parameters of the command receiving the array.</param>
+    /// <summary>Appends the keys as array parameters through the real binder.</summary>
+    /// <param name="parameters">The parameters of the command receiving the arrays.</param>
     public void BindArray(DbParameterCollection parameters)
     {
         ArgumentNullException.ThrowIfNull(parameters);
@@ -102,35 +80,11 @@ internal sealed class KeyCollector : IParameterBinder
 
     /// <inheritdoc />
     public void Add<T>(DbParameterCollection parameters, T value)
-        where T : notnull
-    {
-        if (_composite is { } composite)
-        {
-            composite.Add(value);
-
-            return;
-        }
-
-        _valuesOfKey++;
-
-        _batch ??= new KeyBatch<T>();
-
-        (
-            _batch as KeyBatch<T>
-            ?? throw new InvalidOperationException("The keys bind more than one provider type.")
-        ).Add(value);
-    }
+        where T : notnull => (_batch ??= new KeyBatch<T>()).Add(value);
 
     /// <inheritdoc />
     public void AddNull<T>(DbParameterCollection parameters)
-        where T : notnull =>
-        throw (
-            _composite is null
-                ? SingleColumn()
-                : new InvalidOperationException(
-                    "A key of a batch load needs a value in every column."
-                )
-        );
+        where T : notnull => throw MissingValue();
 
     /// <inheritdoc />
     public void AddArray<T>(DbParameterCollection parameters, T[] values)
@@ -148,13 +102,14 @@ internal sealed class KeyCollector : IParameterBinder
     public void AddNullWithDatabaseType(DbParameterCollection parameters, string databaseType) =>
         throw DatabaseTyped();
 
-    private static InvalidOperationException DatabaseTyped() =>
+    /// <summary>The refusal of a key that does not bind exactly one value in each of its columns.</summary>
+    internal static InvalidOperationException MissingValue() =>
         new(
-            "A database-typed value, such as an enum, is never a key: keys are single-column provider values."
+            "Batch and fetch loading need a value in every column of a key: a single-column key binds exactly one."
         );
 
-    private static InvalidOperationException SingleColumn() =>
-        new("Batch and fetch loading need a single-column key with a value.");
+    private static InvalidOperationException DatabaseTyped() =>
+        new("A database-typed value, such as an enum, is never a key: keys are provider values.");
 
     private sealed class EmptyParameters : DbParameterCollection
     {

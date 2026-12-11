@@ -12,6 +12,9 @@ namespace Torpor.Sessions.Loading;
 /// </summary>
 internal abstract class KeyPart
 {
+    /// <summary>Removes the value appended last, of a key that was dropped.</summary>
+    public abstract void RemoveLast();
+
     /// <summary>Appends the part's array as one parameter.</summary>
     public abstract void Bind(IParameterBinder binder, DbParameterCollection parameters);
 
@@ -38,6 +41,8 @@ internal sealed class KeyPart<T> : KeyPart
     public int Count => _values.Count;
 
     public void Add(T value) => _values.Add(value);
+
+    public override void RemoveLast() => _values.RemoveAt(_values.Count - 1);
 
     public override void Bind(IParameterBinder binder, DbParameterCollection parameters) =>
         binder.AddArray(parameters, _values.ToArray());
