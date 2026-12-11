@@ -99,7 +99,7 @@ public sealed class TenantMembershipTests
             .WithMessageContaining("Set both sides");
 
         await Assert.That(child.Tenant).IsEqualTo(Guid.Empty);
-        await Assert.That(tracker.TryFind(7, out _)).IsFalse();
+        await Assert.That(tracker.TryFind(7, default, out _)).IsFalse();
     }
 
     [Test]
@@ -119,7 +119,7 @@ public sealed class TenantMembershipTests
             );
 
         await Assert.That(child.Tenant).IsEqualTo(Guid.Empty);
-        await Assert.That(tracker.TryFind(7, out _)).IsFalse();
+        await Assert.That(tracker.TryFind(7, default, out _)).IsFalse();
     }
 
     [Test]
@@ -142,7 +142,7 @@ public sealed class TenantMembershipTests
 
         await Assert.That(exception.Message).DoesNotContain("session.Add");
         await Assert.That(child.Tenant).IsEqualTo(Guid.Empty);
-        await Assert.That(tracker.TryFind(7, out _)).IsFalse();
+        await Assert.That(tracker.TryFind(7, default, out _)).IsFalse();
     }
 
     private static EntityTracker<TenantWidget, int> CreateTracker()

@@ -1,5 +1,6 @@
 using System;
 using System.Threading.Tasks;
+using Torpor.Sessions;
 using Torpor.Sessions.Tracking;
 using Torpor.Tests.Sessions.Fakes;
 using static Torpor.Tests.Sessions.Fakes.Widgets;
@@ -23,11 +24,11 @@ public sealed class EntityTrackerStagingTests
 
         var widget = StagedRow(tracker, "a", "first");
 
-        await Assert.That(tracker.TryFind("a", out _)).IsFalse();
+        await Assert.That(tracker.TryFind("a", default, out _)).IsFalse();
 
         tracker.PublishStaged();
 
-        await Assert.That(tracker.TryFind("a", out var tracked)).IsTrue();
+        await Assert.That(tracker.TryFind("a", default, out var tracked)).IsTrue();
         await Assert.That(tracked).IsSameReferenceAs(widget);
         await Assert.That(tracker.HasWrite(WriteKind.Update, 0)).IsFalse();
     }
@@ -57,8 +58,8 @@ public sealed class EntityTrackerStagingTests
         StagedRow(tracker, "b", "second");
         tracker.DropStaged();
 
-        await Assert.That(tracker.TryFind("a", out _)).IsFalse();
-        await Assert.That(tracker.TryFind("b", out _)).IsFalse();
+        await Assert.That(tracker.TryFind("a", default, out _)).IsFalse();
+        await Assert.That(tracker.TryFind("b", default, out _)).IsFalse();
 
         tracker.OpenStaging();
 
@@ -66,9 +67,9 @@ public sealed class EntityTrackerStagingTests
 
         tracker.PublishStaged();
 
-        await Assert.That(tracker.TryFind("a", out var tracked)).IsTrue();
+        await Assert.That(tracker.TryFind("a", default, out var tracked)).IsTrue();
         await Assert.That(tracked).IsSameReferenceAs(again);
-        await Assert.That(tracker.TryFind("b", out _)).IsFalse();
+        await Assert.That(tracker.TryFind("b", default, out _)).IsFalse();
     }
 
     [Test]
@@ -80,8 +81,20 @@ public sealed class EntityTrackerStagingTests
 
         tracker.OpenStaging();
 
-        var first = tracker.MaterializeStaged(reader, Map(1, 0), out var addedOnMiss);
-        var second = tracker.MaterializeStaged(duplicate, Map(1, 0), out var addedOnDuplicate);
+        var first = tracker.MaterializeStaged(
+            reader,
+            Map(1, 0),
+            EntityRefresh.None,
+            default,
+            out var addedOnMiss
+        );
+        var second = tracker.MaterializeStaged(
+            duplicate,
+            Map(1, 0),
+            EntityRefresh.None,
+            default,
+            out var addedOnDuplicate
+        );
 
         await Assert.That(second).IsSameReferenceAs(first);
         await Assert.That(addedOnMiss).IsTrue();
@@ -100,6 +113,8 @@ public sealed class EntityTrackerStagingTests
         var materialized = tracker.MaterializeStaged(
             new OneRowReader(["name", "id"], [null, "a"]),
             Map(1, 0),
+            EntityRefresh.None,
+            default,
             out var addedEntity
         );
 
@@ -129,7 +144,7 @@ public sealed class EntityTrackerStagingTests
 
         tracker.Add(added);
 
-        await Assert.That(tracker.TryFind("a", out var tracked)).IsTrue();
+        await Assert.That(tracker.TryFind("a", default, out var tracked)).IsTrue();
         await Assert.That(tracked).IsSameReferenceAs(added);
     }
 
@@ -164,7 +179,7 @@ public sealed class EntityTrackerStagingTests
 
         tracker.PublishStaged();
 
-        await Assert.That(tracker.TryFind("a", out var tracked)).IsTrue();
+        await Assert.That(tracker.TryFind("a", default, out var tracked)).IsTrue();
         await Assert.That(tracked).IsSameReferenceAs(widget);
     }
 
@@ -200,9 +215,9 @@ public sealed class EntityTrackerStagingTests
 
         await Assert.That(nested).IsNotNull();
         await Assert.That(nested!.Message).Contains("already open");
-        await Assert.That(tracker.TryFind("a", out var a)).IsTrue();
+        await Assert.That(tracker.TryFind("a", default, out var a)).IsTrue();
         await Assert.That(a).IsSameReferenceAs(first);
-        await Assert.That(tracker.TryFind("b", out var b)).IsTrue();
+        await Assert.That(tracker.TryFind("b", default, out var b)).IsTrue();
         await Assert.That(b).IsSameReferenceAs(second);
     }
 
@@ -227,7 +242,7 @@ public sealed class EntityTrackerStagingTests
         HookedWidgetPersistence.DuringHydrate = null;
         tracker.PublishStaged();
 
-        await Assert.That(tracker.TryFind("a", out var tracked)).IsTrue();
+        await Assert.That(tracker.TryFind("a", default, out var tracked)).IsTrue();
         await Assert.That(tracked).IsSameReferenceAs(added);
     }
 
@@ -244,15 +259,15 @@ public sealed class EntityTrackerStagingTests
         StagedRow(tracker, "a", "first");
         StagedRow(tracker, "b", "second");
 
-        var loaded = tracker.Load(new OneRowReader(["id", "name"], ["b", "loaded"]), "b");
+        var loaded = tracker.Load(new OneRowReader(["id", "name"], ["b", "loaded"]), "b", default);
 
         await Assert
             .That(tracker.PublishStaged)
             .ThrowsExactly<InvalidOperationException>()
             .WithMessageContaining("'b'");
 
-        await Assert.That(tracker.TryFind("a", out _)).IsFalse();
-        await Assert.That(tracker.TryFind("b", out var b)).IsTrue();
+        await Assert.That(tracker.TryFind("a", default, out _)).IsFalse();
+        await Assert.That(tracker.TryFind("b", default, out var b)).IsTrue();
         await Assert.That(b).IsSameReferenceAs(loaded);
 
         tracker.OpenStaging();
@@ -267,7 +282,7 @@ public sealed class EntityTrackerStagingTests
 
         var widget = Row(tracker, "a", "first");
 
-        await Assert.That(tracker.TryFind("a", out var tracked)).IsTrue();
+        await Assert.That(tracker.TryFind("a", default, out var tracked)).IsTrue();
         await Assert.That(tracked).IsSameReferenceAs(widget);
     }
 
@@ -286,12 +301,12 @@ public sealed class EntityTrackerStagingTests
 
         var joined = Row(tracker, "b", "joined");
 
-        await Assert.That(tracker.TryFind("b", out var tracked)).IsTrue();
+        await Assert.That(tracker.TryFind("b", default, out var tracked)).IsTrue();
         await Assert.That(tracked).IsSameReferenceAs(joined);
 
         tracker.PublishStaged();
 
-        await Assert.That(tracker.TryFind("a", out _)).IsTrue();
+        await Assert.That(tracker.TryFind("a", default, out _)).IsTrue();
     }
 
     [Test]
@@ -304,6 +319,6 @@ public sealed class EntityTrackerStagingTests
             .ThrowsExactly<InvalidOperationException>()
             .WithMessageContaining("No staging set is open");
 
-        await Assert.That(tracker.TryFind("a", out _)).IsFalse();
+        await Assert.That(tracker.TryFind("a", default, out _)).IsFalse();
     }
 }

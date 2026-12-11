@@ -402,7 +402,7 @@ internal abstract class EntityTracker<TEntity>
     /// </para>
     /// <para>
     /// It never stages: a call inside an explicit transaction joins its rows to the identity map as
-    /// read. The call that opened a staging set reads through <see cref="MaterializeStaged{TColumns}(DbDataReader, TColumns, out bool)"/>
+    /// read. The call that opened a staging set reads through <see cref="MaterializeStaged{TColumns}(DbDataReader, TColumns, EntityRefresh, ReadMode, out bool)"/>
     /// instead, so the choice is the reading call's, never inferred from a set some other call
     /// opened (ADR-0006, Decision 9).
     /// </para>
@@ -412,34 +412,24 @@ internal abstract class EntityTracker<TEntity>
     /// hold a <see langword="null"/>; the other flush modes flush before a query, so its row is gone
     /// (ADR-0007, Decision 2).
     /// </para>
+    /// <para>
+    /// A query that refreshes the entities it finds tracked (ADR-0023, Amendment 2) passes
+    /// <paramref name="refresh"/>: a tracked entity that is loaded or marked for deletion takes the
+    /// row as it says; one that is new, or being inserted, updated or deleted by a flush, is returned
+    /// as it is. A miss is tracked in the mode's tracking, and a read-only loaded hit is promoted
+    /// when the mode promotes (ADR-0032, Decisions 3 and 5).
+    /// </para>
     /// </remarks>
     /// <param name="reader">The reader positioned on the row.</param>
     /// <param name="columns">Where each shape column is in the result, resolved for its header.</param>
+    /// <param name="refresh">What a tracked row does to its entity.</param>
+    /// <param name="mode">How the call tracks what it reads.</param>
     /// <param name="added">
     /// <see langword="true"/> when the row created a new entity, whether it was tracked or
     /// staged; <see langword="false"/> when it returned an entity already tracked or staged. A
     /// stream needs it (Decision 9: a driver failure after a new entity discards the session), at
     /// no extra call.
     /// </param>
-    /// <returns>The tracked entity.</returns>
-    /// <exception cref="InvalidOperationException">The row's key reads as null.</exception>
-    public TEntity Materialize<TColumns>(DbDataReader reader, TColumns columns, out bool added)
-        where TColumns : struct, IColumnMap =>
-        Materialize(reader, columns, EntityRefresh.None, default, out added);
-
-    /// <summary>
-    /// <see cref="Materialize{TColumns}(DbDataReader, TColumns, out bool)"/> for a query that
-    /// refreshes the entities it finds tracked (ADR-0023, Amendment 2) and reads in a mode
-    /// (ADR-0032, Decision 3): a tracked entity that is loaded or marked for deletion takes the row
-    /// as <paramref name="refresh"/> says; one that is new, or being inserted, updated or deleted by
-    /// a flush, is returned as it is. A miss is tracked in the mode's tracking; a read-only loaded
-    /// hit is promoted when the mode promotes (ADR-0032, Decision 5).
-    /// </summary>
-    /// <param name="reader">The reader positioned on the row.</param>
-    /// <param name="columns">Where each shape column is in the result, resolved for its header.</param>
-    /// <param name="refresh">What a tracked row does to its entity.</param>
-    /// <param name="mode">How the call tracks what it reads.</param>
-    /// <param name="added"><see langword="true"/> when the row created a new entity.</param>
     /// <returns>The tracked entity.</returns>
     /// <exception cref="InvalidOperationException">The row's key reads as null.</exception>
     public abstract TEntity Materialize<TColumns>(
@@ -452,36 +442,18 @@ internal abstract class EntityTracker<TEntity>
         where TColumns : struct, IColumnMap;
 
     /// <summary>
-    /// <see cref="Materialize{TColumns}(DbDataReader, TColumns, out bool)"/> for a row read with a lock (ADR-0020, Decision 5): a tracked row
+    /// <see cref="Materialize{TColumns}(DbDataReader, TColumns, EntityRefresh, ReadMode, out bool)"/> for a row read with a lock (ADR-0020, Decision 5): a tracked row
     /// returns the tracked instance, in any state and never overwritten, and tells when the instance
     /// is loaded with another version than the row's; a miss hydrates the row and tracks it as
     /// loaded. It never stages: a lock is read inside the user's transaction.
     /// </summary>
     /// <param name="reader">The reader positioned on the row.</param>
     /// <param name="columns">Where each shape column is in the result.</param>
+    /// <param name="mode">How the call tracks what it reads.</param>
     /// <param name="stale">
     /// The entry whose entity is loaded with another version than the row holds, for
     /// <see cref="StaleAt"/>; <see langword="null"/> when the row agrees with the session.
     /// </param>
-    /// <returns>The tracked entity.</returns>
-    /// <exception cref="InvalidOperationException">The row's key reads as null.</exception>
-    public TEntity MaterializeLocked<TColumns>(
-        DbDataReader reader,
-        TColumns columns,
-        out int? stale
-    )
-        where TColumns : struct, IColumnMap =>
-        MaterializeLocked(reader, columns, default, out stale);
-
-    /// <summary>
-    /// <see cref="MaterializeLocked{TColumns}(DbDataReader, TColumns, out int?)"/> in a mode
-    /// (ADR-0032, Decision 3): a miss is tracked in the mode's tracking, and a read-only loaded hit
-    /// is promoted when the mode promotes.
-    /// </summary>
-    /// <param name="reader">The reader positioned on the row.</param>
-    /// <param name="columns">Where each shape column is in the result.</param>
-    /// <param name="mode">How the call tracks what it reads.</param>
-    /// <param name="stale">The entry whose entity is loaded with another version than the row holds.</param>
     /// <returns>The tracked entity.</returns>
     /// <exception cref="InvalidOperationException">The row's key reads as null.</exception>
     public abstract TEntity MaterializeLocked<TColumns>(
@@ -493,13 +465,21 @@ internal abstract class EntityTracker<TEntity>
         where TColumns : struct, IColumnMap;
 
     /// <summary>
-    /// <see cref="Materialize{TColumns}(DbDataReader, TColumns, out bool)"/> for the call that opened the staging set (ADR-0006, Decision 9):
+    /// <see cref="Materialize{TColumns}(DbDataReader, TColumns, EntityRefresh, ReadMode, out bool)"/> for the call that opened the staging set (ADR-0006, Decision 9):
     /// a tracked row returns the tracked instance; otherwise the set is probed, so a duplicate row
     /// gives the staged instance; a new row is hydrated, the identity map is probed again, because
     /// a converter may have added the row's key while it hydrated, and only then is it staged.
     /// </summary>
+    /// <remarks>
+    /// It refreshes the entities it finds tracked and reads in a mode as
+    /// <see cref="Materialize{TColumns}(DbDataReader, TColumns, EntityRefresh, ReadMode, out bool)"/> does. A staged row keeps the mode's tracking until the set is
+    /// published; a promotion happens at the hit and is not undone if the call fails (ADR-0032,
+    /// Decision 5).
+    /// </remarks>
     /// <param name="reader">The reader positioned on the row.</param>
     /// <param name="columns">Where each shape column is in the result, resolved for its header.</param>
+    /// <param name="refresh">What a tracked row does to its entity.</param>
+    /// <param name="mode">How the call tracks what it reads.</param>
     /// <param name="added">
     /// <see langword="true"/> when the row staged a new entity; <see langword="false"/> when it
     /// returned an entity already tracked or staged.
@@ -509,28 +489,6 @@ internal abstract class EntityTracker<TEntity>
     /// No staging set is open, the row's key reads as null, or a converter added the row's key
     /// while it hydrated.
     /// </exception>
-    public TEntity MaterializeStaged<TColumns>(
-        DbDataReader reader,
-        TColumns columns,
-        out bool added
-    )
-        where TColumns : struct, IColumnMap =>
-        MaterializeStaged(reader, columns, EntityRefresh.None, default, out added);
-
-    /// <summary>
-    /// <see cref="MaterializeStaged{TColumns}(DbDataReader, TColumns, out bool)"/> that refreshes
-    /// the entities it finds tracked and reads in a mode, as
-    /// <see cref="Materialize{TColumns}(DbDataReader, TColumns, EntityRefresh, ReadMode, out bool)"/>
-    /// does. A staged row keeps the mode's tracking until the set is published; a promotion happens
-    /// at the hit and is not undone if the call fails (ADR-0032, Decision 5).
-    /// </summary>
-    /// <param name="reader">The reader positioned on the row.</param>
-    /// <param name="columns">Where each shape column is in the result, resolved for its header.</param>
-    /// <param name="refresh">What a tracked row does to its entity.</param>
-    /// <param name="mode">How the call tracks what it reads.</param>
-    /// <param name="added"><see langword="true"/> when the row staged a new entity.</param>
-    /// <returns>The tracked or staged entity.</returns>
-    /// <exception cref="InvalidOperationException">No staging set is open, or the row's key reads as null.</exception>
     public abstract TEntity MaterializeStaged<TColumns>(
         DbDataReader reader,
         TColumns columns,
@@ -542,7 +500,7 @@ internal abstract class EntityTracker<TEntity>
 
     /// <summary>
     /// Opens the staging set of one query call (ADR-0006, Decision 9): until it is published or
-    /// dropped, the opening call's <see cref="MaterializeStaged{TColumns}(DbDataReader, TColumns, out bool)"/> stages the new entities instead
+    /// dropped, the opening call's <see cref="MaterializeStaged{TColumns}(DbDataReader, TColumns, EntityRefresh, ReadMode, out bool)"/> stages the new entities instead
     /// of tracking them, and <see cref="Add"/> of a staged key throws.
     /// </summary>
     /// <exception cref="InvalidOperationException">
@@ -605,7 +563,12 @@ internal abstract class EntityTracker<TEntity, TId> : EntityTracker<TEntity>
         : base(flushRank) { }
 
     /// <summary>Looks an identifier up in the identity map, as <c>Get</c> does.</summary>
+    /// <remarks>
+    /// A read-only loaded hit is promoted when the call's mode promotes; one marked for deletion
+    /// answers <see langword="null"/> and promotes nothing (ADR-0032, Decision 5).
+    /// </remarks>
     /// <param name="id">The identifier.</param>
+    /// <param name="mode">How the call tracks what it reads.</param>
     /// <param name="entity">
     /// The tracked entity; <see langword="null"/> when the identifier is not tracked, or its entity
     /// is marked for deletion.
@@ -614,18 +577,6 @@ internal abstract class EntityTracker<TEntity, TId> : EntityTracker<TEntity>
     /// <see langword="true"/> if the identifier is tracked, even as removed: then <c>Get</c> answers
     /// <see langword="null"/> without asking the database.
     /// </returns>
-    /// <remarks>It promotes nothing; see <see cref="TryFind(TId, ReadMode, out TEntity)"/>.</remarks>
-    public bool TryFind(TId id, out TEntity? entity) => TryFind(id, default, out entity);
-
-    /// <summary>
-    /// <see cref="TryFind(TId, out TEntity)"/> for a call that reads in a mode (ADR-0032, Decision 5):
-    /// a read-only loaded hit is promoted when the mode promotes; one marked for deletion answers
-    /// <see langword="null"/> and promotes nothing.
-    /// </summary>
-    /// <param name="id">The identifier.</param>
-    /// <param name="mode">How the call tracks what it reads.</param>
-    /// <param name="entity">The tracked entity, or <see langword="null"/>.</param>
-    /// <returns><see langword="true"/> if the identifier is tracked, even as removed.</returns>
     /// <exception cref="TenantMismatchException">A promoted instance belongs to another tenant; it stays read-only.</exception>
     public abstract bool TryFind(TId id, ReadMode mode, out TEntity? entity);
 
@@ -691,39 +642,22 @@ internal abstract class EntityTracker<TEntity, TId> : EntityTracker<TEntity>
     /// </remarks>
     /// <param name="reader">The reader positioned on the row.</param>
     /// <param name="requestedId">The identifier the row was selected by, already missed.</param>
+    /// <param name="mode">How the call tracks what it reads (ADR-0032, Decision 3).</param>
     /// <returns>
     /// The tracked entity; <see langword="null"/> when the row's own identifier is tracked and
     /// marked for deletion, because <c>Get</c> never returns a removed entity.
     /// </returns>
     /// <exception cref="InvalidOperationException">The row's key reads as null.</exception>
-    public TEntity? Load(DbDataReader reader, TId requestedId) =>
-        Load(reader, requestedId, default);
-
-    /// <summary><see cref="Load(DbDataReader, TId)"/> in a mode (ADR-0032, Decision 3).</summary>
-    /// <param name="reader">The reader positioned on the row.</param>
-    /// <param name="requestedId">The identifier the row was selected by, already missed.</param>
-    /// <param name="mode">How the call tracks what it reads.</param>
-    /// <returns>The tracked entity; <see langword="null"/> when the row's own identifier is marked for deletion.</returns>
-    /// <exception cref="InvalidOperationException">The row's key reads as null.</exception>
     public abstract TEntity? Load(DbDataReader reader, TId requestedId, ReadMode mode);
 
     /// <summary>
-    /// <see cref="Load(DbDataReader, TId)"/> for a row read with a lock (ADR-0020, Decision 3). When the row's own
+    /// <see cref="Load(DbDataReader, TId, ReadMode)"/> for a row read with a lock (ADR-0020, Decision 3). When the row's own
     /// identifier is tracked as loaded, the row is locked already and is never hydrated again, so
     /// its version is compared with the tracked entity's.
     /// </summary>
     /// <param name="reader">The reader positioned on the row.</param>
     /// <param name="requestedId">The identifier the row was selected by, already missed.</param>
-    /// <returns>The tracked entity; <see langword="null"/> when the row's own identifier is marked for deletion.</returns>
-    /// <exception cref="InvalidOperationException">The row's key reads as null.</exception>
-    /// <exception cref="StaleObjectStateException">The row's own identifier is tracked as loaded with another version.</exception>
-    public TEntity? LoadLocked(DbDataReader reader, TId requestedId) =>
-        LoadLocked(reader, requestedId, default);
-
-    /// <summary><see cref="LoadLocked(DbDataReader, TId)"/> in a mode (ADR-0032, Decision 3).</summary>
-    /// <param name="reader">The reader positioned on the row.</param>
-    /// <param name="requestedId">The identifier the row was selected by, already missed.</param>
-    /// <param name="mode">How the call tracks what it reads.</param>
+    /// <param name="mode">How the call tracks what it reads (ADR-0032, Decision 3).</param>
     /// <returns>The tracked entity; <see langword="null"/> when the row's own identifier is marked for deletion.</returns>
     /// <exception cref="InvalidOperationException">The row's key reads as null.</exception>
     /// <exception cref="StaleObjectStateException">The row's own identifier is tracked as loaded with another version.</exception>

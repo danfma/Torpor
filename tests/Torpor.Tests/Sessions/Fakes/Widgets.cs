@@ -332,7 +332,13 @@ internal static class Widgets
     /// <summary>A row whose columns arrive reversed (<c>name</c>, then <c>id</c>), read through a map.</summary>
     public static TEntity Row<TEntity>(EntityTracker<TEntity> tracker, string? id, string? name)
         where TEntity : class =>
-        tracker.Materialize(new OneRowReader(["name", "id"], [name, id]), Map(1, 0), out _);
+        tracker.Materialize(
+            new OneRowReader(["name", "id"], [name, id]),
+            Map(1, 0),
+            EntityRefresh.None,
+            default,
+            out _
+        );
 
     /// <summary><see cref="Row"/> read by the call that owns the tracker's open staging set.</summary>
     public static TEntity StagedRow<TEntity>(
@@ -341,7 +347,13 @@ internal static class Widgets
         string? name
     )
         where TEntity : class =>
-        tracker.MaterializeStaged(new OneRowReader(["name", "id"], [name, id]), Map(1, 0), out _);
+        tracker.MaterializeStaged(
+            new OneRowReader(["name", "id"], [name, id]),
+            Map(1, 0),
+            EntityRefresh.None,
+            default,
+            out _
+        );
 
     public static ColumnMap Map(params int[] readerOrdinals) => NewColumnMap(readerOrdinals);
 

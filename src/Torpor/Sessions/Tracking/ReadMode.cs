@@ -10,15 +10,23 @@ namespace Torpor.Sessions.Tracking;
 /// <c>default</c> is a writable read that promotes nothing, which is how the reads that never meet a
 /// read-only instance behave.
 /// </remarks>
-/// <param name="Tracking">How the rows the call adds are tracked.</param>
-/// <param name="Promotes">
-/// Whether an identity-map hit on a read-only loaded instance promotes it: only a writable read the
-/// application asked for (<c>Get</c>, a query it runs, that query's fetches) does.
-/// </param>
-internal readonly record struct ReadMode(EntityTracking Tracking, bool Promotes)
+internal readonly record struct ReadMode
 {
-    /// <summary>Gets whether the call tracks the rows it adds read-only.</summary>
-    public bool IsReadOnly => Tracking == EntityTracking.ReadOnly;
+    // Private, so only the two factories build a mode: a read-only one never promotes.
+    private ReadMode(EntityTracking tracking, bool promotes)
+    {
+        Tracking = tracking;
+        Promotes = promotes;
+    }
+
+    /// <summary>Gets how the rows the call adds are tracked.</summary>
+    public EntityTracking Tracking { get; }
+
+    /// <summary>
+    /// Gets whether an identity-map hit on a read-only loaded instance promotes it: only a writable
+    /// read the application asked for (<c>Get</c>, a query it runs, that query's fetches) does.
+    /// </summary>
+    public bool Promotes { get; }
 
     /// <summary>
     /// The mode of a read the application asked for: <c>Get</c>, a query it runs, and that query's

@@ -176,7 +176,13 @@ public class NpgsqlRowBenchmarks : IDisposable
     {
         _tracker.OpenStaging();
 
-        var order = _tracker.MaterializeStaged(_row, _columnMap, out _);
+        var order = _tracker.MaterializeStaged(
+            _row,
+            _columnMap,
+            EntityRefresh.None,
+            default,
+            out _
+        );
 
         _tracker.DropStaged();
 

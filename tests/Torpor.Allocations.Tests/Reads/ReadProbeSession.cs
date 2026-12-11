@@ -90,7 +90,7 @@ internal sealed class ReadProbeSession : IDisposable
 
             while (reader.Read())
             {
-                _orders.MaterializeStaged(reader, columns, out _);
+                _orders.MaterializeStaged(reader, columns, EntityRefresh.None, default, out _);
             }
 
             _orders.PublishStaged();
@@ -128,7 +128,7 @@ internal sealed class ReadProbeSession : IDisposable
         {
             while (reader.Read())
             {
-                _lines.Materialize(reader, columns, out _);
+                _lines.Materialize(reader, columns, EntityRefresh.None, default, out _);
             }
         };
     }
@@ -145,7 +145,7 @@ internal sealed class ReadProbeSession : IDisposable
 
             while (reader.Read())
             {
-                _lines.MaterializeStaged(reader, columns, out _);
+                _lines.MaterializeStaged(reader, columns, EntityRefresh.None, default, out _);
             }
         };
     }
@@ -170,7 +170,7 @@ internal sealed class ReadProbeSession : IDisposable
 
                 while (reader.Read())
                 {
-                    _lines.MaterializeStaged(reader, columns, out _);
+                    _lines.MaterializeStaged(reader, columns, EntityRefresh.None, default, out _);
                 }
 
                 _lines.PublishStaged();
@@ -274,7 +274,8 @@ internal sealed class ReadProbeSession : IDisposable
         {
             var slot = Owners.PositionOf(reader.GetGuid(OrderLineRowSet.OrderColumn));
 
-            groups[slot].Add(_lines.Materialize(reader, columns, out _));
+            groups[slot]
+                .Add(_lines.Materialize(reader, columns, EntityRefresh.None, default, out _));
         }
 
         return groups;

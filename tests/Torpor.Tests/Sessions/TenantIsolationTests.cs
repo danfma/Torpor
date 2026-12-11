@@ -160,7 +160,7 @@ public sealed class TenantIsolationTests
             .That(() => tracker.EnsureMembership(entity, TenantOperations.CollectionMembership))
             .ThrowsExactly<TenantMismatchException>();
         await Assert.That(entity.Tenant).IsEqualTo(Guid.Empty);
-        await Assert.That(tracker.TryFind(7, out _)).IsFalse();
+        await Assert.That(tracker.TryFind(7, default, out _)).IsFalse();
     }
 
     [Test]
@@ -514,7 +514,15 @@ public sealed class TenantIsolationTests
         reader.Read();
 
         await Assert
-            .That(() => tracker.Materialize(reader, default(OrderedColumns), out _))
+            .That(() =>
+                tracker.Materialize(
+                    reader,
+                    default(OrderedColumns),
+                    EntityRefresh.None,
+                    default,
+                    out _
+                )
+            )
             .ThrowsExactly<TenantMismatchException>();
     }
 
@@ -534,10 +542,18 @@ public sealed class TenantIsolationTests
 
         own.Read();
         foreign.Read();
-        tracker.MaterializeStaged(own, default(OrderedColumns), out _);
+        tracker.MaterializeStaged(own, default(OrderedColumns), EntityRefresh.None, default, out _);
 
         await Assert
-            .That(() => tracker.MaterializeStaged(foreign, default(OrderedColumns), out _))
+            .That(() =>
+                tracker.MaterializeStaged(
+                    foreign,
+                    default(OrderedColumns),
+                    EntityRefresh.None,
+                    default,
+                    out _
+                )
+            )
             .ThrowsExactly<TenantMismatchException>();
     }
 
@@ -555,12 +571,18 @@ public sealed class TenantIsolationTests
         using var own = Row(Tenant);
 
         own.Read();
-        var entity = tracker.MaterializeStaged(own, default(OrderedColumns), out _);
+        var entity = tracker.MaterializeStaged(
+            own,
+            default(OrderedColumns),
+            EntityRefresh.None,
+            default,
+            out _
+        );
 
         entity.Tenant = Foreign;
 
         await Assert.That(tracker.PublishStaged).ThrowsExactly<TenantMismatchException>();
-        await Assert.That(tracker.TryFind(1, out _)).IsFalse();
+        await Assert.That(tracker.TryFind(1, default, out _)).IsFalse();
     }
 
     [Test]
@@ -577,13 +599,13 @@ public sealed class TenantIsolationTests
         using var row = Row(Tenant);
 
         row.Read();
-        tracker.MaterializeStaged(row, default(OrderedColumns), out _);
+        tracker.MaterializeStaged(row, default(OrderedColumns), EntityRefresh.None, default, out _);
 
         var candidate = new TenantWidget(1, default, "not admitted");
 
         await Assert.That(() => tracker.Add(candidate)).ThrowsExactly<InvalidOperationException>();
         await Assert.That(candidate.Tenant).IsEqualTo(Guid.Empty);
-        await Assert.That(tracker.TryFind(1, out _)).IsFalse();
+        await Assert.That(tracker.TryFind(1, default, out _)).IsFalse();
     }
 
     [Test]
@@ -605,7 +627,9 @@ public sealed class TenantIsolationTests
 
         reader.Read();
 
-        await Assert.That(() => tracker.Load(reader, 1)).ThrowsExactly<TenantMismatchException>();
+        await Assert
+            .That(() => tracker.Load(reader, 1, default))
+            .ThrowsExactly<TenantMismatchException>();
     }
 
     [Test]

@@ -25,7 +25,7 @@ public sealed class VersionCheckedRowsTests
         rows.End();
 
         await Assert.That(widget.Name).IsEqualTo("first");
-        await Assert.That(tracker.TryFind("A", out var tracked)).IsTrue();
+        await Assert.That(tracker.TryFind("A", default, out var tracked)).IsTrue();
         await Assert.That(tracked).IsSameReferenceAs(widget);
     }
 
@@ -161,18 +161,21 @@ public sealed class VersionCheckedRowsTests
         tracker.MaterializeLocked(
             Row("A", "first"),
             default(Torpor.Sql.OrderedColumns),
+            default,
             out var miss
         );
 
         tracker.MaterializeLocked(
             Row("A", "first"),
             default(Torpor.Sql.OrderedColumns),
+            default,
             out var same
         );
 
         tracker.MaterializeLocked(
             Row("A", "other"),
             default(Torpor.Sql.OrderedColumns),
+            default,
             out var stale
         );
 
