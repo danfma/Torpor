@@ -187,12 +187,17 @@ internal sealed class SnapshotReader(DatabaseSchema schema) : ISchemaReader
 {
     public int Reads { get; private set; }
 
+    /// <summary>Gets the schemas the last read was asked for, besides the search path's.</summary>
+    public string Schemas { get; private set; } = "";
+
     public Task<DatabaseSchema> ReadAsync(
         DbConnection connection,
+        IReadOnlyCollection<string> schemas,
         CancellationToken cancellationToken
     )
     {
         Reads++;
+        Schemas = string.Join(",", schemas);
 
         return Task.FromResult(schema);
     }

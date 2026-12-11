@@ -78,6 +78,38 @@ internal sealed class CompiledCatalog
     ) => SchemaComparer.Compare(ExpectedTables(), EnumColumns, schema, reader);
 
     /// <summary>
+    /// The schemas the mappings name explicitly: of a qualified table, and of a qualified native
+    /// enum type. The search path's schemas are the reader's to add (ADR-0029, Decision 6).
+    /// </summary>
+    public IReadOnlyCollection<string> NamedSchemas()
+    {
+        var schemas = new SortedSet<string>(StringComparer.Ordinal);
+
+        foreach (var entity in _entities)
+        {
+            if (entity?.Model.Shape.Table.Schema is { } schema)
+            {
+                schemas.Add(schema);
+            }
+        }
+
+        foreach (var column in EnumColumns)
+        {
+            if (column.Table.Schema is { } schema)
+            {
+                schemas.Add(schema);
+            }
+
+            if (column is NativeEnumColumn { Type.Schema: { } typeSchema })
+            {
+                schemas.Add(typeSchema);
+            }
+        }
+
+        return schemas;
+    }
+
+    /// <summary>
     /// Every table the mappings use, with each column they read or write: the shape's columns
     /// with their definitions, and the owner key a key-owning collection adds to its child's table.
     /// </summary>

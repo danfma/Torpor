@@ -22,6 +22,19 @@ CREATE TABLE IF NOT EXISTS order_lines (
     order_id uuid NOT NULL REFERENCES orders (id)
 );
 
+-- The check constraint factory.EnumDdl() gives for Order.Status (ADR-0021), added once; schema
+-- validation (ADR-0029) reports it when it is missing.
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'orders_status_enum_check' AND conrelid = 'orders'::regclass
+    ) THEN
+        ALTER TABLE orders ADD CONSTRAINT "orders_status_enum_check" CHECK ("status" IN ('draft', 'placed'));
+    END IF;
+END
+$$;
+
 -- The lazy load of Order.Lines and the delete and orphan cascades filter by it.
 CREATE INDEX IF NOT EXISTS order_lines_order_id_idx ON order_lines (order_id);
 

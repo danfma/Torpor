@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Data.Common;
+using System.Globalization;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -10,8 +12,9 @@ namespace Torpor.Sql.Schema;
 /// Reads PostgreSQL's catalog for <c>SessionFactory.ValidateSchemaAsync</c> (ADR-0029, Decisions 4
 /// to 6): the search path (<c>current_schemas(false)</c>), every column of every user relation
 /// from <c>pg_attribute</c> (the system column <c>xmin</c> included, which <c>information_schema</c>
-/// hides), the labels of every enum type and every check constraint. It speaks ADO.NET only: four
-/// queries without parameters, read with typed getters, so it needs no driver type and no array
+/// hides), the labels of every enum type and every check constraint, in the schemas of the search
+/// path and the schemas the mappings name. It speaks ADO.NET only: four queries with one text
+/// parameter per named schema, read with typed getters, so it needs no driver type and no array
 /// support. <c>NpgsqlProvider.Create</c> sets it as the provider's <c>SchemaReader</c>.
 /// </summary>
 public sealed class PostgreSqlSchemaReader : ISchemaReader
@@ -25,7 +28,7 @@ public sealed class PostgreSqlSchemaReader : ISchemaReader
     // A domain is compared through its base type; an array (typcategory 'A') names its element.
     // Only tables, partitioned and foreign tables say whether a column accepts NULL; a view's and
     // a materialized view's columns always read as nullable, so they say nothing.
-    private const string ColumnsSql = """
+    private const string ColumnsSqlFormat = """
         SELECT n.nspname::text, c.relname::text, a.attname::text,
                bn.nspname::text, b.typname::text, en.nspname::text, e.typname::text,
                pg_catalog.format_type(a.atttypid, a.atttypmod),
@@ -43,21 +46,20 @@ public sealed class PostgreSqlSchemaReader : ISchemaReader
         WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f')
           AND NOT a.attisdropped
           AND (a.attnum > 0 OR a.attname = 'xmin')
-          AND n.nspname <> 'information_schema'
-          AND n.nspname NOT LIKE 'pg\_%'
+          AND {0}
         ORDER BY n.nspname, c.relname, a.attnum
         """;
 
-    private const string EnumTypesSql = """
+    private const string EnumTypesSqlFormat = """
         SELECT n.nspname::text, t.typname::text, e.enumlabel::text
         FROM pg_catalog.pg_type t
         JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace
         LEFT JOIN pg_catalog.pg_enum e ON e.enumtypid = t.oid
-        WHERE t.typtype = 'e'
+        WHERE t.typtype = 'e' AND {0}
         ORDER BY n.nspname, t.typname, e.enumsortorder
         """;
 
-    private const string ChecksSql = """
+    private const string ChecksSqlFormat = """
         SELECT n.nspname::text, c.relname::text, con.conname::text,
                pg_catalog.pg_get_constraintdef(con.oid), a.attname::text
         FROM pg_catalog.pg_constraint con
@@ -66,8 +68,7 @@ public sealed class PostgreSqlSchemaReader : ISchemaReader
         LEFT JOIN pg_catalog.pg_attribute a
                ON a.attrelid = con.conrelid AND a.attnum = ANY (con.conkey)
         WHERE con.contype = 'c'
-          AND n.nspname <> 'information_schema'
-          AND n.nspname NOT LIKE 'pg\_%'
+          AND {0}
         ORDER BY n.nspname, c.relname, con.conname, a.attnum
         """;
 
@@ -79,10 +80,14 @@ public sealed class PostgreSqlSchemaReader : ISchemaReader
     /// <inheritdoc />
     public async Task<DatabaseSchema> ReadAsync(
         DbConnection connection,
+        IReadOnlyCollection<string> schemas,
         CancellationToken cancellationToken
     )
     {
         ArgumentNullException.ThrowIfNull(connection);
+        ArgumentNullException.ThrowIfNull(schemas);
+
+        var scope = Scope(schemas.Count);
 
         var searchPath = new List<string>();
         var columns = new List<DatabaseColumn>();
@@ -92,6 +97,7 @@ public sealed class PostgreSqlSchemaReader : ISchemaReader
         await ReadAsync(
                 connection,
                 SearchPathSql,
+                [],
                 reader => searchPath.Add(reader.GetString(0)),
                 cancellationToken
             )
@@ -99,7 +105,8 @@ public sealed class PostgreSqlSchemaReader : ISchemaReader
 
         await ReadAsync(
                 connection,
-                ColumnsSql,
+                Format(ColumnsSqlFormat, scope),
+                schemas,
                 reader => columns.Add(ColumnOf(reader)),
                 cancellationToken
             )
@@ -109,7 +116,8 @@ public sealed class PostgreSqlSchemaReader : ISchemaReader
 
         await ReadAsync(
                 connection,
-                EnumTypesSql,
+                Format(EnumTypesSqlFormat, scope),
+                schemas,
                 reader =>
                 {
                     var type = DatabaseTypeName.From(reader.GetString(0), reader.GetString(1));
@@ -138,7 +146,8 @@ public sealed class PostgreSqlSchemaReader : ISchemaReader
 
         await ReadAsync(
                 connection,
-                ChecksSql,
+                Format(ChecksSqlFormat, scope),
+                schemas,
                 reader =>
                 {
                     var key = (reader.GetString(0), reader.GetString(1), reader.GetString(2));
@@ -206,9 +215,35 @@ public sealed class PostgreSqlSchemaReader : ISchemaReader
             reader.GetBoolean(9)
         );
 
+    /// <summary>
+    /// The schemas a query reads: those of the connection's search path and those the mappings
+    /// name, one positional parameter each. Reading nothing else keeps the catalog functions away
+    /// from relations other sessions are dropping (<c>could not open relation with OID</c>).
+    /// </summary>
+    private static string Scope(int named)
+    {
+        var parameters = string.Join(
+            ", ",
+            Enumerable
+                .Range(1, named)
+                .Select(index => "$" + index.ToString(CultureInfo.InvariantCulture))
+        );
+
+        var schemas =
+            named == 0
+                ? "n.nspname = ANY (pg_catalog.current_schemas(false))"
+                : $"(n.nspname = ANY (pg_catalog.current_schemas(false)) OR n.nspname IN ({parameters}))";
+
+        return $"{schemas} AND n.nspname NOT IN ('pg_catalog', 'information_schema')";
+    }
+
+    private static string Format(string template, string scope) =>
+        template.Replace("{0}", scope, StringComparison.Ordinal);
+
     private static async Task ReadAsync(
         DbConnection connection,
         string sql,
+        IReadOnlyCollection<string> schemas,
         Action<DbDataReader> row,
         CancellationToken cancellationToken
     )
@@ -218,6 +253,15 @@ public sealed class PostgreSqlSchemaReader : ISchemaReader
         await using (command.ConfigureAwait(false))
         {
             command.CommandText = sql;
+
+            foreach (var schema in schemas)
+            {
+                var parameter = command.CreateParameter();
+
+                parameter.Value = schema;
+                parameter.DbType = System.Data.DbType.String;
+                command.Parameters.Add(parameter);
+            }
 
             var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
 

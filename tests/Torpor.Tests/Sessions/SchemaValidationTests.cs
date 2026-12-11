@@ -33,6 +33,7 @@ public sealed class SchemaValidationTests
         await FactoryOver(driver, reader).ValidateSchemaAsync();
 
         await Assert.That(reader.Reads).IsEqualTo(1);
+        await Assert.That(reader.Schemas).IsEqualTo("inventory");
         await Assert.That(driver.ConnectionsCreated).IsEqualTo(1);
         await Assert.That(driver.Events).IsEqualTo("open");
     }

@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Data.Common;
 using System.Threading;
 using System.Threading.Tasks;
@@ -12,13 +13,19 @@ namespace Torpor.Sql.Schema;
 public interface ISchemaReader
 {
     /// <summary>
-    /// Reads what the comparison needs: the search path, every column of every user relation,
-    /// the enum types and the check constraints. Sends only catalog queries; changes nothing.
+    /// Reads what the comparison needs: the search path, and every column, enum type and check
+    /// constraint of the schemas of that search path and of <paramref name="schemas"/>. Sends only
+    /// catalog queries; changes nothing.
     /// </summary>
     /// <param name="connection">An open connection, owned by the caller.</param>
+    /// <param name="schemas">The schemas the mappings name explicitly (a qualified table or type).</param>
     /// <param name="cancellationToken">Cancels the reads.</param>
     /// <returns>The snapshot.</returns>
-    Task<DatabaseSchema> ReadAsync(DbConnection connection, CancellationToken cancellationToken);
+    Task<DatabaseSchema> ReadAsync(
+        DbConnection connection,
+        IReadOnlyCollection<string> schemas,
+        CancellationToken cancellationToken
+    );
 
     /// <summary>
     /// Tells whether a column's type holds the provider type of a mapped column. A provider type

@@ -131,7 +131,9 @@ public sealed class SessionFactory
 
         await using (connection.ConfigureAwait(false))
         {
-            schema = await reader.ReadAsync(connection, cancellationToken).ConfigureAwait(false);
+            schema = await reader
+                .ReadAsync(connection, _catalog.NamedSchemas(), cancellationToken)
+                .ConfigureAwait(false);
         }
 
         var mismatches = _catalog.CompareSchema(schema, reader);
