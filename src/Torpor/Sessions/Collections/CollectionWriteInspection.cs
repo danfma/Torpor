@@ -108,7 +108,11 @@ internal sealed class CollectionWriteInspection(ICascadeTrackers trackers) : ICo
 
         if (persists)
         {
-            var candidates = new NewMemberCandidates<TChild>(members, tracker);
+            var candidates = new NewMemberCandidates<TChild>(
+                members,
+                tracker,
+                field as PersistentBag<TChild>
+            );
 
             if (candidates.Next() is not null)
             {

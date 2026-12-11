@@ -184,24 +184,36 @@ public sealed class ReadOnlyCollectionsTests
         await Assert.That(world.WritesTo("UPDATE", "folios")).Count().IsEqualTo(1);
     }
 
+    /// <summary>Whether a test's bag is read before the change made while its owner is read-only.</summary>
+    public enum BagState
+    {
+        /// <summary>Never read: an addition is queued.</summary>
+        Unloaded,
+
+        /// <summary>Read through <c>Initialize</c>: an addition joins its members.</summary>
+        Loaded,
+    }
+
     [Test]
-    [Arguments(SessionApi.Sync, Promotion.Get)]
-    [Arguments(SessionApi.Async, Promotion.Get)]
-    [Arguments(SessionApi.Sync, Promotion.SetReadOnly)]
-    [Arguments(SessionApi.Async, Promotion.SetReadOnly)]
+    [Arguments(SessionApi.Sync, Promotion.Get, BagState.Unloaded)]
+    [Arguments(SessionApi.Async, Promotion.Get, BagState.Unloaded)]
+    [Arguments(SessionApi.Sync, Promotion.SetReadOnly, BagState.Unloaded)]
+    [Arguments(SessionApi.Async, Promotion.SetReadOnly, BagState.Unloaded)]
+    [Arguments(SessionApi.Sync, Promotion.Get, BagState.Loaded)]
+    [Arguments(SessionApi.Async, Promotion.Get, BagState.Loaded)]
+    [Arguments(SessionApi.Sync, Promotion.SetReadOnly, BagState.Loaded)]
+    [Arguments(SessionApi.Async, Promotion.SetReadOnly, BagState.Loaded)]
     public async Task AMemberAddedWhileTheOwnerWasReadOnlyIsNotWrittenAfterAPromotion(
         SessionApi api,
-        Promotion promotion
+        Promotion promotion,
+        BagState bag
     )
     {
         var world = new ReadOnlyWorld().WithFolio(1, "one").WithLeaf(10, 1);
         await using var session = world.Factory.OpenSession();
+        var folio = await ReadOnlyFolio(session, api, bag);
 
-        session.DefaultReadOnly = true;
-
-        var folio = (await session.Get<Folio, int>(api, 1))!;
-
-        folio.Add(new Leaf(20, "queued while read-only"));
+        folio.Add(new Leaf(20, "added while read-only"));
         await Promote(session, api, promotion, folio);
 
         await Assert.That(session.IsDirty()).IsFalse();
@@ -209,6 +221,75 @@ public sealed class ReadOnlyCollectionsTests
         await session.Flush(api);
 
         await Assert.That(world.Writes).IsEmpty();
+
+        // A change made once the owner is writable writes itself, and only itself.
+        folio.Add(new Leaf(21, "added once writable"));
+        await session.Flush(api);
+
+        await Assert.That(world.WritesTo("INSERT", "leaves")).Count().IsEqualTo(1);
+        await Assert.That(world.Binder.Calls).Contains("Add<Int32>(21)");
+        await Assert.That(world.Binder.Calls).DoesNotContain("Add<Int32>(20)");
+        await Assert.That(world.WritesTo("UPDATE", "folios")).Count().IsEqualTo(1);
+        await Assert.That(folio.Leaves.Select(leaf => leaf.Id)).Contains(20);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync, Promotion.Get, BagState.Unloaded)]
+    [Arguments(SessionApi.Async, Promotion.Get, BagState.Unloaded)]
+    [Arguments(SessionApi.Sync, Promotion.SetReadOnly, BagState.Unloaded)]
+    [Arguments(SessionApi.Async, Promotion.SetReadOnly, BagState.Unloaded)]
+    [Arguments(SessionApi.Sync, Promotion.Get, BagState.Loaded)]
+    [Arguments(SessionApi.Async, Promotion.Get, BagState.Loaded)]
+    [Arguments(SessionApi.Sync, Promotion.SetReadOnly, BagState.Loaded)]
+    [Arguments(SessionApi.Async, Promotion.SetReadOnly, BagState.Loaded)]
+    public async Task AMemberAddedWhileTheOwnerWasReadOnlyAndRemovedAfterAPromotionWritesNothing(
+        SessionApi api,
+        Promotion promotion,
+        BagState bag
+    )
+    {
+        var world = new ReadOnlyWorld().WithFolio(1, "one").WithLeaf(10, 1);
+        await using var session = world.Factory.OpenSession();
+        var folio = await ReadOnlyFolio(session, api, bag);
+        var added = new Leaf(20, "added while read-only");
+
+        folio.Add(added);
+        await Promote(session, api, promotion, folio);
+        folio.Remove(added);
+
+        // The member never had a row, so removing it changes no membership the database holds:
+        // neither its delete nor the owner's version-only update is sent.
+        await Assert.That(session.IsDirty()).IsFalse();
+
+        await session.Flush(api);
+
+        await Assert.That(world.Writes).IsEmpty();
+
+        // Added again once the owner is writable, it is a change of its own, and written.
+        folio.Add(added);
+        await session.Flush(api);
+
+        await Assert.That(world.WritesTo("INSERT", "leaves")).Count().IsEqualTo(1);
+        await Assert.That(world.Binder.Calls).Contains("Add<Int32>(20)");
+    }
+
+    /// <summary>Reads folio 1 read-only, its bag read or not as the test asks.</summary>
+    private static async ValueTask<Folio> ReadOnlyFolio(
+        ISession session,
+        SessionApi api,
+        BagState bag
+    )
+    {
+        session.DefaultReadOnly = true;
+
+        var folio = (await session.Get<Folio, int>(api, 1))!;
+
+        if (bag == BagState.Loaded)
+        {
+            await session.Initialize(api, folio.Leaves);
+        }
+
+        return folio;
     }
 
     private static async ValueTask Promote(

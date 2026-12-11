@@ -28,6 +28,10 @@ internal sealed class NoLoaderSession : ILoaderSession
         where TChild : class =>
         throw new NotSupportedException("This session loads no collection.");
 
+    public bool Tracks<TChild>(TChild child)
+        where TChild : class =>
+        throw new NotSupportedException("This session loads no collection.");
+
     public TEntity? Get<TEntity, TId>(TId id)
         where TEntity : class
         where TId : notnull, IEquatable<TId> =>

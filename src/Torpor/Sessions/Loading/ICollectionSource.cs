@@ -18,6 +18,13 @@ internal interface ICollectionSource
     void EnsureChild<TChild>(TChild child)
         where TChild : class;
 
+    /// <summary>Tells whether the session tracks a member: new, loaded or marked for deletion.</summary>
+    /// <typeparam name="TChild">The member entity.</typeparam>
+    /// <param name="child">The member.</param>
+    /// <returns><see langword="true"/> unless the member is untracked.</returns>
+    bool Tracks<TChild>(TChild child)
+        where TChild : class;
+
     /// <summary>Finds or creates the tracker of a child of a key-owning collection (ADR-0019), as the port that links it to its owner.</summary>
     /// <typeparam name="TChild">The member entity.</typeparam>
     /// <returns>The tracker's owner links.</returns>

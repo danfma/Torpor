@@ -1289,6 +1289,10 @@ internal sealed class Session
 
     IOwnerLinks<TChild> ICollectionSource.OwnerLinksOf<TChild>() => _trackers.For<TChild>();
 
+    bool ICollectionSource.Tracks<TChild>(TChild child) =>
+        _trackers.ExistingFor<TChild>() is { } tracker
+        && tracker.StandingOf(child) != EntityStanding.Untracked;
+
     void ICollectionSource.EnsureChild<TChild>(TChild child) =>
         _trackers.For<TChild>().EnsureMembership(child, TenantOperations.QueuedMembership);
 

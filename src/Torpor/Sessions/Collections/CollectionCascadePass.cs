@@ -437,7 +437,7 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
             }
         }
 
-        var candidates = new NewMemberCandidates<TChild>(members, tracker);
+        var candidates = new NewMemberCandidates<TChild>(members, tracker, bag);
 
         while (candidates.Next() is { } child)
         {

@@ -164,6 +164,8 @@ internal sealed class SessionCollectionLoader<TChild> : CollectionLoader<TChild>
         }
     }
 
+    internal override bool Tracks(TChild member) => _source.Tracks(member);
+
     internal override ValueTask<List<TChild>> LoadAsync(
         object owner,
         CancellationToken cancellationToken

@@ -90,6 +90,14 @@ public abstract class CollectionLoader<TChild>
 
     internal virtual void EnsurePending(IList<TChild>? members) { }
 
+    /// <summary>
+    /// Tells whether the session tracks a member, new, loaded or marked for deletion: a member it
+    /// does not track was never written by it (ADR-0032, Decision 5).
+    /// </summary>
+    /// <param name="member">A member of a bag of this loader.</param>
+    /// <returns><see langword="true"/> if the session tracks it; a loader without a session answers <see langword="true"/>.</returns>
+    internal virtual bool Tracks(TChild member) => true;
+
     /// <summary>Loads the members of the owner's collection, asynchronously.</summary>
     /// <param name="owner">The entity that owns the collection.</param>
     /// <param name="cancellationToken">Cancels the load.</param>

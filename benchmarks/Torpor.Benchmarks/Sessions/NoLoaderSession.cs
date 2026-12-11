@@ -23,6 +23,9 @@ internal sealed class NoLoaderSession : ILoaderSession
     public void EnsureChild<TChild>(TChild child)
         where TChild : class => throw new NotSupportedException(Refusal);
 
+    public bool Tracks<TChild>(TChild child)
+        where TChild : class => throw new NotSupportedException(Refusal);
+
     public TEntity? Get<TEntity, TId>(TId id)
         where TEntity : class
         where TId : notnull, IEquatable<TId> => throw new NotSupportedException(Refusal);
