@@ -30,6 +30,11 @@ statement and per flush, and counted with `Meter` instruments, at no cost when n
 (ADR-0028, spec §4.4). Subscribe with a filter (`AddSource("Torpor")`): a listener of every source
 turns tracing on.
 
+`await factory.ValidateSchemaAsync()` compares the mappings with the database (tables, columns,
+types, nullability, version columns including `xmin`, enum types and check constraints) and throws
+one exception listing every mismatch; `Torpor.Hosting` can run it at startup with
+`TorporOptions.ValidateSchemaOnStart` (ADR-0029, spec §4.5).
+
 A session can also run over a connection and a transaction the application owns
 (`factory.WithOptions().Connection(c).Transaction(t).OpenSession()`, ADR-0018): Torpor never commits
 or disposes them, and the application flushes before its commit. See spec §4.2.

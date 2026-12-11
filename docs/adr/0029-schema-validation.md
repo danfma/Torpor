@@ -130,9 +130,9 @@ type, `string` for text and native enums and for `jsonb`, an integer for numeric
 for `xmin`), whether the member accepts NULL (`IsNullable`), and the database type the binder
 names, when it names one (`DatabaseType`: `jsonb` for a document, the native enum's type name).
 The generator emits one definition per shape column, in shape order, as a static readonly field
-of the persistence; `EntityModel` reads it once when the catalog registers the entity, and the
-compiled catalog refuses a list that does not name the shape's columns in order
-(`InvalidOperationException`).
+of the persistence; `EntityModel` reads it once when the catalog registers the entity, and
+registering it (`MappingCatalog.Add`) refuses a list that does not name the shape's columns in
+order (`InvalidOperationException`).
 
 - **Not a breaking change.** The member is `static virtual` with an empty default, so a
   hand-written persistence (the core's tests have several) keeps compiling. An entity without
@@ -156,15 +156,16 @@ compiled catalog refuses a list that does not name the shape's columns in order
   `DatabaseColumn`, `DatabaseEnumType`, `DatabaseCheckConstraint`), `SchemaMismatch`,
   `SchemaMismatchKind`, `SchemaValidationException`, and the internal, pure comparison that
   takes the expected tables, the snapshot and the reader's type rules.
-- `ISchemaReader` has three members: `ReadAsync(DbConnection, CancellationToken)` returns the
-  snapshot; `Stores(ColumnDefinition, DatabaseColumn)` says whether a column's type holds a
+- `ISchemaReader` has three members: `ReadAsync(DbConnection, IReadOnlyCollection<string>
+  schemas, CancellationToken)` returns the snapshot of the search path's schemas and of the
+  schemas the mappings name (a qualified table or native enum type); `Stores(ColumnDefinition, DatabaseColumn)` says whether a column's type holds a
   provider type; `Describe(ColumnDefinition)` names the accepted types for a message.
 - `DatabaseProvider` gains an optional `SchemaReader` (`init`, null by default), like
   `FailureClassifier`. `NpgsqlProvider.Create` sets `PostgreSqlSchemaReader.Instance`.
 - `PostgreSqlSchemaReader` lives in the core, in `Torpor.Sql.Schema`, as
   `PostgreSqlFailureClassifier` lives in `Torpor.Sql.Failures` and `PostgreSqlDialect` in
-  `Torpor.Sql.Dialects`: it speaks ADO.NET only (`DbCommand`, typed getters, no parameters, no
-  arrays, so it needs neither `EnableArrays` nor an Npgsql type), and it is the PostgreSQL
+  `Torpor.Sql.Dialects`: it speaks ADO.NET only (`DbCommand`, typed getters, one positional text
+  parameter per named schema, no arrays, so it needs neither `EnableArrays` nor an Npgsql type), and it is the PostgreSQL
   knowledge of the core, not of the driver. `Torpor.Npgsql` only wires it.
 - `Torpor.Sessions` builds the expected tables from the compiled catalog (models, collection
   edges, enum columns) and calls the comparison; `SessionFactory` exposes the method.
@@ -287,13 +288,14 @@ option, never a factory-build side effect (NHibernate's `hbm2ddl.auto = validate
 
 - Additive public API: `SessionFactory.ValidateSchemaAsync` (two overloads),
   `DatabaseProvider.SchemaReader`, `IEntityPersistence.ColumnDefinitions` (a default-bodied
-  `static virtual`), `Torpor.Sql.ColumnDefinition`, the `Torpor.Sql.Schema` namespace, and
+  `static virtual`), `Torpor.Sql.ColumnDefinition`, the `Torpor.Sql.Schema` namespace,
+  `DatabaseTypeName.From(schema, name)` (a qualified name that is never parsed), and
   `TorporOptions.ValidateSchemaOnStart`. No existing member changes; generated code gains one
   field and one property per entity, so user assemblies are rebuilt as for any release, but
   nothing breaks for a hand-written persistence.
 - Cost: none on the session path. `EntityModel` keeps one more reference. Validation is a
-  handful of catalog queries; the column query reads every user relation of the database's
-  non-system schemas once, which is fine at startup and proportional to the schema, not the data.
+  handful of catalog queries over the search path's schemas and the mapped ones, proportional to
+  the schema, not the data.
 - A reader for another database implements `ISchemaReader`; the comparison and the API are
   shared.
 
@@ -318,6 +320,25 @@ Each behavioural test is written and observed failing before the implementation.
 4. **Hosting.** The option off by default (the host starts against a broken schema, and no
    connection is opened), on (the host fails to start with the exception), and refused with
    database routing.
+
+## Notes from the implementation
+
+- The first run of the sample with `ValidateSchemaOnStart` found a real mismatch: the Ordering
+  schema (`orders.postgresql.sql`) had no `orders_status_enum_check`, the constraint
+  `factory.EnumDdl()` gives for `Order.Status`. The schema script now adds it, idempotently, and
+  the sample validates its schema at startup (one line in `Program.cs`), under JIT and in the Native
+  AOT run of the pre-commit hook.
+- PostgreSQL 18 writes `level IN (-1, 1, 2, 3)` back as
+  `(level = ANY (ARRAY['-1'::integer, 1, 2, 3]))`; the reader's literal parsing is exercised by the
+  scenarios against Torpor's own enum DDL and against a hand-written constraint.
+- The first reader read every non-system schema. The Native AOT run of the scenarios then failed
+  with `XX000: could not open relation with OID …`: `pg_get_constraintdef` met the constraint of
+  a table another test was dropping at that moment. The reader now reads only the search path's
+  schemas and the schemas the mappings name (Decision 4). A table of those schemas dropped while
+  the catalog is read can still fail the read; validation is meant for a quiet startup, not for a
+  migration running at the same time.
+- The `Torpor.Hosting` tests use a fake reader over a data source whose connections open without a
+  server; the PostgreSQL behaviour is covered by the scenarios.
 
 ## Open for the owner
 
