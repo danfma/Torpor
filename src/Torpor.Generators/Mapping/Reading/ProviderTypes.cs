@@ -5,7 +5,7 @@ using Microsoft.CodeAnalysis;
 namespace Torpor.Generators.Mapping.Reading;
 
 /// <summary>
-/// The 18 provider types of ADR-0006, Decision 5, by CLR full name: a converter whose domain type is
+/// The 19 provider types of ADR-0006, Decision 5 (with ADR-0030's <c>uint</c>), by CLR full name: a converter whose domain type is
 /// one of them applies to its mapped column only, so <c>AddTo</c> never registers it. A copy of the
 /// core's <c>Torpor.Conversion.ProviderTypes</c>, which this netstandard2.0 generator cannot
 /// reference; a generator test asserts that both lists are equal.
@@ -38,6 +38,7 @@ internal static class ProviderTypes
         "System.DateOnly",
         "System.TimeOnly",
         "System.TimeSpan",
+        "System.UInt32",
     ];
 
     /// <summary>Gets the CLR full names of the provider types, in the order the ADR lists them.</summary>

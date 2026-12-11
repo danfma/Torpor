@@ -3,8 +3,8 @@ using NpgsqlTypes;
 namespace Torpor.Npgsql.Binding;
 
 /// <summary>
-/// The PostgreSQL type of a NULL of the value type <typeparamref name="T"/>: the type Npgsql 11
-/// sends for a non-null <typeparamref name="T"/>, resolved once per type.
+/// The PostgreSQL type of a NULL of the value type <typeparamref name="T"/>: the type the binder
+/// sends a non-null <typeparamref name="T"/> as, resolved once per type.
 /// </summary>
 /// <typeparam name="T">
 /// A provider type. It is unconstrained: <see cref="NpgsqlParameterBinder"/> reads it only for value

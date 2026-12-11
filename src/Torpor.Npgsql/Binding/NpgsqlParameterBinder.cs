@@ -16,7 +16,8 @@ namespace Torpor.Npgsql.Binding;
 /// <remarks>
 /// A NULL is typed with the PostgreSQL type Npgsql would send for a non-null value of the same
 /// provider type, so a column never sees a different type depending on whether the value is NULL;
-/// see <see cref="AddNull{T}"/>.
+/// see <see cref="AddNull{T}"/>. A <see cref="uint"/> is bound as <c>xid</c>, and an array or a list
+/// of one as <c>xid[]</c>, not as Npgsql's <c>oid</c> (ADR-0030, Decision 2).
 /// </remarks>
 public sealed class NpgsqlParameterBinder : IParameterBinder
 {
@@ -58,7 +59,9 @@ public sealed class NpgsqlParameterBinder : IParameterBinder
             );
         }
 
-        npgsqlParameters.Add(new NpgsqlParameter<T> { TypedValue = value });
+        npgsqlParameters.Add(
+            Typed(new NpgsqlParameter<T> { TypedValue = value }, TransactionIdTypes.Of<T>())
+        );
     }
 
     /// <summary>Appends a typed NULL parameter.</summary>
@@ -110,7 +113,13 @@ public sealed class NpgsqlParameterBinder : IParameterBinder
         ThrowIfNullable<T>();
         ArgumentNullException.ThrowIfNull(values);
 
-        NpgsqlParametersOf(parameters).Add(new NpgsqlParameter<T[]> { TypedValue = values });
+        NpgsqlParametersOf(parameters)
+            .Add(
+                Typed(
+                    new NpgsqlParameter<T[]> { TypedValue = values },
+                    TransactionIdTypes.OfArray<T>()
+                )
+            );
     }
 
     /// <summary>
@@ -173,12 +182,27 @@ public sealed class NpgsqlParameterBinder : IParameterBinder
         // true for a Nullable<X>; ThrowIfNullable has rejected those already.
         if (!typeof(T).IsValueType)
         {
-            return new NpgsqlParameter<T>();
+            return Typed(new NpgsqlParameter<T>(), TransactionIdTypes.Of<T>());
         }
 
         return NullParameterType<T>.DbType is { } dbType
             ? new NpgsqlParameter { Value = DBNull.Value, NpgsqlDbType = dbType }
             : new NpgsqlParameter { Value = DBNull.Value };
+    }
+
+    /// <summary>
+    /// Names <paramref name="dataTypeName"/> on <paramref name="parameter"/>, or leaves Npgsql's own
+    /// type when it is <see langword="null"/>: only a <see cref="uint"/> is renamed (ADR-0030).
+    /// </summary>
+    private static TParameter Typed<TParameter>(TParameter parameter, string? dataTypeName)
+        where TParameter : NpgsqlParameter
+    {
+        if (dataTypeName is not null)
+        {
+            parameter.DataTypeName = dataTypeName;
+        }
+
+        return parameter;
     }
 
     /// <summary>

@@ -32,8 +32,6 @@ public sealed class PostgreSqlTypesTests
     [Arguments(typeof(TimeSpan), "interval")]
     [Arguments(typeof(byte[]), "bytea")]
     [Arguments(typeof(uint), "xid")]
-    [Arguments(typeof(uint), "oid")]
-    [Arguments(typeof(uint), "cid")]
     public async Task AProviderTypeIsHeldByItsTypes(Type provider, string type) =>
         await Assert.That(Reader.Stores(Definition(provider), Column(type))).IsTrue();
 
@@ -47,6 +45,8 @@ public sealed class PostgreSqlTypesTests
     [Arguments(typeof(Guid), "text")]
     [Arguments(typeof(decimal), "float8")]
     [Arguments(typeof(uint), "int4")]
+    [Arguments(typeof(uint), "oid")]
+    [Arguments(typeof(uint), "cid")]
     [Arguments(typeof(byte[]), "text")]
     public async Task AProviderTypeIsNotHeldByAnotherType(Type provider, string type) =>
         await Assert.That(Reader.Stores(Definition(provider), Column(type))).IsFalse();
@@ -64,6 +64,19 @@ public sealed class PostgreSqlTypesTests
         await Assert
             .That(Reader.Describe(Definition(typeof(string[]))))
             .StartsWith("an array of text");
+    }
+
+    /// <summary>ADR-0030, Decision 2: a uint is written as an xid, so only an xid column holds it.</summary>
+    [Test]
+    public async Task AUintIsHeldByAnXidOnlyAndAnArrayOfThemByAnXidArray()
+    {
+        await Assert.That(Reader.Describe(Definition(typeof(uint)))).IsEqualTo("xid");
+        await Assert
+            .That(Reader.Stores(Definition(typeof(uint[])), Column("_xid", element: "xid")))
+            .IsTrue();
+        await Assert
+            .That(Reader.Stores(Definition(typeof(uint[])), Column("_oid", element: "oid")))
+            .IsFalse();
     }
 
     [Test]

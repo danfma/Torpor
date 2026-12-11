@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 using Npgsql;
 using NpgsqlTypes;
@@ -60,6 +62,52 @@ public sealed class NpgsqlParameterBinderTests
         await Assert.That(parameters[0]).IsTypeOf<NpgsqlParameter>();
         await Assert.That(parameters[0].Value).IsEqualTo(DBNull.Value);
         await Assert.That(parameters[0].NpgsqlDbType).IsEqualTo(NpgsqlDbType.Unknown);
+    }
+
+    [Test]
+    public async Task AUintBindsAnXidAndItsNullAnXidNull()
+    {
+        var parameters = new NpgsqlCommand().Parameters;
+
+        NpgsqlParameterBinder.Instance.Add(parameters, 7u);
+        NpgsqlParameterBinder.Instance.AddNull<uint>(parameters);
+
+        await Assert.That(parameters[0]).IsTypeOf<NpgsqlParameter<uint>>();
+        await Assert.That(parameters[0].DataTypeName).IsEqualTo("xid");
+        await Assert.That(parameters[1].Value).IsEqualTo(DBNull.Value);
+        await Assert.That(parameters[1].NpgsqlDbType).IsEqualTo(NpgsqlDbType.Xid);
+    }
+
+    [Test]
+    public async Task AnArrayOrAListOfUintsBindsAnXidArray()
+    {
+        var parameters = new NpgsqlCommand().Parameters;
+
+        NpgsqlParameterBinder.Instance.Add<uint[]>(parameters, [1]);
+        NpgsqlParameterBinder.Instance.Add<uint?[]>(parameters, [1, null]);
+        NpgsqlParameterBinder.Instance.Add(parameters, new List<uint> { 1 });
+        NpgsqlParameterBinder.Instance.Add(parameters, new List<uint?> { null });
+        NpgsqlParameterBinder.Instance.AddArray<uint>(parameters, [1]);
+        NpgsqlParameterBinder.Instance.AddNull<uint[]>(parameters);
+
+        await Assert
+            .That(string.Join(",", parameters.Select(parameter => parameter.DataTypeName)))
+            .IsEqualTo("xid[],xid[],xid[],xid[],xid[],xid[]");
+    }
+
+    [Test]
+    public async Task OtherProviderTypesKeepNpgsqlsOwnType()
+    {
+        var parameters = new NpgsqlCommand().Parameters;
+
+        NpgsqlParameterBinder.Instance.Add(parameters, 7);
+        NpgsqlParameterBinder.Instance.Add<int[]>(parameters, [7]);
+        NpgsqlParameterBinder.Instance.AddArray<long>(parameters, [7]);
+        NpgsqlParameterBinder.Instance.AddNull<int[]>(parameters);
+
+        await Assert
+            .That(parameters.Select(parameter => parameter.DataTypeName).All(name => name is null))
+            .IsTrue();
     }
 
     [Test]

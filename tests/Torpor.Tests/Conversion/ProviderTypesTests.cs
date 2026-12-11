@@ -38,5 +38,14 @@ public sealed class ProviderTypesTests
         await Assert.That(ProviderTypes.ContainsElementsOf(typeof(Uri[]))).IsFalse();
         await Assert.That(ProviderTypes.ContainsElementsOf(typeof(List<object>))).IsFalse();
         await Assert.That(ProviderTypes.ContainsElementsOf(typeof(int?[][]))).IsFalse();
+        await Assert.That(ProviderTypes.ContainsElementsOf(typeof(List<ushort>))).IsFalse();
+    }
+
+    [Test]
+    public async Task TheListHoldsTheNineteenTypesOfTheAdrs()
+    {
+        await Assert.That(ProviderTypes.All.Count).IsEqualTo(19);
+        await Assert.That(ProviderTypes.Contains(typeof(uint))).IsTrue();
+        await Assert.That(ProviderTypes.Contains(typeof(ushort))).IsFalse();
     }
 }

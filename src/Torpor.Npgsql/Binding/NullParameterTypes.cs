@@ -5,8 +5,9 @@ using NpgsqlTypes;
 namespace Torpor.Npgsql.Binding;
 
 /// <summary>
-/// The default Npgsql type mapping of the value types with an unambiguous PostgreSQL type. The
-/// integration tests assert each entry against the type Npgsql sends for a non-null value.
+/// The PostgreSQL type of a NULL of each value type with an unambiguous one: Npgsql's default
+/// mapping, and <c>xid</c> for a <see cref="uint"/>, which the binder types so (ADR-0030, Decision 2).
+/// The scenarios assert each entry against the type a non-null value is sent as.
 /// </summary>
 internal static class NullParameterTypes
 {
@@ -27,6 +28,7 @@ internal static class NullParameterTypes
         [typeof(DateOnly)] = NpgsqlDbType.Date,
         [typeof(TimeOnly)] = NpgsqlDbType.Time,
         [typeof(TimeSpan)] = NpgsqlDbType.Interval,
+        [typeof(uint)] = NpgsqlDbType.Xid,
     };
 
     /// <summary>Looks the type of a NULL of <paramref name="valueType"/> up.</summary>

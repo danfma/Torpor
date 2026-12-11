@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Threading;
@@ -103,7 +104,7 @@ public abstract class NativeSqlScenarios
     }
 
     /// <summary>
-    /// ADR-0006, Decision 4: a generic helper whose unconstrained <c>T</c> is <c>int?</c> binds
+    /// ADR-0006, Decision 4: a generic helper whose unconstrained <c>T</c> is <c>int?</c> or <c>uint?</c> binds
     /// through the core's nullable set; a <c>Nullable&lt;X&gt;</c> outside it throws before any I/O.
     /// </summary>
     [Test]
@@ -116,16 +117,20 @@ public abstract class NativeSqlScenarios
 
         var nullIsNull = await IsNull<int?>(session, null).UniqueResult<bool>(api);
         var sevenIsNull = await IsNull<int?>(session, 7).UniqueResult<bool>(api);
+        var noVersionIsNull = await IsNull<uint?>(session, null).UniqueResult<bool>(api);
 
         await Assert.That(nullIsNull).IsTrue();
         await Assert.That(sevenIsNull).IsFalse();
+        await Assert.That(noVersionIsNull).IsTrue();
 
         await Assert
-            .That(() => IsNull<uint?>(session, 7u))
+            .That(() => IsNull<ushort?>(session, (ushort)7))
             .Throws<NotSupportedException>()
-            .WithMessageContaining("System.UInt32?");
+            .WithMessageContaining("System.UInt16?");
 
-        await Assert.That(scenario.Statements).IsEqualTo("SELECT $1 IS NULL\nSELECT $1 IS NULL");
+        await Assert
+            .That(scenario.Statements)
+            .IsEqualTo("SELECT $1 IS NULL\nSELECT $1 IS NULL\nSELECT $1 IS NULL");
     }
 
     /// <summary>
@@ -314,11 +319,65 @@ public abstract class NativeSqlScenarios
         await using var session = scenario.Factory.OpenSession();
 
         await Assert
-            .That(async () => await session.CreateSQLQuery($"SELECT 1").UniqueResult<uint?>(api))
+            .That(async () => await session.CreateSQLQuery($"SELECT 1").UniqueResult<ushort?>(api))
             .Throws<NotSupportedException>()
-            .WithMessageContaining("System.UInt32?");
+            .WithMessageContaining("System.UInt16?");
 
         await Assert.That(scenario.Statements).IsEqualTo("");
+    }
+
+    /// <summary>
+    /// ADR-0030, Decisions 1 and 2: a <c>uint</c> is a provider type. A row's <c>xmin</c> reads as a
+    /// <c>uint?</c> (null for no row), and a <c>uint</c> hole binds as <c>xid</c>, so the version
+    /// compares with <c>xmin</c> in native SQL; an array or a list of them binds as <c>xid[]</c>, and a
+    /// NULL as an <c>xid</c> NULL.
+    /// </summary>
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ARowVersionReadsAsAUintAndBindsAsAnXid(SessionApi api)
+    {
+        await using var scenario = NpgsqlScenario.Open(_database);
+        await using var session = scenario.Factory.OpenSession();
+        var id = Guid.NewGuid();
+        uint? none = null;
+
+        await scenario.Orders.InsertAsync(id, "placed", null);
+
+        var version = await session
+            .CreateSQLQuery($"SELECT xmin FROM orders WHERE id = {id}")
+            .UniqueResult<uint?>(api);
+        var missing = await session
+            .CreateSQLQuery($"SELECT xmin FROM orders WHERE id = {Guid.NewGuid()}")
+            .UniqueResult<uint?>(api);
+        var listed = await session
+            .CreateSQLQuery($"SELECT xmin FROM orders WHERE id = {id}")
+            .List<uint?>(api);
+        var current = version!.Value;
+        var matched = await session
+            .CreateSQLQuery($"SELECT count(*) FROM orders WHERE id = {id} AND xmin = {current}")
+            .UniqueResult<long>(api);
+        var amongArray = await session
+            .CreateSQLQuery(
+                $"SELECT count(*) FROM orders WHERE id = {id} AND xmin = ANY({new[] { current + 1, current }})"
+            )
+            .UniqueResult<long>(api);
+        var amongList = await session
+            .CreateSQLQuery(
+                $"SELECT count(*) FROM orders WHERE id = {id} AND xmin = ANY({new List<uint?> { none, current }})"
+            )
+            .UniqueResult<long>(api);
+        var nullType = await session
+            .CreateSQLQuery($"SELECT pg_typeof({none})::text")
+            .UniqueResult<string>(api);
+
+        await Assert.That(missing).IsNull();
+        await Assert.That(listed.Count).IsEqualTo(1);
+        await Assert.That(listed[0]).IsEqualTo(version);
+        await Assert.That(matched).IsEqualTo(1L);
+        await Assert.That(amongArray).IsEqualTo(1L);
+        await Assert.That(amongList).IsEqualTo(1L);
+        await Assert.That(nullType).IsEqualTo("xid");
     }
 
     /// <summary>ADR-0006, Decision 6: a nullable <see cref="DateTimeOffset"/> reads through the core's set, also under Native AOT.</summary>

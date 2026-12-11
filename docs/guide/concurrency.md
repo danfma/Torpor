@@ -115,6 +115,10 @@ Compared with a counter:
   writes carries that transaction's id.
 - Native SQL that reads the entity must select it explicitly: `SELECT *` does not return system
   columns (`SELECT t.*, t.xmin FROM ...`).
+- `uint` and `uint?` are provider types ([ADR-0030](../adr/0030-converted-versions.md)): `xmin`
+  reads as a scalar or a DTO member (`UniqueResult<uint?>`, `RETURNING xmin` in a `[Sql]` method),
+  and a `uint` hole binds as `xid`, so `WHERE xmin = {version}` compares (an array or a list of them
+  binds as `xid[]`). Schema validation accepts a `uint` member on an `xid` column only.
 
 ## Collections and the owner's version
 

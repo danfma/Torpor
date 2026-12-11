@@ -389,7 +389,7 @@ await factory.ValidateSchemaAsync(tenant);    // TenantIsolation.Database: one t
   constraint by presence); and the columns no mapping writes that are `NOT NULL` without a default,
   which every insert would miss.
 - **Types** are judged by the provider type: `int` needs `int4` exactly, a `string` takes `text`,
-  `varchar(n)`, `bpchar`, `citext` or `name`, a `decimal` any `numeric(p, s)`, a `DateTime`
+  `varchar(n)`, `bpchar`, `citext` or `name`, a `uint` `xid` only (ADR-0030), a `decimal` any `numeric(p, s)`, a `DateTime`
   `timestamptz` or `timestamp`, a document exactly `jsonb`, a native enum its own type; a domain is
   compared through its base type; a converter's provider type the reader does not know is not
   compared.
@@ -458,6 +458,10 @@ cannot drop a lock, or write a strength it does not know, without failing to com
   command the query will execute; there is no intermediate `ParamBuffer`. The handler writes each
   placeholder in the style the binder declares (`$1` for Npgsql, `@p0` for named drivers); nothing
   is rewritten afterwards ([ADR-0006](adr/0006-query-runtime-contract.md), Decisions 3 to 5).
+- `uint` is a provider type and `uint?` is in the core's nullable set
+  ([ADR-0030](adr/0030-converted-versions.md), Decision 1): a row version (`xmin`) reads as a
+  scalar or a DTO member and binds in a hole. The Npgsql binder sends a `uint` as `xid` and an array
+  or a list of them as `xid[]`, so `WHERE xmin = {version}` compares (Decision 2).
 
 ### 5.3 Four integrated query styles
 

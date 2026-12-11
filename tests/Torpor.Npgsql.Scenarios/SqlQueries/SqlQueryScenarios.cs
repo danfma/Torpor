@@ -25,7 +25,11 @@ public abstract class SqlQueryScenarios(ScenarioDatabase database)
             ON work_items (queue, title) WHERE state = 'open';
         """;
 
-    /// <summary>No row back means null, and the transaction stays usable: the conflict is no error.</summary>
+    /// <summary>
+    /// No row back means null, and the transaction stays usable: the conflict is no error. A row back
+    /// is the new row's <c>xmin</c>, a <c>uint?</c> (ADR-0030), the same for both rows of the
+    /// transaction, and it binds back as an <c>xid[]</c>.
+    /// </summary>
     [Test]
     public async Task AnInsertIgnoredByAPartialUniqueIndexReturnsNullAndTheTransactionStaysUsable()
     {
@@ -40,13 +44,15 @@ public abstract class SqlQueryScenarios(ScenarioDatabase database)
         var conflicting = await items.OpenOnce(Guid.NewGuid(), queue, "first");
         var another = await items.OpenOnce(Guid.NewGuid(), queue, "second");
         var open = await items.CountIn(queue, "open");
+        var atVersion = await items.CountAtVersions(queue, [inserted ?? 0]);
 
         await transaction.CommitAsync();
 
         await Assert.That(inserted).IsNotNull();
         await Assert.That(conflicting).IsNull();
-        await Assert.That(another).IsNotNull();
+        await Assert.That(another).IsEqualTo(inserted);
         await Assert.That(open).IsEqualTo(2L);
+        await Assert.That(atVersion).IsEqualTo(2L);
     }
 
     [Test]

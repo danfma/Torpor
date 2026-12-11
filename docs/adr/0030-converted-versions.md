@@ -1,7 +1,7 @@
 # ADR-0030: Converted and nullable versions, and `uint` as a provider type
 
-- **Status:** Proposed; implemented with the recommended defaults (2026-12-11) on branch
-  `feat/version-value-objects`.
+- **Status:** Proposed. Decisions 1 and 2 (#91) are implemented on branch
+  `feat/version-value-objects` (2026-12-11); Decisions 3 to 6 (#90) are not built yet.
 - **Date:** 2026-12-11
 - **Issues:** #90 (a value-object row version), #91 (`uint` and `uint?` as provider scalars). #92
   (`EntityRefresh.Version` and a same-member native write) is decided in
@@ -12,6 +12,8 @@
     Torpor fills it after the `INSERT` (the generated `xmin`) or gives it the initial counter.
   - **#91:** `uint` and `uint?` join the core provider set (ADR-0006, Decision 4), and the tests
     that used `uint?` as the "unsupported type" example move to another type.
+  - **#91, schema validation:** a `uint` member is accepted on an `xid` column only (open question
+    6, answered "só xid").
   - **#92:** keep the behaviour and document it (ADR-0023).
 
   Everything else below is the implementer's recommended default, marked **(default)**, and is
@@ -284,4 +286,5 @@ TORP0122 and TORP0123 are mapping-generator errors in `src/Torpor.Generators/Ana
    compared in the provider type.
 5. **A nullable version without a converter** (`uint?`, `int?`, `long?`) is allowed with the same
    meaning of null; the owner asked only for the converted form.
-6. **Schema validation accepts `uint` on `xid` only** (was `xid`, `oid`, `cid`).
+6. **Schema validation accepts `uint` on `xid` only** (was `xid`, `oid`, `cid`). *Decided by the
+   owner (2026-12-11): `xid` only.*
