@@ -192,6 +192,7 @@ internal sealed class ReadProbeSession : IDisposable
         foreach (var owner in owners)
         {
             keys.Add(owner);
+            keys.EndKey();
         }
 
         return () =>

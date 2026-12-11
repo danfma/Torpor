@@ -626,9 +626,6 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
     private readonly bool _isVersioned = TPersistence.Shape.IsVersioned;
 
     private OwnerLinks _links;
-
-    // Built by the first insert of a child whose owner key shares columns with it (ADR-0026).
-    private SharedOwnerKeyCheck? _sharedKeyCheck;
     private int _ownerLinkWalks;
     private StagedEntities<TEntity, TId, TSnapshot>? _staged;
     private int _pendingWrites;
@@ -1564,7 +1561,8 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
             return;
         }
 
-        var check = (_sharedKeyCheck ??= new SharedOwnerKeyCheck(edge)).Start(binder);
+        // One per insert, so only a composite owner key that shares a column pays for it.
+        var check = new SharedOwnerKeyCheck(edge).Start(binder);
         var checkedSink = new ParameterSink(parameters, check);
 
         TPersistence.BindInsert(entity, checkedSink);

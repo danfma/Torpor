@@ -16,9 +16,9 @@ namespace Torpor.Sessions.Tracking;
 /// kept value and drops it, so the column is written once.
 /// </summary>
 /// <remarks>
-/// One instance serves the inserts of one tracker, one at a time: <see cref="Start"/> begins one. Values
-/// stay typed by the provider type the generated persistence binds; nothing boxes unless a mismatch
-/// is reported.
+/// One instance serves one <c>INSERT</c> at a time (<see cref="Start"/> begins it); the tracker makes
+/// one per insert, so the trackers of every other entity carry nothing for it. Values stay typed by
+/// the provider type the generated persistence binds; nothing boxes unless a mismatch is reported.
 /// </remarks>
 internal sealed class SharedOwnerKeyCheck : IParameterBinder
 {
