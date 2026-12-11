@@ -9,8 +9,9 @@ namespace Torpor.Sessions.Tracking;
 /// The entities one query call hydrated while it reads its rows outside an explicit transaction
 /// (ADR-0006, Decision 9, "Entity rows are staged"): kept apart from the identity map, in row
 /// order, with the snapshot each was captured with, until the call publishes or drops them. A call
-/// reads in one tracking (ADR-0032, Decision 3), so the set holds it once: a read-only call stages no
-/// snapshot, and its entities are published read-only.
+/// reads in one tracking (ADR-0032, Decision 3), so the set holds it once: a read-only call skips
+/// <c>Capture</c>, its rows keep the snapshot slot at <c>default</c>, and its entities are
+/// published read-only.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -108,7 +109,10 @@ internal sealed class StagedEntities<TEntity, TId, TSnapshot> : IStagedIdentifie
     public void Add(TId id, TEntity entity, in TSnapshot snapshot) =>
         Add(id, entity, snapshot, EntityTracking.Writable);
 
-    /// <summary>Stages an entity a read-only call's row hydrated: it has no snapshot (ADR-0032, Decision 3).</summary>
+    /// <summary>
+    /// Stages an entity a read-only call's row hydrated: <c>Capture</c> is skipped, and its slot keeps
+    /// <c>default</c>, which publication never reads (ADR-0032, Decision 3).
+    /// </summary>
     /// <param name="id">Its identifier, which must be neither staged nor tracked.</param>
     /// <param name="entity">The entity.</param>
     /// <exception cref="ArgumentException">The identifier is staged already, as a dictionary's <c>Add</c> says.</exception>
@@ -192,6 +196,6 @@ internal sealed class StagedEntities<TEntity, TId, TSnapshot> : IStagedIdentifie
         return (chunk, index - (FirstChunkSize * ((1 << chunk) - 1)));
     }
 
-    /// <summary>One staged entity.</summary>
+    /// <summary>One staged entity; the snapshot of a read-only call's entity is <c>default</c>.</summary>
     public readonly record struct Staged(TId Id, TEntity Entity, TSnapshot Snapshot);
 }

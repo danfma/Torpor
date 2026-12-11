@@ -102,9 +102,9 @@ public interface ISession : IDisposable, IAsyncDisposable
     /// <para>
     /// A writable <c>Get</c> or query the application runs that meets a read-only instance makes it
     /// writable (a promotion), taking its current state as the state to compare with; a lazy or
-    /// batched load and <c>Initialize</c> do not. Reading it never throws, even on a disposed or
-    /// discarded session; setting it does.
+    /// batched load and <c>Initialize</c> do not.
     /// </para>
+    /// <para>Reading it never throws, even on a disposed or discarded session; setting it does.</para>
     /// </remarks>
     /// <exception cref="InvalidOperationException">Set on a session that must be discarded.</exception>
     /// <exception cref="ObjectDisposedException">Set on a disposed session.</exception>

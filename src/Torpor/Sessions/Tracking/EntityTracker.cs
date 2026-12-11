@@ -2332,8 +2332,8 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
     /// <summary>
     /// The miss of <see cref="MaterializeStaged{TColumns}(DbDataReader, TColumns, EntityRefresh, ReadMode, out bool)"/>: a duplicate row of the call gives the staged
     /// instance; a new row is hydrated, then the identity map is probed again, because a converter
-    /// may have added the row's key while it hydrated, and only then staged, with no snapshot when
-    /// the call reads read-only.
+    /// may have added the row's key while it hydrated, and only then staged, without calling
+    /// <c>Capture</c> when the call reads read-only.
     /// </summary>
     private TEntity Stage<TColumns>(
         StagedEntities<TEntity, TId, TSnapshot> staged,

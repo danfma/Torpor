@@ -462,8 +462,9 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
     }
 
     /// <summary>
-    /// Records that an entry matches the database again without taking a snapshot: a read-only entry
-    /// whose owner guard or delete was written keeps its mode and its empty slot (ADR-0032, Decision 2).
+    /// Records that an entry matches the database again without taking a snapshot, for a read-only
+    /// entry whose write the flush accepted: a new entity made read-only by <c>SetReadOnly(true)</c>
+    /// and then inserted keeps its mode and its empty slot (ADR-0032, Decision 2).
     /// </summary>
     /// <param name="index">The entry index.</param>
     public void MarkLoaded(int index)
