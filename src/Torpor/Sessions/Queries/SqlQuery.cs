@@ -104,8 +104,14 @@ internal sealed class SqlQuery : ISQLQuery
     public ISQLQuery<TEntity> AddEntity<TEntity>(EntityRefresh refresh)
         where TEntity : class
     {
-        ArgumentOutOfRangeException.ThrowIfGreaterThan((int)refresh, (int)EntityRefresh.Full);
-        ArgumentOutOfRangeException.ThrowIfNegative((int)refresh);
+        if (!Enum.IsDefined(refresh))
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(refresh),
+                refresh,
+                "Not an EntityRefresh."
+            );
+        }
 
         _command.EnsureRunnable(_origin);
 
@@ -234,9 +240,9 @@ internal sealed class SqlQuery : ISQLQuery
     {
         try
         {
-            return refresh == EntityRefresh.None
-                ? _entities.EntityRowsOf<TEntity>(_command.Current.CommandText)
-                : _entities.EntityRowsOf<TEntity>(_command.Current.CommandText, refresh);
+            return _entities
+                .EntityRowsOf<TEntity>(_command.Current.CommandText)
+                .Refreshing(refresh);
         }
         catch
         {

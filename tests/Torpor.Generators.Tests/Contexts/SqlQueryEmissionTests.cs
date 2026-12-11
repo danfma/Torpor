@@ -20,7 +20,7 @@ public sealed class SqlQueryEmissionTests
 
     private const string Order = "global::Shop.Order";
 
-    private const string Refresh = "global::Torpor.Sessions.Queries.EntityRefresh";
+    private const string Refresh = "global::Torpor.Sessions.EntityRefresh";
 
     [Test]
     [Arguments("{Order}", "{(" + Name + ".Table(" + Shape + "))}")]
@@ -213,18 +213,19 @@ public sealed class SqlQueryEmissionTests
 
     [Test]
     [Arguments("", "None")]
-    [Arguments(", RefreshEntity = Torpor.Sessions.Queries.EntityRefresh.None", "None")]
-    [Arguments(", RefreshEntity = Torpor.Sessions.Queries.EntityRefresh.Version", "Version")]
-    [Arguments(", RefreshEntity = Torpor.Sessions.Queries.EntityRefresh.Full", "Full")]
+    [Arguments(", RefreshEntity = Torpor.Sessions.EntityRefresh.None", "None")]
+    [Arguments(", RefreshEntity = Torpor.Sessions.EntityRefresh.Version", "Version")]
+    [Arguments(", RefreshEntity = Torpor.Sessions.EntityRefresh.Full", "Full")]
     public async Task TheRefreshOfTrackedRowsIsPassedToAddEntity(string argument, string member)
     {
         var (source, output) = Run(
-            $"[Sql(\"SELECT * FROM {{Order}}\"{argument})] public partial ValueTask<IList<Order>> Find();"
+            $"[Sql(\"SELECT * FROM {{Customer}}\"{argument})] public partial ValueTask<IList<Customer>> Find();"
         );
 
+        // Customer has a version, so every refresh is allowed.
         await Assert
             .That(ContextHarness.ImplementationOf(source, "Find"))
-            .Contains($".AddEntity<{Order}>({Refresh}.{member})");
+            .Contains($".AddEntity<global::Shop.Customer>({Refresh}.{member})");
 
         await Assert.That(ContextHarness.ErrorsOf(output)).IsEqualTo("");
     }

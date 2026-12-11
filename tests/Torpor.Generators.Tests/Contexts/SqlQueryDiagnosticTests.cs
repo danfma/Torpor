@@ -32,6 +32,9 @@ public sealed class SqlQueryDiagnosticTests
     [Arguments("{*}", "{*}", "'{*}' is not a placeholder; " + Forms)]
     [Arguments("{}", "{}", "'{}' is not a placeholder; " + Forms)]
     [Arguments("{Order", "{Order", "'{Order' is not a placeholder; " + Forms)]
+    [Arguments("a /* b", "/* b", "the comment that starts here is never closed")]
+    [Arguments("a 'b", "'b", "the string that starts here is never closed")]
+    [Arguments("a $$ b", "$$ b", "the dollar-quoted string that starts here is never closed")]
     [Arguments(
         "{Order o} {Customer o}",
         "{Customer o}",
@@ -324,7 +327,7 @@ public sealed class SqlQueryDiagnosticTests
     public async Task RefreshEntityNeedsAnEntityResultAndTheRefusalIsTorp0077(string type)
     {
         var declaration =
-            $"[Sql(\"SELECT 1\", RefreshEntity = Torpor.Sessions.Queries.EntityRefresh.Full)] public partial {type} Find();";
+            $"[Sql(\"SELECT 1\", RefreshEntity = Torpor.Sessions.EntityRefresh.Full)] public partial {type} Find();";
         var (diagnostics, source) = Run(declaration);
         var diagnostic = diagnostics.Single();
 
@@ -340,6 +343,49 @@ public sealed class SqlQueryDiagnosticTests
         await Assert
             .That(ContextHarness.ImplementationOf(source, "Find"))
             .Contains(Refusal("Find"));
+    }
+
+    [Test]
+    public async Task AVersionRefreshOfAnEntityWithNoVersionIsTorp0077WithItsOwnReason()
+    {
+        const string declaration =
+            """[Sql("SELECT 1", RefreshEntity = Torpor.Sessions.EntityRefresh.Version)] public partial ValueTask<IList<Order>> Find();""";
+
+        var (diagnostics, source) = Run(declaration);
+
+        await Assert.That(diagnostics.Single().Id).IsEqualTo("TORP0077");
+
+        await Assert
+            .That(MessageOf(diagnostics.Single()))
+            .StartsWith(
+                "'Find' cannot be a repository query: it sets RefreshEntity to Version, but Order has no version; use Full; "
+            );
+
+        await Assert
+            .That(ContextHarness.ImplementationOf(source, "Find"))
+            .Contains(Refusal("Find"));
+
+        // A full refresh of the same entity, and a version refresh of an entity with a version, are fine.
+        var (full, _) = Run(
+            """[Sql("SELECT 1", RefreshEntity = Torpor.Sessions.EntityRefresh.Full)] public partial ValueTask<IList<Order>> Find();"""
+        );
+
+        await Assert.That(full).IsEmpty();
+    }
+
+    [Test]
+    public async Task ARefreshNumberTheEnumDoesNotDefineIsTorp0077()
+    {
+        const string declaration =
+            """[Sql("SELECT 1", RefreshEntity = (Torpor.Sessions.EntityRefresh)9)] public partial ValueTask<IList<Order>> Find();""";
+
+        var (diagnostics, _) = Run(declaration);
+
+        await Assert
+            .That(MessageOf(diagnostics.Single()))
+            .StartsWith(
+                "'Find' cannot be a repository query: it sets RefreshEntity to a value that EntityRefresh does not define; "
+            );
     }
 
     /// <summary>The rules every repository query shares are reported for <c>[Sql]</c> too.</summary>

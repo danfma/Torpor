@@ -6,7 +6,6 @@ using Torpor.Sessions;
 using Torpor.Sessions.Associations;
 using Torpor.Sessions.Collections;
 using Torpor.Sessions.Loading;
-using Torpor.Sessions.Queries;
 using Torpor.Sql;
 using Torpor.Sql.Binding;
 using Torpor.Sql.Dialects;
@@ -266,8 +265,14 @@ public sealed class TenantCatalogGuardsTests
         public static void Refresh<TColumns>(
             TenantWidget entity,
             DbDataReader reader,
-            TColumns columns,
-            EntityRefresh refresh
+            TColumns columns
+        )
+            where TColumns : struct, IColumnMap { }
+
+        public static void RefreshVersion<TColumns>(
+            TenantWidget entity,
+            DbDataReader reader,
+            TColumns columns
         )
             where TColumns : struct, IColumnMap { }
 

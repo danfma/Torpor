@@ -609,11 +609,6 @@ internal sealed class Session
     EntityRows<TEntity> IEntityRowsSource.EntityRowsOf<TEntity>(string commandText) =>
         new(_trackers.For<TEntity>(), _trackers.ColumnMapsOf<TEntity>(), commandText);
 
-    EntityRows<TEntity> IEntityRowsSource.EntityRowsOf<TEntity>(
-        string commandText,
-        EntityRefresh refresh
-    ) => ((IEntityRowsSource)this).EntityRowsOf<TEntity>(commandText).Refreshing(refresh);
-
     RowReader<TResult> IRowReaderSource.RowReaderOf<TResult>(
         ResultTransformer<TResult> transformer,
         string commandText

@@ -4,7 +4,6 @@ using Torpor.Sessions;
 using Torpor.Sessions.Associations;
 using Torpor.Sessions.Collections;
 using Torpor.Sessions.Loading;
-using Torpor.Sessions.Queries;
 using Torpor.Sql;
 using Torpor.Sql.Binding;
 
@@ -62,11 +61,13 @@ internal sealed class GeneratedLedgerPersistence
 
     public static void BindVersion(Ledger entity, ParameterSink sink) { }
 
-    public static void Refresh<TColumns>(
+    public static void Refresh<TColumns>(Ledger entity, DbDataReader reader, TColumns columns)
+        where TColumns : struct, IColumnMap { }
+
+    public static void RefreshVersion<TColumns>(
         Ledger entity,
         DbDataReader reader,
-        TColumns columns,
-        EntityRefresh refresh
+        TColumns columns
     )
         where TColumns : struct, IColumnMap { }
 

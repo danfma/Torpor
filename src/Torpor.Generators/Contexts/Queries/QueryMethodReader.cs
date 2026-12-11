@@ -2,7 +2,6 @@ using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
-using Torpor.Generators.Contexts.Reading;
 using Torpor.Generators.Mapping.Reading;
 using Torpor.Generators.Pipeline;
 

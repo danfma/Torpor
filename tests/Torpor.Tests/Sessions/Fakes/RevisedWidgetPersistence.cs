@@ -4,7 +4,6 @@ using Torpor.Sessions;
 using Torpor.Sessions.Associations;
 using Torpor.Sessions.Collections;
 using Torpor.Sessions.Loading;
-using Torpor.Sessions.Queries;
 using Torpor.Sql;
 using Torpor.Sql.Binding;
 
@@ -36,11 +35,13 @@ internal sealed class RevisedWidgetPersistence : IEntityPersistence<Widget, stri
     public static Widget Hydrate<TColumns>(DbDataReader reader, TColumns columns, string id)
         where TColumns : struct, IColumnMap => WidgetPersistence.Hydrate(reader, columns, id);
 
-    public static void Refresh<TColumns>(
+    public static void Refresh<TColumns>(Widget entity, DbDataReader reader, TColumns columns)
+        where TColumns : struct, IColumnMap { }
+
+    public static void RefreshVersion<TColumns>(
         Widget entity,
         DbDataReader reader,
-        TColumns columns,
-        EntityRefresh refresh
+        TColumns columns
     )
         where TColumns : struct, IColumnMap { }
 

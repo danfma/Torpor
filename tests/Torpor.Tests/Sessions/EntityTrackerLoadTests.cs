@@ -5,7 +5,6 @@ using Torpor.Sessions;
 using Torpor.Sessions.Associations;
 using Torpor.Sessions.Collections;
 using Torpor.Sessions.Loading;
-using Torpor.Sessions.Queries;
 using Torpor.Sessions.Tracking;
 using Torpor.Sql;
 using Torpor.Sql.Binding;
@@ -89,11 +88,13 @@ public sealed class EntityTrackerLoadTests
 
         public static void BindVersion(Widget entity, ParameterSink sink) { }
 
-        public static void Refresh<TColumns>(
+        public static void Refresh<TColumns>(Widget entity, DbDataReader reader, TColumns columns)
+            where TColumns : struct, IColumnMap { }
+
+        public static void RefreshVersion<TColumns>(
             Widget entity,
             DbDataReader reader,
-            TColumns columns,
-            EntityRefresh refresh
+            TColumns columns
         )
             where TColumns : struct, IColumnMap { }
 

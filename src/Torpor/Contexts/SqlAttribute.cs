@@ -1,5 +1,5 @@
 using System;
-using Torpor.Sessions.Queries;
+using Torpor.Sessions;
 
 namespace Torpor.Contexts;
 

@@ -16,7 +16,7 @@ internal static class ContextNames
     public const string SqlAttribute = "Torpor.Contexts.SqlAttribute";
 
     /// <summary>The refresh a <c>[Sql]</c> query asks for, as generated code names it.</summary>
-    public const string EntityRefresh = "global::Torpor.Sessions.Queries.EntityRefresh";
+    public const string EntityRefresh = "global::Torpor.Sessions.EntityRefresh";
 
     /// <summary>The result transformer a native query projects rows through, open: its type argument is the class.</summary>
     public const string ResultTransformer = "global::Torpor.Sessions.Queries.ResultTransformer";

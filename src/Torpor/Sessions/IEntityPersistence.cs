@@ -3,7 +3,6 @@ using System.Data.Common;
 using Torpor.Sessions.Associations;
 using Torpor.Sessions.Collections;
 using Torpor.Sessions.Loading;
-using Torpor.Sessions.Queries;
 using Torpor.Sql;
 using Torpor.Sql.Binding;
 
@@ -79,23 +78,32 @@ public interface IEntityPersistence<TEntity, TId, TSnapshot>
         where TColumns : struct, IColumnMap;
 
     /// <summary>
-    /// Overwrites a tracked entity with the current row (ADR-0023, Amendment 2), which a native entity
-    /// query of another <see cref="EntityRefresh"/> than <see cref="EntityRefresh.None"/> asks for.
-    /// With <see cref="EntityRefresh.Version"/> only the version member takes the row's version (the
-    /// entity has one); with <see cref="EntityRefresh.Full"/> every member but the key does, as
-    /// <see cref="Hydrate"/> writes them, and a reference forgets the target it had loaded. A
-    /// collection is not touched, and the session captures the snapshot afterwards.
+    /// Overwrites a tracked entity with the current row, every member but the key, as
+    /// <see cref="Hydrate"/> writes them, and a reference forgets the target it had loaded
+    /// (<see cref="EntityRefresh.Full"/>, ADR-0023, Amendment 2). A collection is not touched, and
+    /// the session captures the snapshot afterwards.
     /// </summary>
     /// <typeparam name="TColumns">The column map; a struct, so the code is specialized per map.</typeparam>
     /// <param name="entity">The tracked entity.</param>
     /// <param name="reader">The reader positioned on the entity's row.</param>
     /// <param name="columns">Where each shape column is in the reader.</param>
-    /// <param name="refresh">What to overwrite; never <see cref="EntityRefresh.None"/>.</param>
-    static abstract void Refresh<TColumns>(
+    static abstract void Refresh<TColumns>(TEntity entity, DbDataReader reader, TColumns columns)
+        where TColumns : struct, IColumnMap;
+
+    /// <summary>
+    /// Writes the version of the current row into the version member of a tracked entity, and
+    /// nothing else (<see cref="EntityRefresh.Version"/>, ADR-0023, Amendment 2). The snapshot's own
+    /// copy of the version is never compared, so it is left as loaded.
+    /// </summary>
+    /// <typeparam name="TColumns">The column map; a struct, so the code is specialized per map.</typeparam>
+    /// <param name="entity">The tracked entity.</param>
+    /// <param name="reader">The reader positioned on the entity's row.</param>
+    /// <param name="columns">Where each shape column is in the reader.</param>
+    /// <exception cref="InvalidOperationException">The entity has no version.</exception>
+    static abstract void RefreshVersion<TColumns>(
         TEntity entity,
         DbDataReader reader,
-        TColumns columns,
-        EntityRefresh refresh
+        TColumns columns
     )
         where TColumns : struct, IColumnMap;
 

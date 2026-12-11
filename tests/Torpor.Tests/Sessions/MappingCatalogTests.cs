@@ -6,7 +6,6 @@ using Torpor.Sessions;
 using Torpor.Sessions.Associations;
 using Torpor.Sessions.Collections;
 using Torpor.Sessions.Loading;
-using Torpor.Sessions.Queries;
 using Torpor.Sql;
 using Torpor.Sql.Binding;
 using Torpor.Sql.Dialects;
@@ -221,11 +220,13 @@ public sealed class MappingCatalogTests
 
         public static void BindVersion(Widget entity, ParameterSink sink) { }
 
-        public static void Refresh<TColumns>(
+        public static void Refresh<TColumns>(Widget entity, DbDataReader reader, TColumns columns)
+            where TColumns : struct, IColumnMap { }
+
+        public static void RefreshVersion<TColumns>(
             Widget entity,
             DbDataReader reader,
-            TColumns columns,
-            EntityRefresh refresh
+            TColumns columns
         )
             where TColumns : struct, IColumnMap { }
 
@@ -291,11 +292,13 @@ public sealed class MappingCatalogTests
 
         public static void BindVersion(Gadget entity, ParameterSink sink) { }
 
-        public static void Refresh<TColumns>(
+        public static void Refresh<TColumns>(Gadget entity, DbDataReader reader, TColumns columns)
+            where TColumns : struct, IColumnMap { }
+
+        public static void RefreshVersion<TColumns>(
             Gadget entity,
             DbDataReader reader,
-            TColumns columns,
-            EntityRefresh refresh
+            TColumns columns
         )
             where TColumns : struct, IColumnMap { }
 
@@ -362,11 +365,13 @@ public sealed class MappingCatalogTests
 
         public static void BindVersion(Gadget entity, ParameterSink sink) { }
 
-        public static void Refresh<TColumns>(
+        public static void Refresh<TColumns>(Gadget entity, DbDataReader reader, TColumns columns)
+            where TColumns : struct, IColumnMap { }
+
+        public static void RefreshVersion<TColumns>(
             Gadget entity,
             DbDataReader reader,
-            TColumns columns,
-            EntityRefresh refresh
+            TColumns columns
         )
             where TColumns : struct, IColumnMap { }
 
@@ -433,11 +438,13 @@ public sealed class MappingCatalogTests
 
         public static void BindVersion(Sprocket entity, ParameterSink sink) { }
 
-        public static void Refresh<TColumns>(
+        public static void Refresh<TColumns>(Sprocket entity, DbDataReader reader, TColumns columns)
+            where TColumns : struct, IColumnMap { }
+
+        public static void RefreshVersion<TColumns>(
             Sprocket entity,
             DbDataReader reader,
-            TColumns columns,
-            EntityRefresh refresh
+            TColumns columns
         )
             where TColumns : struct, IColumnMap { }
 
@@ -504,11 +511,13 @@ public sealed class MappingCatalogTests
 
         public static void BindVersion(Widget entity, ParameterSink sink) { }
 
-        public static void Refresh<TColumns>(
+        public static void Refresh<TColumns>(Widget entity, DbDataReader reader, TColumns columns)
+            where TColumns : struct, IColumnMap { }
+
+        public static void RefreshVersion<TColumns>(
             Widget entity,
             DbDataReader reader,
-            TColumns columns,
-            EntityRefresh refresh
+            TColumns columns
         )
             where TColumns : struct, IColumnMap { }
 
@@ -580,11 +589,13 @@ public sealed class MappingCatalogTests
 
         public static void BindVersion(Gizmo entity, ParameterSink sink) { }
 
-        public static void Refresh<TColumns>(
+        public static void Refresh<TColumns>(Gizmo entity, DbDataReader reader, TColumns columns)
+            where TColumns : struct, IColumnMap { }
+
+        public static void RefreshVersion<TColumns>(
             Gizmo entity,
             DbDataReader reader,
-            TColumns columns,
-            EntityRefresh refresh
+            TColumns columns
         )
             where TColumns : struct, IColumnMap { }
 

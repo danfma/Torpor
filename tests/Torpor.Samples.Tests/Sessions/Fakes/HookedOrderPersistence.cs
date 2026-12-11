@@ -7,7 +7,6 @@ using Torpor.Sessions;
 using Torpor.Sessions.Associations;
 using Torpor.Sessions.Collections;
 using Torpor.Sessions.Loading;
-using Torpor.Sessions.Queries;
 using Torpor.Sql;
 using Torpor.Sql.Binding;
 
@@ -117,14 +116,13 @@ internal sealed class HookedOrderPersistence : IEntityPersistence<Order, OrderId
     public static void BindVersion(Order entity, ParameterSink sink) =>
         Generated<OrderPersistence>.BindVersion(entity, sink);
 
-    public static void Refresh<TColumns>(
-        Order entity,
-        DbDataReader reader,
-        TColumns columns,
-        EntityRefresh refresh
-    )
+    public static void Refresh<TColumns>(Order entity, DbDataReader reader, TColumns columns)
         where TColumns : struct, IColumnMap =>
-        Generated<OrderPersistence>.Refresh(entity, reader, columns, refresh);
+        Generated<OrderPersistence>.Refresh(entity, reader, columns);
+
+    public static void RefreshVersion<TColumns>(Order entity, DbDataReader reader, TColumns columns)
+        where TColumns : struct, IColumnMap =>
+        Generated<OrderPersistence>.RefreshVersion(entity, reader, columns);
 
     public static bool MatchesRowVersion<TColumns>(
         Order entity,
@@ -187,14 +185,16 @@ internal sealed class HookedOrderPersistence : IEntityPersistence<Order, OrderId
         public static void BindVersion(Order entity, ParameterSink sink) =>
             TPersistence.BindVersion(entity, sink);
 
-        public static void Refresh<TColumns>(
+        public static void Refresh<TColumns>(Order entity, DbDataReader reader, TColumns columns)
+            where TColumns : struct, IColumnMap => TPersistence.Refresh(entity, reader, columns);
+
+        public static void RefreshVersion<TColumns>(
             Order entity,
             DbDataReader reader,
-            TColumns columns,
-            EntityRefresh refresh
+            TColumns columns
         )
             where TColumns : struct, IColumnMap =>
-            TPersistence.Refresh(entity, reader, columns, refresh);
+            TPersistence.RefreshVersion(entity, reader, columns);
 
         public static bool MatchesRowVersion<TColumns>(
             Order entity,

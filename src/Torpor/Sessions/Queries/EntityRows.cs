@@ -26,7 +26,6 @@ internal struct EntityRows<TEntity> : IEntityRows<TEntity>
     private readonly EntityTracker<TEntity> _tracker;
     private readonly EntityColumnMapCache _columnMaps;
     private readonly string _commandText;
-
     private readonly EntityRefresh _refresh;
 
     private ColumnMap _columns;
@@ -83,6 +82,11 @@ internal struct EntityRows<TEntity> : IEntityRows<TEntity>
     /// </exception>
     public readonly EntityRows<TEntity> Refreshing(EntityRefresh refresh)
     {
+        if (refresh == EntityRefresh.None)
+        {
+            return this;
+        }
+
         if (refresh == EntityRefresh.Version && !_tracker.IsVersioned)
         {
             throw new InvalidOperationException(
@@ -102,10 +106,9 @@ internal struct EntityRows<TEntity> : IEntityRows<TEntity>
     /// <param name="reader">The reader, positioned on a row.</param>
     /// <returns>The entity.</returns>
     public readonly TEntity Read(DbDataReader reader) =>
-        _refresh != EntityRefresh.None
-            ? _tracker.MaterializeRefreshing(reader, _columns, _refresh, _staged, out _)
-        : _staged ? _tracker.MaterializeStaged(reader, _columns, out _)
-        : _tracker.Materialize(reader, _columns, out _);
+        _staged
+            ? _tracker.MaterializeStaged(reader, _columns, _refresh, out _)
+            : _tracker.Materialize(reader, _columns, _refresh, out _);
 
     /// <summary>Does nothing: these rows verify nothing after they are read.</summary>
     public readonly void End() { }

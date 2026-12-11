@@ -11,118 +11,122 @@ namespace Torpor.Generators.Contexts.Queries.Sql;
 /// backslash escapes), double-quoted identifiers, <c>--</c> comments, <c>/* */</c> comments (nested)
 /// and dollar-quoted strings. A <c>:</c> starts a parameter only when a letter or <c>_</c> follows
 /// and no <c>:</c> precedes, so <c>::</c> stays a cast and <c>:=</c> and <c>[1:2]</c> are left alone.
-/// It never throws: text it cannot make sense of becomes a part that says so.
+/// A string, quoted identifier, block comment or dollar-quoted string that is never closed becomes a
+/// part that says so. It never throws: text it cannot make sense of becomes a part that says so.
 /// </summary>
-internal static class SqlTemplateScanner
+internal sealed class SqlTemplateScanner
 {
-    public static IReadOnlyList<SqlPart> Scan(string text)
+    private readonly string _text;
+    private readonly List<SqlPart> _parts = [];
+    private readonly StringBuilder _literal = new();
+
+    private int _literalStart;
+    private int _position;
+
+    private SqlTemplateScanner(string text) => _text = text;
+
+    public static IReadOnlyList<SqlPart> Scan(string text) => new SqlTemplateScanner(text).Read();
+
+    private List<SqlPart> Read()
     {
-        var parts = new List<SqlPart>();
-        var literal = new StringBuilder();
-        var literalStart = 0;
-        var position = 0;
-
-        void Flush()
+        while (_position < _text.Length)
         {
-            if (literal.Length > 0)
+            var current = _text[_position];
+            var skipped = SkippedRegionEnd(_text, _position, out var closed);
+
+            if (skipped > _position && !closed)
             {
-                parts.Add(new SqlText(literal.ToString(), literalStart, position - literalStart));
-                literal.Clear();
+                AddPart(
+                    new SqlUnclosedRegion(RegionName(current), _position, _text.Length - _position)
+                );
+            }
+            else if (skipped > _position)
+            {
+                Take(skipped);
+            }
+            else if (current == '{' && Next(_text, _position) == '{')
+            {
+                AddBrace("{");
+            }
+            else if (current == '}' && Next(_text, _position) == '}')
+            {
+                AddBrace("}");
+            }
+            else if (current == '{')
+            {
+                AddPart(PlaceholderAt(_text, _position));
+            }
+            else if (current == '}')
+            {
+                AddPart(new SqlStrayBrace(_position, 1));
+            }
+            else if (IsParameterStart(_text, _position))
+            {
+                AddPart(ParameterAt(_text, _position));
+            }
+            else
+            {
+                Take(_position + 1);
             }
         }
 
-        while (position < text.Length)
-        {
-            var current = text[position];
-            var skipped = SkippedRegionEnd(text, position);
+        FlushLiteral();
 
-            if (skipped > position)
-            {
-                Take(text, position, skipped);
-
-                continue;
-            }
-
-            if (current == '{' && Next(text, position) == '{')
-            {
-                Add("{", 2);
-
-                continue;
-            }
-
-            if (current == '}' && Next(text, position) == '}')
-            {
-                Add("}", 2);
-
-                continue;
-            }
-
-            if (current == '{')
-            {
-                Flush();
-
-                var placeholder = PlaceholderAt(text, position);
-
-                parts.Add(placeholder);
-                position += placeholder.Length;
-                literalStart = position;
-
-                continue;
-            }
-
-            if (current == '}')
-            {
-                Flush();
-                parts.Add(new SqlStrayBrace(position, 1));
-                position++;
-                literalStart = position;
-
-                continue;
-            }
-
-            if (IsParameterStart(text, position))
-            {
-                Flush();
-
-                var parameter = ParameterAt(text, position);
-
-                parts.Add(parameter);
-                position += parameter.Length;
-                literalStart = position;
-
-                continue;
-            }
-
-            Take(text, position, position + 1);
-        }
-
-        Flush();
-
-        return parts;
-
-        void Take(string source, int from, int to)
-        {
-            if (literal.Length == 0)
-            {
-                literalStart = from;
-            }
-
-            literal.Append(source, from, to - from);
-            position = to;
-        }
-
-        // A brace that stands for itself: it is one character of the SQL and two of the text.
-        void Add(string value, int length)
-        {
-            if (literal.Length == 0)
-            {
-                literalStart = position;
-            }
-
-            literal.Append(value);
-            position += length;
-        }
+        return _parts;
     }
+
+    /// <summary>Ends the SQL text before a part and adds the part, which the position then moves over.</summary>
+    private void AddPart(SqlPart part)
+    {
+        FlushLiteral();
+        _parts.Add(part);
+        _position += part.Length;
+        _literalStart = _position;
+    }
+
+    /// <summary>Copies the text up to <paramref name="end"/> as SQL.</summary>
+    private void Take(int end)
+    {
+        if (_literal.Length == 0)
+        {
+            _literalStart = _position;
+        }
+
+        _literal.Append(_text, _position, end - _position);
+        _position = end;
+    }
+
+    /// <summary>A brace that stands for itself: one character of the SQL and two of the text.</summary>
+    private void AddBrace(string value)
+    {
+        if (_literal.Length == 0)
+        {
+            _literalStart = _position;
+        }
+
+        _literal.Append(value);
+        _position += 2;
+    }
+
+    private void FlushLiteral()
+    {
+        if (_literal.Length == 0)
+        {
+            return;
+        }
+
+        _parts.Add(new SqlText(_literal.ToString(), _literalStart, _position - _literalStart));
+        _literal.Clear();
+    }
+
+    private static string RegionName(char opening) =>
+        opening switch
+        {
+            '\'' => "string",
+            '"' => "quoted identifier",
+            '/' => "comment",
+            _ => "dollar-quoted string",
+        };
 
     private static SqlPart PlaceholderAt(string text, int start)
     {
@@ -177,7 +181,20 @@ internal static class SqlTemplateScanner
     /// The end of the region that starts at <paramref name="position"/>, or <paramref name="position"/>
     /// itself when none does. A region that is never closed runs to the end of the text.
     /// </summary>
-    private static int SkippedRegionEnd(string text, int position)
+    private static int SkippedRegionEnd(string text, int position, out bool closed)
+    {
+        var end = UnclosedAsMinusOne(text, position);
+
+        closed = end >= 0;
+
+        return closed ? end : text.Length;
+    }
+
+    /// <summary>
+    /// The end of the region that starts at the position; the position itself when none does; -1
+    /// when the region is never closed. A line comment ends at its line or the end of the text.
+    /// </summary>
+    private static int UnclosedAsMinusOne(string text, int position)
     {
         var current = text[position];
 
@@ -212,7 +229,7 @@ internal static class SqlTemplateScanner
     /// <summary>An <c>E'...'</c> string, whose backslash escapes a quote: the <c>E</c> must not be the end of a longer name.</summary>
     private static bool IsEscapeString(string text, int quote) =>
         quote > 0
-        && text[quote - 1] is 'E' or 'e'
+        && (text[quote - 1] is 'E' or 'e')
         && (quote == 1 || !IsNameCharacter(text[quote - 2]));
 
     private static int QuotedEnd(string text, int start, char quote, bool backslashEscapes)
@@ -243,7 +260,7 @@ internal static class SqlTemplateScanner
             index++;
         }
 
-        return text.Length;
+        return -1;
     }
 
     private static int LineCommentEnd(string text, int start)
@@ -282,7 +299,7 @@ internal static class SqlTemplateScanner
             }
         }
 
-        return text.Length;
+        return -1;
     }
 
     /// <summary>
@@ -318,6 +335,6 @@ internal static class SqlTemplateScanner
         var tag = text.Substring(start, index - start + 1);
         var close = text.IndexOf(tag, index + 1, System.StringComparison.Ordinal);
 
-        return close < 0 ? text.Length : close + tag.Length;
+        return close < 0 ? -1 : close + tag.Length;
     }
 }

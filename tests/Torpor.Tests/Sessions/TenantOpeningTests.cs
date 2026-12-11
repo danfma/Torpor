@@ -6,7 +6,6 @@ using Torpor.Sessions.Associations;
 using Torpor.Sessions.Collections;
 using Torpor.Sessions.Loading;
 using Torpor.Sessions.MultiTenancy;
-using Torpor.Sessions.Queries;
 using Torpor.Sql;
 using Torpor.Sql.Binding;
 using Torpor.Sql.Dialects;
@@ -205,11 +204,13 @@ internal sealed class TenantWidgetPersistence
 
     public static void BindVersion(TenantWidget entity, ParameterSink sink) { }
 
-    public static void Refresh<TColumns>(
+    public static void Refresh<TColumns>(TenantWidget entity, DbDataReader reader, TColumns columns)
+        where TColumns : struct, IColumnMap { }
+
+    public static void RefreshVersion<TColumns>(
         TenantWidget entity,
         DbDataReader reader,
-        TColumns columns,
-        EntityRefresh refresh
+        TColumns columns
     )
         where TColumns : struct, IColumnMap { }
 

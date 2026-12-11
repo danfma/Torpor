@@ -16,7 +16,7 @@ internal sealed record SqlQuery(
     string? Element,
     bool ElementIsValueType,
     string? CancellationToken,
-    int Refresh,
+    SqlRefresh Refresh,
     ProjectedType? Projection
 ) : QueryPlan
 {

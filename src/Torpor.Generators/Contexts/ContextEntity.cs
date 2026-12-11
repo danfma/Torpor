@@ -27,7 +27,8 @@ internal sealed record ContextEntity(
     bool IsIdPublic,
     EquatableArray<ContextColumn> Columns,
     EquatableArray<ChildCollection> Collections,
-    EquatableArray<string> Components
+    EquatableArray<string> Components,
+    bool IsVersioned
 )
 {
     /// <summary>Whether a public member can expose the entity and its identifier: both are public.</summary>
@@ -74,7 +75,8 @@ internal sealed record ContextEntity(
                 ))
             ),
             EquatableArray.From(map.Collections.Select(ChildCollection.Of)),
-            EquatableArray.From(map.ComponentTypes)
+            EquatableArray.From(map.ComponentTypes),
+            map.Version is not null
         );
     }
 }

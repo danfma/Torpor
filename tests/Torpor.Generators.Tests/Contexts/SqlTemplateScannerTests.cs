@@ -45,12 +45,21 @@ public sealed class SqlTemplateScannerTests
     [Arguments("/* {x} /* :y */ {x} */")]
     [Arguments("$$ {x} :y $$")]
     [Arguments("$tag$ {x} $$ :y $tag$")]
-    [Arguments("/* never closed {x} :y")]
-    [Arguments("'never closed {x} :y")]
-    [Arguments("$$ never closed {x} :y")]
     public async Task NothingInASkippedRegionIsRead(string region)
     {
         await Assert.That(Render($"a {region}")).IsEqualTo($"T[a {region}]");
+    }
+
+    /// <summary>A region that is never closed runs to the end, and is a part of its own so the build can say so.</summary>
+    [Test]
+    [Arguments("a /* {x} :y", "T[a ]R[comment]")]
+    [Arguments("a 'it {x}", "T[a ]R[string]")]
+    [Arguments("a \"it {x}", "T[a ]R[quoted identifier]")]
+    [Arguments("a $$ {x}", "T[a ]R[dollar-quoted string]")]
+    [Arguments("a $tag$ {x} $$", "T[a ]R[dollar-quoted string]")]
+    public async Task ARegionThatIsNeverClosedIsReported(string text, string expected)
+    {
+        await Assert.That(Render(text)).IsEqualTo(expected);
     }
 
     /// <summary>A line comment ends at the line, so what follows is read again.</summary>
@@ -121,6 +130,7 @@ public sealed class SqlTemplateScannerTests
                         SqlPlaceholder placeholder => $"P[{placeholder.Body}]",
                         SqlParameterName parameter => $"N[{parameter.Name}]",
                         SqlStrayBrace => "S[}]",
+                        SqlUnclosedRegion region => $"R[{region.What}]",
                         SqlUnclosedPlaceholder unclosed => $"U[{unclosed.Text}]",
                         _ => "?",
                     }

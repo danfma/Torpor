@@ -53,14 +53,9 @@ internal sealed class SqlQueryBinder
         var values = method.Parameters.Where(parameter => !parameter.IsCancellationToken).ToList();
         var result = ResultOf(method, source, refusals, warnings);
 
-        if (result is not null && source.Refresh != 0 && result.Kind != SqlResultKind.Entity)
+        if (result is not null && RefreshRefusalOf(method, source.Refresh, result) is { } refresh)
         {
-            refusals.Add(
-                DeclarationRules.NotAQuery(
-                    method,
-                    "it sets RefreshEntity, which only a query that returns entities can use"
-                )
-            );
+            refusals.Add(refresh);
         }
 
         var template = new SqlTemplateBinder(_selection, _entity, method, source, values);
@@ -93,6 +88,49 @@ internal sealed class SqlQueryBinder
             ),
             warnings
         );
+    }
+
+    /// <summary>
+    /// TORP0077 for a <c>RefreshEntity</c> that cannot be honoured, each with its own reason: a
+    /// number <c>EntityRefresh</c> has no member for, a query that does not return entities, and a
+    /// version refresh of an entity that has no version.
+    /// </summary>
+    private PipelineDiagnostic? RefreshRefusalOf(
+        QueryMethod method,
+        SqlRefresh refresh,
+        SqlResult result
+    )
+    {
+        if (refresh == SqlRefresh.Undefined)
+        {
+            return DeclarationRules.NotAQuery(
+                method,
+                "it sets RefreshEntity to a value that EntityRefresh does not define"
+            );
+        }
+
+        if (refresh == SqlRefresh.None)
+        {
+            return null;
+        }
+
+        if (result.Kind != SqlResultKind.Entity)
+        {
+            return DeclarationRules.NotAQuery(
+                method,
+                "it sets RefreshEntity, which only a query that returns entities can use"
+            );
+        }
+
+        return
+            refresh == SqlRefresh.Version
+            && method.Return.RowIdentity is { } row
+            && _selection.UnversionedRows.Contains(row)
+            ? DeclarationRules.NotAQuery(
+                method,
+                $"it sets RefreshEntity to Version, but {method.Return.RowName} has no version; use Full"
+            )
+            : null;
     }
 
     /// <summary>

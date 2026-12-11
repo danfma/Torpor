@@ -222,13 +222,20 @@ public ref struct SqlQueryHandler
 
                 break;
             default:
-                WriteColumns(names.ColumnsOf(shape), name.Alias);
+                if (name.Alias is null)
+                {
+                    Write(names.ColumnListOf(shape));
+                }
+                else
+                {
+                    WriteColumns(names.ColumnsOf(shape), name.Alias);
+                }
 
                 break;
         }
     }
 
-    private void WriteColumns(string[] columns, string? alias)
+    private void WriteColumns(string[] columns, string alias)
     {
         for (var ordinal = 0; ordinal < columns.Length; ordinal++)
         {

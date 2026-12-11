@@ -1,3 +1,4 @@
+using System;
 using System.Linq;
 using System.Threading;
 using Microsoft.CodeAnalysis;
@@ -55,11 +56,15 @@ internal static class SqlSourceReader
             : SourceTextMapReader.Of(argument.Expression);
     }
 
-    /// <summary>The number of the <c>EntityRefresh</c> member the attribute names; zero (no refresh) when it names none.</summary>
-    private static int RefreshOf(AttributeData attribute) =>
+    /// <summary>The refresh the attribute names; none when it names none, undefined when its number is no member.</summary>
+    private static SqlRefresh RefreshOf(AttributeData attribute) =>
         attribute
             .NamedArguments.Where(argument => argument.Key == RefreshArgument)
-            .Select(argument => argument.Value.Value is int number ? number : 0)
+            .Select(argument =>
+                argument.Value.Value is int number && Enum.IsDefined(typeof(SqlRefresh), number)
+                    ? (SqlRefresh)number
+                    : SqlRefresh.Undefined
+            )
             .FirstOrDefault();
 
     /// <summary>

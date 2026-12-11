@@ -23,3 +23,7 @@ internal sealed record SqlStrayBrace(int Start, int Length) : SqlPart(Start, Len
 /// <summary>A <c>{</c> that has no closing <c>}</c> before another <c>{</c>, a line break or the end of the text.</summary>
 internal sealed record SqlUnclosedPlaceholder(string Text, int Start, int Length)
     : SqlPart(Start, Length);
+
+/// <summary>A string, quoted identifier, block comment or dollar-quoted string that is never closed: it runs to the end of the text, and so would any placeholder after it.</summary>
+internal sealed record SqlUnclosedRegion(string What, int Start, int Length)
+    : SqlPart(Start, Length);

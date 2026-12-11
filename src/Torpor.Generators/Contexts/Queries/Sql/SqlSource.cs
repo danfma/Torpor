@@ -14,7 +14,7 @@ internal sealed record SqlSource(
     string Text,
     EquatableArray<SqlPart> Parts,
     SourceTextMap Map,
-    int Refresh,
+    SqlRefresh Refresh,
     DtoReading Dto
 ) : QuerySource
 {

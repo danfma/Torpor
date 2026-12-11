@@ -117,13 +117,11 @@ internal static class SqlQueryEmitter
             : method;
     }
 
-    /// <summary>The refresh as the member's name when it is one of the three, else a cast of its number.</summary>
-    private static string RefreshOf(int refresh) =>
+    private static string RefreshOf(SqlRefresh refresh) =>
         refresh switch
         {
-            0 => $"{ContextNames.EntityRefresh}.None",
-            1 => $"{ContextNames.EntityRefresh}.Version",
-            2 => $"{ContextNames.EntityRefresh}.Full",
-            _ => $"({ContextNames.EntityRefresh}){refresh}",
+            SqlRefresh.Version => $"{ContextNames.EntityRefresh}.Version",
+            SqlRefresh.Full => $"{ContextNames.EntityRefresh}.Full",
+            _ => $"{ContextNames.EntityRefresh}.None",
         };
 }

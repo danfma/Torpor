@@ -9,7 +9,8 @@ namespace Torpor.Generators.Contexts;
 /// A context with the part of the mapped model it depends on, and nothing more: the entities it
 /// lists; which of the types its queries return rows of or take are mapped entities
 /// (<see cref="MappedRows"/>), which are stored by a column (<see cref="StoredTypes"/>) and which
-/// are components (<see cref="Components"/>); and, when a query names entities in its text, those
+/// are components (<see cref="Components"/>), and which of the entities they return rows of have no
+/// version (<see cref="UnversionedRows"/>); and, when a query names entities in its text, those
 /// entities (<see cref="Referenced"/>) and the names of every mapped entity, for the message that
 /// lists them (<see cref="MappedEntities"/>). An edit of an entity the context does not use leaves
 /// this value equal, so nothing of the context is emitted again (ADR-0023, Decision 14).
@@ -21,7 +22,8 @@ internal sealed record ContextSelection(
     EquatableArray<ContextEntity> Referenced,
     EquatableArray<MappedEntityName> MappedEntities,
     EquatableArray<string> StoredTypes,
-    EquatableArray<string> Components
+    EquatableArray<string> Components,
+    EquatableArray<string> UnversionedRows
 )
 {
     public static ContextSelection Of(
@@ -89,6 +91,16 @@ internal sealed record ContextSelection(
             .Distinct()
             .OrderBy(type => type, StringComparer.Ordinal);
 
+        var unversioned = methods
+            .Select(method => method.Return.RowIdentity)
+            .OfType<string>()
+            .Where(identity =>
+                byIdentity.TryGetValue(identity, out var row)
+                && row.Entity is { IsVersioned: false }
+            )
+            .Distinct()
+            .OrderBy(identity => identity, StringComparer.Ordinal);
+
         return new ContextSelection(
             declaration,
             EquatableArray.From(aggregates),
@@ -96,7 +108,8 @@ internal sealed record ContextSelection(
             EquatableArray.From(referenced),
             EquatableArray.From(mappedEntities),
             EquatableArray.From(storedTypes),
-            EquatableArray.From(components)
+            EquatableArray.From(components),
+            EquatableArray.From(unversioned)
         );
     }
 

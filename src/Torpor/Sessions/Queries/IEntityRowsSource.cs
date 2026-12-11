@@ -18,19 +18,4 @@ internal interface IEntityRowsSource
     /// <exception cref="System.InvalidOperationException">The entity is not mapped in the session's factory.</exception>
     EntityRows<TEntity> EntityRowsOf<TEntity>(string commandText)
         where TEntity : class;
-
-    /// <summary>
-    /// <see cref="EntityRowsOf{TEntity}(string)"/>, whose rows refresh the entities they find
-    /// tracked (ADR-0023, Amendment 2).
-    /// </summary>
-    /// <typeparam name="TEntity">The entity type.</typeparam>
-    /// <param name="commandText">The command's text, the key of its column map.</param>
-    /// <param name="refresh">What a tracked row does to its entity.</param>
-    /// <returns>How the command's rows become entities.</returns>
-    /// <exception cref="System.InvalidOperationException">
-    /// The entity is not mapped in the session's factory, or <paramref name="refresh"/> is
-    /// <see cref="EntityRefresh.Version"/> and the entity has no version column.
-    /// </exception>
-    EntityRows<TEntity> EntityRowsOf<TEntity>(string commandText, EntityRefresh refresh)
-        where TEntity : class;
 }

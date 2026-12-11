@@ -4,7 +4,6 @@ using System.Data.Common;
 using Torpor.Sessions.Associations;
 using Torpor.Sessions.Collections;
 using Torpor.Sessions.Loading;
-using Torpor.Sessions.Queries;
 using Torpor.Sql;
 using Torpor.Sql.Binding;
 using Torpor.Sql.Syntax;
@@ -360,7 +359,7 @@ internal abstract class EntityTracker<TEntity>
     /// </para>
     /// <para>
     /// It never stages: a call inside an explicit transaction joins its rows to the identity map as
-    /// read. The call that opened a staging set reads through <see cref="MaterializeStaged"/>
+    /// read. The call that opened a staging set reads through <see cref="MaterializeStaged{TColumns}(DbDataReader, TColumns, out bool)"/>
     /// instead, so the choice is the reading call's, never inferred from a set some other call
     /// opened (ADR-0006, Decision 9).
     /// </para>
@@ -381,15 +380,32 @@ internal abstract class EntityTracker<TEntity>
     /// </param>
     /// <returns>The tracked entity.</returns>
     /// <exception cref="InvalidOperationException">The row's key reads as null.</exception>
+    public TEntity Materialize<TColumns>(DbDataReader reader, TColumns columns, out bool added)
+        where TColumns : struct, IColumnMap =>
+        Materialize(reader, columns, EntityRefresh.None, out added);
+
+    /// <summary>
+    /// <see cref="Materialize{TColumns}(DbDataReader, TColumns, out bool)"/> for a query that
+    /// refreshes the entities it finds tracked (ADR-0023, Amendment 2): a tracked entity that is
+    /// loaded or marked for deletion takes the row as <paramref name="refresh"/> says; one that is
+    /// new, or being inserted, updated or deleted by a flush, is returned as it is.
+    /// </summary>
+    /// <param name="reader">The reader positioned on the row.</param>
+    /// <param name="columns">Where each shape column is in the result, resolved for its header.</param>
+    /// <param name="refresh">What a tracked row does to its entity.</param>
+    /// <param name="added"><see langword="true"/> when the row created a new entity.</param>
+    /// <returns>The tracked entity.</returns>
+    /// <exception cref="InvalidOperationException">The row's key reads as null.</exception>
     public abstract TEntity Materialize<TColumns>(
         DbDataReader reader,
         TColumns columns,
+        EntityRefresh refresh,
         out bool added
     )
         where TColumns : struct, IColumnMap;
 
     /// <summary>
-    /// <see cref="Materialize"/> for a row read with a lock (ADR-0020, Decision 5): a tracked row
+    /// <see cref="Materialize{TColumns}(DbDataReader, TColumns, out bool)"/> for a row read with a lock (ADR-0020, Decision 5): a tracked row
     /// returns the tracked instance, in any state and never overwritten, and tells when the instance
     /// is loaded with another version than the row's; a miss hydrates the row and tracks it as
     /// loaded. It never stages: a lock is read inside the user's transaction.
@@ -410,32 +426,7 @@ internal abstract class EntityTracker<TEntity>
         where TColumns : struct, IColumnMap;
 
     /// <summary>
-    /// <see cref="Materialize"/> (or <see cref="MaterializeStaged"/> when <paramref name="staged"/>)
-    /// for a query that refreshes the entities it finds tracked (ADR-0023, Amendment 2): a tracked
-    /// entity that is loaded or marked for deletion takes the row as <paramref name="refresh"/> says
-    /// and is returned; a new, inserting, updating or deleting one is returned as it is; a row no
-    /// entry tracks is hydrated and tracked, or staged, as without a refresh.
-    /// </summary>
-    /// <param name="reader">The reader positioned on the row.</param>
-    /// <param name="columns">Where each shape column is in the result, resolved for its header.</param>
-    /// <param name="refresh">What a tracked row does to its entity; never <see cref="EntityRefresh.None"/>.</param>
-    /// <param name="staged">Whether the reading call owns the open staging set.</param>
-    /// <param name="added"><see langword="true"/> when the row created a new entity.</param>
-    /// <returns>The tracked or staged entity.</returns>
-    /// <exception cref="InvalidOperationException">
-    /// The row's key reads as null, or <paramref name="staged"/> and no staging set is open.
-    /// </exception>
-    public abstract TEntity MaterializeRefreshing<TColumns>(
-        DbDataReader reader,
-        TColumns columns,
-        EntityRefresh refresh,
-        bool staged,
-        out bool added
-    )
-        where TColumns : struct, IColumnMap;
-
-    /// <summary>
-    /// <see cref="Materialize"/> for the call that opened the staging set (ADR-0006, Decision 9):
+    /// <see cref="Materialize{TColumns}(DbDataReader, TColumns, out bool)"/> for the call that opened the staging set (ADR-0006, Decision 9):
     /// a tracked row returns the tracked instance; otherwise the set is probed, so a duplicate row
     /// gives the staged instance; a new row is hydrated, the identity map is probed again, because
     /// a converter may have added the row's key while it hydrated, and only then is it staged.
@@ -451,16 +442,35 @@ internal abstract class EntityTracker<TEntity>
     /// No staging set is open, the row's key reads as null, or a converter added the row's key
     /// while it hydrated.
     /// </exception>
+    public TEntity MaterializeStaged<TColumns>(
+        DbDataReader reader,
+        TColumns columns,
+        out bool added
+    )
+        where TColumns : struct, IColumnMap =>
+        MaterializeStaged(reader, columns, EntityRefresh.None, out added);
+
+    /// <summary>
+    /// <see cref="MaterializeStaged{TColumns}(DbDataReader, TColumns, out bool)"/> that refreshes
+    /// the entities it finds tracked, as <see cref="Materialize{TColumns}(DbDataReader, TColumns, EntityRefresh, out bool)"/> does.
+    /// </summary>
+    /// <param name="reader">The reader positioned on the row.</param>
+    /// <param name="columns">Where each shape column is in the result, resolved for its header.</param>
+    /// <param name="refresh">What a tracked row does to its entity.</param>
+    /// <param name="added"><see langword="true"/> when the row staged a new entity.</param>
+    /// <returns>The tracked or staged entity.</returns>
+    /// <exception cref="InvalidOperationException">No staging set is open, or the row's key reads as null.</exception>
     public abstract TEntity MaterializeStaged<TColumns>(
         DbDataReader reader,
         TColumns columns,
+        EntityRefresh refresh,
         out bool added
     )
         where TColumns : struct, IColumnMap;
 
     /// <summary>
     /// Opens the staging set of one query call (ADR-0006, Decision 9): until it is published or
-    /// dropped, the opening call's <see cref="MaterializeStaged"/> stages the new entities instead
+    /// dropped, the opening call's <see cref="MaterializeStaged{TColumns}(DbDataReader, TColumns, out bool)"/> stages the new entities instead
     /// of tracking them, and <see cref="Add"/> of a staged key throws.
     /// </summary>
     /// <exception cref="InvalidOperationException">
@@ -809,6 +819,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
     public override TEntity Materialize<TColumns>(
         DbDataReader reader,
         TColumns columns,
+        EntityRefresh refresh,
         out bool added
     )
     {
@@ -817,6 +828,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
 
         if (_entries.TryFindIndex(id, out var index))
         {
+            RefreshTracked(index, reader, columns, refresh);
             added = false;
 
             return _entries.EntityAt(index);
@@ -854,6 +866,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
     public override TEntity MaterializeStaged<TColumns>(
         DbDataReader reader,
         TColumns columns,
+        EntityRefresh refresh,
         out bool added
     )
     {
@@ -866,46 +879,13 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
 
         if (_entries.TryFindIndex(id, out var index))
         {
+            RefreshTracked(index, reader, columns, refresh);
             added = false;
 
             return _entries.EntityAt(index);
         }
 
         return Stage(staged, reader, columns, id, out added);
-    }
-
-    public override TEntity MaterializeRefreshing<TColumns>(
-        DbDataReader reader,
-        TColumns columns,
-        EntityRefresh refresh,
-        bool staged,
-        out bool added
-    )
-    {
-        var staging = staged ? OpenSetForRows() : null;
-
-        _ownership.VerifyRow(reader, columns);
-        var id = TPersistence.ReadId(reader, columns) ?? throw NullKey();
-
-        if (_entries.TryFindIndex(id, out var index))
-        {
-            RefreshEntry(index, reader, columns, refresh);
-            added = false;
-
-            return _entries.EntityAt(index);
-        }
-
-        if (staging is { } open)
-        {
-            return Stage(open, reader, columns, id, out added);
-        }
-
-        var entity = Hydrated(reader, columns, id);
-
-        _entries.AddLoaded(id, entity, TPersistence.Capture(entity));
-        added = true;
-
-        return entity;
     }
 
     public override void OpenStaging() => (_staged ??= new()).Open();
@@ -1208,7 +1188,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
     /// A full refresh captures the snapshot again, so nothing is pending afterwards; a version
     /// refresh leaves the snapshot, whose own copy of the version dirty checking never compares.
     /// </summary>
-    private void RefreshEntry<TColumns>(
+    private void RefreshTracked<TColumns>(
         int index,
         DbDataReader reader,
         TColumns columns,
@@ -1216,19 +1196,25 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
     )
         where TColumns : struct, IColumnMap
     {
-        if (_entries.StateAt(index) is not (EntryState.Loaded or EntryState.Removed))
+        if (
+            refresh == EntityRefresh.None
+            || _entries.StateAt(index) is not (EntryState.Loaded or EntryState.Removed)
+        )
         {
             return;
         }
 
         var entity = _entries.EntityAt(index);
 
-        TPersistence.Refresh(entity, reader, columns, refresh);
-
-        if (refresh == EntityRefresh.Full)
+        if (refresh == EntityRefresh.Version)
         {
-            _entries.ReplaceSnapshot(index, TPersistence.Capture(entity));
+            TPersistence.RefreshVersion(entity, reader, columns);
+
+            return;
         }
+
+        TPersistence.Refresh(entity, reader, columns);
+        _entries.ReplaceSnapshot(index, TPersistence.Capture(entity));
     }
 
     /// <summary>Hydrates a row no entry tracks and tracks it as loaded.</summary>
@@ -1875,7 +1861,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
     }
 
     /// <summary>
-    /// The miss of <see cref="MaterializeStaged"/>: a duplicate row of the call gives the staged
+    /// The miss of <see cref="MaterializeStaged{TColumns}(DbDataReader, TColumns, EntityRefresh, out bool)"/>: a duplicate row of the call gives the staged
     /// instance; a new row is hydrated, then the identity map is probed again, because a converter
     /// may have added the row's key while it hydrated, and only then staged.
     /// </summary>
@@ -1907,11 +1893,6 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
 
         return entity;
     }
-
-    private StagedEntities<TEntity, TId, TSnapshot> OpenSetForRows() =>
-        _staged is { IsOpen: true } open
-            ? open
-            : throw new InvalidOperationException("No staging set is open for this query.");
 
     private StagedEntities<TEntity, TId, TSnapshot> OpenSet() =>
         _staged is { IsOpen: true } open

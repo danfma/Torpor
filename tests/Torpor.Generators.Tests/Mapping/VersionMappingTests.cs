@@ -147,20 +147,21 @@ public sealed class VersionMappingTests
         var ledger = Persistence(Mappings, "LedgerMapping");
         var plain = Persistence(Mappings, "PlainMapping");
 
-        await Assert.That(ledger).Contains("Refresh<TColumns>(");
+        var full = BodyOf(ledger, ".Refresh<TColumns>(");
+        var version = BodyOf(ledger, ".RefreshVersion<TColumns>(");
+
+        await Assert.That(full).DoesNotContain("Accessors.Id(entity)");
+        await Assert.That(full).Contains("Accessors.Name(entity) =");
+        await Assert.That(version).Contains("Accessors.Version(entity) =");
+        await Assert.That(version).DoesNotContain("Accessors.Name(entity)");
+
+        // No version: asking for one is an error, never a full refresh.
         await Assert
-            .That(ledger)
-            .Contains("if (refresh == global::Torpor.Sessions.Queries.EntityRefresh.Version)");
-        await Assert.That(ledger).Contains("RefreshVersion(entity, reader, columns);");
-        await Assert.That(ledger).Contains("private static void RefreshVersion<TColumns>(");
-
-        var refresh = BodyOf(ledger, ".Refresh<TColumns>(");
-
-        await Assert.That(refresh).DoesNotContain("Accessors.Id(entity)");
-        await Assert.That(refresh).Contains("Accessors.Name(entity) =");
-
-        await Assert.That(plain).Contains("Refresh<TColumns>(");
-        await Assert.That(plain).DoesNotContain("RefreshVersion");
+            .That(BodyOf(plain, ".RefreshVersion<TColumns>("))
+            .Contains("throw new global::System.InvalidOperationException(");
+        await Assert
+            .That(BodyOf(plain, ".Refresh<TColumns>("))
+            .Contains("Accessors.Name(entity) =");
     }
 
     [Test]

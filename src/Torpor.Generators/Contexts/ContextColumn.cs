@@ -12,9 +12,9 @@ internal sealed record ContextColumn(
     string Name,
     string ValueType,
     bool IsComparable,
-    int Ordinal = 0,
-    string? ComponentMember = null,
-    string? ComponentField = null
+    int Ordinal,
+    string? ComponentMember,
+    string? ComponentField
 )
 {
     private const string GlobalPrefix = "global::";

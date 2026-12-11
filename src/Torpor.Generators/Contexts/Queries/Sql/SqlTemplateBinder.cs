@@ -114,6 +114,10 @@ internal sealed class SqlTemplateBinder
                 stray,
                 "'}' closes no placeholder; write '}}' for a literal brace"
             ),
+            SqlUnclosedRegion region => Malformed(
+                region,
+                $"the {region.What} that starts here is never closed"
+            ),
             SqlUnclosedPlaceholder unclosed => Malformed(
                 unclosed,
                 PlaceholderReader.MalformedMessage(unclosed.Text)
@@ -218,6 +222,8 @@ internal sealed class SqlTemplateBinder
         string? alias
     )
     {
+        // Both spellings name one column: criteria names are unique (TORP0040) and so are the paths,
+        // which join a component member and its field.
         var column = entity.Columns.FirstOrDefault(candidate =>
             candidate.Path == path || candidate.Name == path
         );

@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using Ordering.Domain.Customers;
 using Ordering.Domain.Orders;
 using Torpor.Samples.Tests.Labels;
+using Torpor.Samples.Tests.Ledgers;
 using Torpor.Samples.Tests.Orders;
 using Torpor.Sessions;
 using Torpor.Sessions.Queries;
@@ -418,6 +419,104 @@ public sealed class NativeSqlRefreshTests
                     .UniqueResult(api)
             )
             .Throws<NonUniqueResultException>();
+    }
+
+    /// <summary>
+    /// A refresh is applied as each row is read, not when the call ends: a later row that fails
+    /// leaves the earlier refresh applied (the database did return that row, so the instance is
+    /// right; what a full refresh discards cannot come back). Documented on <see cref="EntityRefresh"/>.
+    /// </summary>
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ARefreshAlreadyAppliedStaysWhenALaterRowOfTheCallFails(SessionApi api)
+    {
+        var scenario = new SessionScenario();
+        await using var session = scenario.Factory.OpenSession();
+        session.FlushMode = FlushMode.Manual;
+
+        var loaded = await Load(scenario, session, api, notes: "stored");
+
+        loaded.Annotate("pending");
+        scenario.Database.ReturnsRows(
+            Row(First, "native", version: 4),
+            [Values(Second, "two", version: 0)]
+        );
+
+        await Assert
+            .That(async () =>
+                await session
+                    .CreateSQLQuery($"SELECT * FROM orders")
+                    .AddEntity<Order>(EntityRefresh.Full)
+                    .UniqueResult(api)
+            )
+            .Throws<NonUniqueResultException>();
+
+        await Assert.That(loaded.Notes).IsEqualTo("native");
+        await Assert.That(loaded.Version).IsEqualTo(4);
+    }
+
+    /// <summary>The same refresh inside a user transaction, where new rows are not staged.</summary>
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ARefreshInsideAUserTransactionTakesTheRowAsWell(SessionApi api)
+    {
+        var scenario = new SessionScenario();
+        await using var session = scenario.Factory.OpenSession();
+        var transaction = await session.Begin(api);
+
+        var loaded = await Load(scenario, session, api, notes: "stored");
+
+        scenario.Database.ReturnsRows(
+            Row(First, "native", version: 4),
+            [Values(Second, "inserted", version: 0)]
+        );
+
+        var orders = await session
+            .CreateSQLQuery($"SELECT * FROM orders")
+            .AddEntity<Order>(EntityRefresh.Full)
+            .List(api);
+
+        await Assert.That(orders[0]).IsSameReferenceAs(loaded);
+        await Assert.That(loaded.Notes).IsEqualTo("native");
+
+        await Assert
+            .That(await session.Get<Order, OrderId>(api, OrderId.From(Second)))
+            .IsSameReferenceAs(orders[1]);
+
+        await transaction.Close(api);
+    }
+
+    /// <summary>The row's tenant is verified before anything is written: a foreign row refreshes nothing.</summary>
+    [Test]
+    public async Task ARowOfAnotherTenantRefreshesNothing()
+    {
+        var scenario = LedgerScenario.OpenTenant();
+        var tenant = Guid.Parse("11111111-1111-1111-1111-111111111111");
+        var foreign = Guid.Parse("22222222-2222-2222-2222-222222222222");
+        var id = LedgerScenario.LedgerId;
+
+        await using var session = scenario.Factory.OpenSession(
+            Torpor.Sessions.MultiTenancy.TenantIdentifier.From(tenant)
+        );
+
+        scenario.Database.ReturnsRow([("id", id), ("tenant_id", tenant)]);
+
+        var loaded = session.Get<TenantLedger, Guid>(id)!;
+
+        scenario.Database.ReturnsRow([("id", id), ("tenant_id", foreign)]);
+
+        await Assert
+            .That(() =>
+                session
+                    .CreateSQLQuery($"SELECT * FROM tenant_ledgers")
+                    .AddEntity<TenantLedger>(EntityRefresh.Full)
+                    .UniqueResult()
+            )
+            .Throws<TenantMismatchException>();
+
+        await Assert.That(loaded.Tenant).IsEqualTo(tenant);
     }
 
     private static async Task<Order> Load(
