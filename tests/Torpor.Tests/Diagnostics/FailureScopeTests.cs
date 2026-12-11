@@ -109,6 +109,37 @@ public sealed class FailureScopeTests
     }
 
     [Test]
+    public async Task ACancelledBatchIsLoggedAtDebugWithItsSizeAndStatements()
+    {
+        var log = new CapturedLog();
+        var notes = new ObservedNotes(
+            new SessionDiagnostics { LoggerFactory = log },
+            batches: true
+        );
+
+        notes.Driver.ExecuteFailure = static () => new OperationCanceledException();
+
+        using var session = notes.Factory.OpenSession();
+
+        session.Add(new Note(1, "one"));
+        session.Add(new Note(2, "two"));
+
+        await Assert
+            .That(async () => await session.FlushAsync())
+            .Throws<OperationCanceledException>();
+
+        var entry = log.Entries.Single();
+
+        await Assert.That(entry.Level).IsEqualTo(LogLevel.Debug);
+        await Assert.That(entry.EventId.Id).IsEqualTo(TorporDiagnostics.BatchCanceledEventId);
+        await Assert.That(entry.Fields["BatchSize"]).IsEqualTo(2);
+        await Assert
+            .That((string)entry.Fields["Statements"]!)
+            .StartsWith("[$1=?, $2=?, $3=?] INSERT");
+        await Assert.That(entry.Message).DoesNotContain("[]");
+    }
+
+    [Test]
     [Arguments(false)]
     [Arguments(true)]
     public async Task ADriverFailureWithASqlStateReportsItAndKeepsTheMessageOffTheSpanUnlessOptedIn(

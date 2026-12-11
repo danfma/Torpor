@@ -19,13 +19,16 @@ namespace Torpor.Diagnostics;
 /// Every public member is total: an observer never changes a statement's outcome (ADR-0028,
 /// Decision 4). What reaches code Torpor does not own (a logger, an activity listener, an
 /// instrument's listener, the driver's parameters and counts) is guarded where it is called and
-/// ignored when it throws. Each member also has a last catch for Torpor's own code, which reports a
-/// bug through <see cref="Debug.Fail(string)"/> in a Debug build and is ignored in a Release one.
+/// ignored when it throws. Each member also has a last catch for Torpor's own code, which counts the
+/// bug (<see cref="OwnFailures"/>) and writes it to the debug output, never failing the statement.
 /// </remarks>
 internal sealed class SessionObservation
 {
     private static long _lastSession;
     private static long _lastTransaction;
+    private static int _ownFailures;
+
+    private const string ParametersUnavailable = "<parameters unavailable>";
 
     private readonly StatementObserver _observer;
 
@@ -229,7 +232,7 @@ internal sealed class SessionObservation
             }
 
             var transaction = TransactionId(inTransaction);
-            var parameters = ParametersOf(command.Parameters);
+            var parameters = ParametersOf(command);
             var text = TextOf(command);
 
             if (canceled)
@@ -292,12 +295,12 @@ internal sealed class SessionObservation
             if (canceled)
             {
                 Quietly(() =>
-                    StatementLog.StatementCanceled(
+                    StatementLog.BatchCanceled(
                         _observer.Logger!,
                         failure,
+                        count,
                         SessionId,
                         transaction,
-                        "",
                         statements
                     )
                 );
@@ -442,7 +445,7 @@ internal sealed class SessionObservation
         var operation = command is not null
             ? SqlOperation.Of(TextOf(command))
             : OperationOf(batch!);
-        var database = DatabaseOf(command is not null ? command.Connection : batch!.Connection);
+        var database = command is not null ? DatabaseOf(command) : DatabaseOf(batch!);
         var tags = new List<KeyValuePair<string, object?>>(4)
         {
             new("db.system.name", _observer.SystemName),
@@ -544,7 +547,7 @@ internal sealed class SessionObservation
 
         // Computed before the call: the generated method checks the level again, so only the call is guarded.
         var transaction = TransactionId(inTransaction);
-        var parameters = ParametersOf(command.Parameters);
+        var parameters = ParametersOf(command);
         var text = TextOf(command);
 
         Quietly(() =>
@@ -576,7 +579,7 @@ internal sealed class SessionObservation
 
         // Computed before the call, as in LogStatement.
         var transaction = TransactionId(inTransaction);
-        var parameters = ParametersOf(command.Parameters);
+        var parameters = ParametersOf(command);
         var text = TextOf(command);
 
         Quietly(() =>
@@ -642,25 +645,32 @@ internal sealed class SessionObservation
             return;
         }
 
-        if (failure is DbException { SqlState: { Length: > 0 } state })
+        try
         {
-            activity.SetTag("db.response.status_code", state);
-            activity.SetTag("error.type", state);
-        }
-        else
-        {
-            activity.SetTag("error.type", failure.GetType().FullName);
-        }
+            var state = SqlStateOf(failure);
 
-        if (failure is not OperationCanceledException)
-        {
-            activity.SetStatus(
-                ActivityStatusCode.Error,
-                _observer.Diagnostics.TraceStatementText ? failure.Message : null
-            );
-        }
+            if (state is not null)
+            {
+                activity.SetTag("db.response.status_code", state);
+                activity.SetTag("error.type", state);
+            }
+            else
+            {
+                activity.SetTag("error.type", failure.GetType().FullName);
+            }
 
-        Stop(activity);
+            if (failure is not OperationCanceledException)
+            {
+                activity.SetStatus(
+                    ActivityStatusCode.Error,
+                    _observer.Diagnostics.TraceStatementText ? MessageOf(failure) : null
+                );
+            }
+        }
+        finally
+        {
+            Stop(activity);
+        }
     }
 
     private string Statements(DbBatch batch)
@@ -678,7 +688,7 @@ internal sealed class SessionObservation
             var command = CommandAt(batch, index);
 
             text.Append('[')
-                .Append(command is null ? "" : ParametersOf(command.Parameters))
+                .Append(command is null ? "" : ParametersOf(command))
                 .Append("] ")
                 .Append(command is null ? "" : TextOf(command));
         }
@@ -689,19 +699,59 @@ internal sealed class SessionObservation
     // What follows reads the driver's objects or calls a listener: guarded, because a failure there
     // is not Torpor's bug and must not change the statement's outcome.
 
-    private string ParametersOf(DbParameterCollection parameters)
+    private string ParametersOf(DbCommand command)
     {
         try
         {
             return ParameterText.Of(
-                parameters,
+                command.Parameters,
                 _observer.Placeholders,
                 _observer.Diagnostics.LogParameterValues
             );
         }
         catch (Exception)
         {
-            return "<parameters unavailable>";
+            return ParametersUnavailable;
+        }
+    }
+
+    private string ParametersOf(DbBatchCommand command)
+    {
+        try
+        {
+            return ParameterText.Of(
+                command.Parameters,
+                _observer.Placeholders,
+                _observer.Diagnostics.LogParameterValues
+            );
+        }
+        catch (Exception)
+        {
+            return ParametersUnavailable;
+        }
+    }
+
+    private static string? SqlStateOf(Exception failure)
+    {
+        try
+        {
+            return failure is DbException { SqlState: { Length: > 0 } state } ? state : null;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    private static string? MessageOf(Exception failure)
+    {
+        try
+        {
+            return failure.Message;
+        }
+        catch (Exception)
+        {
+            return null;
         }
     }
 
@@ -729,11 +779,23 @@ internal sealed class SessionObservation
         }
     }
 
-    private static string? DatabaseOf(DbConnection? connection)
+    private static string? DatabaseOf(DbCommand command)
     {
         try
         {
-            return connection?.Database;
+            return command.Connection?.Database;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    private static string? DatabaseOf(DbBatch batch)
+    {
+        try
+        {
+            return batch.Connection?.Database;
         }
         catch (Exception)
         {
@@ -888,7 +950,20 @@ internal sealed class SessionObservation
         }
     }
 
-    /// <summary>Reports a bug in Torpor's own observation code; ignored in a Release build.</summary>
-    private static void Bug(Exception failure) =>
-        Debug.Fail($"Statement observation failed in Torpor's own code: {failure}");
+    /// <summary>
+    /// Gets the failures of Torpor's own observation code swallowed since the process started: a
+    /// bug, never a logger's or a listener's failure. The tests assert it stays 0.
+    /// </summary>
+    public static int OwnFailures => Volatile.Read(ref _ownFailures);
+
+    /// <summary>
+    /// Reports a bug in Torpor's own observation code without failing the statement: counted for the
+    /// tests and written to the debug output (<see cref="Debug.Fail(string)"/> would end a process
+    /// without a debugger).
+    /// </summary>
+    private static void Bug(Exception failure)
+    {
+        Interlocked.Increment(ref _ownFailures);
+        Debug.WriteLine($"Statement observation failed in Torpor's own code: {failure}");
+    }
 }

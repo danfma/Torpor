@@ -691,7 +691,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
 
         if (affected == 0)
         {
-            throw TorporTelemetry.Raised(StaleAt(write.Index));
+            throw TorporTelemetry.Raised(StaleAt(write.Index), typeof(TEntity));
         }
     }
 
@@ -804,7 +804,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
         }
 
         return IsStaleRow(index, reader, columns)
-            ? throw TorporTelemetry.Raised(StaleAt(index))
+            ? throw TorporTelemetry.Raised(StaleAt(index), typeof(TEntity))
             : Tracked(index);
     }
 
@@ -866,7 +866,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
 
         if (outcome.Returned is not { } version)
         {
-            throw TorporTelemetry.Raised(StaleAt(index));
+            throw TorporTelemetry.Raised(StaleAt(index), typeof(TEntity));
         }
 
         TPersistence.AcceptGeneratedVersion(entity, version);

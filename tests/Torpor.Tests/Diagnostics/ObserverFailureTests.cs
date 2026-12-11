@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.Linq;
 using System.Threading.Tasks;
 using Torpor.Diagnostics;
 using Torpor.Sessions;
@@ -81,6 +82,28 @@ public sealed class ObserverFailureTests
     }
 
     [Test]
+    public async Task ADriverExceptionWhoseSqlStateAndMessageThrowStillEndsTheActivity()
+    {
+        using var capture = new ActivityCapture();
+        var notes = new ObservedNotes(new SessionDiagnostics { TraceStatementText = true });
+
+        notes.Driver.ReaderFor = _ => throw new HostileDbException();
+
+        using var session = notes.Factory.OpenSession();
+
+        await Assert.That(() => session.Get<Note, int>(1)).Throws<HostileDbException>();
+
+        var statement = capture.Statements.Single();
+
+        await Assert.That(statement.Status).IsEqualTo(ActivityStatusCode.Error);
+        await Assert
+            .That(statement.GetTagItem("error.type"))
+            .IsEqualTo(typeof(HostileDbException).FullName);
+        await Assert.That(Activity.Current).IsSameReferenceAs(capture.Root);
+        await Assert.That(SessionObservation.OwnFailures).IsEqualTo(0);
+    }
+
+    [Test]
     public async Task AnActivityListenerThatThrowsChangesNoOutcomeAndLeavesNoActivityCurrent()
     {
         using var root = new Activity("throwing-listener-root").Start();
@@ -123,5 +146,14 @@ public sealed class ObserverFailureTests
 
         await Assert.That(session.State).IsEqualTo(SessionState.Open);
         await Assert.That(Activity.Current).IsSameReferenceAs(root);
+        await Assert.That(SessionObservation.OwnFailures).IsEqualTo(0);
+    }
+
+    /// <summary>A driver exception whose properties throw, as a broken driver's might.</summary>
+    private sealed class HostileDbException() : System.Data.Common.DbException("hostile")
+    {
+        public override string SqlState => throw new InvalidOperationException("SqlState failed.");
+
+        public override string Message => throw new InvalidOperationException("Message failed.");
     }
 }

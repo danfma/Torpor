@@ -23,9 +23,10 @@ public sealed class PublicDiagnosticsContractTests
             TorporDiagnostics.BatchStatementExecutedEventId,
             TorporDiagnostics.BatchFailedEventId,
             TorporDiagnostics.StatementCanceledEventId,
+            TorporDiagnostics.BatchCanceledEventId,
         ];
 
-        await Assert.That(string.Join(",", eventIds)).IsEqualTo("1001,1002,1003,1004,1005");
+        await Assert.That(string.Join(",", eventIds)).IsEqualTo("1001,1002,1003,1004,1005,1006");
         await Assert.That(TorporDiagnostics.StatementActivityName).IsEqualTo("torpor.statement");
         await Assert.That(TorporDiagnostics.FlushActivityName).IsEqualTo("torpor.flush");
         await Assert

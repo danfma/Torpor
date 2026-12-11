@@ -70,7 +70,7 @@ internal struct VersionCheckedRows<TEntity> : IEntityRows<TEntity>
     {
         if (_stale is { } stale)
         {
-            throw TorporTelemetry.Raised(stale);
+            throw TorporTelemetry.Raised(stale, stale.EntityType);
         }
     }
 }

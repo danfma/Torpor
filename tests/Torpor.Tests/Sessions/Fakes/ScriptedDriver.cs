@@ -40,6 +40,9 @@ internal sealed class ScriptedDriver
     /// <summary>Gets or sets a value indicating whether every execution throws.</summary>
     public bool FailsExecute { get; set; }
 
+    /// <summary>Gets or sets what every execution throws instead of the injected failure, when set.</summary>
+    public Func<Exception>? ExecuteFailure { get; set; }
+
     /// <summary>Gets or sets the number of executions that succeed before every later one throws; -1 for none.</summary>
     public int FailsExecuteAfter { get; set; } = -1;
 
@@ -139,6 +142,11 @@ internal sealed class ScriptedDriver
 
     public void Execute(bool inTransaction)
     {
+        if (ExecuteFailure is { } failure)
+        {
+            throw failure();
+        }
+
         if (FailsExecute || (FailsExecuteAfter >= 0 && _executions >= FailsExecuteAfter))
         {
             throw Failure("execute");

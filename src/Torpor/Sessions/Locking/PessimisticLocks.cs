@@ -296,7 +296,7 @@ internal readonly struct PessimisticLocks
     {
         Rule.FailTransaction();
 
-        return TorporTelemetry.Raised(tracker.StaleAt(index));
+        return TorporTelemetry.Raised(tracker.StaleAt(index), typeof(TEntity));
     }
 
     /// <summary>

@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
-using Torpor.Sessions;
 
 namespace Torpor.Diagnostics;
 
@@ -52,11 +51,15 @@ internal static class TorporTelemetry
 
     /// <summary>
     /// Counts a stale-object failure Torpor is about to throw, when a listener is attached. Every
-    /// throw site calls it, so the counter sees each failure raised, never one only created.
+    /// throw site calls it, so the counter sees each failure raised, never one only created. It takes
+    /// the exception generically and the entity type apart, so diagnostics depend on no session type.
     /// </summary>
+    /// <typeparam name="TFailure">The failure's type.</typeparam>
     /// <param name="failure">The failure to throw.</param>
+    /// <param name="entityType">The entity whose row was stale.</param>
     /// <returns><paramref name="failure"/>, for <c>throw TorporTelemetry.Raised(...)</c>.</returns>
-    public static StaleObjectStateException Raised(StaleObjectStateException failure)
+    public static TFailure Raised<TFailure>(TFailure failure, Type entityType)
+        where TFailure : Exception
     {
         if (!StaleObjectFailures.Enabled)
         {
@@ -67,7 +70,7 @@ internal static class TorporTelemetry
         {
             StaleObjectFailures.Add(
                 1,
-                new KeyValuePair<string, object?>("torpor.entity.type", failure.EntityType.FullName)
+                new KeyValuePair<string, object?>("torpor.entity.type", entityType.FullName)
             );
         }
         catch (Exception)

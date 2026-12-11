@@ -102,6 +102,66 @@ public sealed class FlushMetricsTests
             .IsEquivalentTo(new long[] { 1 });
     }
 
+    [Test]
+    public async Task AStaleLockOfALoadedEntityIsCounted()
+    {
+        using var meter = new MeasurementCapture();
+        var notes = new ObservedNotes();
+
+        notes.ReturnsNote(1, "text");
+
+        using var session = notes.Factory.OpenSession();
+        using var transaction = session.BeginTransaction();
+
+        var note = session.Get<Note, int>(1)!;
+
+        // The verification under the lock finds no row with the loaded version.
+        notes.Driver.ReaderFor = _ => NoRow();
+
+        await Assert
+            .That(() => session.Lock(note, LockMode.Upgrade))
+            .Throws<StaleObjectStateException>();
+
+        await Assert
+            .That(meter.Tagged(TorporDiagnostics.StaleObjectFailuresInstrument).Count)
+            .IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task AStaleRowOfALockedCriteriaIsCounted()
+    {
+        using var meter = new MeasurementCapture();
+        var notes = new ObservedNotes();
+
+        notes.ReturnsNote(1, "text", version: 0);
+
+        using var session = notes.Factory.OpenSession();
+        using var transaction = session.BeginTransaction();
+
+        _ = session.Get<Note, int>(1);
+
+        // The locked read returns the tracked row with another version.
+        notes.ReturnsNote(1, "text", version: 5);
+
+        await Assert
+            .That(() => session.Query<Note>().SetLockMode(LockMode.Upgrade).List())
+            .Throws<StaleObjectStateException>();
+
+        var stale = meter.Tagged(TorporDiagnostics.StaleObjectFailuresInstrument);
+
+        await Assert.That(stale.Count).IsEqualTo(1);
+        await Assert.That(stale[0].EntityType).IsEqualTo(typeof(Note).FullName);
+    }
+
+    private static System.Data.DataTableReader NoRow()
+    {
+        var table = new System.Data.DataTable();
+
+        table.Columns.Add("id", typeof(int));
+
+        return table.CreateDataReader();
+    }
+
     private sealed class MeasurementCapture : IDisposable
     {
         private readonly MeterListener _listener = new();

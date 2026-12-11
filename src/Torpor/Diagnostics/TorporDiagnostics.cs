@@ -28,10 +28,16 @@ public static class TorporDiagnostics
     public const int BatchFailedEventId = 1004;
 
     /// <summary>
-    /// The id of the event of a statement or batch whose execution was cancelled (an
+    /// The id of the event of a statement whose execution was cancelled (an
     /// <see cref="System.OperationCanceledException"/>), at <c>Debug</c>.
     /// </summary>
     public const int StatementCanceledEventId = 1005;
+
+    /// <summary>
+    /// The id of the event of a batch whose execution was cancelled (an
+    /// <see cref="System.OperationCanceledException"/>), at <c>Debug</c>.
+    /// </summary>
+    public const int BatchCanceledEventId = 1006;
 
     /// <summary>The operation name of a statement's activity.</summary>
     public const string StatementActivityName = "torpor.statement";

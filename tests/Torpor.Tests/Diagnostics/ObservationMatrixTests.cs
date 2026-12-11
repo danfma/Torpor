@@ -88,6 +88,7 @@ public sealed class ObservationMatrixTests
         await Assert.That(entries.Length).IsEqualTo(shape.LogLines);
         await Assert.That(entries.All(entry => entry.Level == LogLevel.Debug)).IsTrue();
         await Assert.That(entries.All(entry => entry.EventId.Id == shape.EventId)).IsTrue();
+        await Assert.That(SessionObservation.OwnFailures).IsEqualTo(0);
     }
 
     [Test]
@@ -142,6 +143,7 @@ public sealed class ObservationMatrixTests
         await Assert.That(failed[0].Exception).IsSameReferenceAs(failure);
         await Assert.That(statement.Status).IsEqualTo(System.Diagnostics.ActivityStatusCode.Error);
         await Assert.That(statement.StatusDescription).IsNull();
+        await Assert.That(SessionObservation.OwnFailures).IsEqualTo(0);
     }
 
     public static ObservedSite[] Sites() => Enum.GetValues<ObservedSite>();
