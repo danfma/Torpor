@@ -53,7 +53,10 @@ or disposes them, and the application flushes before its commit. See spec §4.2.
 
 ## Documentation
 
-See the [architectural specification](https://github.com/danfma/Torpor/blob/main/docs/specification.md).
+The [user guide](https://github.com/danfma/Torpor/blob/main/docs/guide/README.md) shows how to set
+Torpor up and use it, task by task, with code from the tested sample. See the
+[architectural specification](https://github.com/danfma/Torpor/blob/main/docs/specification.md) for
+the design and the [ADRs](https://github.com/danfma/Torpor/tree/main/docs/adr) for the decisions.
 
 ## Contributing
 
