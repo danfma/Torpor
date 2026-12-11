@@ -40,7 +40,10 @@ CREATE TABLE IF NOT EXISTS order_notes (
 ```
 
 - The tenant is a `Guid`, or a value object converted to one (TORP0041).
-- `Add` fills an unset tenant with the session's and refuses another one. The domain never sets it.
+- `Add` fills an unset tenant with the session's and refuses another one with
+  `TenantMismatchException`. `Add` and `Delete` of a tracked entity throw it too when its tenant was
+  cleared or changed, or when a loaded reference of it points into another tenant. The domain never
+  sets the tenant.
 - Every generated read (`Get`, criteria, lazy loads, cascades) adds `tenant_id = <session's tenant>`,
   and checks every returned row. Every update and delete binds the tenant, and a row of another
   tenant affects nothing (`StaleObjectStateException`).
@@ -196,6 +199,9 @@ var pool = NpgsqlTenantSchema.CreateDataSource(connectionString, schema);
 
 - The schema is verified on the route's first physical connection (it exists, the role may use it).
   Creating schemas and tables stays with the application.
+- `CreateDataSource` refuses a connection string with `No Reset On Close=true`: Npgsql resets a
+  pooled connection's search path only when it resets the connection, so one session's native
+  `SET search_path` would reach the next.
 - A table mapped with `Schema("...")` is qualified, so it bypasses the route's search path: every
   tenant shares it.
 - A tenant without a route is refused when its session opens. No connection is opened for a tenant

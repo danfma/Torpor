@@ -147,7 +147,13 @@ Property(dossier => dossier.Frame).AsJsonb(DocumentsJsonContext.Default.Geometry
 - A JSON property the type does not declare is dropped when the document is written back. Keep
   such properties with `[JsonExtensionData]`.
 - No `EnableDynamicJson` is needed on the data source.
-- There is no criteria descriptor for a document; query inside it with native SQL. A document in a
+- A type the driver or Torpor already binds as a value cannot be a document: a provider type
+  (`string`, `Guid`, `byte[]`...), `object`, an enum, or an array or collection of a provider type
+  or of its nullable (`string[]`, `List<int>`, `int?[]`). Neither can an identifier, a tenant or a
+  component field, nor a member that also has `ConvertedBy` or an enum storage. Each is TORP0120.
+  A reference or a version cannot be one either: `ManyToOne` and `Version` have no `AsJsonb`.
+- There is no criteria descriptor for a document; querying inside documents is deferred
+  ([#106](https://github.com/danfma/torpor/issues/106)). Use native SQL meanwhile. A document in a
   hole is bound as `jsonb`:
 
 ```csharp
@@ -164,7 +170,8 @@ var matches = await session
 A many-to-one association is a field of a `Reference<T, TId>` struct that **the domain declares
 itself**, so the domain references nothing of Torpor
 ([ADR-0022](../adr/0022-explicit-reference-state.md)). [references.md](../references.md) publishes
-the type (about 60 lines); copy it into the domain's kernel, as the sample does in
+the type: five small files (`Reference.cs`, `Loaded.cs`, `Unloaded.cs`, `IIdentified.cs` and, on
+net10.0, `UnionPolyfill.cs`), about 150 lines with comments; copy them into the domain's kernel, as the sample does in
 `samples/Ordering/Ordering.Domain/Kernel`.
 
 The mapping assembly names the type once:
@@ -182,11 +189,13 @@ The entity holds the reference in a field:
 // Default: no customer. Torpor writes the key when it loads the order, and the loaded customer on request.
 private Reference<Customer, CustomerId> _customer;
 
+// ...
 public Reference<Customer, CustomerId> Customer => _customer;
 
 /// <summary>Gets the customer's id without loading the customer; null while no customer is set.</summary>
 public CustomerId? CustomerId => _customer.HasValue ? _customer.Key : null;
 
+// ...
 public void PlaceFor(Customer customer) => _customer = customer;
 
 /// <summary>Points at a customer by key alone, as a caller that has not loaded it does.</summary>

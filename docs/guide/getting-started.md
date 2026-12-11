@@ -56,6 +56,10 @@ generated `[UnsafeAccessor]` methods, so business rules in setters do not run on
 ([ADR-0001](../adr/0001-aot-member-access.md)). It needs a private parameterless constructor with
 no side effects.
 
+`IIdentified<TId>` is not Torpor's: it is an interface of the domain's own kernel, which its
+`Reference<T, TId>` uses to read a loaded target's key ([references.md](../references.md),
+[mapping](mapping.md#many-to-one-references)).
+
 ```csharp
 // samples/Ordering/Ordering.Domain/Customers/Customer.cs
 public sealed class Customer : IIdentified<CustomerId>
@@ -154,6 +158,8 @@ await using var dataSource = new NpgsqlSlimDataSourceBuilder(connectionString)
   `Fetch` or `Initialize` over several owners: those loads bind their keys as one array
   parameter. Without it a load of two or more keys throws `InvalidOperationException` naming the
   array.
+  It is also needed to bind an array in a native SQL hole or a `[Sql]` parameter
+  (`= ANY(:ids)`).
 - `EnableTransportSecurity()` for TLS, `EnableIntegratedSecurity()` for GSS or SSPI.
 - A `jsonb` column needs nothing more: Torpor serializes documents itself
   ([ADR-0027](../adr/0027-jsonb-columns.md)).
@@ -223,7 +229,9 @@ The sample registers an `ITenantResolver` because one of its mappings is tenant-
 ([multi-tenancy](multi-tenancy.md)); an application without tenants leaves it out. The registration
 is explicit, with no assembly scanning, so it stays AOT-safe.
 
-A scoped service receives the scope's session and uses it:
+A scoped service receives the scope's session and uses it. (`Expect` and `Report` are the
+sample's own helpers: `Expect.Found` returns a value or fails when it is null, `Expect.That`
+fails when a condition is false, `Report.Write` prints a step.)
 
 ```csharp
 // samples/Ordering/Ordering.App/OrderWalkthrough.cs

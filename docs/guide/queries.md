@@ -62,17 +62,30 @@ private ICriteria<Order> Drafts(OrderId[] ids) =>
   (`OrderColumns.TotalAmount`, `OrderColumns.TotalCurrency`), a reference's key is a column
   (`OrderColumns.CustomerId`), and a value object compares with its own type through its
   converter.
-- `Where` calls are joined by `AND`. `Restrictions.And`, `Or` and `Not` combine criteria:
+- `Where` calls are joined by `AND`. `Restrictions.And`, `Or` and `Not` combine criteria. A test
+  lists one of each kind of criterion:
 
   ```csharp
   // tests/Torpor.Npgsql.Scenarios/CriteriaScenarios.cs
-  Restrictions.And(
-      Restrictions.Or(
-          OrderColumns.TotalAmount.Eq(10m),
-          OrderColumns.TotalAmount.Eq(30m)
-      ),
-      Restrictions.Not(OrderColumns.Status.Eq(OrderStatus.Placed))
-  )
+  var predicates = (Criterion<Order>[])
+      [
+          OrderColumns.TotalAmount.Eq(20m),
+          // ...
+          OrderColumns.Notes.IsNull(),
+          OrderColumns.Notes.IsNotNull(),
+          OrderColumns.Notes.Like("%frag%"),
+          OrderColumns.Number.Like("CRITERIA-%"),
+          OrderColumns.Id.In(),
+          OrderColumns.CustomerId.IsNull(),
+          OrderColumns.TotalCurrency.Eq(CurrencyCode.From("BRL")),
+          Restrictions.And(
+              Restrictions.Or(
+                  OrderColumns.TotalAmount.Eq(10m),
+                  OrderColumns.TotalAmount.Eq(30m)
+              ),
+              Restrictions.Not(OrderColumns.Status.Eq(OrderStatus.Placed))
+          ),
+      ];
   ```
 
 - `ListAsync` returns the rows, `UniqueResultAsync` zero or one entity (two throw
@@ -200,6 +213,7 @@ public partial ValueTask<OrderSummary?> SummaryOf(
     CancellationToken cancellationToken = default
 );
 
+// ...
 [Sql("SELECT {o.*} FROM {Order o} WHERE {o.Id} = :id")]
 public partial ValueTask<Order?> FindNative(
     OrderId id,
@@ -225,16 +239,36 @@ public partial ValueTask<Order?> FindNative(
 - The return type decides the result: a mapped entity is tracked (as `AddEntity`), a class is a
   DTO filled by column name, a scalar is one column, `ValueTask` discards the count.
 
-A test context shows writes, locks and scalars:
+A test context shows an insert that ignores a conflict, a claim that skips locked rows, a delete
+that returns what it deleted, an array parameter and a scalar:
 
 ```csharp
 // tests/Torpor.Npgsql.Scenarios/SqlQueries/WorkQueue.cs (a test context)
+/// <summary>Opens an item unless the queue has an open one of that title: the xmin of the new row (as a number, since <c>uint?</c> is outside the core's nullable set), or <see langword="null"/>.</summary>
+[Sql(
+    "INSERT INTO {WorkItem} ({WorkItem.Id}, {WorkItem.Queue}, {WorkItem.Title}, {WorkItem.State}) VALUES (:id, :queue, :title, 'open') ON CONFLICT ({WorkItem.Queue}, {WorkItem.Title}) WHERE {WorkItem.State} = 'open' DO NOTHING RETURNING xmin::text::bigint"
+)]
+public partial ValueTask<long?> OpenOnce(
+    Guid id,
+    string queue,
+    string title,
+    CancellationToken cancellationToken = default
+);
+
+// ...
 /// <summary>Claims up to <c>count</c> open items, skipping the rows another transaction holds.</summary>
 [Sql(
     "SELECT {w.*} FROM {WorkItem w} WHERE {w.Queue} = :queue AND {w.State} = 'open' ORDER BY {w.Title} LIMIT :count FOR UPDATE OF w SKIP LOCKED"
 )]
 public partial ValueTask<IList<WorkItem>> Claim(string queue, int count);
 
+/// <summary>Deletes up to <c>count</c> done items and returns their identifiers.</summary>
+[Sql(
+    "DELETE FROM {WorkItem} WHERE {WorkItem.Id} IN (SELECT {WorkItem.Id} FROM {WorkItem} WHERE {WorkItem.Queue} = :queue AND {WorkItem.State} = 'done' ORDER BY {WorkItem.Title} LIMIT :count) RETURNING {WorkItem.Id}"
+)]
+public partial ValueTask<IList<Guid?>> Drain(string queue, int count);
+
+// ...
 /// <summary>Counts the items among some identifiers: an array is one hole.</summary>
 [Sql("SELECT count(*) FROM {WorkItem} WHERE {WorkItem.Id} = ANY(:ids)")]
 public partial ValueTask<long> CountAmong(Guid[] ids);
@@ -243,6 +277,9 @@ public partial ValueTask<long> CountAmong(Guid[] ids);
 [Sql("SELECT pg_try_advisory_xact_lock(:key)")]
 public partial ValueTask<bool> TryLock(long key);
 ```
+
+An array parameter (`Guid[] ids`) is one hole, bound as a PostgreSQL array; the data source needs
+`EnableArrays()` for it ([getting started](getting-started.md#the-data-source)).
 
 `RefreshEntity` says what a returned row does to an entity the session already tracks
 ([sessions](sessions.md#a-native-write-and-the-entities-the-session-tracks)).
@@ -300,7 +337,10 @@ public sealed record OrderSummary(
 ```
 
 Two ways to fill one: a `[Sql]` method that returns it (`SummaryOf` above), or native SQL with
-`Transformers.AliasToBean<T>()`:
+`Transformers.AliasToBean<T>()`. The scenario below projects the tests' own `OrderSummary`
+(`tests/Torpor.Npgsql.Scenarios/NativeSql/Projections/OrderSummary.cs`), a record with `Id`,
+`Number`, `Status`, `Notes`, `PlacedAt`, `TotalAmount`, an optional `Channel` and a settable
+`Lines`, not the sample's four-member record:
 
 ```csharp
 // tests/Torpor.Npgsql.Scenarios/NativeSql/NativeSqlProjectionScenarios.cs
@@ -319,8 +359,9 @@ var summaries = await session
 
 The generator replaces each `AliasToBean<T>()` call with a generated reader
 ([ADR-0015](../adr/0015-dto-projection-runtime-shape.md)), so the call must name a concrete type
-(TORP0045 to TORP0055). A member a column does not fill must have a default; otherwise the query
-throws before the first row. Value objects and enums of a mapped entity are read through their
+(TORP0045 to TORP0055). A member a column does not fill keeps its default (an optional parameter,
+a settable property). A column no member accepts, two columns for one member, or a needed member
+without a column throws `InvalidOperationException` before the first row is read. Value objects and enums of a mapped entity are read through their
 converters and storages.
 
 ## Fetch strategies
