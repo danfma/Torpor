@@ -199,6 +199,9 @@ A read-only entry is a tracked entry with no snapshot:
    was verified when it was read (`VerifyRow`), as for every row. Becoming writable verifies its
    tenant first (Decision 5).
 
+   *Implementation note.* A read-only instance marked for deletion is not skipped: its `DELETE` is
+   a write, so the scan verifies its tenant as for any entry marked for deletion.
+
 **Storage, against ADR-0031's table.** On `feat/session-evict` the entry table keeps six parallel
 arrays (`_entities`, `_snapshots`, `_states`, `_ids`, `_unseen`, `_versionDue`). `Forget` empties an
 entry in place and is idempotent (`EntityEntryTable.cs:142-158`). The table is sparse when at least
@@ -235,6 +238,10 @@ three things to that table:
   never allocates it, which is the memory saving the issue asks for (Decision 10). A type that mixes
   both modes pays for every slot, as today.
 
+  *Implementation note.* The array is allocated when an entry becomes `New` (`Add`, and an `Add`
+  that cancels the delete of an instance the session never saw), not when the flush accepts the
+  insert. The flush then allocates no array of its own, so the allocation pins stay as they were.
+
 **Rejected: separate tables for read-only entries** (a second set of parallel arrays without a
 snapshot, with the identity map encoding which table holds an index). It would save the slot in a
 mixed table too. An earlier draft rejected it because a promotion changes the entry's index; ADR-0031
@@ -270,6 +277,8 @@ internal enum EntityTracking : byte { Writable, ReadOnly }
 - `Writable` is today's path.
 - `ReadOnly` appends the entry with the `ReadOnly` flag and no `Capture`; the staging set
   (`StagedEntities`) stores no snapshot for such a row and publishes it with the flag.
+  *Implementation note:* the staged row skips `Capture`; its record keeps a snapshot slot, left at
+  `default` and never read.
 
 Beside the mode, each call says whether an identity-map hit may promote (Decision 5). Both are
 resolved once per call (the query's flag, else `DefaultReadOnly`) and passed as values, so a row
@@ -418,6 +427,19 @@ modes too, at the cost of a list of indices to promote in `StagedEntities`.
 
 The cost is one integer read on an identity-map hit of a type that has read-only entries, and one
 `Capture` when it promotes.
+
+*Implementation notes.*
+
+- A promotion (a hit or `SetReadOnly(entity, false)`) also makes the owner's collections take
+  their current membership as their baseline. A bag changed while the owner was read-only becomes
+  unmodified, and its members become its snapshot, so that change is not written, as for the
+  owner's own members. A change made after the promotion is compared with that membership. The
+  flush's refusal of a changed collection of a read-only owner says so.
+- `SetReadOnly(entity, true)` on a new entity is allowed: the flush inserts it, and it is read-only
+  afterwards.
+- `SetReadOnly` is refused (`InvalidOperationException`) for an entry a flush is writing.
+- `Get(id, LockMode.Force)` under `DefaultReadOnly` is a read-only call, so it does not promote:
+  it is refused like `Lock(entity, Force)` (Decision 6).
 
 **Alternative: NHibernate's rule** (the first mode wins until `SetReadOnly`). Simpler to state,
 and what a user coming from NHibernate expects; the cost is the silent loss above. Not taken
