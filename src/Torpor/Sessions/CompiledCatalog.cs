@@ -6,6 +6,7 @@ using Torpor.Sessions.Associations;
 using Torpor.Sessions.Loading;
 using Torpor.Sessions.Tracking;
 using Torpor.Sql;
+using Torpor.Sql.Enums;
 using Torpor.Sql.Providers;
 
 namespace Torpor.Sessions;
@@ -23,12 +24,14 @@ internal sealed class CompiledCatalog
     private CompiledCatalog(
         CompiledEntity?[] entities,
         ValueConversions conversions,
-        MappedNames mappedNames
+        MappedNames mappedNames,
+        IReadOnlyList<EnumColumnDefinition> enumColumns
     )
     {
         _entities = entities;
         Conversions = conversions;
         MappedNames = mappedNames;
+        EnumColumns = enumColumns;
 
         foreach (var entity in entities)
         {
@@ -45,6 +48,9 @@ internal sealed class CompiledCatalog
     public int SlotCount => _entities.Length;
 
     public bool HasTenantMappings { get; }
+
+    /// <summary>Gets the enum columns of the factory's mappings, for the DDL that constrains them.</summary>
+    public IReadOnlyList<EnumColumnDefinition> EnumColumns { get; }
 
     /// <summary>Gets the value conversions of the factory: parameters, scalars and projection members.</summary>
     public ValueConversions Conversions { get; }
@@ -185,7 +191,8 @@ internal sealed class CompiledCatalog
         return new CompiledCatalog(
             entities,
             catalog.BuildConversions(),
-            new MappedNames(provider.Dialect, ShapesOf(registrations, edges))
+            new MappedNames(provider.Dialect, ShapesOf(registrations, edges)),
+            catalog.EnumColumns
         );
     }
 

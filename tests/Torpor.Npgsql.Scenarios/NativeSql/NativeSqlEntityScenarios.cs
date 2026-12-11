@@ -149,7 +149,7 @@ public abstract class NativeSqlEntityScenarios
                     .AddEntity<Order>()
                     .List(api)
             )
-            .Throws<ArgumentOutOfRangeException>();
+            .Throws<InvalidOperationException>();
 
         await AssertNotTracked(scenario, session, api, first);
     }

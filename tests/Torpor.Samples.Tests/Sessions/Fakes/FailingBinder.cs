@@ -18,4 +18,13 @@ internal sealed class FailingBinder : IParameterBinder
 
     public void AddArray<T>(DbParameterCollection parameters, T[] values)
         where T : notnull => throw new InvalidOperationException("Injected bind failure.");
+
+    public void AddWithDatabaseType(
+        DbParameterCollection parameters,
+        string value,
+        string databaseType
+    ) => throw new InvalidOperationException("Injected bind failure.");
+
+    public void AddNullWithDatabaseType(DbParameterCollection parameters, string databaseType) =>
+        throw new InvalidOperationException("Injected bind failure.");
 }

@@ -65,6 +65,10 @@ TORP0059 | Torpor.Mapping | Error | The OneToMany BatchSize is not a constant of
 TORP0061 | Torpor.Mapping | Error | OneToMany has both Key and Inverse
 TORP0062 | Torpor.Mapping | Error | A key-owning OneToMany must cascade All and DeleteOrphans
 TORP0063 | Torpor.Mapping | Error | A child has more than one owner of its key
+TORP0064 | Torpor.Mapping | Error | A [Flags] enum cannot be stored as text or as a native enum
+TORP0065 | Torpor.Mapping | Error | Two enum members have the same value
+TORP0066 | Torpor.Mapping | Error | The enum storage is declared twice
+TORP0067 | Torpor.Mapping | Error | A ulong enum has no integer storage
 TORP0072 | Torpor.Context | Error | The class cannot be a session context
 TORP0073 | Torpor.Context | Error | The aggregate has no mapping in this assembly
 TORP0074 | Torpor.Context | Error | Two aggregates produce the same member or are the same entity
@@ -88,3 +92,9 @@ TORP0098 | Torpor.Context | Error | The repository part is more accessible than 
 TORP0099 | Torpor.Context | Error | The repository part cannot be generated
 TORP0100 | Torpor.Context | Error | The member cannot replace a public instance forwarder
 TORP0101 | Torpor.Mapping | Error | The OneToMany OptimisticLock is not a constant
+TORP0102 | Torpor.Mapping | Error | Invalid native enum type name
+TORP0103 | Torpor.Mapping | Error | An enum member name cannot be used
+TORP0104 | Torpor.Mapping | Error | The custom enum names cannot be read
+TORP0105 | Torpor.Mapping | Error | A native enum label is too long
+TORP0106 | Torpor.Mapping | Error | An enum with no members cannot be stored
+TORP0107 | Torpor.Mapping | Error | The naming policy is not a value of EnumNaming

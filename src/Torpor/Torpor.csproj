@@ -19,6 +19,7 @@
   <ItemGroup>
     <!-- The values of the Cascade flags, one source for the runtime's enum and the generator (see the file). -->
     <Compile Include="..\Shared\CascadeFlags.cs" Link="Shared\CascadeFlags.cs" />
+    <Compile Include="..\Shared\EnumNamingValues.cs" Link="Shared\EnumNamingValues.cs" />
   </ItemGroup>
 
   <ItemGroup>

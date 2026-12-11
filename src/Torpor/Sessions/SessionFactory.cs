@@ -1,8 +1,10 @@
 using System;
+using System.Collections.Generic;
 using System.Data.Common;
 using Torpor.Sessions.Connections;
 using Torpor.Sessions.MultiTenancy;
 using Torpor.Sessions.Writes;
+using Torpor.Sql.Enums;
 using Torpor.Sql.Providers;
 
 namespace Torpor.Sessions;
@@ -46,6 +48,16 @@ public sealed class SessionFactory
     /// talks to the provider of its route. It is never a fallback for a tenant without a route.
     /// </summary>
     public DatabaseProvider Provider { get; }
+
+    /// <summary>
+    /// Gives the DDL of the factory's enum columns with the provider's dialect: every native
+    /// <c>CREATE TYPE</c>, then every check constraint that keeps an enum column to the values its
+    /// mapping accepts (ADR-0021, Decision 9). Torpor runs none of it; the application's migrations do.
+    /// </summary>
+    /// <returns>The statements, types first, in a stable order.</returns>
+    /// <exception cref="InvalidOperationException">Two columns declare one native type or constraint differently.</exception>
+    public IReadOnlyList<EnumDdlStatement> EnumDdl() =>
+        EnumDdlScript.For(_catalog.EnumColumns, Provider.Dialect);
 
     /// <summary>Gets whether opening requires an explicit tenant.</summary>
     public bool RequiresTenant => _opening.RequiresTenant;

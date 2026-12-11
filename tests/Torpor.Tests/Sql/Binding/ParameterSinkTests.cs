@@ -37,6 +37,22 @@ public sealed class ParameterSinkTests
         await Assert.That(binder.Calls).IsEqualTo("Add:Int32,AddNull:String");
     }
 
+    [Test]
+    public async Task ForwardsDatabaseTypedValuesAndNullsToTheBinder()
+    {
+        var binder = new NoopBinder();
+        var sink = new ParameterSink(new NoopParameters(), binder);
+
+        sink.AddWithDatabaseType("Draft", "order_status");
+        sink.AddNullWithDatabaseType("order_status");
+
+        await Assert
+            .That(binder.Calls)
+            .IsEqualTo(
+                "AddWithDatabaseType:Draft:order_status,AddNullWithDatabaseType:order_status"
+            );
+    }
+
     private sealed class NoopBinder : IParameterBinder
     {
         private string _calls = "";
@@ -53,6 +69,19 @@ public sealed class ParameterSinkTests
 
         public void AddArray<T>(DbParameterCollection parameters, T[] values)
             where T : notnull => Record("AddArray", typeof(T));
+
+        public void AddWithDatabaseType(
+            DbParameterCollection parameters,
+            string value,
+            string databaseType
+        ) => Record($"AddWithDatabaseType:{value}:{databaseType}");
+
+        public void AddNullWithDatabaseType(
+            DbParameterCollection parameters,
+            string databaseType
+        ) => Record($"AddNullWithDatabaseType:{databaseType}");
+
+        private void Record(string call) => _calls += (_calls.Length == 0 ? "" : ",") + call;
 
         private void Record(string call, Type type) =>
             _calls += (_calls.Length == 0 ? "" : ",") + call + ":" + type.Name;

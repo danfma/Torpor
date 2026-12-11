@@ -359,6 +359,95 @@ public sealed class IncrementalCachingTests
             .IsEqualTo(nameof(IncrementalStepRunReason.Modified));
     }
 
+    [Test]
+    public async Task UnrelatedFileKeepsTheEnumStoragesCached()
+    {
+        var compilation = GeneratorHarness.CompilationWithDomainSources(EnumDomain, EnumMapping);
+
+        var edited = compilation.AddSyntaxTrees(
+            CSharpSyntaxTree.ParseText(
+                "namespace Other; public sealed class Unrelated : System.Exception { }",
+                (CSharpParseOptions)compilation.SyntaxTrees.First().Options
+            )
+        );
+
+        var outputs = RunAfterEdit(compilation, edited)
+            .TrackedSteps[MappingPipeline.EnumStorageStep]
+            .SelectMany(step => step.Outputs)
+            .ToList();
+
+        var reused = outputs.All(output =>
+            output.Reason is IncrementalStepRunReason.Cached or IncrementalStepRunReason.Unchanged
+        );
+
+        await Assert.That(outputs.Count).IsEqualTo(2);
+        await Assert.That(reused).IsTrue();
+    }
+
+    [Test]
+    public async Task ChangingANameModifiesOnlyTheStorageItBelongsTo()
+    {
+        var compilation = GeneratorHarness.CompilationWithDomainSources(EnumDomain, EnumMapping);
+
+        var edited = GeneratorHarness.CompilationWithDomainSources(
+            EnumDomain,
+            EnumMapping.Replace(
+                "EnumNaming.SnakeCase",
+                "EnumNaming.UpperSnakeCase",
+                System.StringComparison.Ordinal
+            )
+        );
+
+        var reasons = RunAfterEdit(compilation, edited)
+            .TrackedSteps[MappingPipeline.EnumStorageStep]
+            .SelectMany(step => step.Outputs)
+            .Select(output => output.Reason)
+            .OrderBy(reason => reason)
+            .ToList();
+
+        var reused = reasons.Count(reason =>
+            reason is IncrementalStepRunReason.Cached or IncrementalStepRunReason.Unchanged
+        );
+
+        await Assert.That(reasons.Count).IsEqualTo(2);
+        await Assert.That(reused).IsEqualTo(1);
+    }
+
+    private const string EnumDomain = """
+        #pragma warning disable CS0169
+        namespace Shop;
+
+        public enum Grade { Low, High }
+
+        public enum Level { Small, Large }
+
+        public sealed class Pupil
+        {
+            private System.Guid _id;
+            private Grade _grade;
+            private Level _level;
+        }
+        """;
+
+    private const string EnumMapping = """
+        using System;
+        using Shop;
+        using Torpor.Mapping;
+
+        namespace Shop.Persistence;
+
+        public sealed class PupilMapping : ClassMapping<Pupil>
+        {
+            public PupilMapping()
+            {
+                Table("pupils");
+                Id<Guid>("_id");
+                Field<Grade>("_grade").AsString(EnumNaming.SnakeCase);
+                Field<Level>("_level").AsString();
+            }
+        }
+        """;
+
     /// <summary>Run reasons of the read step for outputs that are mappings (not filtered classes).</summary>
     private static List<IncrementalStepRunReason> MappingReasonsAfterEdit(
         Compilation original,

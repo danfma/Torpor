@@ -129,6 +129,36 @@ public interface ISqlDialect
     /// <exception cref="System.ArgumentNullException"><paramref name="rowLock"/> or <paramref name="writer"/> is null.</exception>
     void Write(NoKeyUpdateLock rowLock, SqlTextWriter writer);
 
+    /// <summary>Writes <c>CREATE TYPE … AS ENUM</c> for a native enum type (ADR-0021).</summary>
+    /// <param name="statement">The statement.</param>
+    /// <param name="writer">The writer that collects the text; see <see cref="Write(SelectStatement, SqlTextWriter)"/>.</param>
+    /// <exception cref="System.ArgumentNullException"><paramref name="statement"/> or <paramref name="writer"/> is null.</exception>
+    void Write(CreateEnumTypeStatement statement, SqlTextWriter writer);
+
+    /// <summary>Writes the statement that adds a check constraint to a table.</summary>
+    /// <param name="statement">The statement; its condition is written with <c>Accept</c>.</param>
+    /// <param name="writer">The writer that collects the text.</param>
+    /// <exception cref="System.ArgumentNullException"><paramref name="statement"/> or <paramref name="writer"/> is null.</exception>
+    void Write(AddEnumCheckConstraintStatement statement, SqlTextWriter writer);
+
+    /// <summary>Writes the condition that keeps a text column to a list of labels.</summary>
+    /// <param name="check">The check.</param>
+    /// <param name="writer">The writer that collects the text.</param>
+    /// <exception cref="System.ArgumentNullException"><paramref name="check"/> or <paramref name="writer"/> is null.</exception>
+    void Write(TextEnumCheck check, SqlTextWriter writer);
+
+    /// <summary>Writes the condition that keeps an integer column to a list of values.</summary>
+    /// <param name="check">The check.</param>
+    /// <param name="writer">The writer that collects the text.</param>
+    /// <exception cref="System.ArgumentNullException"><paramref name="check"/> or <paramref name="writer"/> is null.</exception>
+    void Write(NumericEnumCheck check, SqlTextWriter writer);
+
+    /// <summary>Writes the condition that keeps an integer column to the bits of a mask.</summary>
+    /// <param name="check">The check.</param>
+    /// <param name="writer">The writer that collects the text.</param>
+    /// <exception cref="System.ArgumentNullException"><paramref name="check"/> or <paramref name="writer"/> is null.</exception>
+    void Write(FlagsEnumCheck check, SqlTextWriter writer);
+
     /// <summary>Quotes an identifier, escaping any embedded quote character.</summary>
     /// <param name="identifier">The unquoted identifier; never null, empty or whitespace when called by <see cref="SqlTextWriter"/>.</param>
     /// <returns>The quoted identifier; never null or empty.</returns>

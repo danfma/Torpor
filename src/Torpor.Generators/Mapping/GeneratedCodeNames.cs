@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Immutable;
+using System.Linq;
+using Microsoft.CodeAnalysis.CSharp;
 
 namespace Torpor.Generators.Mapping;
 
@@ -124,4 +126,28 @@ internal static class GeneratedCodeNames
                 SnapshotTypeOf(typeStem),
                 PersistenceTypeOf(typeStem),
             ]);
+
+    /// <summary>
+    /// The assembly name made a valid namespace (invalid characters become <c>_</c>), so each
+    /// assembly keeps its own registry even when <c>InternalsVisibleTo</c> joins two of them.
+    /// </summary>
+    public static string NamespaceOf(string? assemblyName) =>
+        string.Join(".", (assemblyName ?? "").Split('.').Select(IdentifierOf));
+
+    private static string IdentifierOf(string part)
+    {
+        var characters = part.Select(character =>
+                char.IsLetterOrDigit(character) || character == '_' ? character : '_'
+            )
+            .ToArray();
+
+        var identifier = new string(characters);
+
+        var needsPrefix =
+            identifier.Length == 0
+            || char.IsDigit(identifier[0])
+            || SyntaxFacts.GetKeywordKind(identifier) != SyntaxKind.None;
+
+        return needsPrefix ? "_" + identifier : identifier;
+    }
 }

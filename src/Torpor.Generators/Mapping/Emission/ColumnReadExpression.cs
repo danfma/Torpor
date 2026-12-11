@@ -33,9 +33,7 @@ internal static class ColumnReadExpression
         // runs for a non-NULL value.
         var provided = Provided(column, ordinal);
 
-        var value = column.Conversion is { } conversion
-            ? $"{FromProvider}<{conversion.Converter}, {conversion.Domain}, {conversion.Provider}>({provided})"
-            : provided;
+        var value = column.ReadValue(provided, table);
 
         return column.NullHandling switch
         {

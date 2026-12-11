@@ -24,6 +24,12 @@ public static class Transformers
     /// used.
     /// </para>
     /// <para>
+    /// An enum member is read with the storage some entity mapping gave that enum (integer, text or
+    /// native enum, ADR-0021), so an enum that no mapping of the session factory stores cannot be
+    /// projected: the driver refuses it when the row is read. Map it in an entity, or read the
+    /// column as its provider type.
+    /// </para>
+    /// <para>
     /// The transformer is stateless: keep it in a <c>static readonly</c> field and share it.
     /// </para>
     /// </remarks>

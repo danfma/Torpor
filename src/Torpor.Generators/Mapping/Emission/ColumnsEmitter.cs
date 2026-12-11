@@ -35,15 +35,13 @@ internal static class ColumnsEmitter
             var descriptor =
                 $"global::Torpor.Sessions.Queries.Criteria.{DescriptorTypeOf(kind)}<{map.EntityType}, {criteria.ValueType}>";
 
-            var value = column.Conversion is { } conversion
-                ? $"{GeneratedCodeNames.ToProvider}<{conversion.Converter}, {conversion.Domain}, {conversion.Provider}>(value)"
-                : "value";
+            var bind = column.BindValue(column.ToProviderValue("value"));
 
             code.Line($"/// <summary>The {column.ColumnName} column.</summary>");
             code.Line($"public static readonly {descriptor} {criteria.Name} =");
 
             code.Line(
-                $"    {descriptor}.Generated({map.PersistenceType}.CriteriaShape, {criteria.Ordinal}, static (value, sink) => sink.Add<{column.ProviderType}>({value}));"
+                $"    {descriptor}.Generated({map.PersistenceType}.CriteriaShape, {criteria.Ordinal}, static (value, sink) => {bind});"
             );
         }
 

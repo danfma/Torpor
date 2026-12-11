@@ -2,9 +2,13 @@ using System;
 using Ordering.Domain.Orders;
 using Torpor.Conversion;
 
-namespace Ordering.Persistence.Orders;
+namespace Torpor.Benchmarks.Hydration;
 
-public sealed class OrderStatusConverter : IValueConverter<OrderStatus, string>
+/// <summary>
+/// The hand-written converter of the hydration baseline: what the generated enum converter replaces
+/// in the sample, kept here so the hand-written rows stay what they were measured as.
+/// </summary>
+internal sealed class OrderStatusConverter : IValueConverter<OrderStatus, string>
 {
     public static string ToProvider(OrderStatus value) =>
         value switch

@@ -99,6 +99,18 @@ public interface IValueConverter<TDomain, TProvider>
 Converters never receive NULL: the field's declared nullability decides it, so a `string?` field
 uses `IValueConverter<string, …>` (ADR-0004, Decision 2). In the mapping DSL, a nullable field must name it through the lifted `ConvertedBy<TConverter, TDomain, TProvider>()`; the instance form on one is rejected as TORP0021 (ADR-0002).
 
+**Enums** need no converter (ADR-0021). With no call they are stored as integers (`smallint`, `integer`
+or `bigint` by the underlying type), as NHibernate does; `AsString(EnumNaming.SnakeCase)` stores the
+member name as text and `AsNativeEnum("billing.order_status")` as a native PostgreSQL enum, each with
+a naming policy (`PascalCase` by default, `SnakeCase`, `KebabCase`, `UpperSnakeCase`, `AsDeclared`, or
+per-member names from a lambda). The default re-splits the member name into words, so `HTTPError` is
+stored as `HttpError`: exact member names need `AsDeclared`. One enum stored two ways in one factory
+is allowed for mapped columns but ambiguous as a parameter, scalar or DTO member. A `[Flags]` enum is an integer. Every name is computed by the
+generator at compile time; reading a value the enum does not declare throws, naming the column. Torpor
+runs no DDL, but `factory.EnumDdl()` (or `EnumDdlScript.For(catalog.EnumColumns, dialect)`) returns the `CREATE TYPE` and the
+`CHECK` constraint text that keeps each column to the accepted values, for the application's
+migrations. An enum that no entity maps cannot be projected into a DTO.
+
 ---
 
 ## 4. Session engine (`ISession`) and zero boxing

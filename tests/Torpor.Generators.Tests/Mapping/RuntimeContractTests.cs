@@ -172,7 +172,8 @@ public sealed class RuntimeContractTests
                 "reader.GetString(ordinal10)",
                 "reader.GetDateTime(ordinal11)",
                 "reader.GetFieldValue<global::System.DateTimeOffset>(ordinal12)",
-                "reader.GetFieldValue<global::Shop.Grade>(ordinal13)",
+                // An enum is stored as an integer by default (ADR-0021), through its generated converter.
+                ".FromProviderOrThrow(reader.GetInt16(ordinal13), \"grade\", \"samples\")",
                 "reader.IsDBNull(ordinal14) ? default(int?) : reader.GetInt32(ordinal14)",
             ];
 
@@ -362,7 +363,8 @@ public sealed class RuntimeContractTests
 
         await Assert
             .That(source)
-            .Contains("sink.Add<global::Shop.Grade>(Accessors.Grade(entity));");
+            .Contains("sink.Add<short>(global::Shop.Persistence.Shop_Grade_AsInteger_");
+        await Assert.That(source).Contains(".ToProvider(Accessors.Grade(entity)));");
 
         await Assert.That(source).Contains("if (Accessors.Optional(entity) is { } value14)");
         await Assert.That(source).Contains("sink.Add<int>(value14);");
