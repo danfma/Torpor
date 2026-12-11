@@ -1,7 +1,7 @@
 # ADR-0027: JSONB columns through System.Text.Json source generation
 
-- **Status:** Proposed. The recommended defaults are implementable.
-- **Date:** 2026-12-10
+- **Status:** Proposed; implemented with the recommended defaults (2026-12-11).
+- **Date:** 2026-12-10, amended 2026-12-11 (rebuilt on ADR-0021's conversion model)
 - **Amends:** ADR-0002 (column storage), ADR-0006 Decision 5 (registered conversions),
   and ADR-0025 (dirty checking). It builds on ADR-0021 Decision 2 (database-typed binding).
 
@@ -18,12 +18,10 @@ and `ValueConversions`. Entity snapshots currently retain CLR values, compared w
 by reference. DTO readers and native SQL holes use the factory's conversion registry,
 not the entity's column reader.
 
-ADR-0021 specifies `AddWithDatabaseType` and `AddNullWithDatabaseType`. Main does not
-have them. They exist on the unmerged branch `feat/enum-mappings`, in its slice 1
-(commit `3024e22`). This ADR needs exactly the same two members, so slice 1 below
-carries that source change **byte for byte**: same members, same signatures, same
-text, same test binders. Git then merges the two branches without a conflict, and
-whichever lands first brings the binding. This ADR adds no JSON-specific binder port.
+ADR-0021 (enum mappings, #80) added `IParameterBinder.AddWithDatabaseType` and
+`AddNullWithDatabaseType`, the polymorphic generator model `ColumnConversion` (a named
+converter or a generated enum storage) and a registration claim keyed by storage. This ADR
+reuses all three. It adds no JSON-specific binder port.
 
 Three facts were measured against PostgreSQL 18 with Npgsql 11.0.0 on a plain
 `NpgsqlSlimDataSourceBuilder` (no `EnableDynamicJson`, no plugin):
@@ -49,7 +47,7 @@ Three facts were measured against PostgreSQL 18 with Npgsql 11.0.0 on a plain
    `Property(x => x.Settings).Column("settings").AsJsonb(AppJsonContext.Default.Settings)`.
    `Field<T>("_settings")` works too. It is a column modifier: it is valid on `Property` and
    `Field` members only. `Id` and `TenantId` also return `ColumnMapping`, so the call
-   compiles there, and the generator refuses it (TORP0102). `Version` returns another
+   compiles there, and the generator refuses it (TORP0120). `Version` returns another
    type, so the call does not compile. `AsJson` is deferred.
 2. The metadata argument is read from syntax, because the metadata is generated and
    source generators do not see each other's output. Accepted forms:
@@ -59,25 +57,35 @@ Three facts were measured against PostgreSQL 18 with Npgsql 11.0.0 on a plain
    expression that binds to a static field or property of type `JsonTypeInfo<T>` that
    generated code can see. The generator emits the type name qualified with `global::`.
    It never executes the expression. When the expression binds, `T` must be the
-   document type, else TORP0103. When it does not bind (the generated member), the C#
+   document type, else TORP0121. When it does not bind (the generated member), the C#
    compiler checks it against the DSL signature and the generated code. Instance members,
-   locals, calls and every other shape are refused (TORP0103). The generator does not
-   look for `JsonSerializableAttribute`: the property name can be changed with
-   `TypeInfoPropertyName`, and the compiler checks the final member.
+   locals, calls and every other shape are refused (TORP0121). The generator does not
+   rely on `JsonSerializableAttribute` to accept a member: the compiler checks the final
+   member. It reads the attributes of the context only to refuse a member it can name:
+   the member an attribute names with `TypeInfoPropertyName`, or the name System.Text.Json
+   derives from a plain type or a `Nullable<T>` (`Pin`, `NullablePin`), must be the
+   document type's, else TORP0121. That refuses `Context.Default.NullablePin` on a `Pin?`
+   field before it reaches generated code, which could not compile it (the document of a
+   `Pin?` field is `Pin`). A member no attribute names is left to the compiler.
 3. JSONB is explicit column storage, not an application converter. The provider value is
    a serialized `string`. Every serialization and deserialization calls an overload taking
    `JsonTypeInfo<T>`. No reflection-based overload, `EnableDynamicJson`, or driver JSON
    plugin is used. It cannot be combined with `ConvertedBy`, nor used on an identifier,
    tenant, or component leaf, nor with a document type that is a provider type (`string`,
    `byte[]`, `int`, and so on: registering it by type would take over every parameter of
-   that type); each is TORP0102. Repeated storage on one member keeps the existing
+   that type); each is TORP0120, and so is a member already stored as an enum
+   (`AsInteger`, `AsString`, `AsNativeEnum`). The message of `ConvertedBy` with `AsJsonb`
+   is the same in either order. Repeated storage on one member keeps the existing
    repeated-setting diagnostic.
-4. Binding reuses ADR-0021's two required binder members. Core passes the database type
-   name `jsonb` (a public constant of the JSON runtime, shared by generated code and the
-   registry). Npgsql writes it as `DataTypeName` on an `NpgsqlParameter<string>`, for
-   command and batch parameters alike, and a typed NULL for a null document. A plain
-   `NpgsqlSlimDataSourceBuilder` round-trips the payload. Hydration reads the column
-   with `GetString`.
+4. Binding reuses ADR-0021's two binder members. Core passes the database type name
+   `jsonb`, the constant `Torpor.Conversion.JsonbDocuments.DatabaseType`. `JsonbDocuments`,
+   the serialization calls generated code and the registry entries share, is public in
+   `Torpor.Conversion`, beside the entries that call it, so `Torpor.Conversion` does not
+   depend on `Torpor.Mapping`; the DSL extensions in `Torpor.Mapping.JsonbColumnMapping`
+   reference only System.Text.Json. Npgsql writes the name as `DataTypeName` on an
+   `NpgsqlParameter<string>`, for command and batch parameters alike, and a typed NULL for
+   a null document. A plain `NpgsqlSlimDataSourceBuilder` round-trips the payload.
+   Hydration reads the column with `GetString`.
 5. SQL NULL maps to a nullable member's null. Non-nullable members keep the existing
    read/write refusal. Metadata never receives SQL NULL. A non-NULL JSON document
    that deserializes to null (`null` as JSON text) is refused with an
@@ -96,26 +104,36 @@ Three facts were measured against PostgreSQL 18 with Npgsql 11.0.0 on a plain
    Metadata and converters must produce deterministic output and must not mutate the
    document. If the serializer throws while an entity is captured or compared, the
    exception propagates from the load or the flush. Requiring immutable types was rejected
-   because it would exclude the first user's ordinary mutable documents.
+   because it would exclude the first user's ordinary mutable documents. A full refresh
+   (`EntityRefresh.Full`, ADR-0023 Amendment 2) copies the row's document over the tracked
+   entity and recaptures the snapshot, so the refreshed document is clean. In the generator
+   the snapshot type and the snapshot expression are members of the column's conversion:
+   a `JsonbConversion` variant of ADR-0021's `ColumnConversion` answers `string?` and the
+   serialization call, every other conversion the field's own type and value.
 7. Register JSON conversions by CLR document type and metadata instance identity.
    `MappingCatalog.AddJsonbClassConversion<T>(JsonTypeInfo<T>)` (`T : class`) and
    `AddJsonbStructConversion<T>(JsonTypeInfo<T>)` (`T : struct`, which also covers `T?`) are
-   generated-code members, like `AddStructConversion`. Registering the same metadata instance
-   again makes one claim, whichever assembly registers it. Different metadata, a component
-   registration, or a hand-written conversion for the same type retains ADR-0006's
-   deferred ambiguity failure. To compare instances, `ValueConversion.IsSameRegistrationAs`
-   becomes virtual (the branch `feat/enum-mappings` replaces its body with a claim key;
-   the two changes are reconciled at merge). DTO projections and native SQL holes read
-   and bind through this registration: the entry reads with `GetString` and binds with the
-   database type. Unmapped DTO document types have no inferred metadata and keep the
-   existing "no conversion" failure.
+   generated-code members, like `AddStructConversion`. The generated `AddTo` calls them once
+   per distinct metadata expression: the `JsonbConversion` writes its own registration
+   statement, as an enum storage does, not a converter entry. Registering the same metadata
+   instance again makes one claim, whichever assembly registers it. There is one claim
+   mechanism for enums and documents: `ValueConversion.ClaimKey` is an `object?` compared
+   with `Equals`, the storage key of a generated enum (ADR-0021) and the `JsonTypeInfo<T>`
+   instance of a document (reference equality). Different metadata, a component
+   registration, or a hand-written conversion for the same type retains ADR-0006's deferred
+   ambiguity failure; the message names each document registration by its document type and
+   the type of its metadata's resolver (the `JsonSerializerContext`). DTO projections and
+   native SQL holes read and bind through this registration: the entry reads with
+   `GetString` and binds with the database type. Unmapped DTO document types have no
+   inferred metadata and keep the existing "no conversion" failure.
 8. Emit no criteria descriptor for JSON columns. Existing `Column` would expose
    ordering and other unsupported operations. Entity criteria may still filter
    other columns and hydrate documents. Native SQL can express JSON operators and
    bind documents through the registration. JSON operators and equality descriptors
    are an open question, not silently treated as text comparisons.
-9. Diagnostics follow the highest id on main, TORP0101. TORP0102 refuses conflicting
-   or unsupported JSON storage (Decision 1 and 3). TORP0103 refuses an unreadable or
+9. Diagnostics take TORP0120 and TORP0121, from the range reserved for this work (main
+   ended at TORP0107). TORP0120 refuses conflicting
+   or unsupported JSON storage (Decision 1 and 3). TORP0121 refuses an unreadable or
    mismatched metadata expression (Decision 2). Refused input must not crash the generator
    or emit broken mapping code. Existing repeated-setting and visibility diagnostics still
    apply, and the document type must be visible to generated code.
@@ -129,24 +147,23 @@ JSON operators are not provided in this slice.
 
 ## Consequences
 
-`IParameterBinder` gains ADR-0021's two required members. This is a public breaking
-change for binder implementers, shared with the enum work. Existing scalar and converter
-paths stay intact. JSON snapshots allocate and no longer share the scalar path's
+No binder member is added: ADR-0021's members carry the binding. `MappingCatalog` gains two
+generated-code members and `Torpor.Conversion` exports `JsonbDocuments`; both are additive.
+Existing scalar, converter and enum paths stay intact. JSON snapshots allocate and no longer share the scalar path's
 allocation-free dirty-check claim: a load or flush of an entity with a document costs a
 serialization per document. The application owns serializer options and document contracts.
 There is no schema migration or index generation. Benchmarks to run before relying on the
 cost: the entity load and the dirty-check (flush of loaded, unchanged entities) benchmarks
-with and without a JSON member.
+with and without a JSON member. Avoiding a serialization of every document at every flush
+(for example by comparing only when the document may have changed) is issue #97.
 
 ## Implementation slices and tests
 
 Each behavioral test is written and observed failing before implementation. Each
 slice has its own commit.
 
-1. **Database-typed binding.** The source change of `feat/enum-mappings` slice 1, byte for
-   byte (`IParameterBinder`, `ParameterSink`, `NpgsqlParameterBinder`, `KeyCollector`, the
-   test binders). New tests, in files the enum branch does not touch, inspect the
-   parameter's type, payload, database type and NULL on a plain slim data source with `jsonb`.
+1. **Database-typed binding.** Landed with ADR-0021. New tests inspect the parameter's
+   type, payload, database type and NULL on a plain slim data source with `jsonb`.
 2. **JSON runtime and registrations.** Metadata-only serialization, null-document
    refusal, nullable registrations, projection and native-hole conversion, shared
    metadata deduplication and different metadata ambiguity, and the DSL signatures.
@@ -156,8 +173,8 @@ slice has its own commit.
    compilation, nullable references and structs, invalid and half-typed expressions,
    conflicting storage, and generated context members unavailable during analysis.
 4. **Shared PostgreSQL scenarios and docs.** Plugin-free slim data source: round
-   trip, SQL NULL, nested arrays, in-place update, clean/reverted dirty checks,
-   DTO projection and native SQL document binding. Run the shared scenarios under
+   trip, SQL NULL, the JSON null in each kind of member, nested arrays, in-place update,
+   clean/reverted dirty checks, full refresh, DTO projection and native SQL document binding. Run the shared scenarios under
    JIT in both integration and AOT test projects. Update the specification.
 
 ## Open questions
