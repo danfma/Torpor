@@ -100,6 +100,8 @@ internal static class ScenarioSchema
                 + OwnerGuards.OwnerGuardScenarios.Ddl
                 + "\n"
                 + SqlQueries.SqlQueryScenarios.Ddl
+                + "\n"
+                + Documents.DocumentScenarios.Ddl
         );
 
         await command.ExecuteNonQueryAsync();
