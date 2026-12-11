@@ -21,6 +21,10 @@ internal sealed class HostedTenantIsolation
         _connectionProvider = connectionProvider;
     }
 
+    /// <summary>Gets whether the factory will route each tenant to its own database or schema.</summary>
+    public bool RoutesTenants =>
+        _connectionProvider is not null || _configured.Strategy == MultiTenancyStrategy.Database;
+
     /// <summary>Gets the isolation of the singleton factory being created.</summary>
     /// <param name="root">The root provider the singleton factory is created from.</param>
     /// <returns>The isolation options.</returns>

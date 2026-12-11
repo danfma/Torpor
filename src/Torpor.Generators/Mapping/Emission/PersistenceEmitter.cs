@@ -27,6 +27,9 @@ internal sealed class PersistenceEmitter
 
     private const string Sink = $"{TorporRuntime.ParameterSink} sink";
 
+    private const string ColumnDefinitionList =
+        $"global::System.Collections.Generic.IReadOnlyList<{TorporRuntime.ColumnDefinition}>";
+
     private readonly EntityMap _map;
     private readonly IReadOnlyList<MemberEmission> _members;
     private readonly List<ICollectionWriter> _collections;
@@ -123,6 +126,7 @@ internal sealed class PersistenceEmitter
         _code.Line(GeneratedSyntax.Attribute);
         _code.Open($"internal sealed class {_map.PersistenceType} : {Contract}");
         WriteShapeField();
+        WriteColumnDefinitionsField();
         WriteAssociationsField();
         _code.Line();
         _code.Line($"private {_map.PersistenceType}() {{ }}");
@@ -130,6 +134,11 @@ internal sealed class PersistenceEmitter
         _code.Line(InheritDoc);
         _code.Line($"static {TorporRuntime.EntityShape} {Contract}.Shape => {CachedShape};");
         _code.Line($"internal static {TorporRuntime.EntityShape} CriteriaShape => {CachedShape};");
+        _code.Line();
+        _code.Line(InheritDoc);
+        _code.Line(
+            $"static {ColumnDefinitionList} {Contract}.ColumnDefinitions => {CachedColumnDefinitions};"
+        );
         _code.Line();
         WriteAssociations();
         _code.Line();
@@ -233,6 +242,22 @@ internal sealed class PersistenceEmitter
                 ? $"        new string[] {{ {key} }}, {GeneratedSyntax.Literal(version.Columns[0].ColumnName)});"
                 : $"        new string[] {{ {key} }});"
         );
+    }
+
+    /// <summary>The definitions of the shape's columns, in shape order, which schema validation compares (ADR-0029).</summary>
+    private void WriteColumnDefinitionsField()
+    {
+        _code.Line();
+        _code.Line($"private static readonly {ColumnDefinitionList} {CachedColumnDefinitions} =");
+        _code.Line($"    new {TorporRuntime.ColumnDefinition}[]");
+        _code.Line("    {");
+
+        foreach (var column in _map.Columns)
+        {
+            _code.Line($"        {column.DefinitionExpression()},");
+        }
+
+        _code.Line("    };");
     }
 
     /// <summary>The <c>TableName</c> of the shape: the table, after its schema when the mapping declares one.</summary>

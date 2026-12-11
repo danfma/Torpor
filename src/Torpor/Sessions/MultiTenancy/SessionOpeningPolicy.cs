@@ -31,6 +31,19 @@ internal abstract class SessionOpeningPolicy
 
     public SessionOpening OpenGlobal() => new(null, Provider, WriteExecutions);
 
+    /// <summary>The provider schema validation reads without a tenant (ADR-0029, Decision 7): the factory's.</summary>
+    /// <returns>The provider.</returns>
+    public virtual DatabaseProvider SchemaProvider() => Provider;
+
+    /// <summary>The provider schema validation reads for a tenant: only database routing has one per tenant.</summary>
+    /// <param name="tenant">The tenant.</param>
+    /// <returns>The provider of the tenant's route.</returns>
+    /// <exception cref="InvalidOperationException">The factory routes no tenant.</exception>
+    public virtual DatabaseProvider SchemaProvider(TenantIdentifier tenant) =>
+        throw new InvalidOperationException(
+            "The factory does not route tenants to databases (TenantIsolation.Database), so its schema is one database: call ValidateSchemaAsync() without a tenant."
+        );
+
     public static SessionOpeningPolicy For(
         TenantIsolation options,
         bool hasTenantMappings,

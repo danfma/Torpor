@@ -4,6 +4,7 @@ using Torpor.Npgsql.Binding;
 using Torpor.Sql.Dialects;
 using Torpor.Sql.Failures;
 using Torpor.Sql.Providers;
+using Torpor.Sql.Schema;
 
 namespace Torpor.Npgsql;
 
@@ -44,7 +45,8 @@ public static class NpgsqlProvider
     /// against the pinned Npgsql. Use <c>with { WriteBatching = WriteBatching.None }</c> to send
     /// one command per write instead. Failures are classified by the core's
     /// <see cref="PostgreSqlFailureClassifier"/>, which also treats the PostgreSQL states that end
-    /// the backend session as an unknown outcome.
+    /// the backend session as an unknown outcome. The core's <see cref="PostgreSqlSchemaReader"/>
+    /// reads the catalog for <c>SessionFactory.ValidateSchemaAsync</c> (ADR-0029).
     /// </remarks>
     /// <param name="dataSource">
     /// Opens the connections; build it with <see cref="NpgsqlSlimDataSourceBuilder"/> for Native AOT.
@@ -56,5 +58,6 @@ public static class NpgsqlProvider
         {
             WriteBatching = WriteBatching.Atomic,
             FailureClassifier = PostgreSqlFailureClassifier.Instance,
+            SchemaReader = PostgreSqlSchemaReader.Instance,
         };
 }

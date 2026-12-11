@@ -14,6 +14,25 @@ public sealed class TorporOptions
     public bool ValidateMappingsOnStart { get; set; } = true;
 
     /// <summary>
+    /// Gets or sets whether the host compares the mappings with the database when it starts
+    /// (<c>SessionFactory.ValidateSchemaAsync</c>, ADR-0029), so a mismatch fails startup with a
+    /// <c>SchemaValidationException</c> listing every one. The default is <see langword="false"/>:
+    /// nothing is sent to the database at startup. It runs whether or not
+    /// <see cref="ValidateMappingsOnStart"/> is set. Database routing
+    /// (<c>TenantIsolation.Database</c> or <see cref="TenantConnectionProvider"/>) refuses it at
+    /// AddTorpor: startup cannot know which routes to validate, so validate each one with
+    /// <c>ValidateSchemaAsync(tenant)</c>.
+    /// </summary>
+    /// <remarks>
+    /// The check runs in the <c>StartingAsync</c> of a lifecycle service, which with the default
+    /// sequential start (<c>HostOptions.ServicesStartConcurrently = false</c>) comes before any
+    /// hosted service's <c>StartAsync</c>: migrate the schema before the host runs, or in an
+    /// <c>IHostedLifecycleService.StartingAsync</c> registered before AddTorpor. An
+    /// application that migrates in an ordinary hosted service fails startup with this option on.
+    /// </remarks>
+    public bool ValidateSchemaOnStart { get; set; }
+
+    /// <summary>
     /// Gets or sets whether resolving a session from the root provider is rejected. The default is
     /// <see langword="true"/>.
     /// Tenant-enabled factories always reject root resolution, even when this option is false.
@@ -91,6 +110,7 @@ public sealed class TorporOptions
     internal void CopyTo(TorporOptions target)
     {
         target.ValidateMappingsOnStart = ValidateMappingsOnStart;
+        target.ValidateSchemaOnStart = ValidateSchemaOnStart;
         target.ValidateScopes = ValidateScopes;
         target.DefaultFlushMode = DefaultFlushMode;
         target.LogParameterValues = LogParameterValues;

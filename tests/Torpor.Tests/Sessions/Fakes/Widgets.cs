@@ -29,7 +29,7 @@ internal readonly record struct WidgetSnapshot(string Name);
 /// NULL name makes <c>Hydrate</c> throw, as a NULL in a non-nullable member does, so a row with a
 /// NULL name proves whether a call hydrated.
 /// </summary>
-internal sealed class WidgetPersistence : IEntityPersistence<Widget, string, WidgetSnapshot>
+internal class WidgetPersistence : IEntityPersistence<Widget, string, WidgetSnapshot>
 {
     public static void FillTenant(Widget entity, Guid tenant) { }
 

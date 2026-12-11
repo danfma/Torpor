@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using Torpor.Sessions.Associations;
 using Torpor.Sessions.Loading;
 using Torpor.Sessions.Tracking;
@@ -15,12 +17,15 @@ internal abstract class EntityModel
         Type idType,
         string persistenceName,
         EntityShape shape,
-        EntityAssociations associations
+        EntityAssociations associations,
+        IReadOnlyList<ColumnDefinition> columnDefinitions
     )
     {
         ArgumentNullException.ThrowIfNull(shape);
         ArgumentNullException.ThrowIfNull(associations);
+        ArgumentNullException.ThrowIfNull(columnDefinitions);
 
+        ColumnDefinitions = DefinitionsOf(entityName, shape, columnDefinitions);
         EntityType = entityType;
         EntityName = entityName;
         IdType = idType;
@@ -80,6 +85,12 @@ internal abstract class EntityModel
 
     public EntityShape Shape { get; }
 
+    /// <summary>
+    /// What the mapping says about each shape column, in shape order, for schema validation
+    /// (ADR-0029); empty when the persistence describes none.
+    /// </summary>
+    public IReadOnlyList<ColumnDefinition> ColumnDefinitions { get; }
+
     /// <summary>The associations of the entity: the graph flush ranks and lazy loaders come from (ADR-0008).</summary>
     public EntityAssociations Associations { get; }
 
@@ -87,6 +98,38 @@ internal abstract class EntityModel
 
     /// <summary>Queries an entity's tenant membership without creating a tracker or assigning ownership.</summary>
     public abstract bool HasValidMembership(object entity, MultiTenancy.TenantIdentifier? tenant);
+
+    /// <summary>The definitions, refused unless they name the shape's columns in order, or none.</summary>
+    private static ColumnDefinition[] DefinitionsOf(
+        string entityName,
+        EntityShape shape,
+        IReadOnlyList<ColumnDefinition> definitions
+    )
+    {
+        if (definitions.Count == 0)
+        {
+            return [];
+        }
+
+        var matches = definitions.Count == shape.ColumnCount;
+
+        for (var ordinal = 0; matches && ordinal < definitions.Count; ordinal++)
+        {
+            matches =
+                definitions[ordinal] is { } definition
+                && string.Equals(
+                    definition.Name,
+                    shape.ColumnAt(ordinal),
+                    StringComparison.Ordinal
+                );
+        }
+
+        return matches
+            ? [.. definitions]
+            : throw new InvalidOperationException(
+                $"The column definitions of entity '{entityName}' do not name the columns of table '{shape.Table}' in order: the persistence lists [{string.Join(", ", definitions.Select(definition => definition?.Name))}], the shape [{string.Join(", ", shape.Columns.ToArray())}]."
+            );
+    }
 
     /// <summary>Creates the error for a caller that named another identifier type for this entity.</summary>
     /// <param name="requested">The identifier type the caller named.</param>
@@ -120,7 +163,8 @@ internal abstract class EntityModel<TEntity, TId> : EntityModel
     protected EntityModel(
         string persistenceName,
         EntityShape shape,
-        EntityAssociations associations
+        EntityAssociations associations,
+        IReadOnlyList<ColumnDefinition> columnDefinitions
     )
         : base(
             typeof(TEntity),
@@ -128,7 +172,8 @@ internal abstract class EntityModel<TEntity, TId> : EntityModel
             typeof(TId),
             persistenceName,
             shape,
-            associations
+            associations,
+            columnDefinitions
         ) { }
 
     /// <inheritdoc />
@@ -153,7 +198,8 @@ internal sealed class EntityModel<TEntity, TId, TSnapshot, TPersistence> : Entit
         : base(
             typeof(TPersistence).FullName ?? typeof(TPersistence).Name,
             TPersistence.Shape,
-            TPersistence.Associations
+            TPersistence.Associations,
+            TPersistence.ColumnDefinitions
         ) { }
 
     public override void Verify() => TPersistence.Verify();

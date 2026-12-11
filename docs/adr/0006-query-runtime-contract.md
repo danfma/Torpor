@@ -20,6 +20,9 @@
   (`Returning`), which a dialect renders after the statement; no `ISqlDialect` member is added.
 - **Amended by [ADR-0027](0027-jsonb-columns.md), Decision 7 (2026-12-11):** Decision 5 gains a
   JSON document registration claimed by its `JsonTypeInfo<T>` instance.
+- **Amended by [ADR-0029](0029-schema-validation.md), Decision 3 (2026-12-11):** Decision 7's
+  binary contract with generated code gains `Torpor.Sql.ColumnDefinition` (its constructor) and
+  `IEntityPersistence.ColumnDefinitions`, which generated persistence implements explicitly.
 - **Amends** [ADR-0004](0004-dialect-binding-and-runtime-contract.md):
   - Decision 1: the dialect's statement methods become one `Write` method per public AST node
     (double dispatch), and any assembly may implement `ISqlDialect`;

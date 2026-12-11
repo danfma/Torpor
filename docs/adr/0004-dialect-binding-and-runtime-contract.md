@@ -25,6 +25,11 @@
   `IEntityPersistence` gains `MatchesRowVersion<TColumns>(entity, reader, columns)`, which tells
   whether a returned row carries the version the entity is tracked with (an unversioned entity
   answers `true`); a hand-written persistence must add it *(renamed from `HasRowVersion` on 2026-12-10)*.
+- **Amended by [ADR-0029](0029-schema-validation.md), Decisions 3-4 (2026-12-11):**
+  `IEntityPersistence` gains `ColumnDefinitions`, a `static virtual` with an empty default (a
+  hand-written persistence need not add it), and the provider record gains an optional
+  `SchemaReader` (`ISchemaReader`, null by default; `NpgsqlProvider.Create` sets
+  `PostgreSqlSchemaReader`), beside `WriteBatching` and `FailureClassifier`.
 - **Risks addressed:** specification §7 risks 11 and 12; risk 13 only as a constraint (no lazy
   loading here)
 - **Closes ADR-0002 open items:** the provisional read path, NULL and converters, the

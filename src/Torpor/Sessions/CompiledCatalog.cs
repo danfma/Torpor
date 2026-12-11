@@ -8,6 +8,7 @@ using Torpor.Sessions.Tracking;
 using Torpor.Sql;
 using Torpor.Sql.Enums;
 using Torpor.Sql.Providers;
+using Torpor.Sql.Schema;
 
 namespace Torpor.Sessions;
 
@@ -63,6 +64,156 @@ internal sealed class CompiledCatalog
     /// per factory, because two factories may match the same statement text to different headers.
     /// </summary>
     public ProjectionColumnMaps ProjectionColumnMaps { get; } = new();
+
+    /// <summary>
+    /// Compares every mapped table, column and enum column with a database's catalog (ADR-0029)
+    /// and returns every mismatch.
+    /// </summary>
+    /// <param name="schema">The catalog.</param>
+    /// <param name="reader">The reader that read it, which judges column types.</param>
+    /// <returns>Every mismatch, ordered by table and column; empty when the database matches.</returns>
+    public IReadOnlyList<SchemaMismatch> CompareSchema(
+        DatabaseSchema schema,
+        ISchemaReader reader
+    ) => SchemaComparer.Compare(ExpectedTables(), EnumColumns, schema, reader);
+
+    /// <summary>
+    /// The schemas the mappings name explicitly: of a qualified table, and of a qualified native
+    /// enum type. The search path's schemas are the reader's to add (ADR-0029, Decision 6).
+    /// </summary>
+    public IReadOnlyCollection<string> NamedSchemas()
+    {
+        var schemas = new SortedSet<string>(StringComparer.Ordinal);
+
+        foreach (var entity in _entities)
+        {
+            if (entity?.Model.Shape.Table.Schema is { } schema)
+            {
+                schemas.Add(schema);
+            }
+        }
+
+        foreach (var column in EnumColumns)
+        {
+            if (column.Table.Schema is { } schema)
+            {
+                schemas.Add(schema);
+            }
+
+            if (column is NativeEnumColumn { Type.Schema: { } typeSchema })
+            {
+                schemas.Add(typeSchema);
+            }
+        }
+
+        return schemas;
+    }
+
+    /// <summary>
+    /// Every table the mappings use, with each column they read or write: the shape's columns
+    /// with their definitions, and the owner key a key-owning collection adds to its child's table.
+    /// </summary>
+    private List<ExpectedTable> ExpectedTables()
+    {
+        var tables = new Dictionary<TableName, ExpectedTable>();
+        var ordered = new List<ExpectedTable>();
+
+        ExpectedTable TableOf(EntityModel model)
+        {
+            if (!tables.TryGetValue(model.Shape.Table, out var table))
+            {
+                tables[model.Shape.Table] = table = new ExpectedTable(
+                    model.Shape.Table,
+                    model.EntityName
+                );
+
+                ordered.Add(table);
+            }
+
+            return table;
+        }
+
+        foreach (var entity in _entities)
+        {
+            if (entity?.Model is not { } model)
+            {
+                continue;
+            }
+
+            var table = TableOf(model);
+            var definitions = model.ColumnDefinitions;
+
+            for (var ordinal = 0; ordinal < model.Shape.ColumnCount; ordinal++)
+            {
+                table.Add(
+                    new ExpectedColumn(
+                        model.Shape.ColumnAt(ordinal),
+                        definitions.Count > 0 ? definitions[ordinal] : null,
+                        ComparesNullability: true
+                    )
+                );
+            }
+        }
+
+        foreach (var entity in _entities)
+        {
+            if (entity?.Model is not { } owner)
+            {
+                continue;
+            }
+
+            foreach (var edge in owner.Associations.OneToMany)
+            {
+                if (edge.OwnsKey && ModelOf(edge.Child) is { } child)
+                {
+                    // The owner key holds the owner's key: its columns pair with the owner's key
+                    // columns by position (ADR-0026). A column the child maps itself (a shared key
+                    // leaf) is expected already, with the child's own definition, so Add keeps it.
+                    var keyOrdinals = owner.Shape.KeyOrdinals;
+
+                    // CollectionEdges.Of refused any other count when the catalog was compiled.
+                    if (edge.ForeignKey.Count != keyOrdinals.Length)
+                    {
+                        throw new InvalidOperationException(
+                            $"Invariant: the key-owning collection '{edge.Collection}' of '{owner.EntityName}' names {edge.ForeignKey.Count} key column(s) for a key of {keyOrdinals.Length}."
+                        );
+                    }
+
+                    var described = owner.ColumnDefinitions.Count > 0;
+
+                    for (var position = 0; position < edge.ForeignKey.Count; position++)
+                    {
+                        var column = edge.ForeignKey[position];
+                        var key = described ? owner.ColumnDefinitions[keyOrdinals[position]] : null;
+
+                        TableOf(child)
+                            .Add(
+                                new ExpectedColumn(
+                                    column,
+                                    key?.For(column, isNullable: false),
+                                    ComparesNullability: false
+                                )
+                            );
+                    }
+                }
+            }
+        }
+
+        return ordered;
+    }
+
+    private EntityModel? ModelOf(Type entityType)
+    {
+        foreach (var entity in _entities)
+        {
+            if (entity?.Model.EntityType == entityType)
+            {
+                return entity.Model;
+            }
+        }
+
+        return null;
+    }
 
     /// <summary>Creates the tracker of an entity, checking its identifier type.</summary>
     /// <exception cref="InvalidOperationException">The entity is not registered, or is identified by another type.</exception>
