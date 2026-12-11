@@ -411,7 +411,7 @@ public sealed class PostgreSqlDialect : ISqlDialect
     }
 
     /// <inheritdoc />
-    public void Write(AddCheckConstraintStatement statement, SqlTextWriter writer)
+    public void Write(AddEnumCheckConstraintStatement statement, SqlTextWriter writer)
     {
         ArgumentNullException.ThrowIfNull(statement);
         ArgumentNullException.ThrowIfNull(writer);

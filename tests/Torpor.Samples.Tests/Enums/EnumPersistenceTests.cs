@@ -328,19 +328,19 @@ public sealed class EnumPersistenceTests
         await Assert
             .That(statements)
             .Contains(
-                "ALTER TABLE \"enum_scenarios\".\"appointments\" ADD CONSTRAINT \"appointments_status_check\" CHECK (\"status\" IN ('draft', 'placed', 'no_show'))"
+                "ALTER TABLE \"enum_scenarios\".\"appointments\" ADD CONSTRAINT \"appointments_status_enum_check\" CHECK (\"status\" IN ('draft', 'placed', 'no_show'))"
             );
 
         await Assert
             .That(statements)
             .Contains(
-                "ALTER TABLE \"enum_scenarios\".\"appointments\" ADD CONSTRAINT \"appointments_kind_check\" CHECK (\"kind\" IN (1, 2))"
+                "ALTER TABLE \"enum_scenarios\".\"appointments\" ADD CONSTRAINT \"appointments_kind_enum_check\" CHECK (\"kind\" IN (1, 2))"
             );
 
         await Assert
             .That(statements)
             .Contains(
-                "ALTER TABLE \"enum_scenarios\".\"appointments\" ADD CONSTRAINT \"appointments_access_check\" CHECK ((\"access\" & ~7) = 0)"
+                "ALTER TABLE \"enum_scenarios\".\"appointments\" ADD CONSTRAINT \"appointments_access_enum_check\" CHECK ((\"access\" & ~7) = 0)"
             );
 
         await Assert

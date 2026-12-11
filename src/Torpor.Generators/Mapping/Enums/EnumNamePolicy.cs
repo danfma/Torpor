@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -12,7 +13,7 @@ namespace Torpor.Generators.Mapping.Enums;
 internal static class EnumNamePolicy
 {
     /// <summary>Whether <paramref name="value"/> is a policy this generator knows.</summary>
-    public static bool IsKnown(int value) => value is >= 0 and <= 4;
+    public static bool IsKnown(int value) => Enum.IsDefined(typeof(NamingPolicy), value);
 
     /// <summary>
     /// The stored name of a member, or an empty string when the policy leaves no word (a name of
@@ -20,19 +21,20 @@ internal static class EnumNamePolicy
     /// </summary>
     public static string Apply(NamingPolicy policy, string member)
     {
-        if (policy == NamingPolicy.AsDeclared)
-        {
-            return member;
-        }
-
         var words = Words(member);
 
         return policy switch
         {
+            NamingPolicy.AsDeclared => member,
             NamingPolicy.PascalCase => string.Concat(words.Select(Capitalized)),
             NamingPolicy.SnakeCase => string.Join("_", words.Select(Lower)),
             NamingPolicy.KebabCase => string.Join("-", words.Select(Lower)),
-            _ => string.Join("_", words.Select(Upper)),
+            NamingPolicy.UpperSnakeCase => string.Join("_", words.Select(Upper)),
+            _ => throw new ArgumentOutOfRangeException(
+                nameof(policy),
+                policy,
+                "Not a naming policy."
+            ),
         };
     }
 

@@ -542,4 +542,13 @@ internal static class MappingDiagnostics
         DiagnosticSeverity.Error,
         isEnabledByDefault: true
     );
+
+    public static readonly DiagnosticDescriptor UnknownNamingPolicy = new(
+        "TORP0107",
+        "The naming policy is not a value of EnumNaming",
+        "{0} is not a value of EnumNaming; use one of its members",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
 }

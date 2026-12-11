@@ -12,7 +12,7 @@ public sealed class EnumConstraintNameTests
     {
         await Assert
             .That(EnumConstraintName.For("orders", "status"))
-            .IsEqualTo("orders_status_check");
+            .IsEqualTo("orders_status_enum_check");
     }
 
     [Test]
@@ -21,7 +21,7 @@ public sealed class EnumConstraintNameTests
         var name = EnumConstraintName.For(new string('t', 40), new string('c', 40));
 
         await Assert.That(Encoding.UTF8.GetByteCount(name)).IsLessThanOrEqualTo(63);
-        await Assert.That(name).EndsWith("_check");
+        await Assert.That(name).EndsWith("_enum_check");
         await Assert.That(name).StartsWith("tttt");
     }
 
@@ -54,10 +54,10 @@ public sealed class EnumConstraintNameTests
     [Test]
     public async Task ANameExactlyAtTheLimitIsKept()
     {
-        var stem = new string('a', 63 - "_x_check".Length);
+        var stem = new string('a', 63 - "_x_enum_check".Length);
         var name = EnumConstraintName.For(stem, "x");
 
-        await Assert.That(name).IsEqualTo(stem + "_x_check");
+        await Assert.That(name).IsEqualTo(stem + "_x_enum_check");
         await Assert.That(Encoding.UTF8.GetByteCount(name)).IsEqualTo(63);
     }
 }

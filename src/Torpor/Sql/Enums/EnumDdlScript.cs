@@ -10,6 +10,11 @@ namespace Torpor.Sql.Enums;
 /// it; the application's migrations do. The core builds the nodes and the dialect writes them, so
 /// the text is the dialect's.
 /// </summary>
+/// <remarks>
+/// The DDL is for creation. Evolving an enum later is a migration of its own: <c>ALTER TYPE … ADD VALUE</c>
+/// for a native enum, or dropping the constraint (<see cref="AddEnumConstraintDdl.ConstraintName"/>) and
+/// adding it again for a text, integer or flags column.
+/// </remarks>
 public static class EnumDdlScript
 {
     /// <summary>Plans the DDL of <paramref name="columns"/>, written by <paramref name="dialect"/>.</summary>

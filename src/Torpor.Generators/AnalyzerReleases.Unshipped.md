@@ -97,3 +97,4 @@ TORP0103 | Torpor.Mapping | Error | An enum member name cannot be used
 TORP0104 | Torpor.Mapping | Error | The custom enum names cannot be read
 TORP0105 | Torpor.Mapping | Error | A native enum label is too long
 TORP0106 | Torpor.Mapping | Error | An enum with no members cannot be stored
+TORP0107 | Torpor.Mapping | Error | The naming policy is not a value of EnumNaming

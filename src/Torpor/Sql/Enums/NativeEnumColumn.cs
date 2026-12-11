@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Torpor.Sql.Syntax;
 
 namespace Torpor.Sql.Enums;
 
@@ -53,7 +54,7 @@ public sealed class NativeEnumColumn : EnumColumnDefinition
             table,
             column,
             DatabaseTypeName.From(typeName),
-            [.. labels]
+            EnumLabels.Checked(labels, nameof(labels))
         );
     }
 

@@ -15,7 +15,7 @@ internal class DelegatingDialect : ISqlDialect
     public virtual void Write(CreateEnumTypeStatement statement, SqlTextWriter writer) =>
         Inner.Write(statement, writer);
 
-    public virtual void Write(AddCheckConstraintStatement statement, SqlTextWriter writer) =>
+    public virtual void Write(AddEnumCheckConstraintStatement statement, SqlTextWriter writer) =>
         Inner.Write(statement, writer);
 
     public virtual void Write(TextEnumCheck check, SqlTextWriter writer) =>

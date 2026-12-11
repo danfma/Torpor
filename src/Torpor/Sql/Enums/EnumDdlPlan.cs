@@ -26,7 +26,7 @@ internal sealed class EnumDdlPlan(ISqlDialect dialect)
         var ddl = new AddEnumConstraintDdl(
             table,
             name,
-            Render(AddCheckConstraintStatement.Of(table, name, check))
+            Render(AddEnumCheckConstraintStatement.Of(table, name, check))
         );
 
         AddOnce(_constraints, (table, name), ddl, $"constraint '{name}' of table '{table}'");

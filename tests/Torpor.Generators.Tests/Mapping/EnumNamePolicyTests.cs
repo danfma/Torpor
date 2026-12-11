@@ -103,4 +103,12 @@ public sealed class EnumNamePolicyTests
 
         await Assert.That(Enum.GetValues<NamingPolicy>()).Count().IsEqualTo(runtime.Length);
     }
+
+    [Test]
+    public async Task ApplyRefusesAPolicyThatIsNotDefined()
+    {
+        await Assert
+            .That(() => EnumNamePolicy.Apply((NamingPolicy)42, "Draft"))
+            .Throws<ArgumentOutOfRangeException>();
+    }
 }

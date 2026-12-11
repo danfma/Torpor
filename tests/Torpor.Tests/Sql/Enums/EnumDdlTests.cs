@@ -10,7 +10,7 @@ using Torpor.Sql.Syntax;
 using Torpor.Tests.Sql.Providers;
 using Torpor.Tests.Sql.Syntax;
 
-namespace Torpor.Tests.Mapping;
+namespace Torpor.Tests.Sql.Enums;
 
 /// <summary>
 /// The DDL a catalog derives from its enum columns (ADR-0021, Decision 9): the core builds syntax
@@ -187,6 +187,18 @@ public sealed class EnumDdlTests
         await Assert
             .That(() => TextEnumColumn.Of(null, "orders", "status", "c", null!))
             .Throws<ArgumentNullException>();
+        await Assert
+            .That(() => TextEnumColumn.Of(null, "orders", "status", "c"))
+            .Throws<ArgumentException>();
+        await Assert
+            .That(() => TextEnumColumn.Of(null, "orders", "status", "c", "A", " "))
+            .Throws<ArgumentException>();
+        await Assert
+            .That(() => NativeEnumColumn.Of(null, "orders", "mood", "mood"))
+            .Throws<ArgumentException>();
+        await Assert
+            .That(() => NativeEnumColumn.Of(null, "orders", "mood", "mood", ""))
+            .Throws<ArgumentException>();
         await Assert
             .That(() => NumericEnumColumn.Of(null, "orders", "kind", "c"))
             .Throws<ArgumentException>();

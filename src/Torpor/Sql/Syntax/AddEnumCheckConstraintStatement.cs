@@ -3,9 +3,9 @@ using System;
 namespace Torpor.Sql.Syntax;
 
 /// <summary><c>ALTER TABLE table ADD CONSTRAINT name CHECK (check)</c>.</summary>
-public sealed class AddCheckConstraintStatement : SqlStatement
+public sealed class AddEnumCheckConstraintStatement : SqlStatement
 {
-    private AddCheckConstraintStatement(TableName table, string constraintName, EnumCheck check)
+    private AddEnumCheckConstraintStatement(TableName table, string constraintName, EnumCheck check)
     {
         Table = table;
         ConstraintName = constraintName;
@@ -36,7 +36,7 @@ public sealed class AddCheckConstraintStatement : SqlStatement
     /// <returns>The statement.</returns>
     /// <exception cref="ArgumentException"><paramref name="table"/> is <c>default</c>, or <paramref name="constraintName"/> is blank.</exception>
     /// <exception cref="ArgumentNullException"><paramref name="check"/> is null.</exception>
-    public static AddCheckConstraintStatement Of(
+    public static AddEnumCheckConstraintStatement Of(
         TableName table,
         string constraintName,
         EnumCheck check
@@ -46,6 +46,6 @@ public sealed class AddCheckConstraintStatement : SqlStatement
         ArgumentException.ThrowIfNullOrWhiteSpace(constraintName);
         ArgumentNullException.ThrowIfNull(check);
 
-        return new AddCheckConstraintStatement(table, constraintName, check);
+        return new AddEnumCheckConstraintStatement(table, constraintName, check);
     }
 }

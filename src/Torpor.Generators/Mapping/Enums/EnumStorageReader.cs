@@ -14,7 +14,7 @@ namespace Torpor.Generators.Mapping.Enums;
 /// <summary>
 /// Reads how one enum column is stored (ADR-0021): the <c>AsInteger</c>, <c>AsString</c> and
 /// <c>AsNativeEnum</c> calls of the DSL, or the integer default of a column that names none. It
-/// computes every stored name at compile time, reports what it refuses (TORP0064 to TORP0071) and
+/// computes every stored name at compile time, reports what it refuses (TORP0064 to TORP0067, TORP0102 to TORP0107) and
 /// returns null for it, so the mapping still reads on and the rest of the generated code compiles.
 /// </summary>
 internal sealed class EnumStorageReader
@@ -60,10 +60,6 @@ internal sealed class EnumStorageReader
 
         return type is INamedTypeSymbol { TypeKind: TypeKind.Enum } named ? named : null;
     }
-
-    /// <summary>Whether a method is one of the storage methods of the DSL.</summary>
-    public static bool IsStorageMethod(string name) =>
-        name is AsInteger or AsString or AsNativeEnum;
 
     /// <summary>The integer storage of a column that names none (NHibernate's default).</summary>
     /// <returns>The conversion, or null (reported) for a <c>ulong</c>-backed enum.</returns>
@@ -226,22 +222,32 @@ internal sealed class EnumStorageReader
 
         var constant = _model.GetConstantValue(argument, _cancellation);
 
-        if (
-            constant is { HasValue: true, Value: { } value }
-            && EnumNamePolicy.IsKnown(Convert.ToInt32(value, CultureInfo.InvariantCulture))
-        )
+        if (constant is not { HasValue: true, Value: { } value })
         {
-            return (NamingPolicy)Convert.ToInt32(value, CultureInfo.InvariantCulture);
+            _report(MappingDiagnostics.NonConstantName, call, [method.Name]);
+
+            return null;
         }
 
-        _report(MappingDiagnostics.NonConstantName, call, [method.Name]);
+        var number = Convert.ToInt32(value, CultureInfo.InvariantCulture);
 
-        return null;
+        if (!EnumNamePolicy.IsKnown(number))
+        {
+            _report(
+                MappingDiagnostics.UnknownNamingPolicy,
+                call,
+                [number.ToString(CultureInfo.InvariantCulture)]
+            );
+
+            return null;
+        }
+
+        return (NamingPolicy)number;
     }
 
     /// <summary>
     /// The names of <c>names =&gt; names.Name(Status.Draft, "draft").Name(…)</c>, in the order of the
-    /// members; null (reported, TORP0070) when the lambda is not that chain or does not name every
+    /// members; null (reported, TORP0104) when the lambda is not that chain or does not name every
     /// member once.
     /// </summary>
     private string[]? CustomNames(

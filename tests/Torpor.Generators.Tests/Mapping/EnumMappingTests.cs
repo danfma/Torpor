@@ -307,7 +307,7 @@ public sealed class EnumMappingTests
             .That(registry)
             .Contains(
                 definition
-                    + "TextEnumColumn.Of(\"shop\", \"orders\", \"status\", \"orders_status_check\", \"draft\", \"placed\", \"http_error\"));"
+                    + "TextEnumColumn.Of(\"shop\", \"orders\", \"status\", \"orders_status_enum_check\", \"draft\", \"placed\", \"http_error\"));"
             );
         await Assert
             .That(registry)
@@ -319,19 +319,19 @@ public sealed class EnumMappingTests
             .That(registry)
             .Contains(
                 definition
-                    + "FlagsEnumColumn.Of(\"shop\", \"orders\", \"permissions\", \"orders_permissions_check\", 7));"
+                    + "FlagsEnumColumn.Of(\"shop\", \"orders\", \"permissions\", \"orders_permissions_enum_check\", 7));"
             );
         await Assert
             .That(registry)
             .Contains(
                 definition
-                    + "NumericEnumColumn.Of(\"shop\", \"orders\", \"level\", \"orders_level_check\", 1, 2));"
+                    + "NumericEnumColumn.Of(\"shop\", \"orders\", \"level\", \"orders_level_enum_check\", 1, 2));"
             );
         await Assert
             .That(registry)
             .Contains(
                 definition
-                    + "NumericEnumColumn.Of(\"shop\", \"orders\", \"big\", \"orders_big_check\", 1, 5000000000));"
+                    + "NumericEnumColumn.Of(\"shop\", \"orders\", \"big\", \"orders_big_enum_check\", 1, 5000000000));"
             );
     }
 
@@ -546,6 +546,15 @@ public sealed class EnumMappingTests
 
         await Assert.That(Ids(native)).IsEquivalentTo(["TORP0105"]);
         await Assert.That(text.Diagnostics).IsEmpty();
+    }
+
+    [Test]
+    public async Task ANamingPolicyThatIsNoValueOfTheEnumIsRefusedWithItsOwnRule()
+    {
+        var (run, output) = Run("""Field<OrderStatus>("_status").AsString((EnumNaming)42);""");
+
+        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0107"]);
+        await Assert.That(Problems(output)).IsEmpty();
     }
 
     [Test]

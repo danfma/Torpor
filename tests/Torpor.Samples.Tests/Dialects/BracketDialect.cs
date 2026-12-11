@@ -15,7 +15,7 @@ internal sealed class BracketDialect : ISqlDialect
     public void Write(CreateEnumTypeStatement statement, SqlTextWriter writer) =>
         Torpor.Sql.Dialects.PostgreSqlDialect.Instance.Write(statement, writer);
 
-    public void Write(AddCheckConstraintStatement statement, SqlTextWriter writer) =>
+    public void Write(AddEnumCheckConstraintStatement statement, SqlTextWriter writer) =>
         Torpor.Sql.Dialects.PostgreSqlDialect.Instance.Write(statement, writer);
 
     public void Write(TextEnumCheck check, SqlTextWriter writer) =>

@@ -35,11 +35,11 @@ public sealed class PublicSyntaxContractTests
     /// </summary>
     private static readonly string[] PublicMembers =
     [
-        "AddCheckConstraintStatement.EnumCheck Check { get; }",
-        "AddCheckConstraintStatement.String ConstraintName { get; }",
-        "AddCheckConstraintStatement.TableName Table { get; }",
-        "AddCheckConstraintStatement.override Void Accept(SqlTextWriter)",
-        "AddCheckConstraintStatement.static AddCheckConstraintStatement Of(TableName, String, EnumCheck)",
+        "AddEnumCheckConstraintStatement.EnumCheck Check { get; }",
+        "AddEnumCheckConstraintStatement.String ConstraintName { get; }",
+        "AddEnumCheckConstraintStatement.TableName Table { get; }",
+        "AddEnumCheckConstraintStatement.override Void Accept(SqlTextWriter)",
+        "AddEnumCheckConstraintStatement.static AddEnumCheckConstraintStatement Of(TableName, String, EnumCheck)",
         "CreateEnumTypeStatement.DatabaseTypeName Type { get; }",
         "CreateEnumTypeStatement.IReadOnlyList<String> Labels { get; }",
         "CreateEnumTypeStatement.override Void Accept(SqlTextWriter)",
@@ -54,12 +54,12 @@ public sealed class PublicSyntaxContractTests
         "TextEnumCheck.IReadOnlyList<String> Labels { get; }",
         "TextEnumCheck.override Void Accept(SqlTextWriter)",
         "TextEnumCheck.static TextEnumCheck Of(String, IEnumerable<String>)",
-        "ISqlDialect.abstract Void Write(AddCheckConstraintStatement, SqlTextWriter)",
+        "ISqlDialect.abstract Void Write(AddEnumCheckConstraintStatement, SqlTextWriter)",
         "ISqlDialect.abstract Void Write(CreateEnumTypeStatement, SqlTextWriter)",
         "ISqlDialect.abstract Void Write(FlagsEnumCheck, SqlTextWriter)",
         "ISqlDialect.abstract Void Write(NumericEnumCheck, SqlTextWriter)",
         "ISqlDialect.abstract Void Write(TextEnumCheck, SqlTextWriter)",
-        "PostgreSqlDialect.Void Write(AddCheckConstraintStatement, SqlTextWriter)",
+        "PostgreSqlDialect.Void Write(AddEnumCheckConstraintStatement, SqlTextWriter)",
         "PostgreSqlDialect.Void Write(CreateEnumTypeStatement, SqlTextWriter)",
         "PostgreSqlDialect.Void Write(FlagsEnumCheck, SqlTextWriter)",
         "PostgreSqlDialect.Void Write(NumericEnumCheck, SqlTextWriter)",
@@ -145,7 +145,7 @@ public sealed class PublicSyntaxContractTests
         await Assert
             .That(string.Join(", ", PublicTypes.Select(type => type.Name)))
             .IsEqualTo(
-                "AddCheckConstraintStatement, AscendingOrder, Assignment, ColumnReference, Conjunction, CountStatement, CreateEnumTypeStatement, "
+                "AddEnumCheckConstraintStatement, AscendingOrder, Assignment, ColumnReference, Conjunction, CountStatement, CreateEnumTypeStatement, "
                     + "DeleteStatement, DescendingOrder, Disjunction, EnumCheck, Equality, FalsePredicate, FlagsEnumCheck, GreaterThan, GreaterThanOrEqual, "
                     + "ISqlDialect, InArrayPredicate, InPredicate, Inequality, InsertStatement, IsNotNull, IsNull, LessThan, "
                     + "LessThanOrEqual, Like, LockingSelectStatement, Negation, NoKeyUpdateLock, NumericEnumCheck, ParameterReference, "

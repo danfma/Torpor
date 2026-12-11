@@ -139,7 +139,7 @@ public interface ISqlDialect
     /// <param name="statement">The statement; its condition is written with <c>Accept</c>.</param>
     /// <param name="writer">The writer that collects the text.</param>
     /// <exception cref="System.ArgumentNullException"><paramref name="statement"/> or <paramref name="writer"/> is null.</exception>
-    void Write(AddCheckConstraintStatement statement, SqlTextWriter writer);
+    void Write(AddEnumCheckConstraintStatement statement, SqlTextWriter writer);
 
     /// <summary>Writes the condition that keeps a text column to a list of labels.</summary>
     /// <param name="check">The check.</param>

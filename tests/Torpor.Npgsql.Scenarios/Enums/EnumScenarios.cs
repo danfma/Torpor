@@ -271,7 +271,7 @@ public abstract class EnumScenarios(ScenarioDatabase database)
 
         var refused = await AssertViolation("status", "'nope'", CheckViolation);
 
-        await Assert.That(refused.ConstraintName).IsEqualTo("appointments_status_check");
+        await Assert.That(refused.ConstraintName).IsEqualTo("appointments_status_enum_check");
         await Assert.That(await InsertAsync("status", "'no_show'")).IsEqualTo(1);
     }
 
@@ -282,7 +282,7 @@ public abstract class EnumScenarios(ScenarioDatabase database)
 
         var refused = await AssertViolation("kind", "7", CheckViolation);
 
-        await Assert.That(refused.ConstraintName).IsEqualTo("appointments_kind_check");
+        await Assert.That(refused.ConstraintName).IsEqualTo("appointments_kind_enum_check");
         await Assert.That(await InsertAsync("kind", "2")).IsEqualTo(1);
     }
 
@@ -293,7 +293,7 @@ public abstract class EnumScenarios(ScenarioDatabase database)
 
         var refused = await AssertViolation("access", "8", CheckViolation);
 
-        await Assert.That(refused.ConstraintName).IsEqualTo("appointments_access_check");
+        await Assert.That(refused.ConstraintName).IsEqualTo("appointments_access_enum_check");
         await Assert.That(await InsertAsync("access", "7")).IsEqualTo(1);
         await Assert.That(await InsertAsync("access", "0")).IsEqualTo(1);
     }

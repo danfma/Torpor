@@ -48,7 +48,13 @@ public sealed class TextEnumColumn : EnumColumnDefinition
     {
         ArgumentNullException.ThrowIfNull(labels);
 
-        return new TextEnumColumn(schema, table, column, constraintName, [.. labels]);
+        return new TextEnumColumn(
+            schema,
+            table,
+            column,
+            constraintName,
+            EnumLabels.Checked(labels, nameof(labels))
+        );
     }
 
     internal override void AddTo(EnumDdlPlan plan) =>

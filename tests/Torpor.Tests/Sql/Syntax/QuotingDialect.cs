@@ -9,7 +9,7 @@ internal sealed class QuotingDialect(Func<string, string> quote) : ISqlDialect
     public void Write(CreateEnumTypeStatement statement, SqlTextWriter writer) =>
         throw new NotSupportedException();
 
-    public void Write(AddCheckConstraintStatement statement, SqlTextWriter writer) =>
+    public void Write(AddEnumCheckConstraintStatement statement, SqlTextWriter writer) =>
         throw new NotSupportedException();
 
     public void Write(TextEnumCheck check, SqlTextWriter writer) =>
