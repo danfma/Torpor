@@ -20,14 +20,16 @@ decision was taken; the guide links to them instead of repeating them.
    tenant, a session over your own connection and transaction.
 7. [Diagnostics and observability](observability.md): statement logging, tracing and metrics.
 8. [Migrations and the database schema](migrations.md): what a table needs, the enum DDL, a
-   migration tool, schema validation.
+   migration tool, and schema validation (pending #85, not on `main` yet).
 9. [Diagnostics reference](diagnostics-reference.md): every `TORPxxxx` build diagnostic, its cause
    and its fix.
 
 ## About the snippets
 
 Every snippet is copied from code the build compiles and the tests run, and says where it comes
-from in its first line:
+from in its first line. The exception is the schema-validation section of
+[migrations](migrations.md#schema-validation-pending-85): its snippets come from the branch of #85,
+say so in their caption, and do not compile against `main` until it merges.
 
 - `samples/Ordering/...` is the Ordering sample, a Native AOT console application that CI publishes
   and runs against PostgreSQL (`scripts/test-npgsql-aot.sh`).

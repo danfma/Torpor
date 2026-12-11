@@ -24,7 +24,9 @@ Write the tables to match the mappings. The defaults:
 - **Keys**: the primary key is the identifier's columns. Index the foreign key a collection loads
   by; Torpor uses no index itself, but every lazy load and cascade filters on it.
 
-The sample's schema shows all of them for its three tables:
+The sample's schema shows most of them; here are its `orders` and `order_lines` tables and their
+index (the script also creates `customers` and `order_notes`, and adds `customer_id` to an older
+`orders` table):
 
 ```sql
 -- samples/Ordering/Ordering.Persistence/Schema/orders.postgresql.sql
@@ -85,13 +87,15 @@ The statements come types first, then constraints, each once, in a stable order.
 
 | Storage | Statement |
 |---|---|
-| `AsString` | `ALTER TABLE "shop"."orders" ADD CONSTRAINT "orders_status_check" CHECK ("status" IN ('Draft', 'Placed'))` |
-| integer | `ALTER TABLE "orders" ADD CONSTRAINT "orders_kind_check" CHECK ("kind" IN (0, 1, 2))` |
-| `[Flags]` integer | `ALTER TABLE "users" ADD CONSTRAINT "users_permissions_check" CHECK (("permissions" & ~7) = 0)` |
+| `AsString` | `ALTER TABLE "shop"."orders" ADD CONSTRAINT "orders_status_enum_check" CHECK ("status" IN ('Draft', 'Placed'))` |
+| integer | `ALTER TABLE "orders" ADD CONSTRAINT "orders_kind_enum_check" CHECK ("kind" IN (0, 1, 2))` |
+| `[Flags]` integer | `ALTER TABLE "users" ADD CONSTRAINT "users_permissions_enum_check" CHECK (("permissions" & ~7) = 0)` |
 | `AsNativeEnum` | `CREATE TYPE "billing"."order_status" AS ENUM ('Draft', 'Placed')`, and no constraint |
 
-(The texts are those `tests/Torpor.Tests/Sql/Enums/EnumDdlTests.cs` pins; a generated constraint is
-named `<table>_<column>_enum_check`, shortened with a hash past 63 bytes.)
+(The statements are those `tests/Torpor.Tests/Sql/Enums/EnumDdlTests.cs` pins, which gives the
+constraint names by hand. The names shown are the ones the generator gives a mapping:
+`<table>_<column>_enum_check`, shortened with a hash past 63 bytes
+(`src/Torpor.Generators/Mapping/Enums/EnumConstraintName.cs`).)
 
 The scenarios apply it as a migration would:
 
@@ -121,16 +125,20 @@ Any tool that runs SQL (Flyway, DbUp, Liquibase, sqitch, a hand-written runner) 
 3. When an enum gains a member, write the `ALTER TYPE` or the constraint swap by hand; regenerate
    the DDL to see the new list.
 4. Run the migrations before the application starts. Keep `ValidateMappingsOnStart` on: it checks
-   the mappings against the entities, not against the database.
-   [Schema validation](#schema-validation) checks the database.
+   the mappings against the entities, not against the database. Checking the database itself is
+   [schema validation](#schema-validation-pending-85), which is not on `main` yet.
 
-## Schema validation
+## Schema validation (pending #85)
 
 <!-- pending #85: written from ADR-0029 and specification §4.5 on branch feat/schema-validation
 (baa309d), not yet on main. Verify every name below (ValidateSchemaAsync, SchemaValidationException,
 SchemaMismatch, SchemaMismatchKind and its members, TorporOptions.ValidateSchemaOnStart), the sample's
 Program.cs line and its orders_status_enum_check once #85 merges; then drop
-"(on feat/schema-validation)" from the captions and remove this comment. -->
+"(on feat/schema-validation)" from the captions, the "(pending #85)" of the title and the note
+below, and remove this comment. -->
+
+> **Not on `main` yet.** This section describes #85, which is in review on the branch
+> `feat/schema-validation`. Its snippets come from that branch and do not compile against `main`.
 
 `factory.ValidateSchemaAsync()` compares every mapping with the database at once, like NHibernate's
 `hbm2ddl validate` ([ADR-0029](../adr/0029-schema-validation.md),
