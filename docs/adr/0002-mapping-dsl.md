@@ -204,9 +204,10 @@ resolves. Its one difference is TORP0012: the generator's own types exist by the
 as a conflict only when it is declared outside the generator's output, which the driver places at
 `<base>/Torpor.Generators/Torpor.Generators.MappingGenerator/<hint name>`. The reads of all the
 compilation's mappings are then resolved against each other exactly as the pipeline resolves them
-(ADR-0008, Decision 1): a reference to an unmapped or rejected target (TORP0028), a missing or
-refused reference type (TORP0068), a cycle, and every other refusal of that step leave the mapping
-without generated code, so its fields count for nothing. The forms and their fields:
+(ADR-0008, Decision 1): a reference to an unmapped target (TORP0028) or to a rejected one
+(silently), a missing reference type (TORP0068), a refused one (TORP0069 at its declaration) or
+one that cannot be closed (TORP0070), a cycle, and every other refusal of that step leave the
+mapping without generated code, so its fields count for nothing. The forms and their fields:
 
 - `Field`, `Id`, `Version` and `TenantId` by name: the field on the entity, or on the base that
   `DeclaredOn<TBase>` names. `Property` and the property forms: the auto-property's backing field,
@@ -271,8 +272,9 @@ generator, then the suppressor with the IDE's real code-style analyzers
 diagnostic enforced as an error: mapped and unmapped fields; each supported diagnostic, with the
 fields declared apart and in one declaration; every DSL form above; declaring-type and type
 mismatches; refused, nested and half-typed mappings, mappings refused at resolution (TORP0028, a
-rejected target, TORP0068) and for a type conflict (TORP0012); and the two-project layout (Core with the analyzer and no mapping keeps its errors; the mapping in
-Infrastructure suppresses nothing). The real analyzers report every one of these diagnostics on
+rejected target, TORP0068) and for a type conflict (TORP0012); and the two-project layout
+(Core with the analyzer and no mapping keeps its errors; the mapping in Infrastructure suppresses
+nothing). The real analyzers report every one of these diagnostics on
 the field's identifier, also in a declaration of several fields. An SDK build of a consumer with
 `EnforceCodeStyleInBuild` was not run; it loads the SDK's own copy of the same analyzers.
 
