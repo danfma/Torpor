@@ -83,6 +83,37 @@ public abstract class ParameterBinderContract
             .Throws<ArgumentNullException>();
     }
 
+    [Test]
+    public async Task AddWithDatabaseTypeBindsOneParameterWithAndWithoutAValue()
+    {
+        var parameters = NewParameters();
+
+        Binder.AddWithDatabaseType(parameters, "Draft", "order_status");
+        Binder.AddNullWithDatabaseType(parameters, "order_status");
+
+        await Assert.That(parameters.Count).IsEqualTo(2);
+    }
+
+    [Test]
+    public async Task AddWithDatabaseTypeRejectsANullValueAnUnnamedTypeAndNullParameters()
+    {
+        await Assert
+            .That(() => Binder.AddWithDatabaseType(NewParameters(), null!, "order_status"))
+            .Throws<ArgumentNullException>();
+        await Assert
+            .That(() => Binder.AddWithDatabaseType(NewParameters(), "Draft", " "))
+            .Throws<ArgumentException>();
+        await Assert
+            .That(() => Binder.AddNullWithDatabaseType(NewParameters(), ""))
+            .Throws<ArgumentException>();
+        await Assert
+            .That(() => Binder.AddWithDatabaseType(null!, "Draft", "order_status"))
+            .Throws<ArgumentNullException>();
+        await Assert
+            .That(() => Binder.AddNullWithDatabaseType(null!, "order_status"))
+            .Throws<ArgumentNullException>();
+    }
+
     private async Task AssertRejected(Action<DbParameterCollection> bind)
     {
         var parameters = NewParameters();

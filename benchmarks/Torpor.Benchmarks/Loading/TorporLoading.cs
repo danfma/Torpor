@@ -68,12 +68,12 @@ public sealed class TorporLoading(SessionFactory sessions)
         return orders.Sum(order => order.Lines.Sum(line => line.Quantity));
     }
 
-    /// <summary>Lists orders by a criteria query, then reads each one's customer (loaded on first use).</summary>
+    /// <summary>Lists orders by a criteria query, then reads each one's customer key (a reference never loads the customer).</summary>
     public async Task<int> ParentsOfManyAsync(OrderId[] ids)
     {
         await using var session = sessions.OpenSession();
 
-        return (await ListAsync(session, ids)).Sum(order => order.Customer?.Name.Length ?? 0);
+        return (await ListAsync(session, ids)).Sum(order => order.Customer.HasValue ? 1 : 0);
     }
 
     private static async Task<int> SumLinesAsync(ISession session, Order order)

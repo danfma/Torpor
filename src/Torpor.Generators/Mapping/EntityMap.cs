@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Torpor.Generators.Emission;
+using Torpor.Generators.Mapping.Enums;
 using Torpor.Generators.Pipeline;
 using Torpor.Layout;
 
@@ -56,17 +58,24 @@ internal sealed record EntityMap(
     public MemberMap Identity => Members.First(member => member.IsIdentity);
 
     /// <summary>Whether a public repository may expose the mapped identifier's value type.</summary>
-    public bool IdentifierIsPublic => Identity.Columns[0].ValueIsPublic;
+    public bool IdentifierIsPublic =>
+        Identity.IsComponent
+            ? Identity.TypeIsPublic && Identity.Columns.All(column => column.ValueIsPublic)
+            : Identity.Columns[0].ValueIsPublic;
 
     /// <summary>Whether the generated columns class may expose every mapped value type.</summary>
     public bool CriteriaIsPublic =>
-        MappingIsPublic && EntityIsPublic && Columns.All(column => column.ValueIsPublic);
+        MappingIsPublic
+        && EntityIsPublic
+        && IdentifierIsPublic
+        && Columns.All(column => column.ValueIsPublic);
 
     /// <summary>Whether the generated associations class may expose every collection's child type.</summary>
     public bool AssociationsArePublic =>
         MappingIsPublic
         && EntityIsPublic
-        && Collections.All(collection => collection.ChildIsPublic);
+        && Collections.All(collection => collection.ChildIsPublic)
+        && LoadableReferences.All(member => member.Reference!.TargetIsPublic);
 
     /// <summary>
     /// Every physical column a query can name, in physical ordinal order, derived from this
@@ -85,6 +94,13 @@ internal sealed record EntityMap(
     /// <summary>Whether the entity owns collections, whose children and back-references only the other mappings know.</summary>
     public bool HasCollections => Collections.Count > 0;
 
+    /// <summary>Whether the entity has anything the generated associations class describes: a reference or a collection (ADR-0017, ADR-0022).</summary>
+    public bool HasAssociations => LoadableReferences.Any() || HasCollections;
+
+    /// <summary>The references an association descriptor can name: a key-only member has none (ADR-0022, Decision 3).</summary>
+    public IEnumerable<MemberMap> LoadableReferences =>
+        References.Where(member => !member.Reference!.IsKeyOnly);
+
     /// <summary>The version member (ADR-0010, ADR-0016), or <see langword="null"/> for an unversioned entity.</summary>
     public MemberMap? Version => Members.FirstOrDefault(member => member.IsVersion);
 
@@ -97,14 +113,23 @@ internal sealed record EntityMap(
             EntityDisplayName,
             IdIdentity,
             Identity.Columns[0],
+            Identity.Columns,
             new TargetIdAccessor(Identity.DeclaringType, Identity.FieldName, Identity.FieldType),
             EquatableArray.From(References.Select(member => member.Reference!.TargetIdentity)),
             EquatableArray.From(
                 References.Select(member => new BackReferenceTarget(
                     member.FieldName,
                     member.Reference!.TargetIdentity,
-                    member.Columns[0].ColumnName,
-                    member.Reference.LazyRefType
+                    member.Reference.IsComposite
+                        ? member.Reference.KeyColumns
+                        : EquatableArray.From([member.Columns[0].ColumnName]),
+                    member.Reference.IsKeyOnly,
+                    member.Reference.TargetType,
+                    member.Reference.IdType,
+                    member.Reference.IsNullable ? member.FieldType : member.Reference.IdType,
+                    member.Reference.Facts,
+                    member.Reference.TargetDisplay,
+                    member.Reference.IdDisplay
                 ))
             ),
             Tenant is not null,
@@ -114,7 +139,29 @@ internal sealed record EntityMap(
                 Collections
                     .Where(collection => collection.IsKeyOwning)
                     .Select(collection => collection.ChildIdentity)
-            )
+            ),
+            QualifiedPersistenceType,
+            LentColumns,
+            UnlentColumns,
+            Identity.FieldTypeDisplay
+        );
+
+    /// <summary>
+    /// The columns a key-owning collection's composite key may share with this entity as its child
+    /// (ADR-0026, Decision 4): the leaves of its key, the one member that lends its columns.
+    /// </summary>
+    private EquatableArray<MappedColumn> LentColumns =>
+        EquatableArray.From(
+            Members.Where(member => member.LendsItsColumns).SelectMany(member => member.Columns)
+        );
+
+    /// <summary>The columns of this entity's members that a composite key could name but may not share (TORP0117).</summary>
+    private EquatableArray<string> UnlentColumns =>
+        EquatableArray.From(
+            Members
+                .Where(member => member.RefusesToLend)
+                .SelectMany(member => member.Columns)
+                .Select(column => column.ColumnName)
         );
 
     /// <summary>What the per-assembly registry needs to register this mapping.</summary>
@@ -128,7 +175,8 @@ internal sealed record EntityMap(
             Identity.FieldType,
             QualifiedSnapshotType,
             EquatableArray.From(ValueConversions),
-            EquatableArray.From(ComponentTypes)
+            EquatableArray.From(ComponentTypes),
+            EquatableArray.From(RegistrationStatements)
         );
 
     /// <summary>The mapping with its namespace, unique per compilation.</summary>
@@ -150,6 +198,26 @@ internal sealed record EntityMap(
                 conversion.Provider,
                 conversion.Converter
             ))
+            .Distinct();
+
+    /// <summary>The distinct enum storages of this mapping's columns, each of which has a generated converter.</summary>
+    public IEnumerable<EnumStorage> EnumStorages =>
+        Columns
+            .Select(column => column.Conversion)
+            .OfType<EnumConversion>()
+            .Select(c => c.Storage)
+            .Distinct();
+
+    /// <summary>
+    /// The statements of <c>AddTo</c> that the conversions of this mapping's columns write for
+    /// themselves, each once: an enum's storage and its column's DDL (ADR-0021, Decision 9), a JSON
+    /// document's metadata (ADR-0027).
+    /// </summary>
+    public IEnumerable<string> RegistrationStatements =>
+        Columns
+            .SelectMany(column =>
+                column.Conversion?.RegistrationStatements(Table, column.ColumnName) ?? []
+            )
             .Distinct();
 
     /// <summary>The component types of this mapping, each once, never a provider type.</summary>
@@ -203,6 +271,7 @@ internal enum MemberKind
     GeneratedVersion,
     Tenant,
     Component,
+    ComponentId,
     Reference,
 }
 
@@ -221,11 +290,12 @@ internal sealed record MemberMap(
     string FieldTypeDisplay,
     EquatableArray<MappedColumn> Columns,
     bool IsProviderType = false,
-    ReferenceMap? Reference = null
+    ReferenceMap? Reference = null,
+    bool TypeIsPublic = true
 )
 {
     /// <summary>The identifier is never compared for dirty checking.</summary>
-    public bool IsIdentity => Kind == MemberKind.Id;
+    public bool IsIdentity => Kind is MemberKind.Id or MemberKind.ComponentId;
 
     /// <summary>A counter or a database-generated version (ADR-0010, ADR-0016).</summary>
     public bool IsVersion => Kind is MemberKind.Version or MemberKind.GeneratedVersion;
@@ -235,25 +305,69 @@ internal sealed record MemberMap(
 
     public bool IsTenant => Kind == MemberKind.Tenant;
 
-    public bool IsComponent => Kind == MemberKind.Component;
+    public bool IsComponent => Kind is MemberKind.Component or MemberKind.ComponentId;
 
     public bool IsReference => Kind == MemberKind.Reference;
 
+    /// <summary>
+    /// Whether a composite reference or a key-owning collection's composite key may share this
+    /// member's columns (ADR-0026, Decision 3): it writes them, and the other only reads them. The one
+    /// rule of sharing: only the entity's own key lends, because a key never changes while tracked,
+    /// so no UPDATE can write the shared column without the key that reads it (coordinator decision,
+    /// 2026-12-11). A plain field or a version would (TORP0117); the tenant of column isolation and
+    /// a reference lend nothing (TORP0006).
+    /// </summary>
+    public bool LendsItsColumns => IsIdentity;
+
+    /// <summary>A member whose column a composite key could name but may not share (TORP0117): a plain field, a component or a version.</summary>
+    public bool RefusesToLend => !IsIdentity && !IsReference && !IsTenant;
+
     public string AccessorName => Name;
+
+    /// <summary>
+    /// The type of the member's property in the snapshot struct. A component or a reference keeps
+    /// its own value (a component leaf is never a JSON document, TORP0120); a scalar's single column
+    /// decides it, so a JSON document keeps its serialized text.
+    /// </summary>
+    public string SnapshotType =>
+        IsComponent || IsReference ? FieldType : Columns[0].SnapshotType(FieldType);
 
     /// <summary>One accessor for the member, plus one per field of a component and one for the key of a reference.</summary>
     public IEnumerable<string> AccessorNames =>
         ComponentAccessorNames.Concat(ReferenceAccessorNames).Prepend(AccessorName);
 
-    /// <summary>The accessors of a reference: its key, the key as it is written, and its target's identifier.</summary>
+    /// <summary>The accessors of a reference: its written key, its target's identifier and the constructor of a probe target, then those of a composite key's leaves.</summary>
     public IEnumerable<string> ReferenceAccessorNames =>
         IsReference
             ?
             [
                 Name + GeneratedCodeNames.ReferenceKey,
-                Name + GeneratedCodeNames.ReferenceWrittenKey,
                 Name + GeneratedCodeNames.ReferenceTargetId,
+                Name + GeneratedCodeNames.ReferenceReadKey,
+                Name + GeneratedCodeNames.ReferenceWriteTarget,
+                .. CompositeAccessorNames,
             ]
+            : [];
+
+    /// <summary>
+    /// The accessors of a composite reference's leaves (ADR-0026), known once the resolution named the
+    /// leaves after the target's key: one per leaf, the written reader of each own leaf, and the
+    /// checked written key when a leaf is shared. Empty before the resolution and for other members.
+    /// </summary>
+    public IEnumerable<string> CompositeAccessorNames =>
+        Reference is { IsComposite: true } reference
+            ? reference
+                .Leaves.Select(leaf => Name + leaf.Name)
+                .Concat(
+                    reference
+                        .Leaves.Where(leaf => !leaf.IsShared)
+                        .Select(leaf => Name + leaf.Name + GeneratedCodeNames.ReferenceWrittenLeaf)
+                )
+                .Concat(
+                    reference.Leaves.Any(leaf => leaf.IsShared)
+                        ? [Name + GeneratedCodeNames.ReferenceWrittenKey]
+                        : []
+                )
             : [];
 
     /// <summary>The accessors of a component's fields (<c>TotalAmount</c>); empty for other members.</summary>
@@ -269,7 +383,9 @@ internal sealed record MemberMap(
 
     /// <summary>The descriptor name, based on the mapped field rather than its SQL column.</summary>
     public string CriteriaNameOf(MappedColumn column) =>
-        IsComponent ? AccessorOf(column) : Name + (IsReference ? "Id" : "");
+        IsComponent || Reference is { IsComposite: true }
+            ? AccessorOf(column)
+            : Name + (IsReference ? "Id" : "");
 
     /// <summary>How a component field is named in <c>Verify()</c> messages.</summary>
     public string DescriptionOf(MappedColumn column) => $"{FieldTypeDisplay}.{column.Description}";
@@ -278,11 +394,13 @@ internal sealed record MemberMap(
 /// <summary>
 /// A many-to-one reference of a mapping, as the reader found it: its <see cref="Index"/> among the
 /// mapping's references, the target and its identifier type (identities compare CLR types, display
-/// strings are for messages), whether it is nullable, and the closed generated <c>LazyRef</c> the
-/// field holds. <see cref="Call"/> locates the diagnostics of the resolution (TORP0028, TORP0029,
+/// strings are for messages), whether it is nullable, whether the member holds only the key
+/// (<c>.KeyOnly()</c>, ADR-0022), and, for a full reference, what the reader recorded of the target and
+/// the key (<see cref="Facts"/>) and, once the resolution closed the domain's reference type over them,
+/// the names of that type and its states (<see cref="States"/>). <see cref="Call"/> locates the diagnostics of the resolution (TORP0028, TORP0029,
 /// TORP0031); <see cref="TargetId"/> is what that resolution learns of the target's identifier field. The index is the position of the reference in declaration order, and the one place
-/// that order lives: the edge of the persistence's associations, the loader it attaches and the
-/// count of loaders all follow it.
+/// that order lives: the edge of the persistence's associations and the descriptor of the
+/// association both follow it.
 /// </summary>
 internal sealed record ReferenceMap(
     int Index,
@@ -292,12 +410,48 @@ internal sealed record ReferenceMap(
     string IdType,
     string IdIdentity,
     string IdDisplay,
+    bool IdIsValueType,
     bool IsNullable,
-    string LazyRefType,
-    string LazyRefDefinition,
+    bool TargetIsPublic,
+    bool IsKeyOnly,
+    ReferenceFacts? Facts,
     SourceSpan? Call,
+    ReferenceStates? States = null,
     TargetIdAccessor? TargetId = null,
-    MemberMap? TargetTenant = null
+    MemberMap? TargetTenant = null,
+    string? TargetPersistence = null,
+    EquatableArray<string> KeyColumns = default,
+    EquatableArray<string> SharedColumns = default,
+    EquatableArray<ReferenceLeaf> Leaves = default
+)
+{
+    /// <summary>Whether the reference names several foreign key columns, one per leaf of a composite key (ADR-0026).</summary>
+    public bool IsComposite => KeyColumns.Count > 1;
+}
+
+/// <summary>
+/// One leaf of a composite reference's key (ADR-0026): the target's leaf name, the column that holds
+/// it, typed as the target's leaf, and whether another member of the entity writes that column
+/// (shared), so the reference only reads it.
+/// </summary>
+internal sealed record ReferenceLeaf(string Name, MappedColumn Column, bool IsShared);
+
+/// <summary>
+/// The domain's reference type closed over one association, as generated code names it (ADR-0022,
+/// Decision 2): the reference, its loaded and key-only states and the property that reads each one's
+/// content. Strings only, so the pipeline compares it by value.
+/// </summary>
+/// <param name="ReferenceType">The closed reference type, <c>Reference&lt;Customer, CustomerId&gt;</c>.</param>
+/// <param name="LoadedType">The closed loaded state, <c>Loaded&lt;Customer&gt;</c>.</param>
+/// <param name="LoadedProperty">The property of the loaded state that reads the target.</param>
+/// <param name="UnloadedType">The closed key-only state, <c>Unloaded&lt;CustomerId&gt;</c>.</param>
+/// <param name="UnloadedProperty">The property of the key-only state that reads the key.</param>
+internal sealed record ReferenceStates(
+    string ReferenceType,
+    string LoadedType,
+    string LoadedProperty,
+    string UnloadedType,
+    string UnloadedProperty
 );
 
 /// <summary>
@@ -317,25 +471,37 @@ internal sealed record ReferenceTarget(
     string Display,
     string IdIdentity,
     MappedColumn IdColumn,
+    EquatableArray<MappedColumn> IdColumns,
     TargetIdAccessor IdAccessor,
     EquatableArray<string> References,
     EquatableArray<BackReferenceTarget> BackReferences,
     bool IsTenantScoped = false,
     MemberMap? Tenant = null,
     EquatableArray<string> ColumnNames = default,
-    EquatableArray<string> KeyedChildren = default
+    EquatableArray<string> KeyedChildren = default,
+    string? Persistence = null,
+    EquatableArray<MappedColumn> LentColumns = default,
+    EquatableArray<string> UnlentColumns = default,
+    string? IdDisplay = null
 );
 
 /// <summary>
 /// A <c>ManyToOne</c> of an entity as the collection of another entity sees it (ADR-0009): the field
-/// the collection's <c>Inverse</c> names, the entity it points to, the foreign key column and the
-/// closed <c>LazyRef</c> type of the field, which the owner's persistence reads the key through.
+/// the collection's <c>Inverse</c> names, the entity it points to, the foreign key columns in the
+/// key's leaf order (ADR-0026) and the reference type of the field and its states, which the owner's
+/// persistence reads the key through.
 /// </summary>
 internal sealed record BackReferenceTarget(
     string FieldName,
     string TargetIdentity,
-    string ColumnName,
-    string LazyRefType
+    EquatableArray<string> ColumnNames,
+    bool IsKeyOnly,
+    string TargetType,
+    string IdType,
+    string KeyFieldType,
+    ReferenceFacts? Facts,
+    string TargetDisplay,
+    string IdDisplay
 );
 
 /// <summary>
@@ -343,7 +509,7 @@ internal sealed record BackReferenceTarget(
 /// and the child's field named by <c>Inverse</c>, and the cascade as the integer of the flags.
 /// <see cref="Index"/> is the position among the mapping's collections in declaration order, the one
 /// place that order lives (edge, loader and cascade call all follow it). The resolver completes
-/// <see cref="InverseColumn"/> and <see cref="BackReferenceType"/> from the child's mapping.
+/// <see cref="InverseColumns"/> and <see cref="BackReference"/> from the child's mapping.
 /// </summary>
 internal sealed record CollectionMap(
     int Index,
@@ -356,15 +522,16 @@ internal sealed record CollectionMap(
     int Cascade,
     SourceSpan? Call,
     int BatchSize = 1,
-    string? InverseColumn = null,
-    string? BackReferenceType = null,
+    EquatableArray<string> InverseColumns = default,
+    ReferenceStates? BackReference = null,
+    string? BackReferenceKeyType = null,
     bool ChildIsPublic = true,
-    string? KeyColumn = null,
+    EquatableArray<string> KeyColumns = default,
     bool OptimisticLock = true
 )
 {
-    /// <summary>Whether the collection owns the key column (<c>.Key</c>, ADR-0019) instead of the child's <c>ManyToOne</c> (<c>.Inverse</c>).</summary>
-    public bool IsKeyOwning => KeyColumn is not null;
+    /// <summary>Whether the collection owns the key columns (<c>.Key</c>, ADR-0019) instead of the child's <c>ManyToOne</c> (<c>.Inverse</c>).</summary>
+    public bool IsKeyOwning => KeyColumns.Count > 0;
 
     /// <summary>
     /// Whether the collection owns its children: its cascade saves them with their owner, deletes
@@ -373,8 +540,8 @@ internal sealed record CollectionMap(
     /// </summary>
     public bool OwnsItsChildren => (Cascade & CascadeFlags.Owning) == CascadeFlags.Owning;
 
-    /// <summary>The child's column that holds the owner's key: the one declared by <c>.Key</c>, or the inverse reference's.</summary>
-    public string? ForeignKeyColumn => KeyColumn ?? InverseColumn;
+    /// <summary>The child's columns that hold the owner's key, in key order: the ones declared by <c>.Key</c>, or the inverse reference's.</summary>
+    public EquatableArray<string> ForeignKeyColumns => IsKeyOwning ? KeyColumns : InverseColumns;
 
     /// <summary>The accessors of a collection: its field, the child's key field and the reader of that key.</summary>
     public IEnumerable<string> AccessorNames =>
@@ -385,6 +552,7 @@ internal sealed record CollectionMap(
                 Name,
                 Name + GeneratedCodeNames.CollectionInverse,
                 Name + GeneratedCodeNames.CollectionBackReference,
+                Name + GeneratedCodeNames.CollectionOwnerWrite,
             ];
 }
 
@@ -455,6 +623,30 @@ internal sealed record MappedColumn(
 
     public string CriteriaValueType => Conversion?.Domain ?? ReadType;
 
+    /// <summary>The expression that turns the provider value read into the field's value.</summary>
+    public string ReadValue(string provided, string table) =>
+        Conversion?.ReadCall(provided, ColumnName, table) ?? provided;
+
+    /// <summary>The expression that turns the field's value into the provider value.</summary>
+    public string ToProviderValue(string value) => Conversion?.ToProviderCall(value) ?? value;
+
+    /// <summary>The statement that binds an already converted value.</summary>
+    public string BindValue(string providerValue) =>
+        Conversion?.BindCall(providerValue) ?? $"sink.Add<{ProviderType}>({providerValue})";
+
+    /// <summary>The statement that binds NULL, typed with the provider type.</summary>
+    public string BindNull() => Conversion?.BindNullCall() ?? $"sink.AddNull<{ProviderType}>()";
+
+    /// <summary>The type of the column's property in the snapshot struct.</summary>
+    public string SnapshotType(string fieldType) => Conversion?.SnapshotType ?? fieldType;
+
+    /// <summary>The expression of what the snapshot keeps of the column's value.</summary>
+    public string SnapshotValue(string value) =>
+        Conversion?.SnapshotCall(value, NullHandling) ?? value;
+
+    /// <summary>Whether a criteria descriptor can name the column.</summary>
+    public bool AllowsCriteria => Conversion?.AllowsCriteria ?? true;
+
     /// <summary>How the field is named in <c>Verify()</c> messages.</summary>
     public string Description =>
         Source == ColumnSource.Property
@@ -466,16 +658,101 @@ internal sealed record MappedColumn(
 internal sealed record PhysicalColumn(MemberMap Member, MappedColumn Column, int Ordinal);
 
 /// <summary>
-/// A converter, with the domain and provider types it declares; the domain type may differ from the
-/// field type in nullability only (an oblivious field is read as nullable). <see cref="Registration"/>
-/// says how <c>AddTo</c> registers its domain type.
+/// How a column's value is converted: what does it (a converter type, or the metadata expression of
+/// a JSON document), the domain and provider types it declares (the domain type may differ from the
+/// field type in nullability only: an oblivious field is read as nullable), and the code that reads,
+/// converts, binds and snapshots through it. The variants (a named converter, an enum storage, a
+/// JSON document) emit differently, so the emitters ask the conversion instead of testing which it is.
 /// </summary>
-internal sealed record ColumnConversion(
+internal abstract record ColumnConversion(string Converter, string Domain, string Provider)
+{
+    /// <summary>How <c>AddTo</c> registers the domain type (ADR-0006, Decision 5).</summary>
+    public abstract DomainRegistration Registration { get; }
+
+    /// <summary>The expression that turns the provider value read into the domain value.</summary>
+    public abstract string ReadCall(string provided, string columnName, string table);
+
+    /// <summary>The expression that turns a domain value into the provider value.</summary>
+    public abstract string ToProviderCall(string value);
+
+    /// <summary>The statement that binds an already converted value.</summary>
+    public virtual string BindCall(string providerValue) =>
+        $"sink.Add<{Provider}>({providerValue})";
+
+    /// <summary>The statement that binds NULL.</summary>
+    public virtual string BindNullCall() => $"sink.AddNull<{Provider}>()";
+
+    /// <summary>
+    /// The type the snapshot keeps instead of the field's value, or null when it keeps the field's
+    /// own value, which dirty checking then compares with its type's equality. It and
+    /// <see cref="SnapshotCall"/> are one strategy: override both or neither.
+    /// </summary>
+    public virtual string? SnapshotType => null;
+
+    /// <summary>
+    /// Whether a NULL column is refused before the read even for a non-nullable value-type field,
+    /// whose typed getter refuses NULL by itself, because the provider value is a reference (text)
+    /// that the getter would refuse with a cast error naming neither the column nor the field.
+    /// </summary>
+    public virtual bool RefusesNullBeforeRead => false;
+
+    /// <summary>The expression of what the snapshot keeps of a field's value; the value itself unless <see cref="SnapshotType"/> says otherwise.</summary>
+    public virtual string SnapshotCall(string value, NullHandling nulls) => value;
+
+    /// <summary>Whether a criteria descriptor can name the column.</summary>
+    public virtual bool AllowsCriteria => true;
+
+    /// <summary>
+    /// The statements of <c>AddTo</c> this conversion writes for itself for one column of
+    /// <paramref name="table"/>; none for a converter, which <see cref="Registration"/> registers.
+    /// </summary>
+    public virtual IEnumerable<string> RegistrationStatements(MappedTable table, string column) =>
+        [];
+}
+
+/// <summary>
+/// A converter the mapping names (<c>ConvertedBy</c>), called through the generic helpers of the
+/// persistence. <see cref="Registration"/> says how <c>AddTo</c> registers its domain type.
+/// </summary>
+internal sealed record ConverterConversion(
     string Converter,
     string Domain,
     string Provider,
     DomainRegistration Registration
-);
+) : ColumnConversion(Converter, Domain, Provider)
+{
+    public override DomainRegistration Registration { get; } = Registration;
+
+    public override string ReadCall(string provided, string columnName, string table) =>
+        $"{GeneratedCodeNames.FromProvider}<{Converter}, {Domain}, {Provider}>({provided})";
+
+    public override string ToProviderCall(string value) =>
+        $"{GeneratedCodeNames.ToProvider}<{Converter}, {Domain}, {Provider}>({value})";
+}
+
+/// <summary>
+/// An enum stored by the generator (ADR-0021): the converter it generated, called directly. It
+/// registers through its own statements, not as a converter of its domain type.
+/// </summary>
+internal sealed record EnumConversion(EnumStorage Storage)
+    : ColumnConversion(Storage.ConverterType, Storage.EnumType, Storage.ProviderType)
+{
+    public override DomainRegistration Registration => DomainRegistration.None;
+
+    /// <summary>The converter names the column and the table when the stored value is not a declared one.</summary>
+    public override string ReadCall(string provided, string columnName, string table) =>
+        $"{Converter}.FromProviderOrThrow({provided}, {GeneratedSyntax.Literal(columnName)}, {GeneratedSyntax.Literal(table)})";
+
+    public override string ToProviderCall(string value) => $"{Converter}.ToProvider({value})";
+
+    public override string BindCall(string providerValue) => Storage.BindCall(providerValue);
+
+    public override string BindNullCall() => Storage.BindNullCall();
+
+    /// <summary>The storage, by its key, and the column, for the DDL that constrains it.</summary>
+    public override IEnumerable<string> RegistrationStatements(MappedTable table, string column) =>
+        [Storage.ConversionStatement(), Storage.ColumnStatement(table, column)];
+}
 
 /// <summary>How <c>AddTo</c> registers a converter's domain type (ADR-0006, Decision 5).</summary>
 internal enum DomainRegistration
@@ -520,7 +797,8 @@ internal sealed record RegistryEntry(
     string Id,
     string Snapshot,
     EquatableArray<ValueConversionEntry> ValueConversions,
-    EquatableArray<string> ComponentTypes
+    EquatableArray<string> ComponentTypes,
+    EquatableArray<string> RegistrationStatements
 );
 
 /// <summary>

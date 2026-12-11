@@ -8,6 +8,11 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- ILogger and the [LoggerMessage] generator of the statement log (ADR-0028, Decision 2). -->
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- The mapping generator ships inside this package (analyzers/dotnet/cs), not as its own package. -->
     <ProjectReference
       Include="..\Torpor.Generators\Torpor.Generators.csproj"
@@ -19,6 +24,7 @@
   <ItemGroup>
     <!-- The values of the Cascade flags, one source for the runtime's enum and the generator (see the file). -->
     <Compile Include="..\Shared\CascadeFlags.cs" Link="Shared\CascadeFlags.cs" />
+    <Compile Include="..\Shared\EnumNamingValues.cs" Link="Shared\EnumNamingValues.cs" />
   </ItemGroup>
 
   <ItemGroup>

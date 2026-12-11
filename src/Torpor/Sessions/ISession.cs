@@ -170,7 +170,7 @@ public interface ISession : IDisposable, IAsyncDisposable
     /// <summary>
     /// Gets an entity by identifier with one association loaded (ADR-0017, Decision 5): <c>Get</c>,
     /// then what the first access of <paramref name="fetch"/> would do, done eagerly. A tracked
-    /// entity's uninitialized collection is initialized as <see cref="Initialize{TElement}"/> does;
+    /// entity's uninitialized collection is initialized as <see cref="Initialize{TElement}(IEnumerable{TElement})"/> does;
     /// an untracked entity is read with its collection in one call, and neither is tracked unless
     /// both statements succeeded. It never flushes.
     /// </summary>
@@ -232,6 +232,14 @@ public interface ISession : IDisposable, IAsyncDisposable
     /// </description></item>
     /// </list>
     /// <para>
+    /// <see cref="LockMode.Force"/> is the exception to the first item: it applies to a tracked
+    /// entity only and sends the statement that increments its version (see
+    /// <see cref="LockMode.Force"/>), so a <c>Get</c> of an identifier the session does not track is
+    /// refused with <see cref="InvalidOperationException"/>, and so is an entity without a version
+    /// and an entity whose identifier was altered in memory. On success the entity's in-memory
+    /// version is the one the row now holds, and nothing else about it changes.
+    /// </para>
+    /// <para>
     /// It never flushes: pending changes of the entity stay pending and are written by the next
     /// flush, in the same transaction, under the lock.
     /// </para>
@@ -251,7 +259,9 @@ public interface ISession : IDisposable, IAsyncDisposable
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="lockMode"/> is not a defined value; thrown whatever the session's state.</exception>
     /// <exception cref="InvalidOperationException">
     /// A lock was asked for and the session has no transaction: begin one, because a lock lasts until
-    /// its transaction ends. Also every reason <see cref="Get{TEntity, TId}(TId)"/> gives.
+    /// its transaction ends. With <see cref="LockMode.Force"/>, also: the entity has no version, the
+    /// identifier is not tracked, or the tracked entity's identifier was altered in memory. Also
+    /// every reason <see cref="Get{TEntity, TId}(TId)"/> gives.
     /// </exception>
     /// <exception cref="StaleObjectStateException">The row of a tracked entity is gone, changed or no longer visible.</exception>
     /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
@@ -299,9 +309,13 @@ public interface ISession : IDisposable, IAsyncDisposable
     /// The row is locked by its key and, for a versioned entity, its version; the entity's state is
     /// neither compared nor refreshed. An entity added and not yet flushed needs no statement. Unlike
     /// NHibernate's <c>Lock</c>, it reattaches nothing: an instance this session does not track, or
-    /// one marked for deletion, is refused. An instance whose identifier was altered in memory is
-    /// locked by the key it is tracked under, and the next flush still refuses the altered
-    /// identifier. It never flushes.
+    /// one marked for deletion, is refused. With the <see cref="LockMode.Upgrade"/> modes, an
+    /// instance whose identifier was altered in memory is locked by the key it is tracked under, and
+    /// the next flush still refuses the altered identifier. It never flushes. With
+    /// <see cref="LockMode.Force"/> the statement is the version-only update of the explicit
+    /// increment, which binds the instance's current key, so an altered identifier is refused at
+    /// once with <see cref="InvalidOperationException"/>, as is an entity without a version; on
+    /// success the in-memory version is the one the row now holds.
     /// </remarks>
     /// <typeparam name="TEntity">The entity type.</typeparam>
     /// <param name="entity">The entity.</param>
@@ -310,7 +324,9 @@ public interface ISession : IDisposable, IAsyncDisposable
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="lockMode"/> is not a defined value; thrown whatever the session's state.</exception>
     /// <exception cref="InvalidOperationException">
     /// The session has no transaction, the entity is not tracked by this session or is marked for
-    /// deletion, the entity has no mapping in the factory, or the session must be discarded.
+    /// deletion, the entity has no mapping in the factory, the mode is <see cref="LockMode.Force"/>
+    /// and the entity has no version or its identifier was altered in memory, or the session must
+    /// be discarded.
     /// </exception>
     /// <exception cref="StaleObjectStateException">The entity's row is gone, changed or no longer visible.</exception>
     /// <exception cref="ObjectDisposedException"><paramref name="lockMode"/> is not <see cref="LockMode.None"/> and the session is disposed; with <see cref="LockMode.None"/> the call returns before any check of the session.</exception>
@@ -491,7 +507,7 @@ public interface ISession : IDisposable, IAsyncDisposable
     void Initialize<TElement>(IEnumerable<TElement> collection)
         where TElement : class;
 
-    /// <summary>Loads a lazy collection asynchronously; see <see cref="Initialize{TElement}"/>.</summary>
+    /// <summary>Loads a lazy collection asynchronously; see <see cref="Initialize{TElement}(IEnumerable{TElement})"/>.</summary>
     /// <typeparam name="TElement">The member entity.</typeparam>
     /// <param name="collection">The collection of an entity this session loaded.</param>
     /// <param name="cancellationToken">Cancels the operation.</param>
@@ -509,6 +525,95 @@ public interface ISession : IDisposable, IAsyncDisposable
         CancellationToken cancellationToken = default
     )
         where TElement : class;
+
+    /// <summary>
+    /// Loads an association of an entity now (ADR-0022, Decision 4): the target of a many-to-one
+    /// reference, written into the owner's field as a loaded target, or the collection of a one-to-many.
+    /// This is the one way a reference loads: reading it never runs a query. Prefer
+    /// <see cref="InitializeAsync{TEntity}(TEntity, Association{TEntity}, CancellationToken)"/>; this form blocks the
+    /// thread on I/O, which is the caller's explicit choice, never a getter's.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A reference that holds no target or a loaded one is left alone. A key whose target the session
+    /// tracks costs no statement. The call never flushes and is refused while a statement of the
+    /// session reads. A key with no row visible to the session throws
+    /// <see cref="ObjectNotFoundException"/> and leaves every field as it was.
+    /// </para>
+    /// <para>
+    /// A row is matched to the key that was asked for by .NET equality of the identifier the row
+    /// hydrates to. A key the database or a converter normalises (a <c>citext</c> column, a padded
+    /// <c>char(n)</c>, a converter that trims or lowercases) must come back identical, or the call
+    /// throws <see cref="ObjectNotFoundException"/> although the row exists. Outside an explicit
+    /// transaction a failed call tracks nothing; inside one, the other targets it read stay tracked
+    /// (as any read does), and still no field is written.
+    /// </para>
+    /// </remarks>
+    /// <typeparam name="TEntity">The entity that owns the association.</typeparam>
+    /// <param name="owner">An entity this session tracks.</param>
+    /// <param name="association">The generated descriptor, such as <c>OrderAssociations.Customer</c>.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="owner"/> or <paramref name="association"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException">The owner is not tracked by this session, or the descriptor describes another entity.</exception>
+    /// <exception cref="ObjectNotFoundException">A key has no row visible to the session, or its target is marked for deletion.</exception>
+    /// <exception cref="TenantMismatchException">The owner belongs to another tenant than the session's.</exception>
+    /// <exception cref="InvalidOperationException">The session must be discarded, or a statement of it is reading.</exception>
+    /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
+    void Initialize<TEntity>(TEntity owner, Association<TEntity> association)
+        where TEntity : class;
+
+    /// <summary>Loads an association asynchronously; see <see cref="Initialize{TEntity}(TEntity, Association{TEntity})"/>.</summary>
+    /// <typeparam name="TEntity">The entity that owns the association.</typeparam>
+    /// <param name="owner">An entity this session tracks.</param>
+    /// <param name="association">The generated descriptor.</param>
+    /// <param name="cancellationToken">Cancels the operation.</param>
+    /// <returns>A task that completes when the field is written; a data error (a key with no row) faults it.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="owner"/> or <paramref name="association"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException">The owner is not tracked by this session, or the descriptor describes another entity.</exception>
+    /// <exception cref="TenantMismatchException">The owner belongs to another tenant than the session's.</exception>
+    /// <exception cref="InvalidOperationException">The session must be discarded, or a statement of it is reading.</exception>
+    /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
+    ValueTask InitializeAsync<TEntity>(
+        TEntity owner,
+        Association<TEntity> association,
+        CancellationToken cancellationToken = default
+    )
+        where TEntity : class;
+
+    /// <summary>
+    /// Loads an association of many entities in one statement (ADR-0022, Decision 4): the distinct keys
+    /// no tracked target answers load with one <c>id = ANY($1)</c>, or the collections of every owner with
+    /// one <c>fk = ANY($1)</c>. The same owner twice counts once. See
+    /// <see cref="Initialize{TEntity}(TEntity, Association{TEntity})"/>.
+    /// </summary>
+    /// <typeparam name="TEntity">The entity that owns the association.</typeparam>
+    /// <param name="owners">Entities this session tracks.</param>
+    /// <param name="association">The generated descriptor.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="owners"/> or <paramref name="association"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException">An owner is <see langword="null"/>, not tracked by this session, or the descriptor describes another entity.</exception>
+    /// <exception cref="ObjectNotFoundException">A key has no row visible to the session, or its target is marked for deletion; the first missing key in the owners' order.</exception>
+    /// <exception cref="TenantMismatchException">An owner belongs to another tenant than the session's.</exception>
+    /// <exception cref="InvalidOperationException">The session must be discarded, or a statement of it is reading.</exception>
+    /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
+    void Initialize<TEntity>(IEnumerable<TEntity> owners, Association<TEntity> association)
+        where TEntity : class;
+
+    /// <summary>Loads an association of many entities asynchronously; see <see cref="Initialize{TEntity}(IEnumerable{TEntity}, Association{TEntity})"/>.</summary>
+    /// <typeparam name="TEntity">The entity that owns the association.</typeparam>
+    /// <param name="owners">Entities this session tracks.</param>
+    /// <param name="association">The generated descriptor.</param>
+    /// <param name="cancellationToken">Cancels the operation.</param>
+    /// <returns>A task that completes when every field is written; a data error (a key with no row) faults it.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="owners"/> or <paramref name="association"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException">An owner is <see langword="null"/>, not tracked by this session, or the descriptor describes another entity.</exception>
+    /// <exception cref="TenantMismatchException">An owner belongs to another tenant than the session's.</exception>
+    /// <exception cref="InvalidOperationException">The session must be discarded, or a statement of it is reading.</exception>
+    /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
+    ValueTask InitializeAsync<TEntity>(
+        IEnumerable<TEntity> owners,
+        Association<TEntity> association,
+        CancellationToken cancellationToken = default
+    )
+        where TEntity : class;
 
     /// <summary>
     /// Begins a transaction that every command of the session joins until it completes. Its commit

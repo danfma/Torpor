@@ -27,7 +27,7 @@ public sealed class TenantStatementSyntaxTests
     public async Task CollectionSelectIncludesTenantAfterTheOwnerKey()
     {
         await Assert
-            .That(Renderer.Render(Syntax().SelectByColumn("id")))
+            .That(Renderer.Render(Syntax().SelectByColumns(KeyColumns.Of("id"))))
             .IsEqualTo(
                 "SELECT \"id\", \"line\", \"tenant\", \"version\", \"name\" FROM \"orders\" WHERE \"id\" = $1 AND \"tenant\" = $2"
             );
@@ -37,7 +37,7 @@ public sealed class TenantStatementSyntaxTests
     public async Task ArrayCollectionSelectIncludesTenantAfterTheOwnerKeys()
     {
         await Assert
-            .That(Renderer.Render(Syntax().SelectByColumnIn("id")))
+            .That(Renderer.Render(Syntax().SelectByColumnsIn(KeyColumns.Of("id"))))
             .IsEqualTo(
                 "SELECT \"id\", \"line\", \"tenant\", \"version\", \"name\" FROM \"orders\" WHERE \"id\" = ANY($1) AND \"tenant\" = $2"
             );
@@ -63,9 +63,13 @@ public sealed class TenantStatementSyntaxTests
     }
 
     [Test]
-    public async Task SelectByKeysRejectsACompositeKey()
+    public async Task SelectByKeysMatchesACompositeKeyThroughOneArrayPerColumn()
     {
-        await Assert.That(() => Syntax().SelectByKeys()).Throws<InvalidOperationException>();
+        await Assert
+            .That(Renderer.Render(Syntax().SelectByKeys()))
+            .IsEqualTo(
+                "SELECT \"id\", \"line\", \"tenant\", \"version\", \"name\" FROM \"orders\" WHERE (\"id\", \"line\") IN (SELECT * FROM unnest($1, $2)) AND \"tenant\" = $3"
+            );
     }
 
     [Test]

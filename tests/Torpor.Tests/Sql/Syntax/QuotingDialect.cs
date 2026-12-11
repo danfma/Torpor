@@ -6,6 +6,21 @@ namespace Torpor.Tests.Sql.Syntax;
 /// <summary>A dialect that only quotes, as told; it writes no node.</summary>
 internal sealed class QuotingDialect(Func<string, string> quote) : ISqlDialect
 {
+    public void Write(CreateEnumTypeStatement statement, SqlTextWriter writer) =>
+        throw new NotSupportedException();
+
+    public void Write(AddEnumCheckConstraintStatement statement, SqlTextWriter writer) =>
+        throw new NotSupportedException();
+
+    public void Write(TextEnumCheck check, SqlTextWriter writer) =>
+        throw new NotSupportedException();
+
+    public void Write(NumericEnumCheck check, SqlTextWriter writer) =>
+        throw new NotSupportedException();
+
+    public void Write(FlagsEnumCheck check, SqlTextWriter writer) =>
+        throw new NotSupportedException();
+
     public void Write(Inequality expression, SqlTextWriter writer) =>
         throw new NotSupportedException();
 
@@ -41,6 +56,9 @@ internal sealed class QuotingDialect(Func<string, string> quote) : ISqlDialect
         throw new NotSupportedException();
 
     public void Write(InArrayPredicate expression, SqlTextWriter writer) =>
+        throw new NotSupportedException();
+
+    public void Write(InKeysPredicate expression, SqlTextWriter writer) =>
         throw new NotSupportedException();
 
     public void Write(AscendingOrder expression, SqlTextWriter writer) =>

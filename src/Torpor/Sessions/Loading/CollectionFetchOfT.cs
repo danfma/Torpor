@@ -7,9 +7,9 @@ using Torpor.Sessions.Tracking;
 
 namespace Torpor.Sessions.Loading;
 
-/// <summary>The fetch of a collection of <typeparamref name="TChild"/> members; see <see cref="CollectionFetch"/>.</summary>
+/// <summary>The fetch of a collection of <typeparamref name="TChild"/> members; see <see cref="FetchedAssociation"/>.</summary>
 /// <typeparam name="TChild">The member entity.</typeparam>
-internal sealed class CollectionFetch<TChild> : CollectionFetch
+internal sealed class CollectionFetch<TChild> : FetchedAssociation
     where TChild : class
 {
     private readonly ICollectionSource _source;
@@ -106,7 +106,7 @@ internal sealed class CollectionFetch<TChild> : CollectionFetch
     private CollectionBatchRequest Request() =>
         new(
             _selects.Array,
-            _selects.ForeignKeyColumn,
+            _selects.ForeignKey,
             _selects.OwnerKey,
             _owners[0],
             _owners.GetRange(1, _owners.Count - 1),

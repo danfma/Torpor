@@ -9,9 +9,9 @@ using Torpor.Testing.Sessions;
 namespace Torpor.Samples.Tests.Sessions;
 
 /// <summary>
-/// <c>Order.Customer</c>, a nullable many-to-one reference (ADR-0008), over the fake database: loading
-/// through the identity map and by key, the foreign key as the only dirty state, flush ordering and the
-/// failures of a lazy load.
+/// <c>Order.Customer</c>, a nullable many-to-one reference (ADR-0008, ADR-0022), over the fake database:
+/// hydration as a key-only state, reading that never touches the session, the foreign key as the only
+/// dirty state and flush ordering.
 /// </summary>
 public sealed class ManyToOneTests
 {
@@ -31,59 +31,6 @@ public sealed class ManyToOneTests
     private static readonly OrderId Id = OrderId.From(OrderGuid);
 
     [Test]
-    public async Task LazyLoadOfATrackedCustomerHitsTheIdentityMapAndSendsNoSql()
-    {
-        var scenario = new SessionScenario();
-
-        scenario.Database.ReturnsRow(CustomerRow(CustomerGuid));
-        scenario.Database.ReturnsRow(
-            OrderRows.Columns(OrderGuid, "draft", null, null, CustomerGuid)
-        );
-
-        await using var session = scenario.Factory.OpenSession();
-        var tracked = session.Get<Customer, CustomerId>(CustomerId.From(CustomerGuid));
-        var order = session.Get<Order, OrderId>(Id)!;
-
-        await Assert.That(ReferenceEquals(order.Customer, tracked)).IsTrue();
-        await Assert.That(scenario.Database.Commands).Count().IsEqualTo(2);
-    }
-
-    [Test]
-    public async Task LazyLoadOfAnUntrackedCustomerRunsOneGetByIdAndTracksIt()
-    {
-        var scenario = new SessionScenario();
-
-        scenario.Database.ReturnsRow(
-            OrderRows.Columns(OrderGuid, "draft", null, null, CustomerGuid)
-        );
-        scenario.Database.ReturnsRow(CustomerRow(CustomerGuid));
-
-        await using var session = scenario.Factory.OpenSession();
-        var order = session.Get<Order, OrderId>(Id)!;
-
-        var customer = order.Customer;
-
-        await Assert.That(customer!.Name).IsEqualTo("Ana");
-        await Assert.That(scenario.Database.Commands).Count().IsEqualTo(2);
-        await Assert.That(scenario.Database.Commands[1].Sql).IsEqualTo(SelectCustomer);
-        await Assert
-            .That(scenario.Database.Commands[1].ParameterText)
-            .IsEqualTo($"Guid:{CustomerGuid}");
-
-        // Cached in the reference, and tracked by the session: neither asks the database again.
-        await Assert.That(ReferenceEquals(order.Customer, customer)).IsTrue();
-        await Assert
-            .That(
-                ReferenceEquals(
-                    session.Get<Customer, CustomerId>(CustomerId.From(CustomerGuid)),
-                    customer
-                )
-            )
-            .IsTrue();
-        await Assert.That(scenario.Database.Commands).Count().IsEqualTo(2);
-    }
-
-    [Test]
     public async Task TheForeignKeyIsReadableWithoutAnyQuery()
     {
         var scenario = new SessionScenario();
@@ -100,6 +47,105 @@ public sealed class ManyToOneTests
     }
 
     [Test]
+    public async Task HydrationReadsANonNullKeyAsAKeyOnlyReferenceThatNeverLoads()
+    {
+        var scenario = new SessionScenario();
+
+        scenario.Database.ReturnsRow(
+            OrderRows.Columns(OrderGuid, "draft", null, null, CustomerGuid)
+        );
+
+        await using var session = scenario.Factory.OpenSession();
+        var order = session.Get<Order, OrderId>(Id)!;
+
+        await Assert.That(order.Customer.HasValue).IsTrue();
+        await Assert.That(order.Customer.IsLoaded).IsFalse();
+        await Assert.That(order.Customer.Key).IsEqualTo(CustomerId.From(CustomerGuid));
+        await Assert.That(order.Customer.TargetOrDefault).IsNull();
+
+        await Assert
+            .That(() => order.Customer.Target)
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("The Customer")
+            .And.WithMessageContaining(CustomerGuid.ToString())
+            .And.WithMessageContaining("is not loaded");
+
+        // Reading never runs a query: only the order's own row was read.
+        await Assert.That(scenario.Database.Commands).Count().IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task ReadingAReferenceNeverTouchesTheSessionSoItReadsAfterItIsDisposed()
+    {
+        var scenario = new SessionScenario();
+
+        scenario.Database.ReturnsRow(
+            OrderRows.Columns(OrderGuid, "draft", null, null, CustomerGuid)
+        );
+
+        var session = scenario.Factory.OpenSession();
+        var order = session.Get<Order, OrderId>(Id)!;
+
+        session.Dispose();
+
+        // A key-only reference stays key only and says so; nothing throws LazyInitializationException.
+        await Assert.That(order.CustomerId).IsEqualTo(CustomerId.From(CustomerGuid));
+        await Assert.That(order.Customer.IsLoaded).IsFalse();
+        await Assert.That(() => order.Customer.Target).Throws<InvalidOperationException>();
+    }
+
+    [Test]
+    public async Task ALoadedReferenceStillReadsAfterTheSessionIsDisposed()
+    {
+        var scenario = new SessionScenario();
+
+        scenario.Database.ReturnsRow(OrderRows.Columns(OrderGuid, "draft", null, null));
+
+        var session = scenario.Factory.OpenSession();
+        var order = session.Get<Order, OrderId>(Id)!;
+        var customer = new Customer(CustomerId.From(CustomerGuid), "Ana");
+
+        order.PlaceFor(customer);
+        session.Dispose();
+
+        await Assert.That(ReferenceEquals(order.Customer.Target, customer)).IsTrue();
+    }
+
+    [Test]
+    public async Task APointedAtKeyIsWrittenAsItIsWithoutLoadingAnything()
+    {
+        var scenario = new SessionScenario();
+
+        scenario.Database.ReturnsRow(OrderRows.Columns(OrderGuid, "draft", null, null));
+
+        await using var session = scenario.Factory.OpenSession();
+        var order = session.Get<Order, OrderId>(Id)!;
+
+        order.PlaceFor(CustomerId.From(OtherGuid));
+        session.Flush();
+
+        await Assert.That(scenario.Database.Commands).Count().IsEqualTo(2);
+        await Assert.That(scenario.Database.Commands[1].Sql).IsEqualTo(SetCustomer);
+        await Assert
+            .That(scenario.Database.Commands[1].ParameterText)
+            .IsEqualTo($"Guid:{OtherGuid} | Int32:4 | Guid:{OrderGuid} | Int32:3");
+    }
+
+    [Test]
+    public async Task PointingAtTheSameKeyAgainDoesNotDirtyTheRow()
+    {
+        var scenario = new SessionScenario();
+
+        scenario.Database.ReturnsRow(
+            OrderRows.Columns(OrderGuid, "draft", null, null, CustomerGuid)
+        );
+
+        await Using(scenario, order => order.PlaceFor(CustomerId.From(CustomerGuid)));
+
+        await Assert.That(scenario.Database.Commands).Count().IsEqualTo(1);
+    }
+
+    [Test]
     public async Task ANullForeignKeyOnANullableReferenceIsAnEmptyReference()
     {
         var scenario = new SessionScenario();
@@ -110,7 +156,8 @@ public sealed class ManyToOneTests
         var order = session.Get<Order, OrderId>(Id)!;
 
         await Assert.That(order.CustomerId).IsNull();
-        await Assert.That(order.Customer).IsNull();
+        await Assert.That(order.Customer.HasValue).IsFalse();
+        await Assert.That(order.Customer.IsLoaded).IsFalse();
         await Assert.That(scenario.Database.Commands).Count().IsEqualTo(1);
     }
 
@@ -159,7 +206,7 @@ public sealed class ManyToOneTests
     }
 
     [Test]
-    public async Task LoadingTheTargetDoesNotDirtyTheChildAndATargetChangeDirtiesOnlyTheTarget()
+    public async Task ATargetChangeDirtiesOnlyTheTargetAndNotTheOrderThatPointsAtIt()
     {
         var scenario = new SessionScenario();
 
@@ -170,8 +217,9 @@ public sealed class ManyToOneTests
 
         await using var session = scenario.Factory.OpenSession();
         var order = session.Get<Order, OrderId>(Id)!;
+        var customer = session.Get<Customer, CustomerId>(order.Customer.Key)!;
 
-        order.Customer!.Rename("Ana Maria");
+        customer.Rename("Ana Maria");
         scenario.Database.ReturnsVersions(18);
         session.Flush();
 
@@ -271,110 +319,12 @@ public sealed class ManyToOneTests
         await Assert.That(scenario.Database.Commands[2].Sql).IsEqualTo(SetCustomer);
     }
 
-    [Test]
-    public async Task AMissingRowThrowsObjectNotFoundAndIsNotCached()
+    private static async Task Using(SessionScenario scenario, Action<Order> change)
     {
-        var scenario = new SessionScenario();
-
-        scenario.Database.ReturnsRow(
-            OrderRows.Columns(OrderGuid, "draft", null, null, CustomerGuid)
-        );
-        scenario.Database.ReturnsNoRow();
-        scenario.Database.ReturnsRow(CustomerRow(CustomerGuid));
-
         await using var session = scenario.Factory.OpenSession();
-        var order = session.Get<Order, OrderId>(Id)!;
 
-        await Assert
-            .That(() => order.Customer)
-            .Throws<ObjectNotFoundException>()
-            .WithMessageContaining(CustomerGuid.ToString());
-
-        // Not cached: the next access asks again, and the row now exists.
-        await Assert.That(order.Customer!.Name).IsEqualTo("Ana");
-        await Assert.That(scenario.Database.Commands).Count().IsEqualTo(3);
-    }
-
-    [Test]
-    public async Task AnUnloadedReferenceOfADisposedSessionThrowsLazyInitialization()
-    {
-        var scenario = new SessionScenario();
-
-        scenario.Database.ReturnsRow(
-            OrderRows.Columns(OrderGuid, "draft", null, null, CustomerGuid)
-        );
-
-        var session = scenario.Factory.OpenSession();
-        var order = session.Get<Order, OrderId>(Id)!;
-
-        session.Dispose();
-
-        await Assert
-            .That(() => order.Customer)
-            .Throws<LazyInitializationException>()
-            .WithMessageContaining("Could not load Customer")
-            .And.WithMessageContaining("for Order")
-            .And.WithMessageContaining("Load references before disposing the session");
-
-        // The key still reads without a session.
-        await Assert.That(order.CustomerId).IsEqualTo(CustomerId.From(CustomerGuid));
-    }
-
-    [Test]
-    public async Task ALoadedReferenceKeepsWorkingAfterTheSessionIsDisposed()
-    {
-        var scenario = new SessionScenario();
-
-        scenario.Database.ReturnsRow(
-            OrderRows.Columns(OrderGuid, "draft", null, null, CustomerGuid)
-        );
-        scenario.Database.ReturnsRow(CustomerRow(CustomerGuid));
-
-        var session = scenario.Factory.OpenSession();
-        var order = session.Get<Order, OrderId>(Id)!;
-        var customer = order.Customer;
-
-        session.Dispose();
-
-        await Assert.That(ReferenceEquals(order.Customer, customer)).IsTrue();
-    }
-
-    [Test]
-    public async Task AnUnloadedReferenceToADeletedTargetThrowsObjectNotFound()
-    {
-        var scenario = new SessionScenario();
-
-        scenario.Database.ReturnsRow(CustomerRow(CustomerGuid));
-        scenario.Database.ReturnsRow(
-            OrderRows.Columns(OrderGuid, "draft", null, null, CustomerGuid)
-        );
-
-        await using var session = scenario.Factory.OpenSession();
-        var customer = session.Get<Customer, CustomerId>(CustomerId.From(CustomerGuid))!;
-        var order = session.Get<Order, OrderId>(Id)!;
-
-        // Marked for deletion: Get answers null, so the lazy load finds no target (ADR-0007).
-        session.Delete(customer);
-
-        await Assert.That(() => order.Customer).Throws<ObjectNotFoundException>();
-    }
-
-    [Test]
-    public async Task PreLoadingTheTargetWithGetAsyncMakesTheNextValueAnIdentityMapHit()
-    {
-        var scenario = new SessionScenario();
-
-        scenario.Database.ReturnsRow(
-            OrderRows.Columns(OrderGuid, "draft", null, null, CustomerGuid)
-        );
-        scenario.Database.ReturnsRow(CustomerRow(CustomerGuid));
-
-        await using var session = scenario.Factory.OpenSession();
-        var order = (await session.GetAsync<Order, OrderId>(Id))!;
-        var customer = await session.GetAsync<Customer, CustomerId>(order.CustomerId!.Value);
-
-        await Assert.That(ReferenceEquals(order.Customer, customer)).IsTrue();
-        await Assert.That(scenario.Database.Commands).Count().IsEqualTo(2);
+        change(session.Get<Order, OrderId>(Id)!);
+        session.Flush();
     }
 
     private static (string Name, object? Value)[] CustomerRow(Guid id) =>

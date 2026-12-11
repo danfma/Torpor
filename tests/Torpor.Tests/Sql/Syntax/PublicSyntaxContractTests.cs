@@ -35,6 +35,35 @@ public sealed class PublicSyntaxContractTests
     /// </summary>
     private static readonly string[] PublicMembers =
     [
+        "AddEnumCheckConstraintStatement.EnumCheck Check { get; }",
+        "AddEnumCheckConstraintStatement.String ConstraintName { get; }",
+        "AddEnumCheckConstraintStatement.TableName Table { get; }",
+        "AddEnumCheckConstraintStatement.override Void Accept(SqlTextWriter)",
+        "AddEnumCheckConstraintStatement.static AddEnumCheckConstraintStatement Of(TableName, String, EnumCheck)",
+        "CreateEnumTypeStatement.DatabaseTypeName Type { get; }",
+        "CreateEnumTypeStatement.IReadOnlyList<String> Labels { get; }",
+        "CreateEnumTypeStatement.override Void Accept(SqlTextWriter)",
+        "CreateEnumTypeStatement.static CreateEnumTypeStatement Of(DatabaseTypeName, IEnumerable<String>)",
+        "EnumCheck.String Column { get; }",
+        "FlagsEnumCheck.Int64 Mask { get; }",
+        "FlagsEnumCheck.override Void Accept(SqlTextWriter)",
+        "FlagsEnumCheck.static FlagsEnumCheck Of(String, Int64)",
+        "NumericEnumCheck.IReadOnlyList<Int64> Values { get; }",
+        "NumericEnumCheck.override Void Accept(SqlTextWriter)",
+        "NumericEnumCheck.static NumericEnumCheck Of(String, IEnumerable<Int64>)",
+        "TextEnumCheck.IReadOnlyList<String> Labels { get; }",
+        "TextEnumCheck.override Void Accept(SqlTextWriter)",
+        "TextEnumCheck.static TextEnumCheck Of(String, IEnumerable<String>)",
+        "ISqlDialect.abstract Void Write(AddEnumCheckConstraintStatement, SqlTextWriter)",
+        "ISqlDialect.abstract Void Write(CreateEnumTypeStatement, SqlTextWriter)",
+        "ISqlDialect.abstract Void Write(FlagsEnumCheck, SqlTextWriter)",
+        "ISqlDialect.abstract Void Write(NumericEnumCheck, SqlTextWriter)",
+        "ISqlDialect.abstract Void Write(TextEnumCheck, SqlTextWriter)",
+        "PostgreSqlDialect.Void Write(AddEnumCheckConstraintStatement, SqlTextWriter)",
+        "PostgreSqlDialect.Void Write(CreateEnumTypeStatement, SqlTextWriter)",
+        "PostgreSqlDialect.Void Write(FlagsEnumCheck, SqlTextWriter)",
+        "PostgreSqlDialect.Void Write(NumericEnumCheck, SqlTextWriter)",
+        "PostgreSqlDialect.Void Write(TextEnumCheck, SqlTextWriter)",
         "Assignment.ColumnReference Column { get; }",
         "Assignment.SqlExpression Value { get; }",
         "Assignment.static Assignment Of(ColumnReference, SqlExpression)",
@@ -116,11 +145,11 @@ public sealed class PublicSyntaxContractTests
         await Assert
             .That(string.Join(", ", PublicTypes.Select(type => type.Name)))
             .IsEqualTo(
-                "AscendingOrder, Assignment, ColumnReference, Conjunction, CountStatement, DeleteStatement, "
-                    + "DescendingOrder, Disjunction, Equality, FalsePredicate, GreaterThan, GreaterThanOrEqual, "
-                    + "ISqlDialect, InArrayPredicate, InPredicate, Inequality, InsertStatement, IsNotNull, IsNull, LessThan, "
-                    + "LessThanOrEqual, Like, LockingSelectStatement, Negation, NoKeyUpdateLock, ParameterReference, "
-                    + "SelectStatement, SqlExpression, SqlOrder, SqlRowLock, SqlStatement, SqlTextWriter, UpdateLock, "
+                "AddEnumCheckConstraintStatement, AscendingOrder, Assignment, ColumnReference, Conjunction, CountStatement, CreateEnumTypeStatement, "
+                    + "DeleteStatement, DescendingOrder, Disjunction, EnumCheck, Equality, FalsePredicate, FlagsEnumCheck, GreaterThan, GreaterThanOrEqual, "
+                    + "ISqlDialect, InArrayPredicate, InKeysPredicate, InPredicate, Inequality, InsertStatement, IsNotNull, IsNull, LessThan, "
+                    + "LessThanOrEqual, Like, LockingSelectStatement, Negation, NoKeyUpdateLock, NumericEnumCheck, ParameterReference, "
+                    + "SelectStatement, SqlExpression, SqlOrder, SqlRowLock, SqlStatement, SqlTextWriter, TextEnumCheck, UpdateLock, "
                     + "UpdateLockNoWait, UpdateStatement"
             );
     }
@@ -249,6 +278,7 @@ public sealed class PublicSyntaxContractTests
                 "FalsePredicate",
                 "InPredicate",
                 "InArrayPredicate",
+                "InKeysPredicate",
             ];
 
         foreach (var node in nodes)
@@ -286,6 +316,9 @@ public sealed class PublicSyntaxContractTests
         yield return "InArrayPredicate.SqlExpression Operand { get; }";
         yield return "InArrayPredicate.ParameterReference Values { get; }";
         yield return "InArrayPredicate.static InArrayPredicate Of(SqlExpression, ParameterReference)";
+        yield return "InKeysPredicate.ReadOnlySpan<SqlExpression> Operands { get; }";
+        yield return "InKeysPredicate.ReadOnlySpan<ParameterReference> Values { get; }";
+        yield return "InKeysPredicate.static InKeysPredicate Of(ReadOnlySpan<SqlExpression>, ReadOnlySpan<ParameterReference>)";
         yield return "InPredicate.SqlExpression Operand { get; }";
         yield return "InPredicate.ReadOnlySpan<SqlExpression> Values { get; }";
         yield return "InPredicate.static InPredicate Of(SqlExpression, ReadOnlySpan<SqlExpression>)";

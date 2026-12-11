@@ -12,6 +12,21 @@ internal class DelegatingDialect : ISqlDialect
 {
     private static readonly PostgreSqlDialect Inner = PostgreSqlDialect.Instance;
 
+    public virtual void Write(CreateEnumTypeStatement statement, SqlTextWriter writer) =>
+        Inner.Write(statement, writer);
+
+    public virtual void Write(AddEnumCheckConstraintStatement statement, SqlTextWriter writer) =>
+        Inner.Write(statement, writer);
+
+    public virtual void Write(TextEnumCheck check, SqlTextWriter writer) =>
+        Inner.Write(check, writer);
+
+    public virtual void Write(NumericEnumCheck check, SqlTextWriter writer) =>
+        Inner.Write(check, writer);
+
+    public virtual void Write(FlagsEnumCheck check, SqlTextWriter writer) =>
+        Inner.Write(check, writer);
+
     public virtual string QuoteIdentifier(string identifier) => Inner.QuoteIdentifier(identifier);
 
     public virtual void Write(SelectStatement statement, SqlTextWriter writer) =>
@@ -90,6 +105,9 @@ internal class DelegatingDialect : ISqlDialect
         Inner.Write(expression, writer);
 
     public virtual void Write(InArrayPredicate expression, SqlTextWriter writer) =>
+        Inner.Write(expression, writer);
+
+    public virtual void Write(InKeysPredicate expression, SqlTextWriter writer) =>
         Inner.Write(expression, writer);
 
     public virtual void Write(AscendingOrder order, SqlTextWriter writer) =>

@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Sessions.Associations;
 using Torpor.Sessions.Collections;
+using Torpor.Sql;
 
 namespace Torpor.Sessions.Loading;
 
@@ -21,9 +22,10 @@ internal sealed class SessionCollectionLoader<TChild> : CollectionLoader<TChild>
     private readonly ICollectionOwnerKey _ownerKey;
     private readonly string _select;
     private readonly string _arraySelect;
-    private readonly string _foreignKeyColumn;
+    private readonly KeyColumns _foreignKey;
     private readonly BatchSize _batchSize;
     private readonly CollectionFieldReader _field;
+    private readonly OwnerReference? _ownerReference;
     private readonly ICollectionOwners? _owners;
     private readonly bool _ownsKey;
 
@@ -43,9 +45,10 @@ internal sealed class SessionCollectionLoader<TChild> : CollectionLoader<TChild>
         _select = support.Selects[index];
         _arraySelect = support.ArraySelects[index];
         _ownerKey = support.OwnerKey;
-        _foreignKeyColumn = edge.ForeignKeyColumn;
+        _foreignKey = edge.ForeignKey;
         _batchSize = edge.BatchSize;
         _field = edge.Field;
+        _ownerReference = edge.OwnerReference;
         _owners = owners;
         _ownsKey = edge.OwnsKey;
     }
@@ -56,6 +59,8 @@ internal sealed class SessionCollectionLoader<TChild> : CollectionLoader<TChild>
     {
         if (!_ownsKey)
         {
+            WriteOwner(members, owner);
+
             return;
         }
 
@@ -78,14 +83,32 @@ internal sealed class SessionCollectionLoader<TChild> : CollectionLoader<TChild>
         }
     }
 
+    /// <summary>
+    /// Writes the owner a member was read through into its reference, when that reference holds only
+    /// the owner's key (ADR-0022, Decision 4): the owner is in hand, so it costs a store and no
+    /// lookup. A member whose reference is loaded, empty or names another key is left as it is.
+    /// </summary>
+    private void WriteOwner(IList<TChild> members, object owner)
+    {
+        if (_ownerReference is null)
+        {
+            return;
+        }
+
+        foreach (var member in members)
+        {
+            _ownerReference.Write(member, owner);
+        }
+    }
+
     /// <summary>Creates the fetch of this edge for one query call (ADR-0017, Decision 5).</summary>
     /// <returns>A fetch whose bags are this loader's.</returns>
-    internal CollectionFetch Fetch() =>
+    internal FetchedAssociation Fetch() =>
         new CollectionFetch<TChild>(
             _source,
             this,
             _field,
-            new FetchSelects(_select, _arraySelect, _foreignKeyColumn, _ownerKey)
+            new FetchSelects(_select, _arraySelect, _foreignKey, _ownerKey)
         );
 
     internal override bool IsLoadedBy(object session) => ReferenceEquals(_source, session);
@@ -210,7 +233,7 @@ internal sealed class SessionCollectionLoader<TChild> : CollectionLoader<TChild>
     }
 
     private CollectionBatchRequest Request(object touched, Batch batch) =>
-        new(_arraySelect, _foreignKeyColumn, _ownerKey, touched, batch.Owners);
+        new(_arraySelect, _foreignKey, _ownerKey, touched, batch.Owners);
 
     /// <summary>Gives each other owner's bag its rows, empty when it has none, then the touched owner its own.</summary>
     private List<TChild> Distribute(List<TChild>[] rows, Batch batch)

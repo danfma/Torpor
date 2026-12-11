@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using Torpor.Generators.Contexts.Binding;
 using Torpor.Generators.Pipeline;
 
 namespace Torpor.Generators.Contexts.Queries.Signatures;
@@ -17,11 +16,7 @@ internal sealed class SignatureQueryBinder
     private readonly ContextSelection _selection;
     private readonly ContextEntity _entity;
 
-    /// <summary>
-    /// Why a declaration cannot be a repository query (TORP0077), in the order the message lists
-    /// the rules: the first that gives a reason speaks.
-    /// </summary>
-    private readonly Func<QueryMethod, string?>[] _declarationRules;
+    private readonly DeclarationRules _declaration;
 
     public SignatureQueryBinder(
         ContextSelection selection,
@@ -31,32 +26,7 @@ internal sealed class SignatureQueryBinder
     {
         _selection = selection;
         _entity = entity;
-
-        _declarationRules =
-        [
-            static method => method.IsGeneric ? "it is generic" : null,
-            static method => method.ReturnsByReference ? "it returns by reference" : null,
-            static method =>
-                method
-                    .Parameters.Where(parameter => parameter.IsByReference)
-                    .Select(parameter => $"parameter '{parameter.Name}' is ref, in or out")
-                    .FirstOrDefault(),
-            static method =>
-                method.Parameters.Count(parameter => parameter.IsCancellationToken) > 1
-                    ? "it has two CancellationToken parameters"
-                    : null,
-            method =>
-                forwarders
-                    .Where(forwarder => forwarder.IsRedeclaredBy(method))
-                    .Select(forwarder =>
-                        $"it has the name and the parameters of the generated member '{forwarder.Display}'"
-                    )
-                    .FirstOrDefault(),
-            static method =>
-                RepositorySurface.IsSessionName(method.Name)
-                    ? $"it has the name of the generated property '{ContextNames.SessionProperty}'"
-                    : null,
-        ];
+        _declaration = new DeclarationRules(forwarders);
     }
 
     public BoundQuery Bind(QueryMethod method)
@@ -66,7 +36,7 @@ internal sealed class SignatureQueryBinder
         var refusals = values
             .Select((parameter, index) => RefusalOf(method, parameter, values.Take(index)))
             .Prepend(ResultRefusalOf(method))
-            .Prepend(DeclarationRefusalOf(method))
+            .Prepend(_declaration.RefusalOf(method))
             .OfType<PipelineDiagnostic>()
             .ToList();
 
@@ -96,21 +66,6 @@ internal sealed class SignatureQueryBinder
     private ContextColumn? ColumnOf(QueryParameter parameter) =>
         _entity.ColumnsNamed(parameter.Name) is { Count: 1 } columns ? columns[0] : null;
 
-    /// <summary>TORP0077: the first rule of a repository query the declaration breaks.</summary>
-    private PipelineDiagnostic? DeclarationRefusalOf(QueryMethod method) =>
-        _declarationRules
-            .Select(rule => rule(method))
-            .OfType<string>()
-            .Select(reason =>
-                PipelineDiagnostic.Of(
-                    ContextDiagnostics.NotARepositoryQuery,
-                    method.Identifier,
-                    method.Name,
-                    reason
-                )
-            )
-            .FirstOrDefault();
-
     /// <summary>TORP0078 and TORP0079: the return type is one a signature query produces, of the repository's entity.</summary>
     private PipelineDiagnostic? ResultRefusalOf(QueryMethod method)
     {
@@ -122,10 +77,16 @@ internal sealed class SignatureQueryBinder
             return null;
         }
 
-        var returnsRows = result.Shape != ReturnShape.Unsupported;
+        var shape = result.EntityShape;
+        var returnsRows =
+            shape
+            is ReturnShape.List
+                or ReturnShape.Optional
+                or ReturnShape.Single
+                or ReturnShape.Oblivious;
         var returnsItsEntity = returnsRows && result.RowIdentity == _entity.Identity;
 
-        if (returnsItsEntity && result.Shape != ReturnShape.Oblivious)
+        if (returnsItsEntity && shape != ReturnShape.Oblivious)
         {
             return null;
         }

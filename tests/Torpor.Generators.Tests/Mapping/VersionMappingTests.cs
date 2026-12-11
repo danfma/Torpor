@@ -140,6 +140,30 @@ public sealed class VersionMappingTests
             .Contains("TextColumn<global::Shop.Journal, string> Title");
     }
 
+    /// <summary>ADR-0023, Amendment 2: a version refresh reads the version column alone, and a full one writes every member but the key.</summary>
+    [Test]
+    public async Task APersistenceRefreshesTheVersionAloneOrEveryMemberButTheKey()
+    {
+        var ledger = Persistence(Mappings, "LedgerMapping");
+        var plain = Persistence(Mappings, "PlainMapping");
+
+        var full = BodyOf(ledger, ".Refresh<TColumns>(");
+        var version = BodyOf(ledger, ".RefreshVersion<TColumns>(");
+
+        await Assert.That(full).DoesNotContain("Accessors.Id(entity)");
+        await Assert.That(full).Contains("Accessors.Name(entity) =");
+        await Assert.That(version).Contains("Accessors.Version(entity) =");
+        await Assert.That(version).DoesNotContain("Accessors.Name(entity)");
+
+        // No version: asking for one is an error, never a full refresh.
+        await Assert
+            .That(BodyOf(plain, ".RefreshVersion<TColumns>("))
+            .Contains("throw new global::System.InvalidOperationException(");
+        await Assert
+            .That(BodyOf(plain, ".Refresh<TColumns>("))
+            .Contains("Accessors.Name(entity) =");
+    }
+
     [Test]
     public async Task AnUnversionedShapeHasNoVersionColumn()
     {
@@ -398,6 +422,15 @@ public sealed class VersionMappingTests
                 tree.FilePath.EndsWith($"{mapping}.g.cs", System.StringComparison.Ordinal)
             )
             .ToString();
+    }
+
+    /// <summary>The source from the first line that has <paramref name="signature"/> to the end of that member.</summary>
+    private static string BodyOf(string source, string signature)
+    {
+        var start = source.IndexOf(signature, System.StringComparison.Ordinal);
+        var end = source.IndexOf("\n    }\n", start, System.StringComparison.Ordinal);
+
+        return source[start..end];
     }
 
     private static List<string> Ids(GeneratorDriverRunResult run) =>

@@ -5,6 +5,7 @@ using System.Data.Common;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
+using Torpor.Diagnostics;
 using Torpor.Sessions.Associations;
 using Torpor.Sessions.Collections;
 using Torpor.Sessions.Connections;
@@ -51,6 +52,7 @@ internal sealed class Session
     private FlushPolicy _flushPolicy = AutoFlushPolicy.Instance;
     private CollectionCascadePass? _cascade;
     private CollectionChildrenReader? _children;
+    private ReferenceTargetsReader? _targets;
     private IUserTransaction? _transaction;
     private bool _disposed;
     private bool _discarded;
@@ -60,6 +62,7 @@ internal sealed class Session
         CompiledCatalog catalog,
         WriteExecutionFactory writeExecutions,
         SessionOwnership ownership,
+        StatementObserver observer,
         TenantIdentifier? tenant = null
     )
     {
@@ -70,14 +73,12 @@ internal sealed class Session
         _binder = provider.Binder;
         _catalog = catalog;
         _dialect = provider.Dialect;
-        _connection = ownership.Connect(provider);
+        _connection = ownership.Connect(provider, observer);
         _implicitTransaction = new ImplicitTransaction(_connection, discard);
         _autocommit = new AutocommitOutcome(_connection, provider.FailureClassifier, discard);
         _trackers = new EntityTrackers(catalog, this);
         _transaction = ownership.InitialTransaction(discard);
     }
-
-    bool IReferenceSource.IsDisposed => _disposed;
 
     public TenantIdentifier? TenantIdentifier { get; }
 
@@ -125,9 +126,16 @@ internal sealed class Session
     /// <summary>Gets the session's pessimistic locks (ADR-0020): a value over its connection, binder and user transaction.</summary>
     private PessimisticLocks Locks => new(_connection, _binder, this);
 
+    /// <summary>Gets the session's explicit version increment (<see cref="LockMode.Force"/>, ADR-0020, Amendment 4): a value over the same parts.</summary>
+    private ExplicitVersionIncrement Increments => new(_connection, _binder, this);
+
     /// <summary>Gets what reads the children of a collection, created when the first collection loads.</summary>
     private CollectionChildrenReader Children =>
         _children ??= new CollectionChildrenReader(this, _trackers, _binder);
+
+    /// <summary>Gets what reads the targets of references, created when the first reference initializes.</summary>
+    private ReferenceTargetsReader Targets =>
+        _targets ??= new ReferenceTargetsReader(this, _trackers, _binder);
 
     public FlushMode FlushMode
     {
@@ -207,7 +215,7 @@ internal sealed class Session
         // A miss is a statement: refused before the command is created or a converter binds the key.
         _connection.Guard.ThrowIfReading();
 
-        var collectionFetch = fetch.Accept(new AssociationFetch<TEntity>(tracker.Loaders));
+        var collectionFetch = fetch.Accept(new AssociationFetch<TEntity>(ScopeOf<TEntity>()));
         var command = SelectByIdCommand(tracker, id);
 
         return FetchingQueryRun.Run<TEntity, TEntity?, UniqueEntity<TEntity, EntityRows<TEntity>>>(
@@ -247,7 +255,7 @@ internal sealed class Session
 
         try
         {
-            var collectionFetch = fetch.Accept(new AssociationFetch<TEntity>(tracker.Loaders));
+            var collectionFetch = fetch.Accept(new AssociationFetch<TEntity>(ScopeOf<TEntity>()));
             var command = SelectByIdCommand(tracker, id);
 
             return FetchingQueryRun.RunAsync<
@@ -272,6 +280,13 @@ internal sealed class Session
         where TEntity : class
         where TId : notnull, IEquatable<TId>
     {
+        if (lockMode == LockMode.Force)
+        {
+            ThrowIfUnusable();
+
+            return Increments.Get(_trackers.For<TEntity, TId>(), id);
+        }
+
         if (lockMode.RowLock() is not { } rowLock)
         {
             return Get<TEntity, TId>(id);
@@ -290,6 +305,13 @@ internal sealed class Session
         where TEntity : class
         where TId : notnull, IEquatable<TId>
     {
+        if (lockMode == LockMode.Force)
+        {
+            ThrowIfUnusable();
+
+            return Increments.GetAsync(_trackers.For<TEntity, TId>(), id, cancellationToken);
+        }
+
         if (lockMode.RowLock() is not { } rowLock)
         {
             return GetAsync<TEntity, TId>(id, cancellationToken);
@@ -304,6 +326,14 @@ internal sealed class Session
         where TEntity : class
     {
         ArgumentNullException.ThrowIfNull(entity);
+
+        if (lockMode == LockMode.Force)
+        {
+            ThrowIfUnusable();
+            Increments.Lock(_trackers.For<TEntity>(), entity);
+
+            return;
+        }
 
         if (lockMode.RowLock() is not { } rowLock)
         {
@@ -322,6 +352,13 @@ internal sealed class Session
         where TEntity : class
     {
         ArgumentNullException.ThrowIfNull(entity);
+
+        if (lockMode == LockMode.Force)
+        {
+            ThrowIfUnusable();
+
+            return Increments.LockAsync(_trackers.For<TEntity>(), entity, cancellationToken);
+        }
 
         if (lockMode.RowLock() is not { } rowLock)
         {
@@ -435,6 +472,86 @@ internal sealed class Session
             : persistent.InitializeAsync(cancellationToken);
     }
 
+    public void Initialize<TEntity>(TEntity owner, Association<TEntity> association)
+        where TEntity : class
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+
+        InitializeOwners(OwnerToInitialize(owner, association), association);
+    }
+
+    public ValueTask InitializeAsync<TEntity>(
+        TEntity owner,
+        Association<TEntity> association,
+        CancellationToken cancellationToken = default
+    )
+        where TEntity : class
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+
+        return InitializeOwnersAsync(
+            OwnerToInitialize(owner, association),
+            association,
+            cancellationToken
+        );
+    }
+
+    public void Initialize<TEntity>(IEnumerable<TEntity> owners, Association<TEntity> association)
+        where TEntity : class =>
+        InitializeOwners(OwnersToInitialize(owners, association), association);
+
+    private void InitializeOwners<TEntity>(List<TEntity> owners, Association<TEntity> association)
+        where TEntity : class
+    {
+        if (owners.Count == 0)
+        {
+            return;
+        }
+
+        var scope = ScopeOf<TEntity>();
+
+        StagedFetchRun.Run(association.Accept(new AssociationFetch<TEntity>(scope)), owners, scope);
+    }
+
+    public ValueTask InitializeAsync<TEntity>(
+        IEnumerable<TEntity> owners,
+        Association<TEntity> association,
+        CancellationToken cancellationToken = default
+    )
+        where TEntity : class =>
+        InitializeOwnersAsync(
+            OwnersToInitialize(owners, association),
+            association,
+            cancellationToken
+        );
+
+    private ValueTask InitializeOwnersAsync<TEntity>(
+        List<TEntity> owners,
+        Association<TEntity> association,
+        CancellationToken cancellationToken
+    )
+        where TEntity : class
+    {
+        if (owners.Count == 0)
+        {
+            return ValueTask.CompletedTask;
+        }
+
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return ValueTask.FromCanceled(cancellationToken);
+        }
+
+        var scope = ScopeOf<TEntity>();
+
+        return StagedFetchRun.RunAsync(
+            association.Accept(new AssociationFetch<TEntity>(scope)),
+            owners,
+            scope,
+            cancellationToken
+        );
+    }
+
     public ISessionTransaction BeginTransaction()
     {
         ThrowIfUnusable();
@@ -481,7 +598,7 @@ internal sealed class Session
         ThrowIfUnusable();
 
         return new SessionCriteria<TEntity>(
-            new(this, _trackers.For<TEntity>(), _dialect, _binder),
+            new(this, _trackers.For<TEntity>(), _dialect, _binder, ScopeOf<TEntity>()),
             new(_catalog.ShapeOf<TEntity>())
         );
     }
@@ -497,7 +614,8 @@ internal sealed class Session
                 this,
                 _connection.CreateCommand(),
                 _binder,
-                _trackers.Conversions
+                _trackers.Conversions,
+                _catalog.MappedNames
             )
         );
     }
@@ -799,12 +917,15 @@ internal sealed class Session
 
             var execution = _writeExecutions.For(ProfileOf(writes, first, intoImplicitTransaction));
 
+            _connection.BeginFlush();
             execution.Execute(this, ref writes, first);
+            EndFlushObservation(failure: null);
 
             return true;
         }
-        catch
+        catch (Exception failure)
         {
+            EndFlushObservation(failure);
             FailFlush();
             _implicitTransaction.TryRollback();
 
@@ -851,14 +972,19 @@ internal sealed class Session
 
             var execution = _writeExecutions.For(ProfileOf(writes, first, intoImplicitTransaction));
 
+            _connection.BeginFlush();
+
             await execution
                 .ExecuteAsync(this, writes, first, cancellationToken)
                 .ConfigureAwait(false);
 
+            EndFlushObservation(failure: null);
+
             return true;
         }
-        catch
+        catch (Exception failure)
         {
+            EndFlushObservation(failure);
             FailFlush();
             await _implicitTransaction.TryRollbackAsync().ConfigureAwait(false);
 
@@ -867,6 +993,18 @@ internal sealed class Session
         finally
         {
             _connection.Guard.Exit();
+        }
+    }
+
+    /// <summary>
+    /// Ends the observation of a flush (ADR-0028, Decision 5), counting the tracked entities only
+    /// when a flush is observed.
+    /// </summary>
+    private void EndFlushObservation(Exception? failure)
+    {
+        if (_connection.ObservesFlush)
+        {
+            _connection.EndFlush(_trackers.TrackedEntities(), failure);
         }
     }
 
@@ -986,6 +1124,56 @@ internal sealed class Session
     }
 
     private void Discard() => _discarded = true;
+
+    /// <summary>
+    /// What every <c>Initialize</c> call checks before it looks at its owners: the session is usable
+    /// and no statement of it reads, and the descriptor describes the entity (ADR-0022, Decision 4).
+    /// </summary>
+    /// <returns>The tracker of the entity.</returns>
+    private EntityTracker<TEntity> InitializationTracker<TEntity>(Association<TEntity> association)
+        where TEntity : class
+    {
+        ArgumentNullException.ThrowIfNull(association);
+        ThrowIfUnusable();
+        _connection.Guard.ThrowIfReading();
+
+        var tracker = _trackers.For<TEntity>();
+
+        association.Validate(_catalog.ShapeOf<TEntity>(), tracker.Loaders.Associations);
+
+        return tracker;
+    }
+
+    /// <summary>The distinct owners of an <c>Initialize</c> call, each valid for the session.</summary>
+    private List<TEntity> OwnersToInitialize<TEntity>(
+        IEnumerable<TEntity> owners,
+        Association<TEntity> association
+    )
+        where TEntity : class
+    {
+        ArgumentNullException.ThrowIfNull(owners);
+
+        return InitializationOwners.Distinct(owners, InitializationTracker(association));
+    }
+
+    /// <summary>The one owner of an <c>Initialize</c> call, checked like many, without enumerating anything.</summary>
+    private List<TEntity> OwnerToInitialize<TEntity>(
+        TEntity owner,
+        Association<TEntity> association
+    )
+        where TEntity : class =>
+        InitializationOwners.Only(owner, InitializationTracker(association));
+
+    /// <summary>What an <c>Initialize</c> call or a query's fetch takes from the session for an entity type.</summary>
+    private AssociationLoadScope ScopeOf<TEntity>()
+        where TEntity : class =>
+        new(
+            _trackers,
+            Targets,
+            _trackers.For<TEntity>().Loaders,
+            InUserTransaction,
+            TenantIdentifier
+        );
 
     private void ThrowIfUnusable()
     {

@@ -1,6 +1,9 @@
 # ADR-0002: Mapping DSL and its static-extraction rules
 
 - **Status:** Accepted (2026-12-03; the owner chose "fields declared in the mapping")
+- **Amended by** [ADR-0026](0026-composite-keys.md) (2026-12-11): a composite identifier is one value object, mapped with `ComponentAsId` (Decision 1 there); `Shape` names every key leaf, and a composite reference shares a key leaf's column, relaxing the duplicate-column rule for that case only.
+- **Amended by [ADR-0027](0027-jsonb-columns.md) (2026-12-11):** column storage gains `AsJsonb(metadata)`,
+  a JSON document in a `jsonb` column, on `Field` and `Property` members (TORP0120, TORP0121).
 - **Risks addressed:** specification §7 risk 2
 - **Evidence:**
   - `tests/Torpor.Generators.Tests`: generated code compiles, one test per diagnostic, incremental
@@ -247,7 +250,7 @@ The runtime contract of this code is decided in ADR-0004 (Decision 4); this is i
   the type's own surface; callers (the session, the registry, tests) go through a type parameter
   constrained to the interface. `TId` is the field type of `Id<T>` (TORP0022). Its members:
   - `Shape`, a cached `EntityShape`: the table, the columns in ordinal order and the identifier as
-    the only key column (no composite keys);
+    the only key column (no composite keys; ADR-0026 adds `ComponentAsId`, whose leaves are all key columns);
   - `Hydrate(DbDataReader)`; *(since ADR-0006, 2026-12-05: `ReadId<TColumns>(reader, columns)` and `Hydrate<TColumns>(reader, columns, id)`, with `TColumns : struct, IColumnMap`, Decision 8;
     every column is read through the column map)*
   - `Capture(entity)`;

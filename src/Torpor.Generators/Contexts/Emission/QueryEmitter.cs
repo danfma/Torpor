@@ -1,4 +1,5 @@
 using Torpor.Generators.Contexts.Binding;
+using Torpor.Generators.Contexts.Queries;
 using Torpor.Generators.Emission;
 
 namespace Torpor.Generators.Contexts.Emission;
@@ -29,7 +30,7 @@ internal static class QueryEmitter
         }
 
         code.Line(GeneratedSyntax.Attribute);
-        plan.Write(code, method, repository, name, ModifiersOf(method));
+        plan.Write(code, method, repository.Target, name, ModifiersOf(method));
     }
 
     /// <summary>Writes a generated throwing implementation naming the refused query and its reason.</summary>

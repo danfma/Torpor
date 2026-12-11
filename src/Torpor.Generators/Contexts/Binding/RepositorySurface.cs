@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
+using Torpor.Generators.Contexts.Queries;
 using Torpor.Generators.Pipeline;
 
 namespace Torpor.Generators.Contexts.Binding;
@@ -12,7 +13,9 @@ internal sealed record RepositorySurface
         Part = part;
         Offered = EquatableArray.From(offered);
         SessionField = SessionFieldOf(part);
-        HasSessionProperty = !(part?.Members.Any(member => IsSessionName(member.Name)) ?? false);
+        HasSessionProperty = !(
+            part?.Members.Any(member => ContextNames.IsSessionName(member.Name)) ?? false
+        );
 
         Forwarders = EquatableArray.From(
             offered.Where(forwarder => !(part?.Members.Any(forwarder.IsReservedBy) ?? false))
@@ -30,8 +33,6 @@ internal sealed record RepositorySurface
     public bool HasSessionProperty { get; }
 
     public EquatableArray<Forwarder> Forwarders { get; }
-
-    public static bool IsSessionName(string name) => name == ContextNames.SessionProperty;
 
     private static string SessionFieldOf(RepositoryPart? part) =>
         Enumerable

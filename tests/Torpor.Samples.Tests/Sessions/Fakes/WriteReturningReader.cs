@@ -13,8 +13,13 @@ namespace Torpor.Samples.Tests.Sessions.Fakes;
 /// field count and the affected rows it was given, and keeps the latter after it is disposed, as
 /// Npgsql's reader does. Its async members complete asynchronously, as a driver does.
 /// </summary>
-internal sealed class WriteReturningReader(uint?[] sets, int fieldCount, int recordsAffected)
-    : DbDataReader
+internal sealed class WriteReturningReader(
+    uint?[] sets,
+    int fieldCount,
+    int recordsAffected,
+    bool columnIsText = false,
+    bool valueIsNull = false
+) : DbDataReader
 {
     private int _set;
     private bool _read;
@@ -76,13 +81,17 @@ internal sealed class WriteReturningReader(uint?[] sets, int fieldCount, int rec
         return NextResult();
     }
 
-    public override bool IsDBNull(int ordinal) => false;
+    public override bool IsDBNull(int ordinal) => valueIsNull;
 
     public override object GetValue(int ordinal) =>
         _read ? Current!.Value : throw new InvalidOperationException("No row is read.");
 
+    /// <summary>Reads the version as <typeparamref name="T"/>; a text column, or a null, is an invalid cast, as a driver's is.</summary>
     public override T GetFieldValue<T>(int ordinal) =>
-        _read ? (T)(object)Current!.Value : throw new InvalidOperationException("No row is read.");
+        !_read ? throw new InvalidOperationException("No row is read.")
+        : valueIsNull || (columnIsText && typeof(T) != typeof(string))
+            ? throw new InvalidCastException("The column does not hold the requested type.")
+        : (T)(object)Current!.Value;
 
     public override string GetName(int ordinal) => "xmin";
 
@@ -92,7 +101,7 @@ internal sealed class WriteReturningReader(uint?[] sets, int fieldCount, int rec
         DynamicallyAccessedMemberTypes.PublicFields
             | DynamicallyAccessedMemberTypes.PublicProperties
     )]
-    public override Type GetFieldType(int ordinal) => typeof(uint);
+    public override Type GetFieldType(int ordinal) => columnIsText ? typeof(string) : typeof(uint);
 
     public override string GetDataTypeName(int ordinal) => "xid";
 

@@ -88,6 +88,16 @@ public sealed class EntityTrackerLoadTests
 
         public static void BindVersion(Widget entity, ParameterSink sink) { }
 
+        public static void Refresh<TColumns>(Widget entity, DbDataReader reader, TColumns columns)
+            where TColumns : struct, IColumnMap { }
+
+        public static void RefreshVersion<TColumns>(
+            Widget entity,
+            DbDataReader reader,
+            TColumns columns
+        )
+            where TColumns : struct, IColumnMap { }
+
         public static bool MatchesRowVersion<TColumns>(
             Widget entity,
             DbDataReader reader,

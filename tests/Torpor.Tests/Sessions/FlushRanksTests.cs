@@ -136,7 +136,7 @@ public sealed class FlushRanksTests
     public async Task AKeyOwningCollectionThatClosesACycleThroughAReferenceFailsTheBuild()
     {
         Graph<Ledger>.Associations = EntityAssociations.Create(
-            [new ManyToOneEdge(typeof(Posting), "posting_id")],
+            [ManyToOneEdge.KeyOnly(typeof(Posting), "posting_id")],
             [Collection<Ledger, Posting>(ownsKey: true)]
         );
 
@@ -189,7 +189,7 @@ public sealed class FlushRanksTests
 
     private static EntityAssociations Associations(params Type[] targets) =>
         EntityAssociations.Create([
-            .. targets.Select(target => new ManyToOneEdge(target, "target_id")),
+            .. targets.Select(target => ManyToOneEdge.KeyOnly(target, "target_id")),
         ]);
 
     private static EntityAssociations Owning<TOwner, TChild>()
@@ -295,6 +295,16 @@ public sealed class FlushRanksTests
         ) { }
 
         public static void BindVersion(TEntity entity, ParameterSink sink) { }
+
+        public static void Refresh<TColumns>(TEntity entity, DbDataReader reader, TColumns columns)
+            where TColumns : struct, IColumnMap { }
+
+        public static void RefreshVersion<TColumns>(
+            TEntity entity,
+            DbDataReader reader,
+            TColumns columns
+        )
+            where TColumns : struct, IColumnMap { }
 
         public static bool MatchesRowVersion<TColumns>(
             TEntity entity,

@@ -22,10 +22,22 @@ internal abstract class ValueConversion
     public abstract string Registration { get; }
 
     /// <summary>
-    /// Whether <paramref name="other"/> is the same registration: same entry kind and same type
-    /// arguments, so the same (type, provider, converter), or the same component.
+    /// Gets the key two registrations of one type share when they are the same claim whatever their
+    /// converter types are, compared with <see cref="object.Equals(object?)"/>: the storage key of a
+    /// generated enum (ADR-0021), the metadata instance of a JSON document (ADR-0027); null for a
+    /// claim by entry kind.
     /// </summary>
-    public bool IsSameRegistrationAs(ValueConversion other) => GetType() == other.GetType();
+    public virtual object? ClaimKey => null;
+
+    /// <summary>
+    /// Whether <paramref name="other"/> is the same registration: the same <see cref="ClaimKey"/>, or
+    /// with none, the same entry kind and type arguments, so the same (type, provider, converter), or
+    /// the same component.
+    /// </summary>
+    public bool IsSameRegistrationAs(ValueConversion other) =>
+        ClaimKey is { } key
+            ? key.Equals(other.ClaimKey) && Type == other.Type
+            : other.ClaimKey is null && GetType() == other.GetType();
 
     /// <summary>Creates the entry of this entry's type that rejects every use, naming every registration.</summary>
     /// <param name="registrations">The distinct registrations of this type; at least two.</param>

@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Threading.Tasks;
 using Torpor.Sessions;
 using Torpor.Sessions.Locking;
@@ -31,7 +32,7 @@ public sealed class LockModeExtensionsTests
 
     [Test]
     [Arguments(-1)]
-    [Arguments(4)]
+    [Arguments(5)]
     [Arguments(int.MaxValue)]
     public async Task AnUndefinedValueIsRefused(int value)
     {
@@ -41,11 +42,25 @@ public sealed class LockModeExtensionsTests
             .WithParameterName("lockMode");
     }
 
+    /// <summary>
+    /// Force takes no lock clause, so it never reaches a dialect: asking for its node is a refusal,
+    /// never a silent <c>FOR UPDATE</c>.
+    /// </summary>
+    [Test]
+    public async Task ForceHasNoNodeAndIsRefused()
+    {
+        await Assert
+            .That(() => LockMode.Force.RowLock())
+            .Throws<ArgumentOutOfRangeException>()
+            .WithMessageContaining("LockMode.Force")
+            .And.WithParameterName("lockMode");
+    }
+
     /// <summary>A value added to the enum without a node here would be refused, never mapped by accident.</summary>
     [Test]
-    public async Task EveryDefinedValueIsMapped()
+    public async Task EveryOtherDefinedValueIsMapped()
     {
-        foreach (var lockMode in Enum.GetValues<LockMode>())
+        foreach (var lockMode in Enum.GetValues<LockMode>().Where(mode => mode != LockMode.Force))
         {
             var rowLock = lockMode.RowLock();
 

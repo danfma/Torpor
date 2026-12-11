@@ -264,13 +264,43 @@ internal static class MappingDiagnostics
         isEnabledByDefault: true
     );
 
-    public static readonly DiagnosticDescriptor LazyRefNotUsable = new(
-        "TORP0030",
-        "The domain assembly has no usable generated LazyRef",
-        "The reference '{0}' needs the LazyRef<T, TId> that Torpor.Domain generates into the domain assembly '{1}': {2}",
+    // TORP0030 (no usable generated LazyRef) and TORP0032 (LazyRef is readonly or an auto-property) are
+    // retired with LazyRef and Torpor.Domain (ADR-0022); retired ids are never reused.
+    public static readonly DiagnosticDescriptor ReferenceTypeNotDeclared = new(
+        "TORP0068",
+        "The assembly names no reference type",
+        "The reference '{0}' needs the domain's reference type, which this assembly names once with [assembly: ReferenceType(typeof(Reference<,>))] (ADR-0022); or map the member as the key alone with .KeyOnly()",
         Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor ReferenceTypeShape = new(
+        "TORP0069",
+        "The reference type does not have the shape Torpor reads",
+        "The reference type '{0}' does not have the shape Torpor reads: {1}",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor ReferenceTypeConstraint = new(
+        "TORP0070",
+        "The reference type cannot be closed over the target and its key",
+        "The reference type '{0}' cannot be closed over the target '{1}' and the key '{2}' of the reference '{3}': {4}",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor ReferenceTypeNullability = new(
+        "TORP0071",
+        "The union's constructors take states that are not nullable",
+        "The reference type '{0}' is a union whose constructors take non-nullable state types: a switch over it without a null arm compiles silently and throws on default. Take Loaded<T>? and Unloaded<TId>? instead.",
+        Category,
+        DiagnosticSeverity.Warning,
+        isEnabledByDefault: true,
+        customTags: [PipelineDiagnostic.NonBlockingTag]
     );
 
     public static readonly DiagnosticDescriptor ReferenceCycle = new(
@@ -402,7 +432,7 @@ internal static class MappingDiagnostics
     public static readonly DiagnosticDescriptor CriteriaMemberConflict = new(
         "TORP0040",
         "Generated column member conflicts",
-        "Generated column member '{0}' for '{1}' conflicts with '{2}'",
+        "Generated column member '{0}' for '{1}' conflicts with {2}",
         Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true
@@ -453,10 +483,190 @@ internal static class MappingDiagnostics
         isEnabledByDefault: true
     );
 
+    public static readonly DiagnosticDescriptor InvalidComponentIdentifier = new(
+        "TORP0110",
+        "Invalid component identifier",
+        "Component identifier '{0}' must be a readonly non-nullable struct implementing IEquatable<T> for itself",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor NullableIdentifierLeaf = new(
+        "TORP0111",
+        "Nullable component identifier leaf",
+        "Component identifier leaf '{0}' must not be nullable",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor KeyColumnCountMismatch = new(
+        "TORP0112",
+        "Key column count differs from the key's leaves",
+        "'{0}' names {1} column(s) for a key of '{2}' that has {3} leaf(s); name one column per leaf",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor InvalidColumnList = new(
+        "TORP0113",
+        "Invalid composite column list",
+        "The columns of '{0}' must be one or more distinct non-empty compile-time string constants, written as arguments",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor SharedColumnTypeMismatch = new(
+        "TORP0114",
+        "Shared key column has another type than the key's leaf",
+        "The column '{0}' of '{1}' is shared with another member of the entity, but that member reads '{2}' and the key's leaf is '{3}'",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor EveryKeyColumnShared = new(
+        "TORP0115",
+        "Every key column is shared",
+        "Every column of '{0}' is mapped by another member, so it would write nothing; leave at least one column its own",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor ColumnAndColumns = new(
+        "TORP0116",
+        "Column and Columns together",
+        "The reference '{0}' names its foreign key with both Column and Columns; use Column for a key of one column, Columns for a composite key",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor SharedColumnNotAKeyLeaf = new(
+        "TORP0117",
+        "A shared column must be a key leaf",
+        "The column '{0}' of '{1}' is a column of {2}, which is not a leaf of the key; a composite reference or collection key shares a column only with a key leaf, because an update could change any other column alone",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor UnsupportedJsonbStorage = new(
+        "TORP0120",
+        "The member cannot be stored as jsonb",
+        "{0} cannot be stored as jsonb: {1}",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor UnreadableJsonbMetadata = new(
+        "TORP0121",
+        "The jsonb metadata cannot be read",
+        "The metadata of {0} must be the JsonTypeInfo<{1}> of Context.Default.Member of a JsonSerializerContext, or an accessible static JsonTypeInfo<{1}> member: {2}",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
     public static readonly DiagnosticDescriptor MultipleSchemas = new(
         "TORP0044",
         "More than one Schema",
         "A mapping calls Schema at most once; a table belongs to one schema",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor FlagsAsText = new(
+        "TORP0064",
+        "A [Flags] enum cannot be stored as text or as a native enum",
+        "'{0}' is a [Flags] enum, so '{1}' cannot store it: a combination of flags is one integer. Store it as an integer (the default).",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor SameValueMembers = new(
+        "TORP0065",
+        "Two enum members have the same value",
+        "'{0}' has members that share one value ({1}), so '{2}' cannot choose a name for it. Store it as an integer, or give the members distinct values.",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor ConflictingEnumStorage = new(
+        "TORP0066",
+        "The enum storage is declared twice",
+        "{0} declares how its value is stored more than once: use one of AsInteger, AsString, AsNativeEnum or ConvertedBy",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor UnsignedLongEnum = new(
+        "TORP0067",
+        "A ulong enum has no integer storage",
+        "'{0}' is backed by ulong, which no PostgreSQL integer holds. Store it as text with AsString, or give it a smaller underlying type.",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor InvalidNativeTypeName = new(
+        "TORP0102",
+        "Invalid native enum type name",
+        "'{0}' is not a native enum type name: use an unquoted identifier or schema.identifier, with no white space or quotes and at most 63 bytes in each part",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor UnusableEnumName = new(
+        "TORP0103",
+        "An enum member name cannot be used",
+        "'{0}' stores {1}; every member needs one non-empty name, unique among the members",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor UnreadableEnumNames = new(
+        "TORP0104",
+        "The custom enum names cannot be read",
+        "The custom names are not usable: {0}",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor LongNativeLabel = new(
+        "TORP0105",
+        "A native enum label is too long",
+        "'{0}' would store the label '{1}' in a native enum, and PostgreSQL limits a label to 63 bytes",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor EmptyEnum = new(
+        "TORP0106",
+        "An enum with no members cannot be stored",
+        "'{0}' declares no member, so no value could be stored or accepted. Give it a member, or map a different type.",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor UnknownNamingPolicy = new(
+        "TORP0107",
+        "The naming policy is not a value of EnumNaming",
+        "{0} is not a value of EnumNaming; use one of its members",
         Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true

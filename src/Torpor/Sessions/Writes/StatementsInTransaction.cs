@@ -1,3 +1,5 @@
+using System;
+using System.Data.Common;
 using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Sessions.Tracking;
@@ -43,18 +45,55 @@ internal sealed class StatementsInTransaction : WriteExecution
 
             Prepare(command, write, target.Binder);
             target.Connection.OpenFor(command);
+            target.Connection.BeginStatement(command);
 
             if (_readsVersions && write.Tracker.ReturnsVersion(write.Kind))
             {
-                VerifyReturned(write, ReturnedVersion.ReadFrom(command));
+                VerifyReturned(write, ReadReturned(target, command));
             }
             else
             {
-                write.Tracker.VerifyAffected(write, command.ExecuteNonQuery());
+                write.Tracker.VerifyAffected(write, ExecuteNonQuery(target, command));
             }
 
             write = writes.Next();
         } while (write.Exists);
+    }
+
+    /// <summary>Runs a write that returns its version, observed as one statement.</summary>
+    private static ReturnedVersion ReadReturned(IWriteTarget target, DbCommand command)
+    {
+        try
+        {
+            var returned = ReturnedVersion.ReadFrom(command);
+
+            target.Connection.EndStatement(returned.Affected);
+
+            return returned;
+        }
+        catch (Exception failure) when (target.Connection.FailStatement(command, failure))
+        {
+            // Never entered: FailStatement only observes (ADR-0028, Decision 1).
+            throw;
+        }
+    }
+
+    /// <summary>Runs a write, observed as one statement.</summary>
+    private static int ExecuteNonQuery(IWriteTarget target, DbCommand command)
+    {
+        try
+        {
+            var affected = command.ExecuteNonQuery();
+
+            target.Connection.EndStatement(affected);
+
+            return affected;
+        }
+        catch (Exception failure) when (target.Connection.FailStatement(command, failure))
+        {
+            // Never entered: FailStatement only observes (ADR-0028, Decision 1).
+            throw;
+        }
     }
 
     public override async ValueTask ExecuteAsync(
@@ -82,20 +121,47 @@ internal sealed class StatementsInTransaction : WriteExecution
                     .Connection.OpenForAsync(command, cancellationToken)
                     .ConfigureAwait(false);
 
+                target.Connection.BeginStatement(command);
+
                 if (_readsVersions && write.Tracker.ReturnsVersion(write.Kind))
                 {
-                    VerifyReturned(
-                        write,
-                        await ReturnedVersion
+                    ReturnedVersion returned;
+
+                    try
+                    {
+                        returned = await ReturnedVersion
                             .ReadFromAsync(command, cancellationToken)
-                            .ConfigureAwait(false)
-                    );
+                            .ConfigureAwait(false);
+
+                        target.Connection.EndStatement(returned.Affected);
+                    }
+                    catch (Exception failure)
+                        when (target.Connection.FailStatement(command, failure))
+                    {
+                        // Never entered: FailStatement only observes (ADR-0028, Decision 1).
+                        throw;
+                    }
+
+                    VerifyReturned(write, returned);
                 }
                 else
                 {
-                    var affected = await command
-                        .ExecuteNonQueryAsync(cancellationToken)
-                        .ConfigureAwait(false);
+                    int affected;
+
+                    try
+                    {
+                        affected = await command
+                            .ExecuteNonQueryAsync(cancellationToken)
+                            .ConfigureAwait(false);
+
+                        target.Connection.EndStatement(affected);
+                    }
+                    catch (Exception failure)
+                        when (target.Connection.FailStatement(command, failure))
+                    {
+                        // Never entered: FailStatement only observes (ADR-0028, Decision 1).
+                        throw;
+                    }
 
                     write.Tracker.VerifyAffected(write, affected);
                 }

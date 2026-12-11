@@ -17,7 +17,7 @@ internal static class RepositoryRules
         SelectedAggregate aggregate
     )
     {
-        var part = aggregate.Part;
+        var part = context.PartOf(aggregate.Declaration);
 
         return part?.ShapeProblem is { } reason
             ? PipelineDiagnostic.Of(
@@ -63,7 +63,7 @@ internal static class RepositoryRules
         SelectedAggregate aggregate
     )
     {
-        var part = aggregate.Part;
+        var part = context.PartOf(aggregate.Declaration);
 
         var isExposed =
             part is not null
@@ -107,7 +107,7 @@ internal static class RepositoryRules
                 && !part.Methods.Any(method => method.Identifier == member.Identifier)
                 && (
                     offered.Any(forwarder => forwarder.IsReservedBy(member))
-                    || RepositorySurface.IsSessionName(member.Name)
+                    || ContextNames.IsSessionName(member.Name)
                 )
             )
             .Select(member =>
@@ -118,10 +118,10 @@ internal static class RepositoryRules
                     part.Name,
                     member.Name,
                     member.IsStatic ? $"{member.Accessibility} static" : member.Accessibility,
-                    RepositorySurface.IsSessionName(member.Name)
+                    ContextNames.IsSessionName(member.Name)
                         ? ContextNames.SessionProperty
                         : offered.First(forwarder => forwarder.IsReservedBy(member)).Display,
-                    RepositorySurface.IsSessionName(member.Name) ? "property" : "forwarder"
+                    ContextNames.IsSessionName(member.Name) ? "property" : "forwarder"
                 )
             );
     }

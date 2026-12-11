@@ -1,3 +1,4 @@
+using System.Linq;
 using Torpor.Generators.Pipeline;
 
 namespace Torpor.Generators.Contexts;
@@ -22,4 +23,9 @@ internal sealed record ContextDeclaration(
     SourceAnchor Class,
     EquatableArray<AggregateDeclaration> Aggregates,
     EquatableArray<RepositoryPart> Parts
-);
+)
+{
+    /// <summary>The part the user declared for the repository of an aggregate, or <see langword="null"/> when there is none.</summary>
+    public RepositoryPart? PartOf(AggregateDeclaration aggregate) =>
+        Parts.FirstOrDefault(part => part.Name == aggregate.RepositoryName);
+}

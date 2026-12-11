@@ -31,7 +31,7 @@ internal readonly struct FetchingEntityQuery<TEntity, TResult, TMaterializer>
     private readonly MaterializedRows<TResult, TMaterializer> _rows;
     private readonly IEntityStaging _parents;
     private readonly CallStaging? _staging;
-    private readonly CollectionFetch[] _fetches;
+    private readonly FetchedAssociation[] _fetches;
 
     /// <param name="materializer">The parents' materializer, built to stage when <paramref name="staging"/> is set.</param>
     /// <param name="staging">The call's staging outside an explicit transaction; otherwise <see langword="null"/>.</param>
@@ -39,7 +39,7 @@ internal readonly struct FetchingEntityQuery<TEntity, TResult, TMaterializer>
     public FetchingEntityQuery(
         TMaterializer materializer,
         CallStaging? staging,
-        CollectionFetch[] fetches
+        FetchedAssociation[] fetches
     )
     {
         _materializer = materializer;
@@ -92,15 +92,7 @@ internal readonly struct FetchingEntityQuery<TEntity, TResult, TMaterializer>
         );
     }
 
-    public void Complete(TResult result)
-    {
-        _staging?.Publish();
-
-        foreach (var fetch in _fetches)
-        {
-            fetch.Fill();
-        }
-    }
+    public void Complete(TResult result) => StagedFetchRun.Complete(_staging, _fetches);
 
     /// <summary>Opens the parents' set; a failed open disposes the command it will never execute.</summary>
     private void OpenOrAbandon(QueryCommand command)
@@ -122,7 +114,7 @@ internal readonly struct FetchingEntityQuery<TEntity, TResult, TMaterializer>
         TMaterializer materializer,
         QueryCommand command,
         CallStaging? staging,
-        CollectionFetch[] fetches,
+        FetchedAssociation[] fetches,
         CancellationToken cancellationToken
     )
     {

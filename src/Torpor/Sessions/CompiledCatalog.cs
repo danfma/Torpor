@@ -6,6 +6,7 @@ using Torpor.Sessions.Associations;
 using Torpor.Sessions.Loading;
 using Torpor.Sessions.Tracking;
 using Torpor.Sql;
+using Torpor.Sql.Enums;
 using Torpor.Sql.Providers;
 
 namespace Torpor.Sessions;
@@ -20,10 +21,17 @@ internal sealed class CompiledCatalog
 {
     private readonly CompiledEntity?[] _entities;
 
-    private CompiledCatalog(CompiledEntity?[] entities, ValueConversions conversions)
+    private CompiledCatalog(
+        CompiledEntity?[] entities,
+        ValueConversions conversions,
+        MappedNames mappedNames,
+        IReadOnlyList<EnumColumnDefinition> enumColumns
+    )
     {
         _entities = entities;
         Conversions = conversions;
+        MappedNames = mappedNames;
+        EnumColumns = enumColumns;
 
         foreach (var entity in entities)
         {
@@ -41,8 +49,14 @@ internal sealed class CompiledCatalog
 
     public bool HasTenantMappings { get; }
 
+    /// <summary>Gets the enum columns of the factory's mappings, for the DDL that constrains them.</summary>
+    public IReadOnlyList<EnumColumnDefinition> EnumColumns { get; }
+
     /// <summary>Gets the value conversions of the factory: parameters, scalars and projection members.</summary>
     public ValueConversions Conversions { get; }
+
+    /// <summary>Gets the quoted names of the factory's entities, which the mapped-name holes of native queries are written from (ADR-0023, Decision 7).</summary>
+    public MappedNames MappedNames { get; }
 
     /// <summary>
     /// Gets the column maps of the projections this factory's sessions ran (ADR-0006, Decision 8):
@@ -174,7 +188,42 @@ internal sealed class CompiledCatalog
             }
         }
 
-        return new CompiledCatalog(entities, catalog.BuildConversions());
+        return new CompiledCatalog(
+            entities,
+            catalog.BuildConversions(),
+            new MappedNames(provider.Dialect, ShapesOf(registrations, edges)),
+            catalog.EnumColumns
+        );
+    }
+
+    /// <summary>
+    /// The shape of every entity, which a generated columns class and generated persistence hold,
+    /// and the shape a child that owns a key column derives for its statements (ADR-0019), so a
+    /// mapped name resolves from either.
+    /// </summary>
+    private static List<EntityShape> ShapesOf(
+        ReadOnlySpan<EntityModel?> models,
+        ResolvedEdges edges
+    )
+    {
+        var shapes = new List<EntityShape>();
+
+        for (var index = 0; index < models.Length; index++)
+        {
+            if (models[index] is not { } model)
+            {
+                continue;
+            }
+
+            shapes.Add(model.Shape);
+
+            if (edges.OwnerKeys[index] is { } ownerKey)
+            {
+                shapes.Add(ownerKey.Shape);
+            }
+        }
+
+        return shapes;
     }
 
     private static void VerifyAssociationOwnership(ReadOnlySpan<EntityModel?> models)
@@ -195,15 +244,11 @@ internal sealed class CompiledCatalog
                 // all is not checked here.
                 if (
                     owner.Shape.IsTenantScoped
-                    && string.Equals(
-                        edge.Column,
-                        owner.Shape.ColumnAt(owner.Shape.TenantOrdinal),
-                        StringComparison.Ordinal
-                    )
+                    && edge.Columns.Contains(owner.Shape.ColumnAt(owner.Shape.TenantOrdinal))
                 )
                 {
                     throw new InvalidOperationException(
-                        $"Association of '{owner.EntityName}' cannot use column '{edge.Column}' as both tenant ownership and foreign key."
+                        $"Association of '{owner.EntityName}' cannot use column '{owner.Shape.ColumnAt(owner.Shape.TenantOrdinal)}' as both tenant ownership and foreign key."
                     );
                 }
 
@@ -211,6 +256,8 @@ internal sealed class CompiledCatalog
                 {
                     VerifyGlobalTarget(owner, edge.Target, models);
                 }
+
+                VerifyReferenceIdentifier(owner, edge, models);
             }
 
             foreach (var edge in owner.Associations.OneToMany)
@@ -219,6 +266,44 @@ internal sealed class CompiledCatalog
                 {
                     VerifyGlobalTarget(owner, edge.Child, models);
                 }
+            }
+        }
+    }
+
+    /// <summary>
+    /// A full reference's field closes the identifier type of its target; it must be the identifier
+    /// the target's own mapping declares (ADR-0022, Decision 4), or loading would key the wrong type.
+    /// </summary>
+    private static void VerifyReferenceIdentifier(
+        EntityModel owner,
+        ManyToOneEdge edge,
+        ReadOnlySpan<EntityModel?> models
+    )
+    {
+        if (edge.Field is not { } field)
+        {
+            return;
+        }
+
+        foreach (var candidate in models)
+        {
+            if (candidate is null || candidate.EntityType != edge.Target)
+            {
+                continue;
+            }
+
+            if (candidate.Shape.KeyOrdinals.Length != 1)
+            {
+                throw new InvalidOperationException(
+                    $"The reference to '{candidate.EntityName}' of entity '{owner.EntityName}' cannot be loaded: '{candidate.EntityName}' has a composite key, and InitializeAsync and a query's fetch of a reference to a composite key are not built yet. Map the reference as a key-only member and load the target with Get."
+                );
+            }
+
+            if (candidate.IdType != field.IdType)
+            {
+                throw new InvalidOperationException(
+                    $"The reference to '{candidate.EntityName}' of entity '{owner.EntityName}' is keyed by '{field.IdType}', but '{candidate.EntityName}' is identified by '{candidate.IdType}'."
+                );
             }
         }
     }

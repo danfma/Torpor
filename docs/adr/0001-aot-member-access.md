@@ -2,6 +2,7 @@
 
 - **Status:** Accepted (option B, chosen by the owner on 2026-12-03)
 - **Date:** 2026-12-03
+- **Amended by** [ADR-0022](0022-explicit-reference-state.md) (2026-12-10): option B's generated lazy types no longer exist for references; the domain declares its own `Reference<T, TId>`, which the infrastructure generator reads by shape.
 - **Risks addressed:** specification §7 risks 1 and 8
 - **Evidence:** `tests/Torpor.Spikes.AotAccess`, with fixtures in
   `tests/Torpor.Spikes.AotAccess.Fixtures`. It runs under JIT (`dotnet test`) and as a Native AOT

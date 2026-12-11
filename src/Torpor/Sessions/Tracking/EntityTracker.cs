@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Data.Common;
+using System.Diagnostics.CodeAnalysis;
+using Torpor.Diagnostics;
 using Torpor.Sessions.Associations;
 using Torpor.Sessions.Collections;
 using Torpor.Sessions.Loading;
@@ -96,11 +98,20 @@ internal abstract class EntityTracker : ICollectionOwnership
     /// </exception>
     public virtual void VerifyAffected(in PendingWrite write, int affected) { }
 
+    /// <summary>Gets the entities this tracker tracks now (forgotten ones excluded), for the flush instrument (ADR-0028).</summary>
+    public virtual int TrackedCount => 0;
+
     /// <summary>
     /// Gets whether the entity type has a version the database generates (ADR-0016), so a flush that
     /// writes it must read the versions its writes return.
     /// </summary>
     public virtual bool HasGeneratedVersion => false;
+
+    /// <summary>
+    /// Gets whether the entity type has a version of any kind (ADR-0010, ADR-0016): the only types
+    /// whose version <see cref="LockMode.Force"/> can increment.
+    /// </summary>
+    public virtual bool IsVersioned => false;
 
     /// <summary>
     /// Tells whether a write returns the generated version it stored (<c>RETURNING</c>): an insert or
@@ -240,6 +251,41 @@ internal abstract class EntityTracker<TEntity>
     public abstract StaleObjectStateException StaleAt(int index);
 
     /// <summary>
+    /// Writes into a command the statement of <see cref="LockMode.Force"/> (ADR-0020, Amendment 4):
+    /// the version-only update of a loaded entry, the one an owner guard sends (ADR-0024,
+    /// Decision 2), bound as it binds it, with the tenant appended.
+    /// </summary>
+    /// <param name="index">The entry, as <see cref="EntryOf"/> found it.</param>
+    /// <param name="command">A new command with no parameters.</param>
+    /// <param name="binder">The binder of the command's driver.</param>
+    public abstract void PrepareIncrement(int index, DbCommand command, IParameterBinder binder);
+
+    /// <summary>
+    /// Refuses an entry whose instance was given another identifier in memory (ADR-0020, Amendment 4),
+    /// as a flush refuses it: the statement of <see cref="LockMode.Force"/> binds the instance's
+    /// current key, so it would increment another row.
+    /// </summary>
+    /// <param name="index">The entry, as <see cref="EntryOf"/> found it.</param>
+    /// <exception cref="InvalidOperationException">The instance's identifier is not the one it is tracked under.</exception>
+    public abstract void EnsureIdentifierUnaltered(int index);
+
+    /// <summary>
+    /// Takes what the statement of <see cref="LockMode.Force"/> reported and moves the entity to the
+    /// version the row now holds, as an accepted flush does, and nothing else: the snapshot is
+    /// untouched, so a column change still pending is still pending and its update checks the new
+    /// version. It owns the stale rule of both kinds of version: a counter's update that affected no
+    /// row, or a generated version's that returned none, throws and leaves the entity as it was.
+    /// </summary>
+    /// <param name="index">The entry, as <see cref="EntryOf"/> found it.</param>
+    /// <param name="outcome">What the statement reported.</param>
+    /// <exception cref="StaleObjectStateException">The statement found no row.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The provider did not report affected rows for a counter's update, or the statement of a
+    /// generated version returned a result that is not a version (a contract violation).
+    /// </exception>
+    public abstract void AcceptIncrement(int index, IncrementOutcome outcome);
+
+    /// <summary>
     /// Marks an entity for deletion (ADR-0007, Decision 2): a loaded one is deleted by the next
     /// flush; a new one is forgotten, so its insert never happens; one the session never saw is
     /// tracked as removed, so the flush deletes its row by identifier. Deleting a removed entity
@@ -318,7 +364,7 @@ internal abstract class EntityTracker<TEntity>
     /// </para>
     /// <para>
     /// It never stages: a call inside an explicit transaction joins its rows to the identity map as
-    /// read. The call that opened a staging set reads through <see cref="MaterializeStaged"/>
+    /// read. The call that opened a staging set reads through <see cref="MaterializeStaged{TColumns}(DbDataReader, TColumns, out bool)"/>
     /// instead, so the choice is the reading call's, never inferred from a set some other call
     /// opened (ADR-0006, Decision 9).
     /// </para>
@@ -339,15 +385,32 @@ internal abstract class EntityTracker<TEntity>
     /// </param>
     /// <returns>The tracked entity.</returns>
     /// <exception cref="InvalidOperationException">The row's key reads as null.</exception>
+    public TEntity Materialize<TColumns>(DbDataReader reader, TColumns columns, out bool added)
+        where TColumns : struct, IColumnMap =>
+        Materialize(reader, columns, EntityRefresh.None, out added);
+
+    /// <summary>
+    /// <see cref="Materialize{TColumns}(DbDataReader, TColumns, out bool)"/> for a query that
+    /// refreshes the entities it finds tracked (ADR-0023, Amendment 2): a tracked entity that is
+    /// loaded or marked for deletion takes the row as <paramref name="refresh"/> says; one that is
+    /// new, or being inserted, updated or deleted by a flush, is returned as it is.
+    /// </summary>
+    /// <param name="reader">The reader positioned on the row.</param>
+    /// <param name="columns">Where each shape column is in the result, resolved for its header.</param>
+    /// <param name="refresh">What a tracked row does to its entity.</param>
+    /// <param name="added"><see langword="true"/> when the row created a new entity.</param>
+    /// <returns>The tracked entity.</returns>
+    /// <exception cref="InvalidOperationException">The row's key reads as null.</exception>
     public abstract TEntity Materialize<TColumns>(
         DbDataReader reader,
         TColumns columns,
+        EntityRefresh refresh,
         out bool added
     )
         where TColumns : struct, IColumnMap;
 
     /// <summary>
-    /// <see cref="Materialize"/> for a row read with a lock (ADR-0020, Decision 5): a tracked row
+    /// <see cref="Materialize{TColumns}(DbDataReader, TColumns, out bool)"/> for a row read with a lock (ADR-0020, Decision 5): a tracked row
     /// returns the tracked instance, in any state and never overwritten, and tells when the instance
     /// is loaded with another version than the row's; a miss hydrates the row and tracks it as
     /// loaded. It never stages: a lock is read inside the user's transaction.
@@ -368,7 +431,7 @@ internal abstract class EntityTracker<TEntity>
         where TColumns : struct, IColumnMap;
 
     /// <summary>
-    /// <see cref="Materialize"/> for the call that opened the staging set (ADR-0006, Decision 9):
+    /// <see cref="Materialize{TColumns}(DbDataReader, TColumns, out bool)"/> for the call that opened the staging set (ADR-0006, Decision 9):
     /// a tracked row returns the tracked instance; otherwise the set is probed, so a duplicate row
     /// gives the staged instance; a new row is hydrated, the identity map is probed again, because
     /// a converter may have added the row's key while it hydrated, and only then is it staged.
@@ -384,16 +447,35 @@ internal abstract class EntityTracker<TEntity>
     /// No staging set is open, the row's key reads as null, or a converter added the row's key
     /// while it hydrated.
     /// </exception>
+    public TEntity MaterializeStaged<TColumns>(
+        DbDataReader reader,
+        TColumns columns,
+        out bool added
+    )
+        where TColumns : struct, IColumnMap =>
+        MaterializeStaged(reader, columns, EntityRefresh.None, out added);
+
+    /// <summary>
+    /// <see cref="MaterializeStaged{TColumns}(DbDataReader, TColumns, out bool)"/> that refreshes
+    /// the entities it finds tracked, as <see cref="Materialize{TColumns}(DbDataReader, TColumns, EntityRefresh, out bool)"/> does.
+    /// </summary>
+    /// <param name="reader">The reader positioned on the row.</param>
+    /// <param name="columns">Where each shape column is in the result, resolved for its header.</param>
+    /// <param name="refresh">What a tracked row does to its entity.</param>
+    /// <param name="added"><see langword="true"/> when the row staged a new entity.</param>
+    /// <returns>The tracked or staged entity.</returns>
+    /// <exception cref="InvalidOperationException">No staging set is open, or the row's key reads as null.</exception>
     public abstract TEntity MaterializeStaged<TColumns>(
         DbDataReader reader,
         TColumns columns,
+        EntityRefresh refresh,
         out bool added
     )
         where TColumns : struct, IColumnMap;
 
     /// <summary>
     /// Opens the staging set of one query call (ADR-0006, Decision 9): until it is published or
-    /// dropped, the opening call's <see cref="MaterializeStaged"/> stages the new entities instead
+    /// dropped, the opening call's <see cref="MaterializeStaged{TColumns}(DbDataReader, TColumns, out bool)"/> stages the new entities instead
     /// of tracking them, and <see cref="Add"/> of a staged key throws.
     /// </summary>
     /// <exception cref="InvalidOperationException">
@@ -443,11 +525,39 @@ internal abstract class EntityTracker<TEntity, TId> : EntityTracker<TEntity>
     /// </returns>
     public abstract bool TryFind(TId id, out TEntity? entity);
 
+    /// <summary>
+    /// Finds an entity a statement of the call in progress staged and that is not tracked yet
+    /// (ADR-0022, Decision 4): a second reference to the same target type in one call asks only for
+    /// the keys the first did not answer.
+    /// </summary>
+    /// <param name="id">The identifier.</param>
+    /// <param name="entity">The staged entity, when found.</param>
+    /// <returns><see langword="true"/> when the open staging holds the identifier.</returns>
+    public abstract bool TryFindStaged(TId id, [MaybeNullWhen(false)] out TEntity entity);
+
+    /// <summary>Reads the identifier of an entity as its type, without boxing it.</summary>
+    /// <param name="entity">The entity.</param>
+    /// <returns>Its mapped identifier.</returns>
+    public abstract TId IdOf(TEntity entity);
+
     /// <summary>Writes the statement and key parameters that load one row into a command.</summary>
     /// <param name="id">The identifier.</param>
     /// <param name="command">A new command with no parameters.</param>
     /// <param name="binder">The binder of the command's driver.</param>
     public abstract void PrepareSelectById(TId id, DbCommand command, IParameterBinder binder);
+
+    /// <summary>
+    /// Writes the statement that loads the rows of several keys, the keys as one array parameter and
+    /// the tenant after it (ADR-0022, Decision 4), into a command.
+    /// </summary>
+    /// <param name="keys">The distinct keys, in the order their rows are asked for.</param>
+    /// <param name="command">A new command with no parameters.</param>
+    /// <param name="binder">The binder of the command's driver.</param>
+    public abstract void PrepareSelectByKeys(
+        IReadOnlyList<TId> keys,
+        DbCommand command,
+        IParameterBinder binder
+    );
 
     /// <summary>Writes the statement and key parameters that load one row and lock it (ADR-0020) into a command.</summary>
     /// <param name="id">The identifier.</param>
@@ -581,11 +691,15 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
 
         if (affected == 0)
         {
-            throw new StaleObjectStateException(typeof(TEntity), _entries.IdAt(write.Index));
+            throw TorporTelemetry.Raised(StaleAt(write.Index), typeof(TEntity));
         }
     }
 
+    public override int TrackedCount => _entries.TrackedCount;
+
     public override bool HasGeneratedVersion => _isVersionGenerated;
+
+    public override bool IsVersioned => _isVersioned;
 
     public override bool ReturnsVersion(WriteKind kind) =>
         _isVersionGenerated && kind != WriteKind.Delete;
@@ -638,6 +752,26 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
         _ownership.Bind(sink);
     }
 
+    public override void PrepareSelectByKeys(
+        IReadOnlyList<TId> keys,
+        DbCommand command,
+        IParameterBinder binder
+    )
+    {
+        // One value per key column: SelectByKeys reads a composite key through one array per leaf.
+        var collector = new KeyCollector(binder, TPersistence.Shape.KeyOrdinals.Length);
+
+        foreach (var key in keys)
+        {
+            TPersistence.BindId(key, collector.Sink());
+            collector.EndKey();
+        }
+
+        command.CommandText = _statements.SelectByKeys;
+        collector.BindArray(command.Parameters);
+        _ownership.Bind(new ParameterSink(command.Parameters, binder));
+    }
+
     public override void PrepareSelectByIdLocked(
         TId id,
         SqlRowLock rowLock,
@@ -670,7 +804,9 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
             return TrackLoaded(reader, columns, id);
         }
 
-        return IsStaleRow(index, reader, columns) ? throw StaleAt(index) : Tracked(index);
+        return IsStaleRow(index, reader, columns)
+            ? throw TorporTelemetry.Raised(StaleAt(index), typeof(TEntity))
+            : Tracked(index);
     }
 
     public override EntityStanding EntryOf(TEntity entity, out int index) =>
@@ -697,9 +833,50 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
     public override StaleObjectStateException StaleAt(int index) =>
         new(typeof(TEntity), _entries.IdAt(index));
 
+    public override void PrepareIncrement(int index, DbCommand command, IParameterBinder binder) =>
+        command.CommandText = PrepareWrite(
+            new PendingWrite(this, index, WriteKind.VersionOnly, default),
+            command.Parameters,
+            binder
+        );
+
+    public override void EnsureIdentifierUnaltered(int index) => ThrowIfIdentifierAltered(index);
+
+    public override void AcceptIncrement(int index, IncrementOutcome outcome)
+    {
+        var entity = _entries.EntityAt(index);
+
+        if (!_isVersionGenerated)
+        {
+            VerifyAffected(
+                new PendingWrite(this, index, WriteKind.VersionOnly, default),
+                outcome.Affected
+            );
+
+            TPersistence.AdvanceVersion(entity);
+
+            return;
+        }
+
+        if (outcome.Kind == IncrementOutcomeKind.UnreadableVersion)
+        {
+            throw new InvalidOperationException(
+                $"LockMode.Force returned no readable generated version for {typeof(TEntity)} (one uint column, as the dialect must render it), so its entity cannot learn the new one (ADR-0016)."
+            );
+        }
+
+        if (outcome.Returned is not { } version)
+        {
+            throw TorporTelemetry.Raised(StaleAt(index), typeof(TEntity));
+        }
+
+        TPersistence.AcceptGeneratedVersion(entity, version);
+    }
+
     public override TEntity Materialize<TColumns>(
         DbDataReader reader,
         TColumns columns,
+        EntityRefresh refresh,
         out bool added
     )
     {
@@ -708,6 +885,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
 
         if (_entries.TryFindIndex(id, out var index))
         {
+            RefreshTracked(index, reader, columns, refresh);
             added = false;
 
             return _entries.EntityAt(index);
@@ -745,6 +923,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
     public override TEntity MaterializeStaged<TColumns>(
         DbDataReader reader,
         TColumns columns,
+        EntityRefresh refresh,
         out bool added
     )
     {
@@ -757,6 +936,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
 
         if (_entries.TryFindIndex(id, out var index))
         {
+            RefreshTracked(index, reader, columns, refresh);
             added = false;
 
             return _entries.EntityAt(index);
@@ -961,6 +1141,20 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
 
     public override object IdentifierOf(TEntity entity) => TPersistence.IdOf(entity);
 
+    public override TId IdOf(TEntity entity) => TPersistence.IdOf(entity);
+
+    public override bool TryFindStaged(TId id, [MaybeNullWhen(false)] out TEntity entity)
+    {
+        if (_staged is { IsOpen: true } open)
+        {
+            return open.TryFind(id, out entity);
+        }
+
+        entity = null;
+
+        return false;
+    }
+
     public override bool WasDeletedUnseen(TEntity entity) =>
         TryFindTracked(entity, out var index) && _entries.IsUnseen(index);
 
@@ -1022,7 +1216,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
 
     private InvalidOperationException UnownedChild(int index, OwnerKeyEdge edge) =>
         new(
-            $"'{typeof(TEntity).Name}' with identifier '{_entries.IdAt(index)}' is a child of the collection {edge.Owner}.{edge.Collection}, which owns its NOT NULL key '{edge.Column}', but it is in no {edge.Owner}'s collection: add it to its owner's collection."
+            $"'{typeof(TEntity).Name}' with identifier '{_entries.IdAt(index)}' is a child of the collection {edge.Owner}.{edge.Collection}, which owns its NOT NULL key {edge.Columns}, but it is in no {edge.Owner}'s collection: add it to its owner's collection."
         );
 
     private bool TryFindTracked(TEntity entity, out int index) =>
@@ -1057,6 +1251,41 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
 
         return !EqualityComparer<TId>.Default.Equals(id, requestedId)
             && _entries.TryFindIndex(id, out index);
+    }
+
+    /// <summary>
+    /// Overwrites the entity of an entry with the current row (ADR-0023, Amendment 2). Only an entry
+    /// that is loaded or marked for deletion takes it: the others are not the state their row holds.
+    /// A full refresh captures the snapshot again, so nothing is pending afterwards; a version
+    /// refresh leaves the snapshot, whose own copy of the version dirty checking never compares.
+    /// </summary>
+    private void RefreshTracked<TColumns>(
+        int index,
+        DbDataReader reader,
+        TColumns columns,
+        EntityRefresh refresh
+    )
+        where TColumns : struct, IColumnMap
+    {
+        if (
+            refresh == EntityRefresh.None
+            || _entries.StateAt(index) is not (EntryState.Loaded or EntryState.Removed)
+        )
+        {
+            return;
+        }
+
+        var entity = _entries.EntityAt(index);
+
+        if (refresh == EntityRefresh.Version)
+        {
+            TPersistence.RefreshVersion(entity, reader, columns);
+
+            return;
+        }
+
+        TPersistence.Refresh(entity, reader, columns);
+        _entries.ReplaceSnapshot(index, TPersistence.Capture(entity));
     }
 
     /// <summary>Hydrates a row no entry tracks and tracks it as loaded.</summary>
@@ -1277,8 +1506,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
         switch (write.Kind)
         {
             case WriteKind.Insert:
-                TPersistence.BindInsert(entity, sink);
-                BindOwnerKey(write.Index, sink);
+                BindInsert(write.Index, entity, parameters, binder);
 
                 return _statements.Insert;
             case WriteKind.VersionOnly:
@@ -1312,10 +1540,56 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
         }
     }
 
-    /// <summary>Appends the owner's key to the insert of a key-owning collection's child (ADR-0019), after every mapped column.</summary>
-    private void BindOwnerKey(int index, ParameterSink sink)
+    /// <summary>
+    /// Binds the insert of an entity, and appends its owner's key after every mapped column when it is
+    /// the child of a key-owning collection (ADR-0019). A key that shares columns with the child is
+    /// bound through <see cref="SharedOwnerKeyCheck"/>, which refuses a child whose shared column
+    /// holds another value than its owner's key (ADR-0026, Decision 4).
+    /// </summary>
+    private void BindInsert(
+        int index,
+        TEntity entity,
+        DbParameterCollection parameters,
+        IParameterBinder binder
+    )
     {
-        if (_statements.OwnerKey is { } edge && !_links.TryBind(index, sink))
+        if (_statements.OwnerKey is not { } edge)
+        {
+            TPersistence.BindInsert(entity, new ParameterSink(parameters, binder));
+
+            return;
+        }
+
+        if (edge.SharedOrdinals is null)
+        {
+            var sink = new ParameterSink(parameters, binder);
+
+            TPersistence.BindInsert(entity, sink);
+            BindOwnerKey(index, edge, sink);
+
+            return;
+        }
+
+        // One per insert, so only a composite owner key that shares a column pays for it.
+        var check = new SharedOwnerKeyCheck(edge).Start(binder);
+        var checkedSink = new ParameterSink(parameters, check);
+
+        TPersistence.BindInsert(entity, checkedSink);
+        check.BeginOwnerKey();
+        BindOwnerKey(index, edge, checkedSink);
+
+        if (!check.Matches)
+        {
+            throw check.Refusal(
+                $"'{typeof(TEntity).Name}' with identifier '{_entries.IdAt(index)}'"
+            );
+        }
+    }
+
+    /// <summary>Appends the owner's key to the insert of a key-owning collection's child (ADR-0019), after every mapped column.</summary>
+    private void BindOwnerKey(int index, OwnerKeyEdge edge, ParameterSink sink)
+    {
+        if (!_links.TryBind(index, sink))
         {
             throw UnownedChild(index, edge);
         }
@@ -1703,7 +1977,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
     }
 
     /// <summary>
-    /// The miss of <see cref="MaterializeStaged"/>: a duplicate row of the call gives the staged
+    /// The miss of <see cref="MaterializeStaged{TColumns}(DbDataReader, TColumns, EntityRefresh, out bool)"/>: a duplicate row of the call gives the staged
     /// instance; a new row is hydrated, then the identity map is probed again, because a converter
     /// may have added the row's key while it hydrated, and only then staged.
     /// </summary>

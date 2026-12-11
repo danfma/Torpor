@@ -27,8 +27,9 @@ architecture that is 100% compatible with .NET Native AOT, with a focus on **zer
 
 The domain project (e.g. `App.Domain`) stays fully database-agnostic: no infrastructure packages,
 no Torpor runtime DLL and no Torpor interfaces. The only Torpor-shaped public types allowed in the
-domain are the lazy types that the `Torpor.Domain` generator emits into the domain assembly itself
-(§2.3, [ADR-0001](adr/0001-aot-member-access.md)).
+domain are none: a many-to-one reference is a type the domain declares itself, in its own kernel
+(§2.3, [ADR-0022](adr/0022-explicit-reference-state.md)); the infrastructure assembly names it and
+Torpor recognizes it by shape.
 
 ### 2.1 Clean classes
 
@@ -51,18 +52,20 @@ domain are the lazy types that the `Torpor.Domain` generator emits into the doma
    (`private IList<Item> _items = new List<Item>();`) and exposed as `IReadOnlyCollection<T>` or
    `IList<T>`. On hydration/attach, Torpor replaces the instance with a pre-compiled persistent
    collection (`PersistentBag<T>`) through `[UnsafeAccessor]`.
-3. **Lazy loading (1:1, N:1 and large scalars)** — private, zero-allocation structs generated
-   into the domain assembly, with no external runtime dependency. They are **public** types in
-   `<RootNamespace>.LazyLoading` (marked `[EditorBrowsable(Never)]`), because the infrastructure
-   must name them; an internal type is unreachable from another assembly under Native AOT
-   ([ADR-0001](adr/0001-aot-member-access.md)). The loader is a BCL delegate set by the session, so
-   the domain sees no Torpor interface. Lazy fields must not be `readonly` (the generator reports
-   an error: a defensive copy would reload on every access).
-   - `LazyRef<T, TId>` (`where T : class`) for singular navigations between entities; the foreign
-     key is readable without loading.
-   - `LazyValue<T>` for heavy columns isolated in value objects (PDFs, large JSON/HTML).
-   - **Optional sugar:** properties without custom setter logic may be declared `partial`
-     (C# 13+); the generator then emits the `LazyRef<T, TId>` backing field automatically.
+3. **Many-to-one references (N:1)** — a private field of the domain's own `Reference<T, TId>`, a
+   struct whose load state the domain can see ([ADR-0022](adr/0022-explicit-reference-state.md)):
+   no target (`default`), the key only (`Unloaded<TId>`), or the target (`Loaded<T>`). The type is
+   about 60 lines of source the domain keeps in its kernel (published in
+   [references.md](references.md)); the infrastructure assembly names it once with
+   `[assembly: ReferenceType(typeof(Reference<,>))]` and Torpor recognizes it **by shape**, so the
+   domain references nothing of Torpor, analyzers included. Reading a reference never loads: `Target`
+   throws when only the key is held, `Key`, `HasValue` and `IsLoaded` never do I/O, and a `switch`
+   over the states is checked by the compiler where the domain needs it. A load is a session call
+   (`session.InitializeAsync(order, OrderAssociations.Customer)`, many owners in one statement) or a
+   query's `Fetch`; a key with no row throws `ObjectNotFoundException`. A member may also hold the key
+   alone (`.KeyOnly()`): a `TId` field, with no reference type and nothing to load.
+   Collections and large scalars are not references: collections are item 2, and a lazy large
+   scalar is not built.
 
 ---
 
@@ -77,10 +80,12 @@ without an `object`-based `IUserType`.
   - **Flattened (default):** the value object's fields become columns on the owner's table
     (`Money total` → `total_amount`, `total_currency`).
   - **Composite / structured (opt-in):** preserves the logical grouping to map native composite
-    types (PostgreSQL `CREATE TYPE`), JSONB documents, or reusable composite foreign keys.
+    types (PostgreSQL `CREATE TYPE`) or reusable composite foreign keys. A JSON document is its
+    own mode, below (§3.1).
   - **JSON document (opt-in):** a value object, a collection of value objects or a polymorphic
-    graph stored in one JSON column (roadmap item 4). Unlike NHibernate, which needs a custom
-    `IUserType`, this is a first-class mapping mode.
+    graph stored in one `jsonb` column with `AsJsonb` (§3.1, roadmap item 4). Unlike NHibernate,
+    which needs a custom `IUserType`, this is a first-class mapping mode; querying inside the
+    document is deferred to #106.
 - **Static converters.** Static abstract interface members
   (`Torpor.Conversion.IValueConverter<TDomain, TProvider>`) allow full inlining by the
   AOT compiler with no allocations.
@@ -98,6 +103,54 @@ public interface IValueConverter<TDomain, TProvider>
 
 Converters never receive NULL: the field's declared nullability decides it, so a `string?` field
 uses `IValueConverter<string, …>` (ADR-0004, Decision 2). In the mapping DSL, a nullable field must name it through the lifted `ConvertedBy<TConverter, TDomain, TProvider>()`; the instance form on one is rejected as TORP0021 (ADR-0002).
+
+**Enums** need no converter (ADR-0021). With no call they are stored as integers (`smallint`, `integer`
+or `bigint` by the underlying type), as NHibernate does; `AsString(EnumNaming.SnakeCase)` stores the
+member name as text and `AsNativeEnum("billing.order_status")` as a native PostgreSQL enum, each with
+a naming policy (`PascalCase` by default, `SnakeCase`, `KebabCase`, `UpperSnakeCase`, `AsDeclared`, or
+per-member names from a lambda). The default re-splits the member name into words, so `HTTPError` is
+stored as `HttpError`: exact member names need `AsDeclared`. One enum stored two ways in one factory
+is allowed for mapped columns but ambiguous as a parameter, scalar or DTO member. A `[Flags]` enum is an integer. Every name is computed by the
+generator at compile time; reading a value the enum does not declare throws, naming the column. Torpor
+runs no DDL, but `factory.EnumDdl()` (or `EnumDdlScript.For(catalog.EnumColumns, dialect)`) returns the `CREATE TYPE` and the
+`CHECK` constraint text that keeps each column to the accepted values, for the application's
+migrations. An enum that no entity maps cannot be projected into a DTO.
+
+### 3.1 JSON documents (`jsonb`)
+
+A `Field` or `Property` member of a class or struct type is stored in one PostgreSQL `jsonb`
+column with `AsJsonb(metadata)` (ADR-0027). The metadata is the System.Text.Json source-generated
+`JsonTypeInfo<T>` of the document, so serialization is AOT-safe and never uses a reflection-based
+overload; it works on a plain `NpgsqlSlimDataSourceBuilder`, with no `EnableDynamicJson`.
+
+```csharp
+Property(profile => profile.Settings).Column("settings").AsJsonb(AppJsonContext.Default.Settings);
+```
+
+- The metadata is `Context.Default.Member` of a `JsonSerializerContext`, or an accessible static
+  `JsonTypeInfo<T>` member, of the document type: a `Pin?` field takes the metadata of `Pin`. The
+  generator reads it from syntax and never runs it.
+- A nullable member maps SQL NULL to null. The JSON `null` in a column is refused, naming the
+  column (the document type in a projection); malformed JSON throws `JsonException`.
+- Documents may be mutable. The snapshot of a document is its serialized text, so an edit inside a
+  loaded document is written, and a reverted edit is not. Cost: one serialization per document at
+  each load, each flush check and each write; equality is equality of the serializer's output, not
+  PostgreSQL's canonical JSON (a `[JsonIgnore]` member is not part of the document). A full refresh
+  (`EntityRefresh.Full`) takes the row's document and recaptures its snapshot. A JSON property the
+  document type does not declare is dropped when the document is written back; keep such
+  properties with `[JsonExtensionData]`.
+- A DTO projection reads a registered document type, and a native SQL hole binds one as `jsonb`
+  (`canvas @> {document}`), through the registry the generated `AddTo` fills. Two different
+  metadata instances for one document type make it ambiguous there, naming both contexts.
+- No criteria descriptor exists for a document column; JSON operators are native SQL for now.
+- Not allowed (TORP0120): with `ConvertedBy` or an enum storage, on an identifier, a tenant, a
+  component field, or a document type the driver or Torpor already binds as a value, whose
+  registration would take over every parameter of it: a provider type (`string`, `byte[]`...),
+  `object`, an enum, or a collection of a provider type or of its nullable (`string[]`,
+  `List<int>`, `int?[]`...). An
+  unreadable or mismatched metadata expression, or a context generated code cannot see, is
+  TORP0121.
+- Querying inside documents is deferred to #106.
 
 ---
 
@@ -215,7 +268,7 @@ await transaction.CommitAsync(ct); // the application ends what it began
 
 A unit of work that reads a row, decides and writes can lock the row until its transaction ends
 ([ADR-0020](adr/0020-pessimistic-locking.md)). The names are NHibernate's; `UpgradeNoKey` is
-Torpor's addition:
+Torpor's addition, and `Force` is NHibernate's explicit increment:
 
 ```csharp
 using var transaction = session.BeginTransaction();          // or a supplied session (§4.2)
@@ -224,6 +277,7 @@ var invoice = session.Get<Invoice, Guid>(id, LockMode.Upgrade);            // FO
 await session.LockAsync(other, LockMode.UpgradeNoWait, ct);                // FOR UPDATE NOWAIT
 var person = await session.GetAsync<Person, PersonId>(personId, LockMode.UpgradeNoKey, ct);
                                                                            // FOR NO KEY UPDATE
+await session.LockAsync(root, LockMode.Force, ct);   // version-only UPDATE: locks the row, increments its version
 var page = await session.Query<Job>()
     .Where(JobColumns.State.Eq(JobState.Ready))
     .OrderBy(JobColumns.CreatedAt)
@@ -255,11 +309,64 @@ var page = await session.Query<Job>()
   a full unique constraint or index, needs the stronger lock and waits for those transactions (a
   column that is only in a partial or an expression unique index does not). A unit of work that may
   do either locks with `Upgrade`.
+- **`Force`** is NHibernate's explicit increment, for a tracked, versioned entity, on `Lock` and on
+  `Get` of an entity the session already tracks ([ADR-0020](adr/0020-pessimistic-locking.md),
+  Amendment 4). It sends at once the version-only update an owner guard sends (counter:
+  `SET version = next WHERE key AND version`; `xmin`: `SET key = key WHERE key AND xmin RETURNING xmin`), which takes the row's lock and
+  increments its version. The entity moves to the new version, so a column change flushed later in the same transaction is an ordinary checked update.
+  With a counter it increments again, as in NHibernate, and two calls increment twice; with `xmin`
+  the version becomes the id of the writing transaction and stays equal across rewrites of the same
+  transaction. A stale row throws and leaves the version as it was. It is refused, before
+  any I/O, for an entity without a version (use `Upgrade` or `UpgradeNoKey`), for an entity whose
+  identifier was altered in memory, for a `Get` of an
+  identifier the session does not track (load the entity first, then `Lock(entity, Force)`), and for
+  a criteria. Any failure after the statement started fails the transaction. After a rollback
+  the version in memory is ahead of the row, as after an accepted flush whose commit fails, so the
+  unit of work restarts with a new session.
 - **Failures.** A lock that cannot be taken is the driver's exception, unchanged (PostgreSQL
   `55P03` for `NOWAIT` and for `lock_timeout`, `40P01` for a deadlock). It, and a stale lock, make
   the session's transaction rollback-only, or discard a session over a supplied transaction.
-- Not offered: NHibernate's `Read`, `Write` and `Force`; `FOR SHARE`, `FOR KEY SHARE` and
+- Not offered: NHibernate's `Read` and `Write`; `FOR SHARE`, `FOR KEY SHARE` and
   `SKIP LOCKED` (raw SQL covers them); `Refresh`.
+
+### 4.4 Statement observability: logging, tracing, metrics
+
+Every statement a session sends can be logged, traced and counted
+([ADR-0028](adr/0028-statement-observability.md)):
+
+```csharp
+var factory = SessionFactory.Create(provider, OrderingMappings.AddTo, TenantIsolation.None,
+    new SessionDiagnostics { LoggerFactory = loggerFactory }); // LogParameterValues, TraceStatementText: opt-in
+```
+
+- **Logging** through `Microsoft.Extensions.Logging`, category `Torpor.Statements`, with
+  source-generated (AOT-safe) events: each executed statement at `Debug` (event 1001; a batch's
+  statements 1003) with its text, duration, rows, session id and transaction id (`0` outside a
+  transaction); a statement or batch the driver failed at `Error` (1002, 1004) with the exception;
+  a cancelled one at `Debug` (1005, 1006). What Torpor raises after a read succeeded (no unique
+  row, a hydration error, a stale row) leaves it logged as executed. Parameters are masked (`$1=?`) unless
+  `LogParameterValues` is set. Masking covers what Torpor writes; the exception object of an `Error`
+  event is the application's logging configuration to filter, and a span's status description holds
+  the database's message only with `TraceStatementText`. A logger or listener that throws never
+  changes a statement's outcome. With `Torpor.Hosting`, `AddTorpor` passes
+  the container's `ILoggerFactory`, and `TorporOptions.LogParameterValues` and
+  `TraceStatementText` carry the opt-ins.
+- **Tracing:** the `Torpor` `ActivitySource` starts one `Client` activity per statement (span name
+  `SELECT`, `INSERT`, …, or `BATCH INSERT`; tags `db.system.name`, `db.operation.name`,
+  `db.operation.batch.size`, `db.namespace`, `db.response.returned_rows`, `torpor.rows_affected`,
+  `error.type` and `db.response.status_code` (the SQLSTATE); `db.query.text` only with
+  `TraceStatementText`) and one `torpor.flush` activity per flush that sends a statement, the parent
+  of its statements. Subscribing to Npgsql's source as well gives two client spans per statement,
+  and Npgsql's carries the text by default (ADR-0028, Decision 5).
+- **Metrics:** the `Torpor` `Meter` records `torpor.flush.statements` and
+  `torpor.flush.tracked_entities` per flush that sends a statement, and counts
+  `torpor.stale_object.failures` by entity type.
+- **Cost when off** (no logger at `Debug`, no listener): a check per statement and per flush, no
+  allocation, pinned by `tests/Torpor.Allocations.Tests`. A listener that subscribes to every
+  activity source (TUnit's HTML reporter is one) turns tracing on: give it a `ShouldListenTo` filter.
+- The core references `Microsoft.Extensions.Logging.Abstractions` (Npgsql already does).
+  Transactions (`BEGIN`, `COMMIT`, `ROLLBACK`) and the tenant schema verification of
+  `Torpor.Npgsql` are not observed.
 
 ---
 
@@ -324,7 +431,9 @@ cannot drop a lock, or write a strength it does not know, without failing to com
 
 ### 5.5 Eager loading without cartesian explosion
 
-- **1:1 and N:1** use a direct `JOIN` in the same query, feeding `LazyRef<T, TId>`.
+- **N:1** loads the targets of the returned parents with one `id = ANY($1)` statement after the
+  parents' reader closes (`Fetch(OrderAssociations.Customer)`, `InitializeAsync`; ADR-0022), never a `JOIN`
+  per reference and never an implicit load.
 - **1:N collections** use `DbBatch` (several `SELECT`s in a single network round-trip), stitched in
   memory through `IdentityMap<TEntity, TId>`, so `Take`/`Skip` pagination stays exact in the
   database.
@@ -348,8 +457,7 @@ cannot drop a lock, or write a strength it does not know, without failing to com
 
 | Package | Installed in | Depends on | Contents |
 |---|---|---|---|
-| `Torpor.Domain` (optional) | Domain project | nothing | Zero-dependency analyzer/generator that injects the public `LazyRef<T, TId>` / `LazyValue<T>` structs into `<RootNamespace>.LazyLoading` and ships the `DiagnosticSuppressor` for ORM-written fields. No runtime DLL. |
-| `Torpor` | Infrastructure project | BCL (`System.Data.Common`) only | Core: `ISession`, `SessionFactory`, the SQL AST, `SqlQueryHandler`, mapping / `[UnsafeAccessor]` source generator, the **ports** adapters implement (SQL dialect (`ISqlDialect`, with the public AST nodes it renders; ADR-0006, Decision 1), parameter binding, failure classification (`IFailureClassifier`), L2 cache store), plus the provider's `WriteBatching` capability. PostgreSQL's dialect and failure classifier live here. |
+| `Torpor` | Infrastructure project | BCL (`System.Data.Common`) and `Microsoft.Extensions.Logging.Abstractions` (statement logging, ADR-0028) | Core: `ISession`, `SessionFactory`, the SQL AST, `SqlQueryHandler`, mapping / `[UnsafeAccessor]` source generator, the **ports** adapters implement (SQL dialect (`ISqlDialect`, with the public AST nodes it renders; ADR-0006, Decision 1), parameter binding, failure classification (`IFailureClassifier`), L2 cache store), plus the provider's `WriteBatching` capability. PostgreSQL's dialect and failure classifier live here. |
 | `Torpor.Npgsql` | Infrastructure project | `Torpor` (with its generator and build targets flowing to consumers, also through project references; ADR-0006 Decision 7), Npgsql | `NpgsqlProvider` (the core's PostgreSQL dialect + `NpgsqlParameterBinder`, with `WriteBatching.Atomic` and the core's `PostgreSqlFailureClassifier`): zero-boxing writes via `NpgsqlParameter<T>.TypedValue`, typed NULLs, Native AOT-safe with `NpgsqlSlimDataSourceBuilder` (ADR-0004, Slice 4). |
 | `Torpor.SqlClient` | Infrastructure project | `Torpor`, Microsoft.Data.SqlClient | *Planned:* `SqlClientProvider` (a core SQL Server dialect + the SqlClient parameter binder). |
 | `Torpor.Sqlite` | Infrastructure / tests | `Torpor`, Microsoft.Data.Sqlite | *Planned:* `SqliteProvider` (a core SQLite dialect + the Microsoft.Data.Sqlite parameter binder), also for fast in-memory tests. |
@@ -367,12 +475,13 @@ The `Torpor.*` ID prefix will be requested for reservation on nuget.org (see
 Raised while consolidating this specification. Each needs a decision (ideally an ADR) before the
 corresponding feature is implemented.
 
-1. **Cross-assembly access to generated `LazyRef<T>`.** If `Torpor.Domain` emits `LazyRef<T>` as an
-   `internal` type into *each* domain assembly, the infrastructure cannot name that type in C#.
-   *Resolved by [ADR-0001](adr/0001-aot-member-access.md):* `[UnsafeAccessorType]` cannot reach a
-   field whose type is inaccessible, so the generated lazy types are public, in each domain
-   assembly's own `LazyLoading` namespace (option B). Version mismatches between a precompiled
-   domain and the infrastructure are detected by the infrastructure generator.
+1. **Cross-assembly access to the reference type.** The infrastructure cannot name an `internal`
+   type of the domain.
+   *Resolved by [ADR-0001](adr/0001-aot-member-access.md), superseded for references by
+   [ADR-0022](adr/0022-explicit-reference-state.md):* the domain declares its own public
+   `Reference<T, TId>`, the infrastructure names it once with `[assembly: ReferenceType(...)]`, and
+   the generator checks its shape on metadata (TORP0068 to TORP0071) and the generated `Verify()`
+   probes its behaviour at startup. There is no generated lazy type and no `Torpor.Domain` package.
 2. **"Syntax tree only" is too strict.** Validating HQL, detecting value objects and resolving
    mapped types require the Roslyn **semantic model**. The real constraint is "compile-time
    analysis only, never execute user code". Consequence: the mapping DSL must be statically
@@ -392,8 +501,8 @@ corresponding feature is implemented.
    `App → Infrastructure → Torpor.Npgsql`): the adapter declares the flow (`PrivateAssets="none"`)
    and `buildTransitive/Torpor.targets` adds the generator when the SDK did not, deduplicated.
 4. **Generators do not see each other's output in the same compilation.** Code generated by
-   `Torpor.Domain` is visible to the infrastructure only as compiled metadata of the domain
-   assembly. Mappings and domain types must therefore live in different projects, or the two
+   the domain's own generators (if it has any) is visible to the infrastructure only as compiled
+   metadata of the domain assembly. Mappings and domain types must therefore live in different projects, or the two
    generators must be merged.
    *Resolved by [ADR-0003](adr/0003-generator-placement.md):* mappings live in the infrastructure.
    The infrastructure compiles against the domain's **reference assembly**, which has no private
@@ -458,31 +567,15 @@ corresponding feature is implemented.
     are components. Zero boxing on reads holds for the typed getters on any provider and, for other
     types, only where the provider's `GetFieldValue<T>` does not box (to be measured per provider).
 
-13. **Synchronous I/O inside lazy getters.** `LazyRef<T, TId>.Value` loads on first access, so
-    reading a property performs a synchronous database round-trip. Npgsql has real synchronous
-    I/O, but on a server this still blocks a thread, and batch fetching addresses N+1, not
-    blocking.
-
-    Two alternatives were considered and set aside:
-    - **`Task<T>`-typed domain properties:** they leak the loading strategy into the domain (§2),
-      make setters accept tasks, allocate, and surface errors far from the cause.
-    - **A generated `LoadX()` method on the entity:** it puts an infrastructure operation in the
-      domain's public API. A C# 15 union for the loaded/not-loaded state targets .NET 11 only.
-
-    Direction to evaluate:
-    - Properties stay synchronous and only read state that is already loaded.
-    - Asynchronous loading is an explicit session operation (e.g.
-      `await session.LoadAsync(image, i => i.Bytes)`, also batched).
-    - Lazy types expose `IsLoaded`.
-    - The loader may become `Func<TId, CancellationToken, ValueTask<T>>`; ADR-0001's field layout
-      is unchanged.
-    - Open choice: an unloaded access either loads synchronously (current behaviour) or throws.
-
-    *Open:* decide in an ADR before lazy-loading semantics are implemented. The mapping DSL must not
-    assume synchronous loading ([ADR-0002](adr/0002-mapping-dsl.md), Consequences). Constrained, not
-    resolved, by [ADR-0004, Decision 6](adr/0004-dialect-binding-and-runtime-contract.md#decision-6-sync-and-async):
-    every generated member is I/O-free and `GetAsync` returns `ValueTask`, so an async loader can
-    be added without changing the runtime contract.
+13. **Synchronous I/O inside lazy getters.** Reading a reference runs no query: the domain sees the
+    load state and a load is a session call, asynchronous first.
+    *Resolved for references by [ADR-0022](adr/0022-explicit-reference-state.md):* the reference is
+    the domain's own struct with named states (`Unloaded`, `Loaded`), `Target` throws when it is not
+    loaded, and `session.InitializeAsync(owner, association)` or a query's `Fetch` loads it (one
+    `id = ANY($1)` statement for many owners). Collections keep their lazy bag
+    ([ADR-0009](adr/0009-one-to-many.md)): reading an uninitialized one still loads synchronously, and
+    `InitializeAsync` is the asynchronous way; an explicit-state collection is out of scope until a
+    model shows that hidden collection loads hurt.
 
 14. **An ambient `TransactionScope` is invisible to the session.** With Npgsql's default
     `Enlist=true`, a connection opened inside a `System.Transactions.TransactionScope` joins it,
@@ -525,29 +618,34 @@ corresponding feature is implemented.
    [ADR-0002](adr/0002-mapping-dsl.md)* (`Table`, `Id`, `Field`, `Property`, `Component`,
    `Column`, `ConvertedBy`, `DeclaredOn`). Writes, lazy references and collections followed ([ADR-0007](adr/0007-session-delete.md), [ADR-0008](adr/0008-many-to-one.md), [ADR-0009](adr/0009-one-to-many.md)).
 4. **First-class JSON columns.** Owner requirement (2026-12-03): unlike NHibernate, JSON is a
-   supported mapping mode, not an `IUserType` workaround.
-   - **AOT-safe serialization.** The mapping names a source-generated `JsonTypeInfo<T>`
-     (`System.Text.Json` `JsonSerializerContext`), e.g. `Json(x => x.Preferences,
-     AppJson.Default.Preferences)`. A missing type info is a build-time TORP diagnostic. No
-     reflection-based fallback (Npgsql's `EnableDynamicJson` is not AOT-safe).
-   - **Column types per dialect:** PostgreSQL `jsonb` (default) or `json`, SQL Server 2025 and
-     MySQL `json`, SQLite `TEXT`.
-   - **No intermediate strings.** Read through `GetStream`/`Utf8JsonReader`. Write UTF-8 bytes into
-     the typed parameter (`NpgsqlDbType.Jsonb`) through `IParameterBinder`.
+   supported mapping mode, not an `IUserType` workaround. *The storage slice shipped in
+   [ADR-0027](adr/0027-jsonb-columns.md) (§3.1):*
+   - **AOT-safe serialization.** `AsJsonb(metadata)` on a `Field` or `Property` member names the
+     source-generated `JsonTypeInfo<T>` (`System.Text.Json` `JsonSerializerContext`), e.g.
+     `Property(x => x.Preferences).AsJsonb(AppJson.Default.Preferences)`. An unreadable or
+     mismatched metadata expression is a build-time diagnostic (TORP0121). No reflection-based
+     fallback (Npgsql's `EnableDynamicJson` is not AOT-safe).
+   - **Column type:** PostgreSQL `jsonb`. `json` and other dialects wait for a consumer.
+   - **Text transport.** The document travels as a `string` parameter named `jsonb` and is read
+     with `GetString`, which a plain slim data source supports with no plugin; ADR-0027 measured it.
+     A UTF-8 byte transport (`GetStream`/`Utf8JsonReader`) was not needed to meet that and stays a
+     possible optimisation.
    - **Nullability is part of the contract (NRT).** SQL `NULL` and a JSON `null` literal are
-     distinct. A non-nullable field rejects both at hydration, and a nullable one maps SQL
+     distinct. A non-nullable member rejects SQL `NULL` at hydration, every member rejects the JSON
+     `null` naming the column (the document type in a projection), and a nullable one maps SQL
      `NULL` to `null`.
-   - **Dirty checking (open, decide in its ADR).** A JSON value is an object graph, so a snapshot
-     of the field reference misses in-place mutations.
-     - Recommended default: snapshot the serialized UTF-8 bytes and compare them at flush.
-     - Opt-in for immutable types with structural equality: compare by `IEquatable<T>`, with no
-       serialization at flush.
+   - **Dirty checking.** The snapshot is the serialized text, compared ordinally at flush, so an
+     in-place edit is written and a reverted one is not. Avoiding the serialization at every flush
+     is issue #97.
    - **Use cases:**
      - collections of value objects instead of a child table;
      - polymorphism via `[JsonDerivedType]`;
-     - large documents behind `LazyValue<T>` (§2.3).
-   - **Querying inside documents is in scope from the first version** (owner decision,
-     2026-12-03), so this item depends on the query architecture (§5):
+     - large documents behind `LazyValue<T>` (§2.3), later.
+   - **Querying inside documents is deferred** by the owner on 2026-12-11 to #106 (milestone
+     "Mapping breadth"), which supersedes the 2026-12-03 decision that put querying in the first
+     JSON version. Until then JSON operators are native SQL, binding a document through the
+     registry (`canvas @> {document}`). The design it will follow depends on the query architecture
+     (§5):
      - JSON paths and predicates in the neutral SQL AST, rendered per dialect: PostgreSQL `->`,
        `->>` and `#>>`, containment `@>`, existence `?`; SQL Server `JSON_VALUE`/`OPENJSON`;
        MySQL `JSON_EXTRACT`;
@@ -555,8 +653,6 @@ corresponding feature is implemented.
        from strings. A path that does not exist on `T` is a build-time error;
      - value-object semantics in filters (§5.4) apply inside documents too;
      - predicates that PostgreSQL GIN indexes can serve (`@>`, `?`), documented as such.
-   - **Storage first, then queries.** Storage (mapping, hydration, binding, dirty checking) can
-     ship before §5. Query support ships with §5, and both belong to the first JSON version.
    - **Later:** partial updates (`jsonb_set`) instead of rewriting the whole document.
 5. **Stateless session (NHibernate parity).** NHibernate's `IStatelessSession` is a session
    without a unit of work, for bulk work such as imports and ETL:
@@ -577,12 +673,12 @@ corresponding feature is implemented.
    are implicit by default and explicit for control (ADR-0006, Decision 9).
    - **Built ([ADR-0020](adr/0020-pessimistic-locking.md), §4.3):** row locking through
      `Get(id, LockMode)`, `ISession.Lock(entity, LockMode)` and `ICriteria<T>.SetLockMode`, with
-     `LockMode { None, Upgrade, UpgradeNoWait, UpgradeNoKey }` (PostgreSQL `FOR UPDATE`,
-     `FOR UPDATE NOWAIT`, `FOR NO KEY UPDATE`). The three questions this item left open are
+     `LockMode { None, Upgrade, UpgradeNoWait, UpgradeNoKey, Force }` (PostgreSQL `FOR UPDATE`,
+     `FOR UPDATE NOWAIT`, `FOR NO KEY UPDATE`, and the version-only update of `Force`). The three questions this item left open are
      answered there: the lock is one syntax node per clause, wrapped around the select, so a dialect
      must render each; a lock of an entity already loaded selects its key by its key and version
      under the lock, and never refreshes it; a lock outside the user's transaction is refused.
-     NHibernate's `Read`, `Write` and `Force` are not offered.
+     NHibernate's `Read` and `Write` are not offered.
    - **Still planned:** `ISession.BeginTransaction(IsolationLevel)`, with NHibernate's name.
    - **Later, each when a model needs it** (ADR-0020, Open question 1): `FOR SHARE`,
      `FOR KEY SHARE`, `SKIP LOCKED` and a no-wait form of the no-key lock, each a new lock node;

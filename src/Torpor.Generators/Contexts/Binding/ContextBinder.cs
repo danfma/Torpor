@@ -36,8 +36,10 @@ internal static class ContextBinder
 
         foreach (var aggregate in selection.Aggregates)
         {
+            var part = declaration.PartOf(aggregate.Declaration);
+
             var surface = new RepositorySurface(
-                aggregate.Part,
+                part,
                 aggregate.Entity is { } mapped
                     ? RepositoryForwarders.Of(mapped, aggregate.Ownership)
                     : []
@@ -57,9 +59,9 @@ internal static class ContextBinder
             {
                 findings.Add(shapeRefusal);
 
-                if (BindRefusedRepository(aggregate.Part) is { } part)
+                if (BindRefusedRepository(part) is { } refusedPart)
                 {
-                    refusedRepositories.Add(part);
+                    refusedRepositories.Add(refusedPart);
                 }
 
                 continue;
@@ -97,7 +99,7 @@ internal static class ContextBinder
         findings.AddRange(
             repositories
                 .SelectMany(repository => repository.Queries)
-                .SelectMany(query => query.Refusals)
+                .SelectMany(query => query.Refusals.Concat(query.Warnings))
         );
 
         return new ContextBinding(
@@ -128,7 +130,7 @@ internal static class ContextBinder
     {
         var declaration = aggregate.Declaration;
 
-        var part = aggregate.Part;
+        var part = selection.Declaration.PartOf(declaration);
 
         var methods = part?.Methods ?? default;
         var forwarders = surface.Offered.ToArray();

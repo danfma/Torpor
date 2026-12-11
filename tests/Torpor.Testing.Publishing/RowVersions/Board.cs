@@ -1,6 +1,6 @@
 using System;
 using System.Collections.Generic;
-using Torpor.Testing.Publishing.LazyLoading;
+using Torpor.Testing.Kernel;
 
 namespace Torpor.Testing.Publishing.RowVersions;
 
@@ -8,7 +8,7 @@ namespace Torpor.Testing.Publishing.RowVersions;
 /// An entity whose version is the database's row version (<c>xmin</c>, ADR-0016), mapped by field.
 /// Its table has no version column.
 /// </summary>
-public sealed class Board
+public sealed class Board : IIdentified<Guid>
 {
     private uint _rowVersion;
 
@@ -35,6 +35,9 @@ public sealed class Board
 
     public void Rename(string title) => Title = title;
 
+    /// <summary>Alters the identifier after the instance was tracked, which the session refuses to write.</summary>
+    public void ChangeIdTo(Guid id) => Id = id;
+
     public void Add(Card card)
     {
         _cards.Add(card);
@@ -47,7 +50,7 @@ public sealed class Board
 /// <summary>A child of a <see cref="Board"/> whose row version is mapped through its property.</summary>
 public sealed class Card
 {
-    private LazyRef<Board, Guid> _board;
+    private Reference<Board, Guid> _board;
 
     private Card() { }
 
@@ -63,9 +66,9 @@ public sealed class Card
 
     public uint RowVersion { get; private set; }
 
-    public Board Board => _board.Value!;
+    public Board Board => _board.Target;
 
     public void Retitle(string title) => Title = title;
 
-    public void PlaceOn(Board board) => _board.Set(board, board.Id);
+    public void PlaceOn(Board board) => _board = board;
 }

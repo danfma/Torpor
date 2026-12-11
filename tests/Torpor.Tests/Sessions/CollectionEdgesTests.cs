@@ -57,8 +57,8 @@ public sealed class CollectionEdgesTests
         Graph<Depot>.Associations = Owning(Collection<Depot, Crate>("sender_id", "_sent"));
 
         Graph<Crate>.Associations = EntityAssociations.Create([
-            new ManyToOneEdge(typeof(Depot), "receiver_id"),
-            new ManyToOneEdge(typeof(Depot), "sender_id"),
+            ManyToOneEdge.KeyOnly(typeof(Depot), "receiver_id"),
+            ManyToOneEdge.KeyOnly(typeof(Depot), "sender_id"),
         ]);
 
         Graph<Crate>.Columns = ["id", "receiver_id", "sender_id"];
@@ -105,6 +105,99 @@ public sealed class CollectionEdgesTests
             .WithMessageContaining("_boxes")
             .And.WithMessageContaining("PALLET_ID")
             .And.WithMessageContaining("pallet_id");
+    }
+
+    [Test]
+    public async Task ACompositeOwnerKeySharesAKeyColumnOfTheChild()
+    {
+        Graph<Vat>.Associations = Owning(KeyOwning<Vat, Cask>("_casks", "id", "vat_id"));
+        Graph<Cask>.Columns = ["id", "weight"];
+
+        var catalog = Compile<Vat, Cask>();
+
+        await Assert.That(catalog).IsNotNull();
+    }
+
+    [Test]
+    public async Task ACompositeOwnerKeyDoesNotShareAPlainColumnOfTheChild()
+    {
+        Graph<Tun>.Associations = Owning(KeyOwning<Tun, Keg>("_kegs", "weight", "tun_id"));
+        Graph<Keg>.Columns = ["id", "weight"];
+
+        await Assert
+            .That(() => Compile<Tun, Keg>())
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("_kegs")
+            .And.WithMessageContaining("'weight'")
+            .And.WithMessageContaining("not a leaf of its key");
+    }
+
+    [Test]
+    public async Task ACompositeOwnerKeyDoesNotShareTheVersionColumnOfTheChild()
+    {
+        Graph<Still>.Associations = Owning(
+            KeyOwning<Still, Flask>("_flasks", "row_version", "still_id")
+        );
+        Graph<Flask>.Columns = ["id", "row_version"];
+        Graph<Flask>.Version = "row_version";
+
+        await Assert
+            .That(() => Compile<Still, Flask>())
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("_flasks")
+            .And.WithMessageContaining("'row_version'")
+            .And.WithMessageContaining("not a leaf of its key");
+    }
+
+    [Test]
+    public async Task ACompositeOwnerKeyDoesNotShareTheGeneratedVersionColumnOfTheChild()
+    {
+        Graph<Cellar>.Associations = Owning(
+            KeyOwning<Cellar, Cask2>("_casks", "xmin", "cellar_id")
+        );
+        Graph<Cask2>.Columns = ["id", "xmin"];
+        Graph<Cask2>.Version = "xmin";
+        Graph<Cask2>.VersionGenerated = true;
+
+        await Assert
+            .That(() => Compile<Cellar, Cask2>())
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("_casks")
+            .And.WithMessageContaining("'xmin'")
+            .And.WithMessageContaining("not a leaf of its key");
+    }
+
+    [Test]
+    public async Task ACompositeOwnerKeyDoesNotShareTheColumnOfAReferenceOfTheChild()
+    {
+        Graph<Kiln>.Associations = Owning(KeyOwning<Kiln, Pot>("_pots", "kiln_ref", "kiln_id"));
+        Graph<Pot>.Columns = ["id", "kiln_ref"];
+        Graph<Pot>.Associations = References(typeof(Glaze), "kiln_ref");
+
+        await Assert
+            .That(() => Compile<Kiln, Pot, Glaze>())
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("_pots")
+            .And.WithMessageContaining("'kiln_ref'")
+            .And.WithMessageContaining("not a leaf of its key");
+    }
+
+    [Test]
+    public async Task ACompositeOwnerKeyDoesNotShareTheTenantColumnOfTheChild()
+    {
+        Graph<Loom>.Associations = Owning(
+            KeyOwning<Loom, Thread>("_threads", "tenant_id", "loom_id")
+        );
+        Graph<Loom>.Columns = ["id", "tenant_id"];
+        Graph<Loom>.Tenant = "tenant_id";
+        Graph<Thread>.Columns = ["id", "tenant_id"];
+        Graph<Thread>.Tenant = "tenant_id";
+
+        await Assert
+            .That(() => Compile<Loom, Thread>())
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("_threads")
+            .And.WithMessageContaining("not a leaf of its key");
     }
 
     [Test]
@@ -155,7 +248,9 @@ public sealed class CollectionEdgesTests
         var keys = CollectionEdges.Of(catalog.Models).OwnerKeys;
 
         await Assert.That(keys.Count(key => key is not null)).IsEqualTo(1);
-        await Assert.That(keys.Single(key => key is not null)!.Column).IsEqualTo("silo_id");
+        await Assert
+            .That(keys.Single(key => key is not null)!.Columns.ToString())
+            .IsEqualTo("'silo_id'");
     }
 
     [Test]
@@ -235,10 +330,14 @@ public sealed class CollectionEdgesTests
 
     private static OneToManyEdge KeyOwning<TOwner, TChild>(string column, string name)
         where TOwner : class
+        where TChild : class => KeyOwning<TOwner, TChild>(name, [column]);
+
+    private static OneToManyEdge KeyOwning<TOwner, TChild>(string name, params string[] columns)
+        where TOwner : class
         where TChild : class =>
         new(
             typeof(TChild),
-            column,
+            KeyColumns.Of(columns),
             Cascade.All | Cascade.DeleteOrphans,
             name,
             BatchSize.One,
@@ -252,7 +351,7 @@ public sealed class CollectionEdgesTests
         EntityAssociations.Create([], edges);
 
     private static EntityAssociations References(Type target, string column) =>
-        EntityAssociations.Create([new ManyToOneEdge(target, column)]);
+        EntityAssociations.Create([ManyToOneEdge.KeyOnly(target, column)]);
 
     private static OneToManyEdge Collection<TOwner, TChild>(string column, string name)
         where TOwner : class
@@ -267,6 +366,20 @@ public sealed class CollectionEdgesTests
                 static _ => new System.Collections.Generic.List<TChild>()
             )
         );
+
+    private static CompiledCatalog Compile<TOwner, TChild, TOther>()
+        where TOwner : class, new()
+        where TChild : class, new()
+        where TOther : class, new()
+    {
+        var catalog = new MappingCatalog();
+
+        catalog.Add<Persistence<TOwner>, TOwner, int, Snapshot>();
+        catalog.Add<Persistence<TChild>, TChild, int, Snapshot>();
+        catalog.Add<Persistence<TOther>, TOther, int, Snapshot>();
+
+        return CompileCatalog(catalog);
+    }
 
     private static CompiledCatalog Compile<TOwner, TChild>()
         where TOwner : class, new()
@@ -329,6 +442,32 @@ public sealed class CollectionEdgesTests
 
     private sealed class Grain;
 
+    private sealed class Vat;
+
+    private sealed class Tun;
+
+    private sealed class Keg;
+
+    private sealed class Cellar;
+
+    private sealed class Cask2;
+
+    private sealed class Still;
+
+    private sealed class Flask;
+
+    private sealed class Cask;
+
+    private sealed class Kiln;
+
+    private sealed class Pot;
+
+    private sealed class Glaze;
+
+    private sealed class Loom;
+
+    private sealed class Thread;
+
     private readonly record struct Snapshot;
 
     /// <summary>Each test names its own entity types, so these statics are never shared between tests.</summary>
@@ -337,6 +476,12 @@ public sealed class CollectionEdgesTests
         public static EntityAssociations Associations { get; set; } = EntityAssociations.None;
 
         public static string[] Columns { get; set; } = ["id"];
+
+        public static string? Tenant { get; set; }
+
+        public static string? Version { get; set; }
+
+        public static bool VersionGenerated { get; set; }
     }
 
     private sealed class Persistence<TEntity> : IEntityPersistence<TEntity, int, Snapshot>
@@ -352,7 +497,15 @@ public sealed class CollectionEdgesTests
         ) { }
 
         public static EntityShape Shape =>
-            EntityShape.Create(TableName.From("entities"), Graph<TEntity>.Columns, ["id"]);
+            EntityShape.Create(
+                TableName.From("entities"),
+                Graph<TEntity>.Columns,
+                ["id"],
+                Graph<TEntity>.Version,
+                Graph<TEntity>.Tenant,
+                Graph<TEntity>.Tenant is null ? null : typeof(Guid),
+                Graph<TEntity>.VersionGenerated
+            );
 
         public static int ReadId<TColumns>(DbDataReader reader, TColumns columns)
             where TColumns : struct, IColumnMap => 0;
@@ -378,6 +531,16 @@ public sealed class CollectionEdgesTests
         ) { }
 
         public static void BindVersion(TEntity entity, ParameterSink sink) { }
+
+        public static void Refresh<TColumns>(TEntity entity, DbDataReader reader, TColumns columns)
+            where TColumns : struct, IColumnMap { }
+
+        public static void RefreshVersion<TColumns>(
+            TEntity entity,
+            DbDataReader reader,
+            TColumns columns
+        )
+            where TColumns : struct, IColumnMap { }
 
         public static bool MatchesRowVersion<TColumns>(
             TEntity entity,

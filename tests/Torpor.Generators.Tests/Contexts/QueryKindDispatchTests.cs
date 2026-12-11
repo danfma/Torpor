@@ -8,6 +8,7 @@ using Torpor.Generators.Contexts.Binding;
 using Torpor.Generators.Contexts.Queries;
 using Torpor.Generators.Contexts.Queries.Signatures;
 using Torpor.Generators.Pipeline;
+using Torpor.Generators.Tests.Mapping;
 
 namespace Torpor.Generators.Tests.Contexts;
 
@@ -70,7 +71,7 @@ public sealed class QueryKindDispatchTests
     [Arguments("[Probe]")]
     public async Task TheRegistryStopsAtTheFirstAcceptingKind(string attributes)
     {
-        var (method, syntax) = MethodOf(attributes);
+        var (method, syntax, _) = MethodOf(attributes);
 
         var kinds = new QueryKinds([
             new SignatureQueryKind(),
@@ -96,7 +97,7 @@ public sealed class QueryKindDispatchTests
         string? diagnosticAttribute
     )
     {
-        var (method, syntax) = MethodOf(attributes);
+        var (method, syntax, _) = MethodOf(attributes);
 
         var kinds = new QueryKinds([
             new SignatureQueryKind(),
@@ -188,8 +189,17 @@ public sealed class QueryKindDispatchTests
     [Test]
     public async Task AQueryMemberStoresAccessibilityRatherThanAllModifiers()
     {
-        var (method, syntax) = MethodOf("");
-        var query = new SignatureQueryKind().Read(method, syntax) with { Modifiers = "public new" };
+        var (method, syntax, compilation) = MethodOf("");
+
+        var query = new SignatureQueryKind().Read(
+            method,
+            syntax,
+            compilation,
+            System.Threading.CancellationToken.None
+        ) with
+        {
+            Modifiers = "public new",
+        };
 
         await Assert.That(RepositoryMember.Of(query).Accessibility).IsEqualTo("public");
     }
@@ -197,8 +207,14 @@ public sealed class QueryKindDispatchTests
     [Test]
     public async Task ARefusedQueryRequiresARefusalAndKeepsItsSnapshot()
     {
-        var (method, syntax) = MethodOf("");
-        var query = new SignatureQueryKind().Read(method, syntax);
+        var (method, syntax, compilation) = MethodOf("");
+
+        var query = new SignatureQueryKind().Read(
+            method,
+            syntax,
+            compilation,
+            System.Threading.CancellationToken.None
+        );
 
         await Assert.That(() => BoundQuery.Refused(query, [])).Throws<System.ArgumentException>();
 
@@ -226,9 +242,11 @@ public sealed class QueryKindDispatchTests
             .Throws<System.ArgumentNullException>();
     }
 
-    private static (IMethodSymbol Method, MethodDeclarationSyntax Syntax) MethodOf(
-        string attributes
-    )
+    private static (
+        IMethodSymbol Method,
+        MethodDeclarationSyntax Syntax,
+        Compilation Compilation
+    ) MethodOf(string attributes)
     {
         var source = ContextSources.PersistenceFile(
             $$"""
@@ -244,10 +262,10 @@ public sealed class QueryKindDispatchTests
         );
 
         var compilation = ContextHarness.Compilation(source);
-        var tree = compilation.SyntaxTrees.Last();
+        var tree = GeneratorHarness.SourceTrees(compilation).Last();
         var syntax = tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single();
         var method = (IMethodSymbol)compilation.GetSemanticModel(tree).GetDeclaredSymbol(syntax)!;
 
-        return (method, syntax);
+        return (method, syntax, compilation);
     }
 }

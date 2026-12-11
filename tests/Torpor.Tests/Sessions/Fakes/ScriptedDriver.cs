@@ -40,6 +40,9 @@ internal sealed class ScriptedDriver
     /// <summary>Gets or sets a value indicating whether every execution throws.</summary>
     public bool FailsExecute { get; set; }
 
+    /// <summary>Gets or sets what every execution throws instead of the injected failure, when set.</summary>
+    public Func<Exception>? ExecuteFailure { get; set; }
+
     /// <summary>Gets or sets the number of executions that succeed before every later one throws; -1 for none.</summary>
     public int FailsExecuteAfter { get; set; } = -1;
 
@@ -80,6 +83,12 @@ internal sealed class ScriptedDriver
 
     public Func<DbBatchCommand, int>? BatchAffectedFor { get; set; }
 
+    /// <summary>
+    /// Gets or sets what creates the parameter collection of each command and batch command; by
+    /// default one that stores nothing. The statement log tests read the parameters back.
+    /// </summary>
+    public Func<DbParameterCollection>? CreateParameters { get; set; }
+
     public int Commits { get; private set; }
 
     public int Rollbacks { get; private set; }
@@ -96,6 +105,9 @@ internal sealed class ScriptedDriver
     /// <summary>Gets or sets a value indicating whether closing a reader throws.</summary>
     public bool FailsClose { get; set; }
 
+    /// <summary>Gets or sets a value indicating whether disposing a command throws, after it counts as disposed.</summary>
+    public bool FailsCommandDispose { get; set; }
+
     /// <summary>
     /// Gets or sets a value indicating whether an opened connection reports itself broken, as after
     /// a network failure.
@@ -104,7 +116,15 @@ internal sealed class ScriptedDriver
 
     public void ConnectionCreated() => Interlocked.Increment(ref _connectionsCreated);
 
-    public void CommandDisposed() => CommandsDisposed++;
+    public void CommandDisposed()
+    {
+        CommandsDisposed++;
+
+        if (FailsCommandDispose)
+        {
+            throw Failure("command dispose");
+        }
+    }
 
     public void Open()
     {
@@ -122,6 +142,11 @@ internal sealed class ScriptedDriver
 
     public void Execute(bool inTransaction)
     {
+        if (ExecuteFailure is { } failure)
+        {
+            throw failure();
+        }
+
         if (FailsExecute || (FailsExecuteAfter >= 0 && _executions >= FailsExecuteAfter))
         {
             throw Failure("execute");

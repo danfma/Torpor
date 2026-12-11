@@ -52,6 +52,23 @@ public abstract class ClassMapping<TEntity>
     /// <returns>Modifiers for the column.</returns>
     protected ColumnMapping<TField> Id<TField>(string field) => throw MappingIsCompiled.Error();
 
+    /// <summary>Declares a client-assigned identifier flattened into ordered key columns.</summary>
+    /// <typeparam name="TKey">A readonly equatable value-object struct.</typeparam>
+    /// <param name="field">The private identifier field.</param>
+    /// <param name="map">The key's columns, in key order.</param>
+    protected void ComponentAsId<TKey>(string field, Action<ComponentMapping<TKey>> map)
+        where TKey : struct => throw MappingIsCompiled.Error();
+
+    /// <summary>Declares an auto-property as a client-assigned component identifier.</summary>
+    /// <typeparam name="TKey">A readonly equatable value-object struct.</typeparam>
+    /// <param name="property">A direct identifier property selector.</param>
+    /// <param name="map">The key's columns, in key order.</param>
+    protected void ComponentAsId<TKey>(
+        Func<TEntity, TKey> property,
+        Action<ComponentMapping<TKey>> map
+    )
+        where TKey : struct => throw MappingIsCompiled.Error();
+
     /// <summary>Declares a mapped private field.</summary>
     /// <typeparam name="TField">Declared type of the field.</typeparam>
     /// <param name="field">Field name, as a literal or constant.</param>
@@ -117,10 +134,14 @@ public abstract class ClassMapping<TEntity>
         where TVersion : struct => throw MappingIsCompiled.Error();
 
     /// <summary>
-    /// Declares a many-to-one association (ADR-0008): a private <c>LazyRef&lt;TTarget, TId&gt;</c>
-    /// field whose key is stored in one foreign key column and whose target loads lazily.
+    /// Declares a many-to-one association (ADR-0008, ADR-0022): a private field of the domain's own
+    /// reference type, whose key is stored in one foreign key column. The target is never loaded
+    /// implicitly: load it with <c>ISession.InitializeAsync</c> or a query's <c>Fetch</c>.
     /// </summary>
     /// <remarks>
+    /// <see cref="ReferenceMapping{TTarget, TId}.KeyOnly"/> maps the key alone instead, with no reference type.
+    /// The assembly names the reference type once with
+    /// <c>[assembly: ReferenceType(typeof(Reference&lt;,&gt;))]</c> (<see cref="ReferenceTypeAttribute"/>).
     /// The nullability of <typeparamref name="TTarget"/> decides whether the column is nullable:
     /// <c>Customer</c> is NOT NULL, <c>Customer?</c> allows an empty reference. <typeparamref name="TId"/>
     /// must be the identifier type of the target, which converts the key.

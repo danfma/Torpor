@@ -36,6 +36,9 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
     /// </summary>
     public int Count => _count;
 
+    /// <summary>Gets the number of entities tracked now: the identity map's, forgotten entries excluded.</summary>
+    public int TrackedCount => _identityMap.Count;
+
     /// <summary>Gets the number of entries waiting for an insert (<see cref="EntryState.New"/>).</summary>
     public int NewCount => _newCount;
 
@@ -206,6 +209,14 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
         Enter(state);
         _states[index] = state;
     }
+
+    /// <summary>
+    /// Replaces the snapshot of an entry with another state of its entity, keeping its state: a
+    /// refresh of a loaded entity from a row, which makes the row the state nothing is pending against.
+    /// </summary>
+    /// <param name="index">The entry index.</param>
+    /// <param name="snapshot">The entity's state as the row gave it.</param>
+    public void ReplaceSnapshot(int index, in TSnapshot snapshot) => _snapshots[index] = snapshot;
 
     /// <summary>
     /// Records that an entry matches the database again, which also makes it seen: the session no

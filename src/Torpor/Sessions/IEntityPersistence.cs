@@ -77,6 +77,41 @@ public interface IEntityPersistence<TEntity, TId, TSnapshot>
     static abstract TEntity Hydrate<TColumns>(DbDataReader reader, TColumns columns, TId id)
         where TColumns : struct, IColumnMap;
 
+    /// <summary>
+    /// Overwrites a tracked entity with the current row, every member but the key, as
+    /// <see cref="Hydrate"/> writes them, and a reference forgets the target it had loaded
+    /// (<see cref="EntityRefresh.Full"/>, ADR-0023, Amendment 2). A collection is not touched, and
+    /// the session captures the snapshot afterwards.
+    /// </summary>
+    /// <typeparam name="TColumns">The column map; a struct, so the code is specialized per map.</typeparam>
+    /// <param name="entity">The tracked entity.</param>
+    /// <param name="reader">The reader positioned on the entity's row.</param>
+    /// <param name="columns">Where each shape column is in the reader.</param>
+    static abstract void Refresh<TColumns>(TEntity entity, DbDataReader reader, TColumns columns)
+        where TColumns : struct, IColumnMap;
+
+    /// <summary>
+    /// Writes the version of the current row into the version member of a tracked entity, and
+    /// nothing else (<see cref="EntityRefresh.Version"/>, ADR-0023, Amendment 2). The snapshot's own
+    /// copy of the version is never compared, so it is left as loaded.
+    /// </summary>
+    /// <typeparam name="TColumns">The column map; a struct, so the code is specialized per map.</typeparam>
+    /// <param name="entity">The tracked entity.</param>
+    /// <param name="reader">The reader positioned on the entity's row.</param>
+    /// <param name="columns">Where each shape column is in the reader.</param>
+    /// <remarks>
+    /// Unlike its siblings <see cref="AdvanceVersion"/> and <see cref="AcceptGeneratedVersion"/>, which are
+    /// empty for an entity that has no such version, this member throws: asking an unversioned entity to
+    /// refresh its version is a mistake the session refuses earlier, and a silent no-op would hide it.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">The entity has no version.</exception>
+    static abstract void RefreshVersion<TColumns>(
+        TEntity entity,
+        DbDataReader reader,
+        TColumns columns
+    )
+        where TColumns : struct, IColumnMap;
+
     /// <summary>Captures the persisted state of an entity.</summary>
     /// <param name="entity">The entity.</param>
     /// <returns>The snapshot.</returns>
@@ -159,7 +194,9 @@ public interface IEntityPersistence<TEntity, TId, TSnapshot>
     /// <summary>
     /// Moves the version of an entity to the value its accepted <c>UPDATE</c> stored, the old value
     /// plus one (ADR-0010). The session calls it once the whole flush succeeded, before it captures the
-    /// snapshot. Empty for an unversioned entity.
+    /// snapshot. <c>LockMode.Force</c> (ADR-0020, Amendment 4) also calls it, right after its
+    /// statement, and changes only the version: it captures no snapshot, so a column change still
+    /// pending stays pending. Empty for an unversioned entity.
     /// </summary>
     /// <param name="entity">The entity.</param>
     static abstract void AdvanceVersion(TEntity entity);
@@ -167,7 +204,9 @@ public interface IEntityPersistence<TEntity, TId, TSnapshot>
     /// <summary>
     /// Stores the version a database-generated version (ADR-0016) got from its accepted <c>INSERT</c>
     /// or <c>UPDATE</c>, which returned it. The session calls it once the whole flush succeeded, before
-    /// it captures the snapshot. Empty for an entity without a generated version.
+    /// it captures the snapshot. <c>LockMode.Force</c> (ADR-0020, Amendment 4) also calls it, right
+    /// after its statement, and changes only the version, with no snapshot captured. Empty for an
+    /// entity without a generated version.
     /// </summary>
     /// <param name="entity">The entity.</param>
     /// <param name="version">The value the statement returned.</param>

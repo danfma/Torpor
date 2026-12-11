@@ -20,6 +20,8 @@ public sealed class EntityShape
     private readonly string[] _columns;
     private readonly int[] _keyOrdinals;
 
+    private KeyColumns? _keyColumns;
+
     private EntityShape(
         TableName table,
         string[] columns,
@@ -77,12 +79,16 @@ public sealed class EntityShape
     public bool IsTenantScoped => TenantOrdinal >= 0;
 
     /// <summary>
-    /// Gets the column that holds the key of the owner of a key-owning collection (ADR-0019), or
-    /// <see langword="null"/>. It is not one of <see cref="Columns"/>: only the statements of the
-    /// child see it (the <c>INSERT</c> appends it, the array select of the collection selects it), and
-    /// no ordinal, hydration or change set does.
+    /// Gets the columns that hold the key of the owner of a key-owning collection (ADR-0019), in key
+    /// order, or <see langword="null"/>: only those the child does not map itself (ADR-0026). They are
+    /// not among <see cref="Columns"/>: only the statements of the child see them (the <c>INSERT</c>
+    /// appends them, the array select of the collection selects them), and no ordinal, hydration or
+    /// change set does.
     /// </summary>
-    internal string? OwnerKeyColumn { get; private set; }
+    internal KeyColumns? OwnerKeyColumns { get; private set; }
+
+    /// <summary>Gets the names of the key columns, in key order (ADR-0026).</summary>
+    internal KeyColumns KeyColumns => _keyColumns ??= KeyColumnsOf(_columns, _keyOrdinals);
 
     /// <summary>Gets the name of the column at <paramref name="ordinal"/>.</summary>
     /// <param name="ordinal">The zero-based hydrate ordinal.</param>
@@ -94,32 +100,40 @@ public sealed class EntityShape
     /// ordinals, key, version and tenant, so every reader and the criteria keep seeing the mapped
     /// columns only.
     /// </summary>
-    /// <param name="column">The column, which is no column of the shape (nor differs from one only in letter case).</param>
-    /// <returns>A shape whose <see cref="OwnerKeyColumn"/> is <paramref name="column"/>.</returns>
-    /// <exception cref="ArgumentException">The column is blank, is a column of the shape, or the shape has an owner key already.</exception>
-    internal EntityShape WithOwnerKey(string column)
+    /// <param name="columns">The columns, in key order; none is a column of the shape (nor differs from one only in letter case).</param>
+    /// <returns>A shape whose <see cref="OwnerKeyColumns"/> are <paramref name="columns"/>.</returns>
+    /// <exception cref="ArgumentException">No column, a blank one, one that is a column of the shape, or the shape has an owner key already.</exception>
+    internal EntityShape WithOwnerKey(params ReadOnlySpan<string> columns)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(column);
+        if (columns.IsEmpty)
+        {
+            throw new ArgumentException("An owner key needs at least one column.", nameof(columns));
+        }
 
-        if (OwnerKeyColumn is not null)
+        if (OwnerKeyColumns is not null)
         {
             throw new ArgumentException(
-                $"Table '{Table}' has the owner key column '{OwnerKeyColumn}' already; a child has one owner key.",
-                nameof(column)
+                $"Table '{Table}' has the owner key columns {OwnerKeyColumns} already; a child has one owner key.",
+                nameof(columns)
             );
         }
 
-        if (IndexIgnoringCase(_columns, column, _columns.Length) >= 0)
+        foreach (var column in columns)
         {
-            throw new ArgumentException(
-                $"The owner key column '{column}' is a column of table '{Table}' (or differs from one only in letter case).",
-                nameof(column)
-            );
+            ArgumentException.ThrowIfNullOrWhiteSpace(column);
+
+            if (IndexIgnoringCase(_columns, column, _columns.Length) >= 0)
+            {
+                throw new ArgumentException(
+                    $"The owner key column '{column}' is a column of table '{Table}' (or differs from one only in letter case).",
+                    nameof(columns)
+                );
+            }
         }
 
         var copy = (EntityShape)MemberwiseClone();
 
-        copy.OwnerKeyColumn = column;
+        copy.OwnerKeyColumns = KeyColumns.Of(columns);
 
         return copy;
     }
@@ -385,5 +399,17 @@ public sealed class EntityShape
         }
 
         return -1;
+    }
+
+    private static KeyColumns KeyColumnsOf(string[] columns, int[] keyOrdinals)
+    {
+        var names = new string[keyOrdinals.Length];
+
+        for (var i = 0; i < names.Length; i++)
+        {
+            names[i] = columns[keyOrdinals[i]];
+        }
+
+        return KeyColumns.Of(names);
     }
 }

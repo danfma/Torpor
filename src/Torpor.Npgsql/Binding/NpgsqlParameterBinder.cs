@@ -113,6 +113,59 @@ public sealed class NpgsqlParameterBinder : IParameterBinder
         NpgsqlParametersOf(parameters).Add(new NpgsqlParameter<T[]> { TypedValue = values });
     }
 
+    /// <summary>
+    /// Appends an unnamed <see cref="NpgsqlParameter{T}"/> of <see cref="string"/> whose
+    /// <see cref="NpgsqlParameter.DataTypeName"/> is <paramref name="databaseType"/>, so PostgreSQL
+    /// reads the text as a value of that type (a native enum, or a <c>jsonb</c> document) in an
+    /// INSERT, an UPDATE and a WHERE.
+    /// </summary>
+    /// <remarks>
+    /// The name is the unquoted type name, exact case, optionally schema-qualified (<c>billing.order_status</c>);
+    /// a quoted name is not found by Npgsql. Npgsql knows only the types that existed when its data
+    /// source first connected, so the type must be created before the application's data source opens.
+    /// <c>jsonb</c> is built in and needs no plugin: a plain <c>NpgsqlSlimDataSourceBuilder</c> writes
+    /// the serialized text as <c>jsonb</c>, without <c>EnableDynamicJson</c> (ADR-0027, Decision 4).
+    /// </remarks>
+    /// <param name="parameters">The parameters of an <see cref="NpgsqlCommand"/> or an <see cref="NpgsqlBatchCommand"/>.</param>
+    /// <param name="value">The text, such as an enum label or a serialized document.</param>
+    /// <param name="databaseType">The PostgreSQL type name.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="parameters"/> or <paramref name="value"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="databaseType"/> is empty or white space, or <paramref name="parameters"/> is
+    /// not an <see cref="NpgsqlParameterCollection"/>.
+    /// </exception>
+    public void AddWithDatabaseType(
+        DbParameterCollection parameters,
+        string value,
+        string databaseType
+    )
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        ArgumentException.ThrowIfNullOrWhiteSpace(databaseType);
+
+        NpgsqlParametersOf(parameters)
+            .Add(new NpgsqlParameter<string> { TypedValue = value, DataTypeName = databaseType });
+    }
+
+    /// <summary>
+    /// Appends a NULL <see cref="NpgsqlParameter{T}"/> of <see cref="string"/> whose
+    /// <see cref="NpgsqlParameter.DataTypeName"/> is <paramref name="databaseType"/>.
+    /// </summary>
+    /// <param name="parameters">The parameters of an <see cref="NpgsqlCommand"/> or an <see cref="NpgsqlBatchCommand"/>.</param>
+    /// <param name="databaseType">The PostgreSQL type name.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="parameters"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="databaseType"/> is empty or white space, or <paramref name="parameters"/> is
+    /// not an <see cref="NpgsqlParameterCollection"/>.
+    /// </exception>
+    public void AddNullWithDatabaseType(DbParameterCollection parameters, string databaseType)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(databaseType);
+
+        NpgsqlParametersOf(parameters)
+            .Add(new NpgsqlParameter<string> { DataTypeName = databaseType });
+    }
+
     private static NpgsqlParameter NullParameter<T>()
         where T : notnull
     {

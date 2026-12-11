@@ -117,7 +117,7 @@ public sealed class FetchingMaterializerTests
         public IReadOnlyList<object> ParentsOf(Result result) => [parent];
     }
 
-    private sealed class RecordingFetch : CollectionFetch
+    private sealed class RecordingFetch : FetchedAssociation
     {
         public IReadOnlyList<object> Parents { get; private set; } = [];
 

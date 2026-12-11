@@ -22,6 +22,8 @@ internal readonly struct UserTransactionOnFailure : IStatementFailureReaction
     public UserTransactionOnFailure(IUserTransactionSource transactions) =>
         _transactions = transactions;
 
+    public static bool CoversTheWholeStatement => false;
+
     public bool DriverCallFailed()
     {
         _transactions.Current?.FailedInside();

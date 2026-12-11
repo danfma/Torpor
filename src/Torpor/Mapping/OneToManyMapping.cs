@@ -16,9 +16,14 @@ public sealed class OneToManyMapping<TChild>
     /// deletes it, so the collection requires <c>Cascade(Cascade.All | Cascade.DeleteOrphans)</c>.
     /// Exclusive with <see cref="Inverse"/>; one of the two is required.
     /// </summary>
-    /// <param name="column">The column name, as a literal or constant; no column of the child may have it.</param>
+    /// <param name="columns">
+    /// The column names, as literals or constants; no column of the child may have one. An owner with a
+    /// composite key (ADR-0026) names one column per leaf of its key, in key order; a column the child
+    /// maps itself (its own <c>tenant_id</c> key leaf) is shared: the child writes it, and the
+    /// collection only loads by it. At least one column must be the collection's own.
+    /// </param>
     /// <returns>The same collection, for further modifiers.</returns>
-    public OneToManyMapping<TChild> Key(string column) => throw MappingIsCompiled.Error();
+    public OneToManyMapping<TChild> Key(params string[] columns) => throw MappingIsCompiled.Error();
 
     /// <summary>
     /// Names the field of the child that holds the key: the child's own <c>ManyToOne</c> back to this

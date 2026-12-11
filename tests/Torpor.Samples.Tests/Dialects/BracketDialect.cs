@@ -12,6 +12,21 @@ namespace Torpor.Samples.Tests.Dialects;
 /// </summary>
 internal sealed class BracketDialect : ISqlDialect
 {
+    public void Write(CreateEnumTypeStatement statement, SqlTextWriter writer) =>
+        Torpor.Sql.Dialects.PostgreSqlDialect.Instance.Write(statement, writer);
+
+    public void Write(AddEnumCheckConstraintStatement statement, SqlTextWriter writer) =>
+        Torpor.Sql.Dialects.PostgreSqlDialect.Instance.Write(statement, writer);
+
+    public void Write(TextEnumCheck check, SqlTextWriter writer) =>
+        Torpor.Sql.Dialects.PostgreSqlDialect.Instance.Write(check, writer);
+
+    public void Write(NumericEnumCheck check, SqlTextWriter writer) =>
+        Torpor.Sql.Dialects.PostgreSqlDialect.Instance.Write(check, writer);
+
+    public void Write(FlagsEnumCheck check, SqlTextWriter writer) =>
+        Torpor.Sql.Dialects.PostgreSqlDialect.Instance.Write(check, writer);
+
     public void Write(Inequality expression, SqlTextWriter writer) =>
         Torpor.Sql.Dialects.PostgreSqlDialect.Instance.Write(expression, writer);
 
@@ -49,6 +64,9 @@ internal sealed class BracketDialect : ISqlDialect
         Torpor.Sql.Dialects.PostgreSqlDialect.Instance.Write(expression, writer);
 
     public void Write(InArrayPredicate expression, SqlTextWriter writer) =>
+        Torpor.Sql.Dialects.PostgreSqlDialect.Instance.Write(expression, writer);
+
+    public void Write(InKeysPredicate expression, SqlTextWriter writer) =>
         Torpor.Sql.Dialects.PostgreSqlDialect.Instance.Write(expression, writer);
 
     public void Write(AscendingOrder expression, SqlTextWriter writer) =>

@@ -25,9 +25,13 @@ internal static class TorporNames
 
     public const string Component = "Component";
 
+    public const string ComponentAsId = "ComponentAsId";
+
     public const string ManyToOne = "ManyToOne";
 
     public const string OneToMany = "OneToMany";
+
+    public const string KeyOnly = "KeyOnly";
 
     public const string Inverse = "Inverse";
 
@@ -43,6 +47,9 @@ internal static class TorporNames
     public const string OptimisticLock = "OptimisticLock";
 
     public const string Column = "Column";
+
+    /// <summary>The composite spelling of <c>Column</c>, for a reference to a composite key (ADR-0026).</summary>
+    public const string Columns = "Columns";
 
     public const string ConvertedBy = "ConvertedBy";
 
@@ -97,6 +104,14 @@ internal static class TorporNames
         type.MetadataName == "NullableColumnConversion"
         && IsMappingNamespace(type.ContainingNamespace);
 
+    /// <summary>The static class of the <c>AsInteger</c>, <c>AsString</c> and <c>AsNativeEnum</c> extensions for enum columns.</summary>
+    public static bool IsEnumColumnMapping(INamedTypeSymbol type) =>
+        type.MetadataName == "EnumColumnMapping" && IsMappingNamespace(type.ContainingNamespace);
+
+    /// <summary>The static class of the <c>AsJsonb</c> extensions.</summary>
+    public static bool IsJsonbColumnMapping(INamedTypeSymbol type) =>
+        type.MetadataName == "JsonbColumnMapping" && IsMappingNamespace(type.ContainingNamespace);
+
     public static bool IsVersionMapping(INamedTypeSymbol type) =>
         IsMappingType(type, "VersionMapping`1");
 
@@ -111,6 +126,8 @@ internal static class TorporNames
         IsColumnMapping(type)
         || IsVersionMapping(type)
         || IsNullableColumnConversion(type)
+        || IsJsonbColumnMapping(type)
+        || IsEnumColumnMapping(type)
         || IsReferenceMapping(type)
         || IsOneToManyMapping(type);
 

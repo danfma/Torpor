@@ -19,6 +19,11 @@
       Include="..\Torpor.Npgsql.Scenarios\RowVersions\RowVersionMappings.cs"
       Link="RowVersions\RowVersionMappings.cs"
     />
+    <!-- The composite-key mappings of the scenario suite, over the same domain (ADR-0026). -->
+    <Compile
+      Include="..\Torpor.Npgsql.Scenarios\CompositeKeys\ClassMappings.cs"
+      Link="CompositeKeys\ClassMappings.cs"
+    />
   </ItemGroup>
 
   <ItemGroup>
@@ -28,6 +33,8 @@
     <ProjectReference Include="..\Torpor.Testing.Sessions\Torpor.Testing.Sessions.csproj" />
     <ProjectReference Include="..\Torpor.Testing.Publishing\Torpor.Testing.Publishing.csproj" />
     <ProjectReference Include="..\Torpor.Testing.Albums\Torpor.Testing.Albums.csproj" />
+    <ProjectReference Include="..\Torpor.Testing.Appointments\Torpor.Testing.Appointments.csproj" />
+    <ProjectReference Include="..\Torpor.Testing.Visits\Torpor.Testing.Visits.csproj" />
     <!-- Deliberately broken mappings in Mismatches/ exercise the generated Verify(). -->
     <ProjectReference
       Include="..\..\src\Torpor.Generators\Torpor.Generators.csproj"

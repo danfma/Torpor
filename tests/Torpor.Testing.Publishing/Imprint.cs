@@ -1,19 +1,19 @@
 using System;
-using Torpor.Testing.Publishing.LazyLoading;
+using Torpor.Testing.Kernel;
 
 namespace Torpor.Testing.Publishing;
 
-public sealed class Imprint
+public sealed class Imprint : IIdentified<Guid>
 {
     private readonly Guid _id;
     private string _name;
-    private LazyRef<Publisher, Guid> _publisher;
+    private Reference<Publisher, Guid> _publisher;
 
     public Imprint(Guid id, string name, Publisher publisher)
     {
         _id = id;
         _name = name;
-        _publisher.Set(publisher, publisher.Id);
+        _publisher = publisher;
     }
 
     private Imprint() => _name = "";
@@ -22,17 +22,13 @@ public sealed class Imprint
 
     public string Name => _name;
 
-    public Publisher Publisher => _publisher.Value!;
+    public Publisher Publisher => _publisher.Target;
 
-    public Guid PublisherId => _publisher.Id;
+    public Guid PublisherId => _publisher.HasValue ? _publisher.Key : default;
 
     /// <summary>Points at a publisher by key only, as a caller that has not loaded it does.</summary>
-    public void PointAt(Guid publisherId) => _publisher.SetId(publisherId);
-
-    /// <summary>Points at a publisher instance under a key that is not its own, as a caller that mixes two up does.</summary>
-    public void PointAtWithKey(Publisher publisher, Guid publisherId) =>
-        _publisher.Set(publisher, publisherId);
+    public void PointAt(Guid publisherId) => _publisher = publisherId;
 
     /// <summary>Empties the reference, which a NOT NULL mapping must refuse to write.</summary>
-    public void LeaveUnassigned() => _publisher.Clear();
+    public void LeaveUnassigned() => _publisher = default;
 }

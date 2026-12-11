@@ -14,6 +14,11 @@
     <PackageVersion Include="Npgsql" Version="11.0.0" />
   </ItemGroup>
 
+  <ItemGroup Label="Logging">
+    <!-- The core's statement logging (ADR-0028); Npgsql 11.0.0 already references 11.0.0. -->
+    <PackageVersion Include="Microsoft.Extensions.Logging.Abstractions" Version="11.0.1" />
+  </ItemGroup>
+
   <ItemGroup Label="Hosting">
     <PackageVersion Include="Microsoft.Extensions.DependencyInjection" Version="11.0.1" />
     <PackageVersion

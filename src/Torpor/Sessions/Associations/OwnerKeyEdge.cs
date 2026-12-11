@@ -1,15 +1,39 @@
 using Torpor.Sql;
+using Torpor.Sql.Syntax;
 
 namespace Torpor.Sessions.Associations;
 
-/// <summary>The key-owning collection (ADR-0019) a child type belongs to: where its owner's key is stored, and the names its messages use.</summary>
-/// <param name="Column">The column of the child's table that holds the owner's key.</param>
+/// <summary>
+/// The key-owning collection (ADR-0019) a child type belongs to: where its owner's key is stored, and
+/// the names its messages use. A composite owner key may share columns with the child (ADR-0026,
+/// Decision 4): the child writes those, and its <c>INSERT</c> appends only the others.
+/// </summary>
+/// <param name="Columns">The columns of the child's table that hold the owner's key, in the key's leaf order.</param>
 /// <param name="Owner">The name of the owner entity.</param>
 /// <param name="Collection">The name of the collection field.</param>
-/// <param name="Shape">The child's shape with the owner key column, which its statements and its owner's array select use.</param>
+/// <param name="Shape">The child's shape with the owner key columns it does not map, which its statements and its owner's array select use.</param>
+/// <param name="SharedOrdinals">
+/// For each leaf of the owner's key, in key order, the child's shape ordinal of the column the child
+/// writes it in, or -1 when the collection writes it; <see langword="null"/> when the collection writes
+/// every leaf.
+/// </param>
 internal sealed record OwnerKeyEdge(
-    string Column,
+    KeyColumns Columns,
     string Owner,
     string Collection,
-    EntityShape Shape
-);
+    EntityShape Shape,
+    int[]? SharedOrdinals = null
+)
+{
+    /// <summary>
+    /// For each leaf of the owner's key, the parameter of the child's <c>INSERT</c> that writes its
+    /// shared column, or -1 for a leaf the collection writes; <see langword="null"/> as
+    /// <see cref="SharedOrdinals"/>. Computed once per edge.
+    /// </summary>
+    public int[]? SharedInsertParameters { get; } =
+        SharedOrdinals is null
+            ? null
+            : System.Array.ConvertAll(SharedOrdinals, ordinal =>
+                ordinal < 0 ? -1 : EntityStatementSyntax.InsertParameterOf(Shape, ordinal)
+            );
+}

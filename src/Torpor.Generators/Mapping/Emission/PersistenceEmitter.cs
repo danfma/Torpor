@@ -41,7 +41,7 @@ internal sealed class PersistenceEmitter
         _members = map
             .Members.Select(member => new MemberEmission(
                 member,
-                MemberWriter.For(member),
+                MemberWriter.For(member, map),
                 map.PhysicalOrdinalOf(member)
             ))
             .ToList();
@@ -93,7 +93,7 @@ internal sealed class PersistenceEmitter
     {
         var parameters = string.Join(
             ", ",
-            _map.Members.Select(member => $"{member.FieldType} {Parameter(member)}")
+            _map.Members.Select(member => $"{member.SnapshotType} {Parameter(member)}")
         );
 
         _code.Line($"/// <summary>State of {SeeEntity} as loaded, for dirty checking.</summary>");
@@ -111,7 +111,7 @@ internal sealed class PersistenceEmitter
         foreach (var member in _map.Members)
         {
             _code.Line();
-            _code.Line($"public {member.FieldType} {member.Name} {{ get; }}");
+            _code.Line($"public {member.SnapshotType} {member.Name} {{ get; }}");
         }
 
         _code.Close();
@@ -136,6 +136,10 @@ internal sealed class PersistenceEmitter
         WriteReadId();
         _code.Line();
         WriteHydrate();
+        _code.Line();
+        WriteRefresh();
+        _code.Line();
+        WriteRefreshVersion();
         _code.Line();
         WriteMatchesRowVersion();
         _code.Line();
@@ -168,9 +172,21 @@ internal sealed class PersistenceEmitter
         _code.Line();
         WriteConversions();
         _code.Line();
+        WriteProbeInstance();
+        _code.Line();
         WriteAccessors();
         _code.Close();
     }
+
+    /// <summary>
+    /// A new instance for the startup probe of a reference type that targets this entity (ADR-0022,
+    /// Decision 2): the owner's persistence builds its probe values through the target's own
+    /// constructor accessor, the one hydration uses, which only this class can reach.
+    /// </summary>
+    private void WriteProbeInstance() =>
+        _code.Line(
+            $"internal static {_map.EntityType} {ProbeInstance}() => {AccessorsClass}.{Instantiate}();"
+        );
 
     private void WriteShapeField()
     {
@@ -179,7 +195,10 @@ internal sealed class PersistenceEmitter
             _map.Columns.Select(column => GeneratedSyntax.Literal(column.ColumnName))
         );
 
-        var key = GeneratedSyntax.Literal(_identity.Map.Columns[0].ColumnName);
+        var key = string.Join(
+            ", ",
+            _identity.Map.Columns.Select(column => GeneratedSyntax.Literal(column.ColumnName))
+        );
 
         _code.Line($"private static readonly {TorporRuntime.EntityShape} {CachedShape} =");
         _code.Line($"    {TorporRuntime.EntityShape}.Create(");
@@ -280,16 +299,40 @@ internal sealed class PersistenceEmitter
         );
     }
 
-    /// <summary>The key is one scalar column: <c>Id&lt;T&gt;</c> never maps a component.</summary>
+    /// <summary>Reads a scalar key directly, or assembles a component key from its physical ordinals.</summary>
     private void WriteReadId()
     {
-        var key = _identity.Columns.Single();
-
         var signature =
             $"static {_map.Identity.FieldType} {Contract}.ReadId<TColumns>({ColumnMapParameters})";
 
         _code.Line(InheritDoc);
         _code.Open(signature);
+
+        if (_identity.Map.IsComponent)
+        {
+            _code.Line($"var id = default({_map.Identity.FieldType});");
+
+            foreach (var column in _identity.Columns)
+            {
+                var leaf = ColumnReadExpression.WriteOrdinalAndRead(
+                    _code,
+                    column.Map,
+                    column.Ordinal,
+                    _map.Table.Display
+                );
+
+                _code.Line(
+                    $"{AccessorsClass}.{_identity.Map.AccessorOf(column.Map)}(ref id) = {leaf};"
+                );
+            }
+
+            _code.Line("return id;");
+            _code.Close();
+
+            return;
+        }
+
+        var key = _identity.Columns.Single();
 
         var value = ColumnReadExpression.WriteOrdinalAndRead(
             _code,
@@ -303,7 +346,7 @@ internal sealed class PersistenceEmitter
     }
 
     /// <summary>
-    /// The identifier comes from <c>ReadId</c>, so the key column is neither read nor converted
+    /// The identifier comes from <c>ReadId</c>, so the key columns are neither read nor converted
     /// again (ADR-0006, Decision 8).
     /// </summary>
     private void WriteHydrate()
@@ -329,6 +372,74 @@ internal sealed class PersistenceEmitter
 
         _code.Line();
         _code.Line("return entity;");
+        _code.Close();
+    }
+
+    /// <summary>
+    /// Overwrites a tracked entity with the current row (ADR-0023, Amendment 2): every member but
+    /// the key. The row is hydrated into a new instance first, and only then are its members copied
+    /// over the tracked one, so a converter that throws, or a NULL in a column that cannot hold it,
+    /// leaves the tracked entity as it was. Collections are not part of a row and stay as they are.
+    /// </summary>
+    private void WriteRefresh()
+    {
+        var members = _members.Where(member => !member.Map.IsIdentity).ToList();
+
+        _code.Line(InheritDoc);
+
+        _code.Open(
+            $"static void {Contract}.Refresh<TColumns>({_map.EntityType} target, {ColumnMapParameters})"
+        );
+
+        _code.Line($"var entity = {AccessorsClass}.{Instantiate}();");
+
+        foreach (var member in members)
+        {
+            member.Writer.WriteHydration(_code, member.FirstOrdinal, _map.Table.Display);
+        }
+
+        _code.Line();
+
+        foreach (var member in members)
+        {
+            member.Writer.WriteCopyTo(_code, "target");
+        }
+
+        _code.Close();
+    }
+
+    /// <summary>
+    /// The version member alone takes the current row's version; an entity with no version throws,
+    /// so the session cannot be asked for it by mistake.
+    /// </summary>
+    private void WriteRefreshVersion()
+    {
+        _code.Line(InheritDoc);
+
+        _code.Open(
+            $"static void {Contract}.RefreshVersion<TColumns>({_map.EntityType} entity, {ColumnMapParameters})"
+        );
+
+        if (_versionColumn is not { } version)
+        {
+            var message = GeneratedSyntax.Literal(
+                $"{_map.EntityDisplayName} has no version, so a refresh of its version has nothing to read."
+            );
+
+            _code.Line($"throw new {GeneratedSyntax.InvalidOperationException}({message});");
+            _code.Close();
+
+            return;
+        }
+
+        var row = ColumnReadExpression.WriteOrdinalAndRead(
+            _code,
+            version.Map,
+            version.Ordinal,
+            _map.Table.Display
+        );
+
+        _code.Line($"{version.Value} = {row};");
         _code.Close();
     }
 
@@ -423,11 +534,18 @@ internal sealed class PersistenceEmitter
 
     private void WriteBindId()
     {
-        var key = _identity.Columns.Single();
-
         _code.Line(InheritDoc);
         _code.Open($"static void {Contract}.BindId({_map.Identity.FieldType} id, {Sink})");
-        ColumnBinding.Write(_code, key.Map, "id", key.Ordinal, _map.Table.Display);
+
+        foreach (var key in _identity.Columns)
+        {
+            var value = _identity.Map.IsComponent
+                ? $"{AccessorsClass}.{_identity.Map.AccessorOf(key.Map)}(ref id)"
+                : "id";
+
+            ColumnBinding.Write(_code, key.Map, value, key.Ordinal, _map.Table.Display);
+        }
+
         _code.Close();
     }
 
@@ -463,8 +581,6 @@ internal sealed class PersistenceEmitter
         var parameters =
             $"{_map.EntityType} entity, {TorporRuntime.ColumnSet} changes, {TorporRuntime.VersionWrite} version, {Sink}";
 
-        var key = _identity.Columns.Single();
-
         var outOfRange = GeneratedSyntax.Literal(
             $"Not an updatable column ordinal of {_map.Table.Display}."
         );
@@ -484,7 +600,7 @@ internal sealed class PersistenceEmitter
         _code.Open("foreach (var ordinal in changes)");
         _code.Open("switch (ordinal)");
 
-        foreach (var column in Columns.Where(column => IsUpdatable(column, key)))
+        foreach (var column in Columns.Where(IsUpdatable))
         {
             _code.Open($"case {column.Ordinal}:");
             ColumnBinding.Write(
@@ -519,7 +635,10 @@ internal sealed class PersistenceEmitter
             _code.Line();
         }
 
-        ColumnBinding.Write(_code, key.Map, key.Value, key.Ordinal, _map.Table.Display);
+        foreach (var key in _identity.Columns)
+        {
+            ColumnBinding.Write(_code, key.Map, key.Value, key.Ordinal, _map.Table.Display);
+        }
 
         if (_versionColumn is not null)
         {
@@ -623,8 +742,8 @@ internal sealed class PersistenceEmitter
     private bool IsGeneratedVersion(BoundColumn column) =>
         _versionColumn is { IsGenerated: true } generated && generated.Ordinal == column.Ordinal;
 
-    private bool IsUpdatable(BoundColumn column, BoundColumn key) =>
-        column.Ordinal != key.Ordinal
+    private bool IsUpdatable(BoundColumn column) =>
+        !_identity.Columns.Any(key => column.Ordinal == key.Ordinal)
         && _versionColumn?.Ordinal != column.Ordinal
         && !(_map.Tenant is { } tenant && column.Map == tenant.Columns[0]);
 
@@ -717,9 +836,8 @@ internal sealed class PersistenceEmitter
     }
 
     /// <summary>
-    /// Gives every lazy association the session's loader, in the order of its index. An entity
-    /// without associations gets an empty body, which the JIT inlines away: the others pay nothing
-    /// (ADR-0008, Decision 3).
+    /// Gives every collection the session's loader (ADR-0009). A many-to-one reference has none
+    /// (ADR-0022): an entity without collections gets an empty body, which the JIT inlines away.
     /// </summary>
     private void WriteAttachLoaders()
     {
@@ -730,11 +848,6 @@ internal sealed class PersistenceEmitter
         _code.Open($"static void {Contract}.AttachLoaders({parameters})");
 
         WriteCollectionChecks();
-
-        foreach (var association in AssociationWriters())
-        {
-            association.WriteLoaderAttachment(_code);
-        }
 
         WriteCollectionAttachments();
 
@@ -850,11 +963,6 @@ internal sealed class PersistenceEmitter
             collection.WriteAccessors(_code);
         }
 
-        if (_map.References.FirstOrDefault() is { } first)
-        {
-            LazyRefState.Write(_code, first.Reference!.LazyRefDefinition);
-        }
-
         _code.Close();
     }
 
@@ -864,6 +972,8 @@ internal sealed class PersistenceEmitter
     private static string UnsetTenant(MemberMap member, string value) =>
         $"{GeneratedSyntax.EqualityComparer}<{member.FieldType}>.Default.Equals({value}, default!)";
 
+    // Method groups of the converter helpers: a tenant's conversion is a named converter, never a
+    // JSON document (AsJsonb on a tenant is TORP0120), so its raw type names are the helpers' own.
     private static string TenantFromProvider(ColumnConversion conversion) =>
         $"{FromProvider}<{conversion.Converter}, {conversion.Domain}, {conversion.Provider}>";
 
@@ -883,7 +993,7 @@ internal sealed class PersistenceEmitter
 
     private static string Changed(MemberEmission member)
     {
-        var comparer = $"{GeneratedSyntax.EqualityComparer}<{member.Map.FieldType}>.Default";
+        var comparer = $"{GeneratedSyntax.EqualityComparer}<{member.Map.SnapshotType}>.Default";
 
         return $"!{comparer}.Equals({member.Writer.SnapshotValue()}, snapshot.{member.Map.Name})";
     }

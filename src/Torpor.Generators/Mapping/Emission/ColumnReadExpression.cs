@@ -31,27 +31,34 @@ internal static class ColumnReadExpression
 
         // Converters never receive NULL: NullHandling below decides NULL, and a converter only
         // runs for a non-NULL value.
-        var provided = Provided(column, ordinal);
+        var value = ValueOf(column, ordinal, table);
 
-        var value = column.Conversion is { } conversion
-            ? $"{FromProvider}<{conversion.Converter}, {conversion.Domain}, {conversion.Provider}>({provided})"
-            : provided;
-
-        return column.NullHandling switch
+        // An explicit default(T?): a bare `default` would take the type of the other branch, so
+        // a NULL DateTimeOffset? column would become 0001-01-01 instead of null.
+        if (column.NullHandling == NullHandling.ReadAsNull)
         {
-            // An explicit default(T?): a bare `default` would take the type of the other branch, so
-            // a NULL DateTimeOffset? column would become 0001-01-01 instead of null.
-            NullHandling.ReadAsNull =>
-                $"{ReaderParameter}.IsDBNull({ordinal}) ? default({column.FieldType}) : {value}",
+            return $"{ReaderParameter}.IsDBNull({ordinal}) ? default({column.FieldType}) : {value}";
+        }
 
-            // A non-nullable reference type is the same runtime type as its nullable form, so
-            // without this check NULL would surface as an obscure provider cast error.
-            NullHandling.Reject =>
-                $"{ReaderParameter}.IsDBNull({ordinal}) ? throw {NullColumnError(column, table)} : {value}",
+        // A non-nullable reference type is the same runtime type as its nullable form, and a
+        // non-nullable struct read from a reference provider (a JSON document's text) meets NULL
+        // in the getter: without this check NULL would surface as an obscure provider cast error.
+        var refusesNull =
+            column.NullHandling == NullHandling.Reject
+            || column.Conversion?.RefusesNullBeforeRead == true;
 
-            _ => value,
-        };
+        return refusesNull
+            ? $"{ReaderParameter}.IsDBNull({ordinal}) ? throw {NullColumnError(column, table)} : {value}"
+            : value;
     }
+
+    /// <summary>
+    /// The value of a column that is known not to be NULL, read through the ordinal local
+    /// <paramref name="ordinal"/> and converted. Converters never receive NULL: the caller decides
+    /// NULL before it reads.
+    /// </summary>
+    public static string ValueOf(MappedColumn column, string ordinal, string table) =>
+        column.ReadValue(Provided(column, ordinal), table);
 
     /// <summary>The provider value: a typed getter never boxes, whatever the provider.</summary>
     private static string Provided(MappedColumn column, string ordinal) =>

@@ -39,6 +39,22 @@ public sealed class KeyCollectorTests
     }
 
     [Test]
+    public async Task RejectsAKeyBoundWithADatabaseType()
+    {
+        var collector = new KeyCollector(new RecordingBinder());
+        var sink = collector.Sink();
+
+        await Assert
+            .That(() => sink.AddWithDatabaseType("Draft", "order_status"))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("database-typed value, such as an enum, is never a key");
+        await Assert
+            .That(() => sink.AddNullWithDatabaseType("order_status"))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("database-typed value, such as an enum, is never a key");
+    }
+
+    [Test]
     public async Task RejectsAKeyThatBindsTwoValues()
     {
         var collector = new KeyCollector(new RecordingBinder());
@@ -94,6 +110,24 @@ public sealed class KeyCollectorTests
         BindKey(collector, First);
 
         await Assert.That(() => BindKey(collector, 5)).Throws<InvalidOperationException>();
+    }
+
+    [Test]
+    public async Task AKeyWhoseSecondValueIsOfAnotherTypeIsDroppedWhole()
+    {
+        var binder = new RecordingBinder();
+        var collector = new KeyCollector(binder);
+        var sink = collector.Sink();
+
+        sink.Add(First);
+
+        await Assert.That(() => sink.Add(5)).Throws<InvalidOperationException>();
+
+        BindKey(collector, Second);
+        collector.BindArray(new InertParameters());
+
+        await Assert.That(collector.Count).IsEqualTo(1);
+        await Assert.That(binder.Calls[0]).IsEqualTo($"AddArray<Guid>({Second})");
     }
 
     [Test]

@@ -9,6 +9,7 @@ using Npgsql;
 using Ordering.Domain.Customers;
 using Ordering.Domain.Orders;
 using Ordering.Domain.Pricing;
+using Ordering.Persistence.Orders;
 using Torpor.Npgsql.Binding;
 using Torpor.Npgsql.Scenarios.Database;
 using Torpor.Npgsql.Scenarios.Hydration;
@@ -1230,12 +1231,16 @@ public abstract partial class NpgsqlScenarios
         {
             var loaded = await reload.Get<Order, OrderId>(api, orderId);
 
-            // The key reads without a query; the customer loads with one.
+            // The key reads without a query; the customer is a key-only reference until it is loaded.
             await Assert.That(loaded!.CustomerId).IsEqualTo(customerId);
-            await Assert.That(loaded.Customer!.Name).IsEqualTo("Ana");
+            await Assert.That(loaded.Customer.IsLoaded).IsFalse();
+
+            var customerLoaded = await reload.Get<Customer, CustomerId>(api, customerId);
+
+            await Assert.That(customerLoaded!.Name).IsEqualTo("Ana");
 
             reload.Delete(loaded);
-            reload.Delete(loaded.Customer);
+            reload.Delete(customerLoaded);
             await reload.Flush(api);
         }
     }
@@ -1420,6 +1425,69 @@ public abstract partial class NpgsqlScenarios
     [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
+    public async Task InitializingTheCustomersOfManyOrdersLoadsTheDistinctKeysWithOneStatement(
+        SessionApi api
+    )
+    {
+        await using var scenario = NpgsqlScenario.Open(_database);
+        var ana = new Customer(CustomerId.From(Guid.NewGuid()), "Ana");
+        var bia = new Customer(CustomerId.From(Guid.NewGuid()), "Bia");
+        var ids = new[] { Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid() };
+        var orders = new[] { NewOrder(ids[0]), NewOrder(ids[1]), NewOrder(ids[2]) };
+
+        orders[0].PlaceFor(ana);
+        orders[1].PlaceFor(bia);
+        orders[2].PlaceFor(ana);
+
+        await using (var session = scenario.Factory.OpenSession())
+        {
+            session.Add(ana);
+            session.Add(bia);
+
+            foreach (var order in orders)
+            {
+                session.Add(order);
+            }
+
+            await session.Flush(api);
+        }
+
+        await using var reload = scenario.Factory.OpenSession();
+
+        var query = reload
+            .Query<Order>()
+            .Where(OrderColumns.Id.In(ids.Select(OrderId.From).ToArray()))
+            .OrderBy(OrderColumns.Number);
+
+        var listed = api == SessionApi.Async ? await query.ListAsync() : query.List();
+
+        await Assert.That(listed.All(order => !order.Customer.IsLoaded)).IsTrue();
+
+        await reload.Initialize(api, listed, OrderAssociations.Customer);
+
+        await Assert.That(listed.All(order => order.Customer.IsLoaded)).IsTrue();
+        await Assert
+            .That(string.Join(",", listed.Select(order => order.Customer.Target.Name).Order()))
+            .IsEqualTo("Ana,Ana,Bia");
+
+        // The two orders of Ana share one customer instance, which the session tracks.
+        var anas = listed.Where(order => order.Customer.Target.Name == "Ana").ToList();
+
+        await Assert.That(anas[0].Customer.Target).IsSameReferenceAs(anas[1].Customer.Target);
+
+        foreach (var order in listed)
+        {
+            reload.Delete(order);
+        }
+
+        reload.Delete(listed[0].Customer.Target);
+        reload.Delete(listed.First(order => order.Customer.Target.Name == "Bia").Customer.Target);
+        await reload.Flush(api);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
     public async Task RePointingAnOrderUpdatesOnlyItsForeignKey(SessionApi api)
     {
         await using var scenario = NpgsqlScenario.Open(_database);
@@ -1432,7 +1500,7 @@ public abstract partial class NpgsqlScenarios
 
         await using (var session = scenario.Factory.OpenSession())
         {
-            session.Add(order.Customer!);
+            session.Add(order.Customer.Target);
             session.Add(new Customer(secondId, "Bia"));
             session.Add(order);
             await session.Flush(api);

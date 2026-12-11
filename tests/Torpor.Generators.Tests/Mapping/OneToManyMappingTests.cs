@@ -18,7 +18,7 @@ public sealed class OneToManyMappingTests
     private const string Domain = """
         using System;
         using System.Collections.Generic;
-        using Shop.LazyLoading;
+        using Shop.Kernel;
 
         namespace Shop;
 
@@ -33,15 +33,15 @@ public sealed class OneToManyMappingTests
         {
             private Guid _id;
             private string _title = "";
-            private LazyRef<Shelf, Guid> _shelf;
-            private LazyRef<Shelf, Guid> _spare;
-            private LazyRef<Author, Guid> _author;
+            private Reference<Shelf, Guid> _shelf;
+            private Reference<Shelf, Guid> _spare;
+            private Reference<Author, Guid> _author;
         }
 
         public sealed class Note
         {
             private Guid _id;
-            private LazyRef<Shelf, Guid> _shelf;
+            private Reference<Shelf, Guid> _shelf;
         }
 
         public sealed class Author
@@ -127,8 +127,32 @@ public sealed class OneToManyMappingTests
             .That(source)
             .Contains(
                 "new global::Torpor.Sessions.Associations.OneToManyEdge[] { "
-                    + "new global::Torpor.Sessions.Associations.OneToManyEdge(typeof(global::Shop.Book), \"shelf_id\", (global::Torpor.Mapping.Cascade)7, \"_books\", global::Torpor.Sessions.Associations.BatchSize.One, global::Torpor.Sessions.Associations.CollectionFieldReader.For<global::Shop.Shelf, global::Shop.Book>(static entity => Accessors.Books(entity))), "
-                    + "new global::Torpor.Sessions.Associations.OneToManyEdge(typeof(global::Shop.Note), \"shelf_ref\", (global::Torpor.Mapping.Cascade)0, \"_notes\", global::Torpor.Sessions.Associations.BatchSize.One, global::Torpor.Sessions.Associations.CollectionFieldReader.For<global::Shop.Shelf, global::Shop.Note>(static entity => Accessors.Notes(entity))) });"
+                    + "new global::Torpor.Sessions.Associations.OneToManyEdge(typeof(global::Shop.Book), \"shelf_id\", (global::Torpor.Mapping.Cascade)7, \"_books\", global::Torpor.Sessions.Associations.BatchSize.One, global::Torpor.Sessions.Associations.CollectionFieldReader.For<global::Shop.Shelf, global::Shop.Book>(static entity => Accessors.Books(entity)), OwnerReference: global::Torpor.Sessions.Associations.OwnerReference.For<global::Shop.Shelf, global::Shop.Book>(Accessors.BooksWriteOwner)), "
+                    + "new global::Torpor.Sessions.Associations.OneToManyEdge(typeof(global::Shop.Note), \"shelf_ref\", (global::Torpor.Mapping.Cascade)0, \"_notes\", global::Torpor.Sessions.Associations.BatchSize.One, global::Torpor.Sessions.Associations.CollectionFieldReader.For<global::Shop.Shelf, global::Shop.Note>(static entity => Accessors.Notes(entity)), OwnerReference: global::Torpor.Sessions.Associations.OwnerReference.For<global::Shop.Shelf, global::Shop.Note>(Accessors.NotesWriteOwner)) });"
+            );
+    }
+
+    [Test]
+    public async Task AChildWhoseReferenceHoldsOnlyTheOwnersKeyGetsTheOwnerWrittenAsLoaded()
+    {
+        var source = Persistence(ShelfMapping, OtherMappings, "ShelfPersistence");
+
+        await Assert
+            .That(source)
+            .Contains(
+                "public static void BooksWriteOwner(global::Shop.Book child, global::Shop.Shelf owner)"
+            );
+
+        await Assert
+            .That(source)
+            .Contains(
+                "reference.TryGetValue(out global::Shop.Kernel.Unloaded<global::System.Guid> unloaded) && global::System.Collections.Generic.EqualityComparer<global::System.Guid>.Default.Equals(unloaded.Key, Accessors.Id(owner))"
+            );
+
+        await Assert
+            .That(source)
+            .Contains(
+                "reference = new global::Shop.Kernel.Reference<global::Shop.Shelf, global::System.Guid>(new global::Shop.Kernel.Loaded<global::Shop.Shelf>(owner));"
             );
     }
 
@@ -215,7 +239,7 @@ public sealed class OneToManyMappingTests
         await Assert
             .That(source)
             .Contains(
-                "public static extern ref global::Shop.LazyLoading.LazyRef<global::Shop.Shelf, global::System.Guid> BooksInverse(global::Shop.Book child);"
+                "public static extern ref global::Shop.Kernel.Reference<global::Shop.Shelf, global::System.Guid> BooksInverse(global::Shop.Book child);"
             );
     }
 

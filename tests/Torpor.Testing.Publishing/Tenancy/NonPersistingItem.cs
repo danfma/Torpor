@@ -1,12 +1,12 @@
 using System;
-using Torpor.Testing.Publishing.LazyLoading;
+using Torpor.Testing.Kernel;
 
 namespace Torpor.Testing.Publishing.Tenancy;
 
 public sealed class NonPersistingItem
 {
     private int _id;
-    private LazyRef<NonPersistingBasket, int> _basket;
+    private Reference<NonPersistingBasket, int> _basket;
 
     public NonPersistingItem(int id, Guid tenant)
     {
@@ -18,5 +18,5 @@ public sealed class NonPersistingItem
 
     public Guid Tenant { get; private set; }
 
-    public void PlaceIn(NonPersistingBasket basket) => _basket.Set(basket, basket.Id);
+    public void PlaceIn(NonPersistingBasket basket) => _basket = basket;
 }
