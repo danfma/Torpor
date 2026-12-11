@@ -106,7 +106,7 @@ internal readonly struct CriteriaCommands<TEntity>(
         }
     }
 
-    /// <summary>Counts the rows of a definition, ignoring its ordering, paging, fetches and lock.</summary>
+    /// <summary>Counts the rows of a definition, ignoring its ordering, paging, fetches, lock and mode.</summary>
     /// <param name="definition">The definition.</param>
     /// <returns>The number of rows.</returns>
     public long Count(CriteriaDefinition<TEntity> definition)

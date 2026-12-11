@@ -92,10 +92,10 @@ public interface ISQLQuery
     /// Each row's columns are matched to the entity's mapped columns by name, ignoring case; extra
     /// columns are ignored, and a missing or ambiguous one throws before the first row. A row whose
     /// entity is already tracked returns the tracked instance unchanged (<see cref="AddEntity{TEntity}(EntityRefresh)"/> says otherwise); any other row is hydrated
-    /// and tracked as loaded, so changes to it are flushed, unless the query reads
-    /// read-only (<see cref="SetReadOnly"/>). Outside an explicit transaction the new
-    /// entities are tracked only once the whole call succeeded: a call that fails leaves none of
-    /// them in the session.
+    /// and tracked as loaded, so changes to it are flushed, unless the query reads read-only, by
+    /// <see cref="SetReadOnly"/> or the session's <see cref="ISession.DefaultReadOnly"/>. Outside an
+    /// explicit transaction the new entities are tracked only once the whole call succeeded: a call
+    /// that fails leaves none of them in the session.
     /// </remarks>
     /// <typeparam name="TEntity">The entity type, mapped in the session's factory.</typeparam>
     /// <returns>The typed query, not executed yet.</returns>
