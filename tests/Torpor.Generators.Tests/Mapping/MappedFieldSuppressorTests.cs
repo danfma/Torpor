@@ -68,29 +68,45 @@ public sealed class MappedFieldSuppressorTests
     }
 
     /// <summary>
-    /// The IDE's own analyzers, enforced as errors: IDE0044 on a field never written, IDE0051 on a
-    /// field never used, IDE0052 and CS0414 on a field written but never read.
+    /// The IDE's own analyzers and the compiler, enforced as errors: IDE0044 and CS0649 on a field never
+    /// written, IDE0051 and CS0169 on a field never used, IDE0052 and CS0414 on a field written but
+    /// never read; each with the fields declared apart, and together in one declaration.
     /// </summary>
     [Test]
-    [Arguments("IDE0044", "")]
-    [Arguments("IDE0051", "Unused")]
-    [Arguments("IDE0052", "Written")]
-    [Arguments("CS0414", "Written")]
-    public async Task CodeStyleAnalyzersOnlySuppressMappedFields(string id, string use)
+    [MethodDataSource(nameof(FieldUseCases))]
+    public async Task FieldUseDiagnosticsOnlySuppressMappedFields(
+        string id,
+        string use,
+        bool declaredTogether
+    )
     {
         var domain = use switch
         {
-            "Unused" => Domain
-                .Replace("public int Value => _mapped;", "")
-                .Replace("public int Unmapped => _unmapped;", ""),
-            "Written" => Domain
-                .Replace("public int Value => _mapped;", "public void Reset() => _mapped = 1;")
-                .Replace(
-                    "public int Unmapped => _unmapped;",
-                    "public void Clear() => _unmapped = 1;"
+            "Unused" => Changed(
+                Changed(Domain, "public int Value => _mapped;", ""),
+                "public int Unmapped => _unmapped;",
+                ""
+            ),
+            "Written" => Changed(
+                Changed(
+                    Domain,
+                    "public int Value => _mapped;",
+                    "public void Reset() => _mapped = 1;"
                 ),
+                "public int Unmapped => _unmapped;",
+                "public void Clear() => _unmapped = 1;"
+            ),
             _ => Domain,
         };
+
+        if (declaredTogether)
+        {
+            domain = Changed(
+                Changed(domain, "private int _mapped;", "private int _mapped, _unmapped;"),
+                "private int _unmapped;",
+                ""
+            );
+        }
 
         var diagnostics = await Analyze(domain, Mapping);
 
@@ -100,6 +116,25 @@ public sealed class MappedFieldSuppressorTests
         await Assert
             .That(On(diagnostics, id, "_unmapped").Severity)
             .IsEqualTo(DiagnosticSeverity.Error);
+    }
+
+    public static IEnumerable<(string Id, string Use, bool DeclaredTogether)> FieldUseCases()
+    {
+        (string Id, string Use)[] cases =
+        [
+            ("IDE0044", ""),
+            ("CS0649", ""),
+            ("IDE0051", "Unused"),
+            ("CS0169", "Unused"),
+            ("IDE0052", "Written"),
+            ("CS0414", "Written"),
+        ];
+
+        foreach (var (id, use) in cases)
+        {
+            yield return (id, use, false);
+            yield return (id, use, true);
+        }
     }
 
     [Test]
@@ -441,15 +476,91 @@ public sealed class MappedFieldSuppressorTests
     }
 
     [Test]
-    public async Task AReferenceFieldWithoutAnAcceptedReferenceTypeIsNotSuppressed()
+    public async Task AMappingRefusedForAMissingReferenceTypeSuppressesNothing()
     {
         var diagnostics = await Analyze(
             [ReferenceDomain, ShopKernel.Source, ReferenceMappings],
-            out _
+            out var generator
         );
 
+        // TORP0068 rejects the whole mapping at resolution: no accessor uses any of its fields.
+        await Assert.That(generator.Select(diagnostic => diagnostic.Id)).Contains("TORP0068");
         await Assert.That(On(diagnostics, "CS0649", "_referrer").IsSuppressed).IsFalse();
-        await Assert.That(On(diagnostics, "CS0649", "_customerId").IsSuppressed).IsTrue();
+        await Assert.That(On(diagnostics, "CS0649", "_customerId").IsSuppressed).IsFalse();
+        await Assert.That(On(diagnostics, "CS0649", "_id", "Order").IsSuppressed).IsFalse();
+        await Assert.That(On(diagnostics, "CS0649", "_id", "Customer").IsSuppressed).IsTrue();
+    }
+
+    /// <summary>TORP0028: the resolution, not the reader, rejects a reference to an entity no mapping maps.</summary>
+    [Test]
+    public async Task AReferenceToAnUnmappedTargetSuppressesNothing()
+    {
+        const string mappings = """
+            using System;
+            using Shop;
+            using Torpor.Mapping;
+
+            namespace Shop.Persistence;
+
+            public sealed class OrderMapping : ClassMapping<Order>
+            {
+                public OrderMapping()
+                {
+                    Table("orders");
+                    Id<Guid>("_id");
+                    ManyToOne<Customer?, CustomerId>("_customerId").KeyOnly();
+                }
+            }
+            """;
+
+        var diagnostics = await Analyze(
+            [ReferenceDomain, ShopKernel.Source, ShopKernel.Declaration, mappings],
+            out var generator
+        );
+
+        await Assert.That(generator.Select(diagnostic => diagnostic.Id)).Contains("TORP0028");
+        await Assert.That(On(diagnostics, "CS0649", "_customerId").IsSuppressed).IsFalse();
+        await Assert.That(On(diagnostics, "IDE0044", "_id", "Order").IsSuppressed).IsFalse();
+    }
+
+    /// <summary>A reference to a target the reader rejected is rejected quietly at resolution.</summary>
+    [Test]
+    public async Task AReferenceToARejectedTargetSuppressesNothing()
+    {
+        var mappings = Changed(ReferenceMappings, "Table(\"customers\");", "");
+
+        var diagnostics = await Analyze(
+            [ReferenceDomain, ShopKernel.Source, ShopKernel.Declaration, mappings],
+            out var generator
+        );
+
+        await Assert.That(generator.Select(diagnostic => diagnostic.Id)).Contains("TORP0004");
+        await Assert.That(generator.Select(diagnostic => diagnostic.Id)).DoesNotContain("TORP0028");
+
+        await Assert
+            .That(
+                diagnostics
+                    .Where(diagnostic => diagnostic.Id is "CS0649" or "IDE0044")
+                    .All(diagnostic => !diagnostic.IsSuppressed)
+            )
+            .IsTrue();
+    }
+
+    /// <summary>
+    /// TORP0012: a hand-written type takes a generated type's name, so the generator refuses the
+    /// mapping; Torpor's own generated types, which exist after generation, are no such conflict.
+    /// </summary>
+    [Test]
+    public async Task AMappingRefusedForAGeneratedTypeConflictSuppressesNothing()
+    {
+        var diagnostics = await Analyze(
+            [Domain, Mapping, "internal sealed class LedgerSnapshot { }"],
+            out var generator
+        );
+
+        await Assert.That(generator.Select(diagnostic => diagnostic.Id)).Contains("TORP0012");
+        await Assert.That(On(diagnostics, "CS0649", "_mapped").IsSuppressed).IsFalse();
+        await Assert.That(On(diagnostics, "CS0649", "_id").IsSuppressed).IsFalse();
     }
 
     /// <summary>Storage modifiers (ADR-0021, ADR-0027) leave the field mapped, a modifier after <c>AsJsonb</c> included.</summary>
@@ -524,22 +635,6 @@ public sealed class MappedFieldSuppressorTests
         await Assert.That(On(diagnostics, "IDE0044", "_preferences").IsSuppressed).IsTrue();
         await Assert.That(On(diagnostics, "CS0649", "_draft").IsSuppressed).IsTrue();
         await Assert.That(Unsuppressed(diagnostics)).IsEmpty();
-    }
-
-    [Test]
-    public async Task MultipleVariablesDoNotHideAnUnmappedSibling()
-    {
-        var domain = Domain.Replace(
-            "private int _mapped;\n    private int _unmapped;",
-            "private int _mapped, _unmapped;"
-        );
-
-        var diagnostics = await Analyze(domain, Mapping);
-
-        await Assert.That(On(diagnostics, "CS0649", "_mapped").IsSuppressed).IsTrue();
-        await Assert.That(On(diagnostics, "IDE0044", "_mapped").IsSuppressed).IsTrue();
-        await Assert.That(On(diagnostics, "CS0649", "_unmapped").IsSuppressed).IsFalse();
-        await Assert.That(On(diagnostics, "IDE0044", "_unmapped").IsSuppressed).IsFalse();
     }
 
     /// <summary>A mapping nested in a type is refused (TORP0010): no accessor uses its fields.</summary>
@@ -762,6 +857,28 @@ public sealed class MappedFieldSuppressorTests
         }
     }
 #pragma warning restore RS1001, RS2008
+
+    /// <summary>The source with one exact edit; throws when the text to replace is not there.</summary>
+    private static string Changed(string source, string old, string replacement) =>
+        source.Contains(old, System.StringComparison.Ordinal)
+            ? source.Replace(old, replacement, System.StringComparison.Ordinal)
+            : throw new System.ArgumentException($"'{old}' is not in the source.", nameof(old));
+
+    private static Diagnostic On(
+        IEnumerable<Diagnostic> diagnostics,
+        string id,
+        string field,
+        string type
+    ) =>
+        diagnostics.Single(diagnostic =>
+            diagnostic.Id == id
+            && FieldName(diagnostic) == field
+            && diagnostic
+                .Location.SourceTree!.GetRoot()
+                .FindNode(diagnostic.Location.SourceSpan)
+                .FirstAncestorOrSelf<Microsoft.CodeAnalysis.CSharp.Syntax.TypeDeclarationSyntax>()
+                ?.Identifier.ValueText == type
+        );
 
     private static Diagnostic On(IEnumerable<Diagnostic> diagnostics, string id, string field) =>
         diagnostics.Single(diagnostic => diagnostic.Id == id && FieldName(diagnostic) == field);

@@ -10,9 +10,9 @@ internal enum ReadPurpose
     Generation,
 
     /// <summary>
-    /// The read of <see cref="MappedFieldSuppressor"/>, after the generators have run: the generated
-    /// types exist then, so they are no conflict, and the reader records the domain fields the
-    /// mapping's accessors use. It reports nothing.
+    /// The read of the field-use suppressor (<c>MappedFieldSuppressor</c>), after the generators have
+    /// run: the same checks, except that the generator's own output, which exists then, is no type
+    /// conflict (TORP0012); the reader also records the domain fields the mapping's accessors use.
     /// </summary>
     FieldUse,
 }

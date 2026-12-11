@@ -30,7 +30,10 @@ internal sealed class ReferenceMemberWriter(
             $"The key-only member '{member.FieldName}' has no reference states."
         );
 
-    /// <summary>The type of the field of a key-only member: the key, nullable when the target is.</summary>
+    /// <summary>
+    /// The type of the field of a key-only member: the key, nullable when the target is. The field-use
+    /// read of <c>MappedFieldSuppressor</c> expects the same type (<c>MappingReader.ReferenceFieldType</c>).
+    /// </summary>
     private string KeyFieldType => Reference.IsNullable ? member.FieldType : Reference.IdType;
 
     private MappedColumn Column => member.Columns[0];

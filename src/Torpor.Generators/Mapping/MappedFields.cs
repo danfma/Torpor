@@ -6,6 +6,7 @@ using System.Threading;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Torpor.Generators.Mapping.Reading;
+using Torpor.Generators.Pipeline;
 
 namespace Torpor.Generators.Mapping;
 
@@ -16,9 +17,13 @@ namespace Torpor.Generators.Mapping;
 /// </summary>
 internal static class MappedFields
 {
+    private const string ClassMappingMetadataName = "Torpor.Mapping.ClassMapping`1";
+
     /// <summary>
     /// Reads every mapping of <paramref name="compilation"/> the way the generator does, finding the
-    /// candidates with the pipeline's own syntactic filter among the top-level classes of each tree.
+    /// candidates with the pipeline's own syntactic filter among the top-level classes of each tree,
+    /// then resolves their references against each other as the pipeline does: a mapping that either
+    /// step refuses generates nothing, so it uses no field.
     /// </summary>
     /// <param name="compilation">The compilation, generated trees included.</param>
     /// <param name="modelOf">The semantic model of a tree, from the host's cache.</param>
@@ -29,7 +34,61 @@ internal static class MappedFields
         CancellationToken cancellation
     )
     {
+        // A compilation that does not reference the mapping DSL has no mapping to look for.
+        if (compilation.GetTypeByMetadataName(ClassMappingMetadataName) is null)
+        {
+            return ImmutableHashSet<IFieldSymbol>.Empty;
+        }
+
+        var reads = Read(compilation, modelOf, cancellation);
+
+        if (reads.Count == 0)
+        {
+            return ImmutableHashSet<IFieldSymbol>.Empty;
+        }
+
+        // The same inputs as MappingPipeline.Register gives the resolution.
+        var entities = new MappedEntities(
+            EquatableArray.From(
+                reads
+                    .Where(read => read.Result.Map is not null)
+                    .Select(read => read.Result.Map!.AsTarget)
+            ),
+            EquatableArray.From(
+                reads
+                    .Where(read => read.Result.Map is null)
+                    .Select(read => read.Result.EntityIdentity)
+            )
+        );
+
+        var referenceType = ReferenceTypes.Find(compilation) with
+        {
+            Problem = null,
+            Declaration = null,
+        };
+
         var fields = ImmutableHashSet.CreateBuilder<IFieldSymbol>(SymbolEqualityComparer.Default);
+
+        foreach (var read in reads)
+        {
+            cancellation.ThrowIfCancellationRequested();
+
+            if (ReferenceResolver.Resolve(read.Result, entities, referenceType).Map is not null)
+            {
+                fields.UnionWith(read.Fields);
+            }
+        }
+
+        return fields.ToImmutable();
+    }
+
+    private static List<MappingFieldUse> Read(
+        Compilation compilation,
+        Func<SyntaxTree, SemanticModel> modelOf,
+        CancellationToken cancellation
+    )
+    {
+        var reads = new List<MappingFieldUse>();
         var referenceType = default(INamedTypeSymbol);
         var referenceTypeRead = false;
 
@@ -49,13 +108,17 @@ internal static class MappedFields
 
                 model ??= modelOf(tree);
 
-                fields.UnionWith(
-                    MappingReader.ReadFieldUse(model, declaration, referenceType, cancellation)
-                );
+                if (
+                    MappingReader.ReadFieldUse(model, declaration, referenceType, cancellation) is
+                    { } read
+                )
+                {
+                    reads.Add(read);
+                }
             }
         }
 
-        return fields.ToImmutable();
+        return reads;
     }
 
     /// <summary>

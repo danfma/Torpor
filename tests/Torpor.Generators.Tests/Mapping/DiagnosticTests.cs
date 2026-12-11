@@ -632,6 +632,61 @@ public sealed class DiagnosticTests
         await Assert.That(run.GeneratedTrees).IsEmpty();
     }
 
+    /// <summary>
+    /// An omitted type argument in an argument of the chain, such as C# 14's <c>nameof(List&lt;&gt;)</c>,
+    /// is not the call's own: the mapping is read and generated.
+    /// </summary>
+    [Test]
+    public async Task AcceptsAnOmittedTypeArgumentInsideAnArgumentOfTheChain()
+    {
+        const string domain = """
+            public sealed class Ledger
+            {
+                private int _id;
+                private System.Collections.Generic.IList<Child> _children =
+                    new System.Collections.Generic.List<Child>();
+            }
+            public sealed class Child { private int _id; }
+            """;
+
+        const string mapping = """
+            using System.Collections.Generic;
+            using Torpor.Mapping;
+            public sealed class LedgerMapping : ClassMapping<Ledger>
+            {
+                public LedgerMapping()
+                {
+                    Table("ledgers");
+                    Id<int>("_id");
+                    OneToMany<Child>("_children").Key(nameof(List<>)).Cascade(Cascade.All | Cascade.DeleteOrphans);
+                }
+            }
+            public sealed class ChildMapping : ClassMapping<Child>
+            {
+                public ChildMapping() { Table("children"); Id<int>("_id"); }
+            }
+            """;
+
+        var preview = new Microsoft.CodeAnalysis.CSharp.CSharpParseOptions(
+            Microsoft.CodeAnalysis.CSharp.LanguageVersion.Preview
+        );
+
+        var compilation = GeneratorHarness.CompilationWithDomainSources();
+        compilation = compilation.AddSyntaxTrees(
+            Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText(domain, preview, "Source0.cs"),
+            Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText(mapping, preview, "Source1.cs")
+        );
+
+        await Assert
+            .That(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error))
+            .IsEmpty();
+
+        var run = GeneratorHarness.Driver().RunGenerators(compilation).GetRunResult();
+
+        await Assert.That(run.Diagnostics).IsEmpty();
+        await Assert.That(run.GeneratedTrees).IsNotEmpty();
+    }
+
     [Test]
     [Arguments("OrderPersistence")]
     [Arguments("OrderSnapshot")]
