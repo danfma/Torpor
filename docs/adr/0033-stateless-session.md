@@ -1,11 +1,10 @@
 # ADR-0033: A stateless session for bulk work
 
-- **Status:** Proposed (design only; nothing is implemented). Every decision below is the
-  designer's recommended default. The owner decided open questions 11 to 15 on 2026-12-11 (the
-  recommended default of each) and confirmed two defaults that had no question of their own:
-  `Insert` admits the tenant with `AcceptUnset` only (Decision 2) and `Update` of an entity mapped
-  `Mutable(false)` is refused (Decision 2, item 8). Questions 1 to 10 are still open (see *Open
-  questions for the owner*).
+- **Status:** Proposed (design decided; nothing is implemented). Every decision below is the
+  designer's recommended default. On 2026-12-11 the owner decided every open question, 1 to 15,
+  with the recommended default of each (see *Open questions for the owner*), and confirmed two
+  defaults that had no question of their own: `Insert` admits the tenant with `AcceptUnset` only
+  (Decision 2) and `Update` of an entity mapped `Mutable(false)` is refused (Decision 2, item 8).
 - **Date:** 2026-12-11
 - **Issue:** [#89](https://github.com/danfma/torpor/issues/89) (milestone MVP 2, "Session
   usability").
@@ -76,7 +75,7 @@ identity map, because a read-only entity is still part of a unit of work. Specif
 asks for NHibernate's other answer, `IStatelessSession`: a session **without a unit of work**. No
 identity map, no snapshot, no dirty check, no cascade, no events. `Insert`, `Update` and `Delete`
 each run their statement immediately; `Get` and queries return entities the session does not
-track, whose lazy associations are not loaded. It leaves three questions open for this ADR:
+track, whose lazy associations are not loaded. It leaves three questions for this ADR to answer:
 
 - the API shape (a separate `IStatelessSession` from `SessionFactory`, as in NHibernate);
 - whether explicit batching is offered on top of immediate execution;
@@ -317,7 +316,7 @@ inside one).
 8. An entity mapped `Mutable(false)` (ADR-0032, Decision 7, read from `EntityShape.IsMutable`)
    cannot be updated: `InvalidOperationException` naming the entity, before any SQL, since its
    generated `BindUpdate` throws (confirmed by the owner on 2026-12-11). `Insert` and `Delete` of
-   it follow ADR-0032's open question 3.
+   it are allowed (ADR-0032, question 3, decided by the owner on 2026-12-11).
 
 **`Delete(entity)`**
 
@@ -339,7 +338,8 @@ naming the child and the owner's collection, before any SQL. Inserting the row w
 either fail on a `NOT NULL` column or write an orphan that no owner loads. `Update` and `Delete` of
 such a child are allowed: neither writes the owner key column (`EntityStatementSyntax.Update` sets
 mapped columns only; the delete is by the child's key). An overload that names the owner,
-`Insert(child, owner, association)`, would make the insert possible (open question 5).
+`Insert(child, owner, association)`, would make the insert possible; it is not offered (question 5,
+decided).
 
 **Rejected: an `Update` of the changed columns only**, from a snapshot the stateless session would
 capture at `Get`. It is exactly the state this session exists not to keep, and an instance the job
@@ -431,8 +431,8 @@ returns, and nothing is pending afterwards.
   instance as it was; the outcome rules of Decision 3 apply to the call as a whole.
 - **One batch per call.** The flush sends all its writes in one `DbBatch` today (`WriteExecution.Fill`
   has no chunk size), and Npgsql takes thousands of statements in one batch. A chunk size (a
-  parameter, or Hibernate's JDBC batch size) is open question 2; chunks would need the implicit
-  transaction outside a user's transaction to stay all-or-nothing.
+  parameter, or Hibernate's JDBC batch size) is not offered (question 2, decided); chunks would
+  need the implicit transaction outside a user's transaction to stay all-or-nothing.
 - **An empty collection** does nothing and opens no connection. A `null` element throws
   `ArgumentException` before anything is prepared. The same instance twice is not detected: two
   inserts fail on the key, two updates of a versioned entity fail stale, and the call is undone.
@@ -500,7 +500,7 @@ so the cost is not new, but the flush should not take it on unmeasured. The alte
 class-level type parameter, `WriteExecution<TWrites>`, with one set of singleton executions per
 cursor type (two today), from which `WriteExecutionFactory` picks: ordinary virtual calls, at the
 cost of a second set of instances. Slice 1 compares both on `*InsertMany*`, `*UpdateMany*` and
-`*LoadModifyFlush*`; the shape is open question 13.
+`*LoadModifyFlush*`; the shape was question 13, decided with this fallback.
 
 **Alternative: the stateless source as a member of the full tracker** (an earlier draft): it has
 `TPersistence` in scope, but reaching it through `EntityTrackers.For` builds the entry table, the
@@ -617,13 +617,13 @@ of the root's own type (an employee and its manager), **may give two instances o
 fetch has its own resolution, and the root rows are not in any. That is the data aliasing above,
 within a call. A per-call map owned by the call's fetch run (`FetchingQueryRun`), keyed by type and
 identifier and shared by every reference fetch and the root rows, would remove it at the cost of a
-map per call; it is open question 12.
+map per call; it is not taken (question 12, decided).
 
 `Fetch` of a **collection** is refused by `Fetch` itself, with `InvalidOperationException`, for the
 first version: the collection fetch fills bags of the session's loaders and stitches children
 through tracked owners (`CollectionFetch<TChild>`, `ICollectionSource.FetchChildren`), and a filled
 bag in an entity whose collection changes are never written invites the wrong expectation. Allowing
-it (a filled detached bag) is open question 4.
+it (a filled detached bag) is not done in the first version (question 4, decided).
 
 **Native SQL.** `CreateSQLQuery(...).AddEntity<T>()` hydrates untracked; an `AddEntity(EntityRefresh)`
 value is accepted and has no effect, since no tracked instance exists to refresh. Projections,
@@ -642,8 +642,8 @@ paging), or `Skip`/`Take`. Streaming (an `IAsyncEnumerable<TEntity>` result, NHi
 `IQuery.Enumerable`, Hibernate's `ScrollableResults` and `getResultStream`) suits a stateless
 session better than `ISession`, since nothing is staged or published, but the statement guard
 refuses every other call of the session while a reader is open (ADR-0006, Decision 11), so a job
-could not write through the same session while it streams. Whether the first version offers it is
-open question 11.
+could not write through the same session while it streams. The first version does not offer it
+(question 11, decided).
 
 **Tenancy.** Reads verify each row's tenant before its key (`VerifyRow`) and every generated read
 binds the tenant predicate (ADR-0013, Decision 5); a row of another tenant read by native SQL
@@ -688,7 +688,7 @@ route. `DefaultFlushMode` does not apply. The scope disposes it.
 **Alternative: no registration.** A job resolves `SessionFactory` and opens a stateless session
 itself, owning its disposal, as `AddTorpor`'s remarks already advise for global sessions. It keeps
 the container's surface minimal, but every tenant-aware job then repeats the scope's tenant
-resolution by hand (open question 6).
+resolution by hand (question 6, decided: the scoped registration).
 
 ## Decision 7: `SessionContext` and `[Sql]`
 
@@ -698,7 +698,8 @@ entities, its `Flush` and transactions are the unit of work's. None of that maps
 session without a second generated surface (a stateless repository with `Insert`, `Update`,
 `Delete`, and queries that return untracked entities). A stateless job uses the session directly.
 Whether the generator should emit a stateless context, from the same `[Aggregate]` list or a new
-attribute, is open question 7; TORP0140 to TORP0144 are held for its diagnostics.
+attribute, was question 7, decided: not in the first version; TORP0140 to TORP0144 stay held for
+its diagnostics.
 
 ## Decision 8: observability
 
@@ -712,7 +713,7 @@ attribute, is open question 7; TORP0140 to TORP0144 are held for its diagnostics
 - **`torpor.stale_object.failures`** counts a stateless stale write like any other, tagged with
   its entity type.
 - Whether activities and log events should say which kind of session sent them
-  (`torpor.session.kind = stateless`) is open question 8. Not recommended for the first version:
+  (`torpor.session.kind = stateless`) was question 8, decided: not in the first version, since
   the session id already distinguishes sessions, and the tag would cost a lookup on every statement.
 
 ## Decision 9: diagnostics and runtime errors
@@ -798,27 +799,37 @@ where there is one):
 
 1. **API shape**: a separate `IStatelessSession` with no shared base (recommended, NHibernate's
    shape), or a shared read-only base interface for `Get`, `Query` and `CreateSQLQuery`?
+   **Decided** by the owner on 2026-12-11: the recommended default.
 2. **Batching**: explicit `InsertMultiple`, `UpdateMultiple`, `DeleteMultiple` sending one batch
    per call (recommended), the same with a chunk size, NHibernate's deferred `SetBatchSize`, or no
    batching in the first version?
+   **Decided** by the owner on 2026-12-11: the recommended default.
 3. **Collections of a stateless read**: a detached bag that throws `LazyInitializationException` on
    first read (recommended), or an empty bag?
+   **Decided** by the owner on 2026-12-11: the recommended default.
 4. **Collection fetch**: refused by `Fetch` (recommended for the first version), or allowed,
    filling a detached bag that never loads again and whose changes are never written?
+   **Decided** by the owner on 2026-12-11: the recommended default.
 5. **Key-owning children**: refuse their `Insert` (recommended), or add
    `Insert(child, owner, association)` that binds the owner's key from an owner the caller names?
+   **Decided** by the owner on 2026-12-11: the recommended default.
 6. **Hosting**: register `IStatelessSession` as scoped next to `ISession`, with one tenant per
    scope (recommended), or register nothing and let jobs open it from `SessionFactory`?
+   **Decided** by the owner on 2026-12-11: the recommended default.
 7. **Contexts**: no stateless `SessionContext` and no stateless `[Sql]` in the first version
    (recommended), or a generated stateless context from the same `[Aggregate]` list (TORP0140 to
    TORP0144 held for it)?
+   **Decided** by the owner on 2026-12-11: the recommended default.
 8. **Observability**: no session-kind tag (recommended), or `torpor.session.kind` on statement
    activities and log events?
+   **Decided** by the owner on 2026-12-11: the recommended default.
 9. **Rollback**: a stateless session stays `Open` after an explicit rollback (recommended), or is
    faulted like `ISession`, so a job cannot go on with instances whose versions the rollback undid?
+   **Decided** by the owner on 2026-12-11: the recommended default.
 10. **A stateless fetch of one association**: none in the first version (recommended: `Get` of the
     key, or a criteria with `Fetch`), or Hibernate 6's `StatelessSession.fetch(association)`
     (**to verify**) as `Initialize(owner, association)` on `IStatelessSession`, for references only?
+    **Decided** by the owner on 2026-12-11: the recommended default.
 11. **Streaming reads**: paging only in the first version (recommended: `Take` with keyset or
     `Skip`), or an `IAsyncEnumerable<TEntity>` result on a stateless criteria and native query,
     NHibernate's `Enumerable` and Hibernate's scroll, during which the session refuses every other

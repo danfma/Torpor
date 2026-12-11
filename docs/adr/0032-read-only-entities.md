@@ -1,9 +1,9 @@
 # ADR-0032: Read-only queries and read-only entities
 
-- **Status:** Proposed (design only; nothing is implemented). Every decision below is the
-  designer's recommended default. The owner decided open questions 10 to 13 on 2026-12-11 (the
-  recommended default of each); questions 1 to 9 are still open (see *Open questions for the
-  owner*).
+- **Status:** Proposed (design decided; nothing is implemented). Every decision below is the
+  designer's recommended default. On 2026-12-11 the owner decided every open question, 1 to 13,
+  with the recommended default of each (see *Open questions for the owner*). NHibernate's behaviour
+  is pinned by the reference tests at `0eb28fd` (see *Evidence*).
 - **Date:** 2026-12-11
 - **Issue:** [#88](https://github.com/danfma/torpor/issues/88) (milestone "MVP 2 — Session
   usability").
@@ -31,9 +31,13 @@
   and `docs/benchmarks/0015-read-path-allocations.md`; issue #88's text (specification §8 has no
   read-only item; its item 5 is the stateless session of ADR-0033); the guide
   (`docs/guide/sessions.md`, `queries.md`).
-  NHibernate's behaviour quoted below is from its documentation and Hibernate's (the read-only
-  chapter, "Read-only entities"); each item marked **to pin** is asserted by a reference test
-  against NHibernate 5.7.1 in slice 1 before the deviation it supports is built.
+  NHibernate's behaviour quoted below is pinned by the reference tests against NHibernate 5.7.1 in
+  `tests/Torpor.Reference.NHibernate/ReadOnly/` at `0eb28fd` (branch `ro`): `ReadOnlyQueries`,
+  `DefaultReadOnlySessions`, `InstanceReadOnlyMode`, `ReadOnlyIdentity`, `ReadOnlyFetches`,
+  `ReadOnlyCollections`, `ReadOnlyDeletes`, `ReadOnlyLocks` and `ImmutableEntities` (the native
+  queries through `ReadOnlyParcelQueries`); each claim names the test class that pins it, and the
+  method where one test does. What no test pins is from NHibernate's and Hibernate's documentation
+  (the read-only chapter, "Read-only entities").
 
 ## Context
 
@@ -71,11 +75,14 @@ NHibernate offers it at three levels:
   follows): an immutable entity is always read-only.
 
 NHibernate discards a read-only entity's loaded state (`EntityEntry.SetReadOnly` drops it) and
-captures it again from the instance when the entity becomes modifiable. It does not dirty-check
-or update a read-only entity's properties or references, but it still dirty-checks and writes its
-collections (and increments its version for them), allows `Delete`, and keeps one instance per
-identifier: a read-only query that meets a modifiable instance returns it unchanged, and vice
-versa.
+captures it again from the instance when the entity becomes modifiable (`InstanceReadOnlyMode`).
+It does not dirty-check or update a read-only entity's properties or references
+(`ReadOnlyQueries`), but it still dirty-checks and writes its collections, and for them increments
+its version in the database with a version-only `UPDATE` that writes none of the entity's own
+changes, while the instance keeps the version it was read with (`ReadOnlyCollections`). It allows
+`Delete` (`ReadOnlyDeletes`), refuses `Lock` with `Force` or `Upgrade` as if the instance were
+deleted (`ReadOnlyLocks`), and keeps one instance per identifier: a read-only query that meets a
+modifiable instance returns it unchanged, and vice versa (`ReadOnlyIdentity`).
 
 The issue asks for the query-level flag on criteria, native SQL and `[Sql]` and the mapping flag:
 no snapshot captured, never dirty-checked, never written, proved by an allocation test and a cloud
@@ -94,7 +101,7 @@ void SetReadOnly<TEntity>(TEntity entity, bool readOnly) where TEntity : class;
 // ICriteria<TEntity>
 ICriteria<TEntity> SetReadOnly(bool readOnly);
 
-// ISQLQuery (the untyped query CreateSQLQuery returns; recommended placement, open question 10)
+// ISQLQuery (the untyped query CreateSQLQuery returns; the placement decided in question 10)
 ISQLQuery SetReadOnly(bool readOnly);
 
 // Torpor.Contexts.SqlAttribute
@@ -106,41 +113,52 @@ protected void Mutable(bool mutable);
 
 - **`DefaultReadOnly`** (default `false`) is the mode of every load that does not say otherwise:
   `Get`, criteria, native `AddEntity`, `[Sql]` and signature queries, fetches, lazy and batched
-  collection loads, `Initialize`. Changing it changes no entity already tracked (NHibernate). It
+  collection loads, `Initialize`. Changing it changes no entity already tracked (NHibernate,
+  `DefaultReadOnlySessions.ChangingTheDefaultLeavesTheEntitiesAlreadyLoadedInTheirMode`). It
   can change at any time, like `FlushMode`; reading it never throws, setting it on a disposed or
   discarded session does.
 - **`SetReadOnly(bool)` on a query** overrides the default for the entities that query loads, in
-  both directions: `SetReadOnly(false)` loads writable entities in a `DefaultReadOnly` session. A
-  criteria stays immutable: the call returns a new criteria, the last call wins, and `Count`
-  ignores it.
+  both directions: `SetReadOnly(false)` loads writable entities in a `DefaultReadOnly` session
+  (NHibernate,
+  `DefaultReadOnlySessions.UnderDefaultReadOnlyACriteriaThatSetsReadOnlyFalseLoadsAWritableEntity`
+  and its native twin, `…ANativeQueryThatSetsReadOnlyFalseLoadsAWritableEntity`). A criteria stays
+  immutable: the call returns a new criteria, the last call wins, and `Count` ignores it.
 - **On a native query it is a modifier of the untyped `ISQLQuery`**, called before the call that
   says what the rows are: `CreateSQLQuery($"...").SetReadOnly(true).AddEntity<Order>()`. Today
   `ISQLQuery` has no modifier at all (its holes are bound by the handler; it has `AddEntity`,
   `SetResultTransformer`, `List<T>`, `UniqueResult<T>` and `ExecuteUpdate`), and the typed
   `ISQLQuery<TResult>` has only `List` and `UniqueResult` (`ISQLQueryOfTResult.cs:38-86`), so this
-  is the first modifier of either. The untyped query is NHibernate's placement (`IQuery.SetReadOnly`)
-  and the one place where the flag can apply to entities only: the query remembers it and returns
-  itself, `AddEntity` reads it, and `SetResultTransformer`, `List<T>`, `UniqueResult<T>` and
-  `ExecuteUpdate` ignore it, since they track nothing (NHibernate: no effect on non-entities). It is
-  refused, like every other call, on a query already executed or consumed by `AddEntity` or
-  `SetResultTransformer`. Putting it on `ISQLQuery<TResult>` instead would make it a member of the
-  projection query too, where it can only be a no-op. The alternative is a typed entity query,
+  is the first modifier of either. The untyped query is the one place where the flag can apply to
+  entities only: the query remembers it and returns itself, `AddEntity` reads it, and
+  `SetResultTransformer`, `List<T>`, `UniqueResult<T>` and `ExecuteUpdate` ignore it, since they
+  track nothing (NHibernate: no effect on non-entities). It is refused, like every other call, on a
+  query already executed or consumed by `AddEntity` or `SetResultTransformer`. Putting it on
+  `ISQLQuery<TResult>` instead would make it a member of the projection query too, where it can
+  only be a no-op. The order is Torpor's, not NHibernate's: NHibernate's `IQuery.SetReadOnly`
+  returns `IQuery`, not `ISQLQuery`, so NHibernate calls it after `AddEntity`
+  (`ReadOnlyParcelQueries.ByNativeSql`), while Torpor's `AddEntity` consumes the untyped query, so
+  the flag comes before it. The alternative was a typed entity query,
   `ISQLEntityQuery<TEntity> : ISQLQuery<TEntity>`, returned by `AddEntity` and carrying
-  `SetReadOnly` (open question 10).
+  `SetReadOnly` (question 10, decided: the untyped query).
 - **`[Sql(..., ReadOnly = true)]`** makes the generated call `.SetReadOnly(true)`, emitted before
   the `.AddEntity<T>(...)` that `SqlQueryEmitter` writes for an entity result
   (`src/Torpor.Generators/Contexts/Queries/Sql/SqlQueryEmitter.cs:103`). `ReadOnly`
   absent (or `false`) means "the session's default", not "writable": an attribute property cannot
-  carry three states (open question 4). `ReadOnly = true` on a method that returns no entity is
-  refused at build time (Decision 8).
+  carry three states (question 4, decided: the `bool`). `ReadOnly = true` on a method that returns
+  no entity is refused at build time (Decision 8).
 - **Signature queries** (ADR-0023's bodiless partial methods) follow `DefaultReadOnly` and get no
-  flag of their own in this ADR (open question 5).
+  flag of their own in this ADR (question 5, decided).
 - **`Get`** gets no read-only overload: a session in `DefaultReadOnly` mode reads read-only, and
   `SetReadOnly(entity, true)` turns a writable instance read-only after the fact.
 - **`IsReadOnly` and `SetReadOnly(entity, …)`** take an instance the session tracks; an untracked
   instance (never seen, or deleted by a flush) throws `InvalidOperationException` (NHibernate
-  throws `TransientObjectException`; Torpor has no such type). An instance marked for deletion
-  answers and accepts the call: its mode returns with it if the delete is cancelled.
+  throws `TransientObjectException`,
+  `InstanceReadOnlyMode.IsReadOnlyOfAnInstanceTheSessionDoesNotHoldThrowsTransientObjectException`;
+  Torpor has no such type). An instance marked for deletion answers and accepts the call: its mode
+  returns with it if the delete is cancelled. NHibernate refuses both calls for such an instance
+  with `HibernateException` ("instance was not in a valid state",
+  `ReadOnlyDeletes.TheModeOfAReadOnlyInstanceMarkedForDeletionCannotBeReadOrSet`); Torpor answers
+  because the mode is kept with the entry while it is `Removed` (Decision 6), a deviation.
 - **`Mutable(false)`** is the mapping flag (Decision 7). NHibernate mapping-by-code's name is kept
   because the DSL follows mapping-by-code (`ClassMapping`, `ManyToOne`, `OneToMany`, `Component`);
   FluentNHibernate's `ReadOnly()` and Hibernate's `@Immutable` are the alternatives.
@@ -168,7 +186,8 @@ A read-only entry is a tracked entry with no snapshot:
    version-only update.
 3. **It is never updated.** A change made in memory to a read-only instance is **ignored without
    notice**: there is no snapshot to notice it with. This is the price of the feature and
-   NHibernate's behaviour; the guide must say it in one sentence where it introduces the flag.
+   NHibernate's behaviour (`ReadOnlyQueries.AChangeToAnEntityOfAReadOnlyCriteriaIsNotWritten`, and
+   `IsDirty()` answers `false`); the guide must say it in one sentence where it introduces the flag.
 4. **It stays in the identity map** with its identifier, standing (`Loaded`, `Removed`) and owner
    links, so `Get` returns it, a later query of its row returns it, its lazy collections load and
    `Delete` finds it. `Contains` (ADR-0031) answers for it as for any entry: `true` while it is
@@ -206,15 +225,15 @@ three things to that table:
   keep it right (a second `Forget` does nothing, as today). `Compact` moves only live entries, each
   with its flags, so it leaves the count as it is; `Clear` sets it to 0 with the other counts.
 - **The snapshot array is allocated lazily** (recommended): `_snapshots` stays empty (length 0)
-  until the first entry that needs a snapshot (a writable load, a promotion, an insert accepted by a
-  flush), and is then allocated at the table's capacity; `Resize` grows it only once it exists. Each
-  member that touches it today skips it while it is not allocated: `Forget`, `MarkLoaded` and
-  `ReplaceSnapshot` write a slot, `MoveEntry` copies one during `Compact`, and `ClearSlots` (the tail
-  of `Compact`, and `Clear`) clears a range, which on the empty array would throw. `Clear` keeps the
-  array once it exists, as it keeps the capacity of the others (ADR-0031, Decision 4), so a loop that
-  clears between pages reuses it. A type whose entries are all read-only never allocates it, which is
-  the memory saving the issue asks for (Decision 10). A type that mixes both modes pays for every
-  slot, as today.
+  until the first entry that needs a snapshot (a writable load, a promotion, an insert of a mutable
+  type accepted by a flush), and is then allocated at the table's capacity; `Resize` grows it only
+  once it exists. Each member that touches it today skips it while it is not allocated: `Forget`,
+  `MarkLoaded` and `ReplaceSnapshot` write a slot, `MoveEntry` copies one during `Compact`, and
+  `ClearSlots` (the tail of `Compact`, and `Clear`) clears a range, which on the empty array would
+  throw. `Clear` keeps the array once it exists, as it keeps the capacity of the others (ADR-0031,
+  Decision 4), so a loop that clears between pages reuses it. A type whose entries are all read-only
+  never allocates it, which is the memory saving the issue asks for (Decision 10). A type that mixes
+  both modes pays for every slot, as today.
 
 **Rejected: separate tables for read-only entries** (a second set of parallel arrays without a
 snapshot, with the identity map encoding which table holds an index). It would save the slot in a
@@ -273,28 +292,45 @@ entities. The six tracker paths stay at two modes, and a stateless session never
 `Initialize` and through batch loading, exactly as a writable entity's; its references are
 initialized by `Initialize` (ADR-0022). Read-only restricts writing, not reading.
 
-**What a load through a read-only entity loads** — recommended **R1, NHibernate's rule: the mode
-belongs to the call, not to the graph.**
+**What a load through a read-only entity loads** — decided (question 2), **R1: the mode belongs to
+the call, not to the graph.** It is NHibernate's rule for collections, not for lazy references.
 
 - A read-only query, and its `Fetch` statements (ADR-0017), which are part of that call, load
-  read-only entities (**to pin**: NHibernate's read-only query with a fetch join).
+  read-only entities. NHibernate does the same for a fetch join
+  (`ReadOnlyFetches.AFetchJoinOfAReadOnlyCriteriaLoadsReadOnlyMembers`).
 - A lazy collection load, a batched load, `Initialize` and `Get(id, association)` are calls of
   their own and take `DefaultReadOnly` for the rows they add, whatever the mode of the owner that
   triggered them. The implicit ones (lazy, batched, `Initialize`, and the association that
-  `Get(id, association)` initializes) never promote an instance they meet (Decision 5).
+  `Get(id, association)` initializes) never promote an instance they meet (Decision 5). NHibernate
+  does the same for a lazy collection, in both directions
+  (`ReadOnlyFetches.ALazyCollectionOfAReadOnlyOwnerLoadsWritableMembersByDefault` and
+  `…ALazyCollectionOfAWritableOwnerLoadsReadOnlyMembersUnderDefaultReadOnly`).
+- **A lazy reference differs in NHibernate.** Its read-only query creates the proxy of each
+  reference it does not fetch, read-only like the query's rows, and the proxy stays read-only when
+  it is initialized later, even with `DefaultReadOnly` `false` (`ReadOnlyFetches`:
+  `ALazyReferenceOfAReadOnlyEntityIsAReadOnlyProxyThatStaysReadOnlyWhenInitialized`).
+  A Torpor reference that was not fetched holds only its key (`Unloaded<TId>`, ADR-0022), no
+  instance, so its target is first loaded by `Initialize`, a call of its own that takes
+  `DefaultReadOnly` under R1. This is a deviation (*Deviations from NHibernate*).
 
-Under R1 a listing whose lines should be read-only either fetches them in its read-only query or
-sets `DefaultReadOnly`. Batch loading is unchanged: it gathers owners of both modes into one
-statement.
+Under R1 a listing whose lines or references should be read-only either fetches them in its
+read-only query or sets `DefaultReadOnly`. Batch loading is unchanged: it gathers owners of both
+modes into one statement.
 
 **Alternative R2: a collection's members take their owner's mode.** It keeps an aggregate
 uniformly read-only without `DefaultReadOnly`, but the batch loader would have to gather owners of
 one mode only (one more filter in `ICollectionOwners.Collect`), a member reached from a read-only
 and a writable owner would take the mode of whichever loaded it first, and references would need
-their own rule. Not recommended for the first version (open question 2).
+their own rule. Not taken (question 2, decided: R1).
 
-**Membership changes of a read-only owner's collection are refused at the flush** (recommended).
-NHibernate still writes them, and increments the owner's version. Torpor's collection knows it was
+**Membership changes of a read-only owner's collection are refused at the flush** (decided,
+question 9). NHibernate still writes them: it inserts or deletes the members and increments the
+owner's version in the database with a version-only `UPDATE` that writes none of the owner's own
+changes, but leaves the in-memory instance at the version it was read with
+(`ReadOnlyCollections`:
+`AddingToTheCollectionOfAReadOnlyOwnerInsertsTheMemberAndIncrementsTheStoredVersion`,
+`RemovingFromTheCollectionOfAReadOnlyOwnerIncrementsTheStoredVersion` and
+`AChangeOfAReadOnlyOwnerBesideACollectionChangeIsNotWritten`). Torpor's collection knows it was
 modified without any snapshot (`PersistentBag`'s modified state, the queued members), so a change
 can be refused loudly instead of written or ignored: the cascade pass, which today visits every
 owner with collections, visits a read-only owner only to check its bags, and a modified one throws
@@ -311,7 +347,7 @@ mode.
 
 One instance per identifier, always. What the mode of that instance becomes:
 
-| Situation | NHibernate | Recommended |
+| Situation | NHibernate | Torpor (decided) |
 | --- | --- | --- |
 | A read-only query meets a writable tracked instance | returned unchanged, stays writable | the same |
 | A writable explicit read (`Get`, a query the application runs, that query's fetches) meets a read-only tracked instance | returned unchanged, stays read-only | **promoted**: it becomes writable, its snapshot captured from its current state |
@@ -320,6 +356,17 @@ One instance per identifier, always. What the mode of that instance becomes:
 | `SetReadOnly(entity, false)` | snapshot captured from the current state | the same, after verifying its tenant |
 | A refresh (`EntityRefresh.Full`) of a read-only instance | stays read-only | the same: members overwritten, no snapshot |
 | `Add` of a new instance under `DefaultReadOnly` | writable (the default applies to loads only) | the same |
+
+The NHibernate column is pinned at `0eb28fd`, row by row: `ReadOnlyIdentity`'s
+`AReadOnlyQueryReturnsTheWritableInstanceAlreadyLoadedAndLeavesItWritable` (row 1),
+`AWritableGetReturnsTheReadOnlyInstanceAlreadyLoadedAndLeavesItReadOnly` and
+`AWritableQueryReturnsTheReadOnlyInstanceAlreadyLoadedAndLeavesItReadOnly` (row 2) and
+`ARefreshOverwritesAReadOnlyInstanceAndKeepsItReadOnly` (row 6); `InstanceReadOnlyMode`'s
+`SetReadOnlyTrueDropsAChangeMadeWhileTheInstanceWasWritable` (row 4),
+`SetReadOnlyFalseAfterAChangeDoesNotWriteThatChange` and
+`AChangeMadeAfterSetReadOnlyFalseIsWritten` (row 5); and
+`DefaultReadOnlySessions.UnderDefaultReadOnlyASavedEntityIsWritable` (row 7). Row 3 is from the
+documentation: no test meets a read-only instance through a writable lazy load.
 
 **Why promotion (a deviation).** The common sequence is a read-only listing, then the user picks
 a row and the application loads it to edit: `Get` hits the identity map and, under NHibernate's
@@ -332,7 +379,7 @@ read-only: they become the baseline and are not written, as under NHibernate's
 `SetReadOnly(false)`. A read whose mode is writable only because `DefaultReadOnly` is `false`
 promotes too; a query that says `SetReadOnly(true)` never does.
 
-**Where a hit promotes** (recommended: explicit reads only). Each identity-map hit of a writable
+**Where a hit promotes** (decided: explicit reads only). Each identity-map hit of a writable
 call is listed, with whether it promotes:
 
 | Hit point (on `main`) | Promotes |
@@ -347,8 +394,8 @@ An implicit load does not promote because the application did not ask for the in
 `DefaultReadOnly` `false` (the default), a writable lazy load would otherwise silently promote the
 children an earlier read-only fetch had read, and with them undo the memory and the flush work the
 read-only query saved. The tracker learns which kind of call it serves from the value Decision 3
-passes beside the mode. Whether to promote on `Get` and on root rows only, or on every writable
-load, is open question 11.
+passes beside the mode. Promoting on `Get` and on root rows only, or on every writable load, was
+weighed and not taken (question 11, decided).
 
 **The order at a promoting hit** is fixed, so the snapshot always describes the instance as the call
 returns it:
@@ -373,22 +420,29 @@ The cost is one integer read on an identity-map hit of a type that has read-only
 `Capture` when it promotes.
 
 **Alternative: NHibernate's rule** (the first mode wins until `SetReadOnly`). Simpler to state,
-and what a user coming from NHibernate expects; the cost is the silent loss above (open
-question 1).
+and what a user coming from NHibernate expects; the cost is the silent loss above. Not taken
+(question 1, decided: promotion).
 
 ## Decision 6: `Delete`, `Add`, `Lock` and native writes of a read-only instance
 
-- **`Delete` is allowed** (NHibernate). The `DELETE` binds the tracked identifier and, for a
-  versioned entity, the instance's version (`BindVersion`), neither of which needs a snapshot; the
-  0-row check applies (ADR-0019). The entry keeps its `ReadOnly` flag while `Removed`; an `Add`
-  that cancels the delete returns it to read-only `Loaded`.
+- **`Delete` is allowed** (NHibernate: `ReadOnlyDeletes.DeletingAReadOnlyInstanceDeletesItsRow`;
+  a versioned delete checks the version read, `DeletingAReadOnlyVersionedInstanceChecksItsVersion`).
+  The `DELETE` binds the tracked identifier and, for a versioned entity, the instance's version
+  (`BindVersion`), neither of which needs a snapshot; the 0-row check applies (ADR-0019). The entry
+  keeps its `ReadOnly` flag while `Removed`; an `Add` that cancels the delete returns it to
+  read-only `Loaded`.
 - **`Add` of the tracked read-only instance** is what it is today for a tracked instance: nothing,
   or the cancellation of its delete.
 - **`Lock(entity, LockMode.Force)` is refused** with `InvalidOperationException` (it sends a
   version-only `UPDATE`, ADR-0020 Amendment 4): read-only means never updated. The row locks
   (`Upgrade`, `UpgradeNoWait`, `UpgradeNoKey`) are allowed; they compare the row's version with
-  the instance's (`MatchesRowVersion`), which needs no snapshot. **To pin:** NHibernate's
-  `Lock(readOnly, LockMode.Force)`.
+  the instance's (`MatchesRowVersion`), which needs no snapshot, and write nothing. NHibernate
+  refuses both kinds: `Lock(readOnly, Force)` and `Lock(readOnly, Upgrade)` throw
+  `ObjectDeletedException` ("attempted to lock a deleted instance"), send nothing and leave the
+  instance read-only (`ReadOnlyLocks.LockingAReadOnlyInstanceWithForceThrowsObjectDeletedException`
+  and `…WithUpgradeThrowsObjectDeletedException`). Torpor's refusal of `Force` names the read-only
+  mode, not a deletion, and allowing the row locks is a deviation (*Deviations from NHibernate*):
+  a row lock writes nothing, and a pessimistic read-only query (below) locks the same rows.
 - **A native write** (`ExecuteUpdate`, `UPDATE … RETURNING` read with `AddEntity`) is the user's
   SQL and is never refused; `EntityRefresh` applies to read-only instances as described in
   Decision 5.
@@ -400,12 +454,23 @@ question 1).
 An entity mapped `Mutable(false)` (reference data, a table fed by another system, a view) is read
 only by its mapping:
 
-- **Every loaded instance is read-only**, whatever `DefaultReadOnly` or a query says;
-  `SetReadOnly(entity, false)` throws `InvalidOperationException` (Hibernate: "cannot make an
-  immutable entity modifiable"); promotion never applies; `Lock(…, Force)` is refused.
-- **`Add` and `Delete` stay allowed** (NHibernate's `mutable="false"` allows insert and delete; an
-  append-only table, such as an audit log, is the typical immutable entity). Whether the owner
-  wants them refused is open question 3.
+- **Every instance is read-only**, loaded or added, whatever `DefaultReadOnly` or a query says;
+  `SetReadOnly(entity, false)` throws `InvalidOperationException` (NHibernate throws the same type,
+  "Cannot make an immutable entity modifiable."); promotion never applies; `Lock(…, Force)` is
+  refused.
+- **`Add` and `Delete` stay allowed** (decided, question 3; NHibernate's `mutable="false"` allows
+  insert and delete; an append-only table, such as an audit log, is the typical immutable entity).
+- **NHibernate pins all of it** (`ImmutableEntities`): `AnImmutableEntityIsInserted`,
+  `AnImmutableEntityIsDeleted`, `ALoadedImmutableEntityIsReadOnlyWhateverTheModeAsked` (`Get` and
+  a criteria with `SetReadOnly(false)`), `AChangeToALoadedImmutableEntityIsNotWritten` (and
+  `IsDirty()` answers `false`) and
+  `SetReadOnlyFalseOfAnImmutableEntityThrowsInvalidOperationException`.
+  **A saved instance is read-only at once**: after `Save` and `Flush`, `IsReadOnly` answers `true`
+  and a later change is not written
+  (`ASavedImmutableEntityIsReadOnlyAndItsLaterChangeIsNotWritten`). Torpor matches: `Append` sets
+  the flag for every entry of an immutable type, a new one included, so the instance is read-only
+  from its `Add` on; its `INSERT` is bound from the instance as usual, the flush that accepts it
+  captures no snapshot, and a later change is never written.
 - **The generated persistence changes** (the mapping flag's generator change; the other is the
   `[Sql]` call of Decision 1): the
   `<Stem>Snapshot` struct is emitted empty, `Capture` returns `default`, `Changes` returns an empty
@@ -422,10 +487,10 @@ only by its mapping:
   ```
 
   The tracker reads `TPersistence.Shape.IsMutable` once into a field, as it reads
-  `IsVersioned` today, and treats every loaded entry as read-only. A shape is data the generator
-  already emits, so hand-written persistence keeps compiling with no new contract member. An empty
-  struct still takes one byte per slot, which the lazy array of Decision 2 never allocates for such
-  a type.
+  `IsVersioned` today, and treats every entry, loaded or added, as read-only. A shape is data the
+  generator already emits, so hand-written persistence keeps compiling with no new contract member.
+  An empty struct still takes one byte per slot, which the lazy array of Decision 2 never allocates
+  for such a type.
 - **The schema validation** (ADR-0029) is unchanged: an immutable entity over a view validates
   like a table.
 - **Diagnostics** (Decision 8): a non-constant argument, and an orphan-deleting collection on an
@@ -444,8 +509,8 @@ check against; with one the feature saves nothing.
 | — | Error | `Torpor.Context` | `[Sql(ReadOnly = true)]` on a method that returns no entity | **TORP0077 gains a reason** (recommended), as it did for `RefreshEntity` on a query that does not return entities (ADR-0023, Amendment 2) |
 
 TORP0137 to TORP0139 are held free: TORP0137 for the `[Sql]` case should the owner prefer an id of
-its own to a new reason of TORP0077, TORP0138 for a read-only flag on signature queries (open
-question 5).
+its own to a new reason of TORP0077, TORP0138 for a read-only flag on signature queries, should
+one be added later (question 5 decided none for this ADR).
 
 The runtime refusals (`SetReadOnly` of an untracked or immutable instance, `Lock(…, Force)` of a
 read-only one, a modified collection of a read-only owner at the flush) are
@@ -529,19 +594,42 @@ Filters to run: `*ReadOnlyList*`, `*CleanFlushMatrix*`; controls `*LoadManyById*
 Nothing changes (ADR-0028): a read-only query is a statement like any other, observed by the same
 `QueryCommand` calls, logged, traced and measured the same way. No tag says read-only: the
 activity is started where the mode is not known, and the statement is the same SQL.
-`torpor.flush.tracked_entities` counts read-only entries, which are tracked (open question 7).
+`torpor.flush.tracked_entities` counts read-only entries, which are tracked (question 7, decided).
 
 ## Deviations from NHibernate
 
+Each NHibernate behaviour below is pinned by the reference tests at `0eb28fd`. The first two are
+the owner's decisions (questions 1 and 9) and come first in the guide's "Coming from NHibernate"
+note (*Test plan*).
+
 1. **Promotion** (Decision 5): a writable explicit read (`Get`, a query the application runs) of a
-   read-only instance makes it writable. NHibernate keeps it read-only.
+   read-only instance makes it writable. NHibernate keeps the first mode: the instance stays
+   read-only (`ReadOnlyIdentity`:
+   `AWritableGetReturnsTheReadOnlyInstanceAlreadyLoadedAndLeavesItReadOnly` and
+   `AWritableQueryReturnsTheReadOnlyInstanceAlreadyLoadedAndLeavesItReadOnly`).
 2. **A read-only owner's collection changes are refused** at the flush (Decision 4). NHibernate
-   writes them and increments the owner's version.
-3. **`Lock(…, LockMode.Force)` is refused** for a read-only instance (Decision 6), if NHibernate is
-   found to allow it.
-4. `IsReadOnly` and `SetReadOnly` of an untracked instance throw `InvalidOperationException`, not
-   `TransientObjectException`.
-5. `SetReadOnly` and `IsReadOnly` are generic, like `Add` and `Delete`.
+   writes them and increments the owner's version in the database with a version-only `UPDATE`
+   that writes none of the owner's own changes, leaving the in-memory instance at the version it
+   was read with (`ReadOnlyCollections`).
+3. **Row locks of a read-only instance are allowed** (`Upgrade`, `UpgradeNoWait`, `UpgradeNoKey`;
+   Decision 6), and `Lock(…, Force)` is refused with `InvalidOperationException`. NHibernate
+   refuses `Force` and `Upgrade` alike with `ObjectDeletedException` ("attempted to lock a deleted
+   instance") and sends nothing (`ReadOnlyLocks`).
+4. **A lazy reference of a read-only entity** is loaded, when `Initialize` loads it, in the
+   session's default mode (R1, Decision 4). NHibernate's read-only query creates the reference's
+   proxy read-only, and it stays read-only when initialized, even with `DefaultReadOnly` `false`
+   (`ReadOnlyFetches`:
+   `ALazyReferenceOfAReadOnlyEntityIsAReadOnlyProxyThatStaysReadOnlyWhenInitialized`). Lazy
+   collections follow R1 in both.
+5. **`IsReadOnly` and `SetReadOnly` of an instance marked for deletion** answer and accept the
+   call (Decision 1). NHibernate throws `HibernateException` ("instance was not in a valid state")
+   for both (`ReadOnlyDeletes.TheModeOfAReadOnlyInstanceMarkedForDeletionCannotBeReadOrSet`).
+6. `IsReadOnly` and `SetReadOnly` of an untracked instance throw `InvalidOperationException`, not
+   `TransientObjectException` (`InstanceReadOnlyMode`:
+   `IsReadOnlyOfAnInstanceTheSessionDoesNotHoldThrowsTransientObjectException`).
+7. The native flag is set before `AddEntity` (`ISQLQuery.SetReadOnly`, Decision 1); NHibernate's
+   `IQuery.SetReadOnly` is set after it (`ReadOnlyParcelQueries.ByNativeSql`).
+8. `SetReadOnly` and `IsReadOnly` are generic, like `Add` and `Delete`.
 
 ## Consequences
 
@@ -565,28 +653,40 @@ activity is started where the mode is not known, and the statement is the same S
 
 1. **Identity map**: promotion on a writable load (recommended), or NHibernate's "first mode wins
    until `SetReadOnly`"?
+   **Decided** by the owner on 2026-12-11: the recommended default.
 2. **Graph**: R1, the mode belongs to the call and later loads take `DefaultReadOnly`
-   (recommended, NHibernate), or R2, a collection's members take their owner's mode?
+   (recommended; NHibernate's rule for collections, not for lazy references, `ReadOnlyFetches`),
+   or R2, a collection's members take their owner's mode?
+   **Decided** by the owner on 2026-12-11: the recommended default.
 3. **`Mutable(false)` and writes**: allow `Add` and `Delete` (recommended, NHibernate), refuse
    both, or refuse `Delete` only?
+   **Decided** by the owner on 2026-12-11: the recommended default.
 4. **`[Sql]`'s flag**: a `bool ReadOnly` that only forces read-only (recommended), or a
    three-state property (an enum `Default`, `ReadOnly`, `Writable`) so a `[Sql]` method can force
    writable in a `DefaultReadOnly` session?
+   **Decided** by the owner on 2026-12-11: the recommended default.
 5. **Signature queries**: no flag of their own (recommended for this ADR; they follow
    `DefaultReadOnly`), or an attribute on the partial method (a name that does not collide with
    `System.ComponentModel.ReadOnlyAttribute`, such as `[ReadOnlyResult]`; TORP0138 held for it)?
+   **Decided** by the owner on 2026-12-11: the recommended default.
 6. **Names**: `DefaultReadOnly`, `IsReadOnly`, `SetReadOnly` (NHibernate) and `Mutable(false)`
    (mapping-by-code), or `ReadOnly()` (FluentNHibernate) for the mapping?
+   **Decided** by the owner on 2026-12-11: the recommended default.
 7. **Metrics**: keep `torpor.flush.tracked_entities` as the identity map's size (recommended), or
    split read-only entries out with a tag?
+   **Decided** by the owner on 2026-12-11: the recommended default.
 8. **Hosting**: no `TorporOptions.DefaultReadOnly` (recommended; a read side sets it on its
    session), or an option like `DefaultFlushMode`?
+   **Decided** by the owner on 2026-12-11: the recommended default.
 9. **Modified collections of a read-only owner**: refuse at the flush (recommended), ignore them,
    or write them like NHibernate?
+   **Decided** by the owner on 2026-12-11: the recommended default.
 10. **Where the native flag lives**: `ISQLQuery.SetReadOnly`, on the untyped query before
-    `AddEntity` (recommended, NHibernate's placement; the first modifier `ISQLQuery` gets), or a
-    typed entity query `ISQLEntityQuery<TEntity> : ISQLQuery<TEntity>` returned by `AddEntity` and
-    carrying `SetReadOnly`, which changes `AddEntity`'s return type for implementers?
+    `AddEntity` (recommended: the one placement that applies to entities only, and the first
+    modifier `ISQLQuery` gets; NHibernate calls its `IQuery.SetReadOnly` after `AddEntity`, since
+    it returns `IQuery`), or a typed entity query `ISQLEntityQuery<TEntity> : ISQLQuery<TEntity>`
+    returned by `AddEntity` and carrying `SetReadOnly`, which changes `AddEntity`'s return type for
+    implementers?
     **Decided** by the owner on 2026-12-11: the recommended default.
 11. **Which hits promote** (Decision 5): explicit reads only, `Get` and every row of a query the
     application runs, its fetches included (recommended); `Get` and a query's root rows only; or
@@ -604,13 +704,18 @@ activity is started where the mode is not known, and the statement is the same S
 ## Test plan
 
 - **NHibernate reference tests** (`tests/Torpor.Reference.NHibernate/ReadOnly/`, PostgreSQL
-  Testcontainers, NHibernate 5.7.1), written first, each pinning one behaviour this ADR follows or
-  deviates from: a read-only criteria and a read-only native query (no `UPDATE` after a change);
-  `DefaultReadOnly` and a query that overrides it; one instance per identifier across modes in both
-  orders; `SetReadOnly(false)` after a change (the change is not written); `Delete` of a read-only
-  instance; a read-only owner's collection change (written, version incremented); a fetch join in
-  a read-only query; `Lock(readOnly, LockMode.Force)`; `mutable="false"` with insert, delete and a
-  change.
+  Testcontainers, NHibernate 5.7.1), written first and present at `0eb28fd` (branch `ro`), each
+  pinning one behaviour this ADR follows or deviates from: a read-only criteria and a read-only
+  native query, no `UPDATE` after a change (`ReadOnlyQueries`); `DefaultReadOnly`, a query that
+  overrides it and a saved entity that stays writable (`DefaultReadOnlySessions`); one instance per
+  identifier across modes in both orders, and a refresh (`ReadOnlyIdentity`); `SetReadOnly` both
+  ways and of an untracked instance (`InstanceReadOnlyMode`); `Delete` of a read-only instance and
+  the mode of one marked for deletion (`ReadOnlyDeletes`); a read-only owner's collection change,
+  written with a version-only `UPDATE` that leaves the instance's version (`ReadOnlyCollections`);
+  a fetch join, lazy collections both ways and a lazy reference (`ReadOnlyFetches`);
+  `Lock(readOnly, Force)` and `Lock(readOnly, Upgrade)` (`ReadOnlyLocks`); `mutable="false"` with
+  insert, delete, a loaded and a saved instance's change and `SetReadOnly(false)`
+  (`ImmutableEntities`). Slice 1 keeps them as the baseline its deviations are measured against.
 - **Unit tests** (`tests/Torpor.Tests/Sessions/ReadOnly/`, scripted driver), sync and async for
   every call: no `Capture` and no `Changes` for a read-only entry (a counting persistence); a
   change to a read-only instance writes nothing and `IsDirty()` is `false`; promotion by `Get`, by
@@ -623,7 +728,10 @@ activity is started where the mode is not known, and the statement is the same S
   `IsDirty()`; `DefaultReadOnly` applied to every load kind (`Get`, criteria, native, fetch, lazy,
   batch, `Initialize`); staged reads outside a transaction publish the flag atomically; a failed
   call leaves no read-only entry (ADR-0017, Decision 8); tenant: the scan skips read-only entries,
-  promotion verifies; untracked and immutable instances refused; the lazy snapshot array is never
+  promotion verifies; untracked and immutable instances refused; `IsReadOnly` and `SetReadOnly` of
+  an instance marked for deletion answered and accepted; an added immutable instance read-only from
+  its `Add` on, its later change not written; a reference initialized after a read-only query takes
+  `DefaultReadOnly`; row locks of a read-only instance allowed; the lazy snapshot array is never
   allocated for a read-only-only type. Against ADR-0031: `Evict` of a read-only entry, loaded and
   marked for deletion (its delete discarded), and a reload in another mode; the evict cascade of a
   read-only owner; `Clear` resetting the read-only count and keeping an allocated snapshot array;
@@ -638,8 +746,12 @@ activity is started where the mode is not known, and the statement is the same S
   version check), a read-only fetch, a `[Sql]` read-only method, an immutable entity's insert,
   delete and ignored change.
 - **Allocation tests and benchmarks** as in Decision 10.
-- **Guide**: `sessions.md` (a section "Read-only entities"), `queries.md` (the table of styles and
-  each query kind), `mapping.md` (`Mutable(false)`), `diagnostics-reference.md`.
+- **Guide**: `sessions.md` (a section "Read-only entities", with a "Coming from NHibernate" note
+  that lists every deviation of *Deviations from NHibernate*, first the two the owner decided on
+  purpose: a writable load promotes a read-only instance where NHibernate keeps the first mode
+  (question 1), and a modified collection of a read-only owner is refused at the flush where
+  NHibernate writes it (question 9)), `queries.md` (the table of styles and each query kind),
+  `mapping.md` (`Mutable(false)`), `diagnostics-reference.md`.
 
 ## Slices
 
