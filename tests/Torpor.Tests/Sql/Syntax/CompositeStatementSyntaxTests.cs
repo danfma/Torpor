@@ -105,4 +105,48 @@ public sealed class CompositeStatementSyntaxTests
     }
 
     private static string Render(SqlStatement statement) => Renderer.Render(statement);
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task EveryWrittenColumnIsAtItsInsertParameter(bool versionGenerated)
+    {
+        var shape = EntityShape
+            .Create(
+                TableName.From("links"),
+                ["tenant_id", "xmin", "id", "role"],
+                ["tenant_id", "id"],
+                "xmin",
+                null,
+                null,
+                versionGenerated
+            )
+            .WithOwnerKey("group_id");
+
+        await Assert.That(Misplaced(shape)).IsEmpty();
+    }
+
+    /// <summary>The columns the INSERT does not bind at the parameter <c>InsertParameterOf</c> gives.</summary>
+    private static System.Collections.Generic.List<string> Misplaced(EntityShape shape)
+    {
+        var columns = new EntityStatementSyntax(shape).Insert().Columns;
+        var misplaced = new System.Collections.Generic.List<string>();
+
+        for (var ordinal = 0; ordinal < shape.ColumnCount; ordinal++)
+        {
+            if (shape.IsVersionGenerated && ordinal == shape.VersionOrdinal)
+            {
+                continue;
+            }
+
+            var parameter = EntityStatementSyntax.InsertParameterOf(shape, ordinal);
+
+            if (columns[parameter].Name != shape.ColumnAt(ordinal))
+            {
+                misplaced.Add(shape.ColumnAt(ordinal));
+            }
+        }
+
+        return misplaced;
+    }
 }

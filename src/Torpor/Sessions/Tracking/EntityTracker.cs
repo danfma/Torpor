@@ -1577,6 +1577,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
         TPersistence.BindInsert(entity, checkedSink);
         check.BeginOwnerKey();
         BindOwnerKey(index, edge, checkedSink);
+
         if (!check.Matches)
         {
             throw check.Refusal(

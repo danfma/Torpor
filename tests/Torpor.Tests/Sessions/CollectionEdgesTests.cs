@@ -150,6 +150,24 @@ public sealed class CollectionEdgesTests
     }
 
     [Test]
+    public async Task ACompositeOwnerKeyDoesNotShareTheGeneratedVersionColumnOfTheChild()
+    {
+        Graph<Cellar>.Associations = Owning(
+            KeyOwning<Cellar, Cask2>("_casks", "xmin", "cellar_id")
+        );
+        Graph<Cask2>.Columns = ["id", "xmin"];
+        Graph<Cask2>.Version = "xmin";
+        Graph<Cask2>.VersionGenerated = true;
+
+        await Assert
+            .That(() => Compile<Cellar, Cask2>())
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("_casks")
+            .And.WithMessageContaining("'xmin'")
+            .And.WithMessageContaining("not a leaf of its key");
+    }
+
+    [Test]
     public async Task ACompositeOwnerKeyDoesNotShareTheColumnOfAReferenceOfTheChild()
     {
         Graph<Kiln>.Associations = Owning(KeyOwning<Kiln, Pot>("_pots", "kiln_ref", "kiln_id"));
@@ -430,6 +448,10 @@ public sealed class CollectionEdgesTests
 
     private sealed class Keg;
 
+    private sealed class Cellar;
+
+    private sealed class Cask2;
+
     private sealed class Still;
 
     private sealed class Flask;
@@ -458,6 +480,8 @@ public sealed class CollectionEdgesTests
         public static string? Tenant { get; set; }
 
         public static string? Version { get; set; }
+
+        public static bool VersionGenerated { get; set; }
     }
 
     private sealed class Persistence<TEntity> : IEntityPersistence<TEntity, int, Snapshot>
@@ -479,7 +503,8 @@ public sealed class CollectionEdgesTests
                 ["id"],
                 Graph<TEntity>.Version,
                 Graph<TEntity>.Tenant,
-                Graph<TEntity>.Tenant is null ? null : typeof(Guid)
+                Graph<TEntity>.Tenant is null ? null : typeof(Guid),
+                Graph<TEntity>.VersionGenerated
             );
 
         public static int ReadId<TColumns>(DbDataReader reader, TColumns columns)

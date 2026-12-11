@@ -1,6 +1,6 @@
 # ADR-0026: A composite primary key is one value object
 
-- **Status:** Built (2026-12-10) in the slices below; revised on 2026-12-11 after the first review (issue #103) and the merge of ADR-0021, ADR-0022 and ADR-0023 slice 2B. Open: the items under "Not built".
+- **Status:** Built (2026-12-10) in the slices below; revised on 2026-12-11 after the first and second review rounds (issue #103) and the merges of ADR-0021, ADR-0022, ADR-0023 slice 2B, ADR-0027 and ADR-0028. Open: the items under "Not built".
 - **Date:** 2026-12-10
 - **Amends:** ADR-0002 (identifiers), ADR-0008 (foreign keys), ADR-0009 and ADR-0019
   (collection keys), ADR-0011 (identifier criteria), ADR-0017 (key batches). **Composes with**
@@ -85,7 +85,7 @@ and some not is refused at hydration with an `InvalidOperationException` that na
 key-only member (`.KeyOnly()`) is a field of the key struct itself (`ClassGroupKey` or
 `ClassGroupKey?`), and a full reference keys its `Unloaded` state with the whole key.
 `ManyToOneEdge` carries the columns as `KeyColumns` and is built only through its `Reference` and
-`KeyOnly` factories (the one-string overloads stay, the owner's recommended default). ADR-0022
+`KeyOnly` factories (the one-string overloads stay: the coordinator's recommendation, pending the owner). ADR-0022
 refuses a full reference to a composite-key target when the catalog builds; #96 lifts it once
 `Initialize` and a query's fetch of such a reference are built and tested. Their statement is
 ready: `PrepareSelectByKeys` collects a key with one value per key column and `SelectByKeys`
@@ -107,8 +107,7 @@ one rule, without a flag. The same rule serves a key-owning collection's composi
   built"). The tenant of ADR-0013's column isolation and another reference's own column lend
   nothing either (TORP0006). Names are compared ordinally; a name that differs only in case stays
   TORP0026. The mapping reader decides it for a reference, once, and records the shared columns
-  on it; the resolver reads that record, and the emitter finds the lending key leaf by its column
-  name.
+  on it; the resolver and the emitter find the lending key leaf by its column name.
 - A shared column belongs to the key leaf that lends it. The reference reads it (hydration reads
   the physical ordinal of that member) but never binds it in an INSERT or an UPDATE, so the column
   is written once.
@@ -117,7 +116,7 @@ one rule, without a flag. The same rule serves a key-owning collection's composi
   of the same local key in another tenant, and the database's composite foreign key would accept
   it (a natural text key such as `"MAT"` exists in every tenant). The generated `WrittenKey`
   accessor compares each shared leaf with the lending key leaf's value, as provider values, and
-  throws `InvalidOperationException` (kept, the owner's recommended default) while the INSERT or
+  throws `InvalidOperationException` (kept: the coordinator's recommendation, pending the owner) while the INSERT or
   the UPDATE of the reference's columns is bound, before the statement is executed.
 - The shared column's provider type must equal the target leaf's (TORP0114).
 - A reference whose columns are all shared would never write its key; it is refused
@@ -217,7 +216,7 @@ TORP0107; ADR-0021's enum mappings took those ids on main first, so the merge re
 | TORP0114 | A shared column, of a reference or of a collection key, has another provider type than the key's leaf |
 | TORP0115 | Every column of a reference or of a collection key is shared, so it would write nothing |
 | TORP0116 | A reference names its columns with both `Column` and `Columns` |
-| TORP0117 | A composite reference or collection key names a column of a plain field or version, which does not lend it |
+| TORP0117 | A composite reference or collection key names a column of a member that is not a key leaf (a plain field, a component, a jsonb member or a version), which does not lend it |
 
 Reuse TORP0004 for conflicting identity declarations, TORP0016 for unmapped fields and
 TORP0006 for duplicate leaves/physical columns. Refused mappings emit no persistence;
@@ -284,8 +283,11 @@ Public contract changes, which must use breaking Conventional Commits:
    key, and the single-column allocation reports compared with `main`'s; the one sharing rule for
    collections too, at build time and in `CollectionEdges`, with the `Tenant(...)` case decided;
    TORP0116; the diagnostics renumbered to TORP0110-TORP0116.
-7. **Second review round.** Only a key leaf lends a shared column (TORP0117, generator and
-   `CollectionEdges`), tested for a plain field, a nullable one, a counter version and `xmin`; the
+7. **Second review round.** Only a key leaf lends a shared column (TORP0117), tested in the
+   generator for a plain field, a nullable one, a counter version and `xmin`, and in
+   `CollectionEdges` for a plain column, a counter version and a generated version; one
+   `InsertParameterOf`, tested against the INSERT's own columns with and without a generated
+   version; the
    composite leaves' descriptor and accessor names checked after the resolution (TORP0040,
    TORP0008) and `IdEq` reserved; TORP0029 naming the key type; `PrepareSelectByKeys` by the key's
    width; `KeyBatch.Abandon`; public contract tests of `KeyColumns`, the edges and
@@ -314,7 +316,7 @@ Public contract changes, which must use breaking Conventional Commits:
 3. **Generated composite ids?** The application assigns the whole key, including UUID v7
    leaves. No partial server-generated key.
 
-## Owner questions answered by default (2026-12-11)
+## Owner questions: the coordinator's recommendation, pending the owner (2026-12-11)
 
 The coordinator's recommendation, kept as implemented: `ManyToOneEdge` keeps its one-string
 factory overloads; the rule of what a child lends stays internal (no shared-column information on
