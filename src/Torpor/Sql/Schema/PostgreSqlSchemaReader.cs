@@ -1,0 +1,233 @@
+using System;
+using System.Collections.Generic;
+using System.Data.Common;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace Torpor.Sql.Schema;
+
+/// <summary>
+/// Reads PostgreSQL's catalog for <c>SessionFactory.ValidateSchemaAsync</c> (ADR-0029, Decisions 4
+/// to 6): the search path (<c>current_schemas(false)</c>), every column of every user relation
+/// from <c>pg_attribute</c> (the system column <c>xmin</c> included, which <c>information_schema</c>
+/// hides), the labels of every enum type and every check constraint. It speaks ADO.NET only: four
+/// queries without parameters, read with typed getters, so it needs no driver type and no array
+/// support. <c>NpgsqlProvider.Create</c> sets it as the provider's <c>SchemaReader</c>.
+/// </summary>
+public sealed class PostgreSqlSchemaReader : ISchemaReader
+{
+    private const string SearchPathSql = """
+        SELECT s.name::text
+        FROM unnest(pg_catalog.current_schemas(false)) WITH ORDINALITY AS s(name, position)
+        ORDER BY s.position
+        """;
+
+    // A domain is compared through its base type; an array (typcategory 'A') names its element.
+    // Only tables, partitioned and foreign tables say whether a column accepts NULL; a view's and
+    // a materialized view's columns always read as nullable, so they say nothing.
+    private const string ColumnsSql = """
+        SELECT n.nspname::text, c.relname::text, a.attname::text,
+               bn.nspname::text, b.typname::text, en.nspname::text, e.typname::text,
+               pg_catalog.format_type(a.atttypid, a.atttypmod),
+               CASE WHEN c.relkind IN ('r', 'p', 'f') THEN a.attnum > 0 AND NOT a.attnotnull END,
+               c.relkind IN ('r', 'p') AND a.attnum > 0 AND a.attnotnull AND NOT a.atthasdef
+                   AND a.attidentity = '' AND a.attgenerated = ''
+        FROM pg_catalog.pg_attribute a
+        JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+        JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+        JOIN pg_catalog.pg_type t ON t.oid = a.atttypid
+        JOIN pg_catalog.pg_type b ON b.oid = CASE WHEN t.typtype = 'd' THEN t.typbasetype ELSE t.oid END
+        JOIN pg_catalog.pg_namespace bn ON bn.oid = b.typnamespace
+        LEFT JOIN pg_catalog.pg_type e ON e.oid = b.typelem AND b.typcategory = 'A'
+        LEFT JOIN pg_catalog.pg_namespace en ON en.oid = e.typnamespace
+        WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f')
+          AND NOT a.attisdropped
+          AND (a.attnum > 0 OR a.attname = 'xmin')
+          AND n.nspname <> 'information_schema'
+          AND n.nspname NOT LIKE 'pg\_%'
+        ORDER BY n.nspname, c.relname, a.attnum
+        """;
+
+    private const string EnumTypesSql = """
+        SELECT n.nspname::text, t.typname::text, e.enumlabel::text
+        FROM pg_catalog.pg_type t
+        JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace
+        LEFT JOIN pg_catalog.pg_enum e ON e.enumtypid = t.oid
+        WHERE t.typtype = 'e'
+        ORDER BY n.nspname, t.typname, e.enumsortorder
+        """;
+
+    private const string ChecksSql = """
+        SELECT n.nspname::text, c.relname::text, con.conname::text,
+               pg_catalog.pg_get_constraintdef(con.oid), a.attname::text
+        FROM pg_catalog.pg_constraint con
+        JOIN pg_catalog.pg_class c ON c.oid = con.conrelid
+        JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+        LEFT JOIN pg_catalog.pg_attribute a
+               ON a.attrelid = con.conrelid AND a.attnum = ANY (con.conkey)
+        WHERE con.contype = 'c'
+          AND n.nspname <> 'information_schema'
+          AND n.nspname NOT LIKE 'pg\_%'
+        ORDER BY n.nspname, c.relname, con.conname, a.attnum
+        """;
+
+    private PostgreSqlSchemaReader() { }
+
+    /// <summary>Gets the reader; it is stateless and thread-safe.</summary>
+    public static PostgreSqlSchemaReader Instance { get; } = new();
+
+    /// <inheritdoc />
+    public async Task<DatabaseSchema> ReadAsync(
+        DbConnection connection,
+        CancellationToken cancellationToken
+    )
+    {
+        ArgumentNullException.ThrowIfNull(connection);
+
+        var searchPath = new List<string>();
+        var columns = new List<DatabaseColumn>();
+        var enumTypes = new List<DatabaseEnumType>();
+        var checks = new List<DatabaseCheckConstraint>();
+
+        await ReadAsync(
+                connection,
+                SearchPathSql,
+                reader => searchPath.Add(reader.GetString(0)),
+                cancellationToken
+            )
+            .ConfigureAwait(false);
+
+        await ReadAsync(
+                connection,
+                ColumnsSql,
+                reader => columns.Add(ColumnOf(reader)),
+                cancellationToken
+            )
+            .ConfigureAwait(false);
+
+        var labels = new Dictionary<DatabaseTypeName, List<string>>();
+
+        await ReadAsync(
+                connection,
+                EnumTypesSql,
+                reader =>
+                {
+                    var type = DatabaseTypeName.From(reader.GetString(0), reader.GetString(1));
+
+                    if (!labels.TryGetValue(type, out var list))
+                    {
+                        labels[type] = list = [];
+                    }
+
+                    if (!reader.IsDBNull(2))
+                    {
+                        list.Add(reader.GetString(2));
+                    }
+                },
+                cancellationToken
+            )
+            .ConfigureAwait(false);
+
+        foreach (var (type, list) in labels)
+        {
+            enumTypes.Add(new DatabaseEnumType(type, list));
+        }
+
+        var constraints =
+            new Dictionary<(string, string, string), (string Definition, List<string> Columns)>();
+
+        await ReadAsync(
+                connection,
+                ChecksSql,
+                reader =>
+                {
+                    var key = (reader.GetString(0), reader.GetString(1), reader.GetString(2));
+
+                    if (!constraints.TryGetValue(key, out var constraint))
+                    {
+                        constraints[key] = constraint = (reader.GetString(3), []);
+                    }
+
+                    if (!reader.IsDBNull(4))
+                    {
+                        constraint.Columns.Add(reader.GetString(4));
+                    }
+                },
+                cancellationToken
+            )
+            .ConfigureAwait(false);
+
+        foreach (var ((schema, table, name), (definition, involved)) in constraints)
+        {
+            var (texts, integers) = PostgreSqlCheckLiterals.Read(definition);
+
+            checks.Add(
+                new DatabaseCheckConstraint(
+                    TableName.From(schema, table),
+                    name,
+                    involved,
+                    definition,
+                    texts,
+                    integers
+                )
+            );
+        }
+
+        return new DatabaseSchema(searchPath, columns, enumTypes, checks);
+    }
+
+    /// <inheritdoc />
+    public bool Stores(ColumnDefinition column, DatabaseColumn actual)
+    {
+        ArgumentNullException.ThrowIfNull(column);
+        ArgumentNullException.ThrowIfNull(actual);
+
+        return PostgreSqlTypes.Stores(column.ProviderType, actual);
+    }
+
+    /// <inheritdoc />
+    public string Describe(ColumnDefinition column)
+    {
+        ArgumentNullException.ThrowIfNull(column);
+
+        return PostgreSqlTypes.Describe(column.ProviderType);
+    }
+
+    private static DatabaseColumn ColumnOf(DbDataReader reader) =>
+        new(
+            TableName.From(reader.GetString(0), reader.GetString(1)),
+            reader.GetString(2),
+            DatabaseTypeName.From(reader.GetString(3), reader.GetString(4)),
+            reader.IsDBNull(6)
+                ? null
+                : DatabaseTypeName.From(reader.GetString(5), reader.GetString(6)),
+            reader.GetString(7),
+            reader.IsDBNull(8) ? null : reader.GetBoolean(8),
+            reader.GetBoolean(9)
+        );
+
+    private static async Task ReadAsync(
+        DbConnection connection,
+        string sql,
+        Action<DbDataReader> row,
+        CancellationToken cancellationToken
+    )
+    {
+        var command = connection.CreateCommand();
+
+        await using (command.ConfigureAwait(false))
+        {
+            command.CommandText = sql;
+
+            var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+
+            await using (reader.ConfigureAwait(false))
+            {
+                while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                {
+                    row(reader);
+                }
+            }
+        }
+    }
+}

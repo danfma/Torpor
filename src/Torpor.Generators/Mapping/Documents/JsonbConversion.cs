@@ -49,6 +49,8 @@ internal sealed record JsonbConversion(string Metadata, string Document, bool Is
 
     public override string SnapshotType => "string?";
 
+    public override string? DatabaseTypeExpression => $"{JsonbDocuments}.DatabaseType";
+
     /// <summary>
     /// The serialized text. The call that accepts null is used wherever the field can hold it, a
     /// non-nullable reference included, so capturing never throws: writing it does, with the message

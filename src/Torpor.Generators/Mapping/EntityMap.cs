@@ -533,6 +533,19 @@ internal sealed record MappedColumn(
     /// <summary>The type exchanged with the provider: read from the reader and bound as a parameter.</summary>
     public string ProviderType => Conversion?.Provider ?? ReadType;
 
+    /// <summary>
+    /// What schema validation compares (ADR-0029): a <c>ColumnDefinition</c> with the provider
+    /// type (its nullable annotations dropped, which <c>typeof</c> refuses), whether the field holds
+    /// null and the database type the binder names.
+    /// </summary>
+    public string DefinitionExpression()
+    {
+        var nullable = NullHandling == NullHandling.ReadAsNull ? "true" : "false";
+        var databaseType = Conversion?.DatabaseTypeExpression is { } named ? $", {named}" : "";
+
+        return $"new {Emission.TorporRuntime.ColumnDefinition}({GeneratedSyntax.Literal(ColumnName)}, typeof({ProviderType.Replace("?", "")}), {nullable}{databaseType})";
+    }
+
     public string CriteriaValueType => Conversion?.Domain ?? ReadType;
 
     /// <summary>The expression that turns the provider value read into the field's value.</summary>
@@ -615,6 +628,12 @@ internal abstract record ColumnConversion(string Converter, string Domain, strin
     public virtual bool AllowsCriteria => true;
 
     /// <summary>
+    /// The expression of the database type the binder names for the column (<c>jsonb</c>, a native
+    /// enum's type), which schema validation compares (ADR-0029); null when it names none.
+    /// </summary>
+    public virtual string? DatabaseTypeExpression => null;
+
+    /// <summary>
     /// The statements of <c>AddTo</c> this conversion writes for itself for one column of
     /// <paramref name="table"/>; none for a converter, which <see cref="Registration"/> registers.
     /// </summary>
@@ -660,6 +679,8 @@ internal sealed record EnumConversion(EnumStorage Storage)
     public override string BindCall(string providerValue) => Storage.BindCall(providerValue);
 
     public override string BindNullCall() => Storage.BindNullCall();
+
+    public override string? DatabaseTypeExpression => Storage.DatabaseTypeExpression;
 
     /// <summary>The storage, by its key, and the column, for the DDL that constrains it.</summary>
     public override IEnumerable<string> RegistrationStatements(MappedTable table, string column) =>

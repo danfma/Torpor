@@ -52,6 +52,9 @@ internal static class GeneratedCodeNames
     /// <summary>Private static field of the persistence class that holds its <c>EntityShape</c>.</summary>
     public const string CachedShape = "CachedShape";
 
+    /// <summary>Private static field of the persistence class that holds its <c>ColumnDefinition</c>s (ADR-0029).</summary>
+    public const string CachedColumnDefinitions = "CachedColumnDefinitions";
+
     /// <summary>Suffix of the accessor of a reference's key as it is written, the member name plus this.</summary>
     public const string ReferenceKey = "Key";
 

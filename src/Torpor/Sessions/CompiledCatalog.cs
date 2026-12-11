@@ -8,6 +8,7 @@ using Torpor.Sessions.Tracking;
 using Torpor.Sql;
 using Torpor.Sql.Enums;
 using Torpor.Sql.Providers;
+using Torpor.Sql.Schema;
 
 namespace Torpor.Sessions;
 
@@ -63,6 +64,110 @@ internal sealed class CompiledCatalog
     /// per factory, because two factories may match the same statement text to different headers.
     /// </summary>
     public ProjectionColumnMaps ProjectionColumnMaps { get; } = new();
+
+    /// <summary>
+    /// Compares every mapped table, column and enum column with a database's catalog (ADR-0029)
+    /// and returns every mismatch.
+    /// </summary>
+    /// <param name="schema">The catalog.</param>
+    /// <param name="reader">The reader that read it, which judges column types.</param>
+    /// <returns>Every mismatch, ordered by table and column; empty when the database matches.</returns>
+    public IReadOnlyList<SchemaMismatch> CompareSchema(
+        DatabaseSchema schema,
+        ISchemaReader reader
+    ) => SchemaComparer.Compare(ExpectedTables(), EnumColumns, schema, reader);
+
+    /// <summary>
+    /// Every table the mappings use, with each column they read or write: the shape's columns
+    /// with their definitions, and the owner key a key-owning collection adds to its child's table.
+    /// </summary>
+    private List<ExpectedTable> ExpectedTables()
+    {
+        var tables = new Dictionary<TableName, ExpectedTable>();
+        var ordered = new List<ExpectedTable>();
+
+        ExpectedTable TableOf(EntityModel model)
+        {
+            if (!tables.TryGetValue(model.Shape.Table, out var table))
+            {
+                tables[model.Shape.Table] = table = new ExpectedTable(
+                    model.Shape.Table,
+                    model.EntityName
+                );
+
+                ordered.Add(table);
+            }
+
+            return table;
+        }
+
+        foreach (var entity in _entities)
+        {
+            if (entity?.Model is not { } model)
+            {
+                continue;
+            }
+
+            var table = TableOf(model);
+            var definitions = model.ColumnDefinitions;
+
+            for (var ordinal = 0; ordinal < model.Shape.ColumnCount; ordinal++)
+            {
+                table.Add(
+                    new ExpectedColumn(
+                        model.Shape.ColumnAt(ordinal),
+                        definitions.Count > 0 ? definitions[ordinal] : null,
+                        ComparesNullability: true
+                    )
+                );
+            }
+        }
+
+        foreach (var entity in _entities)
+        {
+            if (entity?.Model is not { } owner)
+            {
+                continue;
+            }
+
+            foreach (var edge in owner.Associations.OneToMany)
+            {
+                if (edge.OwnsKey && ModelOf(edge.Child) is { } child)
+                {
+                    // The owner key holds the owner's key column. One column today; a composite key
+                    // (ADR-0026) pairs each owner-key column with the key column at its position.
+                    var key =
+                        owner.ColumnDefinitions.Count > 0
+                            ? owner.ColumnDefinitions[owner.Shape.KeyOrdinals[0]]
+                            : null;
+
+                    TableOf(child)
+                        .Add(
+                            new ExpectedColumn(
+                                edge.ForeignKeyColumn,
+                                key?.For(edge.ForeignKeyColumn, isNullable: false),
+                                ComparesNullability: false
+                            )
+                        );
+                }
+            }
+        }
+
+        return ordered;
+    }
+
+    private EntityModel? ModelOf(Type entityType)
+    {
+        foreach (var entity in _entities)
+        {
+            if (entity?.Model.EntityType == entityType)
+            {
+                return entity.Model;
+            }
+        }
+
+        return null;
+    }
 
     /// <summary>Creates the tracker of an entity, checking its identifier type.</summary>
     /// <exception cref="InvalidOperationException">The entity is not registered, or is identified by another type.</exception>

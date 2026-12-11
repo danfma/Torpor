@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Torpor.Sql.Schema;
 using Torpor.Sql.Syntax;
 
 namespace Torpor.Sql.Enums;
@@ -59,4 +60,6 @@ public sealed class NativeEnumColumn : EnumColumnDefinition
     }
 
     internal override void AddTo(EnumDdlPlan plan) => plan.AddType(Type, _labels);
+
+    internal override void CompareWith(SchemaComparer comparer) => comparer.CompareNativeEnum(this);
 }
