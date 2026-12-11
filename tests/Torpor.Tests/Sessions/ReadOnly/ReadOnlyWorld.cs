@@ -13,16 +13,18 @@ using Torpor.Tests.Sessions.Fakes;
 namespace Torpor.Tests.Sessions.ReadOnly;
 
 /// <summary>
-/// A scripted database of folios, their leaves and their binders, for the read-only tests
-/// (ADR-0032): every read answers from the rows a test put in, filtered by the keys the statement
-/// bound, a count answers the number of folios and a select of their ids answers the ids, and
-/// every statement's text is kept in order.
+/// A scripted database of folios, their leaves and their binders, and of immutable notices and
+/// their tags, for the read-only tests (ADR-0032): every read answers from the rows a test put in,
+/// filtered by the keys the statement bound, a count answers the number of folios and a select of
+/// their ids answers the ids, and every statement's text is kept in order.
 /// </summary>
 internal sealed class ReadOnlyWorld
 {
     private readonly SortedDictionary<int, FolioRow> _folios = [];
     private readonly SortedDictionary<int, LeafRow> _leaves = [];
     private readonly SortedDictionary<int, string> _binders = [];
+    private readonly SortedDictionary<int, NoticeRow> _notices = [];
+    private readonly SortedDictionary<int, TagRow> _tags = [];
 
     public ReadOnlyWorld()
     {
@@ -43,6 +45,13 @@ internal sealed class ReadOnlyWorld
                 >();
                 catalog.Add<LeafPersistence, Leaf, int, LeafSnapshot>();
                 catalog.Add<BinderPersistence, Binder, int, BinderSnapshot>();
+                catalog.Add<
+                    CountingPersistence<NoticePersistence, Notice, int, NoticeSnapshot>,
+                    Notice,
+                    int,
+                    NoticeSnapshot
+                >();
+                catalog.Add<NoticeTagPersistence, NoticeTag, int, NoticeTagSnapshot>();
             }
         );
     }
@@ -86,6 +95,22 @@ internal sealed class ReadOnlyWorld
         return this;
     }
 
+    /// <summary>Puts a row of the immutable notices in.</summary>
+    public ReadOnlyWorld WithNotice(int id, string text, int version = 1)
+    {
+        _notices[id] = new NoticeRow(text, version);
+
+        return this;
+    }
+
+    /// <summary>Puts a tag row of a notice in.</summary>
+    public ReadOnlyWorld WithTag(int id, int notice, string label = "tag")
+    {
+        _tags[id] = new TagRow(notice, label);
+
+        return this;
+    }
+
     /// <summary>Gets the writes whose text starts with the statement's verb and table.</summary>
     public List<string> WritesTo(string verb, string table) =>
         Writes
@@ -117,6 +142,20 @@ internal sealed class ReadOnlyWorld
         if (text.StartsWith("SELECT \"id\" FROM \"folios\"", StringComparison.Ordinal))
         {
             return FolioIds();
+        }
+
+        if (text.Contains("\"notice_tags\"", StringComparison.Ordinal))
+        {
+            return text.Contains("\"notice_id\" =", StringComparison.Ordinal)
+                ? TagsOf(BoundKeys(text, "notice_id"), static (_, row) => row.Notice)
+                : TagsOf(BoundKeys(text, "id"), static (id, _) => id);
+        }
+
+        if (text.Contains("\"notices\"", StringComparison.Ordinal))
+        {
+            return NoticesOf(
+                text.Contains("\"id\" = $1", StringComparison.Ordinal) ? [LastKey()] : null
+            );
         }
 
         if (text.Contains("\"leaves\"", StringComparison.Ordinal))
@@ -204,6 +243,44 @@ internal sealed class ReadOnlyWorld
         return table.CreateDataReader();
     }
 
+    private DataTableReader NoticesOf(int[]? keys)
+    {
+        var table = new DataTable();
+
+        table.Columns.Add("id", typeof(int));
+        table.Columns.Add("text", typeof(string));
+        table.Columns.Add("version", typeof(int));
+
+        foreach (var (id, row) in _notices)
+        {
+            if (keys is null || keys.Contains(id))
+            {
+                table.Rows.Add(id, row.Text, row.Version);
+            }
+        }
+
+        return table.CreateDataReader();
+    }
+
+    private DataTableReader TagsOf(int[] keys, Func<int, TagRow, int> keyOf)
+    {
+        var table = new DataTable();
+
+        table.Columns.Add("id", typeof(int));
+        table.Columns.Add("label", typeof(string));
+        table.Columns.Add("notice_id", typeof(int));
+
+        foreach (var (id, row) in _tags)
+        {
+            if (keys.Contains(keyOf(id, row)))
+            {
+                table.Rows.Add(id, row.Label, row.Notice);
+            }
+        }
+
+        return table.CreateDataReader();
+    }
+
     private DataTableReader BindersOf(int[] keys)
     {
         var table = new DataTable();
@@ -249,4 +326,8 @@ internal sealed class ReadOnlyWorld
     private readonly record struct FolioRow(string? Title, int Version, int? Binder);
 
     private readonly record struct LeafRow(int Folio, string Text);
+
+    private readonly record struct NoticeRow(string Text, int Version);
+
+    private readonly record struct TagRow(int Notice, string Label);
 }

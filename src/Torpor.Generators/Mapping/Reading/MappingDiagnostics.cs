@@ -671,4 +671,23 @@ internal static class MappingDiagnostics
         DiagnosticSeverity.Error,
         isEnabledByDefault: true
     );
+
+    public static readonly DiagnosticDescriptor UnreadableMutable = new(
+        "TORP0135",
+        "The Mutable call cannot be read",
+        "The Mutable call of '{0}' cannot be read: {1}",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor ImmutableOrphanDeletion = new(
+        "TORP0136",
+        "An immutable entity's collection never deletes orphans",
+        "'{0}' is immutable, so its collection '{1}' never deletes orphans",
+        Category,
+        DiagnosticSeverity.Warning,
+        isEnabledByDefault: true,
+        customTags: [PipelineDiagnostic.NonBlockingTag]
+    );
 }

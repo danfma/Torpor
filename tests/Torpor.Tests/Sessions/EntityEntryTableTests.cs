@@ -660,6 +660,47 @@ public sealed class EntityEntryTableTests
         await Assert.That(table.IsReadOnly(0)).IsFalse();
     }
 
+    [Test]
+    public async Task ANewReadOnlyEntryAndARemovedOneMadeReadOnlyAndThenNewNeverAllocateTheArray()
+    {
+        var table = new EntityEntryTable<Item, int, ItemSnapshot>();
+
+        table.AddNewReadOnly(1, new Item());
+        table.AddReadOnly(2, new Item());
+
+        var unseen = table.AddRemoved(3, new Item());
+
+        table.MarkUnseen(unseen);
+        table.MarkReadOnly(unseen);
+        table.MarkNew(unseen);
+
+        await Assert.That(table.IsReadOnly(0)).IsTrue();
+        await Assert.That(table.IsReadOnly(1)).IsTrue();
+        await Assert.That(table.IsReadOnly(unseen)).IsTrue();
+        await Assert.That(table.ReadOnlyCount).IsEqualTo(3);
+        await Assert.That(table.NewCount).IsEqualTo(2);
+
+        // The flush's accept of a read-only insert takes no snapshot either.
+        table.MarkLoaded(0);
+        table.MarkLoaded(unseen);
+
+        await Assert.That(table.IsReadOnly(0)).IsTrue();
+        await Assert.That(table.ReadOnlyCount).IsEqualTo(3);
+        await Assert.That(table.SnapshotCapacity).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task ANewEntryIsWritableAndAllocatesTheArrayForItsInsert()
+    {
+        var table = new EntityEntryTable<Item, int, ItemSnapshot>();
+
+        table.AddNew(1, new Item());
+
+        await Assert.That(table.IsReadOnly(0)).IsFalse();
+        await Assert.That(table.ReadOnlyCount).IsEqualTo(0);
+        await Assert.That(table.SnapshotCapacity).IsGreaterThanOrEqualTo(1);
+    }
+
     private sealed class Item;
 
     private readonly record struct ItemSnapshot(int Value);

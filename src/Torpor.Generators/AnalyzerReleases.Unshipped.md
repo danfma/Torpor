@@ -111,3 +111,5 @@ TORP0116 | Torpor.Mapping | Error | Column and Columns together
 TORP0117 | Torpor.Mapping | Error | A shared column must be a key leaf
 TORP0120 | Torpor.Mapping | Error | The member cannot be stored as jsonb
 TORP0121 | Torpor.Mapping | Error | The jsonb metadata cannot be read
+TORP0135 | Torpor.Mapping | Error | The Mutable call cannot be read
+TORP0136 | Torpor.Mapping | Warning | An immutable entity's collection never deletes orphans

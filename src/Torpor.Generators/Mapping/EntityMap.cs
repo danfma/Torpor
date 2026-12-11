@@ -16,6 +16,8 @@ namespace Torpor.Generators.Mapping;
 /// (<c>OrderMapping</c> gives <c>OrderSnapshot</c> and <c>OrderPersistence</c>).
 /// The reader requires that suffix (TORP0011) and rejects namespaces that already declare one of the
 /// generated names (TORP0012); the compiler keeps mapping names unique per namespace.
+/// <c>IsMutable</c> is <see langword="false"/> for an entity mapped <c>Mutable(false)</c> (ADR-0032,
+/// Decision 7), whose persistence keeps no snapshot and never updates it.
 /// </summary>
 internal sealed record EntityMap(
     string? Namespace,
@@ -31,7 +33,8 @@ internal sealed record EntityMap(
     string IdIdentity,
     EquatableArray<CollectionMap> Collections,
     bool EntityIsPublic,
-    bool MappingIsPublic
+    bool MappingIsPublic,
+    bool IsMutable = true
 )
 {
     /// <summary>Suffix every mapping name ends with; the rest of the name is the type stem.</summary>

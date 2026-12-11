@@ -94,6 +94,13 @@ internal sealed class PersistenceEmitter
 
     private void WriteSnapshot()
     {
+        if (!_map.IsMutable)
+        {
+            WriteEmptySnapshot();
+
+            return;
+        }
+
         var parameters = string.Join(
             ", ",
             _map.Members.Select(member => $"{member.SnapshotType} {Parameter(member)}")
@@ -118,6 +125,19 @@ internal sealed class PersistenceEmitter
         }
 
         _code.Close();
+    }
+
+    /// <summary>
+    /// The snapshot of an immutable entity (ADR-0032, Decision 7): empty, since every instance is
+    /// read-only and none is ever compared. The session never allocates an array of it.
+    /// </summary>
+    private void WriteEmptySnapshot()
+    {
+        _code.Line(
+            $"/// <summary>Empty: {SeeEntity} is mapped <c>Mutable(false)</c>, so no state of it is kept for dirty checking.</summary>"
+        );
+        _code.Line(GeneratedSyntax.Attribute);
+        _code.Line($"internal readonly struct {_map.SnapshotType} {{ }}");
     }
 
     private void WritePersistence()
@@ -214,6 +234,13 @@ internal sealed class PersistenceEmitter
         _code.Line($"        {TableNameExpression()},");
         _code.Line($"        new string[] {{ {columns} }},");
 
+        if (!_map.IsMutable)
+        {
+            WriteImmutableShapeArguments(key);
+
+            return;
+        }
+
         if (_map.Tenant is { } tenant)
         {
             var versionColumn = _map.Version is { } mappedVersion
@@ -241,6 +268,27 @@ internal sealed class PersistenceEmitter
             _map.Version is { } version
                 ? $"        new string[] {{ {key} }}, {GeneratedSyntax.Literal(version.Columns[0].ColumnName)});"
                 : $"        new string[] {{ {key} }});"
+        );
+    }
+
+    /// <summary>
+    /// The last arguments of an immutable entity's shape (ADR-0032, Decision 7): every table-level
+    /// fact, named where it is a flag, and <c>mutable: false</c>, which only the full overload takes.
+    /// </summary>
+    private void WriteImmutableShapeArguments(string key)
+    {
+        var version = _map.Version is { } mapped
+            ? GeneratedSyntax.Literal(mapped.Columns[0].ColumnName)
+            : "null";
+
+        var tenant = _map.Tenant is { } tenantMember
+            ? $"{GeneratedSyntax.Literal(tenantMember.Columns[0].ColumnName)}, typeof(global::System.Guid)"
+            : "null, null";
+
+        var generated = _map.Version is { IsGeneratedVersion: true } ? "true" : "false";
+
+        _code.Line(
+            $"        new string[] {{ {key} }}, {version}, {tenant}, versionGenerated: {generated}, mutable: false);"
         );
     }
 
@@ -503,6 +551,16 @@ internal sealed class PersistenceEmitter
 
     private void WriteCapture()
     {
+        if (!_map.IsMutable)
+        {
+            _code.Line(InheritDoc);
+            _code.Line(
+                $"static {_map.SnapshotType} {Contract}.Capture({_map.EntityType} entity) => default;"
+            );
+
+            return;
+        }
+
         var arguments = string.Join(", ", _members.Select(member => member.Writer.SnapshotValue()));
 
         _code.Line(InheritDoc);
@@ -529,6 +587,17 @@ internal sealed class PersistenceEmitter
     private void WriteChanges()
     {
         var parameters = $"{_map.EntityType} entity, in {_map.SnapshotType} snapshot";
+
+        if (!_map.IsMutable)
+        {
+            // An immutable entity is never compared: nothing of it ever changes (ADR-0032, Decision 7).
+            _code.Line(InheritDoc);
+            _code.Line(
+                $"static {TorporRuntime.ColumnSet} {Contract}.Changes({parameters}) => default;"
+            );
+
+            return;
+        }
 
         var compared = _members
             .Where(member =>
@@ -606,6 +675,13 @@ internal sealed class PersistenceEmitter
         var parameters =
             $"{_map.EntityType} entity, {TorporRuntime.ColumnSet} changes, {TorporRuntime.VersionWrite} version, {Sink}";
 
+        if (!_map.IsMutable)
+        {
+            WriteRefusedUpdate(parameters);
+
+            return;
+        }
+
         var outOfRange = GeneratedSyntax.Literal(
             $"Not an updatable column ordinal of {_map.Table.Display}."
         );
@@ -670,6 +746,22 @@ internal sealed class PersistenceEmitter
             WriteWhenChecked(WriteCurrentVersion);
         }
 
+        _code.Close();
+    }
+
+    /// <summary>
+    /// The <c>BindUpdate</c> of an immutable entity (ADR-0032, Decision 7): the session never updates
+    /// it, so a call is a contract violation, named for the entity.
+    /// </summary>
+    private void WriteRefusedUpdate(string parameters)
+    {
+        var refusal = GeneratedSyntax.Literal(
+            $"{_map.EntityDisplayName} is mapped Mutable(false), so it is never updated."
+        );
+
+        _code.Line(InheritDoc);
+        _code.Open($"static void {Contract}.BindUpdate({parameters})");
+        _code.Line($"throw new {GeneratedSyntax.NotSupportedException}({refusal});");
         _code.Close();
     }
 

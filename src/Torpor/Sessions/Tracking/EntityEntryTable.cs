@@ -12,7 +12,10 @@ namespace Torpor.Sessions.Tracking;
 /// slots, which the tracker runs only where no index is held: outside a flush and outside a
 /// statement (ADR-0031, Decision 6). A read-only entry (ADR-0032, Decision 2) is tracked like any
 /// other but keeps no snapshot; the snapshot array is allocated only once an entry needs one, so a
-/// type whose entries are all read-only never allocates it.
+/// type whose entries are all read-only never allocates it. The tracker of an immutable type, one
+/// mapped <c>Mutable(false)</c> (Decision 7), appends every entry read-only, a new one included, so
+/// its table never allocates the array at all; the table holds no flag of its own for that, so its
+/// size stays pinned.
 /// </summary>
 /// <remarks>Not thread-safe, like the session that owns it.</remarks>
 internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
@@ -96,6 +99,16 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
         EnsureSnapshots();
     }
 
+    /// <summary>
+    /// Tracks an entity added to the session read-only, as every instance of a type mapped
+    /// <c>Mutable(false)</c> is (ADR-0032, Decision 7): its insert takes no snapshot, so the snapshot
+    /// array is not allocated.
+    /// </summary>
+    /// <param name="id">Its identifier, which must not be tracked yet.</param>
+    /// <param name="entity">The entity.</param>
+    public void AddNewReadOnly(TId id, TEntity entity) =>
+        Append(id, entity, EntryState.New, EntryFlags.ReadOnly);
+
     /// <summary>Tracks an entity read from the database.</summary>
     /// <param name="id">Its identifier, which must not be tracked yet.</param>
     /// <param name="entity">The entity.</param>
@@ -113,11 +126,8 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
     /// </summary>
     /// <param name="id">Its identifier, which must not be tracked yet.</param>
     /// <param name="entity">The entity.</param>
-    public void AddReadOnly(TId id, TEntity entity)
-    {
+    public void AddReadOnly(TId id, TEntity entity) =>
         Append(id, entity, EntryState.Loaded, EntryFlags.ReadOnly);
-        _readOnlyCount++;
-    }
 
     /// <summary>Tracks an entity as marked for deletion, so the next flush deletes its row.</summary>
     /// <param name="id">Its identifier, which must not be tracked yet.</param>
@@ -478,13 +488,18 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
     /// <summary>
     /// Makes an entry new: a delete of an instance the session never saw, which <c>Add</c> cancels,
     /// so the next flush inserts it. The snapshot array is allocated here, as <see cref="AddNew"/>
-    /// allocates it, so the flush that accepts the insert allocates no array of its own.
+    /// allocates it, so the flush that accepts the insert allocates no array of its own. A read-only
+    /// entry's insert takes no snapshot, so it allocates none: an immutable type's never does.
     /// </summary>
     /// <param name="index">The entry index.</param>
     public void MarkNew(int index)
     {
         SetState(index, EntryState.New);
-        EnsureSnapshots();
+
+        if (!IsReadOnly(index))
+        {
+            EnsureSnapshots();
+        }
     }
 
     /// <summary>Writes the snapshot of an entry, allocating the array the first time.</summary>
@@ -515,6 +530,11 @@ internal sealed class EntityEntryTable<TEntity, TId, TSnapshot>
         if (_count == _entities.Length)
         {
             Grow();
+        }
+
+        if ((flags & EntryFlags.ReadOnly) != 0)
+        {
+            _readOnlyCount++;
         }
 
         _entities[_count] = entity;

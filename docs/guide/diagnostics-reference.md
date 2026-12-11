@@ -759,6 +759,26 @@ Error, `Torpor.Mapping`. See [ADR-0027](../adr/0027-jsonb-columns.md).
 
 **Fix.** Pass the source-generated `JsonTypeInfo<T>`, such as `AppJsonContext.Default.Settings`, from a context the generated code can see.
 
+### TORP0135: The Mutable call cannot be read
+
+Error, `Torpor.Mapping`. See [ADR-0032](../adr/0032-read-only-entities.md).
+
+> `The Mutable call of '{0}' cannot be read: {1}`
+
+**Cause.** The argument of `Mutable(...)` is not a compile-time constant `true` or `false`, or the mapping calls `Mutable` more than once (the second call is reported whether or not the first was readable). The reason says which.
+
+**Fix.** Call `Mutable(false)` once, with a literal or a `const`; leave it out for a mutable entity.
+
+### TORP0136: An immutable entity's collection never deletes orphans
+
+Warning, `Torpor.Mapping`. See [ADR-0032](../adr/0032-read-only-entities.md).
+
+> `'{0}' is immutable, so its collection '{1}' never deletes orphans`
+
+**Cause.** An entity mapped `Mutable(false)` owns a collection whose cascade includes `DeleteOrphans`. A loaded immutable entity is read-only, and the flush refuses a changed collection of a read-only owner, so no member can ever be removed from it to become an orphan. The mapping is still generated.
+
+**Fix.** Drop `DeleteOrphans` from the collection's cascade, or map the owner without `Mutable(false)` if its collections must change after its insert.
+
 ## Projections
 
 Reported on a `Transformers.AliasToBean<T>()` call and on the projected type ([queries](queries.md#projections)).

@@ -719,6 +719,13 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
     private int _verifiedEntries;
     private uint?[]? _returnedVersions;
 
+    /// <summary>
+    /// Whether the type is mutable; <see langword="false"/> for a type mapped
+    /// <c>Mutable(false)</c>, whose every instance is read-only (ADR-0032, Decision 7). Read from the
+    /// shape instead of a field, so the tracker keeps its pinned size.
+    /// </summary>
+    private static bool IsMutable => TPersistence.Shape.IsMutable;
+
     public EntityTracker(
         EntityStatements statements,
         int flushRank,
@@ -1091,7 +1098,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
         {
             _entries.Reserve(staged.Count);
 
-            if (staged.Tracking == EntityTracking.ReadOnly)
+            if (staged.Tracking == EntityTracking.ReadOnly || !IsMutable)
             {
                 for (var index = 0; index < staged.Count; index++)
                 {
@@ -1135,7 +1142,14 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
                 TenantOperations.Add
             );
 
-            _entries.AddNew(id, entity);
+            if (IsMutable)
+            {
+                _entries.AddNew(id, entity);
+            }
+            else
+            {
+                _entries.AddNewReadOnly(id, entity);
+            }
 
             return;
         }
@@ -1231,6 +1245,14 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
             throw BeingWritten(_entries.IdAt(index), "change the read-only mode of");
         }
 
+        if (!readOnly && !IsMutable)
+        {
+            throw new InvalidOperationException(
+                $"'{typeof(TEntity).FullName}' with identifier '{_entries.IdAt(index)}' cannot be made writable: its type is mapped Mutable(false), so every instance is read-only (ADR-0032, Decision 7). "
+                    + "Map it without Mutable(false) to update it through the session, or change its row with a native ExecuteUpdate."
+            );
+        }
+
         if (_entries.IsReadOnly(index) == readOnly)
         {
             return;
@@ -1257,6 +1279,14 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
 
     public override void EnsureWritable(int index)
     {
+        if (!IsMutable)
+        {
+            throw new InvalidOperationException(
+                $"LockMode.Force would update the version of '{typeof(TEntity).FullName}' with identifier '{_entries.IdAt(index)}', but its type is mapped Mutable(false), so it is never updated. "
+                    + "Lock its row with LockMode.Upgrade instead, which writes nothing."
+            );
+        }
+
         if (ReadOnlyAt(index))
         {
             throw new InvalidOperationException(
@@ -1575,10 +1605,14 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
 
     /// <summary>
     /// Tells whether a hit of a call promotes its entry: the call is an explicit writable read and
-    /// the entry is loaded read-only. One integer read for a type that has no read-only entry.
+    /// the entry is loaded read-only, of a type that is not mapped <c>Mutable(false)</c>, which is
+    /// never promoted (ADR-0032, Decision 7). One integer read for a type that has no read-only entry.
     /// </summary>
     private bool Promotes(int index, ReadMode mode) =>
-        mode.Promotes && ReadOnlyAt(index) && _entries.StateAt(index) == EntryState.Loaded;
+        mode.Promotes
+        && ReadOnlyAt(index)
+        && IsMutable
+        && _entries.StateAt(index) == EntryState.Loaded;
 
     /// <summary>A promotion that refreshes nothing: <c>Get</c>'s hit and <c>SetReadOnly(entity, false)</c>.</summary>
     private void Promote(int index) =>
@@ -1617,7 +1651,10 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
         }
     }
 
-    /// <summary>Hydrates a row no entry tracks and tracks it as loaded, in the call's tracking.</summary>
+    /// <summary>
+    /// Hydrates a row no entry tracks and tracks it as loaded, in the call's tracking; an immutable
+    /// type's row is read-only whatever the call asked (ADR-0032, Decision 7).
+    /// </summary>
     private TEntity TrackLoaded<TColumns>(
         DbDataReader reader,
         TColumns columns,
@@ -1628,7 +1665,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
     {
         var entity = Hydrated(reader, columns, id);
 
-        if (tracking == EntityTracking.ReadOnly)
+        if (tracking == EntityTracking.ReadOnly || !IsMutable)
         {
             _entries.AddReadOnly(id, entity);
         }
@@ -2007,8 +2044,9 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
 
     /// <summary>
     /// Marks an accepted entry loaded: a writable one with the snapshot of the state written; a
-    /// read-only one, a new entity made read-only by <c>SetReadOnly(true)</c> and then inserted,
-    /// without any, so it stays read-only (ADR-0032, Decision 2). Neither allocates the snapshot
+    /// read-only one, a new entity made read-only by <c>SetReadOnly(true)</c> or of a type mapped
+    /// <c>Mutable(false)</c> and then inserted, without any, so it stays read-only (ADR-0032,
+    /// Decisions 2 and 7). Neither allocates the snapshot
     /// array here: an entry that became new allocated it already.
     /// </summary>
     private void SettleLoaded(int index)
@@ -2269,6 +2307,13 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
         var index = _entries.AddRemoved(id, entity);
 
         _entries.MarkUnseen(index);
+
+        if (!IsMutable)
+        {
+            // Every instance of a type mapped Mutable(false) is read-only, this one too once an
+            // Add cancels its delete (ADR-0032, Decision 7).
+            _entries.MarkReadOnly(index);
+        }
     }
 
     /// <summary>
@@ -2368,7 +2413,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
     /// The miss of <see cref="MaterializeStaged{TColumns}(DbDataReader, TColumns, EntityRefresh, ReadMode, out bool)"/>: a duplicate row of the call gives the staged
     /// instance; a new row is hydrated, then the identity map is probed again, because a converter
     /// may have added the row's key while it hydrated, and only then staged, without calling
-    /// <c>Capture</c> when the call reads read-only.
+    /// <c>Capture</c> when the call reads read-only or the type is mapped <c>Mutable(false)</c>.
     /// </summary>
     private TEntity Stage<TColumns>(
         StagedEntities<TEntity, TId, TSnapshot> staged,
@@ -2394,7 +2439,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
             throw AlreadyTracked(id);
         }
 
-        if (tracking == EntityTracking.ReadOnly)
+        if (tracking == EntityTracking.ReadOnly || !IsMutable)
         {
             staged.AddReadOnly(id, entity);
         }
