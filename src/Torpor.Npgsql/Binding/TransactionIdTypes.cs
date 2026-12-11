@@ -5,8 +5,9 @@ namespace Torpor.Npgsql.Binding;
 
 /// <summary>
 /// The PostgreSQL type a <see cref="uint"/> is bound as (ADR-0030, Decision 2): <c>xid</c>, the type
-/// of the row version <c>xmin</c>, and <c>xid[]</c> for an array or a list of one. Npgsql's own
-/// default, <c>oid</c>, has no comparison with <c>xid</c> and no cast to it.
+/// of the row version <c>xmin</c>, and <c>xid[]</c> for an array or a list of one. Npgsql refuses a
+/// bare <see cref="uint"/>; <c>oid</c>, the type it reads one from, has no comparison with
+/// <c>xid</c> and no cast to it.
 /// </summary>
 /// <remarks>
 /// Every test compares <see langword="typeof"/>s, constant per value-type instantiation, so the check

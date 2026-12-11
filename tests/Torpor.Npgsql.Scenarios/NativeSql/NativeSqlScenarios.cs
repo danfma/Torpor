@@ -118,10 +118,12 @@ public abstract class NativeSqlScenarios
         var nullIsNull = await IsNull<int?>(session, null).UniqueResult<bool>(api);
         var sevenIsNull = await IsNull<int?>(session, 7).UniqueResult<bool>(api);
         var noVersionIsNull = await IsNull<uint?>(session, null).UniqueResult<bool>(api);
+        var versionIsNull = await IsNull<uint?>(session, 7u).UniqueResult<bool>(api);
 
         await Assert.That(nullIsNull).IsTrue();
         await Assert.That(sevenIsNull).IsFalse();
         await Assert.That(noVersionIsNull).IsTrue();
+        await Assert.That(versionIsNull).IsFalse();
 
         await Assert
             .That(() => IsNull<ushort?>(session, (ushort)7))
@@ -130,7 +132,9 @@ public abstract class NativeSqlScenarios
 
         await Assert
             .That(scenario.Statements)
-            .IsEqualTo("SELECT $1 IS NULL\nSELECT $1 IS NULL\nSELECT $1 IS NULL");
+            .IsEqualTo(
+                "SELECT $1 IS NULL\nSELECT $1 IS NULL\nSELECT $1 IS NULL\nSELECT $1 IS NULL"
+            );
     }
 
     /// <summary>

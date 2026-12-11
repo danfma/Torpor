@@ -389,10 +389,10 @@ await factory.ValidateSchemaAsync(tenant);    // TenantIsolation.Database: one t
   constraint by presence); and the columns no mapping writes that are `NOT NULL` without a default,
   which every insert would miss.
 - **Types** are judged by the provider type: `int` needs `int4` exactly, a `string` takes `text`,
-  `varchar(n)`, `bpchar`, `citext` or `name`, a `uint` `xid` only (ADR-0030), a `decimal` any `numeric(p, s)`, a `DateTime`
-  `timestamptz` or `timestamp`, a document exactly `jsonb`, a native enum its own type; a domain is
-  compared through its base type; a converter's provider type the reader does not know is not
-  compared.
+  `varchar(n)`, `bpchar`, `citext` or `name`, a `uint` `xid` only (ADR-0030), a `decimal` any
+  `numeric(p, s)`, a `DateTime` `timestamptz` or `timestamp`, a document exactly `jsonb`, a native
+  enum its own type; a domain is compared through its base type; a converter's provider type the
+  reader does not know is not compared.
 - **Not compared:** indexes, foreign keys, primary and unique constraints, lengths and precision,
   defaults, other check constraints, extra tables and extra optional columns.
 - Every mismatch of the catalog is in one `SchemaValidationException` (`Mismatches`: kind, table,

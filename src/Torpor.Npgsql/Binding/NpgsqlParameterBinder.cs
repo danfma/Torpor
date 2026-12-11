@@ -14,10 +14,11 @@ namespace Torpor.Npgsql.Binding;
 /// alike: each <see cref="NpgsqlBatchCommand"/> numbers its own placeholders from <c>$1</c>.
 /// </summary>
 /// <remarks>
-/// A NULL is typed with the PostgreSQL type Npgsql would send for a non-null value of the same
-/// provider type, so a column never sees a different type depending on whether the value is NULL;
-/// see <see cref="AddNull{T}"/>. A <see cref="uint"/> is bound as <c>xid</c>, and an array or a list
-/// of one as <c>xid[]</c>, not as Npgsql's <c>oid</c> (ADR-0030, Decision 2).
+/// A NULL is typed with the PostgreSQL type a non-null value of the same provider type is sent as,
+/// so a column never sees a different type depending on whether the value is NULL; see
+/// <see cref="AddNull{T}"/>. A <see cref="uint"/> is bound as <c>xid</c>, and an array or a list of
+/// one as <c>xid[]</c> (ADR-0030, Decision 2): Npgsql refuses a bare <see cref="uint"/>, which it
+/// only reads (from <c>oid</c>, <c>xid</c> or <c>cid</c>).
 /// </remarks>
 public sealed class NpgsqlParameterBinder : IParameterBinder
 {
@@ -95,7 +96,8 @@ public sealed class NpgsqlParameterBinder : IParameterBinder
 
     /// <summary>Appends an unnamed <see cref="NpgsqlParameter{T}"/> holding the whole array.</summary>
     /// <remarks>
-    /// Npgsql maps the array to the PostgreSQL array of the element type. A data source built with
+    /// Npgsql maps the array to the PostgreSQL array of the element type, and an array of
+    /// <see cref="uint"/> is named <c>xid[]</c> (ADR-0030, Decision 2). A data source built with
     /// <c>NpgsqlSlimDataSourceBuilder</c> must call <c>EnableArrays()</c>, or the command fails when it
     /// runs: Npgsql cannot write the array without it.
     /// </remarks>

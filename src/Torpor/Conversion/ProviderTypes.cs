@@ -89,8 +89,10 @@ internal static class ProviderTypes
 
     /// <summary>
     /// Whether <paramref name="type"/> is a collection of a provider type or of its nullable, which
-    /// the driver binds as an array: an array of one, or a type that implements
-    /// <see cref="IEnumerable{T}"/> of one.
+    /// the driver may bind as an array: an array of one, or a type that implements
+    /// <see cref="IEnumerable{T}"/> of one. Which of those the driver accepts is the adapter's: Npgsql
+    /// takes arrays and lists, and the Npgsql binder types only those of a <see cref="uint"/> as
+    /// <c>xid[]</c>.
     /// </summary>
     public static bool ContainsElementsOf(Type type) =>
         Array.Exists(Collections, collection => collection.IsAssignableFrom(type));

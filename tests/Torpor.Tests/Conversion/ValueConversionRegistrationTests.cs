@@ -30,6 +30,19 @@ public sealed class ValueConversionRegistrationTests
             .And.WithMessageContaining("provider type");
     }
 
+    /// <summary>ADR-0030, Decision 1: <c>uint</c> is a provider type, so no factory-wide converter claims it.</summary>
+    [Test]
+    public async Task AStructConversionOfAUintIsRejected()
+    {
+        var catalog = new MappingCatalog();
+
+        await Assert
+            .That(() => catalog.AddStructConversion<uint, long, UintAsLongConverter>())
+            .Throws<ArgumentException>()
+            .WithMessageContaining("System.UInt32")
+            .And.WithMessageContaining("provider type");
+    }
+
     [Test]
     public async Task AClassConversionOfAProviderTypeIsRejected()
     {
@@ -309,6 +322,13 @@ public sealed class ValueConversionRegistrationTests
         public static long ToProvider(int value) => value;
 
         public static int FromProvider(long value) => (int)value;
+    }
+
+    private sealed class UintAsLongConverter : IValueConverter<uint, long>
+    {
+        public static long ToProvider(uint value) => value;
+
+        public static uint FromProvider(long value) => (uint)value;
     }
 
     private sealed class TrimmedTextConverter : IValueConverter<string, string>

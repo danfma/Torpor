@@ -231,7 +231,7 @@ nullability and for the unmapped-required rule). Types are compared by `pg_type.
 | `TimeOnly` | `time` |
 | `TimeSpan` | `interval`, `time` |
 | `byte[]` | `bytea` |
-| `uint` | `xid` (the generated version, ADR-0016); `oid` and `cid` until ADR-0030, Decision 2 narrowed it to `xid` |
+| `uint` | `xid` only (the generated version, ADR-0016; ADR-0030, Decision 2; was also `oid`, `cid`) |
 | `T[]` (other than `byte[]`) | an array whose element type accepts `T` |
 | `DatabaseType` named | exactly that type: `jsonb` for a document; the native enum's type, by name (and by schema when the mapping qualifies it) |
 | any other provider type | not compared (a converter's provider type the reader does not know, such as an Npgsql-specific type) |

@@ -44,11 +44,14 @@ public abstract class SqlQueryScenarios(ScenarioDatabase database)
         var conflicting = await items.OpenOnce(Guid.NewGuid(), queue, "first");
         var another = await items.OpenOnce(Guid.NewGuid(), queue, "second");
         var open = await items.CountIn(queue, "open");
-        var atVersion = await items.CountAtVersions(queue, [inserted ?? 0]);
+
+        await Assert.That(inserted).IsNotNull();
+
+        // Both rows were inserted by this transaction, so both carry its id as xmin.
+        var atVersion = await items.CountAtVersions(queue, [inserted!.Value]);
 
         await transaction.CommitAsync();
 
-        await Assert.That(inserted).IsNotNull();
         await Assert.That(conflicting).IsNull();
         await Assert.That(another).IsEqualTo(inserted);
         await Assert.That(open).IsEqualTo(2L);
