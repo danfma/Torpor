@@ -256,7 +256,7 @@ internal static class MappingPipeline
     /// A cheap syntactic filter: a class with a base type named <c>…ClassMapping</c> or
     /// <c>…ClassMapping&lt;T&gt;</c>, simple or qualified. The semantic check happens in the reader.
     /// </summary>
-    private static bool IsMappingCandidate(SyntaxNode node) =>
+    public static bool IsMappingCandidate(SyntaxNode node) =>
         node is ClassDeclarationSyntax { BaseList: { } baseList }
         && baseList.Types.Any(baseType =>
             SimpleNameOf(baseType.Type) is { } name

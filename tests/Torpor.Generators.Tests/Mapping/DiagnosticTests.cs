@@ -613,6 +613,25 @@ public sealed class DiagnosticTests
         await Assert.That(source.Substring(span.Start, span.Length)).IsEqualTo("OrderMap");
     }
 
+    /// <summary>
+    /// <c>Field&lt;&gt;</c> binds to a method over an error type: the call is refused as an unsupported
+    /// statement (TORP0001) where it is written, not mapped as a field of an unknown type.
+    /// </summary>
+    [Test]
+    public async Task RefusesAnOmittedTypeArgumentWhereItIsWritten()
+    {
+        const string call = "Field<>(\"_notes\")";
+        var source = ShopSources.Mapping($$"""Table("orders"); Id<Guid>("_id"); {{call}};""");
+
+        var (run, _) = GeneratorHarness.Run(source);
+        var diagnostic = run.Diagnostics.Single();
+        var span = diagnostic.Location.SourceSpan;
+
+        await Assert.That(diagnostic.Id).IsEqualTo("TORP0001");
+        await Assert.That(source.Substring(span.Start, span.Length)).IsEqualTo(call);
+        await Assert.That(run.GeneratedTrees).IsEmpty();
+    }
+
     [Test]
     [Arguments("OrderPersistence")]
     [Arguments("OrderSnapshot")]

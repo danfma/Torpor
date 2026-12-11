@@ -5,6 +5,7 @@
     <!--
       No Torpor reference at all: the domain is persistence-ignorant (spec §2), analyzers included.
       Fields written only by the ORM look never-assigned (CS0649) and readonly-able (IDE0044); the sample suppresses them here.
+      Torpor's MappedFieldSuppressor only reaches a domain compiled with its mappings (ADR-0002 amendment, spec §6), not this project.
     -->
     <NoWarn>$(NoWarn);CS0649;IDE0044</NoWarn>
   </PropertyGroup>

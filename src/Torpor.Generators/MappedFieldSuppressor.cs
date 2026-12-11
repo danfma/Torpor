@@ -1,20 +1,23 @@
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
-using Torpor.Generators.Mapping.Reading;
-using Torpor.Generators.Pipeline;
+using Torpor.Generators.Mapping;
 
 namespace Torpor.Generators;
 
-/// <summary>Suppresses field-use diagnostics for fields written by local Torpor mappings.</summary>
+/// <summary>
+/// Suppresses the field-use diagnostics of instance fields that a mapping of the same compilation
+/// maps: the generated accessors read and write them, which the compiler and the IDE analyzers do not
+/// see (ADR-0002, "Diagnostics on mapped fields"). Every other field keeps its diagnostics.
+/// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class MappedFieldSuppressor : DiagnosticSuppressor
 {
-    /// <inheritdoc />
-    public override ImmutableArray<SuppressionDescriptor> SupportedSuppressions { get; } =
+    private static readonly SuppressionDescriptor[] Descriptors =
     [
         new(
             "TORPS0001",
@@ -29,7 +32,7 @@ public sealed class MappedFieldSuppressor : DiagnosticSuppressor
         new(
             "TORPS0003",
             "IDE0044",
-            "Torpor hydration writes this mapped field; readonly can break lazy state."
+            "Torpor hydration writes this mapped field after construction through a generated accessor."
         ),
         new(
             "TORPS0004",
@@ -41,163 +44,94 @@ public sealed class MappedFieldSuppressor : DiagnosticSuppressor
             "IDE0052",
             "Torpor persistence reads this mapped field through a generated accessor."
         ),
+        new(
+            "TORPS0006",
+            "CS0414",
+            "Torpor persistence reads this mapped field through a generated accessor."
+        ),
     ];
+
+    private static readonly Dictionary<string, SuppressionDescriptor> BySuppressedId =
+        Descriptors.ToDictionary(descriptor => descriptor.SuppressedDiagnosticId);
+
+    // The IDE asks once per document, on the same compilation: its mappings are read once. A read
+    // that is cancelled stores nothing. RS1008 guards against fields that keep a compilation alive;
+    // a ConditionalWeakTable holds its key weakly, and its value only as long as that key lives.
+#pragma warning disable RS1008
+    private static readonly ConditionalWeakTable<
+        Compilation,
+        ImmutableHashSet<IFieldSymbol>
+    > Cache = new();
+#pragma warning restore RS1008
+
+    /// <inheritdoc />
+    public override ImmutableArray<SuppressionDescriptor> SupportedSuppressions { get; } =
+    [.. Descriptors];
 
     /// <inheritdoc />
     public override void ReportSuppressions(SuppressionAnalysisContext context)
     {
-        var fields = MappedFields(context);
+        // Mappings are read only once a supported diagnostic sits on an instance field.
+        var mapped = default(ImmutableHashSet<IFieldSymbol>);
 
         foreach (var diagnostic in context.ReportedDiagnostics)
         {
             context.CancellationToken.ThrowIfCancellationRequested();
 
             if (
-                SupportedSuppressions.FirstOrDefault(descriptor =>
-                    descriptor.SuppressedDiagnosticId == diagnostic.Id
-                )
-                    is not { } suppression
-                || diagnostic.Location.SourceTree is not { } tree
+                !BySuppressedId.TryGetValue(diagnostic.Id, out var suppression)
+                || FieldAt(diagnostic, context) is not { } field
             )
             {
                 continue;
             }
 
-            var node = tree.GetRoot(context.CancellationToken)
-                .FindNode(diagnostic.Location.SourceSpan, getInnermostNodeForTie: true);
+            mapped ??= MappedFieldsOf(context);
 
-            var model = context.GetSemanticModel(tree);
-            var variable = node.FirstAncestorOrSelf<VariableDeclaratorSyntax>();
-
-            if (
-                variable is not null
-                && model.GetDeclaredSymbol(variable, context.CancellationToken)
-                    is IFieldSymbol field
-                && fields.Contains(field)
-            )
-            {
-                context.ReportSuppression(Suppression.Create(suppression, diagnostic));
-            }
-            else if (
-                node is FieldDeclarationSyntax declaration
-                && declaration.Declaration.Variables.All(candidate =>
-                    model.GetDeclaredSymbol(candidate, context.CancellationToken)
-                        is IFieldSymbol declared
-                    && fields.Contains(declared)
-                )
-            )
+            if (mapped.Contains(field.OriginalDefinition))
             {
                 context.ReportSuppression(Suppression.Create(suppression, diagnostic));
             }
         }
     }
 
-    private static HashSet<IFieldSymbol> MappedFields(SuppressionAnalysisContext context)
+    /// <summary>
+    /// The instance field whose name the diagnostic is on, where the compiler and the IDE analyzers
+    /// report every supported diagnostic; none for any other location, such as a field initializer.
+    /// </summary>
+    private static IFieldSymbol? FieldAt(Diagnostic diagnostic, SuppressionAnalysisContext context)
     {
-        var fields = new HashSet<IFieldSymbol>(SymbolEqualityComparer.Default);
-
-        foreach (var tree in context.Compilation.SyntaxTrees)
+        if (diagnostic.Location is not { IsInSource: true, SourceTree: { } tree })
         {
-            var model = context.GetSemanticModel(tree);
-
-            foreach (
-                var declaration in tree.GetRoot(context.CancellationToken)
-                    .DescendantNodes()
-                    .OfType<ClassDeclarationSyntax>()
-            )
-            {
-                context.CancellationToken.ThrowIfCancellationRequested();
-
-                if (
-                    declaration.BaseList is null
-                    || model.GetDeclaredSymbol(declaration, context.CancellationToken)
-                        is not INamedTypeSymbol mapping
-                    || mapping.BaseType is not { } baseType
-                    || !TorporNames.IsClassMapping(baseType)
-                    || baseType.TypeArguments[0] is not INamedTypeSymbol entity
-                    || MappingReader.ReadFieldUse(
-                        model,
-                        declaration,
-                        mapping,
-                        entity,
-                        context.CancellationToken
-                    )
-                        is not { } map
-                )
-                {
-                    continue;
-                }
-
-                foreach (var member in map.Members)
-                {
-                    var owner = DeclaringType(entity, member.DeclaringType);
-
-                    var field = owner
-                        ?.GetMembers(member.FieldName)
-                        .OfType<IFieldSymbol>()
-                        .FirstOrDefault();
-
-                    if (
-                        field is null
-                        || field.IsStatic
-                        || TypeDisplay.Qualified(field.Type) != member.FieldType
-                    )
-                    {
-                        continue;
-                    }
-
-                    fields.Add(field.OriginalDefinition);
-
-                    if (member.IsComponent)
-                    {
-                        foreach (var column in member.Columns)
-                        {
-                            if (
-                                field
-                                    .Type.GetMembers(column.FieldName)
-                                    .OfType<IFieldSymbol>()
-                                    .FirstOrDefault()
-                                    is { IsStatic: false } componentField
-                                && TypeDisplay.Qualified(componentField.Type) == column.FieldType
-                            )
-                            {
-                                fields.Add(componentField.OriginalDefinition);
-                            }
-                        }
-                    }
-                }
-
-                foreach (var collection in map.Collections)
-                {
-                    if (
-                        entity
-                            .GetMembers(collection.FieldName)
-                            .OfType<IFieldSymbol>()
-                            .FirstOrDefault()
-                            is { IsStatic: false } field
-                        && TypeDisplay.Qualified(field.Type)
-                            == $"global::System.Collections.Generic.IList<{collection.ChildType}>"
-                    )
-                    {
-                        fields.Add(field.OriginalDefinition);
-                    }
-                }
-            }
+            return null;
         }
 
-        return fields;
+        var node = tree.GetRoot(context.CancellationToken)
+            .FindNode(diagnostic.Location.SourceSpan, getInnermostNodeForTie: true);
+
+        return
+            node.FirstAncestorOrSelf<VariableDeclaratorSyntax>()
+                is { Parent.Parent: FieldDeclarationSyntax } variable
+            && variable.Identifier.Span.Contains(diagnostic.Location.SourceSpan)
+            && context.GetSemanticModel(tree).GetDeclaredSymbol(variable, context.CancellationToken)
+                is IFieldSymbol { IsStatic: false } field
+            ? field
+            : null;
     }
 
-    private static INamedTypeSymbol? DeclaringType(INamedTypeSymbol entity, string name)
+    private static ImmutableHashSet<IFieldSymbol> MappedFieldsOf(SuppressionAnalysisContext context)
     {
-        for (INamedTypeSymbol? type = entity; type is not null; type = type.BaseType)
+        if (Cache.TryGetValue(context.Compilation, out var cached))
         {
-            if (TypeDisplay.Qualified(type) == name)
-            {
-                return type;
-            }
+            return cached;
         }
 
-        return null;
+        var read = MappedFields.Of(
+            context.Compilation,
+            context.GetSemanticModel,
+            context.CancellationToken
+        );
+
+        return Cache.GetValue(context.Compilation, _ => read);
     }
 }
