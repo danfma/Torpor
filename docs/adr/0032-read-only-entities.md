@@ -6,23 +6,29 @@
 - **Issue:** [#88](https://github.com/danfma/torpor/issues/88) (milestone "MVP 2 — Session
   usability").
 - **Depends on:** [#87](https://github.com/danfma/torpor/issues/87) (`Evict`, `Clear`, `Contains`,
-  ADR-0031, on `feat/session-evict`). That branch was not on `origin` when this ADR was written, so
-  ADR-0031's text was not read; Decision 9 states what this ADR needs from it. Both change
-  `EntityEntryTable` and `EntityTracker`, so this ADR is implemented after #87 lands.
+  ADR-0031). ADR-0031 and its implementation were read on `origin/feat/session-evict` (the ADR at
+  `41aba5a`, the code at `6c0c0f0`); Decision 2's storage and Decision 9 are written against them.
+  Both change `EntityEntryTable` and `EntityTracker`, so this ADR is implemented after #87 lands.
 - **Builds on:** ADR-0006 (query runtime, flush policy), ADR-0007 (delete), ADR-0009, ADR-0017,
   ADR-0019 (collections, fetch, batch loading), ADR-0010, ADR-0016, ADR-0020 (versions and locks),
   ADR-0013 (tenancy), ADR-0022 (explicit references), ADR-0023 (repositories, `[Sql]`,
   `EntityRefresh`), ADR-0024 (owner guard), ADR-0025 (dirty check), ADR-0027 (`jsonb` snapshots),
-  ADR-0028 (observability). ADR-0033 (stateless session) reuses Decision 3's materializer mode.
+  ADR-0028 (observability). ADR-0033 (stateless session) does not use this ADR's tracker mode: its
+  untracked reads come through the rows seam that ADR-0033 describes (see Decision 3).
 - **Evidence:** the code at `3f5fe01` (`origin/main`): `src/Torpor/Sessions/{ISession,Session,
   IEntityPersistence,EntityModel,EntityRefresh,EntityOrigin}.cs`,
   `src/Torpor/Sessions/Tracking/{EntityTracker,EntityEntryTable,EntryState,StagedEntities,
   OwnerGuards}.cs`, `src/Torpor/Sessions/Queries/{EntityRows,EntityRows.Ordered,ISQLQuery,
   ISQLQueryOfTResult}.cs`, `src/Torpor/Sessions/Queries/Criteria/ICriteria.cs`,
   `src/Torpor/Contexts/SqlAttribute.cs`, `src/Torpor/Mapping/ClassMapping.cs`,
-  `src/Torpor.Generators/Mapping/Emission/PersistenceEmitter.cs`; the measurements of
-  `docs/benchmarks/0013-clean-flush.md` and `docs/benchmarks/0015-read-path-allocations.md`;
-  `docs/specification.md` §8 item 5; the guide (`docs/guide/sessions.md`, `queries.md`).
+  `src/Torpor.Generators/Mapping/Emission/PersistenceEmitter.cs`, `src/Torpor/Sql/EntityShape.cs`,
+  `src/Torpor/Sessions/Loading/{ReferenceFetch,ReferenceResolution}.cs`,
+  `src/Torpor.Generators/Contexts/Queries/Sql/SqlQueryEmitter.cs`; on `origin/feat/session-evict`
+  (`6c0c0f0`): `src/Torpor/Sessions/Tracking/{EntityEntryTable,EntityTracker,EntityTrackers}.cs`
+  and `src/Torpor/Sessions/Session.cs`; the measurements of `docs/benchmarks/0013-clean-flush.md`
+  and `docs/benchmarks/0015-read-path-allocations.md`; issue #88's text (specification §8 has no
+  read-only item; its item 5 is the stateless session of ADR-0033); the guide
+  (`docs/guide/sessions.md`, `queries.md`).
   NHibernate's behaviour quoted below is from its documentation and Hibernate's (the read-only
   chapter, "Read-only entities"); each item marked **to pin** is asserted by a reference test
   against NHibernate 5.7.1 in slice 1 before the deviation it supports is built.
@@ -48,7 +54,8 @@ A listing screen reads many entities and changes none. It pays for:
    (`Order`'s is about 110 B by the same count).
 3. **The dirty check of every later flush**: note 0013 measures about 15 ns per `Order` for
    `Changes` and about 6 ns for its cascade visit, per flush, including the automatic flush before
-   each query. A tenant-scoped session adds the ownership scan of each entry (ADR-0025, item 6).
+   each query. A tenant-scoped session adds the flush's ownership scan of each entry (ADR-0013,
+   Decisions 4 and 6), which `IsDirty()` also runs in full (ADR-0025, Consequences).
 
 Torpor already has an untracked read: a DTO projection (`AliasToBean`, a `[Sql]` method returning
 a class) tracks nothing. What it lacks is NHibernate's middle ground: an **entity** with its
@@ -85,8 +92,8 @@ void SetReadOnly<TEntity>(TEntity entity, bool readOnly) where TEntity : class;
 // ICriteria<TEntity>
 ICriteria<TEntity> SetReadOnly(bool readOnly);
 
-// ISQLQuery<TResult> (the query AddEntity and SetResultTransformer return)
-ISQLQuery<TResult> SetReadOnly(bool readOnly);
+// ISQLQuery (the untyped query CreateSQLQuery returns; recommended placement, open question 10)
+ISQLQuery SetReadOnly(bool readOnly);
 
 // Torpor.Contexts.SqlAttribute
 public bool ReadOnly { get; set; }
@@ -103,11 +110,24 @@ protected void Mutable(bool mutable);
 - **`SetReadOnly(bool)` on a query** overrides the default for the entities that query loads, in
   both directions: `SetReadOnly(false)` loads writable entities in a `DefaultReadOnly` session. A
   criteria stays immutable: the call returns a new criteria, the last call wins, and `Count`
-  ignores it. On a native query it is a modifier of the typed query and may come before or after
-  `AddEntity`'s other modifiers; on a query read through `SetResultTransformer` it has no effect,
-  since a DTO is never tracked (NHibernate: no effect on non-entities). It is refused only on a
-  query already executed, like every other call.
-- **`[Sql(..., ReadOnly = true)]`** makes the generated call `.SetReadOnly(true)`. `ReadOnly`
+  ignores it.
+- **On a native query it is a modifier of the untyped `ISQLQuery`**, called before the call that
+  says what the rows are: `CreateSQLQuery($"...").SetReadOnly(true).AddEntity<Order>()`. Today
+  `ISQLQuery` has no modifier at all (its holes are bound by the handler; it has `AddEntity`,
+  `SetResultTransformer`, `List<T>`, `UniqueResult<T>` and `ExecuteUpdate`), and the typed
+  `ISQLQuery<TResult>` has only `List` and `UniqueResult` (`ISQLQueryOfTResult.cs:38-86`), so this
+  is the first modifier of either. The untyped query is NHibernate's placement (`IQuery.SetReadOnly`)
+  and the one place where the flag can apply to entities only: the query remembers it and returns
+  itself, `AddEntity` reads it, and `SetResultTransformer`, `List<T>`, `UniqueResult<T>` and
+  `ExecuteUpdate` ignore it, since they track nothing (NHibernate: no effect on non-entities). It is
+  refused, like every other call, on a query already executed or consumed by `AddEntity` or
+  `SetResultTransformer`. Putting it on `ISQLQuery<TResult>` instead would make it a member of the
+  projection query too, where it can only be a no-op. The alternative is a typed entity query,
+  `ISQLEntityQuery<TEntity> : ISQLQuery<TEntity>`, returned by `AddEntity` and carrying
+  `SetReadOnly` (open question 10).
+- **`[Sql(..., ReadOnly = true)]`** makes the generated call `.SetReadOnly(true)`, emitted before
+  the `.AddEntity<T>(...)` that `SqlQueryEmitter` writes for an entity result
+  (`src/Torpor.Generators/Contexts/Queries/Sql/SqlQueryEmitter.cs:103`). `ReadOnly`
   absent (or `false`) means "the session's default", not "writable": an attribute property cannot
   carry three states (open question 4). `ReadOnly = true` on a method that returns no entity is
   refused at build time (Decision 8).
@@ -140,7 +160,7 @@ A read-only entry is a tracked entry with no snapshot:
 
 1. **No snapshot is captured.** `Capture` is not called when the row is materialized, published
    from a staging set, refreshed (`EntityRefresh.Full`) or accepted after a write. Its slot in
-   `_snapshots` holds `default`.
+   `_snapshots` holds `default`, when the type has a snapshot array at all (see *Storage*).
 2. **It is never dirty-checked.** `NeedsWrite(WriteKind.Update, …)` skips it, so do `HasWrite`
    (`IsDirty`, ADR-0025) and the owner guard (ADR-0024): a read-only owner is never given a
    version-only update.
@@ -148,55 +168,102 @@ A read-only entry is a tracked entry with no snapshot:
    notice**: there is no snapshot to notice it with. This is the price of the feature and
    NHibernate's behaviour; the guide must say it in one sentence where it introduces the flag.
 4. **It stays in the identity map** with its identifier, standing (`Loaded`, `Removed`) and owner
-   links, so `Get` returns it, a later query of its row returns it, its lazy collections load,
-   `Delete` finds it and `Contains` (ADR-0031) answers for it.
-5. **The flush's tenant ownership scan skips it** (ADR-0013, ADR-0025 item 6): it binds no tenant
-   because it writes nothing. Its row's tenant was verified when it was read (`VerifyRow`), as for
-   every row. Becoming writable verifies its tenant first (Decision 5).
+   links, so `Get` returns it, a later query of its row returns it, its lazy collections load and
+   `Delete` finds it. `Contains` (ADR-0031) answers for it as for any entry: `true` while it is
+   `Loaded`, `false` once it is marked for deletion (ADR-0031, Decision 4 and its open question 1;
+   `EntityTracker.Contains`, `EntityTracker.cs:1151-1153` on `feat/session-evict`, which tests the
+   standing, not the mode).
+5. **The flush's tenant ownership scan skips it** (ADR-0013, Decisions 4 and 6; `IsDirty()` runs the
+   same scan, ADR-0025 Consequences): it binds no tenant because it writes nothing. Its row's tenant
+   was verified when it was read (`VerifyRow`), as for every row. Becoming writable verifies its
+   tenant first (Decision 5).
 
-**Storage.** `EntityEntryTable`'s `_unseen` (`bool[]`) becomes a `byte[]` of flags (`Unseen = 1`,
-`ReadOnly = 2`): the read-only mark costs no new array. The table counts its read-only entries, so
-the paths that would consult the flag (an identity-map hit that promotes, Decision 5; the
-ownership scan) read one integer when the type has none. `Forget` clears the flags, as it clears
-`_unseen` today.
+**Storage, against ADR-0031's table.** On `feat/session-evict` the entry table keeps six parallel
+arrays (`_entities`, `_snapshots`, `_states`, `_ids`, `_unseen`, `_versionDue`). `Forget` empties an
+entry in place and is idempotent (`EntityEntryTable.cs:142-158`). The table is sparse when at least
+16 slots and at least half the entries are forgotten (`MinimumForgottenToCompact`, `IsSparse`,
+`:24`, `:62-63`); `Compact` then moves the live entries down in order, rewrites the identity map and
+returns an old-to-new index map (`:169-197`), through which the tracker remaps the owner links, the
+returned versions and the association loaders' batch marks (`CompactIfSparse`,
+`EntityTracker.cs:1197-1209`: `OwnerLinks.Remap`, `RemapReturnedVersions`,
+`AssociationLoaders.RemapMarks`). Compaction runs at the end of `Evict` and after a flush whose
+writes were accepted when no statement is executing (`Session.cs:472`, `:1178-1182`), never inside a
+flush or a statement. `Clear` forgets every entry and keeps the capacity (`:203-212`). This ADR adds
+three things to that table:
 
-**The snapshot array is allocated lazily** (recommended): `_snapshots` stays empty until the
-first entry that needs a snapshot (a writable load, a promotion, an insert accepted by a flush),
-and is then allocated at the table's capacity; `Resize` grows it only once it exists. A type whose
-entries are all read-only never allocates the array, which is the memory saving the issue asks
-for (Decision 10). A type that mixes both modes pays for every slot, as today.
+- **The flags byte.** `_unseen` (`bool[]`) becomes a `byte[]` of flags (`Unseen = 1`,
+  `ReadOnly = 2`), so the read-only mark costs no new array. Every place ADR-0031 touches `_unseen`
+  touches the byte: `Append` sets it (`ReadOnly` for a read-only load), `Forget` and `ClearSlots`
+  clear it, `MoveEntry` moves it with the entry during `Compact`, and `MarkLoaded` clears `Unseen`
+  only.
+- **The read-only count.** The table counts its read-only entries, so the paths that would consult
+  the flag (an identity-map hit that may promote, Decision 5; the ownership scan; the dirty check)
+  read one integer when the type has none. The count changes where the flag does: up at a read-only
+  append and at `SetReadOnly(entity, true)`; down at a promotion, at `SetReadOnly(entity, false)`
+  and at `Forget` of a read-only entry, which is how `Evict`, `Clear`'s cascade and a flushed delete
+  keep it right (a second `Forget` does nothing, as today). `Compact` moves only live entries, each
+  with its flags, so it leaves the count as it is; `Clear` sets it to 0 with the other counts.
+- **The snapshot array is allocated lazily** (recommended): `_snapshots` stays empty (length 0)
+  until the first entry that needs a snapshot (a writable load, a promotion, an insert accepted by a
+  flush), and is then allocated at the table's capacity; `Resize` grows it only once it exists. Each
+  member that touches it today skips it while it is not allocated: `Forget`, `MarkLoaded` and
+  `ReplaceSnapshot` write a slot, `MoveEntry` copies one during `Compact`, and `ClearSlots` (the tail
+  of `Compact`, and `Clear`) clears a range, which on the empty array would throw. `Clear` keeps the
+  array once it exists, as it keeps the capacity of the others (ADR-0031, Decision 4), so a loop that
+  clears between pages reuses it. A type whose entries are all read-only never allocates it, which is
+  the memory saving the issue asks for (Decision 10). A type that mixes both modes pays for every
+  slot, as today.
 
 **Rejected: separate tables for read-only entries** (a second set of parallel arrays without a
-snapshot, with the identity map encoding which table holds an index). It saves the slot also in a
-mixed table, but every identity-map lookup (twelve in `EntityTracker` alone) would decode the
-index, and a promotion would move an entry between tables and change its index, which the owner
-links, the owner guards and the returned-version slots hold. The lazy array gets
-the common case (a listing of one type) for a few lines.
+snapshot, with the identity map encoding which table holds an index). It would save the slot in a
+mixed table too. An earlier draft rejected it because a promotion changes the entry's index; ADR-0031
+already remaps indices at compaction, so that alone is no longer the reason. It is rejected because:
+
+- **A promotion happens where indices may not move.** It happens at an identity-map hit: a query row
+  read while the statement's reader is open (`Materialize`), a `Get`, a staged call whose staging
+  and batch marks hold indices. ADR-0031 changes indices only outside a flush and outside a statement
+  (Decision 6), so the move would wait for the next compaction point while the promoted entry
+  already needs a snapshot slot that its table does not have.
+- **Every lookup and walk would pay.** Every identity-map lookup (twelve `TryFindIndex` sites in
+  `EntityTracker` on `main`) would decode which table an index names, and every walk (the flush, the
+  ownership scan, the cascade pass, `Clear`'s cascade, `Compact`) would walk two tables and remap two
+  sets of indices into one identity map.
+
+The lazy array gets the common case (a listing of one type) for a few guarded lines.
 
 **Rejected: a new `EntryState.ReadOnly`.** The states describe where an entry stands against the
 database (`New`, `Loaded`, `Removed`, the three flush states, `Gone`); read-only is orthogonal to
 them (a read-only entry can be `Loaded` or `Removed`). A state would double the switch arms and
 lose the mode on `Delete`.
 
-## Decision 3: the materializer takes a mode (shared with ADR-0033)
+## Decision 3: the tracker takes a two-valued mode
 
 The read paths reach the tracker through `Materialize`, `MaterializeStaged`, `MaterializeLocked`,
 `Load`, `LoadLocked` and the staging set's publication. Each takes the call's mode as an internal
-value:
+value (a `bool` would do as well; the enum names the call sites):
 
 ```csharp
-internal enum EntityTracking : byte { Writable, ReadOnly, Untracked }
+internal enum EntityTracking : byte { Writable, ReadOnly }
 ```
 
 - `Writable` is today's path.
 - `ReadOnly` appends the entry with the `ReadOnly` flag and no `Capture`; the staging set
   (`StagedEntities`) stores no snapshot for such a row and publishes it with the flag.
-- `Untracked` is ADR-0033's: hydrate and attach loaders, append nothing. It is not reachable from
-  `ISession`.
 
-The mode is resolved once per call (the query's flag, else `DefaultReadOnly`) and passed as a
-value, so a row costs one comparison. The generated code is not involved: `Capture` is simply not
-called. No public type changes.
+Beside the mode, each call says whether an identity-map hit may promote (Decision 5). Both are
+resolved once per call (the query's flag, else `DefaultReadOnly`) and passed as values, so a row
+costs one comparison. The generated code is not involved: `Capture` is simply not called. No public
+type changes.
+
+**Untracked is not a tracker mode** (changed after review; an earlier draft had a third value,
+`Untracked`, for ADR-0033). An untracked read appends nothing, so it needs nothing the tracker holds:
+no entry table, no staging, no identity map, no owner links. ADR-0033 supplies untracked rows at the
+rows seam instead: the code that consumes rows is already generic over the rows type
+(`EntityList<TEntity, TRows>`, `UniqueEntity<TEntity, TRows>`, `EntityRowList`, each with
+`TRows : struct, IEntityRows<TEntity>`), and `IEntityRowsSource.EntityRowsOf<TEntity>`
+(`IEntityRowsSource.cs:19`, `Session.cs:694`) is where a session chooses how native rows become
+entities. The six tracker paths stay at two modes, and a stateless session never builds a tracker
+(ADR-0033, Decisions 1 and 5).
 
 ## Decision 4: collections, references and fetches of a read-only entity
 
@@ -210,7 +277,9 @@ belongs to the call, not to the graph.**
 - A read-only query, and its `Fetch` statements (ADR-0017), which are part of that call, load
   read-only entities (**to pin**: NHibernate's read-only query with a fetch join).
 - A lazy collection load, a batched load, `Initialize` and `Get(id, association)` are calls of
-  their own and take `DefaultReadOnly`, whatever the mode of the owner that triggered them.
+  their own and take `DefaultReadOnly` for the rows they add, whatever the mode of the owner that
+  triggered them. The implicit ones (lazy, batched, `Initialize`, and the association that
+  `Get(id, association)` initializes) never promote an instance they meet (Decision 5).
 
 Under R1 a listing whose lines should be read-only either fetches them in its read-only query or
 sets `DefaultReadOnly`. Batch loading is unchanged: it gathers owners of both modes into one
@@ -243,7 +312,8 @@ One instance per identifier, always. What the mode of that instance becomes:
 | Situation | NHibernate | Recommended |
 | --- | --- | --- |
 | A read-only query meets a writable tracked instance | returned unchanged, stays writable | the same |
-| A writable load (`Get`, a query, a fetch) meets a read-only tracked instance | returned unchanged, stays read-only | **promoted**: it becomes writable, its snapshot captured from its current state |
+| A writable explicit read (`Get`, a query the application runs, that query's fetches) meets a read-only tracked instance | returned unchanged, stays read-only | **promoted**: it becomes writable, its snapshot captured from its current state |
+| A writable implicit load (a lazy or batched collection load, `Initialize`) meets a read-only tracked instance | returned unchanged, stays read-only | the same: **not promoted** |
 | `SetReadOnly(entity, true)` | snapshot dropped | snapshot dropped (its slot set to `default`) |
 | `SetReadOnly(entity, false)` | snapshot captured from the current state | the same, after verifying its tenant |
 | A refresh (`EntityRefresh.Full`) of a read-only instance | stays read-only | the same: members overwritten, no snapshot |
@@ -257,12 +327,48 @@ was not changed while read-only it is the row as read, and a versioned entity's 
 checked against the version it was read with (ADR-0010), so a concurrent change since the listing
 is caught. What a promotion cannot recover are changes made to the instance *while* it was
 read-only: they become the baseline and are not written, as under NHibernate's
-`SetReadOnly(false)`. A load whose mode is writable only because `DefaultReadOnly` is `false`
+`SetReadOnly(false)`. A read whose mode is writable only because `DefaultReadOnly` is `false`
 promotes too; a query that says `SetReadOnly(true)` never does.
 
+**Where a hit promotes** (recommended: explicit reads only). Each identity-map hit of a writable
+call is listed, with whether it promotes:
+
+| Hit point (on `main`) | Promotes |
+| --- | --- |
+| `Get`, `GetAsync`, `Get(id, association)` for the root (`Session.cs:164`, `:183`, `:199`, `:246`) | yes; a hit marked for deletion answers `null` and promotes nothing |
+| `Get(id, lockMode)` (`PessimisticLocks.cs:74`, `:109`; `ExplicitVersionIncrement.cs:329`) | yes, before the lock: so `Get(id, LockMode.Force)` of a read-only instance promotes it and then increments its version, while `Lock(entity, Force)` does not promote and is refused (Decision 6) |
+| a row of a criteria, native, `[Sql]` or signature query (`Materialize`, `MaterializeStaged`, `MaterializeLocked`, `EntityTracker.cs:886`, `:937`, `:911`) | yes, for the root rows and for the rows of the query's own `Fetch` statements |
+| a reference fetch's tracked target (`ReferenceFetch.Resolve`, `ReferenceFetch.cs:97`) | yes when the fetch belongs to a query the application runs; no when it belongs to `Initialize` |
+| a lazy collection load, a batched load, `Initialize` (their rows go through `Materialize` too) | **no** |
+
+An implicit load does not promote because the application did not ask for the instance: with
+`DefaultReadOnly` `false` (the default), a writable lazy load would otherwise silently promote the
+children an earlier read-only fetch had read, and with them undo the memory and the flush work the
+read-only query saved. The tracker learns which kind of call it serves from the value Decision 3
+passes beside the mode. Whether to promote on `Get` and on root rows only, or on every writable
+load, is open question 11.
+
+**The order at a promoting hit** is fixed, so the snapshot always describes the instance as the call
+returns it:
+
+1. The tenant is verified (`Ensure` with `TenantAssignment.Verify`), since the scan skipped the
+   entry while it was read-only (Decision 2). A refusal fails the call and leaves the entry
+   read-only.
+2. The refresh the call asks for is applied, as `RefreshTracked` applies it at a hit today:
+   `EntityRefresh.Full` overwrites the members from the row, `Version` takes the row's version,
+   `None` changes nothing.
+3. `Capture` copies the resulting state into the entry's slot (allocating the snapshot array if this
+   is the type's first snapshot, Decision 2).
+4. The flag is cleared and the read-only count decremented.
+
+A promotion is applied at the hit, also in a staged call outside a transaction, and is not undone
+when that call fails (recommended): it changes nothing the database is compared with except the
+baseline, which becomes the instance's current state, exactly what `SetReadOnly(entity, false)`
+would make it. Deferring it to the staging set's publication would keep a staged call atomic for
+modes too, at the cost of a list of indices to promote in `StagedEntities`.
+
 The cost is one integer read on an identity-map hit of a type that has read-only entries, and one
-`Capture` when it promotes. Promotion verifies the instance's tenant first (`Ensure` with
-`TenantAssignment.Verify`), since the scan skipped it while it was read-only (Decision 2).
+`Capture` when it promotes.
 
 **Alternative: NHibernate's rule** (the first mode wins until `SetReadOnly`). Simpler to state,
 and what a user coming from NHibernate expects; the cost is the silent loss above (open
@@ -298,20 +404,26 @@ only by its mapping:
 - **`Add` and `Delete` stay allowed** (NHibernate's `mutable="false"` allows insert and delete; an
   append-only table, such as an audit log, is the typical immutable entity). Whether the owner
   wants them refused is open question 3.
-- **The generated persistence changes** (the only generator change of this ADR): the
+- **The generated persistence changes** (the mapping flag's generator change; the other is the
+  `[Sql]` call of Decision 1): the
   `<Stem>Snapshot` struct is emitted empty, `Capture` returns `default`, `Changes` returns an empty
   `ColumnSet`, and `BindUpdate` throws `NotSupportedException` naming the entity. The update
-  statements are never rendered (`EntityStatements.Update` is already lazy). A new static member
-  of the contract tells the runtime, with a default so hand-written persistence keeps compiling:
+  statements are never rendered (`EntityStatements.Update` is already lazy). The runtime learns it
+  from the entity's shape, next to the other table-level facts it already reads there
+  (`EntityShape.IsVersioned`, `IsVersionGenerated`, `IsTenantScoped`,
+  `src/Torpor/Sql/EntityShape.cs:63-79`):
 
   ```csharp
-  // IEntityPersistence<TEntity, TId, TSnapshot>
-  static virtual bool IsMutable => true;
+  // EntityShape (public sealed); set by a new EntityShape.Create overload with a `mutable`
+  // argument, which the generated Shape passes; the existing overloads keep `true`.
+  public bool IsMutable { get; }
   ```
 
-  The tracker reads it once into a field and treats every loaded entry as read-only. An empty
-  struct still takes one byte per slot, which the lazy array of Decision 2 never allocates for
-  such a type.
+  The tracker reads `TPersistence.Shape.IsMutable` once into a field, as it reads
+  `IsVersioned` today, and treats every loaded entry as read-only. A shape is data the generator
+  already emits, so hand-written persistence keeps compiling with no new contract member. An empty
+  struct still takes one byte per slot, which the lazy array of Decision 2 never allocates for such
+  a type.
 - **The schema validation** (ADR-0029) is unchanged: an immutable entity over a view validates
   like a table.
 - **Diagnostics** (Decision 8): a non-constant argument, and an orphan-deleting collection on an
@@ -325,7 +437,7 @@ check against; with one the feature saves nothing.
 
 | Id | Severity | Category | When | Message |
 | --- | --- | --- | --- | --- |
-| TORP0135 | Error | `Torpor.Mapping` | `Mutable(...)` cannot be read: its argument is not a constant `true` or `false` (as TORP0101 for `OptimisticLock`), or it is called more than once (the DSL has no general duplicate-call diagnostic) | "The Mutable call of '{0}' cannot be read: {1}" |
+| TORP0135 | Error | `Torpor.Mapping` | `Mutable(...)` cannot be read: its argument is not a constant `true` or `false` (as TORP0101 for `OptimisticLock`), or it is called more than once (as TORP0044 refuses a second `Schema` and TORP0039 a second `Version`, the class-level duplicate-call precedents) | "The Mutable call of '{0}' cannot be read: {1}" |
 | TORP0136 | Warning | `Torpor.Mapping` | an entity mapped `Mutable(false)` owns a collection whose cascade includes `DeleteOrphans`: a loaded immutable owner's membership change is refused at the flush (Decision 4), so orphans can never be deleted | "'{0}' is immutable, so its collection '{1}' never deletes orphans" |
 | — | Error | `Torpor.Context` | `[Sql(ReadOnly = true)]` on a method that returns no entity | **TORP0077 gains a reason** (recommended), as it did for `RefreshEntity` on a query that does not return entities (ADR-0023, Amendment 2) |
 
@@ -339,19 +451,35 @@ read-only one, a modified collection of a read-only owner at the flush) are
 
 ## Decision 9: `Evict`, `Clear` and `Contains` (ADR-0031, #87)
 
-ADR-0031 was not readable when this was written. What this ADR assumes, to be checked against it
-when #87 lands:
+Written against ADR-0031 and its implementation on `feat/session-evict` (`6c0c0f0`). Nothing in
+ADR-0031 changes for read-only entries; what each of its operations does to the state this ADR adds:
 
-- `Evict(entity)` forgets a read-only entry through the same `Forget` that clears the flags byte
-  (Decision 2), so a later load of that identifier starts over in the mode of that load.
-- `Clear()` forgets every entry; the read-only count and the lazily allocated snapshot array are
-  reset with the table, or kept for reuse, by whatever rule ADR-0031 gives the other arrays.
-- `Contains(entity)` answers `true` for a read-only instance: it is tracked.
-- Evicting a read-only entity is the cheap way to drop it from a long-lived session; the
-  identity-map entry and the entity reference are the only bytes left to free.
-
-If ADR-0031 chose otherwise (for instance, refuse `Evict` of an entry with pending writes), a
-read-only entry has none unless it is `Removed`, and follows the rule for that state.
+- **`Evict(entity)`** forgets a read-only entry through the same `Forget` as a writable one
+  (`EntityTracker.cs:1155-1171`), which clears the flags byte and decrements the read-only count
+  (Decision 2); a later load of that identifier starts over in the mode of that load. `Forget` is
+  idempotent, so the cascade meeting the entry twice changes nothing. A read-only entry has no
+  pending update; if it is `Removed`, its pending delete is discarded like any other pending change
+  (ADR-0031, Decision 2, item 2, owner-confirmed).
+- **The evict cascade ignores the mode.** It follows the collections whose cascade includes both
+  `Persist` and `Remove` (`Cascade.All`), over the members in memory and the orphans kept in the
+  bag's own member snapshot (ADR-0031, Decision 2, item 4; `EntityEviction`). A read-only owner's
+  bags load and keep that member snapshot as a writable owner's do (Decision 4), so evicting a
+  read-only aggregate root evicts the same members, read-only or not.
+- **`Clear()`** forgets every entry and keeps the table's capacity (ADR-0031, Decision 4;
+  `EntityEntryTable.Clear`, `:203-212`). The read-only count goes to 0 with the other counts; the
+  snapshot array, once allocated, is kept like the other arrays (Decision 2), and one never
+  allocated stays unallocated.
+- **Compaction** (ADR-0031, Decision 6) moves the flags byte with each live entry and leaves the
+  read-only count unchanged; it copies snapshot slots only when the array exists (Decision 2).
+  The tracker resets its ownership scan cursor after a compaction (`_verifiedEntries = 0`,
+  `EntityTracker.cs:1208`); the scan then skips read-only entries as before.
+- **`Contains(entity)`** answers by the entry's standing, not its mode: `true` for a read-only
+  `Loaded` instance, `false` once it is marked for deletion, like any entry (ADR-0031, Decision 4
+  and its open question 1; `EntityTracker.Contains`, `:1151-1153`). Should the owner answer that
+  open question with `true` until the flush, the same holds for read-only entries.
+- Evicting a read-only entity is the cheap way to drop it from a long-lived session: it has no
+  snapshot to clear, and the identity-map entry and the entity reference are the only bytes left to
+  free.
 
 ## Decision 10: what it saves, and how it is proved
 
@@ -403,8 +531,8 @@ activity is started where the mode is not known, and the statement is the same S
 
 ## Deviations from NHibernate
 
-1. **Promotion** (Decision 5): a writable load of a read-only instance makes it writable.
-   NHibernate keeps it read-only.
+1. **Promotion** (Decision 5): a writable explicit read (`Get`, a query the application runs) of a
+   read-only instance makes it writable. NHibernate keeps it read-only.
 2. **A read-only owner's collection changes are refused** at the flush (Decision 4). NHibernate
    writes them and increments the owner's version.
 3. **`Lock(…, LockMode.Force)` is refused** for a read-only instance (Decision 6), if NHibernate is
@@ -415,18 +543,21 @@ activity is started where the mode is not known, and the statement is the same S
 
 ## Consequences
 
-- Three required members on `ISession`, one on `ICriteria<TEntity>`, one on `ISQLQuery<TResult>`:
-  breaking for implementers and decorators, as ADR-0025's were. `IEntityPersistence` gains a static
-  virtual member with a default, which breaks nothing.
+- Three required members on `ISession`, one on `ICriteria<TEntity>`, one on the untyped
+  `ISQLQuery`: breaking for implementers and decorators, as ADR-0025's were. `EntityShape` gains
+  `IsMutable` and a `Create` overload; the existing overloads keep their meaning, which breaks
+  nothing. `IEntityPersistence` does not change.
 - In-memory changes of a read-only instance are lost without notice. The guide says so where it
   introduces the flag; promotion removes the most common way of meeting it.
 - A session that mixes modes for one type saves no snapshot memory, only CPU.
 - The cascade pass must still visit read-only owners with collections, to refuse a change: a
   read-only listing of owners with collections pays that visit (about 6 ns each in note 0013), not
   the dirty check.
-- The flags byte, the read-only count and the lazy snapshot array touch the same code as
-  ADR-0031's `Evict` and `Clear`; the two must be merged with care, which is why this lands after
-  #87.
+- The flags byte, the read-only count and the lazy snapshot array touch the same members as
+  ADR-0031's `Forget`, `Compact` and `Clear` (`MoveEntry`, `ClearSlots`, the counts); each is listed
+  in Decision 2, and this lands after #87 so it is written over that code, not merged with it.
+- The read-only mode stays inside the tracker (two values); untracked reads are ADR-0033's rows
+  seam, so nothing here is built for a stateless session.
 
 ## Open questions for the owner
 
@@ -450,6 +581,19 @@ activity is started where the mode is not known, and the statement is the same S
    session), or an option like `DefaultFlushMode`?
 9. **Modified collections of a read-only owner**: refuse at the flush (recommended), ignore them,
    or write them like NHibernate?
+10. **Where the native flag lives**: `ISQLQuery.SetReadOnly`, on the untyped query before
+    `AddEntity` (recommended, NHibernate's placement; the first modifier `ISQLQuery` gets), or a
+    typed entity query `ISQLEntityQuery<TEntity> : ISQLQuery<TEntity>` returned by `AddEntity` and
+    carrying `SetReadOnly`, which changes `AddEntity`'s return type for implementers?
+11. **Which hits promote** (Decision 5): explicit reads only, `Get` and every row of a query the
+    application runs, its fetches included (recommended); `Get` and a query's root rows only; or
+    every writable load, lazy and batched loads and `Initialize` included, which promotes silently
+    what a read-only fetch read?
+12. **A promotion in a failed staged call**: applied at the hit and kept (recommended), or deferred
+    to the staging set's publication so a failed call leaves every mode as it was?
+13. **Storage defaults** (Decision 2): a lazily allocated snapshot array that `Clear` keeps once
+    allocated (recommended), or one that `Clear` releases when the table holds no writable entry, so
+    a long read-only loop that once loaded a writable entity frees it again?
 
 ## Test plan
 
@@ -464,18 +608,25 @@ activity is started where the mode is not known, and the statement is the same S
 - **Unit tests** (`tests/Torpor.Tests/Sessions/ReadOnly/`, scripted driver), sync and async for
   every call: no `Capture` and no `Changes` for a read-only entry (a counting persistence); a
   change to a read-only instance writes nothing and `IsDirty()` is `false`; promotion by `Get`, by
-  a writable query and by `SetReadOnly(false)`, and none by a read-only query; `SetReadOnly(true)`
+  a locked `Get`, by a writable query's root and fetched rows and by `SetReadOnly(false)`, and none
+  by a read-only query, a lazy or batched load or `Initialize` (one test per hit point of Decision
+  5's table); the promotion order (tenant, refresh, then `Capture`: a refreshing query's promotion
+  snapshots the row); a promotion in a staged call that fails is kept; `SetReadOnly(true)`
   drops the snapshot; delete, cancelled delete, refreshes; `Lock(Force)` refused, row locks
   allowed; a modified collection of a read-only owner refused at the flush and dirty for
   `IsDirty()`; `DefaultReadOnly` applied to every load kind (`Get`, criteria, native, fetch, lazy,
   batch, `Initialize`); staged reads outside a transaction publish the flag atomically; a failed
   call leaves no read-only entry (ADR-0017, Decision 8); tenant: the scan skips read-only entries,
   promotion verifies; untracked and immutable instances refused; the lazy snapshot array is never
-  allocated for a read-only-only type.
+  allocated for a read-only-only type. Against ADR-0031: `Evict` of a read-only entry, loaded and
+  marked for deletion (its delete discarded), and a reload in another mode; the evict cascade of a
+  read-only owner; `Clear` resetting the read-only count and keeping an allocated snapshot array;
+  a compaction of a mixed table (flags and snapshots moved with their entries, the count unchanged,
+  the unallocated array untouched); `Contains` of a read-only instance before and after `Delete`.
 - **Generator tests** (`tests/Torpor.Generators.Tests`): `Mutable(false)` emits the empty snapshot,
-  `Capture`, `Changes`, the throwing `BindUpdate` and `IsMutable => false`; TORP0135; TORP0136;
-  TORP0077's new reason for `[Sql(ReadOnly = true)]` on a DTO, scalar and command; a `[Sql]` entity
-  method with `ReadOnly = true` emits `.SetReadOnly(true)`.
+  `Capture`, `Changes`, the throwing `BindUpdate` and a shape created with `mutable: false`;
+  TORP0135; TORP0136; TORP0077's new reason for `[Sql(ReadOnly = true)]` on a DTO, scalar and
+  command; a `[Sql]` entity method with `ReadOnly = true` emits `.SetReadOnly(true)`.
 - **PostgreSQL scenarios** (`tests/Torpor.Npgsql.Scenarios/ReadOnly/`), under JIT and as the Native
   AOT binary (`scripts/test-npgsql-aot.sh`): a read-only listing then an edit of one row (promotion,
   version check), a read-only fetch, a `[Sql]` read-only method, an immutable entity's insert,
@@ -487,14 +638,15 @@ activity is started where the mode is not known, and the statement is the same S
 ## Slices
 
 1. **Tracker and session.** The flags byte, the read-only count and the lazy snapshot array in
-   `EntityEntryTable`; `EntityTracking` through every materialize path and the staging set;
+   `EntityEntryTable`, written over ADR-0031's `Forget`, `Compact` and `Clear`; the two-valued
+   `EntityTracking` and the promotion flag through every materialize path and the staging set;
    `NeedsWrite`, `HasWrite`, the owner guard, the ownership scan and the cascade pass's refusal;
    `ISession.DefaultReadOnly`, `IsReadOnly`, `SetReadOnly` and promotion; the NHibernate reference
    tests first, then the unit tests. After #87.
-2. **Query kinds.** `ICriteria.SetReadOnly`, `ISQLQuery<TResult>.SetReadOnly`, the fetch mode,
+2. **Query kinds.** `ICriteria.SetReadOnly`, `ISQLQuery.SetReadOnly`, the fetch mode,
    `SqlAttribute.ReadOnly` with the generator's call and TORP0077's reason; the PostgreSQL
    scenarios (JIT and AOT).
-3. **The mapping flag.** `Mutable(false)` in the DSL and the generator, `IsMutable`, the runtime
-   refusals, TORP0135 and TORP0136.
+3. **The mapping flag.** `Mutable(false)` in the DSL and the generator, `EntityShape.IsMutable`, the
+   runtime refusals, TORP0135 and TORP0136.
 4. **Proof and documentation.** The allocation tests, the benchmark classes (measured later by the
    coordinator), the guide pages.
