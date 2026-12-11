@@ -12,7 +12,7 @@ namespace Torpor.Benchmarks.Loading;
 /// Loading a parent with its children through Torpor's public session API, one session per
 /// operation, as the application does today: a collection is lazy and loads on first use, one
 /// statement per owner; a many-to-one is a reference that loads only through
-/// <c>InitializeAsync</c>, one statement for every distinct target. The checksums are those of
+/// <c>InitializeAsync</c>, one statement for all the distinct targets not yet tracked. The checksums are those of
 /// <see cref="HandWrittenLoading"/>.
 /// </summary>
 public sealed class TorporLoading(SessionFactory sessions)
