@@ -37,6 +37,23 @@ internal sealed class DatabaseOpening(
     }
 
     /// <summary>
+    /// Refused: the factory's provider is only the template, not where tenant sessions run
+    /// (ADR-0029, Decision 7).
+    /// </summary>
+    public override DatabaseProvider SchemaProvider() =>
+        throw new InvalidOperationException(
+            "The factory routes each tenant to its own database or schema (TenantIsolation.Database), and its own provider is only the compilation template: validate each route with ValidateSchemaAsync(tenant)."
+        );
+
+    /// <summary>The tenant's route, resolved and checked as <see cref="OpenForTenant"/> does.</summary>
+    public override DatabaseProvider SchemaProvider(TenantIdentifier tenant)
+    {
+        EnsureValid(tenant);
+
+        return CompatibleRoute(tenant);
+    }
+
+    /// <summary>
     /// The route's provider, refused unless it renders and binds exactly as the template the shared
     /// catalog was compiled for: the same dialect and binder instances, not merely equal types.
     /// </summary>

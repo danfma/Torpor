@@ -7,13 +7,22 @@ using Torpor.Sessions;
 
 namespace Torpor.Hosting;
 
-internal sealed class TorporStartupValidator(IServiceProvider services) : IHostedLifecycleService
+/// <summary>
+/// Builds the session factory when the host starts, which compiles and verifies the mappings, and,
+/// with <see cref="TorporOptions.ValidateSchemaOnStart"/>, compares them with the database
+/// (ADR-0029), so a mismatch fails startup.
+/// </summary>
+internal sealed class TorporStartupValidator(IServiceProvider services, bool validateSchema)
+    : IHostedLifecycleService
 {
-    public Task StartingAsync(CancellationToken cancellationToken)
+    public async Task StartingAsync(CancellationToken cancellationToken)
     {
-        _ = services.GetRequiredService<SessionFactory>();
+        var factory = services.GetRequiredService<SessionFactory>();
 
-        return Task.CompletedTask;
+        if (validateSchema)
+        {
+            await factory.ValidateSchemaAsync(cancellationToken).ConfigureAwait(false);
+        }
     }
 
     public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;

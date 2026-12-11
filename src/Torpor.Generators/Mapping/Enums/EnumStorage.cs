@@ -34,6 +34,9 @@ internal abstract record EnumStorage(
     /// </summary>
     public abstract string StorageKey { get; }
 
+    /// <summary>The expression of the database type the binder names (ADR-0029); null unless the enum is native.</summary>
+    public virtual string? DatabaseTypeExpression => null;
+
     /// <summary>The converter as the generated code of the mappings names it.</summary>
     public string ConverterType => $"global::{ConverterNamespace}.{TypeName}";
 

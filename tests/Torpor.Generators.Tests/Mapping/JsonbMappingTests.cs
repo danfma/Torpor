@@ -190,6 +190,28 @@ public sealed class JsonbMappingTests
     }
 
     [Test]
+    public async Task ADocumentIsDescribedForSchemaValidationAsTextBoundAsJsonb()
+    {
+        var persistence = PersistenceOf(AllKinds);
+
+        await Assert
+            .That(persistence)
+            .Contains(
+                "new global::Torpor.Sql.ColumnDefinition(\"settings\", typeof(string), false, global::Torpor.Conversion.JsonbDocuments.DatabaseType),"
+            );
+        await Assert
+            .That(persistence)
+            .Contains(
+                "new global::Torpor.Sql.ColumnDefinition(\"draft\", typeof(string), true, global::Torpor.Conversion.JsonbDocuments.DatabaseType),"
+            );
+        await Assert
+            .That(persistence)
+            .Contains(
+                "new global::Torpor.Sql.ColumnDefinition(\"last_pin\", typeof(string), true, global::Torpor.Conversion.JsonbDocuments.DatabaseType),"
+            );
+    }
+
+    [Test]
     public async Task ANonNullableDocumentThatIsNullAtRunTimeIsRefusedNamingTheColumn()
     {
         var insert = Between(PersistenceOf(AllKinds), ".BindInsert(", ".BindUpdate(");

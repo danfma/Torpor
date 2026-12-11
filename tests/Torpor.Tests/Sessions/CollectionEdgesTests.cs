@@ -108,8 +108,25 @@ public sealed class CollectionEdgesTests
     }
 
     [Test]
+    public async Task AKeyOwningCollectionWhoseKeyHasAnotherNumberOfColumnsThanItsOwnersKeyFails()
+    {
+        Graph<Barrel>.Associations = Owning(KeyOwning<Barrel, Stave>("_staves", "id", "barrel_id"));
+        Graph<Stave>.Columns = ["id", "weight"];
+
+        await Assert
+            .That(() => Compile<Barrel, Stave>())
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("_staves")
+            .And.WithMessageContaining("2 column(s)")
+            .And.WithMessageContaining("1 key column(s)");
+    }
+
+    [Test]
     public async Task ACompositeOwnerKeySharesAKeyColumnOfTheChild()
     {
+        // A composite owner key: one owner-key column per leaf (ADR-0026).
+        Graph<Vat>.Columns = ["site_id", "id"];
+        Graph<Vat>.Key = ["site_id", "id"];
         Graph<Vat>.Associations = Owning(KeyOwning<Vat, Cask>("_casks", "id", "vat_id"));
         Graph<Cask>.Columns = ["id", "weight"];
 
@@ -121,6 +138,9 @@ public sealed class CollectionEdgesTests
     [Test]
     public async Task ACompositeOwnerKeyDoesNotShareAPlainColumnOfTheChild()
     {
+        // A composite owner key: one owner-key column per leaf (ADR-0026).
+        Graph<Tun>.Columns = ["site_id", "id"];
+        Graph<Tun>.Key = ["site_id", "id"];
         Graph<Tun>.Associations = Owning(KeyOwning<Tun, Keg>("_kegs", "weight", "tun_id"));
         Graph<Keg>.Columns = ["id", "weight"];
 
@@ -135,6 +155,9 @@ public sealed class CollectionEdgesTests
     [Test]
     public async Task ACompositeOwnerKeyDoesNotShareTheVersionColumnOfTheChild()
     {
+        // A composite owner key: one owner-key column per leaf (ADR-0026).
+        Graph<Still>.Columns = ["site_id", "id"];
+        Graph<Still>.Key = ["site_id", "id"];
         Graph<Still>.Associations = Owning(
             KeyOwning<Still, Flask>("_flasks", "row_version", "still_id")
         );
@@ -152,6 +175,9 @@ public sealed class CollectionEdgesTests
     [Test]
     public async Task ACompositeOwnerKeyDoesNotShareTheGeneratedVersionColumnOfTheChild()
     {
+        // A composite owner key: one owner-key column per leaf (ADR-0026).
+        Graph<Cellar>.Columns = ["site_id", "id"];
+        Graph<Cellar>.Key = ["site_id", "id"];
         Graph<Cellar>.Associations = Owning(
             KeyOwning<Cellar, Cask2>("_casks", "xmin", "cellar_id")
         );
@@ -170,6 +196,9 @@ public sealed class CollectionEdgesTests
     [Test]
     public async Task ACompositeOwnerKeyDoesNotShareTheColumnOfAReferenceOfTheChild()
     {
+        // A composite owner key: one owner-key column per leaf (ADR-0026).
+        Graph<Kiln>.Columns = ["site_id", "id"];
+        Graph<Kiln>.Key = ["site_id", "id"];
         Graph<Kiln>.Associations = Owning(KeyOwning<Kiln, Pot>("_pots", "kiln_ref", "kiln_id"));
         Graph<Pot>.Columns = ["id", "kiln_ref"];
         Graph<Pot>.Associations = References(typeof(Glaze), "kiln_ref");
@@ -185,10 +214,12 @@ public sealed class CollectionEdgesTests
     [Test]
     public async Task ACompositeOwnerKeyDoesNotShareTheTenantColumnOfTheChild()
     {
+        // A composite owner key: one owner-key column per leaf (ADR-0026).
+        Graph<Loom>.Key = ["site_id", "id"];
         Graph<Loom>.Associations = Owning(
             KeyOwning<Loom, Thread>("_threads", "tenant_id", "loom_id")
         );
-        Graph<Loom>.Columns = ["id", "tenant_id"];
+        Graph<Loom>.Columns = ["site_id", "id", "tenant_id"];
         Graph<Loom>.Tenant = "tenant_id";
         Graph<Thread>.Columns = ["id", "tenant_id"];
         Graph<Thread>.Tenant = "tenant_id";
@@ -414,6 +445,10 @@ public sealed class CollectionEdgesTests
 
     private sealed class Parcel;
 
+    private sealed class Barrel;
+
+    private sealed class Stave;
+
     private sealed class Item;
 
     private sealed class Pallet;
@@ -477,6 +512,8 @@ public sealed class CollectionEdgesTests
 
         public static string[] Columns { get; set; } = ["id"];
 
+        public static string[] Key { get; set; } = ["id"];
+
         public static string? Tenant { get; set; }
 
         public static string? Version { get; set; }
@@ -500,7 +537,7 @@ public sealed class CollectionEdgesTests
             EntityShape.Create(
                 TableName.From("entities"),
                 Graph<TEntity>.Columns,
-                ["id"],
+                Graph<TEntity>.Key,
                 Graph<TEntity>.Version,
                 Graph<TEntity>.Tenant,
                 Graph<TEntity>.Tenant is null ? null : typeof(Guid),

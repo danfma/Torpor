@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Data.Common;
 using Torpor.Sessions.Associations;
 using Torpor.Sessions.Collections;
@@ -22,6 +23,15 @@ public interface IEntityPersistence<TEntity, TId, TSnapshot>
 {
     /// <summary>Gets the table, columns and key of the entity.</summary>
     static abstract EntityShape Shape { get; }
+
+    /// <summary>
+    /// Gets what the mapping says about each column of <see cref="Shape"/>, in shape order: its
+    /// provider type, whether it accepts NULL and the database type it is bound as, which
+    /// <c>SessionFactory.ValidateSchemaAsync</c> compares with the database (ADR-0029). Generated
+    /// persistence lists every column; the default lists none, and the columns of such an entity
+    /// are then compared by name only.
+    /// </summary>
+    static virtual IReadOnlyList<ColumnDefinition> ColumnDefinitions => [];
 
     /// <summary>
     /// Verifies the canonical ownership of an entity and of the targets it holds, without changing
