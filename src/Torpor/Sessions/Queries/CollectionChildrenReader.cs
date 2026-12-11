@@ -363,7 +363,7 @@ internal sealed class CollectionChildrenReader
     }
 
     /// <summary>Gets the mode of a lazy or batched load: the session's default, promoting nothing (ADR-0032, Decision 5).</summary>
-    private ReadMode ImplicitMode => ReadMode.Implicit(_origin.DefaultReadOnly);
+    private ReadMode ImplicitMode => _origin.ImplicitReadMode;
 
     private EntityRows<TChild> RowsOf<TChild>(string select, ReadMode mode)
         where TChild : class =>

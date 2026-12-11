@@ -2,7 +2,6 @@ using System.Collections.Generic;
 using System.Data.Common;
 using System.Threading;
 using System.Threading.Tasks;
-using Torpor.Sessions.Tracking;
 
 namespace Torpor.Sessions.Queries;
 
@@ -164,7 +163,7 @@ internal sealed class SqlEntityQuery<TEntity> : ISQLQuery<TEntity>
     /// criteria resolves its mode (ADR-0032, Decisions 1 and 3).
     /// </summary>
     private EntityRows<TEntity> RowsOf(bool staged) =>
-        _rows.Staged(staged).ReadingIn(ReadMode.Explicit(_readOnly ?? _origin.DefaultReadOnly));
+        _rows.Staged(staged).ReadingIn(_origin.ExplicitReadMode(_readOnly));
 
     private void EnsureRunnable() => _command.EnsureExecutable(_origin);
 

@@ -42,7 +42,7 @@ internal readonly struct CriteriaCommands<TEntity>(
     /// <returns>The execution's mode and fetches.</returns>
     public CriteriaExecution ExecutionOf(CriteriaDefinition<TEntity> definition)
     {
-        var mode = ReadMode.Explicit(definition.ReadOnly ?? origin.DefaultReadOnly);
+        var mode = origin.ExplicitReadMode(definition.ReadOnly);
 
         return new(mode, FetchesOf(definition, mode));
     }

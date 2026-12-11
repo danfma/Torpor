@@ -113,13 +113,16 @@ internal sealed class Session
 
     bool IQueryOrigin.InUserTransaction => InUserTransaction;
 
-    bool IQueryOrigin.DefaultReadOnly => _defaultReadOnly;
+    ReadMode IQueryOrigin.ImplicitReadMode => ReadMode.Implicit(_defaultReadOnly);
+
+    ReadMode IQueryOrigin.ExplicitReadMode(bool? readOnly) =>
+        ReadMode.Explicit(readOnly ?? _defaultReadOnly);
 
     /// <summary>Gets the mode of an explicit read that does not say otherwise: <c>Get</c> and the queries the application runs (ADR-0032, Decision 5).</summary>
-    private ReadMode ExplicitMode => ReadMode.Explicit(_defaultReadOnly);
+    private ReadMode ExplicitMode => ((IQueryOrigin)this).ExplicitReadMode(readOnly: null);
 
     /// <summary>Gets the mode of an implicit read: <c>Initialize</c> and <c>Get(id, association)</c>'s association, which promote nothing.</summary>
-    private ReadMode ImplicitMode => ReadMode.Implicit(_defaultReadOnly);
+    private ReadMode ImplicitMode => ((IQueryOrigin)this).ImplicitReadMode;
 
     /// <summary>
     /// Gets whether the user's transaction (a <see cref="SessionTransaction"/>, or the application's
@@ -847,8 +850,15 @@ internal sealed class Session
 
     void IQueryOrigin.ThrowIfUnusable() => ThrowIfUnusable();
 
+    // No mode: the query resolves its own through ExplicitReadMode each time it runs (ReadingIn),
+    // so the rows a native query is made with carry the default one, which it always replaces.
     EntityRows<TEntity> IEntityRowsSource.EntityRowsOf<TEntity>(string commandText) =>
-        new(_trackers.For<TEntity>(), _trackers.ColumnMapsOf<TEntity>(), commandText, ExplicitMode);
+        new(
+            _trackers.For<TEntity>(),
+            _trackers.ColumnMapsOf<TEntity>(),
+            commandText,
+            mode: default
+        );
 
     RowReader<TResult> IRowReaderSource.RowReaderOf<TResult>(
         ResultTransformer<TResult> transformer,
