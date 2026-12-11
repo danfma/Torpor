@@ -32,6 +32,10 @@ or disposes them, and the application flushes before its commit. See spec §4.2.
 - Typed identity map and struct-based snapshots for allocation-free dirty checking.
 - First-class value objects and strongly typed IDs (`readonly record struct OrderId(Guid Value)`).
 - Hydration through `[UnsafeAccessor]`, bypassing domain setters.
+- Many-to-one references whose load state is visible in the domain (`Reference<T, TId>`, declared in
+  the domain's own kernel, no Torpor package in the domain), loaded by an explicit
+  `session.InitializeAsync(order, OrderAssociations.Customer)` or a query's `Fetch`, never by a getter
+  ([docs/references.md](docs/references.md)).
 - Four query styles: intercepted fluent queries, descriptor-based criteria, compile-time validated
   HQL, and zero-boxing interpolated SQL.
 - Pluggable dialects: PostgreSQL, SQL Server and SQLite.

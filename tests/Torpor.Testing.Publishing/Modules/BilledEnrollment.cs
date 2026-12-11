@@ -1,5 +1,5 @@
 using System;
-using Torpor.Testing.Publishing.LazyLoading;
+using Torpor.Testing.Kernel;
 
 namespace Torpor.Testing.Publishing.Modules;
 
@@ -9,7 +9,7 @@ namespace Torpor.Testing.Publishing.Modules;
 /// </summary>
 public sealed class BilledEnrollment
 {
-    private LazyRef<CourseEnrollment, Guid> _course;
+    private Reference<CourseEnrollment, Guid> _course;
 
     private BilledEnrollment() { }
 
@@ -23,11 +23,11 @@ public sealed class BilledEnrollment
 
     public decimal Amount { get; private set; }
 
-    public CourseEnrollment Course => _course.Value!;
+    public CourseEnrollment Course => _course.Target;
 
-    public Guid CourseId => _course.Id;
+    public Guid CourseId => _course.HasValue ? _course.Key : default;
 
     public void Reprice(decimal amount) => Amount = amount;
 
-    public void BillFor(CourseEnrollment course) => _course.Set(course, course.Id);
+    public void BillFor(CourseEnrollment course) => _course = course;
 }

@@ -264,13 +264,43 @@ internal static class MappingDiagnostics
         isEnabledByDefault: true
     );
 
-    public static readonly DiagnosticDescriptor LazyRefNotUsable = new(
-        "TORP0030",
-        "The domain assembly has no usable generated LazyRef",
-        "The reference '{0}' needs the LazyRef<T, TId> that Torpor.Domain generates into the domain assembly '{1}': {2}",
+    // TORP0030 (no usable generated LazyRef) and TORP0032 (LazyRef is readonly or an auto-property) are
+    // retired with LazyRef and Torpor.Domain (ADR-0022); retired ids are never reused.
+    public static readonly DiagnosticDescriptor ReferenceTypeNotDeclared = new(
+        "TORP0068",
+        "The assembly names no reference type",
+        "The reference '{0}' needs the domain's reference type, which this assembly names once with [assembly: ReferenceType(typeof(Reference<,>))] (ADR-0022); or map the member as the key alone with .KeyOnly()",
         Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor ReferenceTypeShape = new(
+        "TORP0069",
+        "The reference type does not have the shape Torpor reads",
+        "The reference type '{0}' does not have the shape Torpor reads: {1}",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor ReferenceTypeConstraint = new(
+        "TORP0070",
+        "The reference type cannot be closed over the target and its key",
+        "The reference type '{0}' cannot be closed over the target '{1}' and the key '{2}' of the reference '{3}': {4}",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    public static readonly DiagnosticDescriptor ReferenceTypeNullability = new(
+        "TORP0071",
+        "The union's constructors take states that are not nullable",
+        "The reference type '{0}' is a union whose constructors take non-nullable state types: a switch over it without a null arm compiles silently and throws on default. Take Loaded<T>? and Unloaded<TId>? instead.",
+        Category,
+        DiagnosticSeverity.Warning,
+        isEnabledByDefault: true,
+        customTags: [PipelineDiagnostic.NonBlockingTag]
     );
 
     public static readonly DiagnosticDescriptor ReferenceCycle = new(

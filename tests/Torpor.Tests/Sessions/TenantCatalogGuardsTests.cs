@@ -1,5 +1,6 @@
 using System;
 using System.Data.Common;
+using System.Diagnostics.CodeAnalysis;
 using System.Threading.Tasks;
 using Torpor.Mapping;
 using Torpor.Sessions;
@@ -38,6 +39,84 @@ public sealed class TenantCatalogGuardsTests
                 }))
             .ThrowsExactly<InvalidOperationException>()
             .WithMessageContaining("cannot use column 'tenant_id'");
+    }
+
+    [Test]
+    public async Task AReferenceFieldOfAnotherOwnerOrTargetIsRefusedWhenTheModelIsBuilt()
+    {
+        await Assert
+            .That(() =>
+                new EntityModel<
+                    TenantWidget,
+                    int,
+                    TenantWidgetSnapshot,
+                    DeferredPersistence<FieldOfAnotherOwner>
+                >()
+            )
+            .ThrowsExactly<InvalidOperationException>()
+            .WithMessageContaining("must read the owner and the target of its edge");
+
+        await Assert
+            .That(() =>
+                new EntityModel<
+                    TenantWidget,
+                    int,
+                    TenantWidgetSnapshot,
+                    DeferredPersistence<FieldOfAnotherTarget>
+                >()
+            )
+            .ThrowsExactly<InvalidOperationException>()
+            .WithMessageContaining("must read the owner and the target of its edge");
+    }
+
+    [Test]
+    public async Task AReferenceFieldKeyedByAnotherIdentifierThanTheTargetsIsRefusedWhenTheCatalogBuilds()
+    {
+        var provider = new DatabaseProvider(
+            PostgreSqlDialect.Instance,
+            new Torpor.Tests.Sql.Providers.NoopBinder(),
+            new ScriptedDataSource(new())
+        );
+
+        await Assert
+            .That(() => SessionFactory.Create(provider, catalog =>
+                {
+                    catalog.Add<
+                        DeferredPersistence<FieldKeyedByAnotherIdentifier>,
+                        TenantWidget,
+                        int,
+                        TenantWidgetSnapshot
+                    >();
+                    catalog.Add<WidgetPersistence, Widget, string, WidgetSnapshot>();
+                }))
+            .ThrowsExactly<InvalidOperationException>()
+            .WithMessageContaining("is keyed by 'System.Int32'")
+            .And.WithMessageContaining("is identified by 'System.String'");
+    }
+
+    [Test]
+    public async Task AFullReferenceToATargetWithACompositeKeyIsRefusedWhenTheCatalogBuilds()
+    {
+        var provider = new DatabaseProvider(
+            PostgreSqlDialect.Instance,
+            new Torpor.Tests.Sql.Providers.NoopBinder(),
+            new ScriptedDataSource(new())
+        );
+
+        await Assert
+            .That(() => SessionFactory.Create(provider, catalog =>
+                {
+                    catalog.Add<
+                        DeferredPersistence<FieldToAWidget>,
+                        TenantWidget,
+                        int,
+                        TenantWidgetSnapshot
+                    >();
+                    catalog.Add<CompositeTargetPersistence, Widget, string, WidgetSnapshot>();
+                }))
+            .ThrowsExactly<InvalidOperationException>()
+            .WithMessageContaining("has a composite key")
+            .And.WithMessageContaining("InitializeAsync");
     }
 
     [Test]
@@ -179,19 +258,99 @@ public sealed class TenantCatalogGuardsTests
     private readonly struct ReferenceAssociation : IAssociation
     {
         public static EntityAssociations Edges =>
-            EntityAssociations.Create([new(typeof(Widget), "name")]);
+            EntityAssociations.Create([ManyToOneEdge.KeyOnly(typeof(Widget), "name")]);
+    }
+
+    private readonly struct FieldOfAnotherOwner : IAssociation
+    {
+        public static EntityAssociations Edges =>
+            EntityAssociations.Create([
+                ManyToOneEdge.Reference(
+                    typeof(Widget),
+                    "name",
+                    ReferenceField.For<Widget, Widget, string>(
+                        static (Widget _, [MaybeNullWhen(false)] out string key) =>
+                        {
+                            key = null;
+
+                            return false;
+                        },
+                        static (_, _) => { }
+                    )
+                ),
+            ]);
+    }
+
+    private readonly struct FieldOfAnotherTarget : IAssociation
+    {
+        public static EntityAssociations Edges =>
+            EntityAssociations.Create([
+                ManyToOneEdge.Reference(
+                    typeof(Widget),
+                    "name",
+                    ReferenceField.For<TenantWidget, TenantWidget, int>(
+                        static (TenantWidget _, out int key) =>
+                        {
+                            key = 0;
+
+                            return false;
+                        },
+                        static (_, _) => { }
+                    )
+                ),
+            ]);
+    }
+
+    private readonly struct FieldToAWidget : IAssociation
+    {
+        public static EntityAssociations Edges =>
+            EntityAssociations.Create([
+                ManyToOneEdge.Reference(
+                    typeof(Widget),
+                    "name",
+                    ReferenceField.For<TenantWidget, Widget, string>(
+                        static (TenantWidget _, [MaybeNullWhen(false)] out string key) =>
+                        {
+                            key = null;
+
+                            return false;
+                        },
+                        static (_, _) => { }
+                    )
+                ),
+            ]);
+    }
+
+    private readonly struct FieldKeyedByAnotherIdentifier : IAssociation
+    {
+        public static EntityAssociations Edges =>
+            EntityAssociations.Create([
+                ManyToOneEdge.Reference(
+                    typeof(Widget),
+                    "name",
+                    ReferenceField.For<TenantWidget, Widget, int>(
+                        static (TenantWidget _, out int key) =>
+                        {
+                            key = 0;
+
+                            return false;
+                        },
+                        static (_, _) => { }
+                    )
+                ),
+            ]);
     }
 
     private readonly struct TenantColumnAssociation : IAssociation
     {
         public static EntityAssociations Edges =>
-            EntityAssociations.Create([new(typeof(Widget), "tenant_id")]);
+            EntityAssociations.Create([ManyToOneEdge.KeyOnly(typeof(Widget), "tenant_id")]);
     }
 
     private readonly struct UpperTenantColumnAssociation : IAssociation
     {
         public static EntityAssociations Edges =>
-            EntityAssociations.Create([new(typeof(Widget), "TENANT_ID")]);
+            EntityAssociations.Create([ManyToOneEdge.KeyOnly(typeof(Widget), "TENANT_ID")]);
     }
 
     private readonly struct CollectionAssociation : IAssociation
@@ -294,6 +453,84 @@ public sealed class TenantCatalogGuardsTests
         ) => throw new InvalidOperationException("Attachment must not run.");
 
         public static void CascadeCollections(TenantWidget entity, CollectionCascade cascade) =>
+            throw new InvalidOperationException("Cascade must not run.");
+
+        public static void Verify() { }
+    }
+
+    private sealed class CompositeTargetPersistence
+        : IEntityPersistence<Widget, string, WidgetSnapshot>
+    {
+        public static EntityShape Shape { get; } =
+            EntityShape.Create(TableName.From("widgets"), ["id", "line", "name"], ["id", "line"]);
+        public static EntityAssociations Associations => EntityAssociations.None;
+
+        public static void FillTenant(Widget entity, Guid tenant) =>
+            WidgetPersistence.FillTenant(entity, tenant);
+
+        public static void EnsureTenant(
+            Widget entity,
+            Guid tenant,
+            TenantAssignment assignment,
+            string operation
+        ) => WidgetPersistence.EnsureTenant(entity, tenant, assignment, operation);
+
+        public static string ReadId<TColumns>(DbDataReader reader, TColumns columns)
+            where TColumns : struct, IColumnMap => WidgetPersistence.ReadId(reader, columns);
+
+        public static Widget Hydrate<TColumns>(DbDataReader reader, TColumns columns, string id)
+            where TColumns : struct, IColumnMap => WidgetPersistence.Hydrate(reader, columns, id);
+
+        public static WidgetSnapshot Capture(Widget entity) => WidgetPersistence.Capture(entity);
+
+        public static string IdOf(Widget entity) => WidgetPersistence.IdOf(entity);
+
+        public static ColumnSet Changes(Widget entity, in WidgetSnapshot snapshot) =>
+            WidgetPersistence.Changes(entity, snapshot);
+
+        public static void BindId(string id, ParameterSink sink) =>
+            WidgetPersistence.BindId(id, sink);
+
+        public static void BindInsert(Widget entity, ParameterSink sink) =>
+            WidgetPersistence.BindInsert(entity, sink);
+
+        public static void BindUpdate(
+            Widget entity,
+            ColumnSet changes,
+            VersionWrite version,
+            ParameterSink sink
+        ) => WidgetPersistence.BindUpdate(entity, changes, version, sink);
+
+        public static void BindVersion(Widget entity, ParameterSink sink) { }
+
+        public static void Refresh<TColumns>(Widget entity, DbDataReader reader, TColumns columns)
+            where TColumns : struct, IColumnMap { }
+
+        public static void RefreshVersion<TColumns>(
+            Widget entity,
+            DbDataReader reader,
+            TColumns columns
+        )
+            where TColumns : struct, IColumnMap { }
+
+        public static bool MatchesRowVersion<TColumns>(
+            Widget entity,
+            DbDataReader reader,
+            TColumns columns
+        )
+            where TColumns : struct, IColumnMap => true;
+
+        public static void AdvanceVersion(Widget entity) { }
+
+        public static void AcceptGeneratedVersion(Widget entity, uint version) { }
+
+        public static void AttachLoaders(
+            Widget entity,
+            AssociationLoaders loaders,
+            EntityOrigin origin
+        ) => throw new InvalidOperationException("Attachment must not run.");
+
+        public static void CascadeCollections(Widget entity, CollectionCascade cascade) =>
             throw new InvalidOperationException("Cascade must not run.");
 
         public static void Verify() { }

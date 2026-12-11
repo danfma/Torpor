@@ -16,7 +16,7 @@ public sealed class AssociationDescriptorTests
     private const string Domain = """
         using System;
         using System.Collections.Generic;
-        using Shop.LazyLoading;
+        using Shop.Kernel;
 
         namespace Shop;
 
@@ -30,13 +30,13 @@ public sealed class AssociationDescriptorTests
         public sealed class Book
         {
             private Guid _id;
-            private LazyRef<Shelf, Guid> _shelf;
+            private Reference<Shelf, Guid> _shelf;
         }
 
         public sealed class Note
         {
             private Guid _id;
-            private LazyRef<Shelf, Guid> _shelf;
+            private Reference<Shelf, Guid> _shelf;
         }
         """;
 
@@ -104,21 +104,27 @@ public sealed class AssociationDescriptorTests
     }
 
     [Test]
-    public async Task EmitsNoClassForAnEntityWithoutCollections()
+    public async Task AnEntityWithOnlyAReferenceGetsADescriptorForIt()
     {
-        var (run, _) = Run(Domain, Mappings);
+        var (run, output) = Run(Domain, Mappings);
+
+        var book = run
+            .GeneratedTrees.Single(tree => tree.FilePath.Contains("BookMapping.Associations"))
+            .ToString();
 
         await Assert
-            .That(
-                run.GeneratedTrees.Any(tree => tree.FilePath.Contains("BookMapping.Associations"))
-            )
-            .IsFalse();
+            .That(book)
+            .Contains(
+                "public static readonly global::Torpor.Sessions.Associations.ManyToOneAssociation<global::Shop.Book, global::Shop.Shelf> Shelf ="
+            );
 
         await Assert
-            .That(
-                run.GeneratedTrees.Any(tree => tree.FilePath.Contains("NoteMapping.Associations"))
-            )
-            .IsFalse();
+            .That(book)
+            .Contains(
+                "ManyToOneAssociation<global::Shop.Book, global::Shop.Shelf>.Generated(BookPersistence.CriteriaShape, 0, \"Shelf\");"
+            );
+
+        await Assert.That(Problems(output)).IsEmpty();
     }
 
     [Test]
@@ -181,12 +187,12 @@ public sealed class AssociationDescriptorTests
     }
 
     [Test]
-    public async Task ATypeNamedLikeTheDescriptorsOfAnEntityWithoutCollectionsIsNoConflict()
+    public async Task ATypeNamedLikeTheDescriptorsOfAnEntityWithAReferenceIsReported()
     {
         var conflicting = "namespace Shop.Persistence; internal sealed class BookAssociations { }";
         var (run, _) = Run(Domain, Mappings, conflicting);
 
-        await Assert.That(run.Diagnostics).IsEmpty();
+        await Assert.That(run.Diagnostics.Select(diagnostic => diagnostic.Id)).Contains("TORP0012");
     }
 
     [Test]
@@ -243,8 +249,8 @@ public sealed class AssociationDescriptorTests
     public async Task AnOrdinaryColumnNamedLikeAnAbsentAssociationContainerRemainsValid()
     {
         var domain = Domain.Replace(
-            "private LazyRef<Shelf, Guid> _shelf;",
-            "private LazyRef<Shelf, Guid> _shelf; private Guid _bookAssociations;",
+            "private Reference<Shelf, Guid> _shelf;",
+            "private Reference<Shelf, Guid> _shelf; private Guid _bookAssociations;",
             StringComparison.Ordinal
         );
 

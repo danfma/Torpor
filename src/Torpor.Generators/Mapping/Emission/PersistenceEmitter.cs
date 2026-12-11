@@ -41,7 +41,7 @@ internal sealed class PersistenceEmitter
         _members = map
             .Members.Select(member => new MemberEmission(
                 member,
-                MemberWriter.For(member),
+                MemberWriter.For(member, map),
                 map.PhysicalOrdinalOf(member)
             ))
             .ToList();
@@ -172,9 +172,21 @@ internal sealed class PersistenceEmitter
         _code.Line();
         WriteConversions();
         _code.Line();
+        WriteProbeInstance();
+        _code.Line();
         WriteAccessors();
         _code.Close();
     }
+
+    /// <summary>
+    /// A new instance for the startup probe of a reference type that targets this entity (ADR-0022,
+    /// Decision 2): the owner's persistence builds its probe values through the target's own
+    /// constructor accessor, the one hydration uses, which only this class can reach.
+    /// </summary>
+    private void WriteProbeInstance() =>
+        _code.Line(
+            $"internal static {_map.EntityType} {ProbeInstance}() => {AccessorsClass}.{Instantiate}();"
+        );
 
     private void WriteShapeField()
     {
@@ -789,9 +801,8 @@ internal sealed class PersistenceEmitter
     }
 
     /// <summary>
-    /// Gives every lazy association the session's loader, in the order of its index. An entity
-    /// without associations gets an empty body, which the JIT inlines away: the others pay nothing
-    /// (ADR-0008, Decision 3).
+    /// Gives every collection the session's loader (ADR-0009). A many-to-one reference has none
+    /// (ADR-0022): an entity without collections gets an empty body, which the JIT inlines away.
     /// </summary>
     private void WriteAttachLoaders()
     {
@@ -802,11 +813,6 @@ internal sealed class PersistenceEmitter
         _code.Open($"static void {Contract}.AttachLoaders({parameters})");
 
         WriteCollectionChecks();
-
-        foreach (var association in AssociationWriters())
-        {
-            association.WriteLoaderAttachment(_code);
-        }
 
         WriteCollectionAttachments();
 
@@ -920,11 +926,6 @@ internal sealed class PersistenceEmitter
         foreach (var collection in _collections)
         {
             collection.WriteAccessors(_code);
-        }
-
-        if (_map.References.FirstOrDefault() is { } first)
-        {
-            LazyRefState.Write(_code, first.Reference!.LazyRefDefinition);
         }
 
         _code.Close();

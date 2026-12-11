@@ -122,7 +122,7 @@ public sealed class IncrementalCachingTests
         // compare equal, which fails if it holds syntax nodes, symbols or locations. (An edit in
         // another file does not catch that: the mapping's tree instance is reused.)
         var compilation = GeneratorHarness.Compilation(ShopSources.Mapping(ShopSources.ValidBody));
-        var original = compilation.SyntaxTrees.Single();
+        var original = GeneratorHarness.SourceTrees(compilation).Single();
         var trailingComment = new TextChange(new TextSpan(original.Length, 0), "\n// edited\n");
 
         var edited = compilation.ReplaceSyntaxTree(
@@ -192,7 +192,7 @@ public sealed class IncrementalCachingTests
     public async Task FieldEditInMappingKeepsRegistryCached()
     {
         var compilation = GeneratorHarness.Compilation(ShopSources.Mapping(ShopSources.ValidBody));
-        var original = compilation.SyntaxTrees.Single();
+        var original = GeneratorHarness.SourceTrees(compilation).Single();
 
         var editedBody = ShopSources.ValidBody.Replace(
             "Field<string?>(\"_notes\");",

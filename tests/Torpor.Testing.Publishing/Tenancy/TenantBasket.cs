@@ -1,20 +1,20 @@
 using System;
 using System.Collections.Generic;
-using Torpor.Testing.Publishing.LazyLoading;
+using Torpor.Testing.Kernel;
 
 namespace Torpor.Testing.Publishing.Tenancy;
 
-public sealed class TenantBasket
+public sealed class TenantBasket : IIdentified<int>
 {
     private IList<TenantItem> _items = new List<TenantItem>();
-    private LazyRef<GlobalLookup, int> _lookup;
+    private Reference<GlobalLookup, int> _lookup;
 
     private TenantBasket() { }
 
     public int Id { get; private set; }
     public Guid Tenant { get; set; }
     public IEnumerable<TenantItem> Items => _items;
-    public GlobalLookup? Lookup => _lookup.Value;
+    public Reference<GlobalLookup, int> Lookup => _lookup;
 
     public void Add(TenantItem item)
     {
@@ -32,23 +32,23 @@ public sealed class TenantBasket
 
 public sealed class TenantItem
 {
-    private LazyRef<TenantBasket, int> _basket;
+    private Reference<TenantBasket, int> _basket;
 
     private TenantItem() { }
 
     public int Id { get; private set; }
     public Guid Tenant { get; set; }
-    public TenantBasket Basket => _basket.Value!;
+    public Reference<TenantBasket, int> Basket => _basket;
 
-    public void PlaceIn(TenantBasket basket) => _basket.Set(basket, basket.Id);
+    public void PlaceIn(TenantBasket basket) => _basket = basket;
 
-    public void PointAt(int id) => _basket.SetId(id);
+    public void PointAt(int id) => _basket = id;
 
     public static TenantItem Create(int id, Guid tenant = default) =>
         new() { Id = id, Tenant = tenant };
 }
 
-public sealed class GlobalLookup
+public sealed class GlobalLookup : IIdentified<int>
 {
     private GlobalLookup() { }
 

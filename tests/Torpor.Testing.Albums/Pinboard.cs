@@ -1,10 +1,11 @@
 using System;
 using System.Collections.Generic;
+using Torpor.Testing.Kernel;
 
 namespace Torpor.Testing.Albums;
 
 /// <summary>An owner whose collection only deletes orphans: neither Persist nor Remove cascades.</summary>
-public sealed class Pinboard
+public sealed class Pinboard : IIdentified<Guid>
 {
     private readonly Guid _id;
     private string _name;

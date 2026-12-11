@@ -45,6 +45,8 @@ internal static class GeneratedSyntax
 
     public const string Func = "global::System.Func";
 
+    public const string MaybeNullWhen = "global::System.Diagnostics.CodeAnalysis.MaybeNullWhen";
+
     public const string IEquatable = "global::System.IEquatable";
 
     /// <summary>

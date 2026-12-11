@@ -4,7 +4,6 @@ using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Emit;
-using Torpor.Generators.Tests.Domain;
 
 namespace Torpor.Generators.Tests.Mapping;
 
@@ -16,7 +15,7 @@ public sealed class ReferenceMappingTests
 {
     private const string Domain = """
         using System;
-        using Shop.LazyLoading;
+        using Shop.Kernel;
 
         namespace Shop;
 
@@ -30,26 +29,26 @@ public sealed class ReferenceMappingTests
         public sealed class Order
         {
             private Guid _id;
-            private LazyRef<Customer, CustomerId> _customer;
-            private LazyRef<Customer, CustomerId> _referrer;
+            private Reference<Customer, CustomerId> _customer;
+            private Reference<Customer, CustomerId> _referrer;
         }
 
         public sealed class Category
         {
             private Guid _id;
-            private LazyRef<Category, Guid> _parent;
+            private Reference<Category, Guid> _parent;
         }
 
         public sealed class Region
         {
             private Guid _id;
-            private LazyRef<Country, Guid> _country;
+            private Reference<Country, Guid> _country;
         }
 
         public sealed class Country
         {
             private Guid _id;
-            private LazyRef<Region, Guid> _capital;
+            private Reference<Region, Guid> _capital;
         }
         """;
 
@@ -129,8 +128,12 @@ public sealed class ReferenceMappingTests
                 "private static readonly global::Torpor.Sessions.Associations.EntityAssociations CachedAssociations =\n"
                     + "        global::Torpor.Sessions.Associations.EntityAssociations.Create(\n"
                     + "            new global::Torpor.Sessions.Associations.ManyToOneEdge[] { "
-                    + "new global::Torpor.Sessions.Associations.ManyToOneEdge(typeof(global::Shop.Customer), \"customer_id\"), "
-                    + "new global::Torpor.Sessions.Associations.ManyToOneEdge(typeof(global::Shop.Customer), \"referrer_customer\") });"
+                    + "global::Torpor.Sessions.Associations.ManyToOneEdge.Reference(typeof(global::Shop.Customer), \"customer_id\", "
+                    + "global::Torpor.Sessions.Associations.ReferenceField.For<global::Shop.Order, global::Shop.Customer, global::Shop.CustomerId>("
+                    + "Accessors.CustomerReadKey, Accessors.CustomerWriteTarget)), "
+                    + "global::Torpor.Sessions.Associations.ManyToOneEdge.Reference(typeof(global::Shop.Customer), \"referrer_customer\", "
+                    + "global::Torpor.Sessions.Associations.ReferenceField.For<global::Shop.Order, global::Shop.Customer, global::Shop.CustomerId>("
+                    + "Accessors.ReferrerReadKey, Accessors.ReferrerWriteTarget)) });"
             );
 
         await Assert.That(source).Contains(".Associations => CachedAssociations;");
@@ -200,17 +203,162 @@ public sealed class ReferenceMappingTests
     }
 
     [Test]
-    public async Task AttachesTheLoaderOfEachReferenceByDeclarationIndex()
+    public async Task HydrationWritesAKeyOnlyStateThroughTheConstructorsAndNothingForNull()
+    {
+        var source = Persistence(Mappings, OrderMapping, "OrderPersistence");
+
+        const string reference =
+            "global::Shop.Kernel.Reference<global::Shop.Customer, global::Shop.CustomerId>";
+        const string unloaded = "global::Shop.Kernel.Unloaded<global::Shop.CustomerId>";
+
+        // NOT NULL: the key is the state; nullable: a NULL column leaves the field as it is (no target).
+        await Assert
+            .That(source)
+            .Contains($"Accessors.Customer(entity) = new {reference}(new {unloaded}(key");
+
+        await Assert.That(source).Contains("if (key");
+        await Assert
+            .That(source)
+            .Contains($"Accessors.Referrer(entity) = new {reference}(new {unloaded}(present");
+    }
+
+    [Test]
+    public async Task TheGeneratedCodeNamesNoPrivateMemberOfTheReferenceTypeAndNoLoader()
+    {
+        var source = Persistence(Mappings, OrderMapping, "OrderPersistence");
+
+        await Assert.That(source).DoesNotContain("LazyRef");
+        await Assert.That(source).DoesNotContain("_hasKey");
+        await Assert.That(source).DoesNotContain("_target");
+        await Assert.That(source).DoesNotContain("loaders.Reference<");
+        await Assert.That(source).DoesNotContain(".Value");
+    }
+
+    [Test]
+    public async Task TheWrittenKeyOfALoadedStateIsTheTargetsMappedIdentifierNotAMemberOfTheKernel()
     {
         var source = Persistence(Mappings, OrderMapping, "OrderPersistence");
 
         await Assert
             .That(source)
-            .Contains("loaders.Reference<global::Shop.Customer, global::Shop.CustomerId>(0)");
+            .Contains(
+                "if (reference.TryGetValue(out global::Shop.Kernel.Loaded<global::Shop.Customer> loaded))"
+            );
+
+        await Assert.That(source).Contains("return CustomerTargetId(loaded.Target);");
 
         await Assert
             .That(source)
-            .Contains("loaders.Reference<global::Shop.Customer, global::Shop.CustomerId>(1)");
+            .Contains(
+                "reference.TryGetValue(out global::Shop.Kernel.Unloaded<global::Shop.CustomerId> unloaded) ? unloaded.Key"
+            );
+
+        await Assert.That(source).DoesNotContain("WrittenKey");
+    }
+
+    [Test]
+    public async Task TheProbeRunsOncePerReferenceTypeAndMappingAndBuildsItsTargetThroughTheTargetsPersistence()
+    {
+        var source = Persistence(Mappings, OrderMapping, "OrderPersistence");
+
+        // _customer and _referrer are both Reference<Customer, CustomerId>: one probe, on the first.
+        await Assert.That(Count(source, "ProbeReference(problems, ")).IsEqualTo(1);
+        await Assert.That(source).DoesNotContain("ProbeTarget");
+
+        var customer = Persistence(Mappings, OrderMapping, "CustomerPersistence");
+
+        await Assert
+            .That(customer)
+            .Contains(
+                "internal static global::Shop.Customer InstantiateForProbe() => Accessors.Instantiate();"
+            );
+    }
+
+    [Test]
+    public async Task VerifyProbesEachReferenceTypeWithABuiltTargetAndKey()
+    {
+        var source = Persistence(Mappings, OrderMapping, "OrderPersistence");
+
+        await Assert
+            .That(source)
+            .Contains("ProbeReference(problems, \"reference type of field _customer");
+        await Assert
+            .That(source)
+            .Contains(
+                "target = global::Shop.Persistence.CustomerPersistence.InstantiateForProbe();"
+            );
+
+        // A value-type key is default: no converter runs, so a value object that validates is not invoked.
+        await Assert.That(source).Contains("key = default(global::Shop.CustomerId);");
+        await Assert
+            .That(source)
+            .Contains("TryGetValue of the key-only state is true for a loaded reference");
+        await Assert
+            .That(source)
+            .Contains("the loaded state does not read back the target it was built with");
+    }
+
+    [Test]
+    public async Task EachReferenceGetsADescriptorAtItsEdgeIndexInTheAssociationsClass()
+    {
+        var (run, output) = Run(Mappings, OrderMapping);
+
+        var associations = run
+            .GeneratedTrees.Single(tree => tree.FilePath.Contains("OrderMapping.Associations"))
+            .ToString();
+
+        await Assert
+            .That(associations)
+            .Contains("ManyToOneAssociation<global::Shop.Order, global::Shop.Customer> Customer =");
+        await Assert
+            .That(associations)
+            .Contains(".Generated(OrderPersistence.CriteriaShape, 0, \"Customer\");");
+        await Assert
+            .That(associations)
+            .Contains(".Generated(OrderPersistence.CriteriaShape, 1, \"Referrer\");");
+        await Assert.That(Problems(output)).IsEmpty();
+    }
+
+    [Test]
+    public async Task AnEntityWithNeitherAReferenceNorACollectionGetsNoAssociationsClassAndItsNameIsFree()
+    {
+        var conflicting =
+            "namespace Shop.Persistence; internal sealed class CustomerAssociations { }";
+
+        var (run, _) = Run(Mappings, OrderMapping, conflicting);
+
+        await Assert
+            .That(
+                run.GeneratedTrees.Any(tree =>
+                    tree.FilePath.Contains("CustomerMapping.Associations")
+                )
+            )
+            .IsFalse();
+        await Assert.That(Ids(run)).IsEmpty();
+    }
+
+    [Test]
+    public async Task EachReferenceWritesItsOwnerFieldThroughTwoStaticMethodsOverItsAccessor()
+    {
+        var source = Persistence(Mappings, OrderMapping, "OrderPersistence");
+
+        await Assert
+            .That(source)
+            .Contains(
+                "public static bool CustomerReadKey(global::Shop.Order entity, [global::System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out global::Shop.CustomerId key)"
+            );
+
+        await Assert
+            .That(source)
+            .Contains(
+                "public static void CustomerWriteTarget(global::Shop.Order entity, global::Shop.Customer target) =>"
+            );
+
+        await Assert
+            .That(source)
+            .Contains(
+                "Customer(entity) = new global::Shop.Kernel.Reference<global::Shop.Customer, global::Shop.CustomerId>(new global::Shop.Kernel.Loaded<global::Shop.Customer>(target));"
+            );
     }
 
     [Test]
@@ -227,90 +375,6 @@ public sealed class ReferenceMappingTests
             .That(source)
             .Contains(
                 ".Associations => global::Torpor.Sessions.Associations.EntityAssociations.None;"
-            );
-    }
-
-    [Test]
-    public async Task ADomainWhoseRootNamespaceDiffersFromItsAssemblyNameIsFound()
-    {
-        const string domainSource = """
-            using System;
-            using Acme.Domain.LazyLoading;
-
-            namespace Shop;
-
-            public sealed class Customer
-            {
-                private Guid _id;
-            }
-
-            public sealed class Order
-            {
-                private Guid _id;
-                private LazyRef<Customer, Guid> _customer;
-            }
-            """;
-
-        const string mappings = """
-            using System;
-            using Torpor.Mapping;
-
-            namespace Shop.Persistence;
-
-            public sealed class CustomerMapping : ClassMapping<Customer>
-            {
-                public CustomerMapping()
-                {
-                    Table("customers");
-                    Id<Guid>("_id");
-                }
-            }
-
-            public sealed class OrderMapping : ClassMapping<Order>
-            {
-                public OrderMapping()
-                {
-                    Table("orders");
-                    Id<Guid>("_id");
-                    ManyToOne<Customer, Guid>("_customer");
-                }
-            }
-            """;
-
-        // The assembly is Shop; the build property RootNamespace, as MSBuild hands it over, is Acme.Domain.
-        var (generated, _) = LazyRefHarness.Generate("Shop", "Acme.Domain", domainSource);
-
-        var domain = MetadataReference.CreateFromImage(
-            GeneratorHarness.Emit(
-                generated,
-                new EmitOptions(metadataOnly: true, includePrivateMembers: false)
-            )
-        );
-
-        var compilation = GeneratorHarness.CompilationAgainst(domain, mappings);
-
-        var driver = GeneratorHarness
-            .Driver()
-            .RunGeneratorsAndUpdateCompilation(compilation, out var output, out _);
-
-        var source = driver
-            .GetRunResult()
-            .Results.Single()
-            .GeneratedSources.Single(generatedSource =>
-                generatedSource.HintName.EndsWith(
-                    "OrderMapping.g.cs",
-                    System.StringComparison.Ordinal
-                )
-            )
-            .SourceText.ToString();
-
-        await Assert.That(driver.GetRunResult().Diagnostics).IsEmpty();
-        await Assert.That(Problems(output)).IsEmpty();
-
-        await Assert
-            .That(source)
-            .Contains(
-                "global::Acme.Domain.LazyLoading.LazyRef<global::Shop.Customer, global::System.Guid>"
             );
     }
 
@@ -344,123 +408,6 @@ public sealed class ReferenceMappingTests
         var (run, _) = Run(Mappings, wrong);
 
         await Assert.That(Ids(run)).IsEquivalentTo(["TORP0029"]);
-    }
-
-    [Test]
-    public async Task DomainWithoutLazyRefIsTorp0030()
-    {
-        var domain = GeneratorHarness.CompileReferenceAssembly(
-            "namespace Shop; public sealed class Customer { private System.Guid _id; } public sealed class Order { private System.Guid _id; }",
-            withLazyRef: false
-        );
-
-        var compilation = GeneratorHarness.CompilationAgainst(domain, Mappings, OrderMapping);
-        var run = GeneratorHarness.Driver().RunGenerators(compilation).GetRunResult();
-
-        await Assert.That(Ids(run)).Contains("TORP0030");
-    }
-
-    [Test]
-    public async Task SeveralLazyRefsInOneDomainAreTorp0030()
-    {
-        var twice =
-            Domain
-            + """
-
-                namespace Shop.Other.LazyLoading
-                {
-                    public struct LazyRef<T, TId> { }
-                }
-                """;
-
-        var (run, _) = Run(twice, Mappings, OrderMapping);
-
-        await Assert.That(Ids(run)).Contains("TORP0030");
-    }
-
-    [Test]
-    public async Task EveryReferenceOfAnEntityUsesTheLazyRefOfItsOwnAssemblyThroughOneHolder()
-    {
-        // The reference assembly of the domain hides the private fields of its classes, so a field
-        // holding another assembly's LazyRef cannot be seen at build time: the accessors always
-        // name the LazyRef of the entity's assembly, one holder per persistence, and Verify() probes
-        // each field's real type at startup.
-        var foreign = LazyRefHarness.Generate("Foreign", null, "namespace Foreign;").Output;
-
-        var foreignReference = MetadataReference.CreateFromImage(
-            GeneratorHarness.Emit(
-                foreign,
-                new EmitOptions(metadataOnly: true, includePrivateMembers: false)
-            )
-        );
-
-        var domain = GeneratorHarness.CompileReferenceAssembly(
-            Domain.Replace(
-                "private LazyRef<Customer, CustomerId> _referrer;",
-                "private Foreign.LazyLoading.LazyRef<Customer, CustomerId> _referrer;"
-            ),
-            references: foreignReference
-        );
-
-        var compilation = GeneratorHarness.CompilationAgainst(domain, Mappings, OrderMapping);
-        var run = GeneratorHarness.Driver().RunGenerators(compilation).GetRunResult();
-
-        var source = run
-            .GeneratedTrees.Single(tree => tree.FilePath.Contains("OrderMapping.g.cs"))
-            .ToString();
-
-        await Assert.That(Ids(run)).IsEmpty();
-        await Assert.That(Count(source, "public static class LazyRefState<")).IsEqualTo(1);
-        await Assert.That(source).DoesNotContain("Foreign.LazyLoading");
-
-        await Assert
-            .That(source)
-            .Contains(
-                "ref global::Shop.LazyLoading.LazyRef<global::Shop.Customer, global::Shop.CustomerId> Referrer("
-            );
-
-        await Assert.That(source).Contains("ProbeField(problems, \"field _referrer");
-    }
-
-    [Test]
-    public async Task LazyRefWithAnotherLayoutIsTorp0030()
-    {
-        var other =
-            Domain.Replace("using Shop.LazyLoading;", "using Shop.LazyLoading;")
-            + """
-
-                namespace Shop.Foreign.LazyLoading
-                {
-                }
-                """;
-
-        var domain = GeneratorHarness.CompileReferenceAssembly(
-            """
-            namespace Shop.LazyLoading
-            {
-                public struct LazyRef<T, TId> where T : class { private T? _value; public TId Id => default!; }
-            }
-            namespace Shop
-            {
-                public sealed class Customer { private System.Guid _id; }
-                public sealed class Order { private System.Guid _id; }
-            }
-            """,
-            withLazyRef: false
-        );
-
-        var compilation = GeneratorHarness.CompilationAgainst(
-            domain,
-            Mappings
-                .Replace("CustomerId", "System.Guid")
-                .Replace("public static System.Guid FromProvider(Guid value) => new(value);", ""),
-            OrderMapping.Replace("CustomerId", "System.Guid")
-        );
-
-        var run = GeneratorHarness.Driver().RunGenerators(compilation).GetRunResult();
-
-        await Assert.That(other).IsNotNull();
-        await Assert.That(Ids(run)).Contains("TORP0030");
     }
 
     [Test]

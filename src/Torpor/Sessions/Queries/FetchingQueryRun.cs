@@ -15,7 +15,7 @@ internal static class FetchingQueryRun
         IQueryOrigin origin,
         DbCommand command,
         TMaterializer materializer,
-        CollectionFetch[] fetches
+        FetchedAssociation[] fetches
     )
         where TEntity : class
         where TMaterializer : struct, IFetchingMaterializer<TResult>
@@ -38,7 +38,7 @@ internal static class FetchingQueryRun
         IQueryOrigin origin,
         DbCommand command,
         TMaterializer materializer,
-        CollectionFetch[] fetches,
+        FetchedAssociation[] fetches,
         CancellationToken cancellationToken
     )
         where TEntity : class
@@ -69,7 +69,7 @@ internal static class FetchingQueryRun
         TEntity,
         TResult,
         TMaterializer
-    >(DbCommand command, TMaterializer materializer, CollectionFetch[] fetches, bool staged)
+    >(DbCommand command, TMaterializer materializer, FetchedAssociation[] fetches, bool staged)
         where TEntity : class
         where TMaterializer : struct, IFetchingMaterializer<TResult>
     {

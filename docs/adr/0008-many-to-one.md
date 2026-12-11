@@ -2,6 +2,7 @@
 
 - **Status:** Accepted (2026-12-07), Phase 2 of `plans/developer-journey-8020.md`, after the backend, architecture and blind review rounds. The NHibernate rows of "Deviations" were observed against NHibernate 5.7.1 (`tests/Torpor.Reference.NHibernate/Associations`).
 - **Date:** 2026-12-07
+- **Amended by** [ADR-0022](0022-explicit-reference-state.md) (2026-12-10): Decision 2 (`LazyRef`, `Torpor.Domain`, the layout contract) is superseded by Decisions 1 and 2 there; Decision 3 (synchronous `Value`, the loader, the attach points) by `Initialize(Async)`; Decision 4's rows about `Value` by "reading never loads"; Decision 5's mismatch check is gone (a loaded reference holds no second key); Decision 7's TORP0030 and TORP0032 are retired; Decision 9's `LazyRef` tests are replaced by Decision 7 there. Open questions 2 (load or throw: `Target` throws, nothing loads), 3 (built as `InitializeAsync(owner, association)`), 7 (`Value!` ergonomics: `Target`) and 8 (`DiagnosticSuppressor`, gone with the package) are answered.
 - **Builds on** [ADR-0001](0001-aot-member-access.md) (option B: `LazyRef<T, TId>` is generated into
   each domain assembly; the loader is a BCL delegate), [ADR-0002](0002-mapping-dsl.md) (the mapping
   DSL), [ADR-0003](0003-generator-placement.md) (what each generator can see) and

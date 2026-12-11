@@ -65,10 +65,12 @@ public abstract class TenantRoutingScenarios(ScenarioDatabase database)
             await Assert.That(listed.Single()).IsSameReferenceAs(folder);
             await Assert.That(count).IsEqualTo(1L);
 
-            // Associations: the lazy reference and the collection load on the same route.
+            // Associations: the reference's key and the collection load on the same route.
             var document = (await session.Get<TenantDocument, Guid>(api, tenants.Document))!;
 
-            await Assert.That(document.Folder).IsSameReferenceAs(folder);
+            await Assert
+                .That(await session.Get<TenantFolder, Guid>(api, document.Folder.Key))
+                .IsSameReferenceAs(folder);
             await Assert.That(folder.Documents.Single()).IsSameReferenceAs(document);
             await Assert.That(document.Title).IsEqualTo($"{label} child");
 

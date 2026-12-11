@@ -4,8 +4,8 @@ using Torpor.Generators.Emission;
 namespace Torpor.Generators.Mapping.Emission;
 
 /// <summary>
-/// Emits <c>&lt;Stem&gt;Associations</c> (ADR-0017, Decision 5): one descriptor per one-to-many
-/// collection over the persistence's cached shape and the edge's index, named as the
+/// Emits <c>&lt;Stem&gt;Associations</c> (ADR-0017, Decision 5; ADR-0022): one descriptor per many-to-one
+/// reference and per one-to-many collection over the persistence's cached shape and the edge's index, named as the
 /// <c>&lt;Stem&gt;Columns</c> members are.
 /// </summary>
 internal static class AssociationsEmitter
@@ -30,6 +30,21 @@ internal static class AssociationsEmitter
 
         code.Line(GeneratedSyntax.Attribute);
         code.Open($"{visibility} static class {map.AssociationsType}");
+
+        foreach (var member in map.LoadableReferences)
+        {
+            var reference = member.Reference!;
+
+            var descriptor =
+                $"global::Torpor.Sessions.Associations.ManyToOneAssociation<{map.EntityType}, {reference.TargetType}>";
+
+            code.Line($"/// <summary>The {member.FieldName} reference.</summary>");
+            code.Line($"public static readonly {descriptor} {member.Name} =");
+
+            code.Line(
+                $"    {descriptor}.Generated({map.PersistenceType}.CriteriaShape, {reference.Index}, \"{member.Name}\");"
+            );
+        }
 
         foreach (var collection in map.Collections)
         {

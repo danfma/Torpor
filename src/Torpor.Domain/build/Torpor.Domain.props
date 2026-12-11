@@ -1,6 +1,0 @@
-<Project>
-  <ItemGroup>
-    <!-- LazyRef<T, TId> is generated into <RootNamespace>.LazyLoading. -->
-    <CompilerVisibleProperty Include="RootNamespace" />
-  </ItemGroup>
-</Project>

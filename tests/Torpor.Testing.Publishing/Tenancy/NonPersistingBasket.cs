@@ -1,9 +1,10 @@
 using System;
 using System.Collections.Generic;
+using Torpor.Testing.Kernel;
 
 namespace Torpor.Testing.Publishing.Tenancy;
 
-public sealed class NonPersistingBasket
+public sealed class NonPersistingBasket : IIdentified<int>
 {
     private int _id;
     private IList<NonPersistingItem> _items = new List<NonPersistingItem>();

@@ -176,9 +176,9 @@ public sealed class TenantMappingTests
     {
         var domain = """
             using System;
-            using Shop.LazyLoading;
+            using Shop.Kernel;
             namespace Shop;
-            public sealed class Owner { private Guid _id; private LazyRef<Child, Guid> _child; }
+            public sealed class Owner { private Guid _id; private Reference<Child, Guid> _child; }
             public sealed class Child { private Guid _id; private Guid _tenant; }
             """;
 

@@ -109,6 +109,26 @@ internal sealed class RecordingSession : ISession
     public void Delete<TEntity>(TEntity entity)
         where TEntity : class => throw new NotSupportedException();
 
+    public void Initialize<TEntity>(TEntity owner, Association<TEntity> association)
+        where TEntity : class => throw new NotSupportedException();
+
+    public ValueTask InitializeAsync<TEntity>(
+        TEntity owner,
+        Association<TEntity> association,
+        CancellationToken cancellationToken = default
+    )
+        where TEntity : class => throw new NotSupportedException();
+
+    public void Initialize<TEntity>(IEnumerable<TEntity> owners, Association<TEntity> association)
+        where TEntity : class => throw new NotSupportedException();
+
+    public ValueTask InitializeAsync<TEntity>(
+        IEnumerable<TEntity> owners,
+        Association<TEntity> association,
+        CancellationToken cancellationToken = default
+    )
+        where TEntity : class => throw new NotSupportedException();
+
     public void Initialize<TElement>(IEnumerable<TElement> collection)
         where TElement : class => throw new NotSupportedException();
 

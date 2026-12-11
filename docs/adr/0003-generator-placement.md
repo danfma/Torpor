@@ -1,6 +1,7 @@
 # ADR-0003: Where the generator runs and what it can see
 
 - **Status:** Accepted (2026-12-03)
+- **Amended by** [ADR-0022](0022-explicit-reference-state.md) (2026-12-10): the separate domain generator (`Torpor.Domain`) is removed; the infrastructure generator reads the domain's public shape only. The `partial`-property sugar (ADR-0001 option E) that the Consequences placed in `Torpor.Domain` closes with it and would need a new decision.
 - **Risks addressed:** specification §7 risks 3 and 4
 - **Evidence:**
   - `ReferenceAssemblyVisibilityTests`;
