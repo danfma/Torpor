@@ -4,14 +4,18 @@ Every build diagnostic Torpor's generator reports, by id. The ids, titles and se
 of `src/Torpor.Generators/AnalyzerReleases.Unshipped.md` and the descriptors in
 `MappingDiagnostics`, `ProjectionDiagnostics` and `ContextDiagnostics`; a test
 (`tests/Torpor.Generators.Tests/Docs/DiagnosticsReferenceTests.cs`) fails when an id is missing here,
-listed twice, or titled differently from its descriptor.
+listed twice, or differs from its descriptor in title, message, severity or category.
 
 Each entry gives the severity, the category, the message (`{0}`, `{1}`... are filled in), the
 cause, the fix and the ADR with the rationale. An error leaves that mapping, or that query, without
 its generated code (a refused repository query gets a body that throws), and the rest of the
 assembly still generates. Ids are never reused: TORP0030 and TORP0032 were retired with `LazyRef`
-([ADR-0022](../adr/0022-explicit-reference-state.md)), and the gaps in the numbering were never
-allocated.
+([ADR-0022](../adr/0022-explicit-reference-state.md)). Some gaps are held for designed work:
+TORP0027 is reserved for the typed-accessor safety net ([ADR-0008](../adr/0008-many-to-one.md),
+Decision 7), and TORP0089 to TORP0095 are designed for `[Query]` methods
+([ADR-0023](../adr/0023-session-context-and-repositories.md), Decision 13), which are not built.
+TORP0060 stays unallocated ([ADR-0017](../adr/0017-fetch-strategies.md)), and the other gaps
+were never allocated.
 
 To find one, search this page for its id.
 
@@ -312,7 +316,7 @@ Error, `Torpor.Mapping`. See [ADR-0008](../adr/0008-many-to-one.md), [ADR-0019](
 
 **Cause.** A many-to-one reference (or a key-owning collection) closes a cycle, a self-reference included. A flush orders writes by type, so it cannot order a cycle.
 
-**Fix.** Map the key of one reference as a plain field, or with `.KeyOnly()`, and write it yourself.
+**Fix.** Map the key of one reference as a plain field (`Field<Guid?>("_parentId")`, as `tests/Torpor.Npgsql.Scenarios/Trees/OrgUnitMapping.cs` does) and write it yourself. A `.KeyOnly()` member is still an association and still closes the cycle.
 
 ### TORP0033: The OneToMany child is not mapped in this compilation
 
