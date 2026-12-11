@@ -16,6 +16,7 @@ namespace Torpor.Sessions.Associations;
 /// <param name="Collection">The name of the collection field, for messages.</param>
 /// <param name="BatchSize">How many owners' lazy collections one load joins (ADR-0017); <see cref="BatchSize.One"/> for none.</param>
 /// <param name="Field">Reads the collection field of an owner.</param>
+/// <param name="OwnerReference">Writes the owner into the reference of a child the collection loaded (ADR-0022); <see langword="null"/> when the child's reference is a key-only member.</param>
 /// <param name="OptimisticLock">Whether a change of the collection's membership increments and checks the owner's version (<c>.OptimisticLock(false)</c> says no, ADR-0024).</param>
 /// <param name="OwnsKey">Whether the collection owns the key column (<c>.Key(...)</c>, ADR-0019) instead of the child's own <c>ManyToOne</c> (<c>.Inverse(...)</c>, the default).</param>
 public readonly record struct OneToManyEdge(
@@ -26,5 +27,6 @@ public readonly record struct OneToManyEdge(
     BatchSize BatchSize,
     CollectionFieldReader Field,
     bool OwnsKey = false,
-    bool OptimisticLock = true
+    bool OptimisticLock = true,
+    OwnerReference? OwnerReference = null
 );

@@ -27,8 +27,9 @@ architecture that is 100% compatible with .NET Native AOT, with a focus on **zer
 
 The domain project (e.g. `App.Domain`) stays fully database-agnostic: no infrastructure packages,
 no Torpor runtime DLL and no Torpor interfaces. The only Torpor-shaped public types allowed in the
-domain are the lazy types that the `Torpor.Domain` generator emits into the domain assembly itself
-(§2.3, [ADR-0001](adr/0001-aot-member-access.md)).
+domain are none: a many-to-one reference is a type the domain declares itself, in its own kernel
+(§2.3, [ADR-0022](adr/0022-explicit-reference-state.md)); the infrastructure assembly names it and
+Torpor recognizes it by shape.
 
 ### 2.1 Clean classes
 
@@ -51,18 +52,20 @@ domain are the lazy types that the `Torpor.Domain` generator emits into the doma
    (`private IList<Item> _items = new List<Item>();`) and exposed as `IReadOnlyCollection<T>` or
    `IList<T>`. On hydration/attach, Torpor replaces the instance with a pre-compiled persistent
    collection (`PersistentBag<T>`) through `[UnsafeAccessor]`.
-3. **Lazy loading (1:1, N:1 and large scalars)** — private, zero-allocation structs generated
-   into the domain assembly, with no external runtime dependency. They are **public** types in
-   `<RootNamespace>.LazyLoading` (marked `[EditorBrowsable(Never)]`), because the infrastructure
-   must name them; an internal type is unreachable from another assembly under Native AOT
-   ([ADR-0001](adr/0001-aot-member-access.md)). The loader is a BCL delegate set by the session, so
-   the domain sees no Torpor interface. Lazy fields must not be `readonly` (the generator reports
-   an error: a defensive copy would reload on every access).
-   - `LazyRef<T, TId>` (`where T : class`) for singular navigations between entities; the foreign
-     key is readable without loading.
-   - `LazyValue<T>` for heavy columns isolated in value objects (PDFs, large JSON/HTML).
-   - **Optional sugar:** properties without custom setter logic may be declared `partial`
-     (C# 13+); the generator then emits the `LazyRef<T, TId>` backing field automatically.
+3. **Many-to-one references (N:1)** — a private field of the domain's own `Reference<T, TId>`, a
+   struct whose load state the domain can see ([ADR-0022](adr/0022-explicit-reference-state.md)):
+   no target (`default`), the key only (`Unloaded<TId>`), or the target (`Loaded<T>`). The type is
+   about 60 lines of source the domain keeps in its kernel (published in
+   [references.md](references.md)); the infrastructure assembly names it once with
+   `[assembly: ReferenceType(typeof(Reference<,>))]` and Torpor recognizes it **by shape**, so the
+   domain references nothing of Torpor, analyzers included. Reading a reference never loads: `Target`
+   throws when only the key is held, `Key`, `HasValue` and `IsLoaded` never do I/O, and a `switch`
+   over the states is checked by the compiler where the domain needs it. A load is a session call
+   (`session.InitializeAsync(order, OrderAssociations.Customer)`, many owners in one statement) or a
+   query's `Fetch`; a key with no row throws `ObjectNotFoundException`. A member may also hold the key
+   alone (`.KeyOnly()`): a `TId` field, with no reference type and nothing to load.
+   Collections and large scalars are not references: collections are item 2, and a lazy large
+   scalar is not built.
 
 ---
 
@@ -351,7 +354,9 @@ cannot drop a lock, or write a strength it does not know, without failing to com
 
 ### 5.5 Eager loading without cartesian explosion
 
-- **1:1 and N:1** use a direct `JOIN` in the same query, feeding `LazyRef<T, TId>`.
+- **N:1** loads the targets of the returned parents with one `id = ANY($1)` statement after the
+  parents' reader closes (`Fetch(OrderAssociations.Customer)`, `InitializeAsync`; ADR-0022), never a `JOIN`
+  per reference and never an implicit load.
 - **1:N collections** use `DbBatch` (several `SELECT`s in a single network round-trip), stitched in
   memory through `IdentityMap<TEntity, TId>`, so `Take`/`Skip` pagination stays exact in the
   database.
@@ -375,7 +380,6 @@ cannot drop a lock, or write a strength it does not know, without failing to com
 
 | Package | Installed in | Depends on | Contents |
 |---|---|---|---|
-| `Torpor.Domain` (optional) | Domain project | nothing | Zero-dependency analyzer/generator that injects the public `LazyRef<T, TId>` / `LazyValue<T>` structs into `<RootNamespace>.LazyLoading` and ships the `DiagnosticSuppressor` for ORM-written fields. No runtime DLL. |
 | `Torpor` | Infrastructure project | BCL (`System.Data.Common`) only | Core: `ISession`, `SessionFactory`, the SQL AST, `SqlQueryHandler`, mapping / `[UnsafeAccessor]` source generator, the **ports** adapters implement (SQL dialect (`ISqlDialect`, with the public AST nodes it renders; ADR-0006, Decision 1), parameter binding, failure classification (`IFailureClassifier`), L2 cache store), plus the provider's `WriteBatching` capability. PostgreSQL's dialect and failure classifier live here. |
 | `Torpor.Npgsql` | Infrastructure project | `Torpor` (with its generator and build targets flowing to consumers, also through project references; ADR-0006 Decision 7), Npgsql | `NpgsqlProvider` (the core's PostgreSQL dialect + `NpgsqlParameterBinder`, with `WriteBatching.Atomic` and the core's `PostgreSqlFailureClassifier`): zero-boxing writes via `NpgsqlParameter<T>.TypedValue`, typed NULLs, Native AOT-safe with `NpgsqlSlimDataSourceBuilder` (ADR-0004, Slice 4). |
 | `Torpor.SqlClient` | Infrastructure project | `Torpor`, Microsoft.Data.SqlClient | *Planned:* `SqlClientProvider` (a core SQL Server dialect + the SqlClient parameter binder). |
@@ -394,12 +398,13 @@ The `Torpor.*` ID prefix will be requested for reservation on nuget.org (see
 Raised while consolidating this specification. Each needs a decision (ideally an ADR) before the
 corresponding feature is implemented.
 
-1. **Cross-assembly access to generated `LazyRef<T>`.** If `Torpor.Domain` emits `LazyRef<T>` as an
-   `internal` type into *each* domain assembly, the infrastructure cannot name that type in C#.
-   *Resolved by [ADR-0001](adr/0001-aot-member-access.md):* `[UnsafeAccessorType]` cannot reach a
-   field whose type is inaccessible, so the generated lazy types are public, in each domain
-   assembly's own `LazyLoading` namespace (option B). Version mismatches between a precompiled
-   domain and the infrastructure are detected by the infrastructure generator.
+1. **Cross-assembly access to the reference type.** The infrastructure cannot name an `internal`
+   type of the domain.
+   *Resolved by [ADR-0001](adr/0001-aot-member-access.md), superseded for references by
+   [ADR-0022](adr/0022-explicit-reference-state.md):* the domain declares its own public
+   `Reference<T, TId>`, the infrastructure names it once with `[assembly: ReferenceType(...)]`, and
+   the generator checks its shape on metadata (TORP0068 to TORP0071) and the generated `Verify()`
+   probes its behaviour at startup. There is no generated lazy type and no `Torpor.Domain` package.
 2. **"Syntax tree only" is too strict.** Validating HQL, detecting value objects and resolving
    mapped types require the Roslyn **semantic model**. The real constraint is "compile-time
    analysis only, never execute user code". Consequence: the mapping DSL must be statically
@@ -419,8 +424,8 @@ corresponding feature is implemented.
    `App → Infrastructure → Torpor.Npgsql`): the adapter declares the flow (`PrivateAssets="none"`)
    and `buildTransitive/Torpor.targets` adds the generator when the SDK did not, deduplicated.
 4. **Generators do not see each other's output in the same compilation.** Code generated by
-   `Torpor.Domain` is visible to the infrastructure only as compiled metadata of the domain
-   assembly. Mappings and domain types must therefore live in different projects, or the two
+   the domain's own generators (if it has any) is visible to the infrastructure only as compiled
+   metadata of the domain assembly. Mappings and domain types must therefore live in different projects, or the two
    generators must be merged.
    *Resolved by [ADR-0003](adr/0003-generator-placement.md):* mappings live in the infrastructure.
    The infrastructure compiles against the domain's **reference assembly**, which has no private
@@ -485,31 +490,15 @@ corresponding feature is implemented.
     are components. Zero boxing on reads holds for the typed getters on any provider and, for other
     types, only where the provider's `GetFieldValue<T>` does not box (to be measured per provider).
 
-13. **Synchronous I/O inside lazy getters.** `LazyRef<T, TId>.Value` loads on first access, so
-    reading a property performs a synchronous database round-trip. Npgsql has real synchronous
-    I/O, but on a server this still blocks a thread, and batch fetching addresses N+1, not
-    blocking.
-
-    Two alternatives were considered and set aside:
-    - **`Task<T>`-typed domain properties:** they leak the loading strategy into the domain (§2),
-      make setters accept tasks, allocate, and surface errors far from the cause.
-    - **A generated `LoadX()` method on the entity:** it puts an infrastructure operation in the
-      domain's public API. A C# 15 union for the loaded/not-loaded state targets .NET 11 only.
-
-    Direction to evaluate:
-    - Properties stay synchronous and only read state that is already loaded.
-    - Asynchronous loading is an explicit session operation (e.g.
-      `await session.LoadAsync(image, i => i.Bytes)`, also batched).
-    - Lazy types expose `IsLoaded`.
-    - The loader may become `Func<TId, CancellationToken, ValueTask<T>>`; ADR-0001's field layout
-      is unchanged.
-    - Open choice: an unloaded access either loads synchronously (current behaviour) or throws.
-
-    *Open:* decide in an ADR before lazy-loading semantics are implemented. The mapping DSL must not
-    assume synchronous loading ([ADR-0002](adr/0002-mapping-dsl.md), Consequences). Constrained, not
-    resolved, by [ADR-0004, Decision 6](adr/0004-dialect-binding-and-runtime-contract.md#decision-6-sync-and-async):
-    every generated member is I/O-free and `GetAsync` returns `ValueTask`, so an async loader can
-    be added without changing the runtime contract.
+13. **Synchronous I/O inside lazy getters.** Reading a reference runs no query: the domain sees the
+    load state and a load is a session call, asynchronous first.
+    *Resolved for references by [ADR-0022](adr/0022-explicit-reference-state.md):* the reference is
+    the domain's own struct with named states (`Unloaded`, `Loaded`), `Target` throws when it is not
+    loaded, and `session.InitializeAsync(owner, association)` or a query's `Fetch` loads it (one
+    `id = ANY($1)` statement for many owners). Collections keep their lazy bag
+    ([ADR-0009](adr/0009-one-to-many.md)): reading an uninitialized one still loads synchronously, and
+    `InitializeAsync` is the asynchronous way; an explicit-state collection is out of scope until a
+    model shows that hidden collection loads hurt.
 
 14. **An ambient `TransactionScope` is invisible to the session.** With Npgsql's default
     `Enlist=true`, a connection opened inside a `System.Transactions.TransactionScope` joins it,

@@ -25,13 +25,13 @@ public sealed class EntityAssociationsTests
     {
         var edges = new[]
         {
-            new ManyToOneEdge(typeof(string), "a"),
-            new ManyToOneEdge(typeof(int), "b"),
+            ManyToOneEdge.KeyOnly(typeof(string), "a"),
+            ManyToOneEdge.KeyOnly(typeof(int), "b"),
         };
 
         var associations = EntityAssociations.Create(edges);
 
-        edges[0] = new ManyToOneEdge(typeof(Guid), "c");
+        edges[0] = ManyToOneEdge.KeyOnly(typeof(Guid), "c");
 
         await Assert.That(associations.IsEmpty).IsFalse();
         await Assert.That(associations.ManyToOne[0].Target).IsEqualTo(typeof(string));

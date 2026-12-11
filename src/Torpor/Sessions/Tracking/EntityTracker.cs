@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Data.Common;
+using System.Diagnostics.CodeAnalysis;
 using Torpor.Sessions.Associations;
 using Torpor.Sessions.Collections;
 using Torpor.Sessions.Loading;
@@ -520,11 +521,39 @@ internal abstract class EntityTracker<TEntity, TId> : EntityTracker<TEntity>
     /// </returns>
     public abstract bool TryFind(TId id, out TEntity? entity);
 
+    /// <summary>
+    /// Finds an entity a statement of the call in progress staged and that is not tracked yet
+    /// (ADR-0022, Decision 4): a second reference to the same target type in one call asks only for
+    /// the keys the first did not answer.
+    /// </summary>
+    /// <param name="id">The identifier.</param>
+    /// <param name="entity">The staged entity, when found.</param>
+    /// <returns><see langword="true"/> when the open staging holds the identifier.</returns>
+    public abstract bool TryFindStaged(TId id, [MaybeNullWhen(false)] out TEntity entity);
+
+    /// <summary>Reads the identifier of an entity as its type, without boxing it.</summary>
+    /// <param name="entity">The entity.</param>
+    /// <returns>Its mapped identifier.</returns>
+    public abstract TId IdOf(TEntity entity);
+
     /// <summary>Writes the statement and key parameters that load one row into a command.</summary>
     /// <param name="id">The identifier.</param>
     /// <param name="command">A new command with no parameters.</param>
     /// <param name="binder">The binder of the command's driver.</param>
     public abstract void PrepareSelectById(TId id, DbCommand command, IParameterBinder binder);
+
+    /// <summary>
+    /// Writes the statement that loads the rows of several keys, the keys as one array parameter and
+    /// the tenant after it (ADR-0022, Decision 4), into a command.
+    /// </summary>
+    /// <param name="keys">The distinct keys, in the order their rows are asked for.</param>
+    /// <param name="command">A new command with no parameters.</param>
+    /// <param name="binder">The binder of the command's driver.</param>
+    public abstract void PrepareSelectByKeys(
+        IReadOnlyList<TId> keys,
+        DbCommand command,
+        IParameterBinder binder
+    );
 
     /// <summary>Writes the statement and key parameters that load one row and lock it (ADR-0020) into a command.</summary>
     /// <param name="id">The identifier.</param>
@@ -715,6 +744,25 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
 
         TPersistence.BindId(id, sink);
         _ownership.Bind(sink);
+    }
+
+    public override void PrepareSelectByKeys(
+        IReadOnlyList<TId> keys,
+        DbCommand command,
+        IParameterBinder binder
+    )
+    {
+        var collector = new KeyCollector(binder);
+
+        foreach (var key in keys)
+        {
+            TPersistence.BindId(key, collector.Sink());
+            collector.EndKey();
+        }
+
+        command.CommandText = _statements.SelectByKeys;
+        collector.BindArray(command.Parameters);
+        _ownership.Bind(new ParameterSink(command.Parameters, binder));
     }
 
     public override void PrepareSelectByIdLocked(
@@ -1083,6 +1131,20 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
         TryFindTracked(entity, out var index) ? _links.OwnerOf(index) : null;
 
     public override object IdentifierOf(TEntity entity) => TPersistence.IdOf(entity);
+
+    public override TId IdOf(TEntity entity) => TPersistence.IdOf(entity);
+
+    public override bool TryFindStaged(TId id, [MaybeNullWhen(false)] out TEntity entity)
+    {
+        if (_staged is { IsOpen: true } open)
+        {
+            return open.TryFind(id, out entity);
+        }
+
+        entity = null;
+
+        return false;
+    }
 
     public override bool WasDeletedUnseen(TEntity entity) =>
         TryFindTracked(entity, out var index) && _entries.IsUnseen(index);

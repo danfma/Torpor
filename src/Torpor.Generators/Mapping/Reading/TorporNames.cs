@@ -29,6 +29,8 @@ internal static class TorporNames
 
     public const string OneToMany = "OneToMany";
 
+    public const string KeyOnly = "KeyOnly";
+
     public const string Inverse = "Inverse";
 
     public const string Key = "Key";

@@ -1,5 +1,4 @@
 using Torpor.Generators.Emission;
-using Torpor.Layout;
 using static Torpor.Generators.Mapping.GeneratedCodeNames;
 
 namespace Torpor.Generators.Mapping.Emission;
@@ -7,8 +6,8 @@ namespace Torpor.Generators.Mapping.Emission;
 /// <summary>
 /// A <c>OneToMany</c> member (ADR-0009): a private <c>IList&lt;TChild&gt;</c> field that Torpor swaps for
 /// a <c>PersistentBag</c> through an <c>[UnsafeAccessor]</c>, whose key is held by the child's own
-/// <c>ManyToOne</c>. The key a child's back-reference holds is read through the public
-/// <c>HasValue</c> and <c>Id</c> of its <c>LazyRef</c>, for the cascade's "set both sides" check. A
+/// <c>ManyToOne</c>. The key a child's back-reference will write is read through the public shape of
+/// its reference type (ADR-0022), for the cascade's "set both sides" check. A
 /// key-owning collection (ADR-0019) has no such field in its child: only its own field is accessed.
 /// </summary>
 internal sealed class CollectionMemberWriter(CollectionMap collection, EntityMap owner)
@@ -24,8 +23,8 @@ internal sealed class CollectionMemberWriter(CollectionMap collection, EntityMap
 
     private string OwnerId => owner.Identity.FieldType;
 
-    private string BackReferenceType =>
-        collection.BackReferenceType
+    private ReferenceStates BackReference =>
+        collection.BackReference
         ?? throw new System.InvalidOperationException(
             $"The collection '{collection.FieldName}' reached emission without its child's back-reference: the ReferenceResolver completes it."
         );
@@ -45,7 +44,17 @@ internal sealed class CollectionMemberWriter(CollectionMap collection, EntityMap
         + $"{TorporRuntime.CollectionFieldReader}.For<{owner.EntityType}, {Child}>(static entity => {Accessor()}(entity))"
         + (collection.IsKeyOwning ? ", OwnsKey: true" : "")
         + (collection.OptimisticLock ? "" : ", OptimisticLock: false")
+        + OwnerReferenceArgument()
         + ")";
+
+    /// <summary>
+    /// The edge's writer of the owner into a child's reference (ADR-0022, Decision 4). A key-owning
+    /// collection has no such reference, and a key-only one stays a key, so neither passes it.
+    /// </summary>
+    private string OwnerReferenceArgument() =>
+        collection.IsKeyOwning || collection.BackReference is null
+            ? ""
+            : $", OwnerReference: {TorporRuntime.OwnerReference}.For<{owner.EntityType}, {Child}>({Accessor(CollectionOwnerWrite)})";
 
     private string LoaderName => $"collection{Index}";
 
@@ -114,18 +123,84 @@ internal sealed class CollectionMemberWriter(CollectionMap collection, EntityMap
 
         code.Line();
         code.Line(GeneratedSyntax.FieldAccessorAttribute(collection.InverseField!));
+
+        if (collection.BackReferenceKeyType is { } keyType)
+        {
+            WriteKeyOnlyBackReference(code, keyType);
+
+            return;
+        }
+
         code.Line(
-            $"public static extern ref {BackReferenceType} {Name}{CollectionInverse}({Child} child);"
+            $"public static extern ref {BackReference.ReferenceType} {Name}{CollectionInverse}({Child} child);"
         );
+        code.Line();
+        WriteOwnerWrite(code);
         code.Line();
         code.Open(
             $"public static {TorporRuntime.BackReference}<{OwnerId}> {Name}{CollectionBackReference}({Child} child)"
         );
         code.Line($"ref var reference = ref {Name}{CollectionInverse}(child);");
         code.Line();
+        code.Open($"if (reference.TryGetValue(out {BackReference.LoadedType} loaded))");
         code.Line(
-            $"return reference.{LazyRefLayout.HasValueProperty} ? new {TorporRuntime.BackReference}<{OwnerId}>(reference.{LazyRefLayout.IdProperty}) : default;"
+            $"return new {TorporRuntime.BackReference}<{OwnerId}>({AccessorsClass}.{owner.Identity.AccessorName}(loaded.{BackReference.LoadedProperty}));"
         );
+        code.Close();
+        code.Line();
+        code.Line(
+            $"return reference.TryGetValue(out {BackReference.UnloadedType} unloaded) ? new {TorporRuntime.BackReference}<{OwnerId}>(unloaded.{BackReference.UnloadedProperty}) : default;"
+        );
+        code.Close();
+    }
+
+    /// <summary>
+    /// The back-reference of a child whose reference to the owner is a key-only member (ADR-0022,
+    /// Decision 3): the field is the key itself, nullable when the reference is.
+    /// </summary>
+    private void WriteKeyOnlyBackReference(CodeWriter code, string keyType)
+    {
+        var holder = $"{TorporRuntime.BackReference}<{OwnerId}>";
+
+        code.Line($"public static extern ref {keyType} {Name}{CollectionInverse}({Child} child);");
+        code.Line();
+        code.Open($"public static {holder} {Name}{CollectionBackReference}({Child} child)");
+        code.Line($"var key = {Name}{CollectionInverse}(child);");
+        code.Line();
+
+        if (keyType.EndsWith("?", System.StringComparison.Ordinal))
+        {
+            code.Line($"return key is {{ }} present ? new {holder}(present) : default;");
+        }
+        else
+        {
+            code.Line($"return new {holder}(key);");
+        }
+
+        code.Close();
+    }
+
+    /// <summary>
+    /// Writes the owner into a child's reference when the reference holds only that owner's key
+    /// (ADR-0022, Decision 4); the key is unchanged, so the snapshot and the dirty state are not touched.
+    /// </summary>
+    private void WriteOwnerWrite(CodeWriter code)
+    {
+        var comparer = $"{GeneratedSyntax.EqualityComparer}<{OwnerId}>.Default";
+        var ownerKey = $"{AccessorsClass}.{owner.Identity.AccessorName}(owner)";
+
+        code.Open(
+            $"public static void {Name}{CollectionOwnerWrite}({Child} child, {owner.EntityType} owner)"
+        );
+        code.Line($"ref var reference = ref {Name}{CollectionInverse}(child);");
+        code.Line();
+        code.Open(
+            $"if (reference.TryGetValue(out {BackReference.UnloadedType} unloaded) && {comparer}.Equals(unloaded.{BackReference.UnloadedProperty}, {ownerKey}))"
+        );
+        code.Line(
+            $"reference = new {BackReference.ReferenceType}(new {BackReference.LoadedType}(owner));"
+        );
+        code.Close();
         code.Close();
     }
 

@@ -12,7 +12,7 @@ internal abstract class EntityModel
     protected EntityModel(
         Type entityType,
         string entityName,
-        string idName,
+        Type idType,
         string persistenceName,
         EntityShape shape,
         EntityAssociations associations
@@ -23,10 +23,24 @@ internal abstract class EntityModel
 
         EntityType = entityType;
         EntityName = entityName;
-        IdName = idName;
+        IdType = idType;
+        IdName = idType.FullName ?? idType.Name;
         PersistenceName = persistenceName;
         Shape = shape;
         Associations = associations;
+
+        foreach (var edge in associations.ManyToOne)
+        {
+            if (
+                edge.Field is { } field
+                && (field.EntityType != entityType || field.TargetType != edge.Target)
+            )
+            {
+                throw new InvalidOperationException(
+                    $"The field of the reference to '{edge.Target}' of entity '{entityName}' reads '{field.EntityType}' and '{field.TargetType}': it must read the owner and the target of its edge."
+                );
+            }
+        }
 
         foreach (var edge in associations.OneToMany)
         {
@@ -36,6 +50,18 @@ internal abstract class EntityModel
                     $"The field reader of the collection '{edge.Collection}' of entity '{entityName}' reads '{edge.Field.EntityType}' and '{edge.Field.ChildType}': it must read the owner and the child of its edge."
                 );
             }
+
+            if (
+                edge.OwnerReference is { } ownerReference
+                && (
+                    ownerReference.OwnerType != entityType || ownerReference.ChildType != edge.Child
+                )
+            )
+            {
+                throw new InvalidOperationException(
+                    $"The owner reference of the collection '{edge.Collection}' of entity '{entityName}' writes '{ownerReference.OwnerType}' into '{ownerReference.ChildType}': it must write the owner into the child of its edge."
+                );
+            }
         }
     }
 
@@ -43,6 +69,9 @@ internal abstract class EntityModel
     public Type EntityType { get; }
 
     public string EntityName { get; }
+
+    /// <summary>The identifier type; the references of other models name it for their targets.</summary>
+    public Type IdType { get; }
 
     public string IdName { get; }
 
@@ -96,7 +125,7 @@ internal abstract class EntityModel<TEntity, TId> : EntityModel
         : base(
             typeof(TEntity),
             typeof(TEntity).FullName ?? typeof(TEntity).Name,
-            typeof(TId).FullName ?? typeof(TId).Name,
+            typeof(TId),
             persistenceName,
             shape,
             associations

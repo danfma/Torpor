@@ -16,7 +16,7 @@ public sealed class SchemaMappingTests
     private const string Domain = """
         using System;
         using System.Collections.Generic;
-        using Shop.LazyLoading;
+        using Shop.Kernel;
 
         namespace Shop;
 
@@ -34,7 +34,7 @@ public sealed class SchemaMappingTests
             private Guid _id;
             private Guid _tenant;
             private decimal _amount;
-            private LazyRef<CourseEnrollment, Guid> _course;
+            private Reference<CourseEnrollment, Guid> _course;
         }
         """;
 

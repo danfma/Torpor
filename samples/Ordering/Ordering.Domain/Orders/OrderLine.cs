@@ -1,5 +1,5 @@
 using System;
-using Ordering.Domain.LazyLoading;
+using Ordering.Domain.Kernel;
 
 namespace Ordering.Domain.Orders;
 
@@ -10,8 +10,8 @@ public sealed class OrderLine
     private string _description;
     private int _quantity;
 
-    // Plain, never readonly: Value caches the order in the struct (TORP0032).
-    private LazyRef<Order, OrderId> _order;
+    // Default: the line belongs to no order.
+    private Reference<Order, OrderId> _order;
 
     public OrderLine(Guid id, string description, int quantity)
     {
@@ -30,7 +30,7 @@ public sealed class OrderLine
     public int Quantity => _quantity;
 
     /// <summary>Gets the order's id without loading the order; null while the line belongs to none.</summary>
-    public OrderId? OrderId => _order.HasValue ? _order.Id : null;
+    public OrderId? OrderId => _order.HasValue ? _order.Key : null;
 
-    public void PlaceIn(Order order) => _order.Set(order, order.Id);
+    public void PlaceIn(Order order) => _order = order;
 }

@@ -1,10 +1,10 @@
 using System.Collections.Generic;
-using Torpor.Testing.Publishing.LazyLoading;
+using Torpor.Testing.Kernel;
 
 namespace Torpor.Testing.Publishing.Shelving;
 
 /// <summary>An owner of two collections, to observe what a refused Add leaves behind.</summary>
-public sealed class Shelf
+public sealed class Shelf : IIdentified<int>
 {
     private IList<Book> _books = new List<Book>();
     private IList<Note> _notes = new List<Note>();
@@ -28,22 +28,22 @@ public sealed class Shelf
 
 public sealed class Book
 {
-    private LazyRef<Shelf, int> _shelf;
+    private Reference<Shelf, int> _shelf;
 
     private Book() { }
 
     public int Id { get; private set; }
 
-    public void PlaceIn(Shelf shelf) => _shelf.Set(shelf, shelf.Id);
+    public void PlaceIn(Shelf shelf) => _shelf = shelf;
 }
 
 public sealed class Note
 {
-    private LazyRef<Shelf, int> _shelf;
+    private Reference<Shelf, int> _shelf;
 
     private Note() { }
 
     public int Id { get; private set; }
 
-    public void PlaceIn(Shelf shelf) => _shelf.Set(shelf, shelf.Id);
+    public void PlaceIn(Shelf shelf) => _shelf = shelf;
 }

@@ -52,17 +52,29 @@ internal static class GeneratedCodeNames
     /// <summary>Private static field of the persistence class that holds its <c>EntityShape</c>.</summary>
     public const string CachedShape = "CachedShape";
 
-    /// <summary>Suffix of the accessor of a reference's key: the member name plus this.</summary>
+    /// <summary>Suffix of the accessor of a reference's key as it is written, the member name plus this.</summary>
     public const string ReferenceKey = "Key";
 
-    /// <summary>Suffix of the accessor of a reference's key as it is written: checked against the loaded target.</summary>
-    public const string ReferenceWrittenKey = "WrittenKey";
+    /// <summary>Suffix of the accessor that reads the key of a key-only reference, which the reference's field hands to the session.</summary>
+    public const string ReferenceReadKey = "ReadKey";
+
+    /// <summary>Suffix of the accessor that writes a loaded target into a reference, which the reference's field hands to the session.</summary>
+    public const string ReferenceWriteTarget = "WriteTarget";
+
+    /// <summary>The method of a persistence that builds a new instance of its entity for the startup probe of a reference type that targets it.</summary>
+    public const string ProbeInstance = "InstantiateForProbe";
+
+    /// <summary>Helper of <c>Verify()</c> that checks the shape of one reference type.</summary>
+    public const string ProbeReference = "ProbeReference";
 
     /// <summary>Suffix of the accessor of the identifier field of a reference's target.</summary>
     public const string ReferenceTargetId = "TargetId";
 
     /// <summary>Suffix of the accessor of the child's field that holds the key of a collection's owner: the member name plus this.</summary>
     public const string CollectionInverse = "Inverse";
+
+    /// <summary>Suffix of the accessor that writes the owner a collection loaded into the reference of a child.</summary>
+    public const string CollectionOwnerWrite = "WriteOwner";
 
     /// <summary>Suffix of the accessor that reads the key a child's back-reference holds.</summary>
     public const string CollectionBackReference = "BackReference";

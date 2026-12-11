@@ -11,7 +11,6 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Torpor.Generators\Torpor.Generators.csproj" />
-    <ProjectReference Include="..\..\src\Torpor.Domain\Torpor.Domain.csproj" />
     <ProjectReference Include="..\..\src\Torpor\Torpor.csproj" />
   </ItemGroup>
 </Project>

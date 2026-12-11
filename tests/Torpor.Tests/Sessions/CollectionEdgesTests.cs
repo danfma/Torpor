@@ -57,8 +57,8 @@ public sealed class CollectionEdgesTests
         Graph<Depot>.Associations = Owning(Collection<Depot, Crate>("sender_id", "_sent"));
 
         Graph<Crate>.Associations = EntityAssociations.Create([
-            new ManyToOneEdge(typeof(Depot), "receiver_id"),
-            new ManyToOneEdge(typeof(Depot), "sender_id"),
+            ManyToOneEdge.KeyOnly(typeof(Depot), "receiver_id"),
+            ManyToOneEdge.KeyOnly(typeof(Depot), "sender_id"),
         ]);
 
         Graph<Crate>.Columns = ["id", "receiver_id", "sender_id"];
@@ -252,7 +252,7 @@ public sealed class CollectionEdgesTests
         EntityAssociations.Create([], edges);
 
     private static EntityAssociations References(Type target, string column) =>
-        EntityAssociations.Create([new ManyToOneEdge(target, column)]);
+        EntityAssociations.Create([ManyToOneEdge.KeyOnly(target, column)]);
 
     private static OneToManyEdge Collection<TOwner, TChild>(string column, string name)
         where TOwner : class
