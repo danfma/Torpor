@@ -318,6 +318,43 @@ public sealed class PostgreSqlDialect : ISqlDialect
     }
 
     /// <inheritdoc />
+    public void Write(InKeysPredicate expression, SqlTextWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(expression);
+        ArgumentNullException.ThrowIfNull(writer);
+
+        var operands = expression.Operands;
+
+        writer.Write('(');
+
+        for (var i = 0; i < operands.Length; i++)
+        {
+            if (i > 0)
+            {
+                writer.Write(", ");
+            }
+
+            WriteOperand(operands[i], writer);
+        }
+
+        writer.Write(") IN (SELECT * FROM unnest(");
+
+        var values = expression.Values;
+
+        for (var i = 0; i < values.Length; i++)
+        {
+            if (i > 0)
+            {
+                writer.Write(", ");
+            }
+
+            values[i].Accept(writer);
+        }
+
+        writer.Write("))");
+    }
+
+    /// <inheritdoc />
     public void Write(AscendingOrder order, SqlTextWriter writer)
     {
         ArgumentNullException.ThrowIfNull(order);

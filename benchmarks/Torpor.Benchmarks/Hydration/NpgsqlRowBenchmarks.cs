@@ -295,7 +295,7 @@ public class NpgsqlRowBenchmarks : IDisposable
                 model.Shape,
                 PostgreSqlDialect.Instance,
                 PlaceholderStyle.Positional,
-                [new ChildSelection(lines.Shape, model.Associations.OneToMany[0].ForeignKeyColumn)]
+                [new ChildSelection(lines.Shape, model.Associations.OneToMany[0].ForeignKey)]
             ),
             flushRank: 0,
             new NoLoaderSession()

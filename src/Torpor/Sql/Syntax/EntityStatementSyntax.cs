@@ -77,51 +77,47 @@ internal sealed class EntityStatementSyntax
     /// </returns>
     public LockingSelectStatement VerifyLockedRow(SqlRowLock rowLock) =>
         LockingSelectStatement.Of(
-            SelectStatement.From(_shape.Table, KeyColumns(), RowCondition(firstParameter: 0)),
+            SelectStatement.From(
+                _shape.Table,
+                KeyColumnReferences(),
+                RowCondition(firstParameter: 0)
+            ),
             rowLock
         );
 
-    /// <summary>Builds the statement that loads the rows whose column equals one value, such as the children of an owner.</summary>
-    /// <param name="column">The column compared with the parameter.</param>
-    /// <returns>The select of every column, in ordinal order, by that column.</returns>
-    public SelectStatement SelectByColumn(string column) =>
+    /// <summary>
+    /// Builds the statement that loads the rows whose columns equal the parameters, one each in
+    /// <paramref name="columns"/> order, such as the children of an owner with a composite key (ADR-0026).
+    /// </summary>
+    /// <param name="columns">The columns compared with the parameters, in key order.</param>
+    /// <returns>The select of every column, in ordinal order; the tenant (if any) follows the key parameters.</returns>
+    public SelectStatement SelectByColumns(KeyColumns columns) =>
         SelectStatement.From(
             _shape.Table,
             _columns,
-            WithTenant(Equality.Of(ColumnReference.Named(column), ParameterReference.At(0)), 1)
+            WithTenant(KeyPredicate.Equal(columns, 0), columns.Count)
         );
 
-    /// <summary>Builds the statement that loads the rows whose column equals any element of one array parameter.</summary>
-    /// <param name="column">The column compared with the array.</param>
+    /// <summary>
+    /// Builds the statement that loads the rows whose columns, taken together, equal the elements at
+    /// one position of the array parameters, one array per column (ADR-0026, Decision 5).
+    /// </summary>
+    /// <param name="columns">The columns compared with the arrays, in key order.</param>
     /// <returns>
-    /// The select of every column, in ordinal order, and, when <paramref name="column"/> is the owner key
-    /// column of the shape (ADR-0019), that column last, so the loader can stitch each row to its owner;
-    /// the array is the first parameter, the tenant (if any) the second.
+    /// The select of every column, in ordinal order, with the owner key columns (ADR-0019) last when
+    /// they are among <paramref name="columns"/>, so the loader can stitch each row to its owner; the
+    /// arrays are the first parameters, one per column, the tenant (if any) follows.
     /// </returns>
-    public SelectStatement SelectByColumnIn(string column) =>
+    public SelectStatement SelectByColumnsIn(KeyColumns columns) =>
         SelectStatement.From(
             _shape.Table,
-            SelectedColumns(column),
-            WithTenant(
-                InArrayPredicate.Of(ColumnReference.Named(column), ParameterReference.At(0)),
-                1
-            )
+            SelectedColumns(columns),
+            WithTenant(KeyPredicate.In(columns, 0), columns.Count)
         );
 
-    /// <summary>Builds the statement that loads the rows whose single key column equals any element of one array parameter.</summary>
-    /// <returns>The select of every column, in ordinal order; the array is the first parameter, the tenant (if any) the second.</returns>
-    /// <exception cref="InvalidOperationException">The key has more than one column.</exception>
-    public SelectStatement SelectByKeys()
-    {
-        if (_shape.KeyOrdinals.Length != 1)
-        {
-            throw new InvalidOperationException(
-                "Batch and fetch loading need a single-column key."
-            );
-        }
-
-        return SelectByColumnIn(_shape.ColumnAt(_shape.KeyOrdinals[0]));
-    }
+    /// <summary>Builds the statement that loads the rows whose key equals any of the given keys, by one array parameter per key column.</summary>
+    /// <returns>The select of every column, in ordinal order; the arrays are the first parameters in key order, the tenant (if any) follows.</returns>
+    public SelectStatement SelectByKeys() => SelectByColumnsIn(_shape.KeyColumns);
 
     /// <summary>Builds the statement that inserts one row with every column.</summary>
     /// <returns>
@@ -240,7 +236,7 @@ internal sealed class EntityStatementSyntax
         DeleteStatement.From(_shape.Table, RowCondition(firstParameter: 0));
 
     /// <summary>The key columns, in key order.</summary>
-    private ColumnReference[] KeyColumns()
+    private ColumnReference[] KeyColumnReferences()
     {
         var keys = _shape.KeyOrdinals;
         var columns = new ColumnReference[keys.Length];
@@ -258,10 +254,21 @@ internal sealed class EntityStatementSyntax
     {
         var mapped = _shape.IsVersionGenerated ? ColumnsWithoutVersion() : _columns;
 
-        return _shape.OwnerKeyColumn is { } ownerKey
-            ? [.. mapped, ColumnReference.Named(ownerKey)]
+        return _shape.OwnerKeyColumns is { } ownerKey
+            ? [.. mapped, .. References(ownerKey)]
             : mapped;
     }
+
+    /// <summary>
+    /// The parameter of the shape's <c>INSERT</c> that writes the column at <paramref name="ordinal"/>,
+    /// as <see cref="Insert"/> lays them out: every mapped column but a generated version, in ordinal
+    /// order, then the owner key.
+    /// </summary>
+    /// <param name="shape">The shape.</param>
+    /// <param name="ordinal">An ordinal of the shape that the insert writes (not a generated version).</param>
+    /// <returns>The zero-based parameter position.</returns>
+    internal static int InsertParameterOf(EntityShape shape, int ordinal) =>
+        shape.IsVersionGenerated && shape.VersionOrdinal < ordinal ? ordinal - 1 : ordinal;
 
     /// <summary>Every column but the generated version, in ordinal order.</summary>
     private ColumnReference[] ColumnsWithoutVersion()
@@ -370,18 +377,35 @@ internal sealed class EntityStatementSyntax
             ? Conjunction.Of([condition, ColumnEquality(_shape.TenantOrdinal, parameter)])
             : condition;
 
-    /// <summary>The columns the select by <paramref name="column"/> reads: the mapped ones, and the owner key last when that is the column.</summary>
-    private ColumnReference[] SelectedColumns(string column)
+    /// <summary>The columns the select by <paramref name="columns"/> reads: the mapped ones, and the owner key last when the select is by that key.</summary>
+    private ColumnReference[] SelectedColumns(KeyColumns columns)
     {
-        if (
-            _shape.OwnerKeyColumn is not { } ownerKey
-            || !string.Equals(ownerKey, column, StringComparison.Ordinal)
-        )
+        if (_shape.OwnerKeyColumns is not { } ownerKey)
         {
             return _columns;
         }
 
-        return [.. _columns, ColumnReference.Named(ownerKey)];
+        foreach (var column in ownerKey.Names)
+        {
+            if (!columns.Contains(column))
+            {
+                return _columns;
+            }
+        }
+
+        return [.. _columns, .. References(ownerKey)];
+    }
+
+    private static ColumnReference[] References(KeyColumns columns)
+    {
+        var references = new ColumnReference[columns.Count];
+
+        for (var i = 0; i < references.Length; i++)
+        {
+            references[i] = ColumnReference.Named(columns[i]);
+        }
+
+        return references;
     }
 
     private Equality ColumnEquality(int ordinal, int parameter) =>

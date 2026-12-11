@@ -55,6 +55,15 @@ internal static class GeneratedCodeNames
     /// <summary>Suffix of the accessor of a reference's key as it is written, the member name plus this.</summary>
     public const string ReferenceKey = "Key";
 
+    /// <summary>The suffix of a composite reference's key as it is written, checked against its shared columns (ADR-0026).</summary>
+    public const string ReferenceWrittenKey = "WrittenKey";
+
+    /// <summary>The suffix of the reader of one leaf of a composite reference's written key (ADR-0026).</summary>
+    public const string ReferenceWrittenLeaf = "Written";
+
+    /// <summary>The whole-key criterion of a composite identifier (ADR-0026, Decision 6).</summary>
+    public const string IdentifierEquality = "IdEq";
+
     /// <summary>Suffix of the accessor that reads the key of a key-only reference, which the reference's field hands to the session.</summary>
     public const string ReferenceReadKey = "ReadKey";
 
@@ -115,14 +124,21 @@ internal static class GeneratedCodeNames
 
     public static string AssociationsTypeOf(string typeStem) => typeStem + AssociationsSuffix;
 
-    public static ImmutableHashSet<string> ReservedCriteriaNames(string typeStem) =>
-        ImmutableHashSet.Create(
+    public static ImmutableHashSet<string> ReservedCriteriaNames(
+        string typeStem,
+        bool compositeIdentity = false
+    )
+    {
+        var reserved = ImmutableHashSet.Create(
             StringComparer.Ordinal,
             CriteriaTypeOf(typeStem),
             ToProvider,
             MappedTable,
             MappedColumns
         );
+
+        return compositeIdentity ? reserved.Add(IdentifierEquality) : reserved;
+    }
 
     /// <summary>
     /// Names no accessor may take: an accessor named after the class that declares it, after the

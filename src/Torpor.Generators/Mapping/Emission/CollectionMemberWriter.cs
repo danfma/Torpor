@@ -1,3 +1,4 @@
+using System.Linq;
 using Torpor.Generators.Emission;
 using static Torpor.Generators.Mapping.GeneratedCodeNames;
 
@@ -33,7 +34,7 @@ internal sealed class CollectionMemberWriter(CollectionMap collection, EntityMap
 
     public string Edge() =>
         $"new {TorporRuntime.OneToManyEdge}(typeof({Child}), "
-        + $"{GeneratedSyntax.Literal(collection.ForeignKeyColumn!)}, "
+        + $"{ForeignKeyExpression()}, "
         + $"({TorporRuntime.Cascade}){collection.Cascade}, "
         + $"{GeneratedSyntax.Literal(collection.FieldName)}, "
         + (
@@ -46,6 +47,11 @@ internal sealed class CollectionMemberWriter(CollectionMap collection, EntityMap
         + (collection.OptimisticLock ? "" : ", OptimisticLock: false")
         + OwnerReferenceArgument()
         + ")";
+
+    private string ForeignKeyExpression() =>
+        collection.ForeignKeyColumns.Count > 1
+            ? $"{TorporRuntime.KeyColumns}.Of({string.Join(", ", collection.ForeignKeyColumns.Select(GeneratedSyntax.Literal))})"
+            : GeneratedSyntax.Literal(collection.ForeignKeyColumns[0]);
 
     /// <summary>
     /// The edge's writer of the owner into a child's reference (ADR-0022, Decision 4). A key-owning

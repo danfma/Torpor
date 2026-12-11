@@ -254,7 +254,7 @@ internal sealed class CollectionChildrenReader
                     new(
                         RowsOf<TChild>(request.CommandText).Staged(staged),
                         keys,
-                        request.ForeignKeyColumn,
+                        request.ForeignKey,
                         progress
                     )
                 )
@@ -275,7 +275,7 @@ internal sealed class CollectionChildrenReader
     private (DbCommand Command, KeyBatch Keys) BatchSelectOf<TChild>(CollectionBatchRequest request)
         where TChild : class
     {
-        var collector = new KeyCollector(_binder);
+        var collector = new KeyCollector(_binder, request.ForeignKey.Count);
         var command = _origin.Connection.CreateCommand();
 
         try

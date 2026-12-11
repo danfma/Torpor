@@ -195,7 +195,10 @@ internal sealed class PersistenceEmitter
             _map.Columns.Select(column => GeneratedSyntax.Literal(column.ColumnName))
         );
 
-        var key = GeneratedSyntax.Literal(_identity.Map.Columns[0].ColumnName);
+        var key = string.Join(
+            ", ",
+            _identity.Map.Columns.Select(column => GeneratedSyntax.Literal(column.ColumnName))
+        );
 
         _code.Line($"private static readonly {TorporRuntime.EntityShape} {CachedShape} =");
         _code.Line($"    {TorporRuntime.EntityShape}.Create(");
@@ -296,16 +299,40 @@ internal sealed class PersistenceEmitter
         );
     }
 
-    /// <summary>The key is one scalar column: <c>Id&lt;T&gt;</c> never maps a component.</summary>
+    /// <summary>Reads a scalar key directly, or assembles a component key from its physical ordinals.</summary>
     private void WriteReadId()
     {
-        var key = _identity.Columns.Single();
-
         var signature =
             $"static {_map.Identity.FieldType} {Contract}.ReadId<TColumns>({ColumnMapParameters})";
 
         _code.Line(InheritDoc);
         _code.Open(signature);
+
+        if (_identity.Map.IsComponent)
+        {
+            _code.Line($"var id = default({_map.Identity.FieldType});");
+
+            foreach (var column in _identity.Columns)
+            {
+                var leaf = ColumnReadExpression.WriteOrdinalAndRead(
+                    _code,
+                    column.Map,
+                    column.Ordinal,
+                    _map.Table.Display
+                );
+
+                _code.Line(
+                    $"{AccessorsClass}.{_identity.Map.AccessorOf(column.Map)}(ref id) = {leaf};"
+                );
+            }
+
+            _code.Line("return id;");
+            _code.Close();
+
+            return;
+        }
+
+        var key = _identity.Columns.Single();
 
         var value = ColumnReadExpression.WriteOrdinalAndRead(
             _code,
@@ -319,7 +346,7 @@ internal sealed class PersistenceEmitter
     }
 
     /// <summary>
-    /// The identifier comes from <c>ReadId</c>, so the key column is neither read nor converted
+    /// The identifier comes from <c>ReadId</c>, so the key columns are neither read nor converted
     /// again (ADR-0006, Decision 8).
     /// </summary>
     private void WriteHydrate()
@@ -507,11 +534,18 @@ internal sealed class PersistenceEmitter
 
     private void WriteBindId()
     {
-        var key = _identity.Columns.Single();
-
         _code.Line(InheritDoc);
         _code.Open($"static void {Contract}.BindId({_map.Identity.FieldType} id, {Sink})");
-        ColumnBinding.Write(_code, key.Map, "id", key.Ordinal, _map.Table.Display);
+
+        foreach (var key in _identity.Columns)
+        {
+            var value = _identity.Map.IsComponent
+                ? $"{AccessorsClass}.{_identity.Map.AccessorOf(key.Map)}(ref id)"
+                : "id";
+
+            ColumnBinding.Write(_code, key.Map, value, key.Ordinal, _map.Table.Display);
+        }
+
         _code.Close();
     }
 
@@ -547,8 +581,6 @@ internal sealed class PersistenceEmitter
         var parameters =
             $"{_map.EntityType} entity, {TorporRuntime.ColumnSet} changes, {TorporRuntime.VersionWrite} version, {Sink}";
 
-        var key = _identity.Columns.Single();
-
         var outOfRange = GeneratedSyntax.Literal(
             $"Not an updatable column ordinal of {_map.Table.Display}."
         );
@@ -568,7 +600,7 @@ internal sealed class PersistenceEmitter
         _code.Open("foreach (var ordinal in changes)");
         _code.Open("switch (ordinal)");
 
-        foreach (var column in Columns.Where(column => IsUpdatable(column, key)))
+        foreach (var column in Columns.Where(IsUpdatable))
         {
             _code.Open($"case {column.Ordinal}:");
             ColumnBinding.Write(
@@ -603,7 +635,10 @@ internal sealed class PersistenceEmitter
             _code.Line();
         }
 
-        ColumnBinding.Write(_code, key.Map, key.Value, key.Ordinal, _map.Table.Display);
+        foreach (var key in _identity.Columns)
+        {
+            ColumnBinding.Write(_code, key.Map, key.Value, key.Ordinal, _map.Table.Display);
+        }
 
         if (_versionColumn is not null)
         {
@@ -707,8 +742,8 @@ internal sealed class PersistenceEmitter
     private bool IsGeneratedVersion(BoundColumn column) =>
         _versionColumn is { IsGenerated: true } generated && generated.Ordinal == column.Ordinal;
 
-    private bool IsUpdatable(BoundColumn column, BoundColumn key) =>
-        column.Ordinal != key.Ordinal
+    private bool IsUpdatable(BoundColumn column) =>
+        !_identity.Columns.Any(key => column.Ordinal == key.Ordinal)
         && _versionColumn?.Ordinal != column.Ordinal
         && !(_map.Tenant is { } tenant && column.Map == tenant.Columns[0]);
 

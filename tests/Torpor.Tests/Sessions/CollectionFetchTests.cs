@@ -5,6 +5,7 @@ using Torpor.Mapping;
 using Torpor.Sessions.Associations;
 using Torpor.Sessions.Collections;
 using Torpor.Sessions.Loading;
+using Torpor.Sql;
 using Torpor.Sql.Binding;
 using Torpor.Tests.Sessions.Fakes;
 
@@ -28,7 +29,7 @@ public sealed class CollectionFetchTests
             new NoLoaderSession(),
             loader,
             CollectionFieldReader.For<Parent, Child>(static owner => owner.Children),
-            new FetchSelects("scalar", "array", "parent_id", new OwnerKey())
+            new FetchSelects("scalar", "array", KeyColumns.Of("parent_id"), new OwnerKey())
         );
 
         if (asynchronous)

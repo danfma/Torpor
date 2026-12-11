@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Data.Common;
 using Torpor.Sessions.Loading;
 using Torpor.Sessions.Tracking;
+using Torpor.Sql;
 
 namespace Torpor.Sessions.Queries;
 
@@ -18,7 +19,7 @@ internal struct GroupedEntityList<TEntity, TRows> : IEntityMaterializer<List<TEn
 {
     private readonly List<TEntity>[] _groups;
     private readonly KeyBatch _keys;
-    private readonly string _foreignKeyColumn;
+    private readonly KeyColumns _foreignKey;
     private readonly ExecutionProgress _progress;
 
     // Begin mutates the constrained row source; readonly would prepare a discarded copy.
@@ -26,18 +27,16 @@ internal struct GroupedEntityList<TEntity, TRows> : IEntityMaterializer<List<TEn
     private TRows _rows;
 #pragma warning restore IDE0044
 
-    private int _foreignKeyOrdinal;
-
     public GroupedEntityList(
         TRows rows,
         KeyBatch keys,
-        string foreignKeyColumn,
+        KeyColumns foreignKey,
         ExecutionProgress progress
     )
     {
         _rows = rows;
         _keys = keys;
-        _foreignKeyColumn = foreignKeyColumn;
+        _foreignKey = foreignKey;
         _progress = progress;
         _groups = new List<TEntity>[keys.Count];
 
@@ -64,14 +63,12 @@ internal struct GroupedEntityList<TEntity, TRows> : IEntityMaterializer<List<TEn
     {
         _progress.Reading = true;
         _rows.Begin(reader);
-        _foreignKeyOrdinal = reader.GetOrdinal(_foreignKeyColumn);
+        _keys.ReadKeysFrom(reader, _foreignKey);
     }
 
     public bool Take(DbDataReader reader)
     {
-        var slot = _keys.SlotOf(reader, _foreignKeyOrdinal);
-
-        _groups[slot].Add(_rows.Read(reader));
+        _groups[_keys.SlotOf(reader)].Add(_rows.Read(reader));
 
         return true;
     }

@@ -117,6 +117,7 @@ internal sealed class MappingReader
 
         RequireExactlyOnce(declaration, constructor, TorporNames.Table);
         RequireExactlyOnce(declaration, constructor, TorporNames.Id);
+        ShareReferenceColumns();
         ReportDuplicateColumns(declaration);
         ReportSystemColumns(declaration);
         ReportDuplicateMembers(declaration);
@@ -246,6 +247,11 @@ internal sealed class MappingReader
 
             case TorporNames.Component:
                 AddComponent(root);
+
+                break;
+
+            case TorporNames.ComponentAsId:
+                AddComponent(root, identity: true);
 
                 break;
 
@@ -579,12 +585,48 @@ internal sealed class MappingReader
 
         var isKeyOnly = modifiers.Any(modifier => modifier.Method.Name == TorporNames.KeyOnly);
 
+        if (
+            modifiers.Any(modifier => modifier.Method.Name == TorporNames.Column)
+            && modifiers.Any(modifier => modifier.Method.Name == TorporNames.Columns)
+        )
+        {
+            Report(MappingDiagnostics.ColumnAndColumns, root.Call, written.FieldName);
+
+            return;
+        }
+
         var isNullable = target.NullableAnnotation != NullableAnnotation.NotAnnotated;
-        var columnName = settings.Column ?? ColumnNaming.ColumnName(written.Name) + "_id";
-        var key = KeyColumnOf(written, id, isNullable, columnName);
+
+        var columnNames = settings.ColumnNames
+            ?? [settings.Column ?? ColumnNaming.ColumnName(written.Name) + "_id"];
+
+        // A composite key's placeholders get distinct names until the resolution names them after the
+        // leaves of the target's key.
+        var keys = columnNames
+            .Select(
+                (name, index) =>
+                    KeyColumnOf(
+                        columnNames.Count > 1
+                            ? written with
+                            {
+                                Name = written.Name + index,
+                            }
+                            : written,
+                        id,
+                        isNullable,
+                        name
+                    )
+            )
+            .ToList();
+
         var reference = ReferenceOf(root, target, id, isNullable, isKeyOnly);
 
-        _members.Add(ReferenceMember(written, key, reference));
+        if (columnNames.Count > 1)
+        {
+            reference = reference with { KeyColumns = EquatableArray.From(columnNames) };
+        }
+
+        _members.Add(ReferenceMember(written, keys, reference));
     }
 
     /// <summary>
@@ -609,7 +651,7 @@ internal sealed class MappingReader
 
         var inverse = (string?)null;
         var inverseAttempted = false;
-        var key = (string?)null;
+        var key = (IReadOnlyList<string>?)null;
         var keyAttempted = false;
         var cascade = 0;
         var cascadeDeclared = false;
@@ -628,7 +670,7 @@ internal sealed class MappingReader
 
                 case TorporNames.Key:
                     keyAttempted = true;
-                    key = ConstantName(modifier, TorporNames.ColumnParameter);
+                    key = ColumnNamesOf(modifier);
 
                     break;
 
@@ -696,7 +738,7 @@ internal sealed class MappingReader
                 SourceSpan.Of(root.Call),
                 batchSize,
                 ChildIsPublic: PublicType(child),
-                KeyColumn: key,
+                KeyColumns: key is null ? default : EquatableArray.From(key),
                 OptimisticLock: optimisticLock
             )
         );
@@ -885,7 +927,7 @@ internal sealed class MappingReader
 
     private MemberMap ReferenceMember(
         FieldTarget written,
-        MappedColumn key,
+        List<MappedColumn> keys,
         ReferenceMap reference
     ) =>
         new(
@@ -893,9 +935,9 @@ internal sealed class MappingReader
             written.Name,
             TypeDisplay.Qualified(_entity),
             written.FieldName,
-            key.FieldType,
-            key.FieldTypeDisplay,
-            EquatableArray.From([key]),
+            keys[0].FieldType,
+            keys[0].FieldTypeDisplay,
+            EquatableArray.From(keys),
             false,
             reference
         );
@@ -929,11 +971,16 @@ internal sealed class MappingReader
         );
     }
 
-    private void AddComponent(DslCall root)
+    private void AddComponent(DslCall root, bool identity = false)
     {
         var (call, method) = root;
 
-        if (ConstantName(root, TorporNames.FieldParameter) is not { } fieldName)
+        var target =
+            identity && method.Parameters[0].Name == TorporNames.PropertyParameter
+                ? PropertyTargetOf(root, _entity)
+                : FieldTargetOf(root);
+
+        if (target is null)
         {
             return;
         }
@@ -953,14 +1000,25 @@ internal sealed class MappingReader
 
         var componentType = method.TypeArguments[0];
 
-        if (componentType is not INamedTypeSymbol component || !IsEquatableStruct(component))
+        if (
+            componentType is not INamedTypeSymbol component
+            || !IsEquatableStruct(component)
+            || (identity && !component.IsReadOnly)
+        )
         {
-            Report(MappingDiagnostics.InvalidComponent, call, componentType.ToDisplayString());
+            Report(
+                identity
+                    ? MappingDiagnostics.InvalidComponentIdentifier
+                    : MappingDiagnostics.InvalidComponent,
+                call,
+                componentType.ToDisplayString()
+            );
 
             return;
         }
 
-        var name = GeneratedMemberNames.Of(fieldName);
+        var fieldName = target.FieldName;
+        var name = target.Name;
 
         if (!AcceptsMemberName(call, name, fieldName))
         {
@@ -993,16 +1051,31 @@ internal sealed class MappingReader
 
         ReportUnmappedFields(call, component, fields, columns);
 
+        if (identity)
+        {
+            _idType = component;
+
+            foreach (
+                var column in columns.Where(column =>
+                    column.NullHandling == NullHandling.ReadAsNull
+                )
+            )
+            {
+                Report(MappingDiagnostics.NullableIdentifierLeaf, call, column.Name);
+            }
+        }
+
         _members.Add(
             new MemberMap(
-                MemberKind.Component,
+                identity ? MemberKind.ComponentId : MemberKind.Component,
                 name,
                 TypeDisplay.Qualified(_entity),
                 fieldName,
                 TypeDisplay.Qualified(component),
                 TypeDisplay.Readable(component),
                 EquatableArray.From(columns),
-                ProviderTypes.Contains(component)
+                ProviderTypes.Contains(component),
+                TypeIsPublic: PublicType(component)
             )
         );
     }
@@ -1385,6 +1458,9 @@ internal sealed class MappingReader
             case TorporNames.Column:
                 return settings with { Column = ConstantName(modifier, TorporNames.NameParameter) };
 
+            case TorporNames.Columns:
+                return settings with { ColumnNames = ColumnNamesOf(modifier) };
+
             case TorporNames.ConvertedBy:
                 return Converted(settings, modifier, target);
 
@@ -1643,6 +1719,41 @@ internal sealed class MappingReader
         return null;
     }
 
+    /// <summary>
+    /// The column names of a composite <c>Columns</c> or <c>Key</c> call (ADR-0026): every argument is a
+    /// distinct non-empty compile-time string. None (reported, TORP0113) when one is not.
+    /// </summary>
+    private List<string>? ColumnNamesOf(DslCall dsl)
+    {
+        var names = new List<string>();
+
+        foreach (var argument in dsl.Call.ArgumentList.Arguments)
+        {
+            var constant = _model.GetConstantValue(argument.Expression, _cancellation);
+
+            if (
+                constant is not { HasValue: true, Value: string name }
+                || string.IsNullOrWhiteSpace(name)
+            )
+            {
+                Report(MappingDiagnostics.InvalidColumnList, dsl.Call, dsl.Method.Name);
+
+                return null;
+            }
+
+            names.Add(name);
+        }
+
+        if (names.Count == 0 || names.Distinct(StringComparer.Ordinal).Count() != names.Count)
+        {
+            Report(MappingDiagnostics.InvalidColumnList, dsl.Call, dsl.Method.Name);
+
+            return null;
+        }
+
+        return names;
+    }
+
     /// <summary>The name passed to <paramref name="parameter"/>; null (reported) when not a non-empty constant.</summary>
     private string? ConstantName(DslCall dsl, string parameter)
     {
@@ -1813,7 +1924,12 @@ internal sealed class MappingReader
         var count = constructor
             .DescendantNodes()
             .OfType<InvocationExpressionSyntax>()
-            .Count(call => IsEntityMappingCall(call, method));
+            .Count(call =>
+                IsEntityMappingCall(call, method)
+                || (
+                    method == TorporNames.Id && IsEntityMappingCall(call, TorporNames.ComponentAsId)
+                )
+            );
 
         if (count != 1)
         {
@@ -1880,6 +1996,94 @@ internal sealed class MappingReader
             }
         }
     }
+
+    /// <summary>
+    /// Decides, once, which columns of a composite reference are shared (ADR-0026, Decision 3): those
+    /// another member of the entity maps, by exact name, when that member lends its columns
+    /// (<see cref="MemberMap.LendsItsColumns"/>). That member writes the column, so the reference keeps
+    /// only the columns of its own and records the shared ones; a column of a reference or of the
+    /// tenant stays the reference's, and is a duplicate (TORP0006). A reference that would keep none
+    /// writes nothing (TORP0115).
+    /// </summary>
+    private void ShareReferenceColumns()
+    {
+        var mapped = new HashSet<string>(
+            _members
+                .Where(member => member.LendsItsColumns)
+                .SelectMany(member => member.Columns)
+                .Select(column => column.ColumnName),
+            StringComparer.Ordinal
+        );
+
+        var unlent = new HashSet<string>(
+            _members
+                .Where(member => member.RefusesToLend)
+                .SelectMany(member => member.Columns)
+                .Select(column => column.ColumnName),
+            StringComparer.Ordinal
+        );
+
+        for (var index = 0; index < _members.Count; index++)
+        {
+            var member = _members[index];
+
+            if (member.Reference is not { IsComposite: true } reference)
+            {
+                continue;
+            }
+
+            var refused = member
+                .Columns.Where(column => unlent.Contains(column.ColumnName))
+                .ToList();
+
+            foreach (var column in refused)
+            {
+                Add(
+                    MappingDiagnostics.SharedColumnNotAKeyLeaf,
+                    reference.Call,
+                    [column.ColumnName, member.FieldName, OwnerOf(column.ColumnName)]
+                );
+            }
+
+            var own = member
+                .Columns.Where(column =>
+                    !mapped.Contains(column.ColumnName) && !unlent.Contains(column.ColumnName)
+                )
+                .ToList();
+
+            if (refused.Count > 0)
+            {
+                _members[index] = member with { Columns = EquatableArray.From(own) };
+
+                continue;
+            }
+
+            if (own.Count == 0)
+            {
+                Add(MappingDiagnostics.EveryKeyColumnShared, reference.Call, [member.FieldName]);
+
+                continue;
+            }
+
+            _members[index] = member with
+            {
+                Columns = EquatableArray.From(own),
+                Reference = reference with
+                {
+                    SharedColumns = EquatableArray.From(
+                        reference.KeyColumns.Where(mapped.Contains)
+                    ),
+                },
+            };
+        }
+    }
+
+    /// <summary>The member that maps a column, for messages.</summary>
+    private string OwnerOf(string columnName) =>
+        _members
+            .Where(member => !member.IsReference)
+            .First(member => member.Columns.Any(column => column.ColumnName == columnName))
+            .Description;
 
     private void ReportDuplicateColumns(ClassDeclarationSyntax declaration)
     {
@@ -2103,35 +2307,27 @@ internal sealed class MappingReader
             : type;
 
     // Every query-nameable column, comparable or not: a query names a non-comparable column (the
-    // generated version) to get its refusal, so its name must be unique too.
+    // generated version) to get its refusal, so its name must be unique too. A composite reference's
+    // leaves are named only by the resolution, which checks the conflicts that involve them.
     private void ReportCriteriaNameConflicts(ClassDeclarationSyntax declaration, EntityMap map)
     {
-        var names = new Dictionary<string, string>(StringComparer.Ordinal);
-        var reserved = GeneratedCodeNames.ReservedCriteriaNames(map.TypeStem);
-
-        foreach (var criteria in map.CriteriaColumns)
+        foreach (var conflict in GeneratedNameConflicts.Criteria(map))
         {
-            var name = criteria.Name;
-            var member = criteria.Member;
-            var source =
-                member.FieldName + (member.IsComponent ? "." + criteria.Column.FieldName : "");
+            if (
+                GeneratedNameConflicts.IsComposite(conflict.Member)
+                || conflict.Other is { } other && GeneratedNameConflicts.IsComposite(other)
+            )
+            {
+                continue;
+            }
 
-            if (reserved.Contains(name) || names.ContainsKey(name))
-            {
-                Report(
-                    MappingDiagnostics.CriteriaMemberConflict,
-                    declaration.Identifier,
-                    name,
-                    source,
-                    names.TryGetValue(name, out var first)
-                        ? $"'{first}'"
-                        : $"the generated member '{name}' of {map.CriteriaType}; rename the member (or its mapping field) so its name is not '{name}'"
-                );
-            }
-            else
-            {
-                names.Add(name, source);
-            }
+            Report(
+                MappingDiagnostics.CriteriaMemberConflict,
+                declaration.Identifier,
+                conflict.Name,
+                conflict.Source,
+                conflict.Against
+            );
         }
     }
 
@@ -2204,7 +2400,8 @@ internal sealed class MappingReader
         string? DeclaringType,
         bool? ValueIsPublic,
         bool? ProviderIsText,
-        string? StorageMethod = null
+        string? StorageMethod = null,
+        IReadOnlyList<string>? ColumnNames = null
     )
     {
         public static ColumnSettings Defaults { get; } = new(null, null, null, null, null, null);

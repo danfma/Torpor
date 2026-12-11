@@ -58,6 +58,9 @@ internal sealed class QuotingDialect(Func<string, string> quote) : ISqlDialect
     public void Write(InArrayPredicate expression, SqlTextWriter writer) =>
         throw new NotSupportedException();
 
+    public void Write(InKeysPredicate expression, SqlTextWriter writer) =>
+        throw new NotSupportedException();
+
     public void Write(AscendingOrder expression, SqlTextWriter writer) =>
         throw new NotSupportedException();
 

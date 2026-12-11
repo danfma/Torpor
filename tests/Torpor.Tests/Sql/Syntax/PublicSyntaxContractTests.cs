@@ -147,7 +147,7 @@ public sealed class PublicSyntaxContractTests
             .IsEqualTo(
                 "AddEnumCheckConstraintStatement, AscendingOrder, Assignment, ColumnReference, Conjunction, CountStatement, CreateEnumTypeStatement, "
                     + "DeleteStatement, DescendingOrder, Disjunction, EnumCheck, Equality, FalsePredicate, FlagsEnumCheck, GreaterThan, GreaterThanOrEqual, "
-                    + "ISqlDialect, InArrayPredicate, InPredicate, Inequality, InsertStatement, IsNotNull, IsNull, LessThan, "
+                    + "ISqlDialect, InArrayPredicate, InKeysPredicate, InPredicate, Inequality, InsertStatement, IsNotNull, IsNull, LessThan, "
                     + "LessThanOrEqual, Like, LockingSelectStatement, Negation, NoKeyUpdateLock, NumericEnumCheck, ParameterReference, "
                     + "SelectStatement, SqlExpression, SqlOrder, SqlRowLock, SqlStatement, SqlTextWriter, TextEnumCheck, UpdateLock, "
                     + "UpdateLockNoWait, UpdateStatement"
@@ -278,6 +278,7 @@ public sealed class PublicSyntaxContractTests
                 "FalsePredicate",
                 "InPredicate",
                 "InArrayPredicate",
+                "InKeysPredicate",
             ];
 
         foreach (var node in nodes)
@@ -315,6 +316,9 @@ public sealed class PublicSyntaxContractTests
         yield return "InArrayPredicate.SqlExpression Operand { get; }";
         yield return "InArrayPredicate.ParameterReference Values { get; }";
         yield return "InArrayPredicate.static InArrayPredicate Of(SqlExpression, ParameterReference)";
+        yield return "InKeysPredicate.ReadOnlySpan<SqlExpression> Operands { get; }";
+        yield return "InKeysPredicate.ReadOnlySpan<ParameterReference> Values { get; }";
+        yield return "InKeysPredicate.static InKeysPredicate Of(ReadOnlySpan<SqlExpression>, ReadOnlySpan<ParameterReference>)";
         yield return "InPredicate.SqlExpression Operand { get; }";
         yield return "InPredicate.ReadOnlySpan<SqlExpression> Values { get; }";
         yield return "InPredicate.static InPredicate Of(SqlExpression, ReadOnlySpan<SqlExpression>)";

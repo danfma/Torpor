@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Torpor.Mapping;
+using Torpor.Sql;
 
 namespace Torpor.Sessions.Associations;
 
@@ -97,7 +98,7 @@ internal static class CollectionEdges
     {
         var edges = owner.Associations.OneToMany;
         var selections = new ChildSelection[edges.Length];
-        var backReferences = new Dictionary<(Type Child, string Column), string>();
+        var backReferences = new Dictionary<(Type Child, KeyColumns Key), string>();
 
         for (var index = 0; index < edges.Length; index++)
         {
@@ -119,49 +120,48 @@ internal static class CollectionEdges
                 continue;
             }
 
-            if (!child.Shape.Columns.Contains(edge.ForeignKeyColumn))
+            foreach (var column in edge.ForeignKey.Names)
             {
-                throw Fail(
-                    owner,
-                    edge,
-                    $"'{child.EntityName}' has no column '{edge.ForeignKeyColumn}'"
-                );
+                if (!child.Shape.Columns.Contains(column))
+                {
+                    throw Fail(owner, edge, $"'{child.EntityName}' has no column '{column}'");
+                }
             }
 
             var referenceColumns = ReferenceColumns(child, owner.EntityType);
 
-            if (!referenceColumns.Contains(edge.ForeignKeyColumn))
+            if (!referenceColumns.Contains(edge.ForeignKey))
             {
                 throw Fail(
                     owner,
                     edge,
-                    referenceColumns.Length == 0
+                    referenceColumns.Count == 0
                         ? $"'{child.EntityName}' has no many-to-one reference to '{owner.EntityName}' to write the key"
-                        : $"'{child.EntityName}' references '{owner.EntityName}' by {Quoted(referenceColumns)}, not by '{edge.ForeignKeyColumn}', so no reference writes the key the collection loads by"
+                        : $"'{child.EntityName}' references '{owner.EntityName}' by {Quoted(referenceColumns)}, not by {edge.ForeignKey}, so no reference writes the key the collection loads by"
                 );
             }
 
             RequireNewBackReference(backReferences, owner, edge, child);
 
-            selections[index] = new ChildSelection(child.Shape, edge.ForeignKeyColumn);
+            selections[index] = new ChildSelection(child.Shape, edge.ForeignKey);
         }
 
         return selections;
     }
 
     private static void RequireNewBackReference(
-        Dictionary<(Type Child, string Column), string> backReferences,
+        Dictionary<(Type Child, KeyColumns Key), string> backReferences,
         EntityModel owner,
         OneToManyEdge edge,
         EntityModel child
     )
     {
-        if (!backReferences.TryAdd((edge.Child, edge.ForeignKeyColumn), edge.Collection))
+        if (!backReferences.TryAdd((edge.Child, edge.ForeignKey), edge.Collection))
         {
             throw Fail(
                 owner,
                 edge,
-                $"the collection '{backReferences[(edge.Child, edge.ForeignKeyColumn)]}' already loads '{child.EntityName}' by the column '{edge.ForeignKeyColumn}', so both would hold the same rows"
+                $"the collection '{backReferences[(edge.Child, edge.ForeignKey)]}' already loads '{child.EntityName}' by the column(s) {edge.ForeignKey}, so both would hold the same rows"
             );
         }
     }
@@ -176,27 +176,9 @@ internal static class CollectionEdges
     {
         RequireOwningCascade(owner, edge);
 
-        // Ignoring case, unlike the neighbouring comparisons: a key that differs from a column only in
-        // case is TORP0026's, because query results are matched ignoring case.
-        for (var ordinal = 0; ordinal < child.Shape.ColumnCount; ordinal++)
-        {
-            if (
-                string.Equals(
-                    child.Shape.ColumnAt(ordinal),
-                    edge.ForeignKeyColumn,
-                    StringComparison.OrdinalIgnoreCase
-                )
-            )
-            {
-                throw Fail(
-                    owner,
-                    edge,
-                    $"its key column '{edge.ForeignKeyColumn}' is a column of '{child.EntityName}' already ('{child.Shape.ColumnAt(ordinal)}'); a key-owning collection's key is not a member of its child"
-                );
-            }
-        }
+        var (owned, shared) = OwnedKeyColumns(owner, edge, child);
 
-        if (ReferenceColumns(child, owner.EntityType).Length > 0)
+        if (ReferenceColumns(child, owner.EntityType).Count > 0)
         {
             throw Fail(
                 owner,
@@ -206,15 +188,104 @@ internal static class CollectionEdges
         }
 
         var key = new OwnerKeyEdge(
-            edge.ForeignKeyColumn,
+            edge.ForeignKey,
             owner.EntityName,
             edge.Collection,
-            child.Shape.WithOwnerKey(edge.ForeignKeyColumn)
+            child.Shape.WithOwnerKey(owned),
+            shared
         );
 
         ownerKeys[edge.Child] = key;
 
-        return new ChildSelection(key.Shape, edge.ForeignKeyColumn);
+        return new ChildSelection(key.Shape, edge.ForeignKey);
+    }
+
+    /// <summary>
+    /// The key columns the collection writes itself, the ones that are no column of the child, and for
+    /// each leaf the child's ordinal of the column it writes instead (-1 for an owned leaf;
+    /// <see langword="null"/> when every leaf is owned). A column of the child that differs from a key
+    /// column only in case is refused, because query results are matched ignoring case (TORP0026); an
+    /// exact match is refused for a single-column key (ADR-0019) and shared for a composite one
+    /// (ADR-0026, Decision 4), whose child writes it, unless nothing is left to write.
+    /// </summary>
+    private static (string[] Owned, int[]? Shared) OwnedKeyColumns(
+        EntityModel owner,
+        OneToManyEdge edge,
+        EntityModel child
+    )
+    {
+        var key = edge.ForeignKey;
+        var owned = new List<string>();
+        var shared = new int[key.Count];
+
+        for (var leaf = 0; leaf < key.Count; leaf++)
+        {
+            var column = key[leaf];
+            var match = MatchingColumn(child, column);
+
+            shared[leaf] = -1;
+
+            if (match < 0)
+            {
+                owned.Add(column);
+
+                continue;
+            }
+
+            var name = child.Shape.ColumnAt(match);
+
+            if (!key.IsComposite || name != column || !LendsColumn(child, match))
+            {
+                throw Fail(
+                    owner,
+                    edge,
+                    key.IsComposite && name == column
+                        ? $"its key column '{column}' is a column of '{child.EntityName}' that is not a leaf of its key; a composite key shares a column of the child only with its key (ADR-0026)"
+                        : $"its key column '{column}' is a column of '{child.EntityName}' already ('{name}'); a key-owning collection's key is not a member of its child"
+                );
+            }
+
+            shared[leaf] = match;
+        }
+
+        if (owned.Count == 0)
+        {
+            throw Fail(
+                owner,
+                edge,
+                $"every key column {key} is a column of '{child.EntityName}' already, so the collection would write nothing"
+            );
+        }
+
+        return ([.. owned], owned.Count == key.Count ? null : shared);
+    }
+
+    /// <summary>
+    /// Whether a composite owner key may share the child's column (ADR-0026), by the rule the generator
+    /// applies (TORP0117, TORP0006): only a leaf of the child's key lends its column, because no UPDATE
+    /// changes it.
+    /// </summary>
+    private static bool LendsColumn(EntityModel child, int ordinal) =>
+        child.Shape.KeyOrdinals.Contains(ordinal);
+
+    /// <summary>The ordinal of the child's column that has the name, ignoring case, or -1.</summary>
+    private static int MatchingColumn(EntityModel child, string column)
+    {
+        for (var ordinal = 0; ordinal < child.Shape.ColumnCount; ordinal++)
+        {
+            if (
+                string.Equals(
+                    child.Shape.ColumnAt(ordinal),
+                    column,
+                    StringComparison.OrdinalIgnoreCase
+                )
+            )
+            {
+                return ordinal;
+            }
+        }
+
+        return -1;
     }
 
     /// <summary>A key-owning collection inserts its new children and deletes the removed ones: any other cascade would leave rows out of step with memory (TORP0062).</summary>
@@ -230,23 +301,23 @@ internal static class CollectionEdges
         }
     }
 
-    private static string[] ReferenceColumns(EntityModel child, Type target)
+    private static List<KeyColumns> ReferenceColumns(EntityModel child, Type target)
     {
-        var columns = new List<string>();
+        var columns = new List<KeyColumns>();
 
         foreach (var edge in child.Associations.ManyToOne)
         {
             if (edge.Target == target)
             {
-                columns.Add(edge.Column);
+                columns.Add(edge.Columns);
             }
         }
 
-        return [.. columns];
+        return columns;
     }
 
-    private static string Quoted(string[] columns) =>
-        string.Join(", ", columns.Select(column => $"'{column}'"));
+    private static string Quoted(List<KeyColumns> columns) =>
+        string.Join(", ", columns.Select(key => key.ToString()));
 
     private static InvalidOperationException Fail(
         EntityModel owner,

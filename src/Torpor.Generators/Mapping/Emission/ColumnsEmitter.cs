@@ -45,6 +45,7 @@ internal static class ColumnsEmitter
             );
         }
 
+        WriteIdentifierEquality(code, map);
         WriteMappedNames(code, map);
 
         code.Line(
@@ -60,6 +61,28 @@ internal static class ColumnsEmitter
 
         code.Close();
         return code.ToString();
+    }
+
+    /// <summary>The whole-key comparison of a composite identifier (ADR-0026, Decision 6).</summary>
+    private static void WriteIdentifierEquality(CodeWriter code, EntityMap map)
+    {
+        if (map.Identity.Kind != MemberKind.ComponentId)
+        {
+            return;
+        }
+
+        var criterion = $"global::Torpor.Sessions.Queries.Criteria.Criterion<{map.EntityType}>";
+
+        var factory =
+            $"global::Torpor.Sessions.Queries.Criteria.IdentifierCriteria.Eq<{map.EntityType}, {map.Identity.FieldType}, {map.QualifiedSnapshotType}, {map.QualifiedPersistenceType}>(id)";
+
+        code.Line(
+            "/// <summary>Compares every column of the identifier with the key, in key order.</summary>"
+        );
+        code.Line(
+            $"public static {criterion} {GeneratedCodeNames.IdentifierEquality}({map.Identity.FieldType} id) =>"
+        );
+        code.Line($"    {factory};");
     }
 
     /// <summary>
