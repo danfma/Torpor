@@ -177,6 +177,42 @@ public sealed class StagedEntitiesTests
         await Assert.That(staged.IsOpen).IsTrue();
     }
 
+    // A call resolves its mode once and its fetches read in it (ADR-0032, Decisions 3 and 4), so
+    // no call stages one type in two trackings: the set holds one and refuses a second as a broken
+    // invariant, leaving what it holds as it was.
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task RefusesARowOfOneCallInASecondTrackingAndKeepsItsEntities(bool readOnlyFirst)
+    {
+        var staged = new StagedEntities<Item, int, ItemSnapshot>();
+
+        staged.Open();
+
+        if (readOnlyFirst)
+        {
+            staged.AddReadOnly(1, new Item());
+        }
+        else
+        {
+            staged.Add(1, new Item(), new ItemSnapshot(1));
+        }
+
+        var second = readOnlyFirst
+            ? () => staged.Add(2, new Item(), new ItemSnapshot(2))
+            : (Action)(() => staged.AddReadOnly(2, new Item()));
+
+        await Assert
+            .That(second)
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("two trackings");
+        await Assert.That(staged.Count).IsEqualTo(1);
+        await Assert.That(staged.Contains(2)).IsFalse();
+        await Assert
+            .That(staged.Tracking)
+            .IsEqualTo(readOnlyFirst ? EntityTracking.ReadOnly : EntityTracking.Writable);
+    }
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static WeakReference StageOne(StagedEntities<Item, int, ItemSnapshot> staged)
     {
