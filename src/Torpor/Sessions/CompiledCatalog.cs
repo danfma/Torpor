@@ -166,21 +166,28 @@ internal sealed class CompiledCatalog
             {
                 if (edge.OwnsKey && ModelOf(edge.Child) is { } child)
                 {
-                    // The owner key holds the owner's key column. One column today; a composite key
-                    // (ADR-0026) pairs each owner-key column with the key column at its position.
-                    var key =
+                    // The owner key holds the owner's key: its columns pair with the owner's key
+                    // columns by position (ADR-0026). A column the child maps itself (a shared key
+                    // leaf) is expected already, with the child's own definition, so Add keeps it.
+                    var keyOrdinals = owner.Shape.KeyOrdinals;
+                    var described =
                         owner.ColumnDefinitions.Count > 0
-                            ? owner.ColumnDefinitions[owner.Shape.KeyOrdinals[0]]
-                            : null;
+                        && edge.ForeignKey.Count == keyOrdinals.Length;
 
-                    TableOf(child)
-                        .Add(
-                            new ExpectedColumn(
-                                edge.ForeignKeyColumn,
-                                key?.For(edge.ForeignKeyColumn, isNullable: false),
-                                ComparesNullability: false
-                            )
-                        );
+                    for (var position = 0; position < edge.ForeignKey.Count; position++)
+                    {
+                        var column = edge.ForeignKey[position];
+                        var key = described ? owner.ColumnDefinitions[keyOrdinals[position]] : null;
+
+                        TableOf(child)
+                            .Add(
+                                new ExpectedColumn(
+                                    column,
+                                    key?.For(column, isNullable: false),
+                                    ComparesNullability: false
+                                )
+                            );
+                    }
                 }
             }
         }

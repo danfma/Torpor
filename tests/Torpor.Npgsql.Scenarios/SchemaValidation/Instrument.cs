@@ -59,6 +59,7 @@ public sealed class Instrument
     private InstrumentMood _mood;
     private Canvas? _spec;
     private Guid? _makerId;
+    private string[] _tags = [];
 
     private Instrument() { }
 }

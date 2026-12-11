@@ -1,5 +1,4 @@
 using System;
-using Torpor.Sql.Schema;
 
 namespace Torpor.Sql.Enums;
 
@@ -36,8 +35,4 @@ public abstract class EnumColumnDefinition
     /// <summary>Adds what this column needs to the DDL being planned.</summary>
     /// <param name="plan">The plan.</param>
     internal abstract void AddTo(EnumDdlPlan plan);
-
-    /// <summary>Compares what keeps this column to its values with the database (ADR-0029).</summary>
-    /// <param name="comparer">The comparison under way.</param>
-    internal abstract void CompareWith(SchemaComparer comparer);
 }

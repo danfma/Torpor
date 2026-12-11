@@ -24,6 +24,9 @@ internal sealed class CatalogBuilder
 
     public List<DatabaseCheckConstraint> Checks { get; } = [];
 
+    /// <summary>A catalog with nothing in it, which a test fills.</summary>
+    public static CatalogBuilder Empty() => new();
+
     /// <summary>A catalog every fixture matches, with the tolerated equivalences of ADR-0029 (varchar for a string).</summary>
     public static CatalogBuilder Matching()
     {

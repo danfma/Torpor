@@ -208,6 +208,43 @@ public sealed class SchemaValidationTests
     }
 
     [Test]
+    public async Task TheEnumConstraintsOfARelationThatIsNoTableAreNotCompared()
+    {
+        var catalog = CatalogBuilder.Matching();
+
+        // A view enforces no constraint, and says nothing of nullability.
+        catalog.Checks.Clear();
+
+        for (var index = 0; index < catalog.Columns.Count; index++)
+        {
+            if (catalog.Columns[index].Table == TableName.From("inventory", "appliances"))
+            {
+                catalog.Columns[index] = catalog.Columns[index] with
+                {
+                    IsTable = false,
+                    IsNullable = null,
+                };
+            }
+        }
+
+        await Assert.That(await MismatchesOf(catalog)).IsEmpty();
+    }
+
+    [Test]
+    public async Task EveryFailureFaultsTheTaskInsteadOfThrowingBeforeIt()
+    {
+        var routed = RoutedFactory(
+            CatalogBuilder.Matching().Reader(),
+            CatalogBuilder.Matching().Reader()
+        );
+
+        var refused = routed.ValidateSchemaAsync();
+
+        await Assert.That(refused.IsFaulted).IsTrue();
+        await Assert.That(refused.Exception!.InnerException).IsTypeOf<InvalidOperationException>();
+    }
+
+    [Test]
     public async Task ARequiredColumnNoMappingWritesIsReported()
     {
         var catalog = CatalogBuilder.Matching();
@@ -266,6 +303,73 @@ public sealed class SchemaValidationTests
         await Assert.That(Kinds(mistyped)).IsEquivalentTo([SchemaMismatchKind.ColumnType]);
         await Assert.That(mistyped[0].Message).Contains("System.Guid");
         await Assert.That(nullable).IsEmpty();
+    }
+
+    [Test]
+    public async Task ACompositeOwnerKeyPairsEachColumnWithTheOwnersKeyLeafAtItsPosition()
+    {
+        static CatalogBuilder Vaults()
+        {
+            var catalog = CatalogBuilder.Empty();
+
+            catalog.Table("public.vaults").Column("tenant_id", "uuid").Column("id", "int8");
+            catalog
+                .Table("public.drawers")
+                .Column("tenant_id", "uuid")
+                .Column("id", "uuid")
+                .Column("label", "text")
+                .Column("vault_id", "int8");
+
+            return catalog;
+        }
+
+        static void Register(MappingCatalog catalog)
+        {
+            catalog.Add<VaultPersistence, Vault, VaultKey, VaultSnapshot>();
+            catalog.Add<DrawerPersistence, Drawer, DrawerKey, DrawerSnapshot>();
+        }
+
+        static async Task<string> MismatchesOf(CatalogBuilder catalog)
+        {
+            try
+            {
+                await SessionFactory
+                    .Create(Provider(new ScriptedDriver(), catalog.Reader()), Register)
+                    .ValidateSchemaAsync();
+
+                return "";
+            }
+            catch (SchemaValidationException exception)
+            {
+                return string.Join(
+                    ",",
+                    exception.Mismatches.Select(m => $"{m.Kind}|{m.Table}|{m.Column}")
+                );
+            }
+        }
+
+        await Assert.That(await MismatchesOf(Vaults())).IsEqualTo("");
+        await Assert
+            .That(await MismatchesOf(Vaults().Drop("public.drawers", "vault_id")))
+            .IsEqualTo("MissingColumn|drawers|vault_id");
+        await Assert
+            .That(await MismatchesOf(Vaults().Retype("public.drawers", "vault_id", "int4")))
+            .IsEqualTo("ColumnType|drawers|vault_id");
+
+        // The shared leaf is the child's own key column: compared once, with nullability.
+        await Assert
+            .That(
+                await MismatchesOf(
+                    Vaults()
+                        .Change("public.drawers", "tenant_id", column =>
+                            column with
+                            {
+                                IsNullable = true,
+                            }
+                        )
+                )
+            )
+            .IsEqualTo("ColumnAllowsNull|drawers|tenant_id");
     }
 
     [Test]

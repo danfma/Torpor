@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using Torpor.Sql.Schema;
 using Torpor.Sql.Syntax;
 
 namespace Torpor.Sql.Enums;
@@ -60,7 +59,4 @@ public sealed class TextEnumColumn : EnumColumnDefinition
 
     internal override void AddTo(EnumDdlPlan plan) =>
         plan.AddConstraint(Table, ConstraintName, TextEnumCheck.Of(Column, _labels));
-
-    internal override void CompareWith(SchemaComparer comparer) =>
-        comparer.CompareCheck(this, ConstraintName, _labels, null);
 }

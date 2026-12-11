@@ -30,7 +30,7 @@ internal static class PostgreSqlTypes
         [typeof(TimeOnly)] = ["time"],
         [typeof(TimeSpan)] = ["interval", "time"],
         [typeof(byte[])] = ["bytea"],
-        [typeof(uint)] = ["xid"],
+        [typeof(uint)] = ["xid", "oid", "cid"],
     };
 
     /// <summary>Whether a column of <paramref name="column"/>'s type holds <paramref name="providerType"/>; a type not listed is not compared.</summary>

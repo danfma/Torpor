@@ -25,23 +25,50 @@ public sealed class PostgreSqlSchemaReader : ISchemaReader
         ORDER BY s.position
         """;
 
-    // A domain is compared through its base type; an array (typcategory 'A') names its element.
-    // Only tables, partitioned and foreign tables say whether a column accepts NULL; a view's and
-    // a materialized view's columns always read as nullable, so they say nothing.
+    // A domain, however deeply nested, is compared through its final base type, and its NOT NULL
+    // and DEFAULT count as the column's own (the domains CTE follows typbasetype). An array
+    // (typcategory 'A') names its element, itself resolved through its domains. Only tables and
+    // partitioned tables say whether a column accepts NULL: a view's and a materialized view's
+    // columns always read as nullable, and a foreign table's NOT NULL is neither enforced nor
+    // reliable, so they say nothing.
     private const string ColumnsSqlFormat = """
+        WITH RECURSIVE domains (start, current, not_null, has_default) AS (
+            SELECT t.oid, t.oid, t.typnotnull, t.typdefaultbin IS NOT NULL
+            FROM pg_catalog.pg_type t
+            WHERE t.typtype = 'd'
+          UNION ALL
+            SELECT d.start, b.oid, b.typnotnull, b.typdefaultbin IS NOT NULL
+            FROM domains d
+            JOIN pg_catalog.pg_type c ON c.oid = d.current
+            JOIN pg_catalog.pg_type b ON b.oid = c.typbasetype
+            WHERE c.typtype = 'd'
+        ),
+        resolved (oid, base, not_null, has_default) AS (
+            SELECT d.start, min(d.current) FILTER (WHERE r.typtype <> 'd'),
+                   bool_or(d.not_null), bool_or(d.has_default)
+            FROM domains d
+            JOIN pg_catalog.pg_type r ON r.oid = d.current
+            GROUP BY d.start
+        )
         SELECT n.nspname::text, c.relname::text, a.attname::text,
                bn.nspname::text, b.typname::text, en.nspname::text, e.typname::text,
                pg_catalog.format_type(a.atttypid, a.atttypmod),
-               CASE WHEN c.relkind IN ('r', 'p', 'f') THEN a.attnum > 0 AND NOT a.attnotnull END,
-               c.relkind IN ('r', 'p') AND a.attnum > 0 AND a.attnotnull AND NOT a.atthasdef
-                   AND a.attidentity = '' AND a.attgenerated = ''
+               CASE WHEN c.relkind IN ('r', 'p')
+                   THEN a.attnum > 0 AND NOT a.attnotnull AND NOT coalesce(rd.not_null, false) END,
+               c.relkind IN ('r', 'p') AND a.attnum > 0
+                   AND (a.attnotnull OR coalesce(rd.not_null, false))
+                   AND NOT a.atthasdef AND NOT coalesce(rd.has_default, false)
+                   AND a.attidentity = '' AND a.attgenerated = '',
+               c.relkind IN ('r', 'p')
         FROM pg_catalog.pg_attribute a
         JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
         JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-        JOIN pg_catalog.pg_type t ON t.oid = a.atttypid
-        JOIN pg_catalog.pg_type b ON b.oid = CASE WHEN t.typtype = 'd' THEN t.typbasetype ELSE t.oid END
+        LEFT JOIN resolved rd ON rd.oid = a.atttypid
+        JOIN pg_catalog.pg_type b ON b.oid = coalesce(rd.base, a.atttypid)
         JOIN pg_catalog.pg_namespace bn ON bn.oid = b.typnamespace
-        LEFT JOIN pg_catalog.pg_type e ON e.oid = b.typelem AND b.typcategory = 'A'
+        LEFT JOIN resolved re ON re.oid = b.typelem
+        LEFT JOIN pg_catalog.pg_type e
+               ON e.oid = coalesce(re.base, b.typelem) AND b.typcategory = 'A'
         LEFT JOIN pg_catalog.pg_namespace en ON en.oid = e.typnamespace
         WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f')
           AND NOT a.attisdropped
@@ -212,7 +239,8 @@ public sealed class PostgreSqlSchemaReader : ISchemaReader
                 : DatabaseTypeName.From(reader.GetString(5), reader.GetString(6)),
             reader.GetString(7),
             reader.IsDBNull(8) ? null : reader.GetBoolean(8),
-            reader.GetBoolean(9)
+            reader.GetBoolean(9),
+            reader.GetBoolean(10)
         );
 
     /// <summary>

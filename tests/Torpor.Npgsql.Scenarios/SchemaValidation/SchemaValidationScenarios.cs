@@ -32,21 +32,25 @@ public abstract class SchemaValidationScenarios(ScenarioDatabase database)
         """;
 
     /// <summary>
-    /// Tables that match the mappings, with the tolerated equivalences (a <c>varchar</c> and a
-    /// domain over <c>text</c> for strings, <c>numeric(12,2)</c> for a decimal) and an unmapped
-    /// column that needs no value.
+    /// Tables that match the mappings, with the tolerated equivalences (a <c>varchar</c>, a
+    /// domain over a domain over <c>text</c> and an array of a domain for strings,
+    /// <c>numeric(12,2)</c> for a decimal), a column made NOT NULL by its domain, and unmapped
+    /// columns that need no value, one of them through its domain's default.
     /// </summary>
     private const string MatchingDdl = """
         CREATE DOMAIN sv_label AS text;
+        CREATE DOMAIN sv_short_label AS sv_label;
+        CREATE DOMAIN sv_required AS text NOT NULL;
+        CREATE DOMAIN sv_defaulted AS text NOT NULL DEFAULT 'imported';
         CREATE TYPE sv_mood AS ENUM ('Calm', 'Loud');
         CREATE TABLE makers (id uuid PRIMARY KEY, name varchar(80) NOT NULL);
         CREATE TABLE parts (
-            id uuid PRIMARY KEY, label sv_label NOT NULL, maker_id uuid NOT NULL REFERENCES makers (id)
+            id uuid PRIMARY KEY, label sv_short_label NOT NULL, maker_id uuid NOT NULL REFERENCES makers (id)
         );
         CREATE TABLE instruments (
             id uuid PRIMARY KEY,
             tenant_id uuid NOT NULL,
-            name text NOT NULL,
+            name sv_required,
             note text NULL,
             price numeric(12, 2) NOT NULL,
             quantity integer NOT NULL,
@@ -62,7 +66,9 @@ public abstract class SchemaValidationScenarios(ScenarioDatabase database)
             mood sv_mood NOT NULL,
             spec jsonb NULL,
             maker_id uuid NULL REFERENCES makers (id),
+            tags sv_label[] NOT NULL,
             created_at timestamptz NOT NULL DEFAULT now(),
+            origin sv_defaulted NOT NULL,
             legacy text NULL
         );
         """;
@@ -89,6 +95,7 @@ public abstract class SchemaValidationScenarios(ScenarioDatabase database)
             mood sv_mood NOT NULL,
             spec json NULL,
             maker_id uuid NULL,
+            tags text[] NOT NULL,
             legacy text NOT NULL
         );
         """;
@@ -173,6 +180,45 @@ public abstract class SchemaValidationScenarios(ScenarioDatabase database)
         await Assert.That(Described(exception!.Mismatches)).IsEqualTo(Described(BrokenMismatches));
         await Assert.That(() => factory.ValidateSchemaAsync()).Throws<InvalidOperationException>();
     }
+
+    /// <summary>
+    /// What the reader asks the real catalog: an identity and a stored generated column need no
+    /// value, a view's nullability is not compared, a partitioned table resolves, a mixed-case
+    /// table and column match exactly, a component's columns are compared one by one, and a mapped
+    /// schema that does not exist is a missing table, not an error.
+    /// </summary>
+    [Test]
+    public async Task TheCatalogsOwnRulesApply()
+    {
+        await using var schema = await SchemaAsync(CatalogRulesDdl, enumDdl: false);
+
+        var exception = await Assert
+            .That(() =>
+                SessionFactory
+                    .Create(schema.Provider, CatalogRuleMappings.AddTo)
+                    .ValidateSchemaAsync()
+            )
+            .Throws<SchemaValidationException>();
+
+        await Assert
+            .That(Described(exception!.Mismatches))
+            .IsEqualTo("MissingTable|sv_no_such_schema.ghosts|");
+    }
+
+    private const string CatalogRulesDdl = """
+        CREATE TABLE "Gauges" (
+            id uuid PRIMARY KEY,
+            "ReadingValue" integer NOT NULL,
+            range_low integer NOT NULL,
+            range_high integer NULL,
+            seq bigint GENERATED ALWAYS AS IDENTITY,
+            doubled integer NOT NULL GENERATED ALWAYS AS ("ReadingValue" * 2) STORED
+        );
+        CREATE TABLE gauge_sources (id uuid PRIMARY KEY, label text NOT NULL);
+        CREATE VIEW gauge_summaries AS SELECT id, label FROM gauge_sources;
+        CREATE TABLE shards (id uuid NOT NULL, region text NOT NULL) PARTITION BY LIST (region);
+        CREATE TABLE shards_eu PARTITION OF shards FOR VALUES IN ('eu');
+        """;
 
     private static string Described(IEnumerable<SchemaMismatch> mismatches) =>
         Described(mismatches.Select(m => $"{m.Kind}|{m.Table}|{m.Column}"));

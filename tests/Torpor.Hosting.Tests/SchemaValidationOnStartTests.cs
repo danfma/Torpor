@@ -28,15 +28,17 @@ public sealed class SchemaValidationOnStartTests
     public async Task SchemaValidationIsOffByDefaultSoTheHostStartsWithoutReadingTheCatalog()
     {
         var reader = new EmptyCatalog();
+        var source = new OpenableDataSource();
 
         await Assert.That(new TorporOptions().ValidateSchemaOnStart).IsFalse();
 
-        using var host = Host(reader, configure: null);
+        using var host = Host(reader, configure: null, source: source);
 
         await host.StartAsync();
         await host.StopAsync();
 
         await Assert.That(reader.Reads).IsEqualTo(0);
+        await Assert.That(source.Opens).IsEqualTo(0);
     }
 
     [Test]
@@ -109,7 +111,7 @@ public sealed class SchemaValidationOnStartTests
                     options.ValidateSchemaOnStart = true;
                     options.TenantIsolation = TenantIsolation.Database(new NoRoutes());
                 }))
-            .Throws<InvalidOperationException>()
+            .Throws<ArgumentException>()
             .WithMessageContaining("ValidateSchemaAsync(tenant)");
 
         await Assert
@@ -118,27 +120,31 @@ public sealed class SchemaValidationOnStartTests
                     options.ValidateSchemaOnStart = true;
                     options.TenantConnectionProvider = _ => new NoRoutes();
                 }))
-            .Throws<InvalidOperationException>();
+            .Throws<ArgumentException>();
     }
 
     private static IHost Host(
         EmptyCatalog reader,
         Action<TorporOptions>? configure,
-        Action<IServiceCollection>? services = null
+        Action<IServiceCollection>? services = null,
+        OpenableDataSource? source = null
     )
     {
         var builder = Microsoft.Extensions.Hosting.Host.CreateApplicationBuilder();
 
-        builder.Services.AddTorpor(Provider(reader), Register, configure);
+        builder.Services.AddTorpor(Provider(reader, source), Register, configure);
         services?.Invoke(builder.Services);
 
         return builder.Build();
     }
 
-    private static DatabaseProvider Provider(ISchemaReader reader) =>
+    private static DatabaseProvider Provider(
+        ISchemaReader reader,
+        OpenableDataSource? source = null
+    ) =>
         NpgsqlProvider.Create(new NpgsqlSlimDataSourceBuilder("Host=localhost").Build()) with
         {
-            DataSource = new OpenableDataSource(),
+            DataSource = source ?? new OpenableDataSource(),
             WriteBatching = WriteBatching.None,
             SchemaReader = reader,
         };
@@ -192,12 +198,14 @@ public sealed class SchemaValidationOnStartTests
     /// <summary>A data source whose connections open without a server and run nothing.</summary>
     private sealed class OpenableDataSource : DbDataSource
     {
+        public int Opens;
+
         public override string ConnectionString => "openable";
 
-        protected override DbConnection CreateDbConnection() => new OpenableConnection();
+        protected override DbConnection CreateDbConnection() => new OpenableConnection(this);
     }
 
-    private sealed class OpenableConnection : DbConnection
+    private sealed class OpenableConnection(OpenableDataSource source) : DbConnection
     {
         private ConnectionState _state = ConnectionState.Closed;
 
@@ -214,7 +222,11 @@ public sealed class SchemaValidationOnStartTests
 
         public override void ChangeDatabase(string databaseName) { }
 
-        public override void Open() => _state = ConnectionState.Open;
+        public override void Open()
+        {
+            Interlocked.Increment(ref source.Opens);
+            _state = ConnectionState.Open;
+        }
 
         public override void Close() => _state = ConnectionState.Closed;
 

@@ -191,7 +191,10 @@ public sealed class MappingCatalog
     /// <typeparam name="TEntity">The entity type.</typeparam>
     /// <typeparam name="TId">The identifier type.</typeparam>
     /// <typeparam name="TSnapshot">The snapshot type.</typeparam>
-    /// <exception cref="InvalidOperationException">The entity is already registered.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The entity is already registered, or the persistence's column definitions do not name the
+    /// columns of its shape in order (ADR-0029).
+    /// </exception>
     public void Add<TPersistence, TEntity, TId, TSnapshot>()
         where TPersistence : IEntityPersistence<TEntity, TId, TSnapshot>
         where TEntity : class

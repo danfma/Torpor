@@ -52,9 +52,26 @@ internal sealed class SchemaComparer
             comparer.CompareTable(table);
         }
 
+        // A type switch, not a member of the enum columns: Torpor.Sql.Enums stays unaware of the
+        // schema comparison, which depends on it.
         foreach (var column in enumColumns)
         {
-            column.CompareWith(comparer);
+            switch (column)
+            {
+                case NativeEnumColumn native:
+                    comparer.CompareNativeEnum(native);
+                    break;
+                case TextEnumColumn text:
+                    comparer.CompareCheck(text, text.ConstraintName, text.Labels, null);
+                    break;
+                case NumericEnumColumn numeric:
+                    comparer.CompareCheck(numeric, numeric.ConstraintName, null, numeric.Values);
+                    break;
+                case FlagsEnumColumn flags:
+                    // By presence only: the mask cannot be read back from the normalized definition.
+                    comparer.CompareCheck(flags, flags.ConstraintName, null, null);
+                    break;
+            }
         }
 
         return
@@ -68,7 +85,7 @@ internal sealed class SchemaComparer
 
     /// <summary>Compares the native enum type of a column: it exists and has exactly the mapping's labels. Each type once.</summary>
     /// <param name="column">The enum column.</param>
-    internal void CompareNativeEnum(NativeEnumColumn column)
+    private void CompareNativeEnum(NativeEnumColumn column)
     {
         if (!_expected.TryGetValue(column.Table, out var table) || !_typesCompared.Add(column.Type))
         {
@@ -106,7 +123,7 @@ internal sealed class SchemaComparer
     /// <param name="constraint">The constraint name ADR-0021 gives it.</param>
     /// <param name="labels">The labels it must list, for a text enum; otherwise null.</param>
     /// <param name="values">The values it must list, for a numeric enum; otherwise null.</param>
-    internal void CompareCheck(
+    private void CompareCheck(
         EnumColumnDefinition column,
         string constraint,
         IReadOnlyList<string>? labels,
@@ -116,6 +133,7 @@ internal sealed class SchemaComparer
         if (
             !_expected.TryGetValue(column.Table, out var table)
             || _schema.Find(column.Table) is not [var first, ..]
+            || !first.IsTable
             || !_checksCompared.Add((column.Table, constraint))
         )
         {

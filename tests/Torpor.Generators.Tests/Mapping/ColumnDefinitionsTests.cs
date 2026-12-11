@@ -27,6 +27,21 @@ public sealed class ColumnDefinitionsTests
 
         public enum Mood { Calm, Loud }
 
+        public readonly record struct InvoiceId(Guid Value);
+
+        public readonly record struct Span(int Low, int? High);
+
+        public sealed class Supplier
+        {
+            private Guid _id;
+        }
+
+        public sealed class Invoice
+        {
+            private InvoiceId _id;
+            private int _version;
+        }
+
         public sealed class Ledger
         {
             private Guid _id;
@@ -42,6 +57,9 @@ public sealed class ColumnDefinitionsTests
             private Mood? _backup;
             private Guid? _optional;
             private byte[] _blob = [];
+            private Guid? _parentId;
+            private InvoiceId? _invoiceId;
+            private Span _span;
         }
         """;
 
@@ -57,6 +75,32 @@ public sealed class ColumnDefinitionsTests
             public static string ToProvider(Guid value) => value.ToString();
 
             public static Guid FromProvider(string value) => Guid.Parse(value);
+        }
+
+        public sealed class InvoiceIdConverter : Torpor.Conversion.IValueConverter<InvoiceId, Guid>
+        {
+            public static Guid ToProvider(InvoiceId value) => value.Value;
+
+            public static InvoiceId FromProvider(Guid value) => new(value);
+        }
+
+        public sealed class SupplierMapping : ClassMapping<Supplier>
+        {
+            public SupplierMapping()
+            {
+                Table("suppliers");
+                Id<Guid>("_id");
+            }
+        }
+
+        public sealed class InvoiceMapping : ClassMapping<Invoice>
+        {
+            public InvoiceMapping()
+            {
+                Table("invoices");
+                Id<InvoiceId>("_id").ConvertedBy<InvoiceIdConverter, Guid>();
+                Version<int>("_version");
+            }
         }
 
         public sealed class LedgerMapping : ClassMapping<Ledger>
@@ -78,6 +122,13 @@ public sealed class ColumnDefinitionsTests
                 Field<Mood?>("_backup").AsNativeEnum("billing.mood");
                 Field<Guid?>("_optional").ConvertedBy<GuidConverter, Guid, string>();
                 Field<byte[]>("_blob");
+                ManyToOne<Supplier?, Guid>("_parentId").KeyOnly().Column("parent_id");
+                ManyToOne<Invoice?, InvoiceId>("_invoiceId").KeyOnly().Column("invoice_id");
+                Component<Span>("_span", span =>
+                {
+                    span.Property(s => s.Low);
+                    span.Property(s => s.High);
+                });
             }
         }
         """;
@@ -107,11 +158,27 @@ public sealed class ColumnDefinitionsTests
             "(\"backup\", typeof(string), true, \"billing.mood\")",
             "(\"optional\", typeof(string), true)",
             "(\"blob\", typeof(byte[]), false)",
+            "(\"parent_id\", typeof(global::System.Guid), true)",
+            "(\"invoice_id\", typeof(global::System.Guid), true)",
+            "(\"span_low\", typeof(int), false)",
+            "(\"span_high\", typeof(int), true)",
         ];
 
         await Assert
             .That(string.Join("\n", DefinitionsOf(run)))
             .IsEqualTo(string.Join("\n", expected));
+    }
+
+    [Test]
+    public async Task ACounterVersionAndAConvertedIdentifierAreDescribedByTheirProviderTypes()
+    {
+        var (run, _) = GeneratorHarness.Run(Domain, Mapping);
+
+        await Assert
+            .That(string.Join("\n", DefinitionsOf(run, "InvoiceMapping.g.cs")))
+            .IsEqualTo(
+                "(\"id\", typeof(global::System.Guid), false)\n(\"version\", typeof(int), false)"
+            );
     }
 
     [Test]
@@ -127,13 +194,16 @@ public sealed class ColumnDefinitionsTests
     }
 
     /// <summary>The argument lists of the generated definitions, in order.</summary>
-    private static string[] DefinitionsOf(GeneratorDriverRunResult run)
+    private static string[] DefinitionsOf(
+        GeneratorDriverRunResult run,
+        string file = "LedgerMapping.g.cs"
+    )
     {
         const string prefix = "new global::Torpor.Sql.ColumnDefinition(";
 
         return
         [
-            .. PersistenceOf(run)
+            .. PersistenceOf(run, file)
                 .Split('\n')
                 .Select(line => line.Trim())
                 .Where(line => line.StartsWith(prefix, StringComparison.Ordinal))
@@ -142,10 +212,13 @@ public sealed class ColumnDefinitionsTests
         ];
     }
 
-    private static string PersistenceOf(GeneratorDriverRunResult run) =>
+    private static string PersistenceOf(
+        GeneratorDriverRunResult run,
+        string file = "LedgerMapping.g.cs"
+    ) =>
         run
             .GeneratedTrees.Single(tree =>
-                tree.FilePath.EndsWith("LedgerMapping.g.cs", StringComparison.Ordinal)
+                tree.FilePath.EndsWith("." + file, StringComparison.Ordinal)
             )
             .ToString();
 }

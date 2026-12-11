@@ -30,6 +30,7 @@ public sealed class InstrumentMapping : ClassMapping<Instrument>
         Field<Torpor.Testing.Publishing.Documents.Canvas?>("_spec")
             .AsJsonb(DocumentsJsonContext.Default.Canvas);
         ManyToOne<Maker?, Guid>("_makerId").KeyOnly().Column("maker_id");
+        Field<string[]>("_tags");
     }
 }
 

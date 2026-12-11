@@ -1,5 +1,4 @@
 using System;
-using Torpor.Sql.Schema;
 using Torpor.Sql.Syntax;
 
 namespace Torpor.Sql.Enums;
@@ -46,8 +45,4 @@ public sealed class FlagsEnumColumn : EnumColumnDefinition
 
     internal override void AddTo(EnumDdlPlan plan) =>
         plan.AddConstraint(Table, ConstraintName, FlagsEnumCheck.Of(Column, Mask));
-
-    /// <summary>By presence only: the mask cannot be read back from the normalized definition (ADR-0029, Decision 2).</summary>
-    internal override void CompareWith(SchemaComparer comparer) =>
-        comparer.CompareCheck(this, ConstraintName, null, null);
 }

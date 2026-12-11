@@ -23,6 +23,12 @@ public sealed class TorporOptions
     /// AddTorpor: startup cannot know which routes to validate, so validate each one with
     /// <c>ValidateSchemaAsync(tenant)</c>.
     /// </summary>
+    /// <remarks>
+    /// The check runs in the <c>StartingAsync</c> of a lifecycle service, before any hosted
+    /// service's <c>StartAsync</c>: the schema must be migrated before the host starts, outside it
+    /// or in an <c>IHostedLifecycleService.StartingAsync</c> registered before AddTorpor. An
+    /// application that migrates in an ordinary hosted service fails startup with this option on.
+    /// </remarks>
     public bool ValidateSchemaOnStart { get; set; }
 
     /// <summary>

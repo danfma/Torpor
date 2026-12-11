@@ -79,6 +79,7 @@ public sealed class SessionFactory
     /// would need. It opens one connection from <see cref="Provider"/>, reads the catalog, and
     /// sends nothing else; building the factory never does this.
     /// </summary>
+    /// <remarks>Every failure, a refusal included, faults the returned task; none is thrown before it.</remarks>
     /// <param name="cancellationToken">Cancels the catalog reads.</param>
     /// <returns>A task that completes when the database matches.</returns>
     /// <exception cref="SchemaValidationException">
@@ -90,8 +91,9 @@ public sealed class SessionFactory
     /// tenant to its own database (<see cref="TenantIsolation.Database"/>): validate each route
     /// with <see cref="ValidateSchemaAsync(TenantIdentifier, CancellationToken)"/> instead.
     /// </exception>
-    public Task ValidateSchemaAsync(CancellationToken cancellationToken = default) =>
-        ValidateSchemaAsync(_opening.SchemaProvider(), cancellationToken);
+    public async Task ValidateSchemaAsync(CancellationToken cancellationToken = default) =>
+        await ValidateSchemaAsync(_opening.SchemaProvider(), cancellationToken)
+            .ConfigureAwait(false);
 
     /// <summary>
     /// Compares the factory's mappings with the database or schema a tenant's route reaches
@@ -108,10 +110,12 @@ public sealed class SessionFactory
     /// The factory does not route tenants, the tenant has no route or an incompatible one, or the
     /// route's provider has no <see cref="DatabaseProvider.SchemaReader"/>.
     /// </exception>
-    public Task ValidateSchemaAsync(
+    public async Task ValidateSchemaAsync(
         TenantIdentifier tenant,
         CancellationToken cancellationToken = default
-    ) => ValidateSchemaAsync(_opening.SchemaProvider(tenant), cancellationToken);
+    ) =>
+        await ValidateSchemaAsync(_opening.SchemaProvider(tenant), cancellationToken)
+            .ConfigureAwait(false);
 
     private async Task ValidateSchemaAsync(
         DatabaseProvider provider,

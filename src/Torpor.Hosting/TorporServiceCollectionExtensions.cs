@@ -101,7 +101,8 @@ public static class TorporServiceCollectionExtensions
 
         if (validateSchemaOnStart && tenantIsolation.RoutesTenants)
         {
-            throw new InvalidOperationException(
+            // ArgumentException, as HostedTenantIsolation.From refuses the neighbouring conflict.
+            throw new ArgumentException(
                 "TorporOptions.ValidateSchemaOnStart validates one database, but database routing sends each tenant to its own: validate each route with SessionFactory.ValidateSchemaAsync(tenant) instead."
             );
         }

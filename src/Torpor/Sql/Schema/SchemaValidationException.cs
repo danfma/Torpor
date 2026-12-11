@@ -10,10 +10,10 @@ namespace Torpor.Sql.Schema;
 /// </summary>
 public sealed class SchemaValidationException : Exception
 {
-    /// <summary>Initializes the exception with the mismatches found.</summary>
+    /// <summary>Initializes the exception with the mismatches found; only the comparison creates one.</summary>
     /// <param name="mismatches">Every mismatch; at least one.</param>
     /// <exception cref="ArgumentException"><paramref name="mismatches"/> is empty.</exception>
-    public SchemaValidationException(IReadOnlyList<SchemaMismatch> mismatches)
+    internal SchemaValidationException(IReadOnlyList<SchemaMismatch> mismatches)
         : base(MessageOf(mismatches)) => Mismatches = [.. mismatches];
 
     /// <summary>Gets every mismatch found, ordered by table, then column.</summary>

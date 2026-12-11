@@ -32,6 +32,8 @@ public sealed class PostgreSqlTypesTests
     [Arguments(typeof(TimeSpan), "interval")]
     [Arguments(typeof(byte[]), "bytea")]
     [Arguments(typeof(uint), "xid")]
+    [Arguments(typeof(uint), "oid")]
+    [Arguments(typeof(uint), "cid")]
     public async Task AProviderTypeIsHeldByItsTypes(Type provider, string type) =>
         await Assert.That(Reader.Stores(Definition(provider), Column(type))).IsTrue();
 
