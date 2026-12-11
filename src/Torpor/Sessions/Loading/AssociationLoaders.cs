@@ -89,6 +89,32 @@ public sealed class AssociationLoaders : ICollectionLoaders
     internal FetchedAssociation Fetch<TChild>(int index)
         where TChild : class => CollectionOf<TChild>(index).Fetch();
 
+    /// <summary>Moves the batch marks of the collection loaders after the owners' entry table compacted (ADR-0031, Decision 6).</summary>
+    /// <param name="map">For each former entry index, the new one, or <c>-1</c> for a forgotten entry.</param>
+    /// <param name="count">The number of entries after the compaction.</param>
+    internal void RemapMarks(int[] map, int count)
+    {
+        foreach (var collection in _collections)
+        {
+            if (collection is IBatchMark mark)
+            {
+                mark.Remap(map, count);
+            }
+        }
+    }
+
+    /// <summary>Moves the batch marks of the collection loaders back to the first entry, after the session cleared.</summary>
+    internal void ResetMarks()
+    {
+        foreach (var collection in _collections)
+        {
+            if (collection is IBatchMark mark)
+            {
+                mark.Reset();
+            }
+        }
+    }
+
     bool ICollectionLoaders.Holds(int index, object loader) =>
         (uint)index < (uint)_collections.Length && ReferenceEquals(_collections[index], loader);
 

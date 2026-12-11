@@ -32,6 +32,9 @@ internal struct OpenReaderGuard
         _executing = true;
     }
 
+    /// <summary>Gets whether a statement is executing, for what may run only between statements (ADR-0031, Decision 6).</summary>
+    public readonly bool IsExecuting => _executing;
+
     /// <summary>Records that the executing statement ended: its reader closed, or it failed.</summary>
     public void Exit() => _executing = false;
 

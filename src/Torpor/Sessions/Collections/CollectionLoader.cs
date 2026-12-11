@@ -71,6 +71,15 @@ public abstract class CollectionLoader<TChild>
     /// <param name="owner">The entity that owns the collection.</param>
     internal abstract void ThrowIfDisconnected(object owner);
 
+    /// <summary>
+    /// Creates the <see cref="LazyInitializationException"/> of a collection whose owner was evicted
+    /// or whose session was cleared (ADR-0031, Decision 2, item 3).
+    /// </summary>
+    /// <param name="owner">The entity that owns the collection.</param>
+    /// <returns>The exception, naming the owner by its key where the loader can bind it.</returns>
+    internal virtual LazyInitializationException Evicted(object owner) =>
+        LazyInitializationException.Evicted(typeof(TChild), Collection, owner, OwnerType);
+
     /// <summary>Loads the members of the owner's collection, minus those the session deleted.</summary>
     /// <param name="owner">The entity that owns the collection.</param>
     /// <returns>

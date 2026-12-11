@@ -475,8 +475,9 @@ public interface ISession : IDisposable, IAsyncDisposable
     /// <para>
     /// Its collections are detached: an uninitialized one throws
     /// <see cref="LazyInitializationException"/> when read; an initialized one keeps its members.
-    /// The members in memory of a collection mapped with <see cref="Mapping.Cascade.All"/> are
-    /// evicted with it, recursively; an uninitialized collection is not loaded for that. References
+    /// The members in memory of a collection mapped with <see cref="Mapping.Cascade.All"/>, and the
+    /// members it was read with that were removed from it since, are evicted with it, recursively;
+    /// an uninitialized collection is not loaded for that. References
     /// are neither cascaded nor changed.
     /// </para>
     /// <para>

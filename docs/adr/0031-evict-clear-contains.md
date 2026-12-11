@@ -80,7 +80,10 @@ Otherwise:
    so a collection whose cascade includes **both `Persist` and `Remove`** (`Cascade.All`, with or
    without `DeleteOrphans`; therefore every key-owning collection, ADR-0019 Decision 4) evicts its
    members **that are in memory**: the members of an initialized bag, or the additions queued on an
-   uninitialized one. An uninitialized collection is **not loaded** to find more members, as in
+   uninitialized one, and the members the bag was read with that were removed from it since (its
+   orphans, kept in the bag's snapshot; amended after review: a pending orphan delete is a change
+   of the evicted aggregate, and its link to the evicted owner would refuse the owner read again).
+   An uninitialized collection is **not loaded** to find more members, as in
    NHibernate (it cascades over loaded elements only). Members the session does not track are
    skipped. The cascade recurses through the members' own collections. A collection with any
    other cascade leaves its members tracked: they are entities of their own.
@@ -95,8 +98,8 @@ Otherwise:
    a member does not change the membership of its owner's collection, so it makes no guard due
    either. The evicted entry's flag is cleared with the rest.
 7. **Owner links (ADR-0019).** The evicted entry's link is cleared. A key-owned child that stays
-   tracked while its owner is evicted (a child loaded by a query, or removed from the bag before
-   the `Evict`; children in the bag are evicted by item 4) keeps its link to the evicted owner,
+   tracked while its owner is evicted (a child loaded by a query; children in the bag, and
+   orphans removed from it, are evicted by item 4) keeps its link to the evicted owner,
    because its row still belongs to that owner: moving it to another owner is refused as before.
    That link keeps the evicted owner reachable until the child is evicted too, or `Clear` runs.
 8. **Batched lazy loading (ADR-0017).** An evicted entry is skipped by the candidate scan like a
@@ -227,6 +230,15 @@ clearing between pages, keeps the map and the flush scan at the size of one page
 4. **No re-attach.** `Update`/`Merge`/lock-to-attach would let an evicted or detached instance
    return to a session; each needs its own ADR.
 5. **`SessionContext` does not forward the three**; it forwards only flush and transactions today.
+6. **A cascade along one flag only is not retracted.** Evicting an owner whose delete cascaded
+   along a `Remove`-only collection leaves those children marked for deletion, and evicting an
+   added owner leaves the members a `Persist`-only collection queued for insert (whose foreign key
+   then names a row that is not written). Retracting them needs the cascade to know which pending
+   change came from which owner; the alternative is to cascade the evict along `Persist` or
+   `Remove` when the owner's own pending change took that path.
+7. **`Lock` binding window.** `Lock`/`LockAsync` bind their parameters (converters) before the
+   statement guard is entered; a converter that evicts the entity being locked there is not
+   refused. Closing it means entering the guard before binding.
 
 ## Tests
 

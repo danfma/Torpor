@@ -51,6 +51,11 @@ internal sealed class Session
 
     private FlushPolicy _flushPolicy = AutoFlushPolicy.Instance;
     private CollectionCascadePass? _cascade;
+
+    // From a flush's cascade pass to the end of its writes, through IsDirty's inspection and through
+    // the accept of a flush: the walks that hold entry indices, which Evict, Clear and Contains must
+    // not run inside (ADR-0031). A depth, because an IsDirty or an automatic flush can nest.
+    private int _walkingEntries;
     private CollectionChildrenReader? _children;
     private ReferenceTargetsReader? _targets;
     private IUserTransaction? _transaction;
@@ -379,19 +384,28 @@ internal sealed class Session
             return true;
         }
 
-        if (_trackers.NeedsCascadePass)
+        _walkingEntries++;
+
+        try
         {
-            var inspection = new CollectionWriteInspection(_trackers);
-
-            _trackers.CascadeCollections(inspection);
-
-            if (inspection.HasWrites)
+            if (_trackers.NeedsCascadePass)
             {
-                return true;
-            }
-        }
+                var inspection = new CollectionWriteInspection(_trackers);
 
-        return _trackers.RefusesOwnership();
+                _trackers.CascadeCollections(inspection);
+
+                if (inspection.HasWrites)
+                {
+                    return true;
+                }
+            }
+
+            return _trackers.RefusesOwnership();
+        }
+        finally
+        {
+            _walkingEntries--;
+        }
     }
 
     public void Add<TEntity>(TEntity entity)
@@ -422,12 +436,70 @@ internal sealed class Session
     }
 
     public bool Contains<TEntity>(TEntity entity)
-        where TEntity : class => throw new NotImplementedException();
+        where TEntity : class
+    {
+        ThrowIfUnusable();
+        ArgumentNullException.ThrowIfNull(entity);
+        ThrowIfWalkingEntries();
+
+        if (_trackers.ExistingFor<TEntity>() is { } tracker)
+        {
+            return tracker.Contains(entity);
+        }
+
+        ThrowIfUnmapped<TEntity>();
+
+        return false;
+    }
 
     public void Evict<TEntity>(TEntity entity)
-        where TEntity : class => throw new NotImplementedException();
+        where TEntity : class
+    {
+        ThrowIfUnusable();
+        ArgumentNullException.ThrowIfNull(entity);
+        ThrowIfWalkingEntries();
+        _connection.Guard.ThrowIfReading();
 
-    public void Clear() => throw new NotImplementedException();
+        if (_trackers.ExistingFor<TEntity>() is not { } tracker)
+        {
+            ThrowIfUnmapped<TEntity>();
+
+            return;
+        }
+
+        tracker.Evict(entity, new EntityEviction(_trackers, cascadesMembers: true));
+        _cascade?.ForgetDetached();
+        _trackers.CompactSparse();
+    }
+
+    public void Clear()
+    {
+        ThrowIfUnusable();
+        ThrowIfWalkingEntries();
+        _connection.Guard.ThrowIfReading();
+
+        _trackers.Clear();
+        _cascade?.Clear();
+    }
+
+    /// <summary>
+    /// Refuses <c>Evict</c>, <c>Clear</c> and <c>Contains</c> while a flush or <c>IsDirty</c> walks
+    /// the entries by index, and until an automatic flush's writes are accepted or rejected
+    /// (ADR-0031, Decision 5).
+    /// </summary>
+    private void ThrowIfWalkingEntries()
+    {
+        if (_walkingEntries > 0 || _trackers.IsWriting)
+        {
+            throw new InvalidOperationException(
+                "The session is flushing or checking whether it is dirty: Evict, Clear and Contains cannot run until it returns. Call them before or after the flush, not from code the flush calls."
+            );
+        }
+    }
+
+    /// <summary>Refuses a type the session has no tracker for when it is not mapped, as <c>Add</c> does.</summary>
+    private void ThrowIfUnmapped<TEntity>()
+        where TEntity : class => _catalog.ShapeOf<TEntity>();
 
     public void Flush()
     {
@@ -896,52 +968,63 @@ internal sealed class Session
     /// <returns>Whether there was anything to write.</returns>
     private bool WriteAll(bool intoImplicitTransaction)
     {
-        _trackers.BeginFlush();
-        CascadeCollections();
-
-        // The flush is a statement too (ADR-0006, Decision 11): a converter that calls back into
-        // the session while a write binds is refused, so it cannot end the writes' transaction.
-        _connection.Guard.Enter();
-
-        var writes = _trackers.PendingWritesAfterCascade(GuardsDue);
+        _walkingEntries++;
 
         try
         {
-            _trackers.VerifyOwnership();
+            _trackers.BeginFlush();
+            CascadeCollections();
 
-            var first = writes.Next();
+            // The flush is a statement too (ADR-0006, Decision 11): a converter that calls back into
+            // the session while a write binds is refused, so it cannot end the writes' transaction.
+            _connection.Guard.Enter();
 
-            if (!first.Exists)
+            var writes = _trackers.PendingWritesAfterCascade(GuardsDue);
+
+            try
             {
-                _cascade?.Accepted();
+                _trackers.VerifyOwnership();
 
-                return false;
+                var first = writes.Next();
+
+                if (!first.Exists)
+                {
+                    _cascade?.Accepted();
+
+                    return false;
+                }
+
+                if (intoImplicitTransaction)
+                {
+                    _implicitTransaction.EnsureStarted();
+                }
+
+                var execution = _writeExecutions.For(
+                    ProfileOf(writes, first, intoImplicitTransaction)
+                );
+
+                _connection.BeginFlush();
+                execution.Execute(this, ref writes, first);
+                EndFlushObservation(failure: null);
+
+                return true;
             }
-
-            if (intoImplicitTransaction)
+            catch (Exception failure)
             {
-                _implicitTransaction.EnsureStarted();
+                EndFlushObservation(failure);
+                FailFlush();
+                _implicitTransaction.TryRollback();
+
+                throw;
             }
-
-            var execution = _writeExecutions.For(ProfileOf(writes, first, intoImplicitTransaction));
-
-            _connection.BeginFlush();
-            execution.Execute(this, ref writes, first);
-            EndFlushObservation(failure: null);
-
-            return true;
-        }
-        catch (Exception failure)
-        {
-            EndFlushObservation(failure);
-            FailFlush();
-            _implicitTransaction.TryRollback();
-
-            throw;
+            finally
+            {
+                _connection.Guard.Exit();
+            }
         }
         finally
         {
-            _connection.Guard.Exit();
+            _walkingEntries--;
         }
     }
 
@@ -951,56 +1034,67 @@ internal sealed class Session
         CancellationToken cancellationToken
     )
     {
-        _trackers.BeginFlush();
-        await CascadeCollectionsAsync(cancellationToken).ConfigureAwait(false);
-
-        _connection.Guard.Enter();
-
-        var writes = _trackers.PendingWritesAfterCascade(GuardsDue);
+        _walkingEntries++;
 
         try
         {
-            _trackers.VerifyOwnership();
+            _trackers.BeginFlush();
+            await CascadeCollectionsAsync(cancellationToken).ConfigureAwait(false);
 
-            var first = writes.Next();
+            _connection.Guard.Enter();
 
-            if (!first.Exists)
+            var writes = _trackers.PendingWritesAfterCascade(GuardsDue);
+
+            try
             {
-                _cascade?.Accepted();
+                _trackers.VerifyOwnership();
 
-                return false;
-            }
+                var first = writes.Next();
 
-            if (intoImplicitTransaction)
-            {
-                await _implicitTransaction
-                    .EnsureStartedAsync(cancellationToken)
+                if (!first.Exists)
+                {
+                    _cascade?.Accepted();
+
+                    return false;
+                }
+
+                if (intoImplicitTransaction)
+                {
+                    await _implicitTransaction
+                        .EnsureStartedAsync(cancellationToken)
+                        .ConfigureAwait(false);
+                }
+
+                var execution = _writeExecutions.For(
+                    ProfileOf(writes, first, intoImplicitTransaction)
+                );
+
+                _connection.BeginFlush();
+
+                await execution
+                    .ExecuteAsync(this, writes, first, cancellationToken)
                     .ConfigureAwait(false);
+
+                EndFlushObservation(failure: null);
+
+                return true;
             }
+            catch (Exception failure)
+            {
+                EndFlushObservation(failure);
+                FailFlush();
+                await _implicitTransaction.TryRollbackAsync().ConfigureAwait(false);
 
-            var execution = _writeExecutions.For(ProfileOf(writes, first, intoImplicitTransaction));
-
-            _connection.BeginFlush();
-
-            await execution
-                .ExecuteAsync(this, writes, first, cancellationToken)
-                .ConfigureAwait(false);
-
-            EndFlushObservation(failure: null);
-
-            return true;
-        }
-        catch (Exception failure)
-        {
-            EndFlushObservation(failure);
-            FailFlush();
-            await _implicitTransaction.TryRollbackAsync().ConfigureAwait(false);
-
-            throw;
+                throw;
+            }
+            finally
+            {
+                _connection.Guard.Exit();
+            }
         }
         finally
         {
-            _connection.Guard.Exit();
+            _walkingEntries--;
         }
     }
 
@@ -1067,8 +1161,25 @@ internal sealed class Session
     /// <summary>Settles the trackers' entries and the collections the cascade pass touched after a successful flush.</summary>
     private void AcceptWrites()
     {
-        _trackers.AcceptWrites();
-        _cascade?.Accepted();
+        // Accepting hands the domain's own lists to the bags, so it is a walk of the entries too.
+        _walkingEntries++;
+
+        try
+        {
+            _trackers.AcceptWrites();
+            _cascade?.Accepted();
+        }
+        finally
+        {
+            _walkingEntries--;
+        }
+
+        // A flushed delete leaves a forgotten slot too (ADR-0031, Decision 6); a statement that
+        // still executes may hold indices, so the next accepted flush or Evict compacts instead.
+        if (!_connection.Guard.IsExecuting)
+        {
+            _trackers.CompactSparse();
+        }
     }
 
     List<TChild> ICollectionSource.ReadChildren<TChild>(
