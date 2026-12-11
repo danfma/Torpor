@@ -25,8 +25,8 @@ public sealed class SharedOwnerKeyCheckTests
         var sink = new ParameterSink(new InertParameters(), check.Start(binder));
 
         BindInsert(check, sink, child: Tenant, owner: Tenant);
-        check.Verify("the link");
 
+        await Assert.That(check.Matches).IsTrue();
         await Assert
             .That(string.Join(" | ", binder.Calls))
             .IsEqualTo($"Add<Guid>({Tenant}) | Add<String>(tutor) | Add<Int32>(7)");
@@ -40,11 +40,11 @@ public sealed class SharedOwnerKeyCheckTests
 
         BindInsert(check, sink, child: Tenant, owner: Other);
 
+        await Assert.That(check.Matches).IsFalse();
         await Assert
-            .That(() => check.Verify("the link"))
-            .ThrowsExactly<InvalidOperationException>()
-            .WithMessageContaining("'tenant_id'")
-            .And.WithMessageContaining("Group._links");
+            .That(check.Refusal("the link").Message)
+            .Contains("'tenant_id'")
+            .And.Contains("Group._links");
     }
 
     [Test]
@@ -59,7 +59,39 @@ public sealed class SharedOwnerKeyCheckTests
         check.Start(binder);
         BindInsert(check, sink, child: Other, owner: Other);
 
-        await Assert.That(() => check.Verify("the link")).ThrowsNothing();
+        await Assert.That(check.Matches).IsTrue();
+    }
+
+    [Test]
+    public async Task AGeneratedVersionBeforeTheSharedColumnIsNotAParameterOfTheInsert()
+    {
+        var shape = EntityShape
+            .Create(
+                TableName.From("links"),
+                ["xmin", "tenant_id", "role"],
+                ["tenant_id"],
+                "xmin",
+                null,
+                null,
+                versionGenerated: true
+            )
+            .WithOwnerKey("group_id");
+        var check = new SharedOwnerKeyCheck(
+            new OwnerKeyEdge(
+                KeyColumns.Of("tenant_id", "group_id"),
+                "Group",
+                "_links",
+                shape,
+                [1, -1]
+            )
+        );
+        var binder = new RecordingBinder();
+        var sink = new ParameterSink(new InertParameters(), check.Start(binder));
+
+        BindInsert(check, sink, child: Tenant, owner: Other);
+
+        await Assert.That(check.Matches).IsFalse();
+        await Assert.That(check.Refusal("the link").Message).Contains($"'{Tenant}'");
     }
 
     private static void BindInsert(

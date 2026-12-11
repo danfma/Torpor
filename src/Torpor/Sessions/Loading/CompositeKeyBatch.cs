@@ -113,8 +113,7 @@ internal sealed class CompositeKeyBatch(int width) : KeyBatch
         }
     }
 
-    /// <summary>Drops the values the key being collected appended, so every part keeps one value per collected key.</summary>
-    private InvalidOperationException DropKey(string message)
+    public override void Abandon()
     {
         for (var leaf = 0; leaf < _leaf; leaf++)
         {
@@ -122,6 +121,12 @@ internal sealed class CompositeKeyBatch(int width) : KeyBatch
         }
 
         _leaf = 0;
+    }
+
+    /// <summary>Drops the values the key being collected appended, so every part keeps one value per collected key.</summary>
+    private InvalidOperationException DropKey(string message)
+    {
+        Abandon();
 
         return new InvalidOperationException(message);
     }

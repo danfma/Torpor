@@ -752,7 +752,8 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
         IParameterBinder binder
     )
     {
-        var collector = new KeyCollector(binder);
+        // One value per key column: SelectByKeys reads a composite key through one array per leaf.
+        var collector = new KeyCollector(binder, TPersistence.Shape.KeyOrdinals.Length);
 
         foreach (var key in keys)
         {
@@ -1568,7 +1569,12 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
         TPersistence.BindInsert(entity, checkedSink);
         check.BeginOwnerKey();
         BindOwnerKey(index, edge, checkedSink);
-        check.Verify($"'{typeof(TEntity).Name}' with identifier '{_entries.IdAt(index)}'");
+        if (!check.Matches)
+        {
+            throw check.Refusal(
+                $"'{typeof(TEntity).Name}' with identifier '{_entries.IdAt(index)}'"
+            );
+        }
     }
 
     /// <summary>Appends the owner's key to the insert of a key-owning collection's child (ADR-0019), after every mapped column.</summary>

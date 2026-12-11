@@ -28,6 +28,9 @@ internal abstract class KeyBatch
     /// <exception cref="InvalidOperationException">The key bound fewer values than it has columns, or repeats a key of the batch; it is dropped.</exception>
     public abstract void EndKey();
 
+    /// <summary>Drops the key being collected, whose binding failed outside the batch (a NULL, a database-typed value).</summary>
+    public abstract void Abandon();
+
     /// <summary>Appends the keys as array parameters, one per key column, in key order.</summary>
     public abstract void Bind(IParameterBinder binder, DbParameterCollection parameters);
 

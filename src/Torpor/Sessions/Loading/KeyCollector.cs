@@ -80,11 +80,23 @@ internal sealed class KeyCollector : IParameterBinder
 
     /// <inheritdoc />
     public void Add<T>(DbParameterCollection parameters, T value)
-        where T : notnull => (_batch ??= new KeyBatch<T>()).Add(value);
+        where T : notnull
+    {
+        // The typed single-column batch takes the value directly; a composite one, or the first
+        // value, goes through the strategy.
+        if (_batch is KeyBatch<T> typed)
+        {
+            typed.AddValue(value);
+
+            return;
+        }
+
+        (_batch ??= new KeyBatch<T>()).Add(value);
+    }
 
     /// <inheritdoc />
     public void AddNull<T>(DbParameterCollection parameters)
-        where T : notnull => throw MissingValue();
+        where T : notnull => throw Abandon(MissingValue());
 
     /// <inheritdoc />
     public void AddArray<T>(DbParameterCollection parameters, T[] values)
@@ -96,11 +108,19 @@ internal sealed class KeyCollector : IParameterBinder
         DbParameterCollection parameters,
         string value,
         string databaseType
-    ) => throw DatabaseTyped();
+    ) => throw Abandon(DatabaseTyped());
 
     /// <inheritdoc />
     public void AddNullWithDatabaseType(DbParameterCollection parameters, string databaseType) =>
-        throw DatabaseTyped();
+        throw Abandon(DatabaseTyped());
+
+    /// <summary>Drops the key being collected before its refusal is thrown, so the batch keeps whole keys only.</summary>
+    private InvalidOperationException Abandon(InvalidOperationException refusal)
+    {
+        _batch?.Abandon();
+
+        return refusal;
+    }
 
     /// <summary>The refusal of a key that does not bind exactly one value in each of its columns.</summary>
     internal static InvalidOperationException MissingValue() =>

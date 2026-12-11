@@ -1,4 +1,5 @@
 using Torpor.Sql;
+using Torpor.Sql.Syntax;
 
 namespace Torpor.Sessions.Associations;
 
@@ -22,4 +23,17 @@ internal sealed record OwnerKeyEdge(
     string Collection,
     EntityShape Shape,
     int[]? SharedOrdinals = null
-);
+)
+{
+    /// <summary>
+    /// For each leaf of the owner's key, the parameter of the child's <c>INSERT</c> that writes its
+    /// shared column, or -1 for a leaf the collection writes; <see langword="null"/> as
+    /// <see cref="SharedOrdinals"/>. Computed once per edge.
+    /// </summary>
+    public int[]? SharedInsertParameters { get; } =
+        SharedOrdinals is null
+            ? null
+            : System.Array.ConvertAll(SharedOrdinals, ordinal =>
+                ordinal < 0 ? -1 : EntityStatementSyntax.InsertParameterOf(Shape, ordinal)
+            );
+}

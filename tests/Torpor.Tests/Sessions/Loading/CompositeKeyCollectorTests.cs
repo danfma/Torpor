@@ -187,6 +187,25 @@ public sealed class CompositeKeyCollectorTests
         await Assert.That(binder.Calls[1]).IsEqualTo("AddArray<String>(a,b)");
     }
 
+    [Test]
+    public async Task ANullSecondLeafDropsTheWholeKey()
+    {
+        var binder = new RecordingBinder();
+        var collector = new KeyCollector(binder, width: 2);
+        var sink = collector.Sink();
+
+        sink.Add(Tenant);
+
+        await Assert.That(() => sink.AddNull<string>()).Throws<InvalidOperationException>();
+
+        BindKey(collector, OtherTenant, "b");
+        collector.BindArray(new InertParameters());
+
+        await Assert.That(collector.Count).IsEqualTo(1);
+        await Assert.That(binder.Calls[0]).IsEqualTo($"AddArray<Guid>({OtherTenant})");
+        await Assert.That(binder.Calls[1]).IsEqualTo("AddArray<String>(b)");
+    }
+
     private static void BindKey<TFirst, TSecond>(
         KeyCollector collector,
         TFirst first,

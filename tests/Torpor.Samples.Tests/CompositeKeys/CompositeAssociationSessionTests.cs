@@ -53,6 +53,30 @@ public sealed class CompositeAssociationSessionTests
     }
 
     [Test]
+    public async Task ACriterionOnAnOwnLeafOfACompositeReferenceComparesItsColumn()
+    {
+        var scenario = Scenario();
+
+        await using var session = scenario.Factory.OpenSession();
+
+        scenario.Database.ReturnsRow(SeatRow(SeatId, "A1", "MAT"));
+
+        var seats = session
+            .Query<Seat>()
+            .Where(SeatColumns.ClassGroupId.Eq(GroupId))
+            .Where(SeatColumns.SubjectCode.Eq("MAT"))
+            .List();
+
+        await Assert.That(seats).HasSingleItem();
+        await Assert
+            .That(scenario.Database.Commands[0].Sql)
+            .EndsWith("WHERE \"class_group_id\" = $1 AND \"subject_code\" = $2");
+        await Assert
+            .That(scenario.Database.Commands[0].ParameterText)
+            .IsEqualTo($"Guid:{GroupId} | String:MAT");
+    }
+
+    [Test]
     public async Task ANullOwnColumnMakesTheNullableCompositeReferenceAbsent()
     {
         var scenario = Scenario();

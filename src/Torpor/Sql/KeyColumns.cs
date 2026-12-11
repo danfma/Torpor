@@ -18,7 +18,7 @@ public sealed class KeyColumns : IEquatable<KeyColumns>
     public int Count => _names.Length;
 
     /// <summary>Gets whether the key has more than one column.</summary>
-    public bool IsComposite => _names.Length > 1;
+    internal bool IsComposite => _names.Length > 1;
 
     /// <summary>Gets the column names, in key order.</summary>
     public ReadOnlySpan<string> Names => _names;
@@ -49,11 +49,11 @@ public sealed class KeyColumns : IEquatable<KeyColumns>
     /// <summary>Tells whether the key names a column, by exact name.</summary>
     /// <param name="column">The column name.</param>
     /// <returns><see langword="true"/> when one of the columns has that name.</returns>
-    public bool Contains(string column) => Array.IndexOf(_names, column) >= 0;
+    internal bool Contains(string column) => Array.IndexOf(_names, column) >= 0;
 
     /// <summary>Tells whether every column has a name.</summary>
     /// <returns><see langword="true"/> when no column is empty or blank.</returns>
-    public bool IsComplete() => _names.All(name => !string.IsNullOrWhiteSpace(name));
+    internal bool IsComplete() => _names.All(name => !string.IsNullOrWhiteSpace(name));
 
     /// <inheritdoc />
     public bool Equals(KeyColumns? other) =>

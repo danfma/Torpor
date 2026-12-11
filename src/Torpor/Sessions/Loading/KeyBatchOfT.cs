@@ -32,19 +32,23 @@ internal sealed class KeyBatch<T> : KeyBatch
     {
         if (typeof(TValue) != typeof(T))
         {
-            _valuesOfKey = 0;
+            Abandon();
 
             throw new InvalidOperationException("The keys bind more than one provider type.");
         }
 
+        AddValue(Unsafe.As<TValue, T>(ref value));
+    }
+
+    /// <summary>Appends the value of the key being collected; the collector's typed path, with no generic virtual call.</summary>
+    public void AddValue(T value)
+    {
         if (_valuesOfKey++ > 0)
         {
             return;
         }
 
-        var typed = Unsafe.As<TValue, T>(ref value);
-
-        if (!_slots.TryAdd(typed, _values.Count))
+        if (!_slots.TryAdd(value, _values.Count))
         {
             _valuesOfKey = 0;
 
@@ -53,26 +57,33 @@ internal sealed class KeyBatch<T> : KeyBatch
             );
         }
 
-        _values.Add(typed);
+        _values.Add(value);
     }
 
     public override void EndKey()
     {
         var values = _valuesOfKey;
 
-        _valuesOfKey = 0;
-
         if (values != 1)
         {
-            if (values > 1)
-            {
-                // The key's first value was kept; the key as a whole is refused.
-                _slots.Remove(_values[^1]);
-                _values.RemoveAt(_values.Count - 1);
-            }
+            Abandon();
 
             throw KeyCollector.MissingValue();
         }
+
+        _valuesOfKey = 0;
+    }
+
+    public override void Abandon()
+    {
+        if (_valuesOfKey > 0)
+        {
+            // The key's first value was kept; the key as a whole is dropped.
+            _slots.Remove(_values[^1]);
+            _values.RemoveAt(_values.Count - 1);
+        }
+
+        _valuesOfKey = 0;
     }
 
     public override void Bind(IParameterBinder binder, DbParameterCollection parameters) =>

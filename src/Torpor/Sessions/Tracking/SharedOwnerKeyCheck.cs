@@ -23,7 +23,6 @@ namespace Torpor.Sessions.Tracking;
 internal sealed class SharedOwnerKeyCheck : IParameterBinder
 {
     private readonly OwnerKeyEdge _edge;
-    private readonly int[] _sharedOrdinals;
     private readonly int[] _positions;
     private readonly KeptValue?[] _kept;
 
@@ -37,15 +36,9 @@ internal sealed class SharedOwnerKeyCheck : IParameterBinder
     public SharedOwnerKeyCheck(OwnerKeyEdge edge)
     {
         _edge = edge;
-        _sharedOrdinals = edge.SharedOrdinals
+        _positions = edge.SharedInsertParameters
             ?? throw new ArgumentException("The edge shares no column.", nameof(edge));
-        _positions = new int[_sharedOrdinals.Length];
-        _kept = new KeptValue?[_sharedOrdinals.Length];
-
-        for (var leaf = 0; leaf < _positions.Length; leaf++)
-        {
-            _positions[leaf] = InsertPosition(edge.Shape, _sharedOrdinals[leaf]);
-        }
+        _kept = new KeptValue?[_positions.Length];
     }
 
     /// <inheritdoc />
@@ -67,20 +60,16 @@ internal sealed class SharedOwnerKeyCheck : IParameterBinder
     /// <summary>Marks the end of the child's columns: the owner's key is bound next, leaf by leaf.</summary>
     public void BeginOwnerKey() => _leaf = 0;
 
-    /// <summary>Refuses the child when a shared leaf of the owner's key differs from the child's column.</summary>
-    /// <param name="child">The child's description, for the message.</param>
-    /// <exception cref="InvalidOperationException">A shared leaf differs.</exception>
-    public void Verify(string child)
-    {
-        if (_mismatch < 0)
-        {
-            return;
-        }
+    /// <summary>Gets whether every shared leaf of the owner's key held the child's value.</summary>
+    public bool Matches => _mismatch < 0;
 
-        throw new InvalidOperationException(
+    /// <summary>The refusal of a child whose shared column holds another value than its owner's key; built only on a mismatch.</summary>
+    /// <param name="child">The child's description, for the message.</param>
+    /// <returns>The exception to throw.</returns>
+    public InvalidOperationException Refusal(string child) =>
+        new(
             $"{child} is in the collection {_edge.Owner}.{_edge.Collection}, whose key is written in the columns {_edge.Columns}, but the child holds {_kept[_mismatch]?.Describe() ?? "NULL"} in its column '{_edge.Columns[_mismatch]}' and its owner's key holds another value there. A column the child shares with its owner's key holds one value (ADR-0026): add the child to an owner of its own key."
         );
-    }
 
     /// <inheritdoc />
     public void Add<T>(DbParameterCollection parameters, T value)
@@ -182,14 +171,8 @@ internal sealed class SharedOwnerKeyCheck : IParameterBinder
     public void AddArray<T>(DbParameterCollection parameters, T[] values)
         where T : notnull => throw new InvalidOperationException("An INSERT binds no array.");
 
-    /// <summary>The parameter position of a column in the child's <c>INSERT</c>: every mapped column but a generated version, in ordinal order.</summary>
-    private static int InsertPosition(EntityShape shape, int ordinal) =>
-        ordinal < 0 ? -1
-        : shape.IsVersionGenerated && shape.VersionOrdinal < ordinal ? ordinal - 1
-        : ordinal;
-
     /// <summary>Moves to the next leaf of the owner's key; whether the collection writes it.</summary>
-    private bool OwnedLeaf() => _sharedOrdinals[_leaf++] < 0;
+    private bool OwnedLeaf() => _positions[_leaf++] < 0;
 
     private void Keep<T>(T value, bool isNull)
         where T : notnull

@@ -295,7 +295,7 @@ internal sealed class CompiledCatalog
             if (candidate.Shape.KeyOrdinals.Length != 1)
             {
                 throw new InvalidOperationException(
-                    $"The reference to '{candidate.EntityName}' of entity '{owner.EntityName}' cannot be loaded: '{candidate.EntityName}' has a composite key, and InitializeAsync and a query's fetch read the targets of several keys with one array parameter. Map the reference as a key-only member and load the target with Get."
+                    $"The reference to '{candidate.EntityName}' of entity '{owner.EntityName}' cannot be loaded: '{candidate.EntityName}' has a composite key, and InitializeAsync and a query's fetch of a reference to a composite key are not built yet. Map the reference as a key-only member and load the target with Get."
                 );
             }
 

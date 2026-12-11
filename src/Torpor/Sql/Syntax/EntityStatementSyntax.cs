@@ -1,5 +1,4 @@
 using System;
-using System.Linq;
 
 namespace Torpor.Sql.Syntax;
 
@@ -259,6 +258,17 @@ internal sealed class EntityStatementSyntax
             ? [.. mapped, .. References(ownerKey)]
             : mapped;
     }
+
+    /// <summary>
+    /// The parameter of the shape's <c>INSERT</c> that writes the column at <paramref name="ordinal"/>,
+    /// as <see cref="Insert"/> lays them out: every mapped column but a generated version, in ordinal
+    /// order, then the owner key.
+    /// </summary>
+    /// <param name="shape">The shape.</param>
+    /// <param name="ordinal">An ordinal of the shape that the insert writes (not a generated version).</param>
+    /// <returns>The zero-based parameter position.</returns>
+    internal static int InsertParameterOf(EntityShape shape, int ordinal) =>
+        shape.IsVersionGenerated && shape.VersionOrdinal < ordinal ? ordinal - 1 : ordinal;
 
     /// <summary>Every column but the generated version, in ordinal order.</summary>
     private ColumnReference[] ColumnsWithoutVersion()
