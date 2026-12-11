@@ -133,6 +133,12 @@ ratio of means (below 1 is faster than Torpor today).
 | NpgsqlBatch | 1 | 2 | 5.70 ms ± 181 µs | 1435.4 KB | 0.27x |
 | NpgsqlAny | 2 | 2 | 5.04 ms ± 209 µs | 1449.6 KB | 0.24x |
 
+> **Note (2026-12-11):** the Torpor rows of case (c) below measure the many-to-one before ADR-0022, when it
+> loaded on first use, one statement per distinct customer. Since #102 a many-to-one is a `Reference<T, TId>`
+> that loads only through `InitializeAsync(orders, OrderAssociations.Customer)`, one `id = ANY($1)` for all
+> the distinct customers (#116). The Torpor case now sends 2 statements in every shape. Compare a newer run
+> with NpgsqlAny, not with these rows or NpgsqlLazy.
+
 **c: list M=10 children, K=1 parents**
 
 | Contender | Round trips | Statements | Mean ± SD | Allocated | vs Torpor |
