@@ -21,7 +21,6 @@ internal sealed class SessionCollectionLoader<TChild> : CollectionLoader<TChild>
     private readonly ICollectionOwnerKey _ownerKey;
     private readonly string _select;
     private readonly string _arraySelect;
-    private readonly ICollectionOwnerKey _ownedKey;
     private readonly KeyColumns _foreignKey;
     private readonly BatchSize _batchSize;
     private readonly CollectionFieldReader _field;
@@ -46,9 +45,6 @@ internal sealed class SessionCollectionLoader<TChild> : CollectionLoader<TChild>
         _arraySelect = support.ArraySelects[index];
         _ownerKey = support.OwnerKey;
         _foreignKey = edge.ForeignKey;
-        _ownedKey = support.OwnedKeys[index] is { } owned
-            ? new PartialOwnerKey(_ownerKey, owned)
-            : _ownerKey;
         _batchSize = edge.BatchSize;
         _field = edge.Field;
         _ownerReference = edge.OwnerReference;
@@ -56,7 +52,7 @@ internal sealed class SessionCollectionLoader<TChild> : CollectionLoader<TChild>
         _ownsKey = edge.OwnsKey;
     }
 
-    internal override ICollectionOwnerKey? OwnedKey => _ownsKey ? _ownedKey : null;
+    internal override ICollectionOwnerKey? OwnedKey => _ownsKey ? _ownerKey : null;
 
     internal override void LinkLoaded(IList<TChild> members, object owner)
     {
@@ -71,7 +67,7 @@ internal sealed class SessionCollectionLoader<TChild> : CollectionLoader<TChild>
 
         foreach (var member in members)
         {
-            if (!links.TryLinkOwner(member, owner, _ownedKey, out var linked))
+            if (!links.TryLinkOwner(member, owner, _ownerKey, out var linked))
             {
                 throw OwnerChangeRefusal.BelongsToAnotherOwner(
                     typeof(TChild).Name,
@@ -80,7 +76,7 @@ internal sealed class SessionCollectionLoader<TChild> : CollectionLoader<TChild>
                     Collection,
                     linked,
                     owner,
-                    _ownedKey
+                    _ownerKey
                 );
             }
         }

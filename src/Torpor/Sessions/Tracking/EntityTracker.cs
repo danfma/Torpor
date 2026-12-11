@@ -626,6 +626,9 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
     private readonly bool _isVersioned = TPersistence.Shape.IsVersioned;
 
     private OwnerLinks _links;
+
+    // Built by the first insert of a child whose owner key shares columns with it (ADR-0026).
+    private SharedOwnerKeyCheck? _sharedKeyCheck;
     private int _ownerLinkWalks;
     private StagedEntities<TEntity, TId, TSnapshot>? _staged;
     private int _pendingWrites;
@@ -1497,8 +1500,7 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
         switch (write.Kind)
         {
             case WriteKind.Insert:
-                TPersistence.BindInsert(entity, sink);
-                BindOwnerKey(write.Index, sink);
+                BindInsert(write.Index, entity, parameters, binder);
 
                 return _statements.Insert;
             case WriteKind.VersionOnly:
@@ -1532,10 +1534,49 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
         }
     }
 
-    /// <summary>Appends the owner's key to the insert of a key-owning collection's child (ADR-0019), after every mapped column.</summary>
-    private void BindOwnerKey(int index, ParameterSink sink)
+    /// <summary>
+    /// Binds the insert of an entity, and appends its owner's key after every mapped column when it is
+    /// the child of a key-owning collection (ADR-0019). A key that shares columns with the child is
+    /// bound through <see cref="SharedOwnerKeyCheck"/>, which refuses a child whose shared column
+    /// holds another value than its owner's key (ADR-0026, Decision 4).
+    /// </summary>
+    private void BindInsert(
+        int index,
+        TEntity entity,
+        DbParameterCollection parameters,
+        IParameterBinder binder
+    )
     {
-        if (_statements.OwnerKey is { } edge && !_links.TryBind(index, sink))
+        if (_statements.OwnerKey is not { } edge)
+        {
+            TPersistence.BindInsert(entity, new ParameterSink(parameters, binder));
+
+            return;
+        }
+
+        if (edge.SharedOrdinals is null)
+        {
+            var sink = new ParameterSink(parameters, binder);
+
+            TPersistence.BindInsert(entity, sink);
+            BindOwnerKey(index, edge, sink);
+
+            return;
+        }
+
+        var check = (_sharedKeyCheck ??= new SharedOwnerKeyCheck(edge)).Start(binder);
+        var checkedSink = new ParameterSink(parameters, check);
+
+        TPersistence.BindInsert(entity, checkedSink);
+        check.BeginOwnerKey();
+        BindOwnerKey(index, edge, checkedSink);
+        check.Verify($"'{typeof(TEntity).Name}' with identifier '{_entries.IdAt(index)}'");
+    }
+
+    /// <summary>Appends the owner's key to the insert of a key-owning collection's child (ADR-0019), after every mapped column.</summary>
+    private void BindOwnerKey(int index, OwnerKeyEdge edge, ParameterSink sink)
+    {
+        if (!_links.TryBind(index, sink))
         {
             throw UnownedChild(index, edge);
         }

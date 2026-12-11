@@ -221,10 +221,7 @@ internal sealed class EntityModel<TEntity, TId, TSnapshot, TPersistence> : Entit
             ? new CollectionSupport(
                 statements.CollectionSelects,
                 statements.CollectionArraySelects,
-                new CollectionOwnerKey<TEntity, TId, TSnapshot, TPersistence, TOwnership>(
-                    ownership
-                ),
-                statements.CollectionOwnedKeys
+                new CollectionOwnerKey<TEntity, TId, TSnapshot, TPersistence, TOwnership>(ownership)
             )
             : null;
 

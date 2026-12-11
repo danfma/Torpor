@@ -74,6 +74,8 @@ public sealed class CompositeAssociationTests
                 "ManyToOneEdge.Reference(typeof(global::Shop.Section), global::Torpor.Sessions.Associations.KeyColumns.Of(\"tenant_id\", \"section_id\"), "
             );
         await Assert.That(source).Contains("SectionIdWritten(entity)");
+        await Assert.That(source).Contains("var key = SectionWrittenKey(entity);");
+        await Assert.That(source).Contains("its column 'tenant_id' is written by");
         await Assert.That(source).DoesNotContain("SectionTenantIdWritten(entity)");
     }
 

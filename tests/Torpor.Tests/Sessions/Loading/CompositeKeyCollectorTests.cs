@@ -125,19 +125,6 @@ public sealed class CompositeKeyCollectorTests
         await Assert.That(() => BindKey(collector, Tenant, 5)).Throws<InvalidOperationException>();
     }
 
-    [Test]
-    public async Task AFilteringSinkDropsTheLeavesTheChildMapsItself()
-    {
-        var binder = new RecordingBinder();
-        var sink = binder.Sink().Keeping([false, true]);
-
-        sink.Add(Tenant);
-        sink.Add("a");
-
-        await Assert.That(binder.Calls).HasSingleItem();
-        await Assert.That(binder.Calls[0]).IsEqualTo("Add<String>(a)");
-    }
-
     private static void BindKey<TFirst, TSecond>(
         KeyCollector collector,
         TFirst first,

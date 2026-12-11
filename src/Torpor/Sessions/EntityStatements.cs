@@ -53,7 +53,6 @@ internal sealed class EntityStatements
         Delete = _renderer.Render(_syntax.Delete());
         CollectionSelects = RenderCollections(collections, array: false);
         CollectionArraySelects = RenderCollections(collections, array: true);
-        CollectionOwnedKeys = OwnedKeysOf(collections);
     }
 
     /// <summary>
@@ -90,13 +89,6 @@ internal sealed class EntityStatements
     /// declaration order: the array is the first parameter, the tenant (if any) the second.
     /// </summary>
     public string[] CollectionArraySelects { get; }
-
-    /// <summary>
-    /// Gets, for each collection edge in declaration order, which leaves of the owner's key the edge
-    /// writes in its children's <c>INSERT</c>, or <see langword="null"/> when it writes every leaf
-    /// (ADR-0026, Decision 4: the child maps the others itself).
-    /// </summary>
-    public bool[]?[] CollectionOwnedKeys { get; }
 
     /// <summary>Gets the <c>UPDATE</c> that sets exactly the changed columns, cached while the cache has room.</summary>
     /// <param name="changes">The changed columns; never empty for an unversioned shape and never a key column.</param>
@@ -174,33 +166,6 @@ internal sealed class EntityStatements
         }
 
         return selects;
-    }
-
-    private static bool[]?[] OwnedKeysOf(ReadOnlySpan<ChildSelection> collections)
-    {
-        var masks = new bool[collections.Length][];
-
-        for (var index = 0; index < masks.Length; index++)
-        {
-            var key = collections[index].ForeignKey;
-
-            if (
-                collections[index].Shape.OwnerKeyColumns is not { } owned
-                || owned.Length == key.Count
-            )
-            {
-                continue;
-            }
-
-            masks[index] = new bool[key.Count];
-
-            for (var leaf = 0; leaf < key.Count; leaf++)
-            {
-                masks[index][leaf] = Array.IndexOf(owned, key[leaf]) >= 0;
-            }
-        }
-
-        return masks;
     }
 
     private string Cache(ColumnSet changes, VersionWrite version)

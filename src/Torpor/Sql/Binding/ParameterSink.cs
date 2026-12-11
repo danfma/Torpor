@@ -33,15 +33,6 @@ public readonly struct ParameterSink
     public void Add<T>(T value)
         where T : notnull => _binder.Add(_parameters, value);
 
-    /// <summary>
-    /// Returns a sink to the same command that keeps only the parameters of the positions marked
-    /// <see langword="true"/>, in the order they are added (ADR-0026, Decision 4).
-    /// </summary>
-    /// <param name="keep">One flag per parameter the binding adds.</param>
-    /// <returns>The filtering sink.</returns>
-    internal ParameterSink Keeping(bool[] keep) =>
-        new(_parameters, new KeyLeafFilter(_binder, keep));
-
     /// <summary>Appends a typed NULL parameter.</summary>
     /// <typeparam name="T">The provider type of the column the NULL is written to; never nullable.</typeparam>
     public void AddNull<T>()

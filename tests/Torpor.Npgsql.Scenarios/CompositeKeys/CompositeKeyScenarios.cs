@@ -103,6 +103,73 @@ public abstract class CompositeKeyScenarios(ScenarioDatabase database)
     [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
+    public async Task AKeyOfAnotherTenantInASharedColumnIsRefusedAndNothingIsWritten(SessionApi api)
+    {
+        // Both tenants have the natural key "MAT" and a group of the same local id, so the foreign
+        // keys would accept a row that silently points at its own tenant's rows instead.
+        var (first, second) = (Guid.CreateVersion7(), Guid.CreateVersion7());
+        var group = Guid.CreateVersion7();
+
+        await SeedGroupAsync(first, group, "first");
+        await SeedGroupAsync(second, group, "second");
+        await ExecuteAsync(
+            "INSERT INTO campus.subjects (tenant_id, code, title) VALUES ($1, 'MAT', 'Maths'), ($2, 'MAT', 'Maths')",
+            first,
+            second
+        );
+
+        var seat = new Seat(new SeatKey(first, Guid.CreateVersion7()), "A1");
+
+        seat.SeatIn(new ClassGroupKey(first, group));
+        seat.Study(new SubjectKey(second, "MAT"));
+
+        await using (var session = Factory(database.DataSource).OpenSession())
+        {
+            session.Add(seat);
+
+            await Assert
+                .That(async () => await session.Flush(api))
+                .ThrowsExactly<InvalidOperationException>()
+                .WithMessageContaining("tenant_id");
+        }
+
+        var link = new StaffLink(new StaffLinkKey(second, Guid.CreateVersion7()), "tutor");
+
+        await using (var session = Factory(database.DataSource).OpenSession())
+        {
+            var owner = (
+                await session.Get<ClassGroup, ClassGroupKey>(api, new ClassGroupKey(first, group))
+            )!;
+
+            owner.Staff.Add(link);
+
+            await Assert
+                .That(async () => await session.Flush(api))
+                .ThrowsExactly<InvalidOperationException>()
+                .WithMessageContaining("tenant_id");
+        }
+
+        await Assert
+            .That(
+                await ScalarAsync<long>(
+                    "SELECT count(*) FROM campus.seats WHERE id = $1",
+                    seat.Id.Id
+                )
+            )
+            .IsEqualTo(0L);
+        await Assert
+            .That(
+                await ScalarAsync<long>(
+                    "SELECT count(*) FROM campus.staff_links WHERE id = $1",
+                    link.Id.Id
+                )
+            )
+            .IsEqualTo(0L);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
     public async Task TheSameLocalIdUnderTwoTenantsAreTwoRows(SessionApi api)
     {
         var id = Guid.CreateVersion7();

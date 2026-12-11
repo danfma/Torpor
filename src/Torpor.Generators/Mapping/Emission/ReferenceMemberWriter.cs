@@ -176,6 +176,8 @@ internal sealed class ReferenceMemberWriter(
 
     public void WriteAccessors(CodeWriter code)
     {
+        WriteWrittenKeyAccessor(code);
+
         foreach (var leaf in Reference.Leaves)
         {
             WriteLeafAccessors(code, leaf);
@@ -430,6 +432,72 @@ internal sealed class ReferenceMemberWriter(
             : sample;
     }
 
+    /// <summary>Whether the reference shares a column with another member, whose value its key must hold.</summary>
+    private bool HasSharedLeaves => Reference.Leaves.Any(leaf => leaf.IsShared);
+
+    /// <summary>The accessor of the key the row writes: checked against the shared columns when there are any.</summary>
+    private string WrittenKeyName => HasSharedLeaves ? $"{Name}{WrittenKeySuffix}" : KeyName;
+
+    private const string WrittenKeySuffix = "WrittenKey";
+
+    /// <summary>
+    /// The key as the INSERT and the UPDATE write it, when a leaf of it is in a column another member
+    /// writes (ADR-0026, Decision 3). The row holds that member's value there, so a key whose leaf holds
+    /// another value would point the row at another row of the target, the one of the same local key
+    /// in another tenant: the write is refused before it is bound. Values are compared as the columns
+    /// store them, so the two members may use different domain types for one provider type.
+    /// </summary>
+    private void WriteWrittenKeyAccessor(CodeWriter code)
+    {
+        if (!HasSharedLeaves)
+        {
+            return;
+        }
+
+        code.Line();
+        code.Open($"public static {member.FieldType} {Name}{WrittenKeySuffix}({Entity} entity)");
+        code.Line($"var key = {KeyName}(entity);");
+        code.Line();
+        code.Open("if (key is { } present)");
+
+        foreach (var leaf in Reference.Leaves.Where(leaf => leaf.IsShared))
+        {
+            WriteSharedLeafCheck(code, leaf);
+        }
+
+        code.Close();
+        code.Line();
+        code.Line("return key;");
+        code.Close();
+    }
+
+    private void WriteSharedLeafCheck(CodeWriter code, ReferenceLeaf leaf)
+    {
+        var owner = SharedOwner(leaf.Column.ColumnName);
+        var ownerValue = MemberWriter.For(owner.Member, map).ColumnValues()[
+            owner.Member.Columns.ToList().IndexOf(owner.Column)
+        ];
+        var leafValue = leaf.Column.ToProviderValue($"{Accessor(LeafAccessor(leaf))}(ref present)");
+        var comparer = $"{GeneratedSyntax.EqualityComparer}<{leaf.Column.ProviderType}>.Default";
+        var local = $"shared{leaf.Name}";
+
+        var differs =
+            owner.Column.NullHandling == NullHandling.ReadAsNull
+                ? $"{ownerValue} is not {{ }} {local} || !{comparer}.Equals({leafValue}, {owner.Column.ToProviderValue(local)})"
+                : $"!{comparer}.Equals({leafValue}, {owner.Column.ToProviderValue(ownerValue)})";
+
+        var message =
+            $"{GeneratedSyntax.Literal($"The reference '{member.FieldName}' of ")} + typeof({Entity}) + "
+            + $"{GeneratedSyntax.Literal(" holds the key ")} + present + "
+            + GeneratedSyntax.Literal(
+                $", but its column '{leaf.Column.ColumnName}' is written by {owner.Column.Description} with another value: the row would reference the {Reference.TargetDisplay} of another key. A column the key shares with another member holds one value (ADR-0026)."
+            );
+
+        code.Open($"if ({differs})");
+        code.Line($"throw new {GeneratedSyntax.InvalidOperationException}({message});");
+        code.Close();
+    }
+
     /// <summary>The leaves the reference writes itself, in key order: the ones no other member maps.</summary>
     private IEnumerable<ReferenceLeaf> OwnLeaves => Reference.Leaves.Where(leaf => !leaf.IsShared);
 
@@ -556,14 +624,15 @@ internal sealed class ReferenceMemberWriter(
     }
 
     /// <summary>The shape ordinal of the column that another member of the entity maps, which a shared leaf is read from.</summary>
-    private int SharedOrdinal(string columnName) =>
-        map
-            .PhysicalColumns.First(physical =>
-                !physical.Member.IsReference
-                && !physical.Member.IsTenant
-                && physical.Column.ColumnName == columnName
-            )
-            .Ordinal;
+    private int SharedOrdinal(string columnName) => SharedOwner(columnName).Ordinal;
+
+    /// <summary>The column of another member of the entity that a shared leaf is in: that member writes it.</summary>
+    private PhysicalColumn SharedOwner(string columnName) =>
+        map.PhysicalColumns.First(physical =>
+            !physical.Member.IsReference
+            && !physical.Member.IsTenant
+            && physical.Column.ColumnName == columnName
+        );
 
     /// <summary>
     /// The accessor of a leaf of the key struct, and the reader of the one the reference writes: the
@@ -593,7 +662,7 @@ internal sealed class ReferenceMemberWriter(
 
         code.Line();
         code.Open($"public static {type} {written}({Entity} entity)");
-        code.Line($"var key = {KeyName}(entity);");
+        code.Line($"var key = {WrittenKeyName}(entity);");
         code.Line();
 
         if (Reference.IsNullable)

@@ -109,8 +109,7 @@ public class CollectionAttachBenchmarks : IDisposable
                     OrderSnapshot,
                     OrderPersistence,
                     NoOwnership<Order>
-                >(new NoOwnership<Order>()),
-                statements.CollectionOwnedKeys
+                >(new NoOwnership<Order>())
             )
         );
     }
