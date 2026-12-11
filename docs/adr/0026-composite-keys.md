@@ -85,10 +85,12 @@ and some not is refused at hydration with an `InvalidOperationException` that na
 key-only member (`.KeyOnly()`) is a field of the key struct itself (`ClassGroupKey` or
 `ClassGroupKey?`), and a full reference keys its `Unloaded` state with the whole key.
 `ManyToOneEdge` carries the columns as `KeyColumns` and is built only through its `Reference` and
-`KeyOnly` factories. ADR-0022 refuses a full reference to a composite-key target when the catalog
-builds, because `Initialize` and a fetch load targets with one array parameter; that refusal stays
-until #96 gives references a key-tuple statement. The generator still emits the full form, so the
-refusal is the catalog's alone, and a domain uses a key-only member and `Get` meanwhile.
+`KeyOnly` factories (the one-string overloads stay, the owner's recommended default). ADR-0022
+refuses a full reference to a composite-key target when the catalog builds; #96 lifts it once
+`Initialize` and a query's fetch of such a reference are built and tested. Their statement is
+ready: `PrepareSelectByKeys` collects a key with one value per key column and `SelectByKeys`
+renders the unnest form. The generator still emits the full form, so the refusal is the
+catalog's alone, and a domain uses a key-only member and `Get` meanwhile.
 
 A FK column of a composite reference is very often a column the entity already maps, because
 `tenant_id` is a leaf of the child's own key. NHibernate spells that `insert="false"
@@ -96,28 +98,36 @@ update="false"` on one of two members that name the same column. Torpor decides 
 one rule, without a flag. The same rule serves a key-owning collection's composite key
 (Decision 4):
 
-- **The rule.** A column is shared when it is a column of another member that *lends its
-  columns*: a key leaf, a plain field or the version. Never the tenant of ADR-0013's column
-  isolation, whose column the session writes, and never another reference's own column. Names
-  are compared ordinally; a name that differs only in case stays TORP0026. The mapping reader
-  decides it for a reference, once, and records the shared columns on it; the resolver and the
-  emitter only read that record.
-- A shared column belongs to the member that lends it. The reference reads it (hydration reads
+- **The rule.** A column is shared only when it is a leaf of the entity's own key: only the key
+  *lends its columns*. A key never changes while it is tracked, so no UPDATE can write the shared
+  column without the key leaf that reads it. A plain field or a version (counter or generated) is
+  refused (TORP0117): an UPDATE that changed it alone would repoint the row at another tenant's
+  target, and a version changes on every write. This narrowing is the coordinator's decision
+  (2026-12-11, review of #103); relaxing it later needs a check on the UPDATE side too (see "Not
+  built"). The tenant of ADR-0013's column isolation and another reference's own column lend
+  nothing either (TORP0006). Names are compared ordinally; a name that differs only in case stays
+  TORP0026. The mapping reader decides it for a reference, once, and records the shared columns
+  on it; the resolver reads that record, and the emitter finds the lending key leaf by its column
+  name.
+- A shared column belongs to the key leaf that lends it. The reference reads it (hydration reads
   the physical ordinal of that member) but never binds it in an INSERT or an UPDATE, so the column
   is written once.
 - **The shared leaf is checked before the write.** The row holds the lending member's value in the
   shared column, so a key whose leaf there holds another value would point the row at the target
   of the same local key in another tenant, and the database's composite foreign key would accept
   it (a natural text key such as `"MAT"` exists in every tenant). The generated `WrittenKey`
-  accessor compares each shared leaf with the lending member's value, as provider values, and
-  throws `InvalidOperationException` before the INSERT or the UPDATE of the reference's columns
-  is bound.
+  accessor compares each shared leaf with the lending key leaf's value, as provider values, and
+  throws `InvalidOperationException` (kept, the owner's recommended default) while the INSERT or
+  the UPDATE of the reference's columns is bound, before the statement is executed.
 - The shared column's provider type must equal the target leaf's (TORP0114).
 - A reference whose columns are all shared would never write its key; it is refused
   (TORP0115). Leave one column of its own.
-- Two references that name one column, with no lending member mapping it, are a duplicate
-  column (TORP0006); so are a reference column and the `Tenant(...)` column (decided, with a test:
-  the tenant member is not a lender).
+- Two references that name one column, with no key leaf mapping it, are a duplicate column
+  (TORP0006); so are a reference column and the `Tenant(...)` column (decided, with a test: the
+  tenant member is not a lender).
+- The descriptors and accessors a composite reference's leaves get (`<Member><Leaf>`,
+  `<Member><Leaf>Written`, `<Member>WrittenKey`) are named only by the resolution, which checks
+  them by the reader's rules (TORP0040, TORP0008); `IdEq` is reserved on a composite key.
 - The reference holds the whole key in the snapshot, so a changed reference marks only its
   own (non-shared) columns dirty.
 
@@ -131,23 +141,24 @@ one column remain TORP0006. FluxoEscolar enforces tenancy with row-level securit
 Key-owning collections accept several columns: `.Key("tenant_id", "class_group_id")`, in
 the owner's key leaf order; the count must equal the owner's key leaf count (TORP0112).
 Inverse collections use the resolved reference's columns. Decision 3's rule decides which key
-columns are shared: a key column that is a column the child lends is shared, with the provider type
-of the owner's key leaf (TORP0114); a column of the child's tenant or of a child reference is a
-duplicate (TORP0006). One refinement keeps the generator and the session's own check of the edges
-(`CollectionEdges`) identical: a child column that a reference of the child also reads is lent only
-when it is a key or version column, because the session cannot tell a plain member's column from
-the reference's own. The child's INSERT writes only the owner-key columns the child does not map;
+columns are shared: a key column that is a leaf of the child's key is shared, with the provider
+type of the owner's key leaf (TORP0114); a column of a plain field or version of the child is
+TORP0117, and a column of the child's tenant or of a child reference is a duplicate (TORP0006).
+The session's own check of the edges (`CollectionEdges`) applies the same rule: it shares only a
+key ordinal of the child. The child's INSERT writes only the owner-key columns the child does not map;
 the owner's whole key still drives every select and the owner link. This amends ADR-0019
 Decision 1, which refused a key column that is a column of the child (TORP0006/TORP0026): for a
 single-column key it is unchanged; for a composite key it refuses only what the rule does not
 share, and a key with every column shared (TORP0115).
 
-`CollectionEdges` records, on the child's `OwnerKeyEdge`, the child's column of each shared leaf.
-The INSERT binds the owner's generated `BindId` through `SharedOwnerKeyCheck`, a binder that
+`CollectionEdges` records, on the child's `OwnerKeyEdge`, the child's column of each shared leaf,
+and the edge computes once the INSERT parameter of each (`EntityStatementSyntax.InsertParameterOf`,
+beside the INSERT's own layout). The INSERT binds the owner's generated `BindId` through `SharedOwnerKeyCheck`, a binder that
 keeps the child's values of the shared columns while the child's columns are bound, compares
 the owner key's shared leaves with them and drops those leaves. A child whose shared column holds
 another value than its owner's key (a `StaffLink` of tenant B in a class group of tenant A) is
-refused before the INSERT, for the reason Decision 3 gives. Only such a child pays for the check:
+refused before the INSERT is executed, for the reason Decision 3 gives; the message is built only
+on a mismatch. Only such a child pays for the check:
 a single-column key, or a composite one that shares nothing, binds exactly as before.
 
 Collection selects are `WHERE k1 = $1 AND k2 = $2 [AND tenant]`, binding the owner's `BindId`.
@@ -171,15 +182,18 @@ are never used: they cross tenants and ids.
 arrays, finds the reader ordinals of the key columns once per result and the slot of each row.
 `KeyBatch<T>` is the single-column batch, typed by its first value, with its `Dictionary<T, int>`;
 `CompositeKeyBatch` keeps one typed column per position of the key (no `MakeGenericType`), where
-the first key fixes the count and the provider types and a later key that differs fails, and finds
-a row's slot by a combined hash, then by comparing each column. A key refused while it is collected
-is dropped whole, so the arrays stay aligned. `KeyCollector` only creates the batch and delegates
-to it, and `GroupedEntityList` takes no per-row decision; the allocation reports of the
-single-column path are the same as before. `SelectByKeys` renders the unnest form when the shape has more
+the key's width fixes the count, the first key fixes the provider types and a later key that differs
+fails, and finds a row's slot by a combined hash, then by comparing each column. A key refused
+while it is collected, by the batch or by the collector (a NULL, a database-typed value), is
+dropped whole (`Abandon`), so the arrays stay aligned. `KeyCollector` only creates the batch and
+delegates to it (a single-column key's values go to its typed batch directly), and
+`GroupedEntityList` takes no per-row decision; the allocation reports of the single-column path
+are the same as before. `SelectByKeys` renders the unnest form when the shape has more
 than one key ordinal and the `ANY` form otherwise. A new `InKeysPredicate` node carries the
 operand columns and the array parameters so the dialect decides the form. `KeyPredicate`, in
-`Torpor.Sql.Syntax`, builds the equality and the membership of a key's columns for every statement
-and for `IdEq`; `KeyColumns` lives in `Torpor.Sql` beside `EntityShape`, so the syntax layer needs
+`Torpor.Sql.Syntax`, builds the equality and the membership of a key's columns for the selects by
+a key or an owner key and for `IdEq`; the row conditions (update, delete, lock, select by id) keep
+their flat conjunction of the key, version and tenant (`EntityStatementSyntax.Condition`); `KeyColumns` lives in `Torpor.Sql` beside `EntityShape`, so the syntax layer needs
 nothing of the sessions.
 
 ### 6. Criteria and diagnostics
@@ -191,7 +205,8 @@ single-column `Id`. Leaf descriptors retain ordinary comparisons. Whole-key orde
 over whole keys are not offered.
 
 The survey's highest allocated id on main was TORP0101. This ADR first reserved TORP0102 to
-TORP0107; ADR-0021's enum mappings took those ids on main first, so the merge renumbered them:
+TORP0107; ADR-0021's enum mappings took those ids on main first, so the merge renumbered them
+(TORP0117 came with the review):
 
 | Id | Refusal |
 |---|---|
@@ -202,6 +217,7 @@ TORP0107; ADR-0021's enum mappings took those ids on main first, so the merge re
 | TORP0114 | A shared column, of a reference or of a collection key, has another provider type than the key's leaf |
 | TORP0115 | Every column of a reference or of a collection key is shared, so it would write nothing |
 | TORP0116 | A reference names its columns with both `Column` and `Columns` |
+| TORP0117 | A composite reference or collection key names a column of a plain field or version, which does not lend it |
 
 Reuse TORP0004 for conflicting identity declarations, TORP0016 for unmapped fields and
 TORP0006 for duplicate leaves/physical columns. Refused mappings emit no persistence;
@@ -268,19 +284,26 @@ Public contract changes, which must use breaking Conventional Commits:
    key, and the single-column allocation reports compared with `main`'s; the one sharing rule for
    collections too, at build time and in `CollectionEdges`, with the `Tenant(...)` case decided;
    TORP0116; the diagnostics renumbered to TORP0110-TORP0116.
+7. **Second review round.** Only a key leaf lends a shared column (TORP0117, generator and
+   `CollectionEdges`), tested for a plain field, a nullable one, a counter version and `xmin`; the
+   composite leaves' descriptor and accessor names checked after the resolution (TORP0040,
+   TORP0008) and `IdEq` reserved; TORP0029 naming the key type; `PrepareSelectByKeys` by the key's
+   width; `KeyBatch.Abandon`; public contract tests of `KeyColumns`, the edges and
+   `IdentifierCriteria.Eq`; a criterion on a composite reference's own leaf.
 
 ## Not built
 
-- **A batch loader of many-to-one targets.** `SelectByKeys` renders the unnest form for a
-  composite key and is unit tested, but no runtime path batches reference targets yet, and
-  ADR-0022 refuses a full reference to a composite-key target (#96 lifts it); the first one must
-  use `KeyCollector` with the key's width.
+- **`Initialize` and a fetch of a full reference to a composite-key target.** The statement is
+  ready (`PrepareSelectByKeys` collects one value per key column, `SelectByKeys` renders the unnest
+  form), but ADR-0022's catalog refusal stays until #96 builds and tests the reference half.
 - **Shared columns for a single-column reference.**
-- **A shared column changed without its reference.** The check of Decision 3 runs when the
-  reference's own columns are written. An UPDATE that changes only the lending member (a plain
-  field shared with a reference) leaves the reference's key disagreeing with the row; the
-  database's foreign key still checks that the target exists. A key leaf cannot change, so the
-  common case, `tenant_id`, cannot occur.
+- **A shared column lent by a plain field or a version.** Refused (TORP0117) by the coordinator's
+  decision. Lending it again needs the UPDATE of the lending member to check, or rewrite, every
+  reference and collection key that shares the column, as the INSERT does.
+- **One `WrittenKey` call per bound reference.** Each own leaf's reader calls it, so a reference
+  with two own columns checks its shared leaves twice; the binding emits one expression per
+  column, and a shared local would need a binding hook. The cost is a few comparisons, on composite
+  references with shared leaves only.
 
 ## Open questions
 
@@ -290,3 +313,9 @@ Public contract changes, which must use breaking Conventional Commits:
 2. **Mutable or reference-type component ids?** Refused to protect hash-map stability.
 3. **Generated composite ids?** The application assigns the whole key, including UUID v7
    leaves. No partial server-generated key.
+
+## Owner questions answered by default (2026-12-11)
+
+The coordinator's recommendation, kept as implemented: `ManyToOneEdge` keeps its one-string
+factory overloads; the rule of what a child lends stays internal (no shared-column information on
+the public edges); a key mismatch throws `InvalidOperationException`.
