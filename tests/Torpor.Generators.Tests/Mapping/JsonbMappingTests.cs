@@ -315,6 +315,30 @@ public sealed class JsonbMappingTests
     }
 
     [Test]
+    [Arguments(
+        "Field<Pin?>(\"_lastPin\").AsJsonb(GeneratedJsonContext.Default.Pin);",
+        "AddJsonbStructConversion"
+    )]
+    [Arguments(
+        "Field<Pin>(\"_pin\").AsJsonb(GeneratedJsonContext.Default.Pin);",
+        "AddJsonbStructConversion"
+    )]
+    [Arguments(
+        "Field<Preferences?>(\"_draft\").AsJsonb(GeneratedJsonContext.Default.Preferences);",
+        "AddJsonbClassConversion"
+    )]
+    public async Task EveryFieldShapeIsReadWhenItsMetadataIsNotGeneratedYet(
+        string declaration,
+        string registration
+    )
+    {
+        var (run, _) = Run(GeneratedContext, With(declaration));
+
+        await Assert.That(Ids(run)).IsEmpty();
+        await Assert.That(RegistryOf(run)).Contains(registration);
+    }
+
+    [Test]
     public async Task AQualifiedContextIsEmittedWithGlobalQualification()
     {
         const string declaration =

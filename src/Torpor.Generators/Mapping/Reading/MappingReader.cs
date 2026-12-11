@@ -1171,6 +1171,14 @@ internal sealed class MappingReader
             return bound;
         }
 
+        // The metadata argument of AsJsonb is a generated member the generator cannot see, so its type
+        // is an error and two overloads fit equally (a nullable struct field): either one names the
+        // call, because the reader takes nothing else from it.
+        if (AsJsonbCandidate(info) is { } asJsonb)
+        {
+            return asJsonb;
+        }
+
         var isSingleCandidate =
             info.CandidateReason == CandidateReason.OverloadResolutionFailure
             && info.CandidateSymbols.Length == 1;
@@ -1181,6 +1189,18 @@ internal sealed class MappingReader
             && candidate.TypeArguments.All(IsResolved)
             ? candidate
             : null;
+    }
+
+    private static IMethodSymbol? AsJsonbCandidate(SymbolInfo info)
+    {
+        var isAsJsonb =
+            info.CandidateSymbols.Length > 0
+            && info.CandidateSymbols.All(candidate =>
+                candidate is IMethodSymbol { Name: TorporNames.AsJsonb } method
+                && TorporNames.IsJsonbColumnMapping(method.ContainingType)
+            );
+
+        return isAsJsonb ? (IMethodSymbol)info.CandidateSymbols[0] : null;
     }
 
     private static bool IsResolved(ITypeSymbol type) =>

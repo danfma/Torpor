@@ -99,6 +99,32 @@ public interface IValueConverter<TDomain, TProvider>
 Converters never receive NULL: the field's declared nullability decides it, so a `string?` field
 uses `IValueConverter<string, …>` (ADR-0004, Decision 2). In the mapping DSL, a nullable field must name it through the lifted `ConvertedBy<TConverter, TDomain, TProvider>()`; the instance form on one is rejected as TORP0021 (ADR-0002).
 
+### 3.1 JSON documents (`jsonb`)
+
+A `Field` or `Property` member of a class or struct type is stored in one PostgreSQL `jsonb`
+column with `AsJsonb(metadata)` (ADR-0027). The metadata is the System.Text.Json source-generated
+`JsonTypeInfo<T>` of the document, so serialization is AOT-safe and never uses a reflection-based
+overload; it works on a plain `NpgsqlSlimDataSourceBuilder`, with no `EnableDynamicJson`.
+
+```csharp
+Property(profile => profile.Settings).Column("settings").AsJsonb(AppJsonContext.Default.Settings);
+```
+
+- The metadata is `Context.Default.Member` of a `JsonSerializerContext`, or an accessible static
+  `JsonTypeInfo<T>` member. The generator reads it from syntax and never runs it.
+- A nullable member maps SQL NULL to null. The JSON `null` in a column is refused, naming the
+  column; malformed JSON throws `JsonException`.
+- Documents may be mutable. The snapshot of a document is its serialized text, so an edit inside a
+  loaded document is written, and a reverted edit is not. Cost: one serialization per document at
+  each load, each flush check and each write; equality is equality of the serializer's output, not
+  PostgreSQL's canonical JSON (a `[JsonIgnore]` member is not part of the document).
+- A DTO projection reads a registered document type, and a native SQL hole binds one as `jsonb`
+  (`layout @> {document}`), through the registry the generated `AddTo` fills.
+- No criteria descriptor exists for a document column; JSON operators are native SQL for now.
+- Not allowed (TORP0102): with `ConvertedBy`, on an identifier, a tenant, a component field, or a
+  document type that is a provider type (`string`, `byte[]`...). An unreadable metadata expression
+  is TORP0103.
+
 ---
 
 ## 4. Session engine (`ISession`) and zero boxing

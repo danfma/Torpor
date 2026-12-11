@@ -1,6 +1,6 @@
 # ADR-0027: JSONB columns through System.Text.Json source generation
 
-- **Status:** Proposed. The recommended defaults are implementable.
+- **Status:** Proposed. Implemented in four slices on `feat/jsonb-columns`; awaiting the owner.
 - **Date:** 2026-12-10
 - **Amends:** ADR-0002 (column storage), ADR-0006 Decision 5 (registered conversions),
   and ADR-0025 (dirty checking). It builds on ADR-0021 Decision 2 (database-typed binding).

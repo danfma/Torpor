@@ -88,6 +88,8 @@ internal static class ScenarioSchema
                 + Locking.PessimisticLockScenarios.Ddl
                 + "\n"
                 + OwnerGuards.OwnerGuardScenarios.Ddl
+                + "\n"
+                + Documents.DocumentScenarios.Ddl
         );
 
         await command.ExecuteNonQueryAsync();
