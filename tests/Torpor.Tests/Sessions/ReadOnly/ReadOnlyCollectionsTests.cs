@@ -20,6 +20,28 @@ public sealed class ReadOnlyCollectionsTests
     [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
+    public async Task ABagOfAnotherOwnerHeldByAReadOnlyOwnerIsRefusedAsShared(SessionApi api)
+    {
+        var world = new ReadOnlyWorld().WithFolio(1, "one").WithFolio(2, "two").WithLeaf(10, 1);
+        await using var session = world.Factory.OpenSession();
+        var owner = (await session.Get<Folio, int>(api, 1))!;
+
+        session.DefaultReadOnly = true;
+
+        var holder = (await session.Get<Folio, int>(api, 2))!;
+
+        holder.ShareLeavesOf(owner);
+
+        await Assert
+            .That(async () => await session.Flush(api))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("a list must not be shared by two owners");
+        await Assert.That(world.Writes).IsEmpty();
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
     public async Task AMemberRemovedFromTheCollectionOfAReadOnlyOwnerIsRefusedAtTheFlush(
         SessionApi api
     )

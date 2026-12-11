@@ -43,6 +43,9 @@ internal sealed class Folio : IIdentified<int>
     }
 
     public void Remove(Leaf leaf) => _leaves.Remove(leaf);
+
+    /// <summary>Holds the very list of another folio, which a flush refuses as shared.</summary>
+    public void ShareLeavesOf(Folio other) => _leaves = other._leaves;
 }
 
 /// <summary>A member of a <see cref="Folio"/>'s collection, which holds the key of its owner.</summary>

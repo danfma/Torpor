@@ -164,6 +164,13 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
 
         if (visit.Mode == CascadeMode.ReadOnly)
         {
+            // A bag of another owner is refused as for any owner: sharing it is the error, whatever
+            // the mode of the owner that holds it.
+            if (fieldState == CollectionFieldState.Refused)
+            {
+                PersistentBag<TChild>.EnsureNotShared(field, visit.Owner, loader);
+            }
+
             throw ReadOnlyOwnerChanged(loader, ownerId);
         }
 
