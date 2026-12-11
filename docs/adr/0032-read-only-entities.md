@@ -1,9 +1,11 @@
 # ADR-0032: Read-only queries and read-only entities
 
-- **Status:** Proposed (design decided; nothing is implemented). Every decision below is the
-  designer's recommended default. On 2026-12-11 the owner decided every open question, 1 to 13,
-  with the recommended default of each (see *Open questions for the owner*). NHibernate's behaviour
-  is pinned by the reference tests at `0eb28fd` (see *Evidence*).
+- **Status:** Proposed; implemented with the owner's decisions (2026-12-11), all four slices, on
+  `feat/read-only-entities`. Every decision below is the designer's recommended default. On
+  2026-12-11 the owner decided every open question, 1 to 13, with the recommended default of each
+  (see *Open questions for the owner*). NHibernate's behaviour is pinned by the reference tests at
+  `0eb28fd` (see *Evidence*). Where the implementation departs from the text, an *Implementation
+  note* says so.
 - **Date:** 2026-12-11
 - **Issue:** [#88](https://github.com/danfma/torpor/issues/88) (milestone "MVP 2 — Session
   usability").
@@ -509,7 +511,16 @@ only by its mapping:
   ```
 
   The tracker reads `TPersistence.Shape.IsMutable` once into a field, as it reads
-  `IsVersioned` today, and treats every entry, loaded or added, as read-only. A shape is data the
+  `IsVersioned` today, and treats every entry, loaded or added, as read-only.
+
+  *Implementation note.* Neither the tracker nor the entry table holds the flag in a field: either
+  field grew its object by 8 bytes and moved the pinned bytes of an unobserved async read
+  (`ObservabilityAllocationTests`, 9,232 B). The tracker reads `TPersistence.Shape.IsMutable`, a
+  static readonly field of the generated persistence, where it decides, and appends every entry of
+  an immutable type read-only itself: a loaded or staged row with `AddReadOnly`, an added one with
+  `AddNewReadOnly` (no snapshot array), and the delete of an instance the session never saw marked
+  read-only, so an `Add` that cancels it inserts a read-only entry. The table's `Append` sets no flag
+  of its own, and its `MarkNew` allocates the array only for a writable entry. A shape is data the
   generator already emits, so hand-written persistence keeps compiling with no new contract member.
   An empty struct still takes one byte per slot, which the lazy array of Decision 2 never allocates
   for such a type.
@@ -517,6 +528,9 @@ only by its mapping:
   like a table.
 - **Diagnostics** (Decision 8): a non-constant argument, and an orphan-deleting collection on an
   immutable owner.
+
+  *Implementation note.* TORP0136 does not block the mapping: the entity is generated and the
+  warning stays a warning (a pipeline diagnostic carries the non-blocking tag).
 
 **Rejected: an immutable mapping that also refuses loads as writable at run time by checking every
 member** (Hibernate 6's "immutable entity update" checks). Without a snapshot there is nothing to
@@ -610,6 +624,32 @@ DTO projection, NHibernate's `SetReadOnly(true)`), and a `ReadOnly` parameter on
 `UnitOfWork/CleanFlushMatrixBenchmarks` (the flush after N read-only entities against N tracked).
 Filters to run: `*ReadOnlyList*`, `*CleanFlushMatrix*`; controls `*LoadManyById*`,
 `*SqlEntityQuery*`, `*ChildrenOfMany*`.
+
+*Implementation notes.*
+
+- **Measured** (`ReadOnlyAllocationTests`, Release, tiered compilation off, the smallest of three
+  runs after four warm-ups, the same on net10.0 and net11.0 unless noted). Only the call that reads
+  is measured; the criteria and its mode are built before it.
+
+  | Test | Read-only | Tracked | Saved |
+  | --- | --- | --- | --- |
+  | list of 100 orders | 72,928 B | 84,152 B | 11,224 B, the snapshot array (100 × 112 B + 24 B) |
+  | fetch of 10 orders and 1,000 lines | 350,056 B (net11.0: 350,048 B) | about 399,200 B | about 49 B per line |
+  | `jsonb` read of 100 rows | 44,528 B | 57,352 B | 12,824 B: 104 B of text and a 24 B slot per row |
+  | flush after the read-only list | 0 B | | |
+  | promotion of the 100 listed orders | 11,224 B for the first, 0 B for the other 99 | | |
+
+  The estimate above (about 55 B per line) holds: the generated `OrderLineSnapshot` is 48 B.
+- The bound reads `Unsafe.SizeOf` of the generated structs, which are internal: the Ordering
+  persistence lets `Torpor.Allocations.Tests` see them, as it lets the benchmarks. The `jsonb` test
+  uses an entity of its own (`Memo`) over a scripted world of its own, so the factory whose reads
+  the other tests pin keeps its mappings.
+- The unit twin of the flush test is
+  `ReadOnlyQueriesTests.AReadOnlyCriteriaInAWritableSessionReadsItsRowsAndFetchesReadOnlyAndWritesNoChange`,
+  whose counting persistence logs no `Capture` and no `Changes`.
+- `ReadOnlyListBenchmarks` reads the 1,000 childless seeded orders; its DTO projection is native
+  SQL with `Transformers.AliasToBean<OrderSummary>()`, so the benchmark project enables the
+  generator's interceptors. `CleanFlushMatrixBenchmarks.ReadOnly` loads through `DefaultReadOnly`.
 
 ## Decision 11: observability
 
