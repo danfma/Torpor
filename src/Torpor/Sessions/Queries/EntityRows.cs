@@ -78,6 +78,15 @@ internal struct EntityRows<TEntity> : IEntityRows<TEntity>
         new(_tracker, _columnMaps, _commandText, staged, _refresh, _mode);
 
     /// <summary>
+    /// The same rows, read in <paramref name="mode"/>: for a query made before it runs, whose mode is
+    /// resolved when it runs (ADR-0032, Decision 3).
+    /// </summary>
+    /// <param name="mode">How the call tracks the entities it reads.</param>
+    /// <returns>The rows of that call.</returns>
+    public readonly EntityRows<TEntity> ReadingIn(ReadMode mode) =>
+        new(_tracker, _columnMaps, _commandText, _staged, _refresh, mode);
+
+    /// <summary>
     /// The same rows, refreshing the tracked entities they find as <paramref name="refresh"/> says
     /// (ADR-0023, Amendment 2).
     /// </summary>

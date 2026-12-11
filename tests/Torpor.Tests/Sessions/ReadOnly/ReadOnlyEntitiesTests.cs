@@ -52,6 +52,30 @@ public sealed class ReadOnlyEntitiesTests
     }
 
     [Test]
+    [Arguments(SessionApi.Sync, true)]
+    [Arguments(SessionApi.Async, true)]
+    [Arguments(SessionApi.Sync, false)]
+    [Arguments(SessionApi.Async, false)]
+    public async Task ANativeQueryReadsInTheDefaultItRunsWithNotTheOneItWasMadeWith(
+        SessionApi api,
+        bool readOnly
+    )
+    {
+        var world = new ReadOnlyWorld().WithFolio(1, "one");
+        await using var session = world.Factory.OpenSession();
+
+        session.DefaultReadOnly = !readOnly;
+
+        var query = session.CreateSQLQuery($"SELECT * FROM \"folios\"").AddEntity<Folio>();
+
+        session.DefaultReadOnly = readOnly;
+
+        var listed = await query.List(api);
+
+        await Assert.That(session.IsReadOnly(listed.Single())).IsEqualTo(readOnly);
+    }
+
+    [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
     public async Task AReadOnlyEntityIsNeverCapturedNorComparedAndItsChangeIsNotWritten(

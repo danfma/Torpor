@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Data.Common;
 using System.Threading;
 using System.Threading.Tasks;
+using Torpor.Sessions.Tracking;
 
 namespace Torpor.Sessions.Queries;
 
@@ -57,7 +58,7 @@ internal sealed class SqlEntityQuery<TEntity> : ISQLQuery<TEntity>
 
         return Run<IList<TEntity>, EntityList<TEntity, EntityRows<TEntity>>>(
             command,
-            new EntityList<TEntity, EntityRows<TEntity>>(_rows.Staged(staged)),
+            new EntityList<TEntity, EntityRows<TEntity>>(RowsOf(staged)),
             staged
         );
     }
@@ -76,7 +77,7 @@ internal sealed class SqlEntityQuery<TEntity> : ISQLQuery<TEntity>
 
         return RunAsync<IList<TEntity>, EntityList<TEntity, EntityRows<TEntity>>>(
             command,
-            new EntityList<TEntity, EntityRows<TEntity>>(_rows.Staged(staged)),
+            new EntityList<TEntity, EntityRows<TEntity>>(RowsOf(staged)),
             staged,
             cancellationToken
         );
@@ -89,7 +90,7 @@ internal sealed class SqlEntityQuery<TEntity> : ISQLQuery<TEntity>
 
         return Run<TEntity?, UniqueEntity<TEntity, EntityRows<TEntity>>>(
             command,
-            new UniqueEntity<TEntity, EntityRows<TEntity>>(_rows.Staged(staged)),
+            new UniqueEntity<TEntity, EntityRows<TEntity>>(RowsOf(staged)),
             staged
         );
     }
@@ -108,7 +109,7 @@ internal sealed class SqlEntityQuery<TEntity> : ISQLQuery<TEntity>
 
         return RunAsync<TEntity?, UniqueEntity<TEntity, EntityRows<TEntity>>>(
             command,
-            new UniqueEntity<TEntity, EntityRows<TEntity>>(_rows.Staged(staged)),
+            new UniqueEntity<TEntity, EntityRows<TEntity>>(RowsOf(staged)),
             staged,
             cancellationToken
         );
@@ -144,6 +145,14 @@ internal sealed class SqlEntityQuery<TEntity> : ISQLQuery<TEntity>
 
         return Take();
     }
+
+    /// <summary>
+    /// The rows of one execution: staged as the call decides, and read in the mode the session's
+    /// <c>DefaultReadOnly</c> gives when the call runs, not when <c>AddEntity</c> made the query, as a
+    /// criteria resolves its mode (ADR-0032, Decision 3).
+    /// </summary>
+    private EntityRows<TEntity> RowsOf(bool staged) =>
+        _rows.Staged(staged).ReadingIn(ReadMode.Explicit(_origin.DefaultReadOnly));
 
     private void EnsureRunnable() => _command.EnsureExecutable(_origin);
 
