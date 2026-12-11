@@ -85,6 +85,8 @@ internal static class ScenarioSchema
                 + "\n"
                 + OwnedCollections.OwnedCollectionScenarios.Ddl
                 + "\n"
+                + CompositeKeys.CompositeKeyScenarios.Ddl
+                + "\n"
                 + Locking.PessimisticLockScenarios.Ddl
                 + "\n"
                 + OwnerGuards.OwnerGuardScenarios.Ddl
