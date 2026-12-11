@@ -61,6 +61,16 @@ internal sealed class GeneratedLedgerPersistence
 
     public static void BindVersion(Ledger entity, ParameterSink sink) { }
 
+    public static void Refresh<TColumns>(Ledger entity, DbDataReader reader, TColumns columns)
+        where TColumns : struct, IColumnMap { }
+
+    public static void RefreshVersion<TColumns>(
+        Ledger entity,
+        DbDataReader reader,
+        TColumns columns
+    )
+        where TColumns : struct, IColumnMap { }
+
     public static bool MatchesRowVersion<TColumns>(
         Ledger entity,
         DbDataReader reader,

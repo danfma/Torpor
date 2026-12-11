@@ -1,31 +1,23 @@
 using System.Threading;
 using System.Threading.Tasks;
 using Ordering.Domain.Orders;
-using Torpor.Sessions;
-using Torpor.Sessions.Queries;
+using Ordering.Persistence;
 
 namespace Ordering.App;
 
 /// <summary>
-/// Reads the annotated order as a DTO with native SQL: the columns are matched to the record's
-/// constructor parameters by name (<c>total_amount</c> fills <c>TotalAmount</c>), and nothing is
-/// tracked.
+/// Reads the annotated order as a DTO with native SQL written in a repository's <c>[Sql]</c> method
+/// (ADR-0023): the table and the columns are the mapping's names, the columns are matched to the
+/// record's constructor parameters by name (<c>total_amount</c> fills <c>TotalAmount</c>), and
+/// nothing is tracked.
 /// </summary>
-public sealed class SummarizeOrder(ISession session, WalkthroughState state) : IOrderWalkthroughStep
+public sealed class SummarizeOrder(OrderingSession ordering, WalkthroughState state)
+    : IOrderWalkthroughStep
 {
-    /// <summary>Stateless, so one instance serves every session.</summary>
-    private static readonly ResultTransformer<OrderSummary> Summaries =
-        Transformers.AliasToBean<OrderSummary>();
-
     public async Task RunAsync(CancellationToken cancellationToken)
     {
         var summary = Expect.Found(
-            await session
-                .CreateSQLQuery(
-                    $"SELECT number, status, notes, total_amount FROM orders WHERE id = {state.OrderId}"
-                )
-                .SetResultTransformer(Summaries)
-                .UniqueResultAsync(cancellationToken),
+            await ordering.Orders.SummaryOf(state.OrderId, cancellationToken),
             "The order summary was not found."
         );
 
@@ -40,7 +32,7 @@ public sealed class SummarizeOrder(ISession session, WalkthroughState state) : I
         Expect.That(summary.TotalAmount == 99.90m, "The summary's total was not read.");
 
         Report.Write(
-            $"Projected it into a DTO with native SQL: {summary.Number.Value}, {summary.Status}, {summary.TotalAmount}"
+            $"Projected it into a DTO with a [Sql] method: {summary.Number.Value}, {summary.Status}, {summary.TotalAmount}"
         );
     }
 }

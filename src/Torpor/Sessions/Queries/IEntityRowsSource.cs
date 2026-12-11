@@ -1,7 +1,7 @@
 namespace Torpor.Sessions.Queries;
 
 /// <summary>
-/// Where <see cref="ISQLQuery.AddEntity{TEntity}"/> finds how a command's rows become entities: the
+/// Where <see cref="ISQLQuery.AddEntity{TEntity}()"/> finds how a command's rows become entities: the
 /// session's tracker of the entity and the factory's column maps (ADR-0006, Decisions 8 and 12). A
 /// port of its own, apart from <see cref="IQueryOrigin"/>'s execution capabilities, received only by
 /// the untyped query.

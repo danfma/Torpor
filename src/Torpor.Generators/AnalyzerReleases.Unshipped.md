@@ -76,6 +76,12 @@ TORP0079 | Torpor.Context | Error | The query returns another entity than the on
 TORP0080 | Torpor.Context | Error | The parameter matches no mapped member, or not exactly one
 TORP0081 | Torpor.Context | Error | The parameter's type does not compare with the member
 TORP0082 | Torpor.Context | Error | The member cannot be compared
+TORP0083 | Torpor.Context | Error | The SQL placeholder is malformed
+TORP0084 | Torpor.Context | Error | The SQL placeholder names no mapped entity or alias
+TORP0085 | Torpor.Context | Error | The entity has no such mapped member
+TORP0086 | Torpor.Context | Error | The SQL names a parameter the method does not have
+TORP0087 | Torpor.Context | Error | The parameter is not used by the query
+TORP0088 | Torpor.Context | Error | The parameter is a type SQL cannot bind
 TORP0096 | Torpor.Context | Error | The name given to an aggregate's repository cannot be used
 TORP0097 | Torpor.Context | Info | The partial method is not read as a signature query
 TORP0098 | Torpor.Context | Error | The repository part is more accessible than what it exposes

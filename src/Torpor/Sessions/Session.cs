@@ -529,7 +529,8 @@ internal sealed class Session
                 this,
                 _connection.CreateCommand(),
                 _binder,
-                _trackers.Conversions
+                _trackers.Conversions,
+                _catalog.MappedNames
             )
         );
     }

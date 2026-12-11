@@ -296,6 +296,16 @@ public sealed class FlushRanksTests
 
         public static void BindVersion(TEntity entity, ParameterSink sink) { }
 
+        public static void Refresh<TColumns>(TEntity entity, DbDataReader reader, TColumns columns)
+            where TColumns : struct, IColumnMap { }
+
+        public static void RefreshVersion<TColumns>(
+            TEntity entity,
+            DbDataReader reader,
+            TColumns columns
+        )
+            where TColumns : struct, IColumnMap { }
+
         public static bool MatchesRowVersion<TColumns>(
             TEntity entity,
             DbDataReader reader,

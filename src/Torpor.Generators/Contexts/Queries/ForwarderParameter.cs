@@ -1,4 +1,4 @@
-namespace Torpor.Generators.Contexts.Binding;
+namespace Torpor.Generators.Contexts.Queries;
 
 /// <summary>
 /// A parameter of a forwarder: its type as generated code names it and as the CLR identifies it,

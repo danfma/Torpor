@@ -23,6 +23,7 @@ public sealed class PublicQueryContractTests
             .That(string.Join(" | ", PublicSurface.Of(typeof(SqlQueryHandler))))
             .IsEqualTo(
                 "SqlQueryHandler..ctor(Int32, Int32, ISession) | "
+                    + "SqlQueryHandler.Void AppendFormatted(MappedName) | "
                     + "SqlQueryHandler.Void AppendFormatted(Nullable<>) | "
                     + "SqlQueryHandler.Void AppendFormatted(T?) | "
                     + "SqlQueryHandler.Void AppendLiteral(String)"

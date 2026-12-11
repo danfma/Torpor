@@ -1,6 +1,6 @@
 using Microsoft.CodeAnalysis;
 
-namespace Torpor.Generators.Contexts.Reading;
+namespace Torpor.Generators.Contexts;
 
 /// <summary>How the readers of a context turn symbols into the names messages show.</summary>
 internal static class DisplayFormats

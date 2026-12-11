@@ -19,6 +19,11 @@ internal sealed class ScalarMemberWriter(MemberMap member) : IMemberWriter
         code.Line($"{AccessorsClass}.{member.AccessorName}(entity) = {value};");
     }
 
+    public void WriteCopyTo(CodeWriter code, string target) =>
+        code.Line(
+            $"{AccessorsClass}.{member.AccessorName}({target}) = {AccessorsClass}.{member.AccessorName}(entity);"
+        );
+
     public IReadOnlyList<string> ColumnValues() =>
         [$"{AccessorsClass}.{member.AccessorName}(entity)"];
 

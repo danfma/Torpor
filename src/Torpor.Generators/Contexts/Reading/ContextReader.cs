@@ -214,7 +214,9 @@ internal static class ContextReader
             var methods = candidates
                 .Where(candidate => candidate.Eligibility.Kind is not null)
                 .Select(candidate =>
-                    kinds.Of(candidate.Eligibility.Kind!).Read(candidate.Method, candidate.Syntax)
+                    kinds
+                        .Of(candidate.Eligibility.Kind!)
+                        .Read(candidate.Method, candidate.Syntax, compilation, cancellation)
                 )
                 .ToList();
 

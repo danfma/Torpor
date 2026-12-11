@@ -137,6 +137,10 @@ internal sealed class PersistenceEmitter
         _code.Line();
         WriteHydrate();
         _code.Line();
+        WriteRefresh();
+        _code.Line();
+        WriteRefreshVersion();
+        _code.Line();
         WriteMatchesRowVersion();
         _code.Line();
         WriteCapture();
@@ -329,6 +333,74 @@ internal sealed class PersistenceEmitter
 
         _code.Line();
         _code.Line("return entity;");
+        _code.Close();
+    }
+
+    /// <summary>
+    /// Overwrites a tracked entity with the current row (ADR-0023, Amendment 2): every member but
+    /// the key. The row is hydrated into a new instance first, and only then are its members copied
+    /// over the tracked one, so a converter that throws, or a NULL in a column that cannot hold it,
+    /// leaves the tracked entity as it was. Collections are not part of a row and stay as they are.
+    /// </summary>
+    private void WriteRefresh()
+    {
+        var members = _members.Where(member => !member.Map.IsIdentity).ToList();
+
+        _code.Line(InheritDoc);
+
+        _code.Open(
+            $"static void {Contract}.Refresh<TColumns>({_map.EntityType} target, {ColumnMapParameters})"
+        );
+
+        _code.Line($"var entity = {AccessorsClass}.{Instantiate}();");
+
+        foreach (var member in members)
+        {
+            member.Writer.WriteHydration(_code, member.FirstOrdinal, _map.Table.Display);
+        }
+
+        _code.Line();
+
+        foreach (var member in members)
+        {
+            member.Writer.WriteCopyTo(_code, "target");
+        }
+
+        _code.Close();
+    }
+
+    /// <summary>
+    /// The version member alone takes the current row's version; an entity with no version throws,
+    /// so the session cannot be asked for it by mistake.
+    /// </summary>
+    private void WriteRefreshVersion()
+    {
+        _code.Line(InheritDoc);
+
+        _code.Open(
+            $"static void {Contract}.RefreshVersion<TColumns>({_map.EntityType} entity, {ColumnMapParameters})"
+        );
+
+        if (_versionColumn is not { } version)
+        {
+            var message = GeneratedSyntax.Literal(
+                $"{_map.EntityDisplayName} has no version, so a refresh of its version has nothing to read."
+            );
+
+            _code.Line($"throw new {GeneratedSyntax.InvalidOperationException}({message});");
+            _code.Close();
+
+            return;
+        }
+
+        var row = ColumnReadExpression.WriteOrdinalAndRead(
+            _code,
+            version.Map,
+            version.Ordinal,
+            _map.Table.Display
+        );
+
+        _code.Line($"{version.Value} = {row};");
         _code.Close();
     }
 

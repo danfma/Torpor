@@ -1,5 +1,6 @@
 using System.Linq;
 using Torpor.Generators.Contexts.Binding;
+using Torpor.Generators.Contexts.Queries;
 using Torpor.Generators.Emission;
 
 namespace Torpor.Generators.Contexts.Emission;

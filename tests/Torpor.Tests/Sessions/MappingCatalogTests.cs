@@ -220,6 +220,16 @@ public sealed class MappingCatalogTests
 
         public static void BindVersion(Widget entity, ParameterSink sink) { }
 
+        public static void Refresh<TColumns>(Widget entity, DbDataReader reader, TColumns columns)
+            where TColumns : struct, IColumnMap { }
+
+        public static void RefreshVersion<TColumns>(
+            Widget entity,
+            DbDataReader reader,
+            TColumns columns
+        )
+            where TColumns : struct, IColumnMap { }
+
         public static bool MatchesRowVersion<TColumns>(
             Widget entity,
             DbDataReader reader,
@@ -281,6 +291,16 @@ public sealed class MappingCatalogTests
         ) { }
 
         public static void BindVersion(Gadget entity, ParameterSink sink) { }
+
+        public static void Refresh<TColumns>(Gadget entity, DbDataReader reader, TColumns columns)
+            where TColumns : struct, IColumnMap { }
+
+        public static void RefreshVersion<TColumns>(
+            Gadget entity,
+            DbDataReader reader,
+            TColumns columns
+        )
+            where TColumns : struct, IColumnMap { }
 
         public static bool MatchesRowVersion<TColumns>(
             Gadget entity,
@@ -345,6 +365,16 @@ public sealed class MappingCatalogTests
 
         public static void BindVersion(Gadget entity, ParameterSink sink) { }
 
+        public static void Refresh<TColumns>(Gadget entity, DbDataReader reader, TColumns columns)
+            where TColumns : struct, IColumnMap { }
+
+        public static void RefreshVersion<TColumns>(
+            Gadget entity,
+            DbDataReader reader,
+            TColumns columns
+        )
+            where TColumns : struct, IColumnMap { }
+
         public static bool MatchesRowVersion<TColumns>(
             Gadget entity,
             DbDataReader reader,
@@ -408,6 +438,16 @@ public sealed class MappingCatalogTests
 
         public static void BindVersion(Sprocket entity, ParameterSink sink) { }
 
+        public static void Refresh<TColumns>(Sprocket entity, DbDataReader reader, TColumns columns)
+            where TColumns : struct, IColumnMap { }
+
+        public static void RefreshVersion<TColumns>(
+            Sprocket entity,
+            DbDataReader reader,
+            TColumns columns
+        )
+            where TColumns : struct, IColumnMap { }
+
         public static bool MatchesRowVersion<TColumns>(
             Sprocket entity,
             DbDataReader reader,
@@ -470,6 +510,16 @@ public sealed class MappingCatalogTests
         ) { }
 
         public static void BindVersion(Widget entity, ParameterSink sink) { }
+
+        public static void Refresh<TColumns>(Widget entity, DbDataReader reader, TColumns columns)
+            where TColumns : struct, IColumnMap { }
+
+        public static void RefreshVersion<TColumns>(
+            Widget entity,
+            DbDataReader reader,
+            TColumns columns
+        )
+            where TColumns : struct, IColumnMap { }
 
         public static bool MatchesRowVersion<TColumns>(
             Widget entity,
@@ -538,6 +588,16 @@ public sealed class MappingCatalogTests
         ) { }
 
         public static void BindVersion(Gizmo entity, ParameterSink sink) { }
+
+        public static void Refresh<TColumns>(Gizmo entity, DbDataReader reader, TColumns columns)
+            where TColumns : struct, IColumnMap { }
+
+        public static void RefreshVersion<TColumns>(
+            Gizmo entity,
+            DbDataReader reader,
+            TColumns columns
+        )
+            where TColumns : struct, IColumnMap { }
 
         public static bool MatchesRowVersion<TColumns>(
             Gizmo entity,

@@ -47,6 +47,8 @@ internal static class ColumnsEmitter
             );
         }
 
+        WriteMappedNames(code, map);
+
         code.Line(
             $"private static TProvider {GeneratedCodeNames.ToProvider}<TConverter, TDomain, TProvider>(TDomain value)"
         );
@@ -60,6 +62,43 @@ internal static class ColumnsEmitter
 
         code.Close();
         return code.ToString();
+    }
+
+    /// <summary>
+    /// The table and the whole column list as mapped names (ADR-0023, Decision 7), for a native
+    /// query written by hand: the session's dialect quotes them, with the schema and the alias.
+    /// </summary>
+    private static void WriteMappedNames(CodeWriter code, EntityMap map)
+    {
+        var name = "global::Torpor.Sql.MappedName";
+        var shape = $"{map.PersistenceType}.CriteriaShape";
+
+        code.Line(
+            "/// <summary>The quoted table, with its schema when the mapping has one.</summary>"
+        );
+
+        code.Line(
+            $"public static {name} {GeneratedCodeNames.MappedTable} => {name}.Table({shape});"
+        );
+
+        code.Line(
+            "/// <summary>Every mapped column, quoted, in the order a native entity query reads them.</summary>"
+        );
+
+        code.Line(
+            $"public static {name} {GeneratedCodeNames.MappedColumns}() => {name}.Columns({shape});"
+        );
+
+        code.Line(
+            "/// <summary>Every mapped column, quoted and qualified by a table alias.</summary>"
+        );
+        code.Line(
+            "/// <param name=\"alias\">The alias: ASCII letters, digits and underscore, not starting with a digit.</param>"
+        );
+
+        code.Line(
+            $"public static {name} {GeneratedCodeNames.MappedColumns}(string alias) => {name}.Columns({shape}, alias);"
+        );
     }
 
     private static string DescriptorTypeOf(CriteriaDescriptor descriptor) =>

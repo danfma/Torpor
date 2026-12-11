@@ -6,7 +6,7 @@ using System.Threading.Tasks;
 namespace Torpor.Sessions.Queries;
 
 /// <summary>
-/// The query <see cref="ISQLQuery.AddEntity{TEntity}"/> returns (ADR-0006, Decisions 6, 8 and 9):
+/// The query <see cref="ISQLQuery.AddEntity{TEntity}()"/> returns (ADR-0006, Decisions 6, 8 and 9):
 /// it owns the command it took over and runs it once, reading every row through the session's
 /// tracker of <typeparamref name="TEntity"/>.
 /// </summary>

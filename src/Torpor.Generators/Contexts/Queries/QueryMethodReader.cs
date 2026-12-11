@@ -2,16 +2,16 @@ using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
-using Torpor.Generators.Contexts.Reading;
 using Torpor.Generators.Mapping.Reading;
 using Torpor.Generators.Pipeline;
 
-namespace Torpor.Generators.Contexts.Queries.Signatures;
+namespace Torpor.Generators.Contexts.Queries;
 
 /// <summary>
-/// Reads a partial method that is a signature query into a <see cref="QueryMethod"/>: how its
-/// implementation must repeat it, what its return type asks for and what its parameters are. Its
-/// types are bound: the context reader leaves a method with a type the compiler refused unread.
+/// Reads a partial method that is a repository query into a <see cref="QueryMethod"/>, whichever
+/// its kind: how its implementation must repeat it, what its return type asks for and what its
+/// parameters are. The kind adds its own <see cref="QuerySource"/>. Its types are bound: the
+/// context reader leaves a method with a type the compiler refused unread.
 /// </summary>
 internal static class QueryMethodReader
 {
@@ -34,7 +34,8 @@ internal static class QueryMethodReader
     public static QueryMethod Read(
         IMethodSymbol method,
         MethodDeclarationSyntax syntax,
-        string kind
+        string kind,
+        QuerySource source
     )
     {
         var modifiers = syntax
@@ -55,7 +56,8 @@ internal static class QueryMethodReader
             EquatableArray.From(parameters),
             SourceAnchor.Of(syntax.Identifier),
             kind,
-            SyntaxFacts.GetText(method.DeclaredAccessibility)
+            SyntaxFacts.GetText(method.DeclaredAccessibility),
+            source
         );
     }
 
@@ -80,6 +82,11 @@ internal static class QueryMethodReader
         var display = type.ToDisplayString(DisplayFormats.Short);
         var anchor = SourceAnchor.Of(syntax);
 
+        if (IsPlain(type, ContextNames.ValueTaskNamespace, ContextNames.ValueTaskTypeName))
+        {
+            return new QueryReturn(ReturnShape.None, null, null, display, anchor);
+        }
+
         if (!IsGeneric(type, ContextNames.ValueTaskNamespace, ContextNames.ValueTaskTypeName))
         {
             return new QueryReturn(ReturnShape.Unsupported, null, null, display, anchor);
@@ -89,12 +96,30 @@ internal static class QueryMethodReader
 
         if (result.SpecialType == SpecialType.System_Int64)
         {
-            return new QueryReturn(ReturnShape.Count, null, null, display, anchor);
+            return new QueryReturn(
+                ReturnShape.Count,
+                null,
+                null,
+                display,
+                anchor,
+                "long",
+                RowIsProvider: true,
+                RowIsValueType: true
+            );
         }
 
         if (result.SpecialType == SpecialType.System_Boolean)
         {
-            return new QueryReturn(ReturnShape.Exists, null, null, display, anchor);
+            return new QueryReturn(
+                ReturnShape.Exists,
+                null,
+                null,
+                display,
+                anchor,
+                "bool",
+                RowIsProvider: true,
+                RowIsValueType: true
+            );
         }
 
         return IsGeneric(result, ContextNames.ListNamespace, ContextNames.ListTypeName)
@@ -104,37 +129,70 @@ internal static class QueryMethodReader
 
     /// <summary>
     /// A list of rows. A nullable list (<c>IList&lt;T&gt;?</c>) or a list of nullable rows
-    /// (<c>IList&lt;T?&gt;</c>) is another type than the one the session returns.
+    /// (<c>IList&lt;T?&gt;</c>) is another type than the one the session returns: it is still a
+    /// list here, with the two annotations recorded, and each kind decides what it accepts.
     /// </summary>
     private static QueryReturn ListOf(INamedTypeSymbol list, string display, SourceAnchor anchor)
     {
-        var row = list.TypeArguments[0];
-
-        var isNullable =
-            list.NullableAnnotation == NullableAnnotation.Annotated
-            || row.NullableAnnotation == NullableAnnotation.Annotated;
+        var (row, rowIsNullable) = Unwrapped(list.TypeArguments[0]);
 
         return new QueryReturn(
-            isNullable ? ReturnShape.Unsupported : ReturnShape.List,
+            ReturnShape.List,
             ClrIdentity.KeyOf(row),
             row.Name,
             display,
-            anchor
+            anchor,
+            RowTypeOf(row),
+            list.NullableAnnotation == NullableAnnotation.Annotated,
+            rowIsNullable
+                || list.TypeArguments[0].NullableAnnotation == NullableAnnotation.Annotated,
+            ProviderTypes.Contains(row),
+            row.IsValueType
         );
     }
 
     /// <summary>One row: zero or one when annotated, exactly one when not, and neither where annotations are off.</summary>
-    private static QueryReturn SingleOf(ITypeSymbol row, string display, SourceAnchor anchor)
+    private static QueryReturn SingleOf(ITypeSymbol declared, string display, SourceAnchor anchor)
     {
-        var shape = row.NullableAnnotation switch
+        var (row, _) = Unwrapped(declared);
+
+        var shape = declared.NullableAnnotation switch
         {
             NullableAnnotation.Annotated => ReturnShape.Optional,
             NullableAnnotation.NotAnnotated => ReturnShape.Single,
             _ => ReturnShape.Oblivious,
         };
 
-        return new QueryReturn(shape, ClrIdentity.KeyOf(row), row.Name, display, anchor);
+        return new QueryReturn(
+            shape,
+            ClrIdentity.KeyOf(row),
+            row.Name,
+            display,
+            anchor,
+            RowTypeOf(row),
+            RowIsProvider: ProviderTypes.Contains(row),
+            RowIsValueType: row.IsValueType
+        );
     }
+
+    /// <summary>The type of a row without its nullable value type wrapper (<c>long?</c> gives <c>long</c>) and whether it had one.</summary>
+    private static (ITypeSymbol Row, bool IsNullable) Unwrapped(ITypeSymbol row) =>
+        row
+            is INamedTypeSymbol
+            {
+                OriginalDefinition.SpecialType: SpecialType.System_Nullable_T
+            } nullable
+            ? (nullable.TypeArguments[0], true)
+            : (row, false);
+
+    /// <summary>The name of a row type in generated code, without a nullable annotation.</summary>
+    private static string RowTypeOf(ITypeSymbol row) =>
+        TypeDisplay.Qualified(row.WithNullableAnnotation(NullableAnnotation.NotAnnotated));
+
+    private static bool IsPlain(ITypeSymbol type, string @namespace, string name) =>
+        type is INamedTypeSymbol { Arity: 0 } named
+        && named.Name == name
+        && named.ContainingNamespace.ToDisplayString() == @namespace;
 
     private static bool IsGeneric(ITypeSymbol type, string @namespace, string name) =>
         type is INamedTypeSymbol { Arity: 1 } named

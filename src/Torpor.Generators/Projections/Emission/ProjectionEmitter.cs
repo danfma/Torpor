@@ -66,7 +66,11 @@ internal static class ProjectionEmitter
         code.Close();
     }
 
-    private static void EmitProjection(CodeWriter code, ProjectedType type, string name)
+    /// <summary>
+    /// Writes the <c>file</c> struct that reads a row into <paramref name="type"/>. A context that
+    /// returns the class writes its own copy in its own file.
+    /// </summary>
+    public static void EmitProjection(CodeWriter code, ProjectedType type, string name)
     {
         code.Line(
             $"/// <summary>Reads a row into <c>{type.ReadableName.Replace("<", "&lt;").Replace(">", "&gt;")}</c>.</summary>"

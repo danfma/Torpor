@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 
-namespace Torpor.Generators.Contexts.Binding;
+namespace Torpor.Generators.Contexts.Queries;
 
 /// <summary>
 /// The implicit numeric conversions of C# (the closed table of the language specification), by

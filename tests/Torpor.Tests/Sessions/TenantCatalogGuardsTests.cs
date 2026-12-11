@@ -262,6 +262,20 @@ public sealed class TenantCatalogGuardsTests
 
         public static void BindVersion(TenantWidget entity, ParameterSink sink) { }
 
+        public static void Refresh<TColumns>(
+            TenantWidget entity,
+            DbDataReader reader,
+            TColumns columns
+        )
+            where TColumns : struct, IColumnMap { }
+
+        public static void RefreshVersion<TColumns>(
+            TenantWidget entity,
+            DbDataReader reader,
+            TColumns columns
+        )
+            where TColumns : struct, IColumnMap { }
+
         public static bool MatchesRowVersion<TColumns>(
             TenantWidget entity,
             DbDataReader reader,

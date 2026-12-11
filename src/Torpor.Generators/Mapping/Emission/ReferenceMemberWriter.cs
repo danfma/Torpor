@@ -61,6 +61,17 @@ internal sealed class ReferenceMemberWriter(MemberMap member) : IMemberWriter, I
         code.Close();
     }
 
+    public void WriteCopyTo(CodeWriter code, string target)
+    {
+        var reference = "referenceOf" + Name;
+        var loader = "loaderOf" + Name;
+
+        code.Line($"ref var {reference} = ref {Accessor()}({target});");
+        code.Line($"var {loader} = {State(LazyRefState.Loader)}(ref {reference});");
+        code.Line($"{reference} = {Accessor()}(entity);");
+        code.Line($"{State(LazyRefState.Loader)}(ref {reference}) = {loader};");
+    }
+
     /// <summary>
     /// The key as the snapshot holds it: the nullable foreign key, read from the public members, so
     /// a reference that was never set is NULL.
@@ -248,6 +259,11 @@ internal sealed class ReferenceMemberWriter(MemberMap member) : IMemberWriter, I
     private void WriteKeyAssignment(CodeWriter code, string reference, string key)
     {
         code.Line($"ref var {reference} = ref {Accessor()}(entity);");
+        WriteKeyValues(code, reference, key);
+    }
+
+    private void WriteKeyValues(CodeWriter code, string reference, string key)
+    {
         code.Line($"{State(LazyRefState.Id)}(ref {reference}) = {key};");
         code.Line($"{State(LazyRefState.HasId)}(ref {reference}) = true;");
     }
