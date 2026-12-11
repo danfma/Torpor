@@ -343,8 +343,8 @@ var factory = SessionFactory.Create(provider, OrderingMappings.AddTo, TenantIsol
   source-generated (AOT-safe) events: each executed statement at `Debug` (event 1001; a batch's
   statements 1003) with its text, duration, rows, session id and transaction id (`0` outside a
   transaction); a statement or batch the driver failed at `Error` (1002, 1004) with the exception;
-  a cancelled one at `Debug` (1005). What Torpor raises after a statement succeeded (no unique row, a
-  hydration error, a stale row) leaves it logged as executed. Parameters are masked (`$1=?`) unless
+  a cancelled one at `Debug` (1005, 1006). What Torpor raises after a read succeeded (no unique
+  row, a hydration error, a stale row) leaves it logged as executed. Parameters are masked (`$1=?`) unless
   `LogParameterValues` is set. Masking covers what Torpor writes; the exception object of an `Error`
   event is the application's logging configuration to filter, and a span's status description holds
   the database's message only with `TraceStatementText`. A logger or listener that throws never

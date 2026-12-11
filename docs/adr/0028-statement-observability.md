@@ -173,7 +173,8 @@ All events are `[LoggerMessage]` definitions in `Torpor.Diagnostics.StatementLog
 | 1002 | `StatementFailed` | Error | `Failed statement (session {SessionId}, transaction {TransactionId}) [{Parameters}]` + newline + `{Statement}`, with the exception |
 | 1003 | `BatchStatementExecuted` | Debug | `Executed batch statement {Position} of {BatchSize} in {ElapsedMilliseconds} ms (the whole batch), {Rows} rows (session …, transaction …) [{Parameters}]` + newline + `{Statement}` |
 | 1004 | `BatchFailed` | Error | `Failed batch of {BatchSize} statements (session …, transaction …)` + newline + every statement with its parameters, with the exception |
-| 1005 | `StatementCanceled` | Debug | `Canceled statement (session …, transaction …) [{Parameters}]` + newline + `{Statement}` (a batch: its statements), with the exception |
+| 1005 | `StatementCanceled` | Debug | `Canceled statement (session …, transaction …) [{Parameters}]` + newline + `{Statement}`, with the exception |
+| 1006 | `BatchCanceled` | Debug | `Canceled batch of {BatchSize} statements (session …, transaction …)` + newline + every statement with its parameters, with the exception |
 
 The elapsed time is written `{ElapsedMilliseconds:0.###}` (three decimals at most).
 
@@ -181,7 +182,9 @@ The elapsed time is written `{ElapsedMilliseconds:0.###}` (three decimals at mos
   (`-1` when it does not); for a read, the rows Torpor read from the reader (a unique result stops
   after the second).
 - **Duration:** from right before the driver call to the end of the statement: the reader closed for
-  a read, the rows captured for a write. Opening the connection is not included.
+  a read, the rows captured for a write. Opening the connection is not included. A read whose
+  materializer fails (a client failure, below) is ended by the exception filter, before its reader
+  closes, so its duration leaves the close out.
 - **Session and transaction:** `SessionId` and `TransactionId` are process-wide sequence numbers
   (`long`), assigned the first time a session, or a transaction of it, is observed, so a session that
   is never observed pays nothing. `TransactionId` is `0` for a statement outside any transaction
@@ -191,21 +194,28 @@ The elapsed time is written `{ElapsedMilliseconds:0.###}` (three decimals at mos
   it is logged at `Error` (EF Core's level), whenever `Error` is enabled, even when the statement was
   not observed (the statement and its parameters come with the call), because a failure is rare and
   already costs an exception. The exception propagates unchanged.
-  - A **cancellation** (an `OperationCanceledException` from the driver call, the token was
-    cancelled) is not an error: it is `StatementCanceled` at `Debug`, and the activity's status stays
-    unset (Decision 5).
+  - A **cancellation** (an `OperationCanceledException` from the driver call; Torpor does not check
+    which token, if any, was cancelled) is not an error: it is `StatementCanceled` or `BatchCanceled`
+    at `Debug`, and the activity's status stays unset (Decision 5).
   - What **Torpor raises after the statement succeeded** is not the statement's failure: the
     materializer's `NonUniqueResultException`, a conversion or hydration error, a
     `StaleObjectStateException` from a locked read, a stale write (0 rows), a missing generated
     version. The statement is logged once, as executed (with the rows read so far, or its 0 rows),
     and the exception propagates untouched. A stale-object failure is counted by Decision 6.
+  - The rule about the materializer covers **reads** (`QueryCommand`). A write that returns its
+    version reads it inside the statement (`ReturnedVersion`, `ReadBatchVersions`), with the driver's
+    reader: a failure there, a conversion of the returned value included, is the statement's failure
+    and is logged as `StatementFailed` or `BatchFailed`, although the write may have applied. The
+    write's outcome is then settled by the existing rules (an unknown outcome outside a transaction
+    discards the session), not by the log.
 - **An observer never changes an outcome.** A logger (`IsEnabled` included: Microsoft's aggregate
   logger rethrows its providers' failures), an activity listener, an instrument callback or a driver
   object read for the log that throws is ignored where it is called. Logging must not turn a write
   that applied into a failure, nor replace a driver's exception, nor skip the settlement of a failed
   autocommit write (which would return the write to pending and let the next flush send it again).
-  A failure of Torpor's own observation code is a bug: `Debug.Fail` reports it in a Debug build, and
-  it is ignored in a Release one.
+  A failure of Torpor's own observation code is a bug: it is counted (an internal counter the tests
+  assert stays 0) and written to the debug output, and it never fails the statement. `Debug.Fail` is
+  not used: without a debugger it ends the process.
 
 ### Masking
 
@@ -296,6 +306,11 @@ instruments.
 - Per flush, off costs `ActivitySource.HasListeners()` and two `Instrument.Enabled` reads.
 - A stale-object failure reads `Counter.Enabled` before recording.
 - Per session, the connection carries two more references (16 bytes on 64-bit).
+
+With any listener on the `Torpor` source, even one that samples Torpor's activities out, a statement
+is observed: it takes timestamps, the session creates its observation object once, and each
+statement allocates the list of tags passed to `StartActivity` (about 100 bytes) whether or not an
+activity is then created.
 
 A listener that subscribes to every activity source counts as attached, even when it samples
 Torpor's activities out: `ActivitySource.HasListeners()` cannot tell. TUnit's HTML reporter is such a
