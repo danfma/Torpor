@@ -11,6 +11,7 @@ needs:
 | Any SQL, with table and column names taken from the mappings | a [`[Sql]` method](#sql-methods) on a repository | entities yes, DTOs and scalars no |
 | Any SQL, written inline | [native SQL](#native-sql): `session.CreateSQLQuery($"...")` | with `AddEntity`, yes |
 | A read model (DTO) | a [projection](#projections) | no |
+| Entities to show, not to change | any entity query above with [`SetReadOnly(true)`](#read-only-queries) | read-only: identity, lazy loading, no snapshot, no writes |
 
 Every query runs in the session: tracked results share its identity map, and under
 `FlushMode.Auto` pending changes are flushed first ([sessions](sessions.md#flush-modes)). The
@@ -89,7 +90,8 @@ private ICriteria<Order> Drafts(OrderId[] ids) =>
   ```
 
 - `ListAsync` returns the rows, `UniqueResultAsync` zero or one entity (two throw
-  `NonUniqueResultException`), `CountAsync` the count of rows, ignoring order, paging, fetches and locks.
+  `NonUniqueResultException`), `CountAsync` the count of rows, ignoring order, paging, fetches,
+  locks and the [read-only mode](#read-only-queries).
 - A criteria is immutable: each call returns a new one, so a base query can be shared and extended.
 - A composite key gets `IdEq(key)` ([mapping](mapping.md#composite-keys)):
 
@@ -319,6 +321,50 @@ var returned = await session
 
 Native SQL is not rewritten: a tenant-column session adds no tenant predicate to it
 ([multi-tenancy](multi-tenancy.md#native-sql)).
+
+## Read-only queries
+
+A query that loads entities can load them read-only: tracked, with their identity and lazy
+collections, but with no snapshot, so they are never compared or written and a change made to one
+in memory is ignored ([sessions](sessions.md#read-only-entities),
+[ADR-0032](../adr/0032-read-only-entities.md)). Without a call of its own, every query reads in the
+session's `DefaultReadOnly` mode, which is `false` unless the application sets it.
+
+```csharp
+// tests/Torpor.Npgsql.Scenarios/ReadOnly/ReadOnlyScenarios.cs
+var query = session
+    .Query<Order>()
+    .Where(OrderColumns.Id.Eq(OrderId.From(id)))
+    .Fetch(OrderAssociations.Lines)
+    .SetReadOnly(true);
+```
+
+| Query | How it says the mode |
+|---|---|
+| `Get` | no overload: it reads in `DefaultReadOnly`; `session.SetReadOnly(entity, true)` turns a writable instance read-only afterwards |
+| [Criteria](#criteria) | `.SetReadOnly(true)` or `.SetReadOnly(false)`, in either direction against the default. Like every modifier it returns a new criteria and the last call wins; its `Fetch` statements read in the same mode; it combines with `SetLockMode`; `Count` ignores it |
+| [Signature queries](#repositories-and-signature-queries) | no flag of their own: they read in `DefaultReadOnly` |
+| [`[Sql]` methods](#sql-methods) | `[Sql("...", ReadOnly = true)]` reads the method's entities read-only; without it, or with `false`, the method reads in `DefaultReadOnly`. On a method that returns no entity it is TORP0077 |
+| [Native SQL](#native-sql) | `.SetReadOnly(true)` **before** `.AddEntity<T>()`, which reads it; a scalar, a transformer and `ExecuteUpdate` ignore it, since they track nothing. A query already run or consumed refuses it |
+| [Projections](#projections) | none needed: a DTO is never tracked |
+
+```csharp
+// tests/Torpor.Npgsql.Scenarios/ReadOnly/TopicShelf.cs (a test context)
+/// <summary>Lists the topics of a title, read-only whatever the session's default.</summary>
+[Sql("SELECT {t.*} FROM {Topic t} WHERE {t.Title} = :title", ReadOnly = true)]
+public partial ValueTask<IList<Topic>> Titled(
+    string title,
+    CancellationToken cancellationToken = default
+);
+```
+
+A query meets the instances the session already tracks as they are. A read-only query returns a
+writable instance unchanged, and it stays writable. A writable query, explicit or by default,
+**promotes** a read-only instance it returns (or fetches) to writable, taking its current state as
+its snapshot; a lazy or batched collection load and `Initialize` never promote
+([sessions](sessions.md#read-only-entities)). An entity mapped
+[`Mutable(false)`](mapping.md#immutable-entities-mutablefalse) is read-only whatever the query
+says.
 
 ## Projections
 
