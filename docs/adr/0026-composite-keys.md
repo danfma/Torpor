@@ -8,13 +8,15 @@
 ## Context
 
 FluxoEscolar uses tenant-first primary keys, natural text keys and client-assigned UUID v7 ids.
+Its tables carry `tenant_id` on every row and reference each other by composite foreign keys such
+as `(tenant_id, class_group_id)`. Row-level security, not Torpor, filters by tenant.
 The domain represents a composite identifier as one readonly record struct. It must stay one
 typed value in the session, not an array of objects.
 
 The survey used trail against main 41ee2d2. `ClassMapping.Id` maps one scalar field.
 ADR-0002 already provides `ComponentMapping.Field` and `Property`, complete struct-field
-validation and generated accessors. `PersistenceEmitter` reads and binds the identity with
-`Columns.Single()` and emits only its first column into `EntityShape`.
+validation and generated accessors. `PersistenceEmitter` read and bound the identity with
+`Columns.Single()` and emitted only its first column into `EntityShape`.
 `EntityEntryTable` already stores `TId`, uses its equality in a typed dictionary and retains
 the original identifier in `IdAt`. `EntityTracker` uses that retained value for deletes and
 locks and detects an altered identifier.
@@ -23,8 +25,11 @@ locks and detects an altered identifier.
 and tenant predicates. Updates exclude every key ordinal. Locked verification selects all
 key columns in key order. ADR-0024's generated-version guard assigns the first key to itself.
 However, `SelectByKeys` requires one key for its array predicate. `ManyToOneEdge` carries one
-column. Collection selections and owner links likewise carry one FK column. `Restrictions`
-has conjunctions but no `IdEq` today. These latter paths need deliberate multi-column support.
+column. Collection selections, owner links and `GroupedEntityList` likewise carry one FK
+column, and `KeyCollector` accepts exactly one value per key. `Restrictions` has conjunctions
+but no whole-key comparison. These paths need deliberate multi-column support.
+
+There is no `Load(id)` in Torpor and none is added. `Get` is the one by-key read.
 
 ## Decisions
 
@@ -50,7 +55,7 @@ There is no generated identifier strategy: the application assigns the whole key
 
 Equality and hashing are the struct's own. Snapshots retain the whole key. Hydration reads
 all its columns once and constructs it through the existing component accessors. `Get`,
-`Load`, delete and lock binding keep `TId`; no reflection, boxing or object-array fallback.
+delete and lock binding keep `TId`; no reflection, boxing or object-array fallback.
 An identifier cannot change while tracked, including a change of just its tenant part.
 
 ### 2. Column order and statements
@@ -65,41 +70,100 @@ continue assigning only the first key column to itself.
 Single-column `Id` emits the same direct read and bind calls as before. No runtime loop or
 allocation is added to that path. Component binding is unrolled at generation time.
 
-### 3. References, collections and batching
+### 3. References and shared columns
 
 `ManyToOne<TTarget, TKey>("_target").Columns("tenant_id", "class_group_id")` names the FK
-leaves in target key order. `Column` stays the one-column spelling. Metadata carries the
-ordered FK columns, and startup validates the count and each column. A reference reads its
-whole key without loading its target. Missing optional references require all FK leaves
-NULL; a partial NULL key is refused. Flush rank and cascade semantics do not change.
+columns in the target key's leaf order. `Column("x")` stays the one-column spelling. The
+reader needs no target knowledge: it records the names. The resolver checks that the count
+equals the target's key leaf count (TORP0104) and gives each column the type, converter and
+getter of the leaf at its position. A reference reads its whole key without loading its target.
+A nullable reference is absent when every owned FK column is NULL. Some NULL and some not is
+refused at hydration with an `InvalidOperationException` that names the reference.
 
-Key-owning collections gain `.Key("tenant_id", "class_group_id")`; inverse collections use
-the resolved reference's columns. Every owner leaf is included in the child's INSERT.
-Batch and fetch loading uses a disjunction of complete key conjunctions with flattened,
-typed parameters for composite keys. It never uses separate IN lists, which would cross
-tenant and id combinations. Single keys retain their existing `ANY` array path.
+A FK column of a composite reference is very often a column the entity already maps, because
+`tenant_id` is a leaf of the child's own key. NHibernate spells that `insert="false"
+update="false"` on one of two members that name the same column. Torpor decides it once, by
+rule, without a flag:
 
-Overlapping physical columns are not silently written twice. Until a separate shared-column
-mapping contract is designed, two mapped members cannot claim one column, including a
-tenant leaf shared by an identity and a reference. A tenant-first composite identifier can
-be used under database/schema isolation or application row-level security without a separate
-`TenantId` mapping. Column isolation sharing the identity's tenant leaf needs that future
-contract; adding a second independent tenant column remains supported.
+- A reference column is **shared** when another member of the same entity that is not a
+  reference maps a column of that name: a key leaf, a plain field or the version.
+  Names are compared ordinally; a name that differs only in case stays TORP0026.
+- A shared column belongs to that other member. The reference reads it (hydration reads the
+  physical ordinal of the owning member) but never binds it in an INSERT or an UPDATE, so the
+  column is written once. The database's composite foreign key checks the value that member
+  wrote against the target's key.
+- The shared column's provider type must equal the target leaf's (TORP0106).
+- A reference whose columns are all shared would never write its key; it is refused
+  (TORP0107). Leave one column of its own.
+- Two references that name one column, with no other member mapping it, are a duplicate
+  column (TORP0006): sharing is with a non-reference member only.
+- The reference holds the whole key in the snapshot, so a changed reference marks only its
+  own (non-shared) columns dirty.
 
-### 4. Criteria and diagnostics
+This relaxes ADR-0002's duplicate-column rule for references only. A key leaf and the tenant
+member of ADR-0013's column isolation naming one column remain TORP0006. FluxoEscolar enforces
+tenancy with row-level security, so its `tenant_id` is a key leaf and nothing else.
 
-Add a generated typed `IdEq(TKey)` factory to the entity's criteria container. It binds all
-key leaves with the same converters and order as `BindId` and renders their conjunction.
-Leaf descriptors retain ordinary comparisons. Whole-key ordering is not offered.
+### 4. Collections keyed by a composite owner
 
-The survey's highest allocated id is TORP0101. Reserve:
+Key-owning collections accept several columns: `.Key("tenant_id", "class_group_id")`, in
+the owner's key leaf order; the count must equal the owner's key leaf count (TORP0104).
+Inverse collections use the resolved reference's columns. The same sharing rule applies: a key
+column that the child already maps as a non-reference member is shared. The child's INSERT
+writes only the owner-key columns the child does not map; the owner's whole key still drives
+every select and the owner link. This amends ADR-0019 Decision 1, which refused a key column
+that is a column of the child (TORP0006/TORP0026): for a single-column key it is unchanged; for
+a composite key it now refuses only when every key column is a column of the child, because
+nothing would be left to write.
+
+The INSERT writes the owned columns by calling the owner's generated `BindId` through a
+filtering parameter binder that drops the shared positions. The filter exists only for a
+composite owner key with a shared column; a single-column key binds exactly as before.
+
+Collection selects are `WHERE k1 = $1 AND k2 = $2 [AND tenant]`, binding the owner's `BindId`.
+`GroupedEntityList` stitches a batch row to its owner by reading every key column of the row.
+
+### 5. Batch and fetch loading
+
+`= ANY($1)` cannot take a composite value. Decision: unnest one array per leaf,
+
+```sql
+WHERE ("tenant_id", "id") IN (SELECT * FROM unnest($1, $2)) [AND tenant]
+```
+
+not a row-value list `IN (($1,$2),($3,$4))`. The statement text is the same for every batch
+size, so the command text stays cacheable and the parameter count stays at one per leaf, far
+below PostgreSQL's 65535 limit; no chunking of complete keys is needed. A disjunction
+of key conjunctions is not used: it would grow the text with the batch. Separate `IN` lists
+are never used: they cross tenants and ids.
+
+`KeyCollector` keeps one typed column per position of the key (no `MakeGenericType`); the
+first key fixes the count and the provider types, and a later key that differs fails.
+`KeyBatch` binds one array per column and finds the slot of a row from its key columns by a
+combined hash, then compares each column. The single-column path keeps `KeyBatch<T>` and its
+`Dictionary<T, int>` untouched. `SelectByKeys` renders the unnest form when the shape has more
+than one key ordinal and the `ANY` form otherwise. A new `InKeysPredicate` node carries the
+operand columns and the array parameters so the dialect decides the form.
+
+### 6. Criteria and diagnostics
+
+A composite identifier adds a generated typed `IdEq(TKey)` to the entity's criteria class
+(`<Stem>Columns`, the one `Restrictions` already uses). It binds all key leaves with the same
+converters and order as `BindId` and renders their conjunction. It is not generated for a
+single-column `Id`. Leaf descriptors retain ordinary comparisons. Whole-key ordering and `In`
+over whole keys are not offered.
+
+The survey's highest allocated id on main is TORP0101. These ids are reserved by this ADR and
+may be renumbered at merge when another branch has taken the same ids:
 
 | Id | Refusal |
 |---|---|
 | TORP0102 | Component identifier is not a readonly non-nullable equatable struct |
 | TORP0103 | Component identifier has a nullable leaf |
-| TORP0104 | FK column count differs from target key count |
-| TORP0105 | Composite FK column declaration is unreadable or repeated |
+| TORP0104 | FK or owner key column count differs from the key's leaf count |
+| TORP0105 | A composite column list is unreadable (not constants) or repeats a column |
+| TORP0106 | A shared FK column has another provider type than the target's key leaf |
+| TORP0107 | Every column of a reference is shared, so it would write nothing |
 
 Reuse TORP0004 for conflicting identity declarations, TORP0016 for unmapped fields and
 TORP0006 for duplicate leaves/physical columns. Refused mappings emit no persistence;
@@ -111,50 +175,44 @@ Only a single equatable value object is a composite identifier. There is no unna
 `CompositeId`, object-array id, key-many-to-one identifier part, mutable key class or runtime
 mapping execution. Mapping is statically extracted and keys are assigned by the client.
 The existing Torpor component DSL uses `Property` and `Field`, not NHibernate's `Property`
-mapper callbacks. Composite fetches use typed scalar parameters, not dynamic types.
+mapper callbacks. Sharing a column between a reference and another member is by rule, not by
+`insert="false" update="false"`. Composite fetches use unnested typed arrays, not dynamic types.
 
 ## Consequences
 
 The identity map remains strongly typed. Generator work reuses component access and
 conversions. Multi-column references and owner metadata are public contract changes and
-must use breaking Conventional Commits. Composite batching has larger SQL and parameter
-counts than the single-key array path. Shared tenant/FK columns are an explicit limitation,
-not an implicit second write of a column.
+must use breaking Conventional Commits. Composite batching costs one array parameter per leaf
+and a semi-join; PostgreSQL plans it as a hash or index join. Sharing is a rule a reader
+must know: a reference's `Columns` may name a column another member writes.
 
 ## Implementation slices with tests
 
-1. **Generator identity mapping and binding.** Add both `ComponentAsId` forms and refusals.
+1. **Generator identity mapping and binding.** Both `ComponentAsId` forms and refusals.
    Emit all key columns, whole-key reading, hydration, unrolled binding and exclusion of
-   every key leaf from updates. Tests first: converted/text leaves, reversed result ordinals,
-   schema-qualified shapes, counter/xmin binding, duplicate/missing/nullable fields,
-   conflicting identities and half-typed selectors. Accepted output compiles; refused input
-   does not crash the generator or break unrelated generated output.
-2. **Tracker and runtime statements.** Pin whole-key equality, same local id in different
-   tenants, original `IdAt`, changed-key refusal, Get/Load/delete, all lock modes and
-   version-only updates. Reuse existing composite SQL support. Test sync and async, key
-   order differing from physical order, versions and schema qualification.
-3. **Associations.** Add ordered `Columns` and metadata; composite lazy/eager key reads,
-   NULL policy, count/startup validation, typed bindings and cascade ordering. Test invalid
-   and half-typed DSL, converters, reference fetch and single-column regression.
-4. **Collections and key batches.** Multi-column owner links and key-owning INSERTs;
-   inverse/key-owning lazy and fetch loading use complete-key disjunctions. Test same local
-   id in different tenants, orphan deletes, batching and owner-version guards.
-5. **Criteria and PostgreSQL scenarios.** Generated `IdEq`, leaves and conversions. Shared
-   JIT/AOT scenarios exercise tenant-first keys, natural text leaves, client UUID v7,
-   identity reuse, stale counter/xmin writes, locks, references and both collection forms.
-   Run the AOT project under JIT here; Native AOT is run by the supervisor.
+   every key leaf from updates.
+2. **Tracker and runtime statements.** Tests that pin whole-key equality, same local id in
+   different tenants, original identifier, changed-key refusal, `Get`, delete, all lock
+   modes and version-only updates.
+3. **Criteria.** Generated `IdEq`.
+4. **Associations.** Ordered `Columns`, shared columns, whole-key reads and writes, edge
+   metadata with ordered columns, count/type diagnostics.
+5. **Collections and key batches.** Multi-column owner links, key-owning INSERTs with
+   shared columns, complete-key selects, the unnest array select, `KeyCollector` and
+   `GroupedEntityList` with several columns.
+6. **PostgreSQL scenarios.** Shared JIT/AOT scenarios with tenant-first keys, natural text
+   leaves, client UUID v7, identity reuse, stale counter and `xmin` writes, locks, references,
+   both collection forms and batched loads. Run the AOT project under JIT here; Native AOT
+   is run by the supervisor.
 
 Each completed slice is committed separately. If a later slice exceeds this estimate,
 retain completed slices and report the exact remaining paths and coverage.
 
 ## Open questions
 
-1. **Shared tenant columns?** Recommend a later ADR for shared-column ownership rather than
-   weakening duplicate detection. Default: refuse duplicate physical columns.
-2. **Mutable or reference-type component ids?** Recommend refusing them to protect hash-map
-   stability. Default: readonly equatable structs only.
-3. **PostgreSQL parameter limits for large fetches?** Recommend chunking complete composite
-   keys before the driver limit. Default: preserve configured batch limits and add bounded
-   composite chunks in slice 4.
-4. **Generated composite ids?** Recommend application assignment, including UUID v7 leaves.
-   Default: no partial server-generated key.
+1. **Shared tenant leaf under column isolation?** A key leaf and ADR-0013's `Tenant(...)`
+   naming one column stays refused. A later ADR may let the tenant member read its value
+   from the identity.
+2. **Mutable or reference-type component ids?** Refused to protect hash-map stability.
+3. **Generated composite ids?** The application assigns the whole key, including UUID v7
+   leaves. No partial server-generated key.
