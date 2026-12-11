@@ -20,6 +20,8 @@ internal sealed class ReferenceMemberWriter(
 {
     private const string ProbeText = "\"probe\"";
 
+    private const string WrittenKeySuffix = "WrittenKey";
+
     private ReferenceMap Reference => member.Reference!;
 
     private bool IsKeyOnly => Reference.IsKeyOnly;
@@ -52,6 +54,17 @@ internal sealed class ReferenceMemberWriter(
         ?? throw new System.InvalidOperationException(
             $"The reference '{member.FieldName}' reached emission without its target's identifier: the ReferenceResolver completes it."
         );
+
+    /// <summary>Whether the reference shares a column with another member, whose value its key must hold.</summary>
+    private bool HasSharedLeaves => Reference.Leaves.Any(leaf => leaf.IsShared);
+
+    /// <summary>The accessor of the key the row writes: checked against the shared columns when there are any.</summary>
+    private string WrittenKeyName => HasSharedLeaves ? $"{Name}{WrittenKeySuffix}" : KeyName;
+
+    /// <summary>The leaves the reference writes itself, in key order: the ones no other member maps.</summary>
+    private IEnumerable<ReferenceLeaf> OwnLeaves => Reference.Leaves.Where(leaf => !leaf.IsShared);
+
+    public int Index => Reference.Index;
 
     public void WriteHydration(CodeWriter code, int firstOrdinal, string table)
     {
@@ -115,17 +128,10 @@ internal sealed class ReferenceMemberWriter(
 
     public string SnapshotValue() => $"{Accessor(ReferenceKey)}(entity)";
 
-    public int Index => Reference.Index;
-
     public string Edge() =>
         IsKeyOnly
             ? $"{TorporRuntime.ManyToOneEdge}.KeyOnly(typeof({Reference.TargetType}), {KeyColumnsExpression()})"
             : FullEdge();
-
-    private string FullEdge() =>
-        $"{TorporRuntime.ManyToOneEdge}.Reference(typeof({Reference.TargetType}), {KeyColumnsExpression()}, "
-        + $"{TorporRuntime.ReferenceField}.For<{map.EntityType}, {Reference.TargetType}, {Reference.IdType}>("
-        + $"{Accessor(ReferenceReadKey)}, {Accessor(ReferenceWriteTarget)}))";
 
     public void WriteVerification(CodeWriter code)
     {
@@ -246,21 +252,6 @@ internal sealed class ReferenceMemberWriter(
     }
 
     /// <summary>
-    /// The accessors of a key-only member: the field typed as the key, and its value as the key the
-    /// row writes. Nothing else: there is no reference type, target or state to reach.
-    /// </summary>
-    private void WriteKeyOnlyAccessors(CodeWriter code)
-    {
-        code.Line();
-        code.Line(GeneratedSyntax.FieldAccessorAttribute(member.FieldName));
-        code.Line($"public static extern ref {KeyFieldType} {Name}({Entity} entity);");
-        code.Line();
-        code.Line(
-            $"public static {member.FieldType} {KeyName}({Entity} entity) => {Name}(entity);"
-        );
-    }
-
-    /// <summary>
     /// Checks a held target without loading anything. A target whose tenant is still unset is a new
     /// entity that was not admitted yet: an Add accepts it (<c>AcceptPendingTargets</c>), so the
     /// order of the Add calls does not matter, and every other check refuses it, so the flush
@@ -297,6 +288,21 @@ internal sealed class ReferenceMemberWriter(
         code.Close();
         code.Close();
         code.Close();
+    }
+
+    /// <summary>
+    /// The accessors of a key-only member: the field typed as the key, and its value as the key the
+    /// row writes. Nothing else: there is no reference type, target or state to reach.
+    /// </summary>
+    private void WriteKeyOnlyAccessors(CodeWriter code)
+    {
+        code.Line();
+        code.Line(GeneratedSyntax.FieldAccessorAttribute(member.FieldName));
+        code.Line($"public static extern ref {KeyFieldType} {Name}({Entity} entity);");
+        code.Line();
+        code.Line(
+            $"public static {member.FieldType} {KeyName}({Entity} entity) => {Name}(entity);"
+        );
     }
 
     /// <summary>
@@ -432,14 +438,6 @@ internal sealed class ReferenceMemberWriter(
             : sample;
     }
 
-    /// <summary>Whether the reference shares a column with another member, whose value its key must hold.</summary>
-    private bool HasSharedLeaves => Reference.Leaves.Any(leaf => leaf.IsShared);
-
-    /// <summary>The accessor of the key the row writes: checked against the shared columns when there are any.</summary>
-    private string WrittenKeyName => HasSharedLeaves ? $"{Name}{WrittenKeySuffix}" : KeyName;
-
-    private const string WrittenKeySuffix = "WrittenKey";
-
     /// <summary>
     /// The key as the INSERT and the UPDATE write it, when a leaf of it is in a column another member
     /// writes (ADR-0026, Decision 3). The row holds that member's value there, so a key whose leaf holds
@@ -498,14 +496,16 @@ internal sealed class ReferenceMemberWriter(
         code.Close();
     }
 
-    /// <summary>The leaves the reference writes itself, in key order: the ones no other member maps.</summary>
-    private IEnumerable<ReferenceLeaf> OwnLeaves => Reference.Leaves.Where(leaf => !leaf.IsShared);
-
     /// <summary>The edge's columns: one literal for an ordinary key, so its edge reads as before.</summary>
     private string KeyColumnsExpression() =>
         Reference.IsComposite
             ? $"{TorporRuntime.KeyColumns}.Of({string.Join(", ", Reference.KeyColumns.Select(GeneratedSyntax.Literal))})"
             : GeneratedSyntax.Literal(Column.ColumnName);
+
+    private string FullEdge() =>
+        $"{TorporRuntime.ManyToOneEdge}.Reference(typeof({Reference.TargetType}), {KeyColumnsExpression()}, "
+        + $"{TorporRuntime.ReferenceField}.For<{map.EntityType}, {Reference.TargetType}, {Reference.IdType}>("
+        + $"{Accessor(ReferenceReadKey)}, {Accessor(ReferenceWriteTarget)}))";
 
     private static string LeafAccessor(ReferenceLeaf leaf) => leaf.Name;
 
