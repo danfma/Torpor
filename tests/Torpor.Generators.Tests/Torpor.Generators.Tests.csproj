@@ -13,4 +13,13 @@
     <ProjectReference Include="..\..\src\Torpor.Generators\Torpor.Generators.csproj" />
     <ProjectReference Include="..\..\src\Torpor\Torpor.csproj" />
   </ItemGroup>
+
+  <ItemGroup>
+    <!-- Read by Docs/DiagnosticsReferenceTests: the guide's diagnostics reference must list every rule. -->
+    <None
+      Include="..\..\docs\guide\diagnostics-reference.md;..\..\src\Torpor.Generators\AnalyzerReleases.Shipped.md;..\..\src\Torpor.Generators\AnalyzerReleases.Unshipped.md"
+      LinkBase="Docs"
+      CopyToOutputDirectory="PreserveNewest"
+    />
+  </ItemGroup>
 </Project>
