@@ -80,7 +80,8 @@ without an `object`-based `IUserType`.
   - **Flattened (default):** the value object's fields become columns on the owner's table
     (`Money total` → `total_amount`, `total_currency`).
   - **Composite / structured (opt-in):** preserves the logical grouping to map native composite
-    types (PostgreSQL `CREATE TYPE`), JSONB documents, or reusable composite foreign keys.
+    types (PostgreSQL `CREATE TYPE`) or reusable composite foreign keys. A JSON document is its
+    own mode, below (§3.1).
   - **JSON document (opt-in):** a value object, a collection of value objects or a polymorphic
     graph stored in one `jsonb` column with `AsJsonb` (§3.1, roadmap item 4). Unlike NHibernate,
     which needs a custom `IUserType`, this is a first-class mapping mode; querying inside the
@@ -139,13 +140,14 @@ Property(profile => profile.Settings).Column("settings").AsJsonb(AppJsonContext.
   document type does not declare is dropped when the document is written back; keep such
   properties with `[JsonExtensionData]`.
 - A DTO projection reads a registered document type, and a native SQL hole binds one as `jsonb`
-  (`layout @> {document}`), through the registry the generated `AddTo` fills. Two different
+  (`canvas @> {document}`), through the registry the generated `AddTo` fills. Two different
   metadata instances for one document type make it ambiguous there, naming both contexts.
 - No criteria descriptor exists for a document column; JSON operators are native SQL for now.
 - Not allowed (TORP0120): with `ConvertedBy` or an enum storage, on an identifier, a tenant, a
   component field, or a document type the driver or Torpor already binds as a value, whose
   registration would take over every parameter of it: a provider type (`string`, `byte[]`...),
-  `object`, an enum, or a collection of a provider type (`string[]`, `List<int>`...). An
+  `object`, an enum, or a collection of a provider type or of its nullable (`string[]`,
+  `List<int>`, `int?[]`...). An
   unreadable or mismatched metadata expression, or a context generated code cannot see, is
   TORP0121.
 - Querying inside documents is deferred to #106.

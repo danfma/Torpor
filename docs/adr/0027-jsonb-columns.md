@@ -86,8 +86,8 @@ Three facts were measured against PostgreSQL 18 with Npgsql 11.0.0 on a plain
    binds as a value, because registering it by type (Decision 7) would take over every
    parameter, scalar and projection member of that type: a provider type (`string`,
    `byte[]`, `int`, ...), `object`, an enum (ADR-0021 stores enums), or a collection of a
-   provider type, which the driver binds as an array (an array of one, or a type that
-   implements `IEnumerable<T>` of one: `string[]`, `List<int>`). The generator refuses
+   provider type or of its nullable, which the driver binds as an array (an array of one,
+   or a type that implements `IEnumerable<T>` of one: `string[]`, `List<int>`, `int?[]`). The generator refuses
    these (TORP0120) and the catalog's registration rejects them (`ArgumentException`).
    A collection of documents (`List<Pin>`) is a document. Repeated storage on one member
    keeps the existing repeated-setting diagnostic.
@@ -151,8 +151,9 @@ Three facts were measured against PostgreSQL 18 with Npgsql 11.0.0 on a plain
 8. Emit no criteria descriptor for JSON columns. Existing `Column` would expose
    ordering and other unsupported operations. Entity criteria may still filter
    other columns and hydrate documents. Native SQL can express JSON operators and
-   bind documents through the registration. JSON operators and equality descriptors
-   are an open question, not silently treated as text comparisons.
+   bind documents through the registration. JSON operators and equality descriptors were
+   deferred by the owner (2026-12-11) to #106; until then they are not silently treated as
+   text comparisons.
 9. Diagnostics are TORP0120 and TORP0121. The coordinator assigned TORP0120–TORP0129 to
    this work so that branches developed in parallel do not collide (composite keys use
    TORP0110–TORP0119; main ended at TORP0107). TORP0120 refuses conflicting
@@ -166,7 +167,8 @@ Three facts were measured against PostgreSQL 18 with Npgsql 11.0.0 on a plain
 NHibernate requires a custom JSON user type. Torpor adds `AsJsonb` and requires
 source-generated metadata. A serialized snapshot detects mutable document changes
 without reflection or an application-written deep-copy implementation. Criteria
-JSON operators are not provided in this slice.
+JSON operators are not provided in this slice: the owner deferred querying inside
+documents to #106.
 
 ## Consequences
 
@@ -206,11 +208,15 @@ Each behavioral test is written and observed failing before implementation.
 
 1. Add `AsJson` for PostgreSQL `json`? Recommendation: wait for a consumer; that
    type has different comparison behavior. Default: JSONB only.
-2. JSON path, containment and equality criteria? Deferred by the owner on 2026-12-11 to
-   #106. Until then: no JSON descriptors; native SQL binds documents.
-3. Semantic JSON equality instead of serialized equality? Recommendation: retain
+2. Semantic JSON equality instead of serialized equality? Recommendation: retain
    deterministic serialized snapshots until measured workloads justify parsing or
    canonicalization. Default: ordinal serialized equality.
-4. Component leaves? Recommendation: add per-leaf serialized snapshots in a later
+3. Component leaves? Recommendation: add per-leaf serialized snapshots in a later
    slice rather than retaining mutable references inside component snapshots.
    Default: refuse JSON storage on component leaves.
+
+## Decided
+
+- JSON path, containment and equality criteria: deferred by the owner on 2026-12-11 to
+  #106 (Decision 8). Until then there are no JSON descriptors, and native SQL binds
+  documents through the registry.
