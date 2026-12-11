@@ -73,9 +73,14 @@ public abstract class SchemaValidationScenarios(ScenarioDatabase database)
         );
         """;
 
-    /// <summary>The same tables, broken eleven ways; the enum DDL is written by hand to break it too.</summary>
+    /// <summary>
+    /// The same tables, broken thirteen ways, two of them through a NOT NULL domain; the enum DDL is
+    /// written by hand to break it too.
+    /// </summary>
     private const string BrokenDdl = """
         CREATE TYPE sv_mood AS ENUM ('Calm');
+        CREATE DOMAIN sv_required AS text NOT NULL;
+        CREATE DOMAIN sv_count AS bigint NOT NULL;
         CREATE TABLE makers (id uuid PRIMARY KEY, name text NOT NULL);
         CREATE TABLE instruments (
             id uuid PRIMARY KEY,
@@ -83,7 +88,7 @@ public abstract class SchemaValidationScenarios(ScenarioDatabase database)
             name text NULL,
             note text NOT NULL,
             price text NOT NULL,
-            serial bigint NULL,
+            serial sv_count,
             active boolean NOT NULL,
             listed_at timestamptz NOT NULL,
             released_on date NULL,
@@ -96,6 +101,7 @@ public abstract class SchemaValidationScenarios(ScenarioDatabase database)
             spec json NULL,
             maker_id uuid NULL,
             tags text[] NOT NULL,
+            extra_code sv_required,
             legacy text NOT NULL
         );
         """;
@@ -107,6 +113,8 @@ public abstract class SchemaValidationScenarios(ScenarioDatabase database)
         "ColumnAllowsNull|instruments|name",
         "ColumnRejectsNull|instruments|note",
         "UnmappedRequiredColumn|instruments|legacy",
+        "UnmappedRequiredColumn|instruments|extra_code",
+        "ColumnRejectsNull|instruments|serial",
         "ColumnType|instruments|spec",
         "ColumnType|instruments|version",
         "EnumTypeLabels|instruments|mood",
@@ -147,7 +155,7 @@ public abstract class SchemaValidationScenarios(ScenarioDatabase database)
             .Throws<SchemaValidationException>();
 
         await Assert.That(Described(exception!.Mismatches)).IsEqualTo(Described(BrokenMismatches));
-        await Assert.That(exception.Message).Contains("(11 mismatches)");
+        await Assert.That(exception.Message).Contains("(13 mismatches)");
         await Assert.That(exception.Message).Contains($"'{schema.Name}.instruments'");
     }
 

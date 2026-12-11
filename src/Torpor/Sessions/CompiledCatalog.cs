@@ -170,9 +170,16 @@ internal sealed class CompiledCatalog
                     // columns by position (ADR-0026). A column the child maps itself (a shared key
                     // leaf) is expected already, with the child's own definition, so Add keeps it.
                     var keyOrdinals = owner.Shape.KeyOrdinals;
-                    var described =
-                        owner.ColumnDefinitions.Count > 0
-                        && edge.ForeignKey.Count == keyOrdinals.Length;
+
+                    // CollectionEdges.Of refused any other count when the catalog was compiled.
+                    if (edge.ForeignKey.Count != keyOrdinals.Length)
+                    {
+                        throw new InvalidOperationException(
+                            $"Invariant: the key-owning collection '{edge.Collection}' of '{owner.EntityName}' names {edge.ForeignKey.Count} key column(s) for a key of {keyOrdinals.Length}."
+                        );
+                    }
+
+                    var described = owner.ColumnDefinitions.Count > 0;
 
                     for (var position = 0; position < edge.ForeignKey.Count; position++)
                     {

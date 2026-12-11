@@ -89,6 +89,7 @@ public sealed class PostgreSqlTypesTests
             element is null ? null : DatabaseTypeName.From("pg_catalog", element),
             type,
             false,
-            false
+            false,
+            true
         );
 }

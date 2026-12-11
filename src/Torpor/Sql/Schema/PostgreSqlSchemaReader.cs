@@ -14,8 +14,9 @@ namespace Torpor.Sql.Schema;
 /// from <c>pg_attribute</c> (the system column <c>xmin</c> included, which <c>information_schema</c>
 /// hides), the labels of every enum type and every check constraint, in the schemas of the search
 /// path and the schemas the mappings name. It speaks ADO.NET only: four queries with one text
-/// parameter per named schema, read with typed getters, so it needs no driver type and no array
-/// support. <c>NpgsqlProvider.Create</c> sets it as the provider's <c>SchemaReader</c>.
+/// parameter per named schema, written as PostgreSQL's positional placeholders (<c>$1</c>,
+/// <c>$2</c>, ...) and filled in order by unnamed parameters, read with typed getters, so it needs
+/// no driver type and no array support. <c>NpgsqlProvider.Create</c> sets it as the provider's <c>SchemaReader</c>.
 /// </summary>
 public sealed class PostgreSqlSchemaReader : ISchemaReader
 {

@@ -75,7 +75,8 @@ public sealed class SchemaValidationOnStartTests
                 null,
                 "integer",
                 false,
-                false
+                false,
+                true
             ),
             new DatabaseColumn(
                 TableName.From("public", "lamps"),
@@ -84,7 +85,8 @@ public sealed class SchemaValidationOnStartTests
                 null,
                 "text",
                 false,
-                false
+                false,
+                true
             )
         );
 

@@ -29,5 +29,5 @@ public sealed record DatabaseColumn(
     string TypeDisplay,
     bool? IsNullable,
     bool RequiresValue,
-    bool IsTable = true
+    bool IsTable
 );

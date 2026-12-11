@@ -176,7 +176,8 @@ internal sealed class CatalogBuilder
                     null,
                     display ?? type,
                     nullable,
-                    !system && !nullable && !hasDefault
+                    !system && !nullable && !hasDefault,
+                    true
                 )
             );
 

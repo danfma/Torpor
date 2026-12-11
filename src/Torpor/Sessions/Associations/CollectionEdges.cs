@@ -176,6 +176,18 @@ internal static class CollectionEdges
     {
         RequireOwningCascade(owner, edge);
 
+        // One column per leaf of the owner's key, in order: the owner key pairs them by position
+        // (ADR-0026; schema validation, ADR-0029, compares each with its leaf). The generator
+        // refuses it at build time (TORP0112); this is the guard of a hand-built catalog.
+        if (edge.ForeignKey.Count != owner.Shape.KeyOrdinals.Length)
+        {
+            throw Fail(
+                owner,
+                edge,
+                $"its key names {edge.ForeignKey.Count} column(s) {edge.ForeignKey}, but '{owner.EntityName}' has {owner.Shape.KeyOrdinals.Length} key column(s); a key-owning collection names one column per leaf of its owner's key, in order"
+            );
+        }
+
         var (owned, shared) = OwnedKeyColumns(owner, edge, child);
 
         if (ReferenceColumns(child, owner.EntityType).Count > 0)
