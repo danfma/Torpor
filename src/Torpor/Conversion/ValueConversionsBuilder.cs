@@ -76,24 +76,24 @@ internal sealed class ValueConversionsBuilder
 
     /// <summary>Registers a class JSON document, claimed by its metadata instance (ADR-0027).</summary>
     /// <exception cref="ArgumentNullException"><paramref name="typeInfo"/> is null.</exception>
-    /// <exception cref="ArgumentException"><typeparamref name="TDocument"/> is a provider type.</exception>
+    /// <exception cref="ArgumentException"><typeparamref name="TDocument"/> is a type the driver or Torpor binds as a value.</exception>
     public void AddJsonbClass<TDocument>(JsonTypeInfo<TDocument> typeInfo)
         where TDocument : class
     {
         ArgumentNullException.ThrowIfNull(typeInfo);
-        RejectProviderType<TDocument>();
+        RejectValueDocument<TDocument>();
 
         Claim(new JsonbClassConversion<TDocument>(typeInfo));
     }
 
     /// <summary>Registers a struct JSON document and its nullable, claimed by its metadata instance (ADR-0027).</summary>
     /// <exception cref="ArgumentNullException"><paramref name="typeInfo"/> is null.</exception>
-    /// <exception cref="ArgumentException"><typeparamref name="TDocument"/> is a provider type.</exception>
+    /// <exception cref="ArgumentException"><typeparamref name="TDocument"/> is a type the driver or Torpor binds as a value.</exception>
     public void AddJsonbStruct<TDocument>(JsonTypeInfo<TDocument> typeInfo)
         where TDocument : struct
     {
         ArgumentNullException.ThrowIfNull(typeInfo);
-        RejectProviderType<TDocument>();
+        RejectValueDocument<TDocument>();
 
         Claim(new JsonbStructConversion<TDocument>(typeInfo));
         Claim(new NullableJsonbStructConversion<TDocument>(typeInfo));
@@ -201,6 +201,32 @@ internal sealed class ValueConversionsBuilder
                     + $"'{TypeNames.Of<TProvider>()}', a Nullable<T>: converters never receive or return "
                     + "NULL, and the binder never receives a Nullable<T>. Declare the non-nullable "
                     + "provider type; a NULL binds as the NULL of that type."
+            );
+        }
+    }
+
+    /// <summary>
+    /// Rejects a document type the driver or Torpor already binds as a value, whose registration
+    /// would take over every parameter, scalar and projection member of it (ADR-0027, Decision 3): a
+    /// provider type, <see cref="object"/>, an enum, or a collection of a provider type.
+    /// </summary>
+    private static void RejectValueDocument<T>()
+    {
+        RejectProviderType<T>();
+
+        var reason =
+            typeof(T) == typeof(object)
+                ? "object names no document type, and a registration of it would take over every parameter typed object"
+            : typeof(T).IsEnum
+                ? $"'{TypeNames.Of<T>()}' is an enum, stored by an enum storage (ADR-0021)"
+            : ProviderTypes.ContainsElementsOf(typeof(T))
+                ? $"'{TypeNames.Of<T>()}' is a collection of a provider type, which the driver binds as an array"
+            : null;
+
+        if (reason is not null)
+        {
+            throw new ArgumentException(
+                $"{reason}: it cannot be registered as a jsonb document for a whole session factory."
             );
         }
     }

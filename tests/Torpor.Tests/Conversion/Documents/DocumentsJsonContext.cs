@@ -7,4 +7,8 @@ namespace Torpor.Tests.Conversion.Documents;
 [JsonSerializable(typeof(Gallery))]
 [JsonSerializable(typeof(Coordinates))]
 [JsonSerializable(typeof(string))]
+[JsonSerializable(typeof(string[]))]
+[JsonSerializable(typeof(System.Collections.Generic.List<string>))]
+[JsonSerializable(typeof(object))]
+[JsonSerializable(typeof(System.DayOfWeek))]
 public sealed partial class DocumentsJsonContext : JsonSerializerContext;

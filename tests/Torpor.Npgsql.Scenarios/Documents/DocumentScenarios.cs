@@ -120,30 +120,43 @@ public abstract class DocumentScenarios(ScenarioDatabase database)
         await Assert.That(loaded.Frame).IsNull();
     }
 
+    /// <summary>SQL NULL in a non-nullable document, a class or a struct, is refused naming the column.</summary>
     [Test]
-    [Arguments(SessionApi.Sync)]
-    [Arguments(SessionApi.Async)]
-    public async Task ASqlNullInANonNullableDocumentIsRefusedNamingTheColumn(SessionApi api)
+    [Arguments("canvas", SessionApi.Sync)]
+    [Arguments("canvas", SessionApi.Async)]
+    [Arguments("bounds", SessionApi.Sync)]
+    [Arguments("bounds", SessionApi.Async)]
+    public async Task ASqlNullInANonNullableDocumentIsRefusedNamingTheColumn(
+        string column,
+        SessionApi api
+    )
     {
         var id = Guid.NewGuid();
 
-        await ExecuteAsync("INSERT INTO dossiers (id, title) VALUES ($1, 'broken')", id);
+        await ExecuteAsync(
+            "INSERT INTO dossiers (id, title, canvas, bounds) VALUES ($1, 'broken', '{}', '{}')",
+            id
+        );
+
+        await ExecuteAsync($"UPDATE dossiers SET {column} = NULL WHERE id = $1", id);
 
         await using var session = Factory().OpenSession(TenantScope.Global);
 
         await Assert
             .That(async () => await session.Get<Dossier, Guid>(api, id))
             .Throws<InvalidOperationException>()
-            .WithMessageContaining("canvas")
+            .WithMessageContaining(column)
             .And.HasMessageContaining("dossiers");
     }
 
     /// <summary>
     /// The JSON <c>null</c> is not SQL NULL: it is refused naming the column whatever the member,
-    /// a nullable class, a non-nullable struct (which System.Text.Json would refuse without naming
-    /// it) or a nullable struct.
+    /// a class or a nullable class, a non-nullable struct (which System.Text.Json would refuse
+    /// without naming it) or a nullable struct.
     /// </summary>
     [Test]
+    [Arguments("canvas", SessionApi.Sync)]
+    [Arguments("canvas", SessionApi.Async)]
     [Arguments("draft", SessionApi.Sync)]
     [Arguments("draft", SessionApi.Async)]
     [Arguments("bounds", SessionApi.Sync)]

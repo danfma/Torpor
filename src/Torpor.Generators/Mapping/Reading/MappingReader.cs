@@ -487,7 +487,7 @@ internal sealed class MappingReader
         );
 
         // A column whose snapshot is not the field's own value (a JSON document) never boxes it.
-        if (!isIdentifier && (settings.Conversion?.SnapshotsFieldValue ?? true))
+        if (!isIdentifier && settings.Conversion?.SnapshotType is null)
         {
             RequireUnboxedComparison(read.FieldType, root.Call);
         }
@@ -1185,6 +1185,23 @@ internal sealed class MappingReader
             return asJsonb;
         }
 
+        // A modifier after such an AsJsonb has a receiver of error type too, so it does not bind.
+        // AsJsonb returns the column mapping it is called on, so the modifier binds as it would on
+        // that receiver: the same chain without its AsJsonb calls, bound speculatively in place.
+        if (info.Symbol is null && WithoutAsJsonb(call) is { } stripped)
+        {
+            info = _model.GetSpeculativeSymbolInfo(
+                call.SpanStart,
+                stripped,
+                SpeculativeBindingOption.BindAsExpression
+            );
+
+            if (info.Symbol is IMethodSymbol speculative)
+            {
+                return speculative;
+            }
+        }
+
         var isSingleCandidate =
             info.CandidateReason == CandidateReason.OverloadResolutionFailure
             && info.CandidateSymbols.Length == 1;
@@ -1195,6 +1212,39 @@ internal sealed class MappingReader
             && candidate.TypeArguments.All(IsResolved)
             ? candidate
             : null;
+    }
+
+    /// <summary>
+    /// The call with every <c>AsJsonb</c> of its receiver chain replaced by that call's own
+    /// receiver; null when the chain has none. The reader still reads each <c>AsJsonb</c> from the
+    /// original syntax: the copy only binds the modifiers after it.
+    /// </summary>
+    private static InvocationExpressionSyntax? WithoutAsJsonb(InvocationExpressionSyntax call)
+    {
+        var asJsonbCalls = new List<InvocationExpressionSyntax>();
+        var current = (call.Expression as MemberAccessExpressionSyntax)?.Expression;
+
+        while (
+            current
+                is InvocationExpressionSyntax
+                {
+                    Expression: MemberAccessExpressionSyntax access
+                } receiver
+        )
+        {
+            if (access.Name.Identifier.ValueText == JsonbStorageReader.AsJsonb)
+            {
+                asJsonbCalls.Add(receiver);
+            }
+
+            current = access.Expression;
+        }
+
+        return asJsonbCalls.Count == 0
+            ? null
+            : call.ReplaceNodes(asJsonbCalls, (_, rewritten) =>
+                ((MemberAccessExpressionSyntax)rewritten.Expression).Expression
+            );
     }
 
     private static IMethodSymbol? AsJsonbCandidate(SymbolInfo info)
@@ -1450,8 +1500,7 @@ internal sealed class MappingReader
             return settings;
         }
 
-        RequireVisible(document, asJsonb.Call);
-
+        // The document is the field's type, whose visibility AddMember has checked already.
         var marked = settings with { StorageMethod = JsonbStorageReader.AsJsonb };
 
         if (_documents.Read(asJsonb.Call, document, target.Description) is not { } conversion)

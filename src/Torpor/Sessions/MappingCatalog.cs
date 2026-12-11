@@ -151,7 +151,9 @@ public sealed class MappingCatalog
     /// <param name="typeInfo">The System.Text.Json source-generated metadata of the document.</param>
     /// <exception cref="ArgumentNullException"><paramref name="typeInfo"/> is null.</exception>
     /// <exception cref="ArgumentException">
-    /// <typeparamref name="TDocument"/> is a provider type, which a registration would take over for every parameter.
+    /// <typeparamref name="TDocument"/> is a type the driver or Torpor already binds as a value (a provider
+    /// type, <see cref="object"/>, an enum, or a collection of a provider type), which a registration
+    /// would take over for every parameter.
     /// </exception>
     public void AddJsonbClassConversion<TDocument>(JsonTypeInfo<TDocument> typeInfo)
         where TDocument : class => _conversions.AddJsonbClass(typeInfo);
@@ -164,7 +166,9 @@ public sealed class MappingCatalog
     /// <typeparam name="TDocument">The document type.</typeparam>
     /// <param name="typeInfo">The System.Text.Json source-generated metadata of the document.</param>
     /// <exception cref="ArgumentNullException"><paramref name="typeInfo"/> is null.</exception>
-    /// <exception cref="ArgumentException"><typeparamref name="TDocument"/> is a provider type.</exception>
+    /// <exception cref="ArgumentException">
+    /// <typeparamref name="TDocument"/> is a type the driver or Torpor already binds as a value.
+    /// </exception>
     public void AddJsonbStructConversion<TDocument>(JsonTypeInfo<TDocument> typeInfo)
         where TDocument : struct => _conversions.AddJsonbStruct(typeInfo);
 

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using Microsoft.CodeAnalysis;
@@ -79,9 +80,60 @@ internal sealed class JsonbStorageReader
             return WithConverter;
         }
 
-        return ProviderTypes.Contains(document)
-            ? $"{TypeDisplay.Readable(document)} is a provider type, which a registration by type would take over for every parameter"
+        return BoundAsAValue(document);
+    }
+
+    /// <summary>
+    /// Why a document type is one the driver or Torpor already binds as a value, so registering it
+    /// by type would take over every parameter, scalar and projection member of that type: a
+    /// provider type, <c>object</c>, an enum (ADR-0021 stores those), or a collection of a provider
+    /// type (an array, or a type that implements <c>IEnumerable&lt;T&gt;</c> of one), which the
+    /// driver binds as an array. Null for any other type.
+    /// </summary>
+    private static string? BoundAsAValue(ITypeSymbol document)
+    {
+        var name = TypeDisplay.Readable(document);
+
+        if (ProviderTypes.Contains(document))
+        {
+            return $"{name} is a provider type, which a registration by type would take over for every parameter";
+        }
+
+        if (document.SpecialType == SpecialType.System_Object)
+        {
+            return "object names no document type, and a registration of it would take over every parameter typed object";
+        }
+
+        if (document.TypeKind == TypeKind.Enum)
+        {
+            return $"{name} is an enum, stored by AsInteger, AsString or AsNativeEnum";
+        }
+
+        return ElementsOf(document).Any(ProviderTypes.Contains)
+            ? $"{name} is a collection of a provider type, which the driver binds as an array and a registration by type would take over"
             : null;
+    }
+
+    /// <summary>The element type of an array, and the <c>T</c> of each <c>IEnumerable&lt;T&gt;</c> the type is or implements.</summary>
+    private static IEnumerable<ITypeSymbol> ElementsOf(ITypeSymbol type)
+    {
+        if (type is IArrayTypeSymbol array)
+        {
+            yield return array.ElementType;
+        }
+
+        var enumerables = type
+            .AllInterfaces.Prepend(type as INamedTypeSymbol)
+            .OfType<INamedTypeSymbol>()
+            .Where(named =>
+                named.OriginalDefinition.SpecialType
+                == SpecialType.System_Collections_Generic_IEnumerable_T
+            );
+
+        foreach (var enumerable in enumerables)
+        {
+            yield return enumerable.TypeArguments[0];
+        }
     }
 
     /// <summary>The document type of a field type: <c>Pin?</c> and <c>Preferences?</c> are documents of <c>Pin</c> and <c>Preferences</c>.</summary>
@@ -134,6 +186,14 @@ internal sealed class JsonbStorageReader
             return CheckedAgainst(owner, expression, document);
         }
 
+        if (HiddenContextOf(expression) is { } hidden)
+        {
+            return (
+                null,
+                $"the context {TypeDisplay.Readable(hidden)} is not visible to generated code; declare it internal or public, outside private, protected and file types"
+            );
+        }
+
         return (
             null,
             $"'{expression}' is neither Context.Default.Member nor an accessible static JsonTypeInfo member"
@@ -179,6 +239,23 @@ internal sealed class JsonbStorageReader
             member.Identifier.ValueText
         );
     }
+
+    /// <summary>The context of <c>Context.Default.Member</c> when generated code cannot see it; null otherwise.</summary>
+    private INamedTypeSymbol? HiddenContextOf(ExpressionSyntax expression) =>
+        expression
+            is MemberAccessExpressionSyntax
+            {
+                Expression: MemberAccessExpressionSyntax
+                {
+                    Name.Identifier.ValueText: DefaultMember,
+                    Expression: { } contextExpression,
+                },
+            }
+        && _model.GetSymbolInfo(contextExpression, _cancellation).Symbol is INamedTypeSymbol context
+        && IsJsonSerializerContext(context)
+        && !TypeAccessibility.IsVisibleToGeneratedCode(context)
+            ? context
+            : null;
 
     /// <summary>A static field or property of type <c>JsonTypeInfo&lt;T&gt;</c> that generated code can see.</summary>
     private ContextMember? StaticMemberOf(ExpressionSyntax expression)

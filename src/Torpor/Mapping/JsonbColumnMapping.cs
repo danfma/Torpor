@@ -12,8 +12,10 @@ namespace Torpor.Mapping;
 /// <remarks>
 /// The metadata is an accessible static member, or <c>Context.Default.Member</c> of a
 /// <c>JsonSerializerContext</c>; the generator never runs it. Valid on <c>Property</c> and
-/// <c>Field</c> members; not with <c>ConvertedBy</c>, on an identifier, a tenant, a component field
-/// or a provider type (TORP0120); a metadata expression the generator cannot read is TORP0121.
+/// <c>Field</c> members; not with <c>ConvertedBy</c> or an enum storage, on an identifier, a tenant,
+/// a component field, or a type the driver or Torpor already binds as a value: a provider type,
+/// <see cref="object"/>, an enum or a collection of a provider type (TORP0120). A metadata
+/// expression the generator cannot read, or a context generated code cannot see, is TORP0121.
 /// </remarks>
 public static class JsonbColumnMapping
 {

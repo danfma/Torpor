@@ -937,6 +937,8 @@ internal sealed class PersistenceEmitter
     private static string UnsetTenant(MemberMap member, string value) =>
         $"{GeneratedSyntax.EqualityComparer}<{member.FieldType}>.Default.Equals({value}, default!)";
 
+    // Method groups of the converter helpers: a tenant's conversion is a named converter, never a
+    // JSON document (AsJsonb on a tenant is TORP0120), so its raw type names are the helpers' own.
     private static string TenantFromProvider(ColumnConversion conversion) =>
         $"{FromProvider}<{conversion.Converter}, {conversion.Domain}, {conversion.Provider}>";
 

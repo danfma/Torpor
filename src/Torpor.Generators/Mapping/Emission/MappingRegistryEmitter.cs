@@ -131,8 +131,7 @@ internal static class MappingRegistryEmitter
             code.Line(statement);
         }
 
-        WriteStatements(code, registry.EnumStatements);
-        WriteStatements(code, registry.DocumentStatements);
+        WriteStatements(code, registry.RegistrationStatements);
 
         code.Close();
     }
@@ -145,9 +144,9 @@ internal static class MappingRegistryEmitter
             .OrderBy(statement => statement, StringComparer.Ordinal);
 
     /// <summary>
-    /// The registrations a storage writes for itself, in ordinal order, after a blank line: each enum
-    /// storage by its key and each enum column for its DDL (ADR-0021), each JSON document by its
-    /// metadata (ADR-0027).
+    /// The registrations the column conversions write for themselves, in ordinal order, after a blank
+    /// line: each enum storage by its key and each enum column for its DDL (ADR-0021), each JSON
+    /// document by its metadata (ADR-0027).
     /// </summary>
     private static void WriteStatements(CodeWriter code, IEnumerable<string> statements)
     {

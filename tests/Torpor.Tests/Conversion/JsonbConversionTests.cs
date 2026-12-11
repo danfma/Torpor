@@ -245,6 +245,48 @@ public sealed class JsonbConversionTests
     }
 
     [Test]
+    public async Task TypesTheDriverOrTorporAlreadyBindsAreRejectedAsDocuments()
+    {
+        var catalog = new MappingCatalog();
+
+        await Assert
+            .That(() => catalog.AddJsonbClassConversion(DocumentsJsonContext.Default.StringArray))
+            .Throws<ArgumentException>()
+            .WithMessageContaining("collection of a provider type");
+        await Assert
+            .That(() => catalog.AddJsonbClassConversion(DocumentsJsonContext.Default.ListString))
+            .Throws<ArgumentException>()
+            .WithMessageContaining("collection of a provider type");
+        await Assert
+            .That(() => catalog.AddJsonbClassConversion(DocumentsJsonContext.Default.Object))
+            .Throws<ArgumentException>()
+            .WithMessageContaining("object");
+        await Assert
+            .That(() => catalog.AddJsonbStructConversion(DocumentsJsonContext.Default.DayOfWeek))
+            .Throws<ArgumentException>()
+            .WithMessageContaining("enum");
+    }
+
+    [Test]
+    public async Task TheSameStructMetadataRegisteredTwiceIsOneClaim()
+    {
+        var conversions = Conversions(catalog =>
+        {
+            catalog.AddJsonbStructConversion(DocumentsJsonContext.Default.Coordinates);
+            catalog.AddJsonbStructConversion(DocumentsJsonContext.Default.Coordinates);
+        });
+
+        var json = """{"latitude":1,"longitude":2}""";
+
+        await Assert
+            .That(conversions.Read<Coordinates>(new ColumnReader(json), 0))
+            .IsEqualTo(new Coordinates(1, 2));
+        await Assert
+            .That(conversions.Read<Coordinates?>(new ColumnReader(json), 0))
+            .IsEqualTo(new Coordinates(1, 2));
+    }
+
+    [Test]
     public async Task ADocumentTypeNobodyRegisteredFallsThroughToTheDriversTypedRead()
     {
         var conversions = Conversions(_ => { });

@@ -37,9 +37,40 @@ internal static class ProviderTypes
         typeof(TimeSpan),
     ];
 
+    // IEnumerable<T> of each provider type, written out so the check needs no MakeGenericType
+    // (Native AOT) and no GetInterfaces (trimming).
+    private static readonly Type[] Collections =
+    [
+        typeof(IEnumerable<bool>),
+        typeof(IEnumerable<byte>),
+        typeof(IEnumerable<short>),
+        typeof(IEnumerable<int>),
+        typeof(IEnumerable<long>),
+        typeof(IEnumerable<float>),
+        typeof(IEnumerable<double>),
+        typeof(IEnumerable<decimal>),
+        typeof(IEnumerable<char>),
+        typeof(IEnumerable<string>),
+        typeof(IEnumerable<Guid>),
+        typeof(IEnumerable<DateTime>),
+        typeof(IEnumerable<sbyte>),
+        typeof(IEnumerable<byte[]>),
+        typeof(IEnumerable<DateTimeOffset>),
+        typeof(IEnumerable<DateOnly>),
+        typeof(IEnumerable<TimeOnly>),
+        typeof(IEnumerable<TimeSpan>),
+    ];
+
     /// <summary>Gets the provider types, in the order the ADR lists them.</summary>
     public static IReadOnlyList<Type> All => Types;
 
     /// <summary>Whether <paramref name="type"/> is a provider type.</summary>
     public static bool Contains(Type type) => Array.IndexOf(Types, type) >= 0;
+
+    /// <summary>
+    /// Whether <paramref name="type"/> is a collection of a provider type, which the driver binds as
+    /// an array: an array of one, or a type that implements <see cref="IEnumerable{T}"/> of one.
+    /// </summary>
+    public static bool ContainsElementsOf(Type type) =>
+        Array.Exists(Collections, collection => collection.IsAssignableFrom(type));
 }

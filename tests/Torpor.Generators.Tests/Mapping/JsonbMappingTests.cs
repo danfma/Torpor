@@ -32,6 +32,8 @@ public sealed class JsonbMappingTests
 
         public readonly record struct Pin(int X, int Y);
 
+        public readonly record struct Place(Pin Corner, int Z);
+
         public readonly struct Frame
         {
             public readonly int Width;
@@ -48,6 +50,12 @@ public sealed class JsonbMappingTests
             private Pin? _lastPin;
             private Frame _frame;
             private DayOfWeek _day;
+            private Pin _tenantPin;
+            private Place _place;
+            private string[] _tags = [];
+            private List<string> _labels = [];
+            private int[] _counts = [];
+            private object _any = new();
 
             public Preferences Settings { get; set; } = new();
         }
@@ -124,6 +132,7 @@ public sealed class JsonbMappingTests
         [JsonSerializable(typeof(Pin?))]
         [JsonSerializable(typeof(Pin), TypeInfoPropertyName = "Corner")]
         [JsonSerializable(typeof(Preferences))]
+        [JsonSerializable(typeof(System.DayOfWeek))]
         public sealed partial class GeneratedJsonContext : JsonSerializerContext { }
         """;
 
@@ -385,10 +394,7 @@ public sealed class JsonbMappingTests
         await Assert.That(Ids(run)).IsEquivalentTo(["TORP0120"]);
         await Assert
             .That(Message(run))
-            .IsEqualTo(
-                "'_preferences' cannot be stored as jsonb: ConvertedBy "
-                    + "cannot be combined with AsJsonb, whose metadata is the document's only conversion"
-            );
+            .IsEqualTo("'_preferences' cannot be stored as jsonb: " + JsonbWithConverter);
     }
 
     [Test]
@@ -402,24 +408,29 @@ public sealed class JsonbMappingTests
         await Assert.That(Message(run)).Contains("it is already stored by AsString");
     }
 
+    private const string OnlyFieldsAndProperties =
+        "only a Field or a Property member can be a document, not an identifier, a tenant, a component field or a reference";
+
     [Test]
     public async Task JsonbOnAnIdentifierIsRefused()
     {
         var (run, _) = Run(
-            WithId("Id<Guid>(\"_id\").AsJsonb(AppJsonContext.Default.Guid)", extra: "")
+            WithId("Id<Pin>(\"_pin\").AsJsonb(AppJsonContext.Default.Pin)", extra: "")
         );
 
         await Assert.That(Ids(run)).Contains("TORP0120");
+        await Assert.That(Message(run)).Contains(OnlyFieldsAndProperties);
     }
 
     [Test]
     public async Task JsonbOnATenantIsRefused()
     {
         var (run, _) = Run(
-            With("TenantId<Guid>(\"_owner\").AsJsonb(AppJsonContext.Default.Guid);")
+            With("TenantId<Pin>(\"_tenantPin\").AsJsonb(AppJsonContext.Default.Pin);")
         );
 
         await Assert.That(Ids(run)).Contains("TORP0120");
+        await Assert.That(Message(run)).Contains(OnlyFieldsAndProperties);
     }
 
     [Test]
@@ -428,16 +439,117 @@ public sealed class JsonbMappingTests
         var (run, _) = Run(
             With(
                 """
-                Component<Pin>("_pin", pin =>
+                Component<Place>("_place", place =>
                 {
-                    pin.Property(value => value.X).AsJsonb(AppJsonContext.Default.Int);
-                    pin.Property(value => value.Y);
+                    place.Property(value => value.Corner).AsJsonb(AppJsonContext.Default.Pin);
+                    place.Property(value => value.Z);
                 });
                 """
             )
         );
 
         await Assert.That(Ids(run)).Contains("TORP0120");
+        await Assert.That(Message(run)).Contains(OnlyFieldsAndProperties);
+    }
+
+    [Test]
+    [Arguments("Field<string[]>(\"_tags\")", "string[] is a collection of a provider type")]
+    [Arguments(
+        "Field<System.Collections.Generic.List<string>>(\"_labels\")",
+        "System.Collections.Generic.List<string> is a collection of a provider type"
+    )]
+    [Arguments("Field<int[]>(\"_counts\")", "int[] is a collection of a provider type")]
+    [Arguments("Field<object>(\"_any\")", "object names no document type")]
+    [Arguments("Field<DayOfWeek>(\"_day\")", "System.DayOfWeek is an enum")]
+    public async Task ATypeTheDriverOrTorporAlreadyBindsIsRefusedAsADocument(
+        string member,
+        string reason
+    )
+    {
+        var (run, _) = Run(With(member + ".AsJsonb(AppJsonContext.Default.Anything);"));
+
+        await Assert.That(Ids(run)).Contains("TORP0120");
+        await Assert.That(Message(run)).Contains(reason);
+    }
+
+    [Test]
+    [Arguments(
+        "Field<DayOfWeek>(\"_day\").AsString().AsJsonb(GeneratedJsonContext.Default.DayOfWeek);"
+    )]
+    [Arguments(
+        "Field<DayOfWeek>(\"_day\").AsJsonb(GeneratedJsonContext.Default.DayOfWeek).AsString();"
+    )]
+    public async Task JsonbAndAnEnumStorageAreOneDiagnosticInEitherOrder(string declaration)
+    {
+        var (run, _) = Run(GeneratedContext, With(declaration));
+
+        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0120"]);
+    }
+
+    [Test]
+    [Arguments("Field<Pin>(\"_pin\")", "Pin", "pin_col")]
+    [Arguments("Field<Pin?>(\"_lastPin\")", "Pin", "last_pin_col")]
+    [Arguments("Field<Preferences>(\"_preferences\")", "Preferences", "prefs_col")]
+    [Arguments("Field<Preferences?>(\"_draft\")", "Preferences", "draft_col")]
+    public async Task AModifierAfterAsJsonbBindsWhenTheMetadataIsNotGeneratedYet(
+        string member,
+        string metadata,
+        string column
+    )
+    {
+        var (run, _) = Run(
+            GeneratedContext,
+            With($"{member}.AsJsonb(GeneratedJsonContext.Default.{metadata}).Column(\"{column}\");")
+        );
+
+        await Assert.That(Ids(run)).IsEmpty();
+        await Assert.That(PersistenceIn(run)).Contains($"\"{column}\"");
+    }
+
+    [Test]
+    public async Task ConvertedByAfterAsJsonbIsRefusedWhenTheMetadataIsNotGeneratedYet()
+    {
+        var (run, _) = Run(
+            GeneratedContext,
+            With(
+                "Field<Preferences>(\"_preferences\").AsJsonb(GeneratedJsonContext.Default.Preferences).ConvertedBy<PreferencesConverter, string>();",
+                withConverter: true
+            )
+        );
+
+        await Assert.That(Ids(run)).IsEquivalentTo(["TORP0120"]);
+        await Assert.That(Message(run)).Contains(JsonbWithConverter);
+    }
+
+    [Test]
+    public async Task AContextGeneratedCodeCannotSeeIsRefusedSayingSo()
+    {
+        var (run, _) = Run(
+            With(
+                "Field<Preferences>(\"_preferences\").AsJsonb(HiddenContext.Default.Preferences);",
+                members: """
+                [System.Text.Json.Serialization.JsonSerializable(typeof(Preferences))]
+                private sealed partial class HiddenContext
+                    : System.Text.Json.Serialization.JsonSerializerContext { }
+                """
+            )
+        );
+
+        await Assert.That(Ids(run)).Contains("TORP0121");
+        await Assert.That(Message(run)).Contains("is not visible to generated code");
+    }
+
+    [Test]
+    public async Task ADocumentTypeGeneratedCodeCannotSeeIsReportedOnce()
+    {
+        var (run, _) = Run(
+            With(
+                "Field<Shielded>(\"_shielded\").AsJsonb(AppJsonContext.Default.Shielded);",
+                members: "protected sealed class Shielded { }"
+            )
+        );
+
+        await Assert.That(Ids(run).Count(id => id == "TORP0017")).IsEqualTo(1);
     }
 
     [Test]
@@ -560,6 +672,9 @@ public sealed class JsonbMappingTests
             .IsEmpty();
     }
 
+    private const string JsonbWithConverter =
+        "ConvertedBy cannot be combined with AsJsonb, whose metadata is the document's only conversion";
+
     private const string UnreadableHelpers = """
         private static System.Text.Json.Serialization.Metadata.JsonTypeInfo<Preferences> Make() =>
             AppJsonContext.Default.Preferences;
@@ -651,6 +766,13 @@ public sealed class JsonbMappingTests
             )
             .ToString();
     }
+
+    private static string PersistenceIn(GeneratorDriverRunResult run) =>
+        run
+            .GeneratedTrees.Single(tree =>
+                tree.FilePath.EndsWith("ProfileMapping.g.cs", StringComparison.Ordinal)
+            )
+            .ToString();
 
     private static string RegistryOf(GeneratorDriverRunResult run) =>
         run

@@ -1,5 +1,5 @@
+using System.Collections.Generic;
 using Torpor.Generators.Emission;
-using Torpor.Generators.Mapping.Emission;
 
 namespace Torpor.Generators.Mapping.Documents;
 
@@ -14,29 +14,36 @@ namespace Torpor.Generators.Mapping.Documents;
 internal sealed record JsonbConversion(string Metadata, string Document, bool IsStruct)
     : ColumnConversion(Metadata, Document, "string")
 {
-    public override DomainRegistration Registration => DomainRegistration.None;
+    /// <summary>The runtime calls of a document column; only this conversion writes them.</summary>
+    private const string JsonbDocuments = "global::Torpor.Conversion.JsonbDocuments";
 
-    public override bool SnapshotsFieldValue => false;
+    public override DomainRegistration Registration => DomainRegistration.None;
 
     public override bool AllowsCriteria => false;
 
-    public override string? RegistrationStatement =>
-        $"catalog.{(IsStruct ? "AddJsonbStructConversion" : "AddJsonbClassConversion")}({Metadata});";
+    /// <summary>A struct document is read from text, so SQL NULL is refused naming the column.</summary>
+    public override bool RefusesNullBeforeRead => true;
+
+    /// <summary>The document by its metadata, once per metadata whatever the column.</summary>
+    public override IEnumerable<string> RegistrationStatements(MappedTable table, string column) =>
+        [
+            $"catalog.{(IsStruct ? "AddJsonbStructConversion" : "AddJsonbClassConversion")}({Metadata});",
+        ];
 
     /// <summary>The document, deserialized through its metadata; the error names the table and the column.</summary>
     public override string ReadCall(string provided, string columnName, string table) =>
-        $"{TorporRuntime.JsonbDocuments}.Deserialize({provided}, {Metadata}, {GeneratedSyntax.Literal(table + "." + columnName)})";
+        $"{JsonbDocuments}.Deserialize({provided}, {Metadata}, {GeneratedSyntax.Literal(table + "." + columnName)})";
 
     public override string ToProviderCall(string value) =>
-        $"{TorporRuntime.JsonbDocuments}.Serialize({value}, {Metadata})";
+        $"{JsonbDocuments}.Serialize({value}, {Metadata})";
 
     public override string BindCall(string providerValue) =>
-        $"sink.AddWithDatabaseType({providerValue}, {TorporRuntime.JsonbDocuments}.DatabaseType)";
+        $"sink.AddWithDatabaseType({providerValue}, {JsonbDocuments}.DatabaseType)";
 
     public override string BindNullCall() =>
-        $"sink.AddNullWithDatabaseType({TorporRuntime.JsonbDocuments}.DatabaseType)";
+        $"sink.AddNullWithDatabaseType({JsonbDocuments}.DatabaseType)";
 
-    public override string SnapshotType(string fieldType) => "string?";
+    public override string SnapshotType => "string?";
 
     /// <summary>
     /// The serialized text. The call that accepts null is used wherever the field can hold it, a
@@ -44,5 +51,5 @@ internal sealed record JsonbConversion(string Metadata, string Document, bool Is
     /// that names the column.
     /// </summary>
     public override string SnapshotCall(string value, NullHandling nulls) =>
-        $"{TorporRuntime.JsonbDocuments}.{(nulls == NullHandling.None ? "Serialize" : "SerializeOrNull")}({value}, {Metadata})";
+        $"{JsonbDocuments}.{(nulls == NullHandling.None ? "Serialize" : "SerializeOrNull")}({value}, {Metadata})";
 }
