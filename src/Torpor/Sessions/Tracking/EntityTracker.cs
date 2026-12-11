@@ -182,6 +182,27 @@ internal abstract class EntityTracker : ICollectionOwnership
     /// <summary>Re-captures the snapshot of every entry the flush wrote.</summary>
     public abstract void AcceptWrites();
 
+    /// <summary>
+    /// Gets whether a flush holds entries of this type in a writing state: from the moment it marks
+    /// one until it accepts or rejects them, which for an automatic flush before a native statement
+    /// is the end of that statement's implicit transaction (ADR-0031, Decision 5).
+    /// </summary>
+    public virtual bool IsWriting => false;
+
+    /// <summary>
+    /// Forgets every entry and keeps the table's capacity (ADR-0031, Decision 4): pending writes are
+    /// discarded and the bags of this session that the entities hold are detached.
+    /// </summary>
+    /// <param name="eviction">Detaches the bags; it cascades to no member, for every tracker clears.</param>
+    public virtual void Clear(EntityEviction eviction) { }
+
+    /// <summary>
+    /// Compacts the entry table when enough of its slots are forgotten, remapping every index kept
+    /// beside it (ADR-0031, Decision 6). Called only where no index is held: outside a flush and
+    /// outside a statement.
+    /// </summary>
+    public virtual void CompactIfSparse() { }
+
     /// <summary>Returns every entry the failed flush wrote to the state it had before.</summary>
     public abstract void RejectWrites();
 }
@@ -311,6 +332,23 @@ internal abstract class EntityTracker<TEntity>
     /// <param name="entity">The forgotten entity.</param>
     /// <param name="pass">The write pass that cancels the forgotten entity's children.</param>
     public abstract void CascadeForgotten(TEntity entity, CollectionCascadePass pass);
+
+    /// <summary>
+    /// Tells whether this instance is tracked, by reference, and not marked for deletion (ADR-0031,
+    /// Decision 4); found by a scan when its identifier was altered in memory.
+    /// </summary>
+    /// <param name="entity">The instance.</param>
+    /// <returns><see langword="true"/> for a new or loaded entity tracked as this instance.</returns>
+    public abstract bool Contains(TEntity entity);
+
+    /// <summary>
+    /// Stops tracking an instance and discards its pending write (ADR-0031, Decision 2), then hands
+    /// its collections to <paramref name="eviction"/>, which detaches its bags and evicts the members
+    /// of its <c>Cascade.All</c> collections. An instance this tracker does not hold is ignored.
+    /// </summary>
+    /// <param name="entity">The instance.</param>
+    /// <param name="eviction">The eviction in progress.</param>
+    public abstract void Evict(TEntity entity, EntityEviction eviction);
 
     /// <summary>Tells where an instance stands with this tracker, for a collection cascade.</summary>
     /// <remarks>
@@ -1107,6 +1145,98 @@ internal sealed class EntityTracker<TEntity, TId, TSnapshot, TPersistence, TOwne
                 entity,
                 pass.Enter(entity, CascadeMode.Forgotten, _loaders)
             );
+        }
+    }
+
+    public override bool Contains(TEntity entity) =>
+        (TryFindTracked(entity, out var index) || _entries.TryFindInstance(entity, out index))
+        && StandingAt(index) != EntityStanding.Removed;
+
+    public override void Evict(TEntity entity, EntityEviction eviction)
+    {
+        if (!TryFindTracked(entity, out var index) && !_entries.TryFindInstance(entity, out index))
+        {
+            return;
+        }
+
+        // Forgotten before its collections are visited, so a cycle back to it finds nothing to evict.
+        _entries.Forget(index);
+        _links.Clear(index);
+        ForgetReturnedVersion(index);
+
+        if (_hasCollections)
+        {
+            TPersistence.CascadeCollections(entity, eviction.Enter(entity, _loaders));
+        }
+    }
+
+    public override bool IsWriting => _pendingWrites > 0;
+
+    public override void Clear(EntityEviction eviction)
+    {
+        if (_hasCollections)
+        {
+            for (var index = 0; index < _entries.Count; index++)
+            {
+                if (_entries.StateAt(index) != EntryState.Gone)
+                {
+                    var entity = _entries.EntityAt(index);
+
+                    TPersistence.CascadeCollections(entity, eviction.Enter(entity, _loaders));
+                }
+            }
+        }
+
+        _entries.Clear();
+        _links.ClearAll();
+        ClearReturnedVersions();
+        _loaders.ResetMarks();
+        _verifiedEntries = 0;
+    }
+
+    public override void CompactIfSparse()
+    {
+        if (!_entries.IsSparse)
+        {
+            return;
+        }
+
+        var map = _entries.Compact();
+
+        _links.Remap(map);
+        RemapReturnedVersions(map);
+        _loaders.RemapMarks(map, _entries.Count);
+        _verifiedEntries = 0;
+    }
+
+    private void ClearReturnedVersions()
+    {
+        if (_returnedVersions is { } versions)
+        {
+            Array.Clear(versions);
+        }
+    }
+
+    /// <summary>Moves each returned version with its entry; outside a flush every slot is empty, so this only keeps the arrays parallel.</summary>
+    private void RemapReturnedVersions(int[] map)
+    {
+        if (_returnedVersions is not { } versions)
+        {
+            return;
+        }
+
+        var bound = Math.Min(map.Length, versions.Length);
+
+        for (var index = 0; index < bound; index++)
+        {
+            var version = versions[index];
+
+            versions[index] = null;
+
+            if (map[index] is var moved and >= 0)
+            {
+                versions[moved] = version;
+            }
         }
     }
 

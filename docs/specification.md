@@ -195,6 +195,13 @@ Implemented (ADR-0004; measured in
   I/O or tracking mutations. `ISession.State` always reports `SessionState.Open`, `Faulted` or
   `Closed`, even after disposal. Faulted dirty checks throw `InvalidOperationException`; closed
   checks throw `ObjectDisposedException` (ADR-0025). Implementers must supply both members.
+- `ISession.Evict`, `Clear` and `Contains` detach entities without I/O (ADR-0031). `Evict`
+  discards the entity's pending insert, update or delete, detaches its collections and cascades
+  along collections mapped with both `Persist` and `Remove`; `Clear` does the same for every
+  entity; `Contains` compares by reference and answers `false` for an entity marked for deletion.
+  All three are refused while a flush or the dirty check runs and on a faulted session; `Evict`
+  and `Clear` also while a statement executes. The entry table compacts its forgotten slots once
+  they are at least 16 and half of its entries, keeping insert order and the batch-loading marks.
 - Provider ports beyond the dialect and the binder: `WriteBatching` and a failure classifier
   (`IFailureClassifier`, by default the SQLSTATE of a `DbException`) that decides whether a failed
   write outside a transaction stays pending or discards the session.
@@ -389,10 +396,10 @@ await factory.ValidateSchemaAsync(tenant);    // TenantIsolation.Database: one t
   constraint by presence); and the columns no mapping writes that are `NOT NULL` without a default,
   which every insert would miss.
 - **Types** are judged by the provider type: `int` needs `int4` exactly, a `string` takes `text`,
-  `varchar(n)`, `bpchar`, `citext` or `name`, a `decimal` any `numeric(p, s)`, a `DateTime`
-  `timestamptz` or `timestamp`, a document exactly `jsonb`, a native enum its own type; a domain is
-  compared through its base type; a converter's provider type the reader does not know is not
-  compared.
+  `varchar(n)`, `bpchar`, `citext` or `name`, a `uint` `xid` only (ADR-0030), a `decimal` any
+  `numeric(p, s)`, a `DateTime` `timestamptz` or `timestamp`, a document exactly `jsonb`, a native
+  enum its own type; a domain is compared through its base type; a converter's provider type the
+  reader does not know is not compared.
 - **Not compared:** indexes, foreign keys, primary and unique constraints, lengths and precision,
   defaults, other check constraints, extra tables and extra optional columns.
 - Every mismatch of the catalog is in one `SchemaValidationException` (`Mismatches`: kind, table,
@@ -438,7 +445,10 @@ point: Torpor's dialects live in the core, and a third party may ship its own. T
 entity statements (get by id, insert, update) are built by the core from `EntityShape` when the
 `SessionFactory` is built, not by the generator. Later compiled query styles can build the public
 nodes directly in generated code. Native SQL (`session.CreateSQLQuery($"...")`) does not go
-through the AST ([ADR-0006](adr/0006-query-runtime-contract.md), Decisions 1 and 2). A select that
+through the AST ([ADR-0006](adr/0006-query-runtime-contract.md), Decisions 1 and 2). A native
+entity row of a tracked entity refreshes it as `EntityRefresh` says (ADR-0023, Amendment 2):
+`Version` moves only the version, so a pending change of a member the native statement also wrote
+is flushed over the native value (owner decision, #92); only `Full` keeps the native value. A select that
 locks its rows is a `LockingSelectStatement` around the select, with one sealed lock node per
 clause under `SqlRowLock` (`UpdateLock`, `UpdateLockNoWait`, `NoKeyUpdateLock`), so a dialect
 cannot drop a lock, or write a strength it does not know, without failing to compile
@@ -455,6 +465,10 @@ cannot drop a lock, or write a strength it does not know, without failing to com
   command the query will execute; there is no intermediate `ParamBuffer`. The handler writes each
   placeholder in the style the binder declares (`$1` for Npgsql, `@p0` for named drivers); nothing
   is rewritten afterwards ([ADR-0006](adr/0006-query-runtime-contract.md), Decisions 3 to 5).
+- `uint` is a provider type and `uint?` is in the core's nullable set
+  ([ADR-0030](adr/0030-converted-versions.md), Decision 1): a row version (`xmin`) reads as a
+  scalar or a DTO member and binds in a hole. The Npgsql binder sends a `uint` as `xid` and an array
+  or a list of them as `xid[]`, so `WHERE xmin = {version}` compares (Decision 2).
 
 ### 5.3 Four integrated query styles
 

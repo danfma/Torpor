@@ -208,8 +208,9 @@ builder.Services.AddTorpor(
 
 **Types** are judged by the type exchanged with the driver: an `int` needs `int4` exactly; a
 `string` takes `text`, `varchar(n)`, `bpchar`, `citext` or `name`; a `decimal` any `numeric(p, s)`;
-a `uint` `xid`, `oid` or `cid`; a document exactly `jsonb`; a native enum its own type. A converter's
-provider type the reader does not know is not compared.
+a `uint` an `xid` only (Torpor binds it as `xid`, which an `oid` or `cid` column refuses); a
+document exactly `jsonb`; a native enum its own type. A converter's provider type the reader does
+not know is not compared.
 
 - **A domain** is compared through its final base type, following nested domains, and the
   domains' `NOT NULL` and `DEFAULT` count as the column's.

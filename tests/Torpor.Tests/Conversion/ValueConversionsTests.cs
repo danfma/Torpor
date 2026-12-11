@@ -200,10 +200,10 @@ public sealed class ValueConversionsTests
     public async Task EnsureReadableRejectsANullableOutsideTheSet()
     {
         await Assert
-            .That(() => Conversions.EnsureReadable<uint?>("Count"))
+            .That(() => Conversions.EnsureReadable<ushort?>("Count"))
             .Throws<NotSupportedException>()
             .WithMessageContaining("'Count'")
-            .And.WithMessageContaining("System.UInt32?");
+            .And.WithMessageContaining("System.UInt16?");
     }
 
     [Test]

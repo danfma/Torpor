@@ -200,6 +200,57 @@ A lost connection alone does not fault the session. Identity-map hits and `Add` 
 every operation that needs the connection throws `InvalidOperationException`. The session never
 reopens its connection: dispose it and open a new one.
 
+## Evict, Clear and Contains
+
+A session's identity map grows with every `Get`, query row, `Add` and lazy load. A long job (an
+import, a batch over thousands of rows) keeps it small with `Evict` and `Clear`
+([ADR-0031](../adr/0031-evict-clear-contains.md)). None of the three sends a statement.
+
+| Call | Does |
+|---|---|
+| `session.Evict(entity)` | stops tracking the instance and **discards its pending change**: the next flush writes nothing for it, whether it was added, changed or marked for deletion |
+| `session.Clear()` | evicts every entity and discards every pending write; the session keeps its transaction, connection, flush mode and the capacity it grew to |
+| `session.Contains(entity)` | tells whether the session tracks this instance, compared by reference; `false` for another instance with the same identifier and for an entity marked for deletion |
+
+So a job that changes entities flushes **before** it clears, or the changes are lost:
+
+```csharp
+// tests/Torpor.Npgsql.Scenarios/NpgsqlScenarios.Eviction.cs
+for (var index = 0; index < ids.Length; index++)
+{
+    last = await session.Get<Order, OrderId>(api, OrderId.From(ids[index]));
+    last!.Annotate($"pass {index}");
+
+    if (index % 20 == 19)
+    {
+        await session.Flush(api);
+        session.Clear();
+    }
+}
+```
+
+What else to know:
+
+- **After eviction.** A later `Get` of the same identifier reads the row into a new instance. The
+  evicted instance is one the session does not track: `Delete` deletes its row by identifier, `Add`
+  inserts it as new (which fails on the key while the row exists). There is no re-attach.
+- **Collections.** The evicted entity's collections are detached. An uninitialized one throws
+  `LazyInitializationException` when read or added to; an initialized one keeps its members as an
+  ordinary list. The members in memory of a collection mapped with `Cascade.All`, and the ones
+  removed from it since it was read, are evicted too, recursively; nothing is loaded for that, and
+  references are not cascaded.
+- **Inside a transaction.** Writes already flushed stay in it, and row locks stay held until it
+  ends: `Evict` and `Clear` neither commit nor roll back.
+- **After a failed flush** that left the session usable, `Evict` drops the entity whose write failed
+  so the others can be flushed.
+- **When they are refused.** All three throw `InvalidOperationException` when called from code a
+  flush or `IsDirty()` runs, and on a faulted session; `Evict` and `Clear` also while a statement
+  of the session is still executing (from a converter, for instance). A disposed session throws
+  `ObjectDisposedException`.
+
+The session drops the slots of evicted entities once they are at least 16 and half of its entries,
+so evicting as you go keeps memory flat too.
+
 ## A native write and the entities the session tracks
 
 Native SQL that writes a row the session tracks (`UPDATE ... RETURNING *` read with `AddEntity`)
@@ -222,6 +273,28 @@ var returned = await session
     )
     .AddEntity<Order>(refresh)
     .UniqueResult(api);
+```
+
+`Version` suits a native write of one member while the session changes another: the flush checks
+the pending change against the row's new version and writes it. It does not guard a member both
+sides changed: a pending change of the member the native statement also wrote is flushed over the
+native value. When the native write must win, use `Full`, which discards the pending change:
+
+| Pending in memory | Native statement writes | Flush with `None` or `Version` | Flush with `Full` |
+|---|---|---|---|
+| `notes = "memory"` | `notes = 'native'` | the row's `notes` is `memory` | the row's `notes` stays `native` |
+
+```csharp
+// tests/Torpor.Npgsql.Scenarios/NativeSql/NativeSqlReturningScenarios.cs
+loaded.Annotate("memory");
+
+// The native write does not bump the counter, as a hand-written statement may forget to.
+_ = await session
+    .CreateSQLQuery($"UPDATE orders SET notes = 'native' WHERE id = {id} RETURNING *")
+    .AddEntity<Order>(refresh)
+    .UniqueResult(api);
+
+await session.Flush(api);
 ```
 
 A `[Sql]` repository method takes the same setting as `[Sql("...", RefreshEntity = EntityRefresh.Full)]`.

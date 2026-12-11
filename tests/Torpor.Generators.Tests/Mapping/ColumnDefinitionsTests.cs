@@ -57,6 +57,8 @@ public sealed class ColumnDefinitionsTests
             private Mood? _backup;
             private Guid? _optional;
             private byte[] _blob = [];
+            private uint _sequence;
+            private uint? _lastSequence;
             private Guid? _parentId;
             private InvoiceId? _invoiceId;
             private Span _span;
@@ -122,6 +124,8 @@ public sealed class ColumnDefinitionsTests
                 Field<Mood?>("_backup").AsNativeEnum("billing.mood");
                 Field<Guid?>("_optional").ConvertedBy<GuidConverter, Guid, string>();
                 Field<byte[]>("_blob");
+                Field<uint>("_sequence");
+                Field<uint?>("_lastSequence");
                 ManyToOne<Supplier?, Guid>("_parentId").KeyOnly().Column("parent_id");
                 ManyToOne<Invoice?, InvoiceId>("_invoiceId").KeyOnly().Column("invoice_id");
                 Component<Span>("_span", span =>
@@ -158,6 +162,8 @@ public sealed class ColumnDefinitionsTests
             "(\"backup\", typeof(string), true, \"billing.mood\")",
             "(\"optional\", typeof(string), true)",
             "(\"blob\", typeof(byte[]), false)",
+            "(\"sequence\", typeof(uint), false)",
+            "(\"last_sequence\", typeof(uint), true)",
             "(\"parent_id\", typeof(global::System.Guid), true)",
             "(\"invoice_id\", typeof(global::System.Guid), true)",
             "(\"span_low\", typeof(int), false)",

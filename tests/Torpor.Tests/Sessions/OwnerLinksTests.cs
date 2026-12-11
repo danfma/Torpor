@@ -50,6 +50,44 @@ public sealed class OwnerLinksTests
         await Assert.That(links.Capacity).IsEqualTo(0);
     }
 
+    [Test]
+    public async Task RemappingMovesEachLinkWithItsEntryAndDropsTheForgottenOnes()
+    {
+        var links = default(OwnerLinks);
+        var (first, second, third) = (new object(), new object(), new object());
+
+        links.TryLink(0, first, Key, out _);
+        links.TryLink(2, second, Key, out _);
+        links.TryLink(4, third, Key, out _);
+
+        links.Remap([-1, 0, -1, 1, 2]);
+
+        await Assert.That(links.OwnerOf(0)).IsNull();
+        await Assert.That(links.OwnerOf(1)).IsNull();
+        await Assert.That(links.OwnerOf(2)).IsSameReferenceAs(third);
+        await Assert.That(links.OwnerOf(3)).IsNull();
+        await Assert.That(links.OwnerOf(4)).IsNull();
+    }
+
+    [Test]
+    public async Task ClearingAllForgetsEveryLinkAndKeepsTheArray()
+    {
+        var links = default(OwnerLinks);
+
+        links.TryLink(1, new object(), Key, out _);
+        links.ClearAll();
+
+        await Assert.That(links.OwnerOf(1)).IsNull();
+        await Assert.That(links.Capacity).IsGreaterThan(0);
+
+        var empty = default(OwnerLinks);
+
+        empty.ClearAll();
+        empty.Remap([0, -1]);
+
+        await Assert.That(empty.Capacity).IsEqualTo(0);
+    }
+
     private sealed class OwnerKey : ICollectionOwnerKey
     {
         public void Bind(object owner, ParameterSink sink) { }

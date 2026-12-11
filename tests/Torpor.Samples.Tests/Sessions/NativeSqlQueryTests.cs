@@ -47,22 +47,22 @@ public sealed class NativeSqlQueryTests
 
     /// <summary>
     /// ADR-0006, Decision 4, verified: a concrete <c>X?</c> hole takes the <c>struct</c> overload.
-    /// <c>uint?</c> is outside the core's nullable set, so the unconstrained overload would throw;
-    /// it binds <c>uint</c> or its NULL instead.
+    /// <c>ushort?</c> is outside the core's nullable set, so the unconstrained overload would throw;
+    /// it binds <c>ushort</c> or its NULL instead.
     /// </summary>
     [Test]
     public async Task AConcreteNullableHoleTakesTheStructOverload()
     {
         var scenario = new SessionScenario();
         await using var session = scenario.Factory.OpenSession();
-        uint? present = 7;
-        uint? missing = null;
+        ushort? present = 7;
+        ushort? missing = null;
 
         _ = session.CreateSQLQuery($"SELECT {present}, {missing}").ExecuteUpdate();
 
         await Assert
             .That(scenario.Database.Commands.Single().ParameterText)
-            .IsEqualTo("UInt32:7 | UInt32:NULL");
+            .IsEqualTo("UInt16:7 | UInt16:NULL");
     }
 
     /// <summary>A text longer than the first pooled buffer (256 characters) grows it.</summary>
@@ -135,7 +135,7 @@ public sealed class NativeSqlQueryTests
         var entity = session.CreateSQLQuery($"SELECT 1");
 
         await Assert
-            .That(async () => await unsupported.UniqueResult<uint?>(api))
+            .That(async () => await unsupported.UniqueResult<ushort?>(api))
             .Throws<NotSupportedException>();
 
         await Assert
@@ -399,7 +399,7 @@ public sealed class NativeSqlQueryTests
         var afterFailedFlush = session.CreateSQLQuery($"UPDATE t SET a = 1");
 
         await Assert
-            .That(async () => await unsupported.UniqueResult<uint?>(api))
+            .That(async () => await unsupported.UniqueResult<ushort?>(api))
             .Throws<NotSupportedException>();
 
         await Assert
@@ -468,7 +468,7 @@ public sealed class NativeSqlQueryTests
             .IsTypeOf<InvalidOperationException>();
 
         await Assert
-            .That(ThrownByCall(() => unsupported.UniqueResultAsync<uint?>()))
+            .That(ThrownByCall(() => unsupported.UniqueResultAsync<ushort?>()))
             .IsTypeOf<NotSupportedException>();
 
         await Assert
@@ -522,7 +522,7 @@ public sealed class NativeSqlQueryTests
             .IsTypeOf<InvalidOperationException>();
 
         await Assert
-            .That(ThrownByCall(() => unsupported.UniqueResultAsync<uint?>(cancelled.Token)))
+            .That(ThrownByCall(() => unsupported.UniqueResultAsync<ushort?>(cancelled.Token)))
             .IsTypeOf<NotSupportedException>();
 
         var transaction = await discarding.Begin(api);
