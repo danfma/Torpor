@@ -497,8 +497,9 @@ The cost is one integer read on an identity-map hit of a type that has read-only
     session while the owner is read-only stays refused at the flush, before any SQL, as a member
     that is in no owner's collection; the application makes the owner writable first.
   - **Tenant ownership.** In a collection that cascades Persist, an unwritten member the session
-    does not track is not verified by the flush or by `IsDirty()`: no row holds it and the cascade neither admits nor writes it. One the
-    session tracks, and every other member of the bag, is verified as usual.
+    does not track is not verified by the flush or by `IsDirty()`: no row holds it and the cascade
+    neither admits nor writes it. One the session tracks, and every other member of the bag, is
+    verified as usual.
   - **Bags that keep no snapshot, and unloaded ones.** A bag without `DeleteOrphans` holds only its
     unwritten members in the snapshot, and so does an unloaded one. Such a bag cannot tell an
     evicted member that has a row from one never written: if the member was evicted before the
