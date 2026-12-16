@@ -75,14 +75,6 @@ internal sealed class WriteExecutionFactory
         _inTransaction = inTransaction;
     }
 
-    /// <summary>How several writes are sent, which the provider's batching decides.</summary>
-    private enum SeveralWrites
-    {
-        OneCommandEach,
-        BatchInTransaction,
-        AtomicBatch,
-    }
-
     /// <summary>
     /// Gets whether <see cref="FlushProfile.HasCheckedWrite"/> can change the execution: only when
     /// an atomic batch is the pick for several writes outside a transaction. Otherwise the session
@@ -169,6 +161,14 @@ internal sealed class WriteExecutionFactory
         using var connection = dataSource.CreateConnection();
 
         return connection.CanCreateBatch;
+    }
+
+    /// <summary>How several writes are sent, which the provider's batching decides.</summary>
+    private enum SeveralWrites
+    {
+        OneCommandEach,
+        BatchInTransaction,
+        AtomicBatch,
     }
 
     private sealed class ProviderExecutions

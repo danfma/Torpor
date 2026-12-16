@@ -43,12 +43,6 @@ internal readonly struct EntityWriter<TEntity, TId, TSnapshot, TPersistence, TOw
         _ownership = ownership;
     }
 
-    /// <summary>Gets the statements of the entity type.</summary>
-    public EntityStatements Statements => _statements;
-
-    /// <summary>Gets the session's ownership of the entity type.</summary>
-    public TOwnership Ownership => _ownership;
-
     /// <summary>
     /// Tells whether a write returns the generated version it stored (<c>RETURNING</c>): an insert or
     /// an update of a type with a generated version. A delete returns nothing.

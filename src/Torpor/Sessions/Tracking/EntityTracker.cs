@@ -694,8 +694,14 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
     private EntityWriter<TEntity, TId, TSnapshot, TPersistence, TOwnership> Writer =>
         new(_statements, _ownership);
 
-    public override void VerifyAffected(in PendingWrite write, int affected) =>
-        Writer.VerifyAffected(write.Kind, affected, _entries.IdAt(write.Index));
+    public override void VerifyAffected(in PendingWrite write, int affected)
+    {
+        // Looks the identifier up only for a write whose rows are checked, as before.
+        if (write.Kind.ChecksRows())
+        {
+            Writer.VerifyAffected(write.Kind, affected, _entries.IdAt(write.Index));
+        }
+    }
 
     public override int TrackedCount => _entries.TrackedCount;
 
