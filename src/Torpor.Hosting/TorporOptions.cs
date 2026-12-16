@@ -60,7 +60,7 @@ public sealed class TorporOptions
     /// <summary>
     /// Gets or sets isolation passed to the session factory. TenantId mappings require a tenant
     /// even with None; Column also requires one for catalogs containing only global mappings;
-    /// <c>TenantIsolation.Database(registry)</c> routes each scope's session to its tenant's
+    /// <c>TenantIsolation.Database(registry)</c> routes each session a scope opens to its tenant's
     /// provider, and the provider given to AddTorpor is then only the compilation template and the
     /// provider of explicit global sessions.
     /// </summary>
@@ -93,8 +93,11 @@ public sealed class TorporOptions
     /// tenant, instead of a resolver registered in the container before AddTorpor.
     /// </summary>
     /// <remarks>
-    /// Called once per scope, when the scope first resolves <see cref="ISession"/>, with that
-    /// scope's provider; the resolver it returns is asked for the tenant once. It must be an
+    /// Called once per scope, when the scope first resolves <see cref="ISession"/> or
+    /// <see cref="IStatelessSession"/>, with that scope's provider; the resolver it returns is
+    /// asked for the tenant once per scope once it yields a valid one, and both session types of
+    /// the scope share that tenant. A failed resolution is not kept: the next one in the scope
+    /// calls the factory again. The resolver must not resolve a session itself. It must be an
     /// explicit AOT-safe factory. Returning null, or a resolver that yields an invalid tenant,
     /// fails that resolution. The factory does not depend on registration order: set it together
     /// with a scoped <see cref="ITenantResolver"/> registration and AddTorpor refuses both. It is

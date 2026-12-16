@@ -4,6 +4,7 @@
 - **Date:** 2026-12-07
 - **Amended by** [ADR-0022](0022-explicit-reference-state.md) (2026-12-10): wherever this ADR says a lazy reference loads (`LazyRef`, the test `LazyReferenceCannotLoadAnotherTenant`), the load is now `Initialize(Async)` or a query's fetch, which carry the same tenant predicate and report a key of another tenant as `ObjectNotFoundException` ("not visible to this session"); reading a reference never loads.
 - **Amended by [ADR-0018](0018-supplied-connection.md) (2026-12-08):** Decisions 1 and 2: `SessionFactory.WithOptions()` opens column or untenanted sessions over a supplied connection; a factory with `TenantIsolation.Database` refuses a supplied connection.
+- **Amended by** [ADR-0033](0033-stateless-session.md), Decision 6 (slice 5): hosting also registers `IStatelessSession` scoped, and the tenant of a scope is resolved once into an internal scoped holder that both session types read (Decision 9 below).
 - **Scope:** Phase 6 column isolation, scoped hosting, and a database or a schema per tenant through per-route pools. Shared-pool schema switching is not part of it.
 - **Builds on:** [ADR-0004](0004-dialect-binding-and-runtime-contract.md) (compiled catalog, typed binding and write outcomes), [ADR-0006](0006-query-runtime-contract.md) (SQL AST, native SQL and staging), [ADR-0007](0007-session-delete.md), [ADR-0008](0008-many-to-one.md), [ADR-0009](0009-one-to-many.md), [ADR-0010](0010-optimistic-concurrency.md), [ADR-0011](0011-criteria-queries.md) and [ADR-0012](0012-hosting.md).
 - **Column-model amendments:** ADR-0004/0007/0010: tenant-qualified UPDATE/DELETE check affected rows even without a version; ADR-0006: tenant validation precedes tracked native-entity materialization; ADR-0011: activate the mandatory-filter render seam; ADR-0012: resolve the core tenant port per scope.
@@ -682,6 +683,20 @@ Public SessionFactory.RequiresTenant selects OpenSession() versus OpenSession(te
 is TenantIsolation.None. Explicit Column requires the resolver even with only global mappings.
 Non-tenant AddTorpor keeps working without any tenant resolver. Database route registries may be
 singleton/thread-safe, but cannot capture a scoped resolver.
+
+*Amendment (ADR-0033, slice 5).* `IStatelessSession` is registered scoped beside `ISession`, and the
+scoped `ISession` no longer calls the resolver itself: the first resolution of **either** session
+type in a scope resolves the tenant into an internal scoped holder (`ScopedTenant`), which both
+read. What this decision promises holds unchanged: the resolver is taken from that scope and called
+once per scope once it yields a valid tenant, a missing resolver or tenant fails before a session
+opens, the same scope recovers when the tenant context is set after a failure (the holder keeps the
+tenant, never a failure), and the root-provider guard applies whenever tenancy is active. What the
+holder adds: the two sessions of a scope can never see two tenants; a resolver that asks the scope
+for a session is refused with `InvalidOperationException` (before, `ISession` recursed without
+bound); and the route is not part of what the holder keeps, since `SessionFactory` resolves it for
+each session it opens (two route lookups for a scope that resolves both session types, about the
+same tenant). After a route failure the scope keeps its tenant, so a corrected tenant needs a new
+scope (before, the retry called the resolver again).
 
 The worker populates an immutable scoped tenant context from an authorized message/job before ISession
 resolution. Switching jobs/tenants requires a new scope. No ASP.NET type, middleware assumption,

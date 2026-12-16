@@ -795,47 +795,58 @@ route. `DefaultFlushMode` does not apply. The scope disposes it.
   scope that never resolves `IStatelessSession` never creates one.
 - **A scope that resolves both gets two sessions and two connections**, with no shared transaction
   and no shared instances. The guide says so; a job uses one or the other.
-- **One tenant per scope.** Today the scoped `ISession` registration calls the resolver when it
-  opens the session (`factory.OpenSession(tenantResolver.ResolveTenant(serviceProvider))`,
-  `TorporServiceCollectionExtensions.cs:151-170`; ADR-0013, Decision 9). With two session types,
-  the tenant is resolved once per scope into an internal scoped holder that both registrations
-  read, so the two sessions of a scope can never see two tenants. **This changes how today's scoped
-  `ISession` gets its tenant**: it reads the holder instead of calling the resolver itself. The
-  holder caches only the resolved tenant, never a failure: if an initial resolution in a scope fails
-  (for example, before the scope's tenant context is populated) and the tenant is set afterwards in
-  that same scope, a later resolution retries and succeeds, matching today's DI behaviour where a
-  throwing scoped resolution is not cached. What ADR-0013 Decision 9 promises must hold unchanged
-  (the resolver taken from that scope, called once per scope once resolved, a missing resolver or
-  tenant failing before the session opens with same-scope recovery afterwards, and the root-provider
-  guard whenever tenancy is active); regression tests pin it before the holder replaces the call
-  (slice 5).
+- **One tenant per scope.** Before this slice the scoped `ISession` registration called the
+  resolver itself when it opened the session (ADR-0013, Decision 9). With two session types, the
+  tenant is resolved once per scope into an internal scoped holder that both registrations read, so
+  the two sessions of a scope can never see two tenants. **This changed how the scoped `ISession`
+  gets its tenant**: it reads the holder instead of calling the resolver itself. The holder caches
+  only the resolved tenant, never a failure: if an initial resolution in a scope fails (for example,
+  before the scope's tenant context is populated) and the tenant is set afterwards in that same
+  scope, a later resolution retries and succeeds, matching the DI behaviour where a throwing scoped
+  resolution is not cached. What ADR-0013 Decision 9 promises held unchanged (the resolver taken
+  from that scope, called once per scope once resolved, a missing resolver or tenant failing before
+  the session opens with same-scope recovery afterwards, and the root-provider guard whenever
+  tenancy is active); regression tests pinned it before the holder replaced the call (slice 5).
+- **The route is not shared, so two sessions of a scope can reach two databases.** Under database
+  routing the factory resolves the route each time it opens a session, below the holder, which keeps
+  the tenant only. A scope that resolves both session types asks the registry twice about the same
+  tenant; a registry that answers differently in between (a route changed at run time) sends the
+  two sessions of that scope to different databases. A route failure does not undo the tenant: the
+  scope keeps it, so correcting the tenant takes a new scope.
 
 *Built in slice 5.* `ScopedTenant` (internal, `Torpor.Hosting.MultiTenancy`) is the per-scope
-holder: registered scoped with an explicit factory, it keeps the tenant `OwnedTenantResolver`
-resolved and never a failure (`_resolved ??= ...`, so a throwing resolution leaves it empty and the
-next one in the scope asks again). Both registrations go through two private helpers of
-`AddTorpor`: `ScopedFactory<TSession>` (the root-provider guard, whose message now names the
-service, `ISession` or `IStatelessSession`) and `TenantIn` (the holder when the factory requires a
-tenant, else none). `IStatelessSession` is registered scoped with `OpenStatelessSession`; it has no
+holder: registered scoped with an explicit factory, it is built with the scope's provider and the
+`OwnedTenantResolver`, and `Resolve()` keeps the tenant the resolver produced and never a failure (a
+throwing resolution leaves it empty and the next one in the scope asks again). It locks itself, so it
+does not depend on how the container serializes one scope. Both registrations go through two private
+helpers of `AddTorpor`: `ScopedFactory<TSession>` (the root-provider guard, whose message now names
+the service, `ISession` or `IStatelessSession`) and `TenantIn` (the holder when the factory requires
+a tenant, else none). `IStatelessSession` is registered scoped with `OpenStatelessSession`; it has no
 flush mode to set. The scope disposes it (it is `IDisposable`, so a synchronous scope disposes it
-too). What the implementation found:
+too). The services a `TenantConnectionProvider` factory receives refuse `IStatelessSession` and its
+enumerable as they refuse `ISession`. What the implementation found:
 
 - **The route is resolved per opening, not per scope.** `SessionFactory` resolves the route inside
   `OpenSession(tenant)` and `OpenStatelessSession(tenant)`, below the holder, and `Torpor.Hosting`
   reaches no internal of the core. A scope with `ISession` alone resolves its route once (as
   before); a scope that resolves both asks the registry twice, **about the same tenant** (pinned:
   `[tenant, tenant]`), and the resolver is still called once. Sharing the route as well would need
-  an internal seam in the factory; not built, since a route registry is a lookup and the two
-  sessions use two connections anyway.
+  an internal seam in the factory; not built (see the consequence above).
 - **A route failure keeps the tenant.** The holder holds the valid tenant before the route is
   looked up, so a tenant without a route fails each session of the scope with the same error, and a
   route registered afterwards is found without calling the resolver again (before the holder, the
   retry called it again). That is ADR-0013's "called once per scope once resolved", and a route
   failure is not a tenant failure.
-- **Nothing in the existing hosting suites changed.** Every one of the 78 tests of the suite passed
-  unchanged against the holder. They did not catch a transient holder (14 new tests do); a
-  singleton holder, a holder that caches a failure and an `ISession` that bypasses the holder each
-  fail 9, 10 and 14 tests, existing and new.
+- **A resolver that resolves a session is refused.** Before the holder, a resolver whose factory
+  asked the scope for `ISession` recursed without bound (observed on the slice 2 code: the test host
+  never finished; a depth counter showed the factory re-entered 31 times). The holder now throws an
+  `InvalidOperationException` saying a tenant resolver must not resolve a session, for either session
+  type in either position, and forgets that it was resolving, so nothing is left stuck.
+- **Nothing in the existing hosting suites changed** (apart from two tests renamed for what they
+  check). Every one of the 78 tests of the suite passed unchanged against the holder. They did not
+  catch a transient holder (the new tests do, by hanging or failing: the guard above needs a scoped
+  holder); a singleton holder, a holder that caches a failure and an `ISession` that bypasses the
+  holder each fail 9, 10 and 14 tests, existing and new.
 
 **Alternative: no registration.** A job resolves `SessionFactory` and opens a stateless session
 itself, owning its disposal, as `AddTorpor`'s remarks already advise for global sessions. It keeps
