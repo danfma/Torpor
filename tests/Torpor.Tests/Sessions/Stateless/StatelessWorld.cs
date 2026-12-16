@@ -30,7 +30,7 @@ internal sealed class StatelessWorld
 
     private readonly bool _tenanted;
 
-    public StatelessWorld(bool tenanted = false)
+    public StatelessWorld(bool tenanted = false, bool failsToAccept = false)
     {
         _tenanted = tenanted;
         Driver = new ScriptedDriver { AffectedFor = Affect };
@@ -40,7 +40,9 @@ internal sealed class StatelessWorld
             {
                 WriteBatching = WriteBatching.None,
             },
-            tenanted ? RegisterTenanted : RegisterGlobal
+            tenanted ? RegisterTenanted
+                : failsToAccept ? RegisterFailingToAccept
+                : RegisterGlobal
         );
     }
 
@@ -92,6 +94,22 @@ internal sealed class StatelessWorld
             int,
             CrateSnapshot
         >();
+        RegisterTheRest(catalog);
+    }
+
+    private static void RegisterFailingToAccept(MappingCatalog catalog)
+    {
+        catalog.Add<
+            AcceptFailingPersistence<CratePersistence, Crate, int, CrateSnapshot>,
+            Crate,
+            int,
+            CrateSnapshot
+        >();
+        RegisterTheRest(catalog);
+    }
+
+    private static void RegisterTheRest(MappingCatalog catalog)
+    {
         catalog.Add<SlatPersistence, Slat, int, SlatSnapshot>();
         catalog.Add<DepotPersistence, Depot, int, DepotSnapshot>();
         catalog.Add<TotePersistence, Tote, int, ToteSnapshot>();
