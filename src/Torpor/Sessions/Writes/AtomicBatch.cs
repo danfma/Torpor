@@ -1,7 +1,6 @@
 using System;
 using System.Threading;
 using System.Threading.Tasks;
-using Torpor.Sessions.Tracking;
 
 namespace Torpor.Sessions.Writes;
 
@@ -14,7 +13,8 @@ namespace Torpor.Sessions.Writes;
 /// the server on a connection still open, means nothing applied; anything else is an unknown
 /// outcome and discards the session. The batch is disposed best-effort once the outcome is decided.
 /// </summary>
-internal sealed class AtomicBatch : WriteExecution
+internal sealed class AtomicBatch<TWrites> : WriteExecution<TWrites>
+    where TWrites : struct, IPendingWrites
 {
     private readonly bool _readsVersions;
 
@@ -24,18 +24,14 @@ internal sealed class AtomicBatch : WriteExecution
     }
 
     /// <summary>Gets the shared, stateless instance.</summary>
-    public static AtomicBatch Instance { get; } = new(readsVersions: false);
+    public static AtomicBatch<TWrites> Instance { get; } = new(readsVersions: false);
 
     /// <summary>Gets the shared, stateless instance that also reads the versions the writes return (ADR-0016).</summary>
-    private static AtomicBatch Reading { get; } = new(readsVersions: true);
+    private static AtomicBatch<TWrites> Reading { get; } = new(readsVersions: true);
 
-    public override WriteExecution ReadingVersions => Reading;
+    public override WriteExecution<TWrites> ReadingVersions => Reading;
 
-    public override void Execute(
-        IWriteTarget target,
-        ref PendingWriteCursor writes,
-        in PendingWrite first
-    )
+    public override void Execute(IWriteTarget target, ref TWrites writes, in PendingWrite first)
     {
         var batch = target.Connection.CreateBatch();
         var sent = false;
@@ -58,6 +54,7 @@ internal sealed class AtomicBatch : WriteExecution
 
                 target.Connection.OpenFor(batch);
                 sent = true;
+                target.BeforeSend();
                 target.Connection.BeginStatement(batch);
 
                 try
@@ -102,7 +99,7 @@ internal sealed class AtomicBatch : WriteExecution
 
     public override async ValueTask ExecuteAsync(
         IWriteTarget target,
-        PendingWriteCursor writes,
+        TWrites writes,
         PendingWrite first,
         CancellationToken cancellationToken
     )
@@ -132,6 +129,7 @@ internal sealed class AtomicBatch : WriteExecution
 
                 cancellationToken.ThrowIfCancellationRequested();
                 sent = true;
+                target.BeforeSend();
                 target.Connection.BeginStatement(batch);
 
                 try

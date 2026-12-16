@@ -2,12 +2,17 @@ using System;
 using System.Collections.Generic;
 using System.Data.Common;
 using System.Threading.Tasks;
+using Torpor.Sessions.Tracking;
 using Torpor.Sessions.Writes;
 using Torpor.Sql.Binding;
 using Torpor.Sql.Dialects;
 using Torpor.Sql.Providers;
 using Torpor.Tests.Sessions.Fakes;
 using Torpor.Tests.Sql.Providers;
+using AtomicBatch = Torpor.Sessions.Writes.AtomicBatch<Torpor.Sessions.Tracking.PendingWriteCursor>;
+using AutocommitStatement = Torpor.Sessions.Writes.AutocommitStatement<Torpor.Sessions.Tracking.PendingWriteCursor>;
+using BatchInTransaction = Torpor.Sessions.Writes.BatchInTransaction<Torpor.Sessions.Tracking.PendingWriteCursor>;
+using StatementsInTransaction = Torpor.Sessions.Writes.StatementsInTransaction<Torpor.Sessions.Tracking.PendingWriteCursor>;
 
 namespace Torpor.Tests.Sessions.Writes;
 
@@ -39,7 +44,7 @@ public sealed class WriteExecutionFactoryTests
         await Assert.That(repeated).IsSameReferenceAs(recovered);
         await Assert
             .That(
-                recovered.For(
+                recovered.For<PendingWriteCursor>(
                     new FlushProfile(
                         Several: true,
                         InTransaction: false,
@@ -134,7 +139,7 @@ public sealed class WriteExecutionFactoryTests
     {
         var factory = FactoryOf(batching, canBatch: true);
 
-        var execution = factory.For(
+        var execution = factory.For<PendingWriteCursor>(
             new FlushProfile(
                 Several: several,
                 InTransaction: inTransaction,
@@ -164,7 +169,7 @@ public sealed class WriteExecutionFactoryTests
     {
         var factory = FactoryOf(batching, canBatch: true);
 
-        var plain = factory.For(
+        var plain = factory.For<PendingWriteCursor>(
             new FlushProfile(
                 Several: several,
                 InTransaction: inTransaction,
@@ -173,7 +178,7 @@ public sealed class WriteExecutionFactoryTests
             )
         );
 
-        var reading = factory.For(
+        var reading = factory.For<PendingWriteCursor>(
             new FlushProfile(
                 Several: several,
                 InTransaction: inTransaction,
@@ -197,7 +202,7 @@ public sealed class WriteExecutionFactoryTests
     {
         var factory = FactoryOf(batching, canBatch: false);
 
-        var execution = factory.For(
+        var execution = factory.For<PendingWriteCursor>(
             new FlushProfile(
                 Several: true,
                 InTransaction: false,

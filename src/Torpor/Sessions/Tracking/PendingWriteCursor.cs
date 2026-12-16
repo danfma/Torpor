@@ -1,3 +1,5 @@
+using Torpor.Sessions.Writes;
+
 namespace Torpor.Sessions.Tracking;
 
 /// <summary>
@@ -18,7 +20,7 @@ namespace Torpor.Sessions.Tracking;
 /// first write is its only one before it executes anything.
 /// </para>
 /// </remarks>
-internal struct PendingWriteCursor
+internal struct PendingWriteCursor : IPendingWrites
 {
     private readonly FlushOrder _order;
 
@@ -48,8 +50,7 @@ internal struct PendingWriteCursor
     public static PendingWriteCursor WithoutGuards(FlushOrder order) =>
         new(order, FlushOrder.StepAfterGuards);
 
-    /// <summary>Finds the next pending write and marks it as being written.</summary>
-    /// <returns>The write, or <c>default</c> when no write is left.</returns>
+    /// <inheritdoc />
     public PendingWrite Next()
     {
         for (; _step < FlushOrder.KindCount; _step++)
