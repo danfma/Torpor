@@ -18,8 +18,11 @@ transaction, the transaction is rollback-only.
 
 ## A version counter
 
-`Version<int>` or `Version<long>` maps a counter the session increments on each update
-([ADR-0010](../adr/0010-optimistic-concurrency.md)). The domain only reads it:
+`Version<int>`, `Version<long>`, their nullable counterparts (`int?`, `long?`), or a struct value
+object converted to `int` or `long` via `.ConvertedBy<TConverter, TProvider>()` (or
+`.ConvertedBy<TConverter, TDomain, TProvider>()` when nullable, [ADR-0030](../adr/0030-converted-versions.md))
+maps a counter the session increments on each update ([ADR-0010](../adr/0010-optimistic-concurrency.md)).
+The domain only reads it:
 
 ```csharp
 // samples/Ordering/Ordering.Domain/Versioning/VersionedEntity.cs
@@ -37,9 +40,14 @@ public abstract class VersionedEntity
 Version<int>("_version").DeclaredOn<VersionedEntity>();
 ```
 
-The insert writes the member's value (0 for a new entity). Each update sends
+The insert writes the member's value (0 for a new entity with a non-nullable counter), or seed `1` when a nullable
+counter is `null`: `null` means "not persisted yet", and the session fills the member (through any
+converter) only after the flush is accepted so a failed flush leaves it `null`. Each update sends
 `SET ..., version = old + 1 WHERE id = ... AND version = old`, and each delete checks the version
-too. After the flush succeeds, the member holds the new value; a failed flush leaves it as it was.
+too. Updating, deleting, `LockMode.Force`, or matching a row while a nullable version is `null`
+throws `StaleObjectStateException`, and schema validation still expects the database column to be
+`NOT NULL` (Torpor never stores NULL in a version column). After the flush succeeds, the member
+holds the new value; a failed flush leaves it as it was.
 
 Two sessions, one row:
 
@@ -81,11 +89,18 @@ catch (StaleObjectStateException stale)
 
 A table with no version column can use PostgreSQL's `xmin` system column, which changes on every
 write of the row ([ADR-0016](../adr/0016-database-generated-version.md)). Map it as a generated
-`uint` version:
+`uint`, `uint?`, or a struct value object converted to `uint`
+([ADR-0030](../adr/0030-converted-versions.md)):
 
 ```csharp
 // samples/Ordering/Ordering.Persistence/Customers/CustomerMapping.cs
 Version<uint>("_rowVersion").Column("xmin").Generated(VersionGeneration.Always);
+
+// tests/Torpor.Npgsql.Scenarios/RowVersions/ConvertedVersionMappings.cs (converted nullable xmin)
+Version<RowVersion?>("_version")
+    .Column("xmin")
+    .Generated(VersionGeneration.Always)
+    .ConvertedBy<RowVersionConverter, RowVersion, uint>();
 ```
 
 ```csharp
@@ -94,7 +109,8 @@ Version<uint>("_rowVersion").Column("xmin").Generated(VersionGeneration.Always);
 private uint _rowVersion;
 ```
 
-The insert does not write it; each insert and update reads the new value back with `RETURNING`:
+The insert does not write it; each insert and update reads the new value back with `RETURNING`,
+filling a nullable member only after the flush is accepted:
 
 ```csharp
 // samples/Ordering/Ordering.App/OrderWalkthrough.cs, RenameCustomer

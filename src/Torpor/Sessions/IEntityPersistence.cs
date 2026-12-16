@@ -110,9 +110,11 @@ public interface IEntityPersistence<TEntity, TId, TSnapshot>
     /// <param name="reader">The reader positioned on the entity's row.</param>
     /// <param name="columns">Where each shape column is in the reader.</param>
     /// <remarks>
-    /// Unlike its siblings <see cref="AdvanceVersion"/> and <see cref="AcceptGeneratedVersion"/>, which are
-    /// empty for an entity that has no such version, this member throws: asking an unversioned entity to
-    /// refresh its version is a mistake the session refuses earlier, and a silent no-op would hide it.
+    /// Unlike its version-lifecycle siblings <see cref="AdvanceVersion"/>,
+    /// <see cref="AcceptGeneratedVersion"/>, <see cref="AcceptInsertedVersion"/> and
+    /// <see cref="VerifyGeneratedVersion"/>, which are empty for entities that do not use them, this
+    /// member throws: asking an unversioned entity to refresh its version is a mistake the session
+    /// refuses earlier, and a silent no-op would hide it.
     /// </remarks>
     /// <exception cref="InvalidOperationException">The entity has no version.</exception>
     static abstract void RefreshVersion<TColumns>(
@@ -221,6 +223,26 @@ public interface IEntityPersistence<TEntity, TId, TSnapshot>
     /// <param name="entity">The entity.</param>
     /// <param name="version">The value the statement returned.</param>
     static abstract void AcceptGeneratedVersion(TEntity entity, uint version);
+
+    /// <summary>
+    /// Sets the initial seed of a nullable counter version after its <c>INSERT</c> is accepted
+    /// (ADR-0030, Decision 4): called on every accepted insert of a counter-versioned entity, before
+    /// capturing the snapshot. Implementations must preserve any already non-null version and assign
+    /// seed <c>1</c> only when a nullable counter is <see langword="null"/>; empty for non-nullable
+    /// counters, generated versions and unversioned entities, so the JIT inlines it away.
+    /// </summary>
+    /// <param name="entity">The inserted entity.</param>
+    static abstract void AcceptInsertedVersion(TEntity entity);
+
+    /// <summary>
+    /// Verifies before a write commits (or right before <see cref="AcceptGeneratedVersion"/> when no
+    /// transaction is active) that a database-generated version (ADR-0016) converts to the entity's
+    /// version type without throwing (ADR-0030). Shared by stateful and stateless writes (<c>Insert</c>
+    /// and <c>Update</c>); empty for unconverted, counter and unversioned entities, so the JIT
+    /// inlines it away.
+    /// </summary>
+    /// <param name="version">The value returned by <c>RETURNING</c>.</param>
+    static abstract void VerifyGeneratedVersion(uint version);
 
     /// <summary>
     /// Wires the lazy associations of an entity to the session's loaders, as it is hydrated and as it

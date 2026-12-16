@@ -163,7 +163,7 @@ Reading it never throws.
 | State | Means |
 |---|---|
 | `Open` | usable |
-| `Faulted` | must be discarded: a transaction of it rolled back, a commit or rollback had an unknown outcome, a flush had an unknown outcome, or a flush or driver call failed inside a supplied transaction |
+| `Faulted` | must be discarded: a transaction of it rolled back, a commit or rollback had an unknown outcome, a flush had an unknown outcome, an applied write returned no generated version or failed version conversion, accepting flushed entries failed, or a flush or driver call failed inside a supplied transaction |
 | `Closed` | disposed |
 
 `session.IsDirty()` tells whether a flush would send at least one `INSERT`, `UPDATE` or `DELETE`,

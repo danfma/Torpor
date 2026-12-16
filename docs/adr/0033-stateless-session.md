@@ -279,8 +279,12 @@ inside one).
    reference that holds only `Unloaded(key)` has no tenant to check.
 2. `BindInsert` binds every mapped column in shape order (the generated version excluded, ADR-0016),
    into `EntityStatements.Insert`.
-3. A generated version comes back through `RETURNING` and is stored with `AcceptGeneratedVersion`
-   once the statement succeeded. A counter version is inserted as the instance holds it.
+3. A generated version comes back through `RETURNING`, is checked with `VerifyGeneratedVersion`
+   before commit (or right after execution in autocommit, faulting the session if conversion fails
+   there), and is stored with `AcceptGeneratedVersion` once the statement succeeded. A counter
+   version is inserted as the instance holds it (or seed `1` when nullable and `null`), and calls
+   `AcceptInsertedVersion` after the statement succeeded, preserving any already non-null value so a
+   failed insert leaves a `null` counter `null`.
 4. **Collections are ignored**: no member is inserted, no bag is attached (`AttachLoaders` is not
    called, so the instance keeps the list the domain gave it). **References are written, not
    cascaded**: the target's key goes into the foreign key column, whether the field holds
@@ -307,13 +311,15 @@ inside one).
    row, a row of another tenant or one hidden by row-level security, and also an update of a row
    that never existed (NHibernate 5.7.1, **pinned**: the same exception, versioned or not, for a row
    deleted after the read and for an instance that never had a row). The instance is left as it was.
-5. After the statement succeeded, a counter version is advanced in memory (`AdvanceVersion`) and a
-   generated one is stored (`AcceptGeneratedVersion`), so the next `Update` of the same instance
-   checks the value the row now holds. NHibernate sets the next version on the instance before the
-   statement runs (**pinned**: the instance already holds the next version when the statement is
-   generated, and after a stale failure it still holds it, 6 against a row at 9, having been read at
-   5), which leaves a failed update's instance one version ahead (Deviation 2). A second `Update` of
-   the same instance checks the version the first one wrote (5, then 6, then 7).
+5. After the statement succeeded, a generated version returned by `RETURNING` is verified with
+   `VerifyGeneratedVersion` (before commit inside a transaction, or right after execution in
+   autocommit, faulting the session if conversion fails), and the version is updated in memory
+   (`AdvanceVersion` for a counter, `AcceptGeneratedVersion` for a generated version), so the next
+   `Update` of the same instance checks the value the row now holds. NHibernate sets the next version
+   on the instance before the statement runs (**pinned**: the instance already holds the next version
+   when the statement is generated, and after a stale failure it still holds it, 6 against a row at 9,
+   having been read at 5), which leaves a failed update's instance one version ahead (Deviation 2). A
+   second `Update` of the same instance checks the version the first one wrote (5, then 6, then 7).
 6. An entity whose shape has no updatable column and no version (only key and tenant columns)
    cannot be updated: `InvalidOperationException` naming the entity, before any SQL. A versioned
    one sends the version-only update, as ADR-0024's guard does.
@@ -383,6 +389,8 @@ callback before commit is empty.
 | The server rejected the statement and the connection is open (`IFailureClassifier`), a write | `Open`: nothing applied, the instance unchanged | transaction rollback-only | session `Faulted` (ADR-0018, Decision 5) |
 | `StaleObjectStateException` (0 rows) | `Open`, instance unchanged | transaction rollback-only | session `Faulted` |
 | A write whose outcome is unknown (lost connection, client timeout or cancellation after sending, a classifier that throws), or that applied and returned no generated version (ADR-0016) | session `Faulted` | transaction rollback-only | session `Faulted` |
+| A generated-version converter throws after execution (`VerifyGeneratedVersion`, ADR-0030) | session `Faulted` (`InvalidOperationException`; `OutOfMemoryException` unwrapped) | transaction rollback-only | session `Faulted` |
+| Accepting written versions fails after the write succeeded (`AcceptInsertedVersion`, `AdvanceVersion` or `AcceptGeneratedVersion`) | session `Faulted` | session `Faulted`, transaction rollback-only | session `Faulted` |
 | A failed driver call of a read | `Open` | transaction rollback-only | session `Faulted` |
 | A failed commit (unknown outcome) or a failed rollback | not applicable | session `Faulted` | not applicable |
 | An explicit rollback, or disposing the transaction without a commit | not applicable | **session `Open`** | not applicable |
@@ -447,9 +455,12 @@ returns, and nothing is pending afterwards.
   | `UpdateMultiple`, `DeleteMultiple`, two or more | `BatchInTransaction` in the implicit transaction: a checked write's 0 rows must undo the others (`FlushProfile.HasCheckedWrite`) | `BatchInTransaction` |
   | any, provider without batches (`WriteBatching.None`) | `StatementsInTransaction` in the implicit transaction | `StatementsInTransaction` |
 
-- **All or nothing outside a transaction**, in memory too: versions are advanced and generated ones
-  stored only after the whole call succeeded, as a flush accepts its writes. A failure leaves every
-  instance as it was; the outcome rules of Decision 3 apply to the call as a whole.
+- **All or nothing outside a transaction**, in memory too: counter versions call
+  `AcceptInsertedVersion` after `InsertMultiple` succeeds and `AdvanceVersion` after
+  `UpdateMultiple` succeeds, and generated ones call `VerifyGeneratedVersion` before commit (or fault
+  after an atomic autocommit failure) and `AcceptGeneratedVersion` only after the whole call
+  succeeded, as a flush accepts its writes. A failure leaves every instance as it was; the outcome
+  rules of Decision 3 apply to the call as a whole.
 - **One batch per call.** The flush sends all its writes in one `DbBatch` today (`WriteExecution.Fill`
   has no chunk size), and Npgsql takes thousands of statements in one batch. A chunk size (a
   parameter, or Hibernate's JDBC batch size) is not offered (question 2, decided); chunks would
@@ -509,9 +520,10 @@ this session does not have. Slice 1 built:
    entity in a field, with no allocation; a multiple call holds the caller's collection when it is
    an `IReadOnlyList<TEntity>`, and copies any other `IReadOnlyCollection<TEntity>` once into an
    array rented from the shared pool. The returned versions of a call go into a rented `uint` array
-   indexed like the elements and are applied (`AcceptGeneratedVersion`, and `AdvanceVersion` for a
-   counter) only after the whole call succeeded. When the call ends, successful or not, the source
-   returns what it rented and drops its references.
+   indexed like the elements, are verified during execution with `VerifyGeneratedVersion`, and are
+   applied (`AcceptInsertedVersion` on counter inserts, `AdvanceVersion` on counter updates, and
+   `AcceptGeneratedVersion` on generated versions) only after the whole call succeeded. When the call
+   ends, successful or not, the source returns what it rented and drops its references.
 4. **The cursor is a struct type parameter**, `TWrites : struct, IPendingWrites`, so the flush stays
    allocation-free and a stateless call supplies `StatelessWriteCursor`, which walks its source's
    elements (slice 2). `IPendingWrites` holds what an execution calls, `Next`, which advances to the
@@ -961,7 +973,9 @@ where there is one):
   `tests/Torpor.Tests/Sessions/Fakes/`; none written yet. The executions' `BeforeSendSignalTests` are
   slice 1's), sync and async for every call: the statement text and
   parameters of `Insert`, `Update` (every updatable column, version checked, tenant appended) and
-  `Delete`; version advance and `xmin` acceptance only after success; 0 rows stale for update and
+  `Delete`; `Insert` followed by `Update` with a `null` counter version (`AcceptInsertedVersion` sets
+  seed `1` after success, leaving it `null` on failure, and `Update` checks `1` and advances to `2`);
+  version advance and `xmin` acceptance only after success; 0 rows stale for update and
   delete, instance unchanged; the key-owning child refused; collections ignored on insert and
   update, no cascade on delete; the failure table of Decision 3 row by row (server error, stale,
   unknown outcome, client failure before send, failed commit, rollback), outside, inside and over a

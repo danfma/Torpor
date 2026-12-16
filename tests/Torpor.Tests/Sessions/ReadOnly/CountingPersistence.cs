@@ -108,6 +108,12 @@ internal sealed class CountingPersistence<TInner, TEntity, TId, TSnapshot>
     public static void AcceptGeneratedVersion(TEntity entity, uint version) =>
         TInner.AcceptGeneratedVersion(entity, version);
 
+    public static void AcceptInsertedVersion(TEntity entity) =>
+        TInner.AcceptInsertedVersion(entity);
+
+    public static void VerifyGeneratedVersion(uint version) =>
+        TInner.VerifyGeneratedVersion(version);
+
     public static void AttachLoaders(
         TEntity entity,
         AssociationLoaders loaders,

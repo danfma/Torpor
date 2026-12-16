@@ -1272,6 +1272,22 @@ internal sealed class Session
             _trackers.AcceptWrites();
             _cascade?.Accepted();
         }
+        catch (Exception failure)
+        {
+            Discard();
+            FailFlush();
+
+            if (failure is OutOfMemoryException)
+            {
+                throw;
+            }
+
+            var message = InUserTransaction
+                ? "The flush wrote inside the active transaction, but accepting its written entries failed, so the transaction must be rolled back and the session's tracked state may no longer match the database. The session must be discarded."
+                : "The flush committed, but accepting its written entries failed, so the session's tracked state may no longer match the database. The session must be discarded.";
+
+            throw new InvalidOperationException(message, failure);
+        }
         finally
         {
             _walkingEntries--;
@@ -1418,7 +1434,7 @@ internal sealed class Session
 
     private static InvalidOperationException MustBeDiscarded() =>
         new(
-            "The session must be discarded: a database call failed inside its transaction, or its transaction rolled back or ended with an unknown outcome, so its tracked entities may no longer match the database. Dispose it and open a new session."
+            "The session must be discarded: a database call failed inside its transaction, its transaction rolled back or ended with an unknown outcome, or an applied write could not be accepted (for example, a missing generated version or a failing value converter), so its tracked entities may no longer match the database. Dispose it and open a new session."
         );
 
     /// <summary>Finds the collection Torpor manages behind what the caller passed, which must be this session's.</summary>

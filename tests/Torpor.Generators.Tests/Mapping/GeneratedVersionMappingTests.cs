@@ -118,19 +118,18 @@ public sealed class GeneratedVersionMappingTests
             );
     }
 
-    /// <summary>The row's <c>xmin</c> is read as hydration reads it, a <c>uint</c>, and compared as one (ADR-0020).</summary>
+    /// <summary>The row's <c>xmin</c> is read as its stored <c>uint</c> and compared directly (ADR-0020, ADR-0030).</summary>
     [Test]
     public async Task TheVersionColumnOfARowIsComparedAsAUInt()
     {
         var compare = Between(PersistenceOf(FieldVersion), ".MatchesRowVersion<", ".Capture(");
 
+        await Assert.That(compare).Contains("!reader.IsDBNull(");
         await Assert
             .That(compare)
-            .Contains("global::System.Collections.Generic.EqualityComparer<uint>.Default.Equals(");
-
-        await Assert.That(compare).Contains("reader.GetFieldValue<uint>(");
-        await Assert.That(compare).Contains("Accessors.RowVersion(entity));");
+            .Contains("Accessors.RowVersion(entity) == reader.GetFieldValue<uint>(");
         await Assert.That(compare).DoesNotContain("(int)");
+        await Assert.That(compare).DoesNotContain("EqualityComparer");
     }
 
     [Test]
