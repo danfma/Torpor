@@ -502,15 +502,35 @@ of work this session does not have. Recommended, in slice 1:
    allocation-free and a stateless call supplies `StatelessWriteCursor`, which walks its source's
    elements.
 
-*Hypothesis, to be measured in slice 1:* a type parameter on the abstract `Execute` and
-`ExecuteAsync` makes them generic virtual methods, which Native AOT dispatches through a runtime
-lookup rather than a vtable slot, and the flush calls them once per batch or statement. The read
-path already declares one, `EntityTracker<TEntity>.Materialize<TColumns>` (`EntityTracker.cs:404`),
-so the cost is not new, but the flush should not take it on unmeasured. The alternative is a
-class-level type parameter, `WriteExecution<TWrites>`, with one set of singleton executions per
-cursor type (two today), from which `WriteExecutionFactory` picks: ordinary virtual calls, at the
-cost of a second set of instances. Slice 1 compares both on `*InsertMany*`, `*UpdateMany*` and
-`*LoadModifyFlush*`; the shape was question 13, decided with this fallback.
+*Built in slice 1: the class-level parameter, `WriteExecution<TWrites>`.* A type parameter on the
+abstract `Execute` and `ExecuteAsync` would make them generic virtual methods, which Native AOT
+dispatches through a runtime lookup rather than a vtable slot, and the flush calls them once per
+batch or statement. PR #73 measured that dispatch at +23.7% on a clean flush and went back to direct
+dispatch; the read path declares one generic virtual, `EntityTracker<TEntity>.Materialize<TColumns>`
+(`EntityTracker.cs:404`), but the flush should not take it on. So the parameter sits on the class:
+`WriteExecution<TWrites>` and its four executions (`AutocommitStatement<TWrites>`,
+`StatementsInTransaction<TWrites>`, `BatchInTransaction<TWrites>`, `AtomicBatch<TWrites>`), each
+with one pair of singletons per cursor type, ordinary virtual calls, and the cursor a constrained
+call on a struct. `TWrites : struct, IPendingWrites` (`Next`, `HasNext`, `HasCheckedWrite`);
+`PendingWriteCursor` is its only implementation until the stateless cursor of slice 2.
+`WriteExecutionFactory` stays one object per provider and picks the singleton of the closed class
+in `For<TWrites>(FlushProfile)` from the profile and an enum of how several writes are sent, so the
+provider's batching is probed once whatever the cursor types. No reason against the class-level
+shape turned up: the price is a second set of singletons per cursor type. It is the single commit `the write cursor is a type parameter of the execution
+class`, so the generic-virtual shape can be compared against its parent; it was not built, and its
+cost was not measured here (the coordinator runs the benchmarks: `*InsertMany*`, `*UpdateMany*`,
+`*LoadModifyFlush*`); the shape was question 13, decided with this fallback.
+
+*What slice 1 built of the rest.* `EntityWriter<...>` and `WriteSource` live in
+`Torpor.Sessions.Tracking` next to the tracker and `PendingWrite`. The tracker does not keep the
+writer in a field: it builds it where it writes (`PrepareWrite`, `VerifyAffected`, `StaleAt`,
+`ReturnsVersion`, `VerifyReturnedVersion`) from the `EntityStatements` and the ownership it already
+holds, because a struct field pads the tracker by 8 bytes and the allocation tests pin its size.
+The stateless source, which has no such pin, holds its writer in a field. The writer builds the
+stale and missing-version exceptions from an identifier, with the messages the tracker had.
+`PendingWrite.Tracker` is `PendingWrite.Source`, typed `WriteSource`, which declares
+`PrepareWrite`, `VerifyAffected`, `ReturnsVersion` and `VerifyReturnedVersion` for the executions
+and nothing else; the cursor's `NextWrite` and `HasWrite` stay on `EntityTracker`.
 
 **Alternative: the stateless source as a member of the full tracker** (an earlier draft): it has
 `TPersistence` in scope, but reaching it through `EntityTrackers.For` builds the entry table, the
