@@ -376,6 +376,319 @@ public sealed class TenantRegistrationTests
     }
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ASessionAndAStatelessSessionOfOneScopeShareOneTenantAndOneResolution(
+        bool statelessFirst
+    )
+    {
+        await using var source = Source();
+        var services = new ServiceCollection();
+
+        services.AddScoped<ITenantResolver>(_ => new ScopeTenant());
+        Register(services, source);
+
+        await using var provider = services.BuildServiceProvider(validateScopes: true);
+        await using var firstScope = provider.CreateAsyncScope();
+        await using var secondScope = provider.CreateAsyncScope();
+        var (session, stateless) = OpenBoth(firstScope.ServiceProvider, statelessFirst);
+        var (other, otherStateless) = OpenBoth(secondScope.ServiceProvider, statelessFirst);
+        var resolver = (ScopeTenant)
+            firstScope.ServiceProvider.GetRequiredService<ITenantResolver>();
+        var otherResolver = (ScopeTenant)
+            secondScope.ServiceProvider.GetRequiredService<ITenantResolver>();
+
+        await Assert.That(session.TenantIdentifier).IsEqualTo(resolver.Tenant);
+        await Assert.That(stateless.TenantIdentifier).IsEqualTo(resolver.Tenant);
+        await Assert.That(resolver.Calls).IsEqualTo(1);
+        await Assert.That(stateless).IsNotSameReferenceAs(session);
+        await Assert.That(other.TenantIdentifier).IsEqualTo(otherResolver.Tenant);
+        await Assert.That(otherStateless.TenantIdentifier).IsEqualTo(otherResolver.Tenant);
+        await Assert.That(otherResolver.Calls).IsEqualTo(1);
+        await Assert.That(otherResolver.Tenant).IsNotEqualTo(resolver.Tenant);
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task TheSecondSessionOfAScopeNeverSeesAnotherTenantThanTheFirst(
+        bool statelessFirst
+    )
+    {
+        await using var source = Source();
+        var services = new ServiceCollection();
+
+        services.AddScoped<ITenantResolver>(_ => new ScopeTenant());
+        Register(services, source);
+
+        await using var provider = services.BuildServiceProvider(validateScopes: true);
+        await using var scope = provider.CreateAsyncScope();
+        var resolver = (ScopeTenant)scope.ServiceProvider.GetRequiredService<ITenantResolver>();
+        var first = resolver.Tenant;
+
+        var firstTenant = statelessFirst
+            ? scope.ServiceProvider.GetRequiredService<IStatelessSession>().TenantIdentifier
+            : scope.ServiceProvider.GetRequiredService<ISession>().TenantIdentifier;
+
+        // The tenant context changes inside the scope: the resolved tenant is the scope's for good.
+        resolver.Tenant = TenantIdentifier.From(Guid.NewGuid());
+
+        var secondTenant = statelessFirst
+            ? scope.ServiceProvider.GetRequiredService<ISession>().TenantIdentifier
+            : scope.ServiceProvider.GetRequiredService<IStatelessSession>().TenantIdentifier;
+
+        await Assert.That(firstTenant).IsEqualTo(first);
+        await Assert.That(secondTenant).IsEqualTo(first);
+        await Assert.That(resolver.Calls).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task TheStatelessSessionResolvesItsOwnedResolverNotThePublicSlot()
+    {
+        await using var source = Source();
+        var services = new ServiceCollection();
+        var validated = new ScopeTenant();
+
+        services.AddScoped<ITenantResolver>(_ => validated);
+        Register(services, source);
+
+        await using var provider = services.BuildServiceProvider();
+        await using var scope = provider.CreateAsyncScope();
+        var session = scope.ServiceProvider.GetRequiredService<IStatelessSession>();
+
+        await Assert
+            .That(scope.ServiceProvider.GetRequiredService<ITenantResolver>())
+            .IsSameReferenceAs(validated);
+        await Assert.That(session.TenantIdentifier).IsEqualTo(validated.Tenant);
+        await Assert.That(validated.Calls).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task StatelessResolverReplacedAfterAddTorporFailsClosed()
+    {
+        await using var source = Source();
+        var services = new ServiceCollection();
+        var shadow = new ScopeTenant();
+
+        services.AddScoped<ITenantResolver, ScopeTenant>();
+        Register(services, source);
+        services.Replace(ServiceDescriptor.Singleton<ITenantResolver>(shadow));
+
+        await using var provider = services.BuildServiceProvider();
+        await using var scope = provider.CreateAsyncScope();
+
+        await Assert
+            .That(() => scope.ServiceProvider.GetRequiredService<IStatelessSession>())
+            .ThrowsExactly<InvalidOperationException>()
+            .WithMessageContaining("before AddTorpor");
+        await Assert.That(shadow.Calls).IsEqualTo(0);
+    }
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task StatelessTenantRootResolutionIsAlwaysRefused(bool validateScopes)
+    {
+        await using var source = Source();
+        var services = new ServiceCollection();
+        var calls = new System.Collections.Generic.List<int>();
+
+        services.AddScoped<ITenantResolver>(_ =>
+        {
+            calls.Add(1);
+
+            return new ScopeTenant();
+        });
+
+        Register(services, source, validateScopes);
+
+        await using var provider = services.BuildServiceProvider();
+
+        await Assert
+            .That(() => provider.GetRequiredService<IStatelessSession>())
+            .ThrowsExactly<InvalidOperationException>()
+            .WithMessageContaining("root provider");
+        await Assert.That(calls).IsEmpty();
+    }
+
+    [Test]
+    public async Task StatelessMissingResolverFailsClosedWithClearError()
+    {
+        await using var source = Source();
+        await using var provider = Services(source).BuildServiceProvider();
+        await using var scope = provider.CreateAsyncScope();
+
+        await Assert
+            .That(() => scope.ServiceProvider.GetRequiredService<IStatelessSession>())
+            .ThrowsExactly<InvalidOperationException>()
+            .WithMessageContaining("ITenantResolver");
+    }
+
+    [Test]
+    public async Task StatelessInvalidResolvedTenantFailsClosedWithClearError()
+    {
+        await using var source = Source();
+        var services = new ServiceCollection();
+
+        services.AddScoped<ITenantResolver>(_ => new MissingTenant());
+        Register(services, source);
+
+        await using var provider = services.BuildServiceProvider();
+        await using var scope = provider.CreateAsyncScope();
+
+        await Assert
+            .That(() => scope.ServiceProvider.GetRequiredService<IStatelessSession>())
+            .ThrowsExactly<InvalidOperationException>()
+            .WithMessageContaining("valid tenant");
+    }
+
+    [Test]
+    public async Task StatelessRegisteredResolverReturningNullFailsClosedWithClearError()
+    {
+        await using var source = Source();
+        var services = new ServiceCollection();
+
+        services.AddScoped<ITenantResolver>(_ => null!);
+        Register(services, source);
+
+        await using var provider = services.BuildServiceProvider(validateScopes: true);
+        await using var scope = provider.CreateAsyncScope();
+
+        await Assert
+            .That(() => scope.ServiceProvider.GetRequiredService<IStatelessSession>())
+            .ThrowsExactly<InvalidOperationException>()
+            .WithMessageContaining("Tenant-enabled AddTorpor requires a scoped ITenantResolver");
+    }
+
+    [Test]
+    public async Task StatelessScopeRecoversWhenTenantIsSetAfterAFailedResolution()
+    {
+        await using var source = Source();
+        var services = new ServiceCollection();
+
+        services.AddScoped<ITenantResolver>(_ => new ScopeTenant { Tenant = default });
+        Register(services, source);
+
+        await using var provider = services.BuildServiceProvider(validateScopes: true);
+        await using var scope = provider.CreateAsyncScope();
+        var resolver = (ScopeTenant)scope.ServiceProvider.GetRequiredService<ITenantResolver>();
+
+        await Assert
+            .That(() => scope.ServiceProvider.GetRequiredService<IStatelessSession>())
+            .ThrowsExactly<InvalidOperationException>()
+            .WithMessageContaining("valid tenant");
+
+        await Assert.That(resolver.Calls).IsEqualTo(1);
+
+        var tenant = TenantIdentifier.From(Guid.NewGuid());
+        resolver.Tenant = tenant;
+
+        var session = scope.ServiceProvider.GetRequiredService<IStatelessSession>();
+        var repeated = scope.ServiceProvider.GetRequiredService<IStatelessSession>();
+
+        await Assert.That(session.TenantIdentifier).IsEqualTo(tenant);
+        await Assert.That(repeated).IsSameReferenceAs(session);
+        await Assert.That(resolver.Calls).IsEqualTo(2);
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task AFailureThroughOneSessionTypeNeitherPoisonsNorHidesTheRecoveryOfTheOther(
+        bool statelessFails
+    )
+    {
+        await using var source = Source();
+        var services = new ServiceCollection();
+
+        services.AddScoped<ITenantResolver>(_ => new ScopeTenant { Tenant = default });
+        Register(services, source);
+
+        await using var provider = services.BuildServiceProvider(validateScopes: true);
+        await using var scope = provider.CreateAsyncScope();
+        var resolver = (ScopeTenant)scope.ServiceProvider.GetRequiredService<ITenantResolver>();
+
+        await Assert
+            .That(() => OpenOne(scope.ServiceProvider, statelessFails))
+            .ThrowsExactly<InvalidOperationException>()
+            .WithMessageContaining("valid tenant");
+
+        var tenant = TenantIdentifier.From(Guid.NewGuid());
+        resolver.Tenant = tenant;
+
+        var recovered = OpenOne(scope.ServiceProvider, !statelessFails);
+        var other = OpenOne(scope.ServiceProvider, statelessFails);
+
+        await Assert.That(recovered).IsEqualTo(tenant);
+        await Assert.That(other).IsEqualTo(tenant);
+        await Assert.That(resolver.Calls).IsEqualTo(2);
+    }
+
+    [Test]
+    public async Task BothSessionsAreDisposedByTheirScope()
+    {
+        await using var source = Source();
+        var services = new ServiceCollection();
+
+        services.AddScoped<ITenantResolver>(_ => new ScopeTenant());
+        Register(services, source);
+
+        await using var provider = services.BuildServiceProvider(validateScopes: true);
+        var scope = provider.CreateAsyncScope();
+        var (session, stateless) = OpenBoth(scope.ServiceProvider, statelessFirst: false);
+
+        await scope.DisposeAsync();
+
+        await Assert.That(session.State).IsEqualTo(SessionState.Closed);
+        await Assert.That(stateless.State).IsEqualTo(SessionState.Closed);
+    }
+
+    [Test]
+    public async Task AnExplicitGlobalStatelessSessionNeverResolvesTheTenant()
+    {
+        await using var source = Source();
+        var services = new ServiceCollection();
+        var resolver = new ScopeTenant();
+
+        services.AddScoped<ITenantResolver>(_ => resolver);
+        Register(services, source);
+
+        await using var provider = services.BuildServiceProvider(validateScopes: true);
+        var factory = provider.GetRequiredService<SessionFactory>();
+
+        await using var global = factory.OpenStatelessSession(TenantScope.Global);
+
+        await Assert.That(global.TenantIdentifier).IsNull();
+        await Assert.That(resolver.Calls).IsEqualTo(0);
+
+        await using var scope = provider.CreateAsyncScope();
+        var scoped = scope.ServiceProvider.GetRequiredService<IStatelessSession>();
+
+        await Assert.That(scoped.TenantIdentifier).IsEqualTo(resolver.Tenant);
+        await Assert.That(global.TenantIdentifier).IsNull();
+        await Assert.That(resolver.Calls).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task NonTenantHostingNeverResolvesTheTenantPortForTheStatelessSession()
+    {
+        await using var source = Source();
+        var services = new ServiceCollection();
+
+        services.AddScoped<ITenantResolver>(_ =>
+            throw new InvalidOperationException("unneeded resolver")
+        );
+        services.AddTorpor(NpgsqlProvider.Create(source), _ => { });
+
+        await using var provider = services.BuildServiceProvider();
+        await using var scope = provider.CreateAsyncScope();
+
+        await Assert
+            .That(scope.ServiceProvider.GetRequiredService<IStatelessSession>().TenantIdentifier)
+            .IsNull();
+    }
+
+    [Test]
     public async Task StartupDoesNotResolveAScopedTenant()
     {
         await using var source = Source();
@@ -415,6 +728,28 @@ public sealed class TenantRegistrationTests
             .That(scope.ServiceProvider.GetRequiredService<ISession>().TenantIdentifier)
             .IsNull();
     }
+
+    private static (ISession Session, IStatelessSession Stateless) OpenBoth(
+        IServiceProvider scope,
+        bool statelessFirst
+    )
+    {
+        if (statelessFirst)
+        {
+            var stateless = scope.GetRequiredService<IStatelessSession>();
+
+            return (scope.GetRequiredService<ISession>(), stateless);
+        }
+
+        var session = scope.GetRequiredService<ISession>();
+
+        return (session, scope.GetRequiredService<IStatelessSession>());
+    }
+
+    private static TenantIdentifier? OpenOne(IServiceProvider scope, bool stateless) =>
+        stateless
+            ? scope.GetRequiredService<IStatelessSession>().TenantIdentifier
+            : scope.GetRequiredService<ISession>().TenantIdentifier;
 
     private static NpgsqlDataSource Source() =>
         new NpgsqlSlimDataSourceBuilder("Host=localhost").Build();

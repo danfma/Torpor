@@ -283,6 +283,122 @@ public sealed class TenantResolverFactoryTests
     }
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task TheFactoryIsCalledOncePerScopeForBothSessionTypes(bool statelessFirst)
+    {
+        await using var source = Source();
+        var services = new ServiceCollection();
+        var seen = new List<IServiceProvider>();
+
+        services.AddScoped<FixedTenant>();
+
+        services.AddTorpor(NpgsqlProvider.Create(source), TorporMappings.AddTo, options =>
+            options.TenantResolver = scope =>
+            {
+                seen.Add(scope);
+
+                return scope.GetRequiredService<FixedTenant>();
+            }
+        );
+
+        await using var provider = services.BuildServiceProvider(validateScopes: true);
+        await using var first = provider.CreateAsyncScope();
+        await using var second = provider.CreateAsyncScope();
+
+        var firstTenants = BothTenants(first.ServiceProvider, statelessFirst);
+        var secondTenants = BothTenants(second.ServiceProvider, statelessFirst);
+
+        await Assert.That(firstTenants.Session).IsEqualTo(firstTenants.Stateless);
+        await Assert.That(secondTenants.Session).IsEqualTo(secondTenants.Stateless);
+        await Assert.That(secondTenants.Session).IsNotEqualTo(firstTenants.Session);
+        await Assert.That(seen.Count).IsEqualTo(2);
+        await Assert.That(seen[0]).IsSameReferenceAs(first.ServiceProvider);
+        await Assert.That(seen[1]).IsSameReferenceAs(second.ServiceProvider);
+    }
+
+    [Test]
+    public async Task AStatelessScopeRecoversWhenTheFactoryTenantIsSetAfterAFailedResolution()
+    {
+        await using var source = Source();
+        var services = new ServiceCollection();
+
+        services.AddScoped(_ => new FixedTenant { Tenant = default });
+
+        services.AddTorpor(NpgsqlProvider.Create(source), TorporMappings.AddTo, options =>
+            options.TenantResolver = scope => scope.GetRequiredService<FixedTenant>()
+        );
+
+        await using var provider = services.BuildServiceProvider(validateScopes: true);
+        await using var scope = provider.CreateAsyncScope();
+        var resolver = scope.ServiceProvider.GetRequiredService<FixedTenant>();
+
+        await Assert
+            .That(() => scope.ServiceProvider.GetRequiredService<IStatelessSession>())
+            .ThrowsExactly<InvalidOperationException>()
+            .WithMessageContaining("valid tenant");
+
+        var tenant = TenantIdentifier.From(Guid.NewGuid());
+        resolver.Tenant = tenant;
+
+        var session = scope.ServiceProvider.GetRequiredService<IStatelessSession>();
+
+        await Assert.That(session.TenantIdentifier).IsEqualTo(tenant);
+        await Assert
+            .That(scope.ServiceProvider.GetRequiredService<ISession>().TenantIdentifier)
+            .IsEqualTo(tenant);
+        await Assert.That(resolver.Calls).IsEqualTo(2);
+    }
+
+    [Test]
+    public async Task AStatelessFactoryReturningNullFailsClosed()
+    {
+        await using var source = Source();
+        var services = new ServiceCollection();
+
+        services.AddTorpor(NpgsqlProvider.Create(source), TorporMappings.AddTo, options =>
+            options.TenantResolver = _ => null!
+        );
+
+        await using var provider = services.BuildServiceProvider(validateScopes: true);
+        await using var scope = provider.CreateAsyncScope();
+
+        await Assert
+            .That(() => scope.ServiceProvider.GetRequiredService<IStatelessSession>())
+            .ThrowsExactly<InvalidOperationException>()
+            .WithMessageContaining("returned null");
+    }
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task StatelessRootResolutionIsRefusedWithoutCallingTheFactory(bool validateScopes)
+    {
+        await using var source = Source();
+        var services = new ServiceCollection();
+        var calls = 0;
+
+        services.AddTorpor(NpgsqlProvider.Create(source), TorporMappings.AddTo, options =>
+        {
+            options.ValidateScopes = validateScopes;
+            options.TenantResolver = _ =>
+            {
+                calls++;
+
+                return new FixedTenant();
+            };
+        });
+
+        await using var provider = services.BuildServiceProvider();
+
+        await Assert
+            .That(() => provider.GetRequiredService<IStatelessSession>())
+            .ThrowsExactly<InvalidOperationException>()
+            .WithMessageContaining("root provider");
+        await Assert.That(calls).IsEqualTo(0);
+    }
+
+    [Test]
     public async Task TenantlessCatalogIgnoresTheFactory()
     {
         await using var source = Source();
@@ -389,6 +505,23 @@ public sealed class TenantResolverFactoryTests
         await Assert
             .That(scope.ServiceProvider.GetRequiredService<ISession>().TenantIdentifier)
             .IsEqualTo(chosen.Tenant);
+    }
+
+    private static (TenantIdentifier? Session, TenantIdentifier? Stateless) BothTenants(
+        IServiceProvider scope,
+        bool statelessFirst
+    )
+    {
+        if (statelessFirst)
+        {
+            var stateless = scope.GetRequiredService<IStatelessSession>().TenantIdentifier;
+
+            return (scope.GetRequiredService<ISession>().TenantIdentifier, stateless);
+        }
+
+        var session = scope.GetRequiredService<ISession>().TenantIdentifier;
+
+        return (session, scope.GetRequiredService<IStatelessSession>().TenantIdentifier);
     }
 
     private static NpgsqlDataSource Source() =>
