@@ -293,6 +293,15 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
 
         if (!bag.Modified)
         {
+            // Settle the members the session wrote since the owner's promotion once the flush is
+            // over, and link the ones it inserts to this collection's owner: a bag without
+            // unwritten members pays this one test.
+            if (bag.HoldsUnwritten)
+            {
+                Touch(bag);
+                LinkInsertedMembers(bag, loader);
+            }
+
             return;
         }
 
@@ -309,6 +318,33 @@ internal sealed class CollectionCascadePass : ICollectionVisitor
         if (loader.KeepsSnapshot)
         {
             DeleteOrphans(bag);
+        }
+    }
+
+    /// <summary>
+    /// Links to the owner the members of an unmodified bag that no row holds and the session
+    /// inserts by itself (the application added them to the session): the cascade does not admit
+    /// them, so nothing else tells the key-owning collection (ADR-0019) that one holds them.
+    /// </summary>
+    private void LinkInsertedMembers<TChild>(
+        PersistentBag<TChild> bag,
+        CollectionLoader<TChild> loader
+    )
+        where TChild : class
+    {
+        if (loader.OwnedKey is null)
+        {
+            return;
+        }
+
+        var tracker = _trackers.MembersOf<TChild>();
+
+        foreach (var member in bag.Unwritten())
+        {
+            if (tracker.StandingOf(member) == EntityStanding.New)
+            {
+                Link(loader, bag, member);
+            }
         }
     }
 

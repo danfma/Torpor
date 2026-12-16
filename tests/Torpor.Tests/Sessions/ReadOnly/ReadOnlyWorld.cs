@@ -91,6 +91,14 @@ internal sealed class ReadOnlyWorld
         return this;
     }
 
+    /// <summary>Takes a leaf row out.</summary>
+    public ReadOnlyWorld WithoutLeaf(int id)
+    {
+        _leaves.Remove(id);
+
+        return this;
+    }
+
     /// <summary>Puts a binder row in.</summary>
     public ReadOnlyWorld WithBinder(int id, string name)
     {

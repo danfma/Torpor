@@ -533,6 +533,7 @@ public sealed class ReadOnlyCollectionsTests
 
         // The row exists and holds the owner's key now, so removing the member is a change of the
         // membership the database holds: the owner's version and the orphan's row.
+        world.WithLeaf(20, 1, "added while read-only");
         world.Writes.Clear();
         ((IList<Leaf>)folio.Leaves).Remove(unwritten);
         await session.Flush(api);
@@ -686,6 +687,204 @@ public sealed class ReadOnlyCollectionsTests
         // of the membership the database holds. The session no longer tracks it, so it deletes nothing.
         await Assert.That(world.WritesTo("UPDATE", "folios")).Count().IsEqualTo(1);
         await Assert.That(world.WritesTo("DELETE", "leaves")).IsEmpty();
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AnInsertedUnwrittenMemberTheSessionEvictsStillChangesTheVersionWhenRemoved(
+        SessionApi api
+    )
+    {
+        var world = new ReadOnlyWorld().WithFolio(1, "one").WithLeaf(10, 1);
+        await using var session = world.Factory.OpenSession();
+        var unwritten = new Leaf(20, "added while read-only");
+        var folio = await PromotedFolioHolding(session, world, api, BagState.Loaded, unwritten);
+
+        session.Add(unwritten);
+        await session.Flush(api);
+
+        await Assert.That(session.IsDirty()).IsFalse();
+        await Assert.That(world.WritesTo("INSERT", "leaves")).Count().IsEqualTo(1);
+
+        // The flush wrote the member, although it left the bag unmodified: it has a row now.
+        world.Writes.Clear();
+        session.Evict(unwritten);
+        ((IList<Leaf>)folio.Leaves).Remove(unwritten);
+        await session.Flush(api);
+
+        await Assert.That(world.WritesTo("UPDATE", "folios")).Count().IsEqualTo(1);
+        await Assert.That(world.WritesTo("DELETE", "leaves")).IsEmpty();
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AnInsertedUnwrittenMemberTheSessionDeletedStillChangesTheVersionWhenRemoved(
+        SessionApi api
+    )
+    {
+        var world = new ReadOnlyWorld().WithFolio(1, "one").WithLeaf(10, 1);
+        await using var session = world.Factory.OpenSession();
+        var unwritten = new Leaf(20, "added while read-only");
+        var folio = await PromotedFolioHolding(session, world, api, BagState.Loaded, unwritten);
+
+        session.Add(unwritten);
+        await session.Flush(api);
+        session.Delete(unwritten);
+        await session.Flush(api);
+
+        await Assert.That(world.WritesTo("DELETE", "leaves")).Count().IsEqualTo(1);
+
+        world.Writes.Clear();
+        ((IList<Leaf>)folio.Leaves).Remove(unwritten);
+        await session.Flush(api);
+
+        await Assert.That(world.WritesTo("UPDATE", "folios")).Count().IsEqualTo(1);
+        await Assert.That(world.WritesTo("DELETE", "leaves")).IsEmpty();
+    }
+
+    /// <summary>What a test does to an unwritten member the session inserted, before the bag loads.</summary>
+    public enum AfterTheInsert
+    {
+        /// <summary><c>session.Delete(member)</c> and a flush.</summary>
+        Delete,
+
+        /// <summary><c>session.Evict(member)</c>, the row staying.</summary>
+        Evict,
+
+        /// <summary>The member moves to another owner, and a flush.</summary>
+        MoveToAnotherOwner,
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync, AfterTheInsert.Delete)]
+    [Arguments(SessionApi.Async, AfterTheInsert.Delete)]
+    [Arguments(SessionApi.Sync, AfterTheInsert.Evict)]
+    [Arguments(SessionApi.Async, AfterTheInsert.Evict)]
+    [Arguments(SessionApi.Sync, AfterTheInsert.MoveToAnotherOwner)]
+    [Arguments(SessionApi.Async, AfterTheInsert.MoveToAnotherOwner)]
+    public async Task AnInsertedUnwrittenMemberOfAnUnloadedBagIsNotQueuedAgainOnceTheSessionWroteIt(
+        SessionApi api,
+        AfterTheInsert change
+    )
+    {
+        var world = new ReadOnlyWorld().WithFolio(1, "one").WithLeaf(10, 1);
+        await using var session = world.Factory.OpenSession();
+        var unwritten = new Leaf(20, "added while read-only");
+        var folio = await PromotedFolioHolding(session, world, api, BagState.Unloaded, unwritten);
+
+        session.Add(unwritten);
+        await session.Flush(api);
+        world.WithLeaf(20, 1, "added while read-only");
+
+        switch (change)
+        {
+            case AfterTheInsert.Delete:
+                session.Delete(unwritten);
+                await session.Flush(api);
+                world.WithoutLeaf(20);
+
+                break;
+            case AfterTheInsert.Evict:
+                session.Evict(unwritten);
+
+                break;
+            default:
+                unwritten.PlaceIn(new Folio(2, "two"));
+                await session.Flush(api);
+                world.WithLeaf(20, 2, "added while read-only");
+
+                break;
+        }
+
+        await session.Initialize(api, folio.Leaves);
+
+        // The row is the database's to give once the session wrote it, whatever became of the
+        // instance, and a queue of the unwritten members must not give it a second time.
+        var expected = change == AfterTheInsert.Evict ? 1 : 0;
+
+        await Assert.That(folio.Leaves.Count(leaf => leaf.Id == 20)).IsEqualTo(expected);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AnInsertedUnwrittenMemberHeldTwiceChangesTheVersionWhenOneOccurrenceIsRemoved(
+        SessionApi api
+    )
+    {
+        var world = new ReadOnlyWorld().WithFolio(1, "one").WithLeaf(10, 1);
+        await using var session = world.Factory.OpenSession();
+        var unwritten = new Leaf(20, "added while read-only");
+        var folio = await PromotedFolioHolding(
+            session,
+            world,
+            api,
+            BagState.Loaded,
+            unwritten,
+            unwritten
+        );
+
+        session.Add(unwritten);
+        await session.Flush(api);
+        world.Writes.Clear();
+        ((IList<Leaf>)folio.Leaves).Remove(unwritten);
+        await session.Flush(api);
+
+        // As for an ordinary member held twice: the collection changed.
+        await Assert.That(world.WritesTo("UPDATE", "folios")).Count().IsEqualTo(1);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync, BagState.Unloaded)]
+    [Arguments(SessionApi.Async, BagState.Unloaded)]
+    [Arguments(SessionApi.Sync, BagState.Loaded)]
+    [Arguments(SessionApi.Async, BagState.Loaded)]
+    public async Task AMemberTheSessionTrackedAsNewBeforeThePromotionIsInsertedWhateverTheBag(
+        SessionApi api,
+        BagState bag
+    )
+    {
+        var world = new ReadOnlyWorld().WithFolio(1, "one").WithLeaf(10, 1);
+        await using var session = world.Factory.OpenSession();
+        var folio = await ReadOnlyFolio(session, api, bag);
+        var tracked = new Leaf(20, "tracked while read-only");
+
+        folio.Add(tracked);
+        session.Add(tracked);
+        session.SetReadOnly(folio, false);
+        ((IList<Leaf>)folio.Leaves).Remove(tracked);
+        await session.Flush(api);
+
+        // The session writes what it tracks as new, so its insert stands; no row held the member,
+        // so removing it is no change of the membership.
+        await Assert.That(world.WritesTo("INSERT", "leaves")).Count().IsEqualTo(1);
+        await Assert.That(world.WritesTo("DELETE", "leaves")).IsEmpty();
+        await Assert.That(world.WritesTo("UPDATE", "folios")).IsEmpty();
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AMemberWithARowEvictedWhileTheOwnerWasReadOnlyStaysSeenWhenTheBagWasAlsoChanged(
+        SessionApi api
+    )
+    {
+        var world = new ReadOnlyWorld().WithFolio(1, "one").WithLeaf(10, 1);
+        await using var session = world.Factory.OpenSession();
+        var folio = await ReadOnlyFolio(session, api, BagState.Loaded);
+        var evicted = folio.Leaves.Single();
+
+        session.Evict(evicted);
+        folio.Add(new Leaf(21, "added while read-only"));
+        session.SetReadOnly(folio, false);
+        ((IList<Leaf>)folio.Leaves).Remove(evicted);
+        await session.Flush(api);
+
+        // It has a row whatever the session tracks: removing it changes the membership.
+        await Assert.That(world.WritesTo("UPDATE", "folios")).Count().IsEqualTo(1);
+        await Assert.That(world.WritesTo("INSERT", "leaves")).IsEmpty();
     }
 
     [Test]
@@ -847,11 +1046,18 @@ public sealed class ReadOnlyCollectionsTests
         crate.Add(new Parcel(22, "added once writable"));
         await session.Flush(api);
 
-        await Assert
-            .That(parcels.Count(parcel => ReferenceEquals(parcel, unwritten)))
-            .IsGreaterThan(0);
+        // The member stays once, and is never written; the replacement of the other occurrence is.
+        var replaced = operation == BagOperation.ReplaceOneOfTwo;
+
+        await Assert.That(parcels.Count(parcel => ReferenceEquals(parcel, unwritten))).IsEqualTo(1);
+        await Assert.That(world.WritesTo("INSERT", "parcels")).Count().IsEqualTo(replaced ? 2 : 1);
         await Assert.That(world.Binder.Calls).Contains("Add<Int32>(22)");
         await Assert.That(world.Binder.Calls).DoesNotContain("Add<Int32>(20)");
+
+        if (replaced)
+        {
+            await Assert.That(world.Binder.Calls).Contains("Add<Int32>(21)");
+        }
     }
 
     [Test]

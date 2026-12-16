@@ -77,6 +77,9 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
     /// </summary>
     internal IList<T>? Members => _items ?? _queued;
 
+    /// <summary>Gets whether the bag holds members no row holds, which the owner's promotion found in it.</summary>
+    internal bool HoldsUnwritten => _unwrittenCount > 0;
+
     /// <inheritdoc />
     public int Count => Loaded().Count;
 
@@ -93,7 +96,7 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
             var replaced = items[index];
 
             items[index] = value;
-            Left(items, replaced);
+            SettleDeparture(items, replaced);
             _modified = true;
         }
     }
@@ -214,7 +217,7 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
         _snapshot is { } all ? all.AsSpan(0, all.Length - _unwrittenCount) : default;
 
     /// <summary>Gets the members no row holds, which the owner's promotion found in the bag.</summary>
-    private ReadOnlySpan<T> Unwritten() =>
+    internal ReadOnlySpan<T> Unwritten() =>
         _snapshot is { } all ? all.AsSpan(all.Length - _unwrittenCount) : default;
 
     bool IPersistentCollection.IsLoadedBy(object session) =>
@@ -264,10 +267,12 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
     /// Takes the current membership as the one the bag was read with, for an owner promoted from
     /// read-only (ADR-0032, Decision 5): the bag is unmodified, and the members it holds are its
     /// snapshot, so a member removed while the owner was read-only is no orphan. A member added
-    /// while the owner was read-only that the session does not track is <b>unwritten</b>: it stays
-    /// in the bag (queued while the bag is unloaded, so the collection still holds it when it
-    /// loads), but no later change admits it, and removing it changes nothing to write, so a later
-    /// change writes only itself.
+    /// while the owner was read-only that no row holds is <b>unwritten</b>: a member the session does
+    /// not track, or tracks as new, that the snapshot did not hold already. It stays in the bag
+    /// (queued while the bag is unloaded, so the collection still holds it when it loads), but no
+    /// later change admits it, and removing it changes nothing to write, so a later change writes
+    /// only itself. The session writes a member it tracks as new on its own, and the flush that
+    /// does so makes it a member of the snapshot.
     /// </summary>
     internal void Rebaseline()
     {
@@ -279,7 +284,7 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
         _modified = false;
 
         var members = Members;
-        var unwritten = Untracked(members);
+        var unwritten = WithoutRow(members);
 
         // An unloaded bag has no seen members before it loads, and one that keeps no snapshot keeps
         // none: either holds the unwritten members alone.
@@ -295,7 +300,8 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
 
     /// <summary>
     /// Tells whether a member is one a promotion took as part of the baseline although no row holds
-    /// it (see <see cref="Rebaseline"/>): no cascade admits it while the session does not track it.
+    /// it (see <see cref="Rebaseline"/>): the cascade does not admit it. A member the session
+    /// tracks as new is unwritten too, but the session inserts it by itself.
     /// </summary>
     /// <param name="member">A member the bag holds.</param>
     /// <returns><see langword="true"/> if the member is unwritten.</returns>
@@ -304,11 +310,11 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
 
     /// <summary>
     /// Records the removal of a member: a change of the membership, unless no row held the member
-    /// (see <see cref="Left"/>).
+    /// (see <see cref="SettleDeparture"/>).
     /// </summary>
     private void Removed(IList<T> items, T item)
     {
-        if (!Left(items, item))
+        if (!SettleDeparture(items, item))
         {
             _modified = true;
         }
@@ -316,26 +322,28 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
 
     /// <summary>
     /// Settles an unwritten member that left a position of the bag. While the bag holds another
-    /// occurrence of the instance, it stays unwritten: its position changed, not its state. Once
+    /// occurrence of the instance, it stays unwritten and its leaving is no change, unless a flush
+    /// wrote it since and it has a row: its position changed, not its state. Once
     /// the last occurrence is gone it leaves the baseline, and what the session did to it decides
     /// whether a row holds it: one that is untracked, or tracked as new, has no row, so adding it
     /// again is a change, and a pending insert of it stands; one the session inserted has a row,
     /// so it joins the seen members and its removal is an orphan and a change of the membership.
     /// </summary>
     /// <returns><see langword="true"/> if no row held the member: its leaving is no change.</returns>
-    private bool Left(IList<T> items, T item)
+    private bool SettleDeparture(IList<T> items, T item)
     {
         if (!IsUnwritten(item))
         {
             return false;
         }
 
+        var hasRow = _loader.StandingOf(item) is EntityStanding.Loaded or EntityStanding.Removed;
+
         if (ContainsInstance(items, item))
         {
-            return true;
+            return !hasRow;
         }
 
-        var hasRow = _loader.StandingOf(item) is EntityStanding.Loaded or EntityStanding.Removed;
         var remaining = Without(Unwritten(), item);
         var seen = Snapshot();
         ReadOnlySpan<T> tail = remaining;
@@ -397,25 +405,33 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
         return baseline.ToArray();
     }
 
-    /// <summary>The members of <paramref name="members"/> the session does not track; <see langword="null"/> when none.</summary>
-    private T[]? Untracked(IList<T>? members)
+    /// <summary>
+    /// The members of <paramref name="members"/> that no row holds: not in the snapshot already, and
+    /// untracked or tracked as new by the session; <see langword="null"/> when none.
+    /// </summary>
+    private T[]? WithoutRow(IList<T>? members)
     {
         if (members is null)
         {
             return null;
         }
 
-        List<T>? untracked = null;
+        List<T>? withoutRow = null;
 
         foreach (var member in members)
         {
-            if (_loader.StandingOf(member) is EntityStanding.Untracked)
+            var standing = _loader.StandingOf(member);
+
+            if (
+                standing is EntityStanding.Untracked or EntityStanding.New
+                && !HoldsInstance(Snapshot(), member)
+            )
             {
-                (untracked ??= []).Add(member);
+                (withoutRow ??= []).Add(member);
             }
         }
 
-        return untracked?.ToArray();
+        return withoutRow?.ToArray();
     }
 
     private IList<T> Loaded()

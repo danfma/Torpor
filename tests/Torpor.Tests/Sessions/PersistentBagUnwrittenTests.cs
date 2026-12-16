@@ -127,4 +127,26 @@ public sealed class PersistentBagUnwrittenTests
         await Assert.That(bag.IsUnwritten(later)).IsFalse();
         await Assert.That(bag.Modified).IsTrue();
     }
+
+    [Test]
+    public async Task AnUnwrittenMemberTheSessionInsertedChangesTheMembershipWhenOneOccurrenceLeaves()
+    {
+        var written = new Member(20);
+        var loader = new StandingLoader(Cascade.All | Cascade.DeleteOrphans);
+        var bag = new PersistentBag<Member>(
+            new Owner(),
+            loader,
+            new List<Member> { written, written },
+            modified: true
+        );
+
+        bag.Rebaseline();
+
+        // A flush that did not visit the bag inserted it since.
+        loader.Track(written, EntityStanding.Loaded);
+        bag.Remove(written);
+
+        // It has a row: one occurrence fewer is a change, as for an ordinary member held twice.
+        await Assert.That(bag.Modified).IsTrue();
+    }
 }
