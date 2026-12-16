@@ -104,4 +104,25 @@ public sealed class SessionBuilder
     /// connection of the provider.
     /// </exception>
     public ISession OpenSession() => _factory.Open(_connection, _transaction, _tenant);
+
+    /// <summary>
+    /// Opens a stateless session (ADR-0033) with what the builder holds, under the same validation
+    /// and ownership rules as <see cref="OpenSession"/>: Torpor never opens, commits, rolls back,
+    /// closes or disposes a connection or transaction the application supplied. Sends nothing to the
+    /// database.
+    /// </summary>
+    /// <returns>The session.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// Only one of the connection and the transaction was supplied; the factory routes tenants to
+    /// databases; the connection is not of the factory's provider, is not open, or the transaction
+    /// does not belong to it (or already completed); or the tenant rules of
+    /// <see cref="SessionFactory.OpenSession()"/> fail.
+    /// </exception>
+    /// <exception cref="ArgumentException">The tenant identifier is invalid.</exception>
+    /// <exception cref="ObjectDisposedException">
+    /// The provider's data source was disposed: checking the connection's type creates one unopened
+    /// connection of the provider.
+    /// </exception>
+    public IStatelessSession OpenStatelessSession() =>
+        _factory.OpenStateless(_connection, _transaction, _tenant);
 }

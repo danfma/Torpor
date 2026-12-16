@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Torpor.Sessions.Associations;
 using Torpor.Sessions.Loading;
+using Torpor.Sessions.Stateless;
 using Torpor.Sessions.Tracking;
 using Torpor.Sql;
 
@@ -149,6 +150,16 @@ internal abstract class EntityModel
         int flushRank,
         ILoaderSession session
     );
+
+    /// <summary>Creates the write source of this entity for a stateless session, typed by the closed persistence (ADR-0033).</summary>
+    /// <param name="statements">The SQL the owning factory rendered for this entity.</param>
+    /// <param name="tenant">The tenant of the session, if any.</param>
+    /// <returns>A source that is a <see cref="StatelessWrites{TEntity}"/> of the model's entity.</returns>
+    /// <exception cref="InvalidOperationException">The entity is tenant-scoped and the session has no tenant.</exception>
+    public abstract StatelessWrites CreateStatelessWrites(
+        EntityStatements statements,
+        MultiTenancy.TenantIdentifier? tenant
+    );
 }
 
 /// <summary>
@@ -217,20 +228,39 @@ internal sealed class EntityModel<TEntity, TId, TSnapshot, TPersistence> : Entit
         EntityStatements statements,
         int flushRank,
         ILoaderSession session
+    ) =>
+        CreateOwned<TrackerCreation, EntityTracker<TEntity, TId>>(
+            new TrackerCreation(this, statements, flushRank, session),
+            session.TenantIdentifier
+        );
+
+    /// <inheritdoc />
+    public override StatelessWrites CreateStatelessWrites(
+        EntityStatements statements,
+        MultiTenancy.TenantIdentifier? tenant
+    ) => CreateOwned<StatelessWritesCreation, StatelessWrites>(new(statements), tenant);
+
+    /// <summary>
+    /// Chooses how the entity type is owned in a session (no tenant column, or the session's tenant) in
+    /// the one place that decides it, and hands the choice to what is created from it: ownership is a
+    /// struct type argument, so each creation closes its type over it.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The type is tenant-scoped and the session has no tenant.</exception>
+    private TResult CreateOwned<TCreation, TResult>(
+        TCreation creation,
+        MultiTenancy.TenantIdentifier? tenant
     )
+        where TCreation : struct, IOwnedCreation<TResult>
     {
         if (!Shape.IsTenantScoped)
         {
-            return CreateTrackerWith(statements, flushRank, session, new NoOwnership<TEntity>());
+            return creation.With(new NoOwnership<TEntity>());
         }
 
-        if (session.TenantIdentifier is { } tenant)
+        if (tenant is { } identifier)
         {
-            return CreateTrackerWith(
-                statements,
-                flushRank,
-                session,
-                new ColumnOwnership<TEntity, TId, TSnapshot, TPersistence>(tenant.Value)
+            return creation.With(
+                new ColumnOwnership<TEntity, TId, TSnapshot, TPersistence>(identifier.Value)
             );
         }
 
@@ -273,4 +303,34 @@ internal sealed class EntityModel<TEntity, TId, TSnapshot, TPersistence> : Entit
 
     private static bool IsOwned<TOwnership>(TEntity entity, TOwnership ownership)
         where TOwnership : struct, IEntityOwnership<TEntity> => ownership.IsOwned(entity);
+
+    /// <summary>What is created once the ownership of the entity type is chosen.</summary>
+    private interface IOwnedCreation<out TResult>
+    {
+        TResult With<TOwnership>(TOwnership ownership)
+            where TOwnership : struct, IEntityOwnership<TEntity>;
+    }
+
+    private readonly struct TrackerCreation(
+        EntityModel<TEntity, TId, TSnapshot, TPersistence> model,
+        EntityStatements statements,
+        int flushRank,
+        ILoaderSession session
+    ) : IOwnedCreation<EntityTracker<TEntity, TId>>
+    {
+        public EntityTracker<TEntity, TId> With<TOwnership>(TOwnership ownership)
+            where TOwnership : struct, IEntityOwnership<TEntity> =>
+            model.CreateTrackerWith(statements, flushRank, session, ownership);
+    }
+
+    private readonly struct StatelessWritesCreation(EntityStatements statements)
+        : IOwnedCreation<StatelessWrites>
+    {
+        public StatelessWrites With<TOwnership>(TOwnership ownership)
+            where TOwnership : struct, IEntityOwnership<TEntity> =>
+            new StatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOwnership>(
+                statements,
+                ownership
+            );
+    }
 }

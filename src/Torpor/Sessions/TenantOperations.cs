@@ -6,6 +6,12 @@ public static class TenantOperations
     /// <summary>Persistence admission.</summary>
     public const string Add = "add";
 
+    /// <summary>The insert of a stateless session (ADR-0033, Decision 2).</summary>
+    public const string Insert = "insert";
+
+    /// <summary>The update of a stateless session (ADR-0033, Decision 2).</summary>
+    public const string Update = "update";
+
     /// <summary>Deletion admission.</summary>
     public const string Delete = "delete";
 

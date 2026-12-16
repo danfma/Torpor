@@ -1,7 +1,8 @@
 # ADR-0033: A stateless session for bulk work
 
 - **Status:** Proposed (design decided). Slice 1, the write seam, is implemented on
-  `feat/stateless-session`; slices 2 to 6 are not. Every decision below is the designer's
+  `feat/stateless-session`, and slice 2, the session and its single writes, on
+  `feat/stateless-session-writes`; slices 3 to 6 are not. Every decision below is the designer's
   recommended default. On 2026-12-11 the owner decided every open question, 1 to 15,
   with the recommended default of each (see *Open questions for the owner*), and confirmed two
   defaults that had no question of their own: `Insert` admits the tenant with `AcceptUnset` only
@@ -184,8 +185,10 @@ public interface IStatelessSession : IDisposable, IAsyncDisposable
   (**pinned**: the assigned one, boxed), and Torpor's identifiers are assigned by the application.
 - **Writes have an async form** because, unlike `ISession.Add` and `Delete`, each one is a round
   trip. The async methods follow `ISession`'s rule: usage errors (a disposed or faulted session,
-  an unmapped type, a call while a statement of the session reads) throw from the call; every
-  other failure faults the returned task; a cancelled token returns a cancelled task and sends
+  a null entity, an unmapped type, a call while a statement of the session reads, and the refusals
+  of Decision 2 and their tenant checks: the key-owning child, `Mutable(false)`, nothing to update,
+  `TenantMismatchException`) throw from the call, because the call admits the entity before it
+  returns its task; every other failure faults the returned task; a cancelled token returns a cancelled task and sends
   nothing.
 - **`Refresh`** re-reads the entity's row into the instance (NHibernate has `Refresh(object)` and
   `Refresh(object, LockMode)`, **to verify**): `SelectById` (or `SelectByIdLocked`) by
@@ -310,7 +313,8 @@ inside one).
 4. **0 rows throws `StaleObjectStateException`**, whatever the cause: a changed version, a deleted
    row, a row of another tenant or one hidden by row-level security, and also an update of a row
    that never existed (NHibernate 5.7.1, **pinned**: the same exception, versioned or not, for a row
-   deleted after the read and for an instance that never had a row). The instance is left as it was.
+   deleted after the read and for an instance that never had a row). The instance is left as it was,
+   except that an unset tenant was filled before the statement and stays filled (item 2).
 5. After the statement succeeded, a generated version returned by `RETURNING` is verified with
    `VerifyGeneratedVersion` (before commit inside a transaction, or right after execution in
    autocommit, faulting the session if conversion fails), and the version is updated in memory
@@ -388,9 +392,9 @@ callback before commit is empty.
 | A client-side failure before the statement is sent (binding, a converter) | `Open`, nothing sent | `Open`, transaction committable | `Open` |
 | The server rejected the statement and the connection is open (`IFailureClassifier`), a write | `Open`: nothing applied, the instance unchanged | transaction rollback-only | session `Faulted` (ADR-0018, Decision 5) |
 | `StaleObjectStateException` (0 rows) | `Open`, instance unchanged | transaction rollback-only | session `Faulted` |
-| A write whose outcome is unknown (lost connection, client timeout or cancellation after sending, a classifier that throws), or that applied and returned no generated version (ADR-0016) | session `Faulted` | transaction rollback-only | session `Faulted` |
-| A generated-version converter throws after execution (`VerifyGeneratedVersion`, ADR-0030) | session `Faulted` (`InvalidOperationException`; `OutOfMemoryException` unwrapped) | transaction rollback-only | session `Faulted` |
-| Accepting written versions fails after the write succeeded (`AcceptInsertedVersion`, `AdvanceVersion` or `AcceptGeneratedVersion`) | session `Faulted` | session `Faulted`, transaction rollback-only | session `Faulted` |
+| A write whose outcome is unknown (lost connection, client timeout or cancellation after sending, a classifier that throws, or a provider that reports no row count for a checked write), or that applied and returned no generated version (ADR-0016) | session `Faulted` | transaction rollback-only | session `Faulted` |
+| A generated-version converter throws after execution (`VerifyGeneratedVersion`, ADR-0030) | session `Faulted`, the cause wrapped in an `InvalidOperationException` (`AutocommitOutcome.FailAppliedVersion`; `OutOfMemoryException` unwrapped) | transaction rollback-only, the converter's own exception | session `Faulted`, the converter's own exception |
+| Accepting written versions fails after the write succeeded (`AcceptInsertedVersion`, `AdvanceVersion` or `AcceptGeneratedVersion`); the exception is an `InvalidOperationException` wrapping the cause, saying whether the write is committed or inside the active transaction (`AcceptanceFailure`, one factory per session: `ISession`'s message says to discard it; the stateless one says so only when committed, and inside a transaction says to roll back and read the entity again; `OutOfMemoryException` unwrapped) | session `Faulted` | transaction rollback-only, session `Open`: nothing is tracked, so the rollback undoes the write and the instance is the job's to re-read | session `Faulted` |
 | A failed driver call of a read | `Open` | transaction rollback-only | session `Faulted` |
 | A failed commit (unknown outcome) or a failed rollback | not applicable | session `Faulted` | not applicable |
 | An explicit rollback, or disposing the transaction without a commit | not applicable | **session `Open`** | not applicable |
@@ -426,6 +430,10 @@ callback before commit is empty.
   what the session did to them: an advanced counter version, a stored `xmin`, a filled tenant. The
   rows do not. A job that rolls back and retries re-reads its instances (`Get` or `Refresh`)
   first. The guide says so where it introduces transactions of a stateless session.
+- **What a failed write leaves on the instance.** The version is not advanced and no generated version
+  is stored, since both wait for the statement to succeed. An unset tenant is the one exception: it is
+  filled before any SQL, as `ISession.Delete` fills it, and stays filled when the write fails or is
+  refused later (a refusal of a foreign tenant happens before the fill and changes nothing).
 - **One rule for rollback-only.** Every failure inside the session's own transaction makes it
   rollback-only, a `StaleObjectStateException` included, as for `ISession`'s flush, `Lock` and
   locked reads (`LockTransactionRule.FailTransaction`). A stale single write has applied nothing
@@ -459,8 +467,8 @@ returns, and nothing is pending afterwards.
   `AcceptInsertedVersion` after `InsertMultiple` succeeds and `AdvanceVersion` after
   `UpdateMultiple` succeeds, and generated ones call `VerifyGeneratedVersion` before commit (or fault
   after an atomic autocommit failure) and `AcceptGeneratedVersion` only after the whole call
-  succeeded, as a flush accepts its writes. A failure leaves every instance as it was; the outcome
-  rules of Decision 3 apply to the call as a whole.
+  succeeded, as a flush accepts its writes. A failure leaves every instance as it was, but for an unset tenant
+  filled before the send; the outcome rules of Decision 3 apply to the call as a whole.
 - **One batch per call.** The flush sends all its writes in one `DbBatch` today (`WriteExecution.Fill`
   has no chunk size), and Npgsql takes thousands of statements in one batch. A chunk size (a
   parameter, or Hibernate's JDBC batch size) is not offered (question 2, decided); chunks would
@@ -571,6 +579,37 @@ tracker. The tracker does not keep the writer in a field: it builds it where it 
 `EntityStatements` and the ownership it already holds, because a struct field pads the tracker by 8
 bytes and the allocation tests pin its size. The stateless source, which has no such pin, holds its
 writer in a field. The cursor's `NextWrite` and `HasWrite` stay on `EntityTracker`.
+
+*Built in slice 2.* `IStatelessSession` is public in `Torpor.Sessions`; `StatelessSession`,
+`StatelessWriteSources` (one write source per entity type, created on first use), `StatelessWrites`
+(a non-generic base, a base per entity, and the class closed over the persistence and the ownership)
+and `StatelessWriteCursor` are in `Torpor.Sessions.Stateless`. The closed source holds an
+`EntityWriter` and nothing of the statements but the owner-key edge and the updatable columns; it
+holds the entity of a call only while the call runs (`Release` runs after every call, `Accept` is the
+one place a version is advanced or accepted, only after the statement succeeded, and `IsIdle` is the
+test-only proof that nothing is held). The tenant-ownership choice that the tracker's creation and the
+source's creation share lives in one `EntityModel.CreateOwned`. `ITransactionOwner.TransactionEnded`
+takes a `TransactionOutcome` (committed, rolled back, unknown): the stateless session discards itself
+only on the last. The failure table is settled in `StatelessSession.Fail`: a failure is "before send"
+until the executions call `IWriteTarget.BeforeSend`, which the session clears at the start of every
+call, so inside a transaction a failure of binding leaves the transaction committable and a supplied
+session open, while any later failure makes it rollback-only or faults the supplied session; outside a
+transaction `AutocommitOutcome` settles it. The two members of the persistence that ADR-0030 added
+are called in one place each: `StatelessWrites.VerifyReturnedVersion` calls `VerifyGeneratedVersion`
+before it keeps the returned version, and `StatelessWrites.AcceptInserted` calls
+`AcceptInsertedVersion`, which gives a null counter its seed. A failure while accepting is wrapped by
+`StatelessSession.Accept` in the exception `Session.AcceptWrites` raises (`AcceptanceFailure`).
+`EntityWriter.NoReturnedVersion` creates `NoReturnedVersionException`, so an absent version is not
+reported as a converter failure. The single-write cursor yields no write after the first; the multiple calls (slice 4) extend
+the same source to several elements, and change `Write`, `SendAsync` and `Fail` with it: a call that
+begins the implicit transaction commits it before `Accept` and rolls it back when the call fails.
+For that slice, `StatelessWrites.OutcomeUnknown` (a provider that reported no row count) does not
+count when the implicit transaction undid the call, because a rollback leaves nothing applied; and
+`applied = true` is set only after the implicit transaction's commit, not after the statements.
+
+The session and `Session` share their lifecycle in the `SessionLifecycle` struct (begin, dispose, once
+and idempotent, the end of a transaction, the user's transaction, the disposed and discarded flags and
+the `SessionState` they give); each keeps its policy.
 
 **Alternative: the stateless source as a member of the full tracker** (an earlier draft): it has
 `TPersistence` in scope, but reaching it through `EntityTrackers.For` builds the entry table, the
@@ -825,7 +864,7 @@ where there is one):
 | `Refresh` of a missing or invisible row | `ObjectNotFoundException` | a new internal message: "No '{Entity}' with identifier '{id}' exists, or it is not visible to this session: it cannot be refreshed." (today's text speaks of a dangling reference) |
 | 0 rows on `Update` or `Delete` | `StaleObjectStateException` | the existing message |
 | A tenant set to another tenant | `TenantMismatchException` | the existing messages, with the operations `insert` and `update` added to `TenantOperations` (`delete` exists) |
-| Any call on a faulted session | `InvalidOperationException` | "The stateless session must be discarded: a write's outcome is unknown, or its transaction ended with an unknown outcome. Dispose it and open a new one." |
+| Any call on a faulted session | `InvalidOperationException` | "The stateless session must be discarded: a write's outcome is unknown, a committed write could not be accepted, or its transaction ended with an unknown outcome. Dispose it and open a new one." |
 | Unmapped entity, wrong `TId`, disposed session, a call while a statement reads, `BeginTransaction` refused | as `ISession` | the existing messages |
 
 ## Deviations from NHibernate
@@ -970,11 +1009,17 @@ where there is one):
   one-to-many child (what its key column receives); `Refresh` of a missing row; `SetBatchSize` and
   when a partial batch is sent; the session's usability after a rollback.
 - **Unit tests** (`tests/Torpor.Tests/Sessions/Stateless/`, the scripted driver of
-  `tests/Torpor.Tests/Sessions/Fakes/`; none written yet. The executions' `BeforeSendSignalTests` are
-  slice 1's), sync and async for every call: the statement text and
+  `tests/Torpor.Tests/Sessions/Fakes/`; written in slice 2 for the single writes, the opening and the
+  failure table, and for the multiple calls, the reads and the rest in their slices. The executions'
+  `BeforeSendSignalTests` are slice 1's), sync and async for every call: the statement text and
   parameters of `Insert`, `Update` (every updatable column, version checked, tenant appended) and
-  `Delete`; `Insert` followed by `Update` with a `null` counter version (`AcceptInsertedVersion` sets
-  seed `1` after success, leaving it `null` on failure, and `Update` checks `1` and advances to `2`);
+  `Delete`; `Insert` followed by `Update` with a `null` counter version, in the same session and in
+  another (`AcceptInsertedVersion` sets seed `1` after success, leaving it `null` on failure, and
+  `Update` checks `1` and advances to `2`, never stale); a nullable converted or plain `xmin`; a
+  converter that throws for the seed, the next counter and the returned `xmin` and an acceptance
+  that throws, in each place of the failure table (`VersionFailingPersistence` in
+  `tests/Torpor.Tests`, generated persistence over the fake database in
+  `tests/Torpor.Samples.Tests`);
   version advance and `xmin` acceptance only after success; 0 rows stale for update and
   delete, instance unchanged; the key-owning child refused; collections ignored on insert and
   update, no cascade on delete; the failure table of Decision 3 row by row (server error, stale,
@@ -1004,7 +1049,9 @@ where there is one):
 - **PostgreSQL scenarios** (`tests/Torpor.Npgsql.Scenarios/Stateless/`), under JIT and as the Native
   AOT binary (`scripts/test-npgsql-aot.sh`): an import of parents then children with
   `InsertMultiple`; a paged read and `UpdateMultiple` of every row; a stale update between two
-  sessions; an `xmin` entity inserted and updated statelessly; a tenant-scoped import; a stateless
+  sessions; an `xmin` entity inserted and updated statelessly; an entity with a null converted counter
+  or a nullable converted `xmin` inserted and then updated, in the same session and in another; a
+  tenant-scoped import; a stateless
   session over a supplied connection and transaction; a rollback and re-read.
 - **Allocation tests** (`tests/Torpor.Allocations.Tests`, exact bytes, both target frameworks):
   `StatelessAllocationTests.ListAllocatesNoEntryPerRow`: `Query<Order>().List()` of N orders in a
@@ -1038,7 +1085,8 @@ This ADR lands after #87 (the internal messages of `LazyInitializationException`
    `WriteExecution<TWrites>`) and `IWriteTarget.BeforeSend`, with no behaviour change, proved by the
    existing flush tests and write allocation tests. **Implemented**; the benchmarks
    (`*InsertMany*`, `*UpdateMany*`, `*LoadModifyFlush*`) are the coordinator's to run.
-2. **The session and its single writes.** (Not implemented.) `IStatelessSession`, `StatelessSession`,
+2. **The session and its single writes.** **Implemented** (see *Built in slice 2* in Decision 4).
+   `IStatelessSession`, `StatelessSession`,
    `SessionFactory.OpenStatelessSession` (three overloads) and `SessionBuilder.OpenStatelessSession`;
    `StatelessWrites` over `EntityWriter`; `Insert`, `Update` (`EntityStatements.FullUpdate`),
    `Delete`; transactions with the three-valued
