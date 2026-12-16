@@ -321,22 +321,110 @@ public sealed class StatelessFailureTests
 
     [Test]
     [MatrixDataSource]
-    public async Task AWriteThatAppliedButCouldNotBeAcceptedCannotBeTrustedEither(
+    public async Task AVersionConverterThatFailsBeforeTheSendSendsNothingAndLeavesTheTransactionCommittable(
         [Matrix(Place.Outside, Place.OwnTransaction, Place.Supplied)] Place place,
-        [Matrix(SessionApi.Sync, SessionApi.Async)] SessionApi api
+        [Matrix(SessionApi.Sync, SessionApi.Async)] SessionApi api,
+        [Matrix(VersionCase.Seed, VersionCase.NextCounter)] VersionCase failing
     )
     {
-        var world = new StatelessWorld(failsToAccept: true);
+        var world = new StatelessWorld(failsVersions: true);
         await using var scene = await Scene.Open(world, place, api);
-        var crate = new Crate(1, "title") { Version = 5 };
+        var subject = Subject.Of(world, failing);
 
         await Assert
-            .That(async () => await scene.Session.Update(api, crate))
-            .Throws<FormatException>()
-            .WithMessageContaining("accept");
+            .That(async () => await subject.Run(scene.Session, api))
+            .ThrowsExactly<FormatException>()
+            .WithMessageContaining(StepOf(failing).ToString());
+
+        await Assert.That(world.Texts).IsEmpty();
+        await Assert.That(subject.Version).IsEqualTo(subject.Before);
+        await Assert.That(scene.Session.State).IsEqualTo(SessionState.Open);
+        await scene.AssertCommittable(api);
+    }
+
+    [Test]
+    [MatrixDataSource]
+    public async Task AReturnedVersionTheConverterRejectsFailsTheCallAfterTheSend(
+        [Matrix(Place.Outside, Place.OwnTransaction, Place.Supplied)] Place place,
+        [Matrix(SessionApi.Sync, SessionApi.Async)] SessionApi api,
+        [Matrix(VersionCase.ReturnedOfInsert, VersionCase.ReturnedOfUpdate)] VersionCase failing
+    )
+    {
+        var world = new StatelessWorld(failsVersions: true);
+        await using var scene = await Scene.Open(world, place, api);
+        var subject = Subject.Of(world, failing);
+
+        // Outside a transaction the statement committed, so the failure is wrapped as the stateful
+        // session wraps it (ADR-0030, Decision 5); inside one it is the converter's own.
+        if (place == Place.Outside)
+        {
+            var failure = await Assert
+                .That(async () => await subject.Run(scene.Session, api))
+                .ThrowsExactly<InvalidOperationException>();
+
+            await Assert.That(failure!.InnerException).IsTypeOf<FormatException>();
+        }
+        else
+        {
+            await Assert
+                .That(async () => await subject.Run(scene.Session, api))
+                .ThrowsExactly<FormatException>();
+        }
 
         await Assert.That(world.Texts).Count().IsEqualTo(1);
+        await Assert.That(subject.Version).IsEqualTo(subject.Before);
         await scene.AssertSettled(Unknown(place), api);
+    }
+
+    [Test]
+    [MatrixDataSource]
+    public async Task AWriteThatAppliedButCouldNotBeAcceptedCannotBeTrustedEither(
+        [Matrix(Place.Outside, Place.OwnTransaction, Place.Supplied)] Place place,
+        [Matrix(SessionApi.Sync, SessionApi.Async)] SessionApi api,
+        [Matrix(
+            VersionCase.AcceptSeed,
+            VersionCase.AcceptAdvance,
+            VersionCase.AcceptGeneratedOfInsert,
+            VersionCase.AcceptGeneratedOfUpdate
+        )]
+            VersionCase failing
+    )
+    {
+        var world = new StatelessWorld(failsVersions: true);
+        await using var scene = await Scene.Open(world, place, api);
+        var subject = Subject.Of(world, failing);
+
+        // The stateful session's rule (Session.AcceptWrites): the cause is wrapped, and the message
+        // says whether the write is committed or inside the active transaction.
+        var failure = await Assert
+            .That(async () => await subject.Run(scene.Session, api))
+            .ThrowsExactly<InvalidOperationException>();
+
+        await Assert.That(failure!.InnerException).IsTypeOf<FormatException>();
+        await Assert.That(failure.InnerException!.Message).Contains(StepOf(failing).ToString());
+        await Assert
+            .That(failure.Message)
+            .Contains(place == Place.Outside ? "committed" : "inside the active transaction");
+        await Assert.That(world.Texts).Count().IsEqualTo(1);
+        await scene.AssertSettled(Unknown(place), api);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AnOutOfMemoryWhileAcceptingIsNotWrappedAndTheSessionIsStillSettled(
+        SessionApi api
+    )
+    {
+        var world = new StatelessWorld(failsVersions: true);
+        await using var scene = await Scene.Open(world, Place.Outside, api);
+        var subject = Subject.Of(world, VersionCase.AcceptAdvance, outOfMemory: true);
+
+        await Assert
+            .That(async () => await subject.Run(scene.Session, api))
+            .ThrowsExactly<OutOfMemoryException>();
+
+        await Assert.That(scene.Session.State).IsEqualTo(SessionState.Faulted);
     }
 
     [Test]
@@ -568,7 +656,100 @@ public sealed class StatelessFailureTests
         Delete,
     }
 
+    /// <summary>A write of a versioned entity and the step of it whose converter throws.</summary>
+    public enum VersionCase
+    {
+        Seed,
+        NextCounter,
+        ReturnedOfInsert,
+        ReturnedOfUpdate,
+        AcceptSeed,
+        AcceptAdvance,
+        AcceptGeneratedOfInsert,
+        AcceptGeneratedOfUpdate,
+    }
+
     private readonly record struct Settled(SessionState State, bool RollbackOnly);
+
+    /// <summary>
+    /// The entity and the write of a <see cref="VersionCase"/>, with the step armed to throw: a
+    /// <see cref="Crate"/> (counter) or a <see cref="Tote"/> (generated), whose statement returns a
+    /// version when it has to.
+    /// </summary>
+    private sealed class Subject
+    {
+        private readonly object _entity;
+        private readonly Write _write;
+
+        private Subject(object entity, Write write)
+        {
+            _entity = entity;
+            _write = write;
+            Before = Version;
+        }
+
+        public object Before { get; }
+
+        public object Version =>
+            _entity switch
+            {
+                Crate crate => crate.Version,
+                Tote tote => tote.RowVersion,
+                _ => throw new InvalidOperationException("Unknown entity."),
+            };
+
+        public static Subject Of(
+            StatelessWorld world,
+            VersionCase failing,
+            bool outOfMemory = false
+        )
+        {
+            VersionFailures.Arm(StepOf(failing), outOfMemory);
+
+            var generated =
+                StepOf(failing) is VersionStep.ReturnedVersion or VersionStep.AcceptGenerated;
+
+            if (generated)
+            {
+                world.Driver.Returned.Add(100u);
+            }
+
+            var write = failing
+                is VersionCase.Seed
+                    or VersionCase.AcceptSeed
+                    or VersionCase.ReturnedOfInsert
+                    or VersionCase.AcceptGeneratedOfInsert
+                ? Write.Insert
+                : Write.Update;
+
+            return new Subject(
+                generated
+                    ? new Tote(2, "name") { RowVersion = 7 }
+                    : new Crate(1, "title") { Version = 5 },
+                write
+            );
+        }
+
+        public ValueTask Run(IStatelessSession session, SessionApi api) =>
+            _entity switch
+            {
+                Crate crate => StatelessFailureTests.Run(session, api, _write, crate),
+                Tote tote => StatelessFailureTests.Run(session, api, _write, tote),
+                _ => throw new InvalidOperationException("Unknown entity."),
+            };
+    }
+
+    private static VersionStep StepOf(VersionCase failing) =>
+        failing switch
+        {
+            VersionCase.Seed => VersionStep.Seed,
+            VersionCase.NextCounter => VersionStep.NextCounter,
+            VersionCase.ReturnedOfInsert or VersionCase.ReturnedOfUpdate =>
+                VersionStep.ReturnedVersion,
+            VersionCase.AcceptSeed => VersionStep.AcceptInserted,
+            VersionCase.AcceptAdvance => VersionStep.Advance,
+            _ => VersionStep.AcceptGenerated,
+        };
 
     /// <summary>A stateless session in one of the three places a failure can happen in.</summary>
     private sealed class Scene : IAsyncDisposable

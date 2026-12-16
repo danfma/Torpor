@@ -106,6 +106,72 @@ public abstract class StatelessWriteScenarios(ScenarioDatabase database)
         await Assert.That(session.State).IsEqualTo(SessionState.Open);
     }
 
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ANullConvertedCounterIsSeededByTheInsertAndEveryLaterUpdateChecksIt(
+        SessionApi api
+    )
+    {
+        var note = new RevisionNote(Guid.NewGuid(), "draft");
+
+        await using (var session = Factory().OpenStatelessSession())
+        {
+            await Write(session, api, StatelessKind.Insert, note);
+
+            await Assert.That(note.Revision).IsEqualTo(new Revision(1));
+            await Assert.That(await RevisionAsync(note.Id)).IsEqualTo(1L);
+
+            note.Edit("edited");
+            await Write(session, api, StatelessKind.Update, note);
+
+            await Assert.That(note.Revision).IsEqualTo(new Revision(2));
+        }
+
+        // Another session takes the instance as it is: the counter it carries is the row's.
+        note.Edit("edited again");
+
+        await using (var other = Factory().OpenStatelessSession())
+        {
+            await Write(other, api, StatelessKind.Update, note);
+        }
+
+        await Assert.That(note.Revision).IsEqualTo(new Revision(3));
+        await Assert.That(await RevisionAsync(note.Id)).IsEqualTo(3L);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task ANullableConvertedXminIsStoredByTheInsertAndCheckedByTheUpdate(SessionApi api)
+    {
+        var note = new StampedNote(Guid.NewGuid(), "first");
+
+        await using (var session = Factory().OpenStatelessSession())
+        {
+            await Write(session, api, StatelessKind.Insert, note);
+
+            await Assert.That(note.Version).IsNotNull();
+            await Assert
+                .That(note.Version!.Value)
+                .IsEqualTo(new RowVersion(await StampedXminAsync(note.Id)));
+        }
+
+        var inserted = note.Version;
+
+        note.Edit("second");
+
+        await using (var other = Factory().OpenStatelessSession())
+        {
+            await Write(other, api, StatelessKind.Update, note);
+        }
+
+        await Assert.That(note.Version).IsNotEqualTo(inserted);
+        await Assert
+            .That(note.Version!.Value)
+            .IsEqualTo(new RowVersion(await StampedXminAsync(note.Id)));
+    }
+
     private enum StatelessKind
     {
         Insert,
@@ -155,12 +221,36 @@ public abstract class StatelessWriteScenarios(ScenarioDatabase database)
         {
             catalog.Add<BoardPersistence, Board, Guid, BoardSnapshot>();
             catalog.Add<CardPersistence, Card, Guid, CardSnapshot>();
+            catalog.Add<StampedNotePersistence, StampedNote, Guid, StampedNoteSnapshot>();
+            catalog.Add<RevisionNotePersistence, RevisionNote, Guid, RevisionNoteSnapshot>();
         });
 
     private async Task<uint> XminAsync(Guid id)
     {
         await using var command = database.DataSource.CreateCommand(
             "SELECT xmin::text::bigint FROM boards WHERE id = $1"
+        );
+
+        command.Parameters.Add(new NpgsqlParameter { Value = id });
+
+        return (uint)(long)(await command.ExecuteScalarAsync())!;
+    }
+
+    private async Task<long> RevisionAsync(Guid id)
+    {
+        await using var command = database.DataSource.CreateCommand(
+            "SELECT revision FROM revision_notes WHERE id = $1"
+        );
+
+        command.Parameters.Add(new NpgsqlParameter { Value = id });
+
+        return (long)(await command.ExecuteScalarAsync())!;
+    }
+
+    private async Task<uint> StampedXminAsync(Guid id)
+    {
+        await using var command = database.DataSource.CreateCommand(
+            "SELECT xmin::text::bigint FROM stamped_notes WHERE id = $1"
         );
 
         command.Parameters.Add(new NpgsqlParameter { Value = id });

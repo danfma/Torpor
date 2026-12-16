@@ -30,7 +30,7 @@ internal sealed class StatelessWorld
 
     private readonly bool _tenanted;
 
-    public StatelessWorld(bool tenanted = false, bool failsToAccept = false)
+    public StatelessWorld(bool tenanted = false, bool failsVersions = false)
     {
         _tenanted = tenanted;
         Driver = new ScriptedDriver { AffectedFor = Affect };
@@ -41,7 +41,7 @@ internal sealed class StatelessWorld
                 WriteBatching = WriteBatching.None,
             },
             tenanted ? RegisterTenanted
-                : failsToAccept ? RegisterFailingToAccept
+                : failsVersions ? RegisterFailingVersions
                 : RegisterGlobal
         );
     }
@@ -94,16 +94,23 @@ internal sealed class StatelessWorld
             int,
             CrateSnapshot
         >();
+        catalog.Add<TotePersistence, Tote, int, ToteSnapshot>();
         RegisterTheRest(catalog);
     }
 
-    private static void RegisterFailingToAccept(MappingCatalog catalog)
+    private static void RegisterFailingVersions(MappingCatalog catalog)
     {
         catalog.Add<
-            AcceptFailingPersistence<CratePersistence, Crate, int, CrateSnapshot>,
+            VersionFailingPersistence<CratePersistence, Crate, int, CrateSnapshot>,
             Crate,
             int,
             CrateSnapshot
+        >();
+        catalog.Add<
+            VersionFailingPersistence<TotePersistence, Tote, int, ToteSnapshot>,
+            Tote,
+            int,
+            ToteSnapshot
         >();
         RegisterTheRest(catalog);
     }
@@ -112,7 +119,6 @@ internal sealed class StatelessWorld
     {
         catalog.Add<SlatPersistence, Slat, int, SlatSnapshot>();
         catalog.Add<DepotPersistence, Depot, int, DepotSnapshot>();
-        catalog.Add<TotePersistence, Tote, int, ToteSnapshot>();
         catalog.Add<MarkerPersistence, Marker, int, MarkerSnapshot>();
         catalog.Add<DockPersistence, Dock, int, DockSnapshot>();
         catalog.Add<CargoPersistence, Cargo, int, CargoSnapshot>();
