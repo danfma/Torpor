@@ -90,7 +90,7 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
             var replaced = items[index];
 
             items[index] = value;
-            ForgetUnwritten(replaced);
+            ForgetUnwritten(items, replaced);
             _modified = true;
         }
     }
@@ -144,7 +144,7 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
 
         if (removed)
         {
-            Removed(item);
+            Removed(_items!, item);
         }
 
         return removed;
@@ -157,7 +157,7 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
         var item = items[index];
 
         items.RemoveAt(index);
-        Removed(item);
+        Removed(items, item);
     }
 
     /// <inheritdoc />
@@ -178,7 +178,7 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
             var item = items[index];
 
             items.RemoveAt(index);
-            Removed(item);
+            Removed(items, item);
         }
     }
 
@@ -272,26 +272,34 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
 
     /// <summary>
     /// Records the removal of a member: a change of the membership, unless the member was
-    /// unwritten, which no row holds; it leaves the baseline, so adding it again is a change.
+    /// unwritten, which no row holds; it leaves the baseline once the bag no longer holds it, so
+    /// adding it again is a change.
     /// </summary>
-    private void Removed(T item)
+    private void Removed(IList<T> items, T item)
     {
-        if (!ForgetUnwritten(item))
+        if (!ForgetUnwritten(items, item))
         {
             _modified = true;
         }
     }
 
-    /// <summary>Takes an unwritten member out of the snapshot, for a bag that no longer holds it.</summary>
+    /// <summary>
+    /// Takes an unwritten member out of the snapshot when <paramref name="items"/> no longer holds
+    /// it. While another occurrence of the instance stays, it stays unwritten: its position changed,
+    /// not its state.
+    /// </summary>
     /// <returns><see langword="true"/> if the member was unwritten.</returns>
-    private bool ForgetUnwritten(T item)
+    private bool ForgetUnwritten(IList<T> items, T item)
     {
         if (!IsUnwritten(item))
         {
             return false;
         }
 
-        _snapshot = Without(_snapshot!, item);
+        if (!ContainsInstance(items, item))
+        {
+            _snapshot = Without(_snapshot!, item);
+        }
 
         return true;
     }
@@ -591,26 +599,20 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
         return false;
     }
 
-    /// <summary>A copy of <paramref name="items"/> without one occurrence of <paramref name="removed"/>, which it holds.</summary>
+    /// <summary>A copy of <paramref name="items"/> without any occurrence of <paramref name="removed"/>, which it holds.</summary>
     private static T[] Without(T[] items, T removed)
     {
-        var copy = new T[items.Length - 1];
-        var kept = 0;
-        var found = false;
+        var kept = new List<T>(items.Length);
 
         foreach (var item in items)
         {
-            if (!found && ReferenceEquals(item, removed))
+            if (!ReferenceEquals(item, removed))
             {
-                found = true;
-
-                continue;
+                kept.Add(item);
             }
-
-            copy[kept++] = item;
         }
 
-        return copy;
+        return kept.ToArray();
     }
 
     private static bool ContainsInstance(IList<T> items, T candidate)

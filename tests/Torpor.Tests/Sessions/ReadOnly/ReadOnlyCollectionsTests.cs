@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Torpor.Sessions;
@@ -303,6 +304,238 @@ public sealed class ReadOnlyCollectionsTests
 
         await Assert.That(world.WritesTo("INSERT", "leaves")).Count().IsEqualTo(1);
         await Assert.That(world.Binder.Calls).Contains("Add<Int32>(20)");
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync, BagState.Unloaded)]
+    [Arguments(SessionApi.Async, BagState.Unloaded)]
+    [Arguments(SessionApi.Sync, BagState.Loaded)]
+    [Arguments(SessionApi.Async, BagState.Loaded)]
+    public async Task AnUnwrittenMemberSetOverItselfByIndexStaysUnwritten(
+        SessionApi api,
+        BagState bag
+    )
+    {
+        var world = new ReadOnlyWorld().WithFolio(1, "one").WithLeaf(10, 1);
+        await using var session = world.Factory.OpenSession();
+        var unwritten = new Leaf(20, "added while read-only");
+        var folio = await PromotedFolioHolding(session, world, api, bag, unwritten);
+        var leaves = (IList<Leaf>)folio.Leaves;
+        var index = leaves.IndexOf(unwritten);
+
+        leaves[index] = leaves[index];
+        folio.Add(new Leaf(21, "added once writable"));
+        await session.Flush(api);
+
+        await Assert.That(world.WritesTo("INSERT", "leaves")).Count().IsEqualTo(1);
+        await Assert.That(world.Binder.Calls).Contains("Add<Int32>(21)");
+        await Assert.That(world.Binder.Calls).DoesNotContain("Add<Int32>(20)");
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync, BagState.Unloaded)]
+    [Arguments(SessionApi.Async, BagState.Unloaded)]
+    [Arguments(SessionApi.Sync, BagState.Loaded)]
+    [Arguments(SessionApi.Async, BagState.Loaded)]
+    public async Task AnUnwrittenMemberReplacedWhileItSitsAtAnotherIndexStaysUnwritten(
+        SessionApi api,
+        BagState bag
+    )
+    {
+        var world = new ReadOnlyWorld().WithFolio(1, "one").WithLeaf(10, 1);
+        await using var session = world.Factory.OpenSession();
+        var unwritten = new Leaf(20, "added while read-only");
+        var folio = await PromotedFolioHolding(session, world, api, bag, unwritten);
+        var leaves = (IList<Leaf>)folio.Leaves;
+
+        await session.Initialize(api, folio.Leaves);
+        folio.Add(unwritten);
+        leaves[leaves.IndexOf(unwritten)] = PlacedIn(folio, 21);
+        await session.Flush(api);
+
+        await Assert.That(leaves.Count(leaf => ReferenceEquals(leaf, unwritten))).IsEqualTo(1);
+        await Assert.That(world.WritesTo("INSERT", "leaves")).Count().IsEqualTo(1);
+        await Assert.That(world.Binder.Calls).Contains("Add<Int32>(21)");
+        await Assert.That(world.Binder.Calls).DoesNotContain("Add<Int32>(20)");
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync, BagState.Unloaded)]
+    [Arguments(SessionApi.Async, BagState.Unloaded)]
+    [Arguments(SessionApi.Sync, BagState.Loaded)]
+    [Arguments(SessionApi.Async, BagState.Loaded)]
+    public async Task AnUnwrittenMemberReplacedByIndexLeavesTheBaselineAndIsWrittenWhenAddedAgain(
+        SessionApi api,
+        BagState bag
+    )
+    {
+        var world = new ReadOnlyWorld().WithFolio(1, "one").WithLeaf(10, 1);
+        await using var session = world.Factory.OpenSession();
+        var unwritten = new Leaf(20, "added while read-only");
+        var folio = await PromotedFolioHolding(session, world, api, bag, unwritten);
+        var leaves = (IList<Leaf>)folio.Leaves;
+
+        leaves[leaves.IndexOf(unwritten)] = PlacedIn(folio, 21);
+        await session.Flush(api);
+
+        await Assert.That(world.WritesTo("INSERT", "leaves")).Count().IsEqualTo(1);
+        await Assert.That(world.Binder.Calls).DoesNotContain("Add<Int32>(20)");
+
+        // It has no row, so it left the baseline: added again it is a change of its own.
+        folio.Add(unwritten);
+        await session.Flush(api);
+
+        await Assert.That(world.WritesTo("INSERT", "leaves")).Count().IsEqualTo(2);
+        await Assert.That(world.Binder.Calls).Contains("Add<Int32>(20)");
+    }
+
+    /// <summary>How a test takes one occurrence of an instance out of its bag.</summary>
+    public enum Removal
+    {
+        /// <summary><c>Remove(item)</c>.</summary>
+        Remove,
+
+        /// <summary><c>RemoveAt(index)</c>.</summary>
+        RemoveAt,
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync, BagState.Unloaded, Removal.Remove)]
+    [Arguments(SessionApi.Async, BagState.Unloaded, Removal.Remove)]
+    [Arguments(SessionApi.Sync, BagState.Loaded, Removal.Remove)]
+    [Arguments(SessionApi.Async, BagState.Loaded, Removal.Remove)]
+    [Arguments(SessionApi.Sync, BagState.Unloaded, Removal.RemoveAt)]
+    [Arguments(SessionApi.Async, BagState.Unloaded, Removal.RemoveAt)]
+    [Arguments(SessionApi.Sync, BagState.Loaded, Removal.RemoveAt)]
+    [Arguments(SessionApi.Async, BagState.Loaded, Removal.RemoveAt)]
+    public async Task AnUnwrittenMemberRemovedWhileItSitsAtAnotherIndexStaysUnwritten(
+        SessionApi api,
+        BagState bag,
+        Removal removal
+    )
+    {
+        var world = new ReadOnlyWorld().WithFolio(1, "one").WithLeaf(10, 1);
+        await using var session = world.Factory.OpenSession();
+        var unwritten = new Leaf(20, "added while read-only");
+        var folio = await PromotedFolioHolding(session, world, api, bag, unwritten);
+        var leaves = (IList<Leaf>)folio.Leaves;
+
+        await session.Initialize(api, folio.Leaves);
+        folio.Add(unwritten);
+
+        if (removal == Removal.Remove)
+        {
+            leaves.Remove(unwritten);
+        }
+        else
+        {
+            leaves.RemoveAt(leaves.IndexOf(unwritten));
+        }
+
+        folio.Add(new Leaf(21, "added once writable"));
+        await session.Flush(api);
+
+        await Assert.That(leaves.Count(leaf => ReferenceEquals(leaf, unwritten))).IsEqualTo(1);
+        await Assert.That(world.WritesTo("INSERT", "leaves")).Count().IsEqualTo(1);
+        await Assert.That(world.Binder.Calls).Contains("Add<Int32>(21)");
+        await Assert.That(world.Binder.Calls).DoesNotContain("Add<Int32>(20)");
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync, BagState.Unloaded)]
+    [Arguments(SessionApi.Async, BagState.Unloaded)]
+    [Arguments(SessionApi.Sync, BagState.Loaded)]
+    [Arguments(SessionApi.Async, BagState.Loaded)]
+    public async Task ClearingABagThatHoldsAnUnwrittenMemberWritesNothingForIt(
+        SessionApi api,
+        BagState bag
+    )
+    {
+        var world = new ReadOnlyWorld().WithFolio(1, "one").WithLeaf(10, 1);
+        await using var session = world.Factory.OpenSession();
+        var unwritten = new Leaf(20, "added while read-only");
+        var folio = await PromotedFolioHolding(session, world, api, bag, unwritten);
+
+        ((IList<Leaf>)folio.Leaves).Clear();
+        await session.Flush(api);
+
+        // The loaded member is an orphan whose row goes; the unwritten one has none.
+        await Assert.That(world.WritesTo("DELETE", "leaves")).Count().IsEqualTo(1);
+        await Assert.That(world.WritesTo("INSERT", "leaves")).IsEmpty();
+        await Assert.That(world.WritesTo("UPDATE", "folios")).Count().IsEqualTo(1);
+
+        // Added again, it is a change of its own.
+        folio.Add(unwritten);
+        await session.Flush(api);
+
+        await Assert.That(world.WritesTo("INSERT", "leaves")).Count().IsEqualTo(1);
+        await Assert.That(world.Binder.Calls).Contains("Add<Int32>(20)");
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync, BagState.Unloaded)]
+    [Arguments(SessionApi.Async, BagState.Unloaded)]
+    [Arguments(SessionApi.Sync, BagState.Loaded)]
+    [Arguments(SessionApi.Async, BagState.Loaded)]
+    public async Task ClearingABagThatHoldsAnUnwrittenMemberTwiceChangesNothingToWrite(
+        SessionApi api,
+        BagState bag
+    )
+    {
+        var world = new ReadOnlyWorld().WithFolio(1, "one");
+        await using var session = world.Factory.OpenSession();
+        var unwritten = new Leaf(20, "added while read-only");
+        var folio = await PromotedFolioHolding(session, world, api, bag, unwritten, unwritten);
+
+        ((IList<Leaf>)folio.Leaves).Clear();
+
+        await Assert.That(session.IsDirty()).IsFalse();
+
+        await session.Flush(api);
+
+        await Assert.That(world.Writes).IsEmpty();
+
+        // Neither occurrence is left in the baseline: added again, the member is written.
+        folio.Add(unwritten);
+        await session.Flush(api);
+
+        await Assert.That(world.WritesTo("INSERT", "leaves")).Count().IsEqualTo(1);
+    }
+
+    private static Leaf PlacedIn(Folio folio, int id)
+    {
+        var leaf = new Leaf(id, "added once writable");
+
+        leaf.PlaceIn(folio);
+
+        return leaf;
+    }
+
+    /// <summary>
+    /// Reads folio 1 read-only, adds <paramref name="unwritten"/> to its bag, promotes the folio and
+    /// flushes: the members are part of the baseline although no row holds them.
+    /// </summary>
+    private static async ValueTask<Folio> PromotedFolioHolding(
+        ISession session,
+        ReadOnlyWorld world,
+        SessionApi api,
+        BagState bag,
+        params Leaf[] unwritten
+    )
+    {
+        var folio = await ReadOnlyFolio(session, api, bag);
+
+        foreach (var leaf in unwritten)
+        {
+            folio.Add(leaf);
+        }
+
+        session.SetReadOnly(folio, false);
+        await session.Flush(api);
+
+        await Assert.That(world.Writes).IsEmpty();
+
+        return folio;
     }
 
     /// <summary>Reads folio 1 read-only, its bag read or not as the test asks.</summary>
