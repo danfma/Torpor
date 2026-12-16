@@ -836,12 +836,6 @@ internal sealed class PersistenceEmitter
     }
 
     /// <summary>
-    /// Binds the current version for a predicate. A counter goes through its column binding; a
-    /// generated version (ADR-0016, Decision 3) is bound as <c>int4</c>, the bits of its <c>uint</c>,
-    /// because PostgreSQL compares <c>xid = int4</c> and the predicate stays free of a driver's type
-    /// name (ADR-0030, Decision 2 keeps it so).
-    /// </summary>
-    /// <summary>
     /// Binds a non-null counter version's next value (<c>old + 1</c>), pre-validating with
     /// <c>FromProvider</c> when converted so a failing converter rejects the statement before execution.
     /// </summary>
@@ -863,6 +857,12 @@ internal sealed class PersistenceEmitter
         _code.Line($"{version.Map.BindValue(next)};");
     }
 
+    /// <summary>
+    /// Binds the current version for a predicate. A counter goes through its column binding; a
+    /// generated version (ADR-0016, Decision 3) is bound as <c>int4</c>, the bits of its <c>uint</c>,
+    /// because PostgreSQL compares <c>xid = int4</c> and the predicate stays free of a driver's type
+    /// name (ADR-0030, Decision 2 keeps it so).
+    /// </summary>
     private void WriteCurrentVersion()
     {
         switch (_versionColumn)
