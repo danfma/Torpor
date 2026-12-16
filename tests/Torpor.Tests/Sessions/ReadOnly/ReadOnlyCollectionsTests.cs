@@ -502,6 +502,116 @@ public sealed class ReadOnlyCollectionsTests
         await Assert.That(world.WritesTo("INSERT", "leaves")).Count().IsEqualTo(1);
     }
 
+    [Test]
+    [Arguments(SessionApi.Sync, BagState.Unloaded)]
+    [Arguments(SessionApi.Async, BagState.Unloaded)]
+    [Arguments(SessionApi.Sync, BagState.Loaded)]
+    [Arguments(SessionApi.Async, BagState.Loaded)]
+    public async Task AnUnwrittenMemberTheApplicationAddsToTheSessionIsInsertedLinkedToItsOwner(
+        SessionApi api,
+        BagState bag
+    )
+    {
+        var world = new ReadOnlyWorld().WithFolio(1, "one").WithLeaf(10, 1);
+        await using var session = world.Factory.OpenSession();
+        var unwritten = new Leaf(20, "added while read-only");
+        var folio = await PromotedFolioHolding(session, world, api, bag, unwritten);
+
+        session.Add(unwritten);
+        await session.Flush(api);
+
+        // The key of the row comes from the member's own reference, set by Folio.Add.
+        await Assert.That(world.Writes).Count().IsEqualTo(1);
+        await Assert.That(world.WritesTo("INSERT", "leaves")).Count().IsEqualTo(1);
+        await Assert
+            .That(world.Binder.Calls.TakeLast(3))
+            .IsEquivalentTo([
+                "Add<Int32>(20)",
+                "Add<String>(added while read-only)",
+                "Add<Int32>(1)",
+            ]);
+
+        // The row exists and holds the owner's key now, so removing the member is a change of the
+        // membership the database holds: the owner's version and the orphan's row.
+        world.Writes.Clear();
+        ((IList<Leaf>)folio.Leaves).Remove(unwritten);
+        await session.Flush(api);
+
+        await Assert.That(world.WritesTo("UPDATE", "folios")).Count().IsEqualTo(1);
+        await Assert.That(world.WritesTo("DELETE", "leaves")).Count().IsEqualTo(1);
+        await Assert.That(world.Binder.Calls[^1]).IsEqualTo("Add<Int32>(20)");
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync, BagState.Unloaded)]
+    [Arguments(SessionApi.Async, BagState.Unloaded)]
+    [Arguments(SessionApi.Sync, BagState.Loaded)]
+    [Arguments(SessionApi.Async, BagState.Loaded)]
+    public async Task AnUnwrittenMemberTheApplicationAddsToTheSessionOfAnOwnerWithoutVersionOrOrphanDeletes(
+        SessionApi api,
+        BagState bag
+    )
+    {
+        var world = new ReadOnlyWorld().WithCrate(1, "one").WithParcel(10, 1);
+        await using var session = world.Factory.OpenSession();
+
+        session.DefaultReadOnly = true;
+
+        var crate = (await session.Get<Crate, int>(api, 1))!;
+
+        if (bag == BagState.Loaded)
+        {
+            await session.Initialize(api, crate.Parcels);
+        }
+
+        var unwritten = new Parcel(20, "added while read-only");
+
+        crate.Add(unwritten);
+        session.SetReadOnly(crate, false);
+        await session.Flush(api);
+
+        await Assert.That(world.Writes).IsEmpty();
+
+        session.Add(unwritten);
+        await session.Flush(api);
+
+        await Assert.That(world.Writes).Count().IsEqualTo(1);
+        await Assert.That(world.WritesTo("INSERT", "parcels")).Count().IsEqualTo(1);
+
+        // Neither a version to bump nor an orphan to delete: the row stays, as an ordinary member's.
+        world.Writes.Clear();
+        ((IList<Parcel>)crate.Parcels).Remove(unwritten);
+        await session.Flush(api);
+
+        await Assert.That(world.Writes).IsEmpty();
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync, BagState.Unloaded)]
+    [Arguments(SessionApi.Async, BagState.Unloaded)]
+    [Arguments(SessionApi.Sync, BagState.Loaded)]
+    [Arguments(SessionApi.Async, BagState.Loaded)]
+    public async Task AnUnwrittenMemberAddedToTheSessionAndRemovedBeforeTheFlushIsNeverInserted(
+        SessionApi api,
+        BagState bag
+    )
+    {
+        var world = new ReadOnlyWorld().WithFolio(1, "one").WithLeaf(10, 1);
+        await using var session = world.Factory.OpenSession();
+        var unwritten = new Leaf(20, "added while read-only");
+        var folio = await PromotedFolioHolding(session, world, api, bag, unwritten);
+
+        session.Add(unwritten);
+        ((IList<Leaf>)folio.Leaves).Remove(unwritten);
+        await session.Flush(api);
+
+        // The baseline holds the member, so removing it from a collection that deletes its orphans
+        // forgets its pending insert, and the collection changed, so the owner's version is bumped.
+        await Assert.That(world.WritesTo("INSERT", "leaves")).IsEmpty();
+        await Assert.That(world.WritesTo("DELETE", "leaves")).IsEmpty();
+        await Assert.That(world.WritesTo("UPDATE", "folios")).Count().IsEqualTo(1);
+    }
+
     private static Leaf PlacedIn(Folio folio, int id)
     {
         var leaf = new Leaf(id, "added once writable");

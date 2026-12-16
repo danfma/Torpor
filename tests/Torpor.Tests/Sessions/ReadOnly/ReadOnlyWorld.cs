@@ -25,6 +25,8 @@ internal sealed class ReadOnlyWorld
     private readonly SortedDictionary<int, string> _binders = [];
     private readonly SortedDictionary<int, NoticeRow> _notices = [];
     private readonly SortedDictionary<int, TagRow> _tags = [];
+    private readonly SortedDictionary<int, string> _crates = [];
+    private readonly SortedDictionary<int, ParcelRow> _parcels = [];
 
     public ReadOnlyWorld()
     {
@@ -45,6 +47,8 @@ internal sealed class ReadOnlyWorld
                 >();
                 catalog.Add<LeafPersistence, Leaf, int, LeafSnapshot>();
                 catalog.Add<BinderPersistence, Binder, int, BinderSnapshot>();
+                catalog.Add<CratePersistence, Crate, int, CrateSnapshot>();
+                catalog.Add<ParcelPersistence, Parcel, int, ParcelSnapshot>();
                 catalog.Add<
                     CountingPersistence<NoticePersistence, Notice, int, NoticeSnapshot>,
                     Notice,
@@ -91,6 +95,22 @@ internal sealed class ReadOnlyWorld
     public ReadOnlyWorld WithBinder(int id, string name)
     {
         _binders[id] = name;
+
+        return this;
+    }
+
+    /// <summary>Puts a crate row in.</summary>
+    public ReadOnlyWorld WithCrate(int id, string label)
+    {
+        _crates[id] = label;
+
+        return this;
+    }
+
+    /// <summary>Puts a parcel row of a crate in.</summary>
+    public ReadOnlyWorld WithParcel(int id, int crate, string label = "parcel")
+    {
+        _parcels[id] = new ParcelRow(crate, label);
 
         return this;
     }
@@ -178,6 +198,18 @@ internal sealed class ReadOnlyWorld
         if (text.Contains("\"binders\"", StringComparison.Ordinal))
         {
             return BindersOf(BoundKeys(text, "id"));
+        }
+
+        if (text.Contains("\"parcels\"", StringComparison.Ordinal))
+        {
+            return text.Contains("\"crate_id\" =", StringComparison.Ordinal)
+                ? ParcelsOf(BoundKeys(text, "crate_id"), static (_, row) => row.Crate)
+                : ParcelsOf(BoundKeys(text, "id"), static (id, _) => id);
+        }
+
+        if (text.Contains("\"crates\"", StringComparison.Ordinal))
+        {
+            return CratesOf(BoundKeys(text, "id"));
         }
 
         return FoliosOf(
@@ -299,6 +331,43 @@ internal sealed class ReadOnlyWorld
         return table.CreateDataReader();
     }
 
+    private DataTableReader CratesOf(int[] keys)
+    {
+        var table = new DataTable();
+
+        table.Columns.Add("id", typeof(int));
+        table.Columns.Add("label", typeof(string));
+
+        foreach (var (id, label) in _crates)
+        {
+            if (keys.Contains(id))
+            {
+                table.Rows.Add(id, label);
+            }
+        }
+
+        return table.CreateDataReader();
+    }
+
+    private DataTableReader ParcelsOf(int[] keys, Func<int, ParcelRow, int> keyOf)
+    {
+        var table = new DataTable();
+
+        table.Columns.Add("id", typeof(int));
+        table.Columns.Add("label", typeof(string));
+        table.Columns.Add("crate_id", typeof(int));
+
+        foreach (var (id, row) in _parcels)
+        {
+            if (keys.Contains(keyOf(id, row)))
+            {
+                table.Rows.Add(id, row.Label, row.Crate);
+            }
+        }
+
+        return table.CreateDataReader();
+    }
+
     private DataTableReader BindersOf(int[] keys)
     {
         var table = new DataTable();
@@ -356,4 +425,6 @@ internal sealed class ReadOnlyWorld
     private readonly record struct NoticeRow(string Text, int Version);
 
     private readonly record struct TagRow(int Notice, string Label);
+
+    private readonly record struct ParcelRow(int Crate, string Label);
 }
