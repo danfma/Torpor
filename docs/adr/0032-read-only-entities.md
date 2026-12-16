@@ -291,11 +291,18 @@ type changes.
 explicit read takes `ExplicitReadMode(the query's flag)`, an implicit one `ImplicitReadMode`, and
 `IEntityRowsSource.EntityRowsOf` takes no mode, since a native query resolves its own each time it
 runs. The rows it returns carry `ReadMode.NoPromotion`, a named mode (writable, promotes nothing),
-and `EntityRows.ReadingIn` replaces it. Nothing relies on `default(ReadMode)`. The mode could not be
-a required argument of `EntityRowsOf`: a query learns its flag (`SetReadOnly`) after `AddEntity`,
-so a required argument would only move the placeholder to the caller. A caller of the seam that
-skips `ReadingIn` reads writable and ignores `DefaultReadOnly`. One call never stages a type in two trackings, because its fetches read in its mode (Decision
-4) and no lazy load runs while it reads; the staging set refuses a second tracking as a broken
+and `EntityRows.ReadingIn` replaces it. Neither the source nor the tests pass `default` for a
+`ReadMode`.
+
+`SetReadOnly` comes before `AddEntity`, so the flag is known when the rows are made. The mode is
+not: without an explicit flag it is the session's `DefaultReadOnly` as it is when the query runs,
+not when `AddEntity` is called. For that reason the mode cannot be a required argument of
+`EntityRowsOf`: it would only move the placeholder to the caller. A caller of the seam that skips
+`ReadingIn` reads writable and ignores `DefaultReadOnly`; the interface says so. ADR-0033
+(Decision 5) replaces this seam with `EntityQueryOf`, so the placeholder is temporary.
+
+One call never stages a type in two trackings, because its fetches read in its mode (Decision 4)
+and no lazy load runs while it reads; the staging set refuses a second tracking as a broken
 invariant.
 
 **Untracked is not a tracker mode** (changed after review; an earlier draft had a third value,
@@ -451,22 +458,38 @@ The cost is one integer read on an identity-map hit of a type that has read-only
 - `SetReadOnly(entity, true)` on a new entity is allowed: the flush inserts it, and it is read-only
   afterwards.
 - A member added to a collection while its owner was read-only, and not tracked, is not cascaded
-  to after a promotion: the promotion's baseline records it as unwritten, so while it stays
-  untracked a later flush neither inserts it nor counts it as a change of the owner, and removing
-  it changes nothing. A member added after the promotion is written as usual.
+  to after a promotion: the promotion records it as **unwritten**, so while it stays untracked a
+  later flush neither inserts it nor counts it as a change of the owner, and removing it changes
+  nothing. A member added after the promotion is written as usual.
+  - The bag stores the state. Its snapshot is the members the database is known to hold, then the
+    unwritten ones at its tail, and a count says how many. `Snapshot()` gives the first part, which
+    orphan detection reads, and nothing else knows the layout. A member the session no longer
+    tracks, for example an evicted one, is still a member with a row: only the tail is unwritten.
+    The count takes the place of a flag, so the bag keeps its size.
   - An unwritten member stays unwritten for as long as the bag holds its instance. Replacing it
     with itself by index, or replacing or removing one of two occurrences of it, does not make the
-    flush insert it. It leaves the baseline only when the last occurrence goes, and adding it again
-    is then a change that is written. Replacing a member with itself by index still marks the bag
-    modified, as for any member (NHibernate's indexer does the same).
-  - If the application calls `session.Add(member)` on an unwritten member, the flush inserts it
-    with the key its own reference to the owner holds, as for any member. From then on it is an
-    ordinary member of the baseline: removing it deletes its row with `DeleteOrphans` and bumps the
-    owner's version, which is right, because the row now exists. This is pinned, not changed. If the
-    application also removes the member from a `DeleteOrphans` collection before that flush, the
-    member is an orphan of the baseline and its pending insert is forgotten.
-  - An unloaded bag keeps a snapshot only to hold its unwritten members. A test flushes such a bag
-    twice, and `Accepted` asserts it in Debug builds.
+    flush insert it. It leaves the baseline when the last occurrence goes, and adding it again is
+    then a change that is written. Replacing a member with itself by index still marks the bag
+    modified, as for any member (NHibernate's indexer does the same). `Remove(item)` finds the
+    index of the first member equal to `item` and takes the instance at that index as the one that
+    left, since an entity may override `Equals`.
+  - What happens when the last occurrence goes depends on what the session did with the member. If
+    it is untracked, or tracked as new, no row holds it: nothing is written for the removal, and a
+    pending insert stands. So `session.Add(member)` and the removal give the same result in either
+    order: one insert, no change of the owner's version, no orphan delete. If a flush inserted it,
+    it joins the members the database holds: removing it is a change of the membership, and with
+    `DeleteOrphans` its row is deleted.
+  - If the application calls `session.Add(member)` on an unwritten member, the flush inserts it with
+    the key its own reference to the owner holds, as for any member. A flush that touches the bag
+    takes it out of the unwritten members, and out of the queue of an unloaded bag, so deleting it
+    or moving it to another owner is not undone by a load. When the bag loads and its rows hold the
+    member, it is no longer unwritten either.
+  - An unloaded bag keeps a snapshot only to hold its unwritten members, and a bag that keeps no
+    snapshot (no `DeleteOrphans`) holds only them. A test flushes an unloaded bag twice, and
+    `Accepted` asserts the layout in Debug builds.
+  - A member that stays unwritten when a flush does not touch the bag, and that the session wrote
+    and then evicted, is still taken as unwritten. Its removal then changes nothing to write. That
+    is the one case this design does not cover; the flush has no hook for a bag it does not visit.
 - `SetReadOnly` is refused (`InvalidOperationException`) for an entry a flush is writing, the
   version-only update the flush sends for the owner of a changed collection (ADR-0024) included.
   `SetReadOnly(entity, true)` drops the pending changes, and with them an owner's version-only
