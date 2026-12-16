@@ -738,25 +738,16 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
 
     public override void BindTenant(ParameterSink sink) => _ownership.Bind(sink);
 
-    public override void VerifyAffected(in PendingWrite write, int affected)
-    {
-        if (!write.Kind.ChecksRows())
-        {
-            return;
-        }
+    /// <summary>
+    /// Gets the binding and statements of this type's writes, composed from what the tracker holds.
+    /// Built where it is used, not kept in a field: the tracker's size is pinned by the allocation
+    /// tests, and a struct field would add padding.
+    /// </summary>
+    private EntityWriter<TEntity, TId, TSnapshot, TPersistence, TOwnership> Writer =>
+        new(_statements, _ownership);
 
-        if (affected < 0)
-        {
-            throw new InvalidOperationException(
-                $"The database provider did not report the rows affected by the write of {typeof(TEntity)}, so the write cannot be checked. A provider must report the affected rows of every update and delete (DatabaseProvider)."
-            );
-        }
-
-        if (affected == 0)
-        {
-            throw TorporTelemetry.Raised(StaleAt(write.Index), typeof(TEntity));
-        }
-    }
+    public override void VerifyAffected(in PendingWrite write, int affected) =>
+        Writer.VerifyAffected(write.Kind, affected, _entries.IdAt(write.Index));
 
     public override int TrackedCount => _entries.TrackedCount;
 
@@ -766,8 +757,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
 
     public override bool IsVersioned => _isVersioned;
 
-    public override bool ReturnsVersion(WriteKind kind) =>
-        _isVersionGenerated && kind != WriteKind.Delete;
+    public override bool ReturnsVersion(WriteKind kind) => Writer.ReturnsVersion(kind);
 
     public override void VerifyReturnedVersion(
         in PendingWrite write,
@@ -778,9 +768,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
     {
         if (!returned)
         {
-            throw new InvalidOperationException(
-                $"The write of {typeof(TEntity)} returned no generated version (affected rows: {affected}), so its entity cannot learn the new version. The database or the dialect must return it: a dialect must render the RETURNING list of the statement (ADR-0016)."
-            );
+            throw Writer.NoReturnedVersion(affected);
         }
 
         var versions = _returnedVersions;
@@ -910,7 +898,7 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
     }
 
     public override StaleObjectStateException StaleAt(int index) =>
-        new(typeof(TEntity), _entries.IdAt(index));
+        Writer.Stale(_entries.IdAt(index));
 
     public override object IdentifierAt(int index) => _entries.IdAt(index);
 
@@ -1739,37 +1727,29 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
     )
     {
         var entity = _entries.EntityAt(write.Index);
-        _ownership.Ensure(entity, TenantAssignment.Verify, TenantOperations.WriteBinding);
+        var writer = Writer;
+
+        writer.Ensure(entity, TenantAssignment.Verify, TenantOperations.WriteBinding);
+
         var sink = new ParameterSink(parameters, binder);
 
         switch (write.Kind)
         {
             case WriteKind.Insert:
-                BindInsert(write.Index, entity, parameters, binder);
-
-                return _statements.Insert;
+                return PrepareInsert(writer, write.Index, entity, parameters, binder);
             case WriteKind.VersionOnly:
-                TPersistence.BindUpdate(entity, default, VersionWrite.Checked, sink);
-                _ownership.Bind(sink);
-
-                return _statements.Update(default, VersionWrite.Checked);
+                return writer.Update(entity, default, VersionWrite.Checked, sink);
             case WriteKind.Update:
-            {
-                var version = _guards.VersionWriteOf(write.Index);
-
-                TPersistence.BindUpdate(entity, write.Changes, version, sink);
-                _ownership.Bind(sink);
-
-                return _statements.Update(write.Changes, version);
-            }
+                return writer.Update(
+                    entity,
+                    write.Changes,
+                    _guards.VersionWriteOf(write.Index),
+                    sink
+                );
             case WriteKind.Delete:
                 // The tracked id, not the entity's: NextWrite already guaranteed they are equal,
                 // and Forget clears the entity, which is why the table stores the id.
-                TPersistence.BindId(_entries.IdAt(write.Index), sink);
-                TPersistence.BindVersion(entity, sink);
-                _ownership.Bind(sink);
-
-                return _statements.Delete;
+                return writer.Delete(_entries.IdAt(write.Index), entity, sink);
             default:
                 throw new ArgumentOutOfRangeException(
                     nameof(write),
@@ -1785,7 +1765,9 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
     /// bound through <see cref="SharedOwnerKeyCheck"/>, which refuses a child whose shared column
     /// holds another value than its owner's key (ADR-0026, Decision 4).
     /// </summary>
-    private void BindInsert(
+    /// <returns>The statement of the insert.</returns>
+    private string PrepareInsert(
+        EntityWriter<TEntity, TId, TSnapshot, TPersistence, TOwnership> writer,
         int index,
         TEntity entity,
         DbParameterCollection parameters,
@@ -1794,26 +1776,24 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
     {
         if (_statements.OwnerKey is not { } edge)
         {
-            TPersistence.BindInsert(entity, new ParameterSink(parameters, binder));
-
-            return;
+            return writer.Insert(entity, new ParameterSink(parameters, binder));
         }
 
         if (edge.SharedOrdinals is null)
         {
             var sink = new ParameterSink(parameters, binder);
+            var statement = writer.Insert(entity, sink);
 
-            TPersistence.BindInsert(entity, sink);
             BindOwnerKey(index, edge, sink);
 
-            return;
+            return statement;
         }
 
         // One per insert, so only a composite owner key that shares a column pays for it.
         var check = new SharedOwnerKeyCheck(edge).Start(binder);
         var checkedSink = new ParameterSink(parameters, check);
+        var checkedStatement = writer.Insert(entity, checkedSink);
 
-        TPersistence.BindInsert(entity, checkedSink);
         check.BeginOwnerKey();
         BindOwnerKey(index, edge, checkedSink);
 
@@ -1823,6 +1803,8 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
                 $"'{typeof(TEntity).Name}' with identifier '{_entries.IdAt(index)}'"
             );
         }
+
+        return checkedStatement;
     }
 
     /// <summary>Appends the owner's key to the insert of a key-owning collection's child (ADR-0019), after every mapped column.</summary>
