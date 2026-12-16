@@ -1,8 +1,9 @@
 # ADR-0033: A stateless session for bulk work
 
 - **Status:** Proposed (design decided). Slice 1, the write seam, is implemented on
-  `feat/stateless-session`, and slice 2, the session and its single writes, on
-  `feat/stateless-session-writes`; slices 3 to 6 are not. Every decision below is the designer's
+  `feat/stateless-session`, slice 2, the session and its single writes, on
+  `feat/stateless-session-writes`, and slice 5, hosting, on `feat/stateless-session-hosting`
+  (stacked on slice 2); slices 3, 4 and 6 are not implemented on that stack. Every decision below is the designer's
   recommended default. On 2026-12-11 the owner decided every open question, 1 to 15,
   with the recommended default of each (see *Open questions for the owner*), and confirmed two
   defaults that had no question of their own: `Insert` admits the tenant with `AcceptUnset` only
@@ -809,6 +810,33 @@ route. `DefaultFlushMode` does not apply. The scope disposes it.
   guard whenever tenancy is active); regression tests pin it before the holder replaces the call
   (slice 5).
 
+*Built in slice 5.* `ScopedTenant` (internal, `Torpor.Hosting.MultiTenancy`) is the per-scope
+holder: registered scoped with an explicit factory, it keeps the tenant `OwnedTenantResolver`
+resolved and never a failure (`_resolved ??= ...`, so a throwing resolution leaves it empty and the
+next one in the scope asks again). Both registrations go through two private helpers of
+`AddTorpor`: `ScopedFactory<TSession>` (the root-provider guard, whose message now names the
+service, `ISession` or `IStatelessSession`) and `TenantIn` (the holder when the factory requires a
+tenant, else none). `IStatelessSession` is registered scoped with `OpenStatelessSession`; it has no
+flush mode to set. The scope disposes it (it is `IDisposable`, so a synchronous scope disposes it
+too). What the implementation found:
+
+- **The route is resolved per opening, not per scope.** `SessionFactory` resolves the route inside
+  `OpenSession(tenant)` and `OpenStatelessSession(tenant)`, below the holder, and `Torpor.Hosting`
+  reaches no internal of the core. A scope with `ISession` alone resolves its route once (as
+  before); a scope that resolves both asks the registry twice, **about the same tenant** (pinned:
+  `[tenant, tenant]`), and the resolver is still called once. Sharing the route as well would need
+  an internal seam in the factory; not built, since a route registry is a lookup and the two
+  sessions use two connections anyway.
+- **A route failure keeps the tenant.** The holder holds the valid tenant before the route is
+  looked up, so a tenant without a route fails each session of the scope with the same error, and a
+  route registered afterwards is found without calling the resolver again (before the holder, the
+  retry called it again). That is ADR-0013's "called once per scope once resolved", and a route
+  failure is not a tenant failure.
+- **Nothing in the existing hosting suites changed.** Every one of the 78 tests of the suite passed
+  unchanged against the holder. They did not catch a transient holder (14 new tests do); a
+  singleton holder, a holder that caches a failure and an `ISession` that bypasses the holder each
+  fail 9, 10 and 14 tests, existing and new.
+
 **Alternative: no registration.** A job resolves `SessionFactory` and opens a stateless session
 itself, owning its disposal, as `AddTorpor`'s remarks already advise for global sessions. It keeps
 the container's surface minimal, but every tenant-aware job then repeats the scope's tenant
@@ -1098,7 +1126,7 @@ This ADR lands after #87 (the internal messages of `LazyInitializationException`
    reference fetch over the untracked reader and the collection fetch refusal; unit tests.
 4. **Multiple writes.** `InsertMultiple`, `UpdateMultiple`, `DeleteMultiple` and their async forms
    over the seam of slice 1; unit tests per `WriteBatching`.
-5. **Hosting.** The regression tests of today's scoped `ISession` tenant resolution first; then the
+5. **Hosting.** **Implemented** (see *Built in slice 5* in Decision 6). The regression tests of today's scoped `ISession` tenant resolution first; then the
    scoped registration and the per-scope tenant holder (caching the resolved tenant, never a
    failure), which `ISession` now reads too; hosting tests including `ISession` and
    `IStatelessSession` in the same scope in both orders with one tenant and a single
