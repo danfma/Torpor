@@ -53,6 +53,9 @@ internal sealed class StatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOw
         && Count == 0;
 
     /// <inheritdoc />
+    public override int Count => _elements.Count;
+
+    /// <inheritdoc />
     public override bool OutcomeUnknown => _outcomeUnknown;
 
     /// <inheritdoc />
@@ -63,7 +66,7 @@ internal sealed class StatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOw
         Verify(entity, operation);
         _writer.Fill(entity);
         _elements.Hold(entity);
-        Start(kind, count: 1);
+        Start(kind);
 
         return WriteAt(0);
     }
@@ -80,7 +83,7 @@ internal sealed class StatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOw
         try
         {
             _elements.Hold(entities, count);
-            Start(kind, count);
+            Start(kind);
 
             // Every element is checked before any is filled, so a refusal anywhere leaves them all as
             // they were.

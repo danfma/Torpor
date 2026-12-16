@@ -7,7 +7,6 @@ using Torpor.Sessions.Connections;
 using Torpor.Sessions.MultiTenancy;
 using Torpor.Sessions.Transactions;
 using Torpor.Sessions.Writes;
-using Torpor.Sql.Binding;
 using Torpor.Sql.Providers;
 
 namespace Torpor.Sessions.Stateless;
@@ -18,17 +17,13 @@ namespace Torpor.Sessions.Stateless;
 /// one write source per entity type it wrote, and nothing that grows with the rows. Not thread-safe;
 /// see <see cref="IStatelessSession"/>.
 /// </summary>
-internal sealed class StatelessSession : IStatelessSession, ITransactionOwner, IWriteTarget
+internal sealed class StatelessSession : IStatelessSession, ITransactionOwner, IWriteSettlement
 {
-    private readonly WriteExecutionFactory _writeExecutions;
-    private readonly IParameterBinder _binder;
     private readonly SessionConnection _connection;
-    private readonly ImplicitTransaction _implicitTransaction;
-    private readonly AutocommitOutcome _autocommit;
+    private readonly StatelessWriteSender _sender;
     private readonly StatelessWriteSources _writes;
 
     private SessionLifecycle _lifecycle;
-    private bool _sent;
 
     public StatelessSession(
         DatabaseProvider provider,
@@ -42,11 +37,8 @@ internal sealed class StatelessSession : IStatelessSession, ITransactionOwner, I
         var discard = Discard;
         TenantIdentifier = tenant;
 
-        _writeExecutions = writeExecutions;
-        _binder = provider.Binder;
         _connection = ownership.Connect(provider, observer);
-        _implicitTransaction = new ImplicitTransaction(_connection, discard);
-        _autocommit = new AutocommitOutcome(_connection, provider.FailureClassifier, discard);
+        _sender = new StatelessWriteSender(provider, writeExecutions, _connection, discard, this);
         _writes = new StatelessWriteSources(catalog, tenant);
         _lifecycle = new SessionLifecycle(ownership.InitialTransaction(discard));
     }
@@ -55,17 +47,9 @@ internal sealed class StatelessSession : IStatelessSession, ITransactionOwner, I
 
     public SessionState State => _lifecycle.State;
 
-    SessionConnection IWriteTarget.Connection => _connection;
+    bool IWriteSettlement.InTransaction => _lifecycle.Current is not null;
 
-    IParameterBinder IWriteTarget.Binder => _binder;
-
-    ImplicitTransaction IWriteTarget.ImplicitTransaction => _implicitTransaction;
-
-    AutocommitOutcome IWriteTarget.Autocommit => _autocommit;
-
-    // What a failure of the call is settled by: from here on the statement may have reached the server.
-    // Cleared once a call holds the guard, so the send of an earlier call never counts for a later one, and a call the guard refuses never erases the send of the one running.
-    void IWriteTarget.BeforeSend() => _sent = true;
+    void IWriteSettlement.FailedInsideTransaction() => _lifecycle.FailedInside();
 
     /// <summary>
     /// Gets the write source of an entity type, creating it; for tests only, the one test-only seam
@@ -179,10 +163,8 @@ internal sealed class StatelessSession : IStatelessSession, ITransactionOwner, I
         where TEntity : class
     {
         var source = SourceOf<TEntity>(entity, nameof(entity));
-        var first = source.Begin(kind, entity);
 
-        _connection.Guard.Enter();
-        Execute(source, first);
+        _sender.Send(source, _sender.Admit(source, kind, entity));
     }
 
     private ValueTask WriteAsync<TEntity>(
@@ -199,11 +181,7 @@ internal sealed class StatelessSession : IStatelessSession, ITransactionOwner, I
             return ValueTask.FromCanceled(cancellationToken);
         }
 
-        var first = source.Begin(kind, entity);
-
-        _connection.Guard.Enter();
-
-        return SendAsync(source, first, cancellationToken);
+        return _sender.SendAsync(source, _sender.Admit(source, kind, entity), cancellationToken);
     }
 
     private void WriteMany<TEntity>(WriteKind kind, IReadOnlyCollection<TEntity> entities)
@@ -217,7 +195,7 @@ internal sealed class StatelessSession : IStatelessSession, ITransactionOwner, I
             return;
         }
 
-        Execute(source, AdmitMany(source, kind, entities, count));
+        _sender.Send(source, _sender.Admit(source, kind, entities, count));
     }
 
     private ValueTask WriteManyAsync<TEntity>(
@@ -241,117 +219,11 @@ internal sealed class StatelessSession : IStatelessSession, ITransactionOwner, I
             return ValueTask.CompletedTask;
         }
 
-        return SendAsync(source, AdmitMany(source, kind, entities, count), cancellationToken);
-    }
-
-    /// <summary>
-    /// Admits the collection of a multiple call with the statement guard held, which the call keeps
-    /// until it ends: the collection's own enumerator is user code, and a call it makes into the
-    /// session is refused, so it cannot start another call on the source being filled.
-    /// </summary>
-    private PendingWrite AdmitMany<TEntity>(
-        StatelessWrites<TEntity> source,
-        WriteKind kind,
-        IReadOnlyCollection<TEntity> entities,
-        int count
-    )
-        where TEntity : class
-    {
-        _connection.Guard.Enter();
-
-        try
-        {
-            return source.BeginMany(kind, entities, count);
-        }
-        catch
-        {
-            _connection.Guard.Exit();
-
-            throw;
-        }
-    }
-
-    /// <summary>
-    /// Sends the writes of the call whose first write was admitted, with the guard entered, and ends
-    /// the call (ADR-0033, Decision 3). The implicit transaction a call outside any transaction began
-    /// is the session's to end: it commits before the call counts as applied and before the writes are
-    /// accepted, and rolls back when the call fails.
-    /// </summary>
-    private void Execute(StatelessWrites source, PendingWrite first)
-    {
-        // After the guard: a call it refuses must not erase what the running call already sent.
-        _sent = false;
-
-        var applied = false;
-
-        try
-        {
-            var writes = new StatelessWriteCursor(source);
-
-            _writeExecutions
-                .For<StatelessWriteCursor>(ProfileOf(source))
-                .Execute(this, ref writes, first);
-
-            _implicitTransaction.Commit();
-
-            applied = true;
-            Accept(source);
-        }
-        catch
-        {
-            var undone = _implicitTransaction.IsActive;
-
-            _implicitTransaction.TryRollback();
-            Fail(source, applied, undone);
-
-            throw;
-        }
-        finally
-        {
-            _connection.Guard.Exit();
-            source.Release();
-        }
-    }
-
-    private async ValueTask SendAsync(
-        StatelessWrites source,
-        PendingWrite first,
-        CancellationToken cancellationToken
-    )
-    {
-        // After the guard: a call it refuses must not erase what the running call already sent.
-        _sent = false;
-
-        var applied = false;
-
-        try
-        {
-            var writes = new StatelessWriteCursor(source);
-
-            await _writeExecutions
-                .For<StatelessWriteCursor>(ProfileOf(source))
-                .ExecuteAsync(this, writes, first, cancellationToken)
-                .ConfigureAwait(false);
-
-            await _implicitTransaction.CommitAsync(cancellationToken).ConfigureAwait(false);
-
-            applied = true;
-            Accept(source);
-        }
-        catch
-        {
-            var undone = _implicitTransaction.IsActive;
-
-            await _implicitTransaction.TryRollbackAsync().ConfigureAwait(false);
-            Fail(source, applied, undone);
-
-            throw;
-        }
-        finally
-        {
-            _connection.Guard.Exit();
-            source.Release();
-        }
+        return _sender.SendAsync(
+            source,
+            _sender.Admit(source, kind, entities, count),
+            cancellationToken
+        );
     }
 
     /// <summary>
@@ -370,63 +242,6 @@ internal sealed class StatelessSession : IStatelessSession, ITransactionOwner, I
         _connection.Guard.ThrowIfReading();
 
         return source;
-    }
-
-    private FlushProfile ProfileOf(StatelessWrites source) =>
-        new(
-            Several: source.Count > 1,
-            InTransaction: _lifecycle.Current is not null,
-            HasCheckedWrite: source.Kind.ChecksRows(),
-            ReadsVersions: source.ReturnsVersion(source.Kind)
-        );
-
-    /// <summary>
-    /// Accepts what the statement stored, the one place that does (ADR-0033, Decision 4). A failure
-    /// here follows the stateful session's rule: the cause is wrapped in an exception that says
-    /// whether the write is committed or inside the active transaction, and
-    /// <see cref="Fail"/> settles the session as for any write that applied and could not be used.
-    /// </summary>
-    private void Accept(StatelessWrites source)
-    {
-        try
-        {
-            source.Accept();
-        }
-        catch (Exception failure) when (failure is not OutOfMemoryException)
-        {
-            throw AcceptanceFailure.ForStatelessSession(failure, _lifecycle.Current is not null);
-        }
-    }
-
-    /// <summary>
-    /// Settles a failed write (ADR-0033, Decision 3). Inside the user's transaction a failure after
-    /// the executions reported the send (<see cref="IWriteTarget.BeforeSend"/>) makes the transaction
-    /// rollback-only, or discards a supplied session, because the statement may have been sent; a
-    /// failure before it (binding, a converter) sent nothing and leaves the transaction committable.
-    /// Outside one, the execution already settled a failed statement; only a write that applied and
-    /// then could not be accepted leaves an outcome the session cannot use, and so does one whose
-    /// outcome is unknown (no row count) that no transaction of the call's own undid: a rollback that
-    /// succeeded leaves nothing applied, and one that failed already discarded the session.
-    /// </summary>
-    /// <param name="source">The source of the failed call.</param>
-    /// <param name="applied">Whether the statements applied: committed, or sent with no transaction to undo them.</param>
-    /// <param name="undone">Whether the call began a transaction of its own, which was rolled back.</param>
-    private void Fail(StatelessWrites source, bool applied, bool undone)
-    {
-        if (_lifecycle.Current is not null)
-        {
-            if (_sent)
-            {
-                _lifecycle.FailedInside();
-            }
-
-            return;
-        }
-
-        if (applied || (source.OutcomeUnknown && !undone))
-        {
-            _autocommit.DiscardApplied();
-        }
     }
 
     private void Discard() => _lifecycle.Discard();
