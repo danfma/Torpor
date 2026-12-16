@@ -61,7 +61,7 @@ internal sealed class PhasedSession(PreparedSession prepared) : IDisposable
     {
         foreach (var write in Writes)
         {
-            write.Tracker.PrepareWrite(in write, _parameters, _binder);
+            write.Source.PrepareWrite(in write, _parameters, _binder);
         }
     }
 
@@ -76,7 +76,7 @@ internal sealed class PhasedSession(PreparedSession prepared) : IDisposable
         {
             var command = new NpgsqlBatchCommand();
 
-            command.CommandText = write.Tracker.PrepareWrite(
+            command.CommandText = write.Source.PrepareWrite(
                 in write,
                 command.Parameters,
                 NpgsqlParameterBinder.Instance

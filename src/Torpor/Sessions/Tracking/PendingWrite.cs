@@ -4,19 +4,19 @@ namespace Torpor.Sessions.Tracking;
 
 /// <summary>
 /// One write a flush found: which entry, which statement and, for an update, which columns. A
-/// tracker decides it once in <see cref="EntityTracker.NextWrite"/>; <see cref="EntityTracker.PrepareWrite"/>
+/// tracker decides it once in <see cref="EntityTracker.NextWrite"/>; <see cref="WriteSource.PrepareWrite"/>
 /// only carries it out. The <c>default</c> value means there is no write.
 /// </summary>
 /// <remarks>
-/// The write carries the tracker that produced it, so a flush prepares it with that tracker even if
+/// The write carries the source that produced it, so a flush prepares it with that source even if
 /// the order of trackers changed since (a converter may place a new tracker while the flush runs).
 /// </remarks>
-/// <param name="Tracker">The tracker that found this write and prepares it.</param>
-/// <param name="Index">The entry index.</param>
+/// <param name="Source">The source that found this write and prepares it.</param>
+/// <param name="Index">The position of the write in its source: the entry index of a tracker.</param>
 /// <param name="Kind">The statement to issue; <see cref="WriteKind.None"/> when there is no write.</param>
 /// <param name="Changes">The changed columns of an update; empty for an insert.</param>
 internal readonly record struct PendingWrite(
-    EntityTracker Tracker,
+    WriteSource Source,
     int Index,
     WriteKind Kind,
     ColumnSet Changes

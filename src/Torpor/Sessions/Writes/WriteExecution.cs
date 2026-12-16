@@ -62,7 +62,7 @@ internal abstract class WriteExecution
         DbCommand command,
         in PendingWrite write,
         IParameterBinder binder
-    ) => command.CommandText = write.Tracker.PrepareWrite(write, command.Parameters, binder);
+    ) => command.CommandText = write.Source.PrepareWrite(write, command.Parameters, binder);
 
     /// <summary>
     /// Adds one command per write to a new batch, from <paramref name="first"/> to the end of the
@@ -97,7 +97,7 @@ internal abstract class WriteExecution
             {
                 var command = batch.CreateBatchCommand();
 
-                command.CommandText = write.Tracker.PrepareWrite(write, command.Parameters, binder);
+                command.CommandText = write.Source.PrepareWrite(write, command.Parameters, binder);
 
                 checks.Note(batch.BatchCommands.Count, write, readsVersions);
                 batch.BatchCommands.Add(command);
@@ -192,9 +192,9 @@ internal abstract class WriteExecution
     /// </summary>
     protected static void VerifyReturned(in PendingWrite write, in ReturnedVersion outcome)
     {
-        write.Tracker.VerifyAffected(write, outcome.Affected);
+        write.Source.VerifyAffected(write, outcome.Affected);
 
-        write.Tracker.VerifyReturnedVersion(
+        write.Source.VerifyReturnedVersion(
             write,
             outcome.Affected,
             outcome.Returned,

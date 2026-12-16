@@ -1,0 +1,66 @@
+using System;
+using System.Data.Common;
+using Torpor.Sql.Binding;
+
+namespace Torpor.Sessions.Tracking;
+
+/// <summary>
+/// What a write execution calls on each <see cref="PendingWrite"/> it sends: prepare its command,
+/// say whether it returns a generated version, and check what the statement did. A source knows
+/// where its writes come from (the tracked entries of a flush today) and how to find the entity of
+/// one; the executions know nothing else about it.
+/// </summary>
+internal abstract class WriteSource
+{
+    /// <summary>
+    /// Binds the parameters of a pending write and returns its statement, for a command or for one
+    /// command of a batch alike.
+    /// </summary>
+    /// <param name="write">The write this source produced.</param>
+    /// <param name="parameters">The parameters of a new command, still empty.</param>
+    /// <param name="binder">The binder of the command's driver.</param>
+    /// <returns>The statement, to set as the command's text.</returns>
+    public abstract string PrepareWrite(
+        in PendingWrite write,
+        DbParameterCollection parameters,
+        IParameterBinder binder
+    );
+
+    /// <summary>
+    /// Throws <see cref="StaleObjectStateException"/> when a write the execution sent affected no row
+    /// and <see cref="WriteKindExtensions.ChecksRows"/> holds for it, and an <see cref="InvalidOperationException"/> when
+    /// the provider reported no row count (a negative one) for such a write; otherwise does nothing.
+    /// </summary>
+    /// <param name="write">The write that was sent.</param>
+    /// <param name="affected">The rows the statement affected.</param>
+    /// <exception cref="StaleObjectStateException">The checked write found no row.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The provider did not report affected rows for the checked write (a contract violation).
+    /// </exception>
+    public virtual void VerifyAffected(in PendingWrite write, int affected) { }
+
+    /// <summary>
+    /// Tells whether a write returns the generated version it stored (<c>RETURNING</c>): an insert or
+    /// an update of a type with a generated version (ADR-0016). A delete returns nothing.
+    /// </summary>
+    /// <param name="kind">The kind of the write.</param>
+    /// <returns><see langword="true"/> if the execution must read a version for this kind.</returns>
+    public virtual bool ReturnsVersion(WriteKind kind) => false;
+
+    /// <summary>
+    /// Takes the outcome of a write for which <see cref="ReturnsVersion"/> holds, after
+    /// <see cref="VerifyAffected"/> for the same write, so a stale update has already thrown. It keeps the
+    /// returned version until the writes are accepted.
+    /// </summary>
+    /// <param name="write">The write that was sent.</param>
+    /// <param name="affected">The rows the statement affected.</param>
+    /// <param name="returned">Whether the statement returned a row with exactly one field.</param>
+    /// <param name="version">The version in that row.</param>
+    /// <exception cref="InvalidOperationException">The write returned no version (a contract violation).</exception>
+    public virtual void VerifyReturnedVersion(
+        in PendingWrite write,
+        int affected,
+        bool returned,
+        uint version
+    ) { }
+}

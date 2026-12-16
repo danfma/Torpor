@@ -36,7 +36,7 @@ internal sealed class AutocommitStatement : WriteExecution
     )
     {
         var command = target.Connection.CreateCommand();
-        var returnsVersion = _readsVersions && first.Tracker.ReturnsVersion(first.Kind);
+        var returnsVersion = _readsVersions && first.Source.ReturnsVersion(first.Kind);
         var sent = false;
         var affected = 0;
         var returned = default(ReturnedVersion);
@@ -81,7 +81,7 @@ internal sealed class AutocommitStatement : WriteExecution
 
         // Outside the try: a stale write is a known outcome (nothing was written), not a failure that
         // leaves the outcome unknown, so it must not discard the session (ADR-0010, Decision 4).
-        first.Tracker.VerifyAffected(first, affected);
+        first.Source.VerifyAffected(first, affected);
 
         if (returnsVersion)
         {
@@ -97,7 +97,7 @@ internal sealed class AutocommitStatement : WriteExecution
     )
     {
         var command = target.Connection.CreateCommand();
-        var returnsVersion = _readsVersions && first.Tracker.ReturnsVersion(first.Kind);
+        var returnsVersion = _readsVersions && first.Source.ReturnsVersion(first.Kind);
         var sent = false;
         var affected = 0;
         var returned = default(ReturnedVersion);
@@ -146,7 +146,7 @@ internal sealed class AutocommitStatement : WriteExecution
             await DisposeQuietlyAsync(command).ConfigureAwait(false);
         }
 
-        first.Tracker.VerifyAffected(first, affected);
+        first.Source.VerifyAffected(first, affected);
 
         if (returnsVersion)
         {
@@ -167,7 +167,7 @@ internal sealed class AutocommitStatement : WriteExecution
     {
         try
         {
-            write.Tracker.VerifyReturnedVersion(
+            write.Source.VerifyReturnedVersion(
                 write,
                 outcome.Affected,
                 outcome.Returned,

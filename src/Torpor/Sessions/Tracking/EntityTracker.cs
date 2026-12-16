@@ -18,14 +18,14 @@ namespace Torpor.Sessions.Tracking;
 /// they execute them.
 /// </summary>
 /// <remarks>
-/// A flush calls <see cref="NextWrite"/> and <see cref="PrepareWrite"/> for each pending write,
+/// A flush calls <see cref="NextWrite"/> and <see cref="WriteSource.PrepareWrite"/> for each pending write,
 /// kind by kind (inserts, updates, deletes), executes it (alone, or in one batch with the others),
 /// and then calls <see cref="AcceptWrites"/> once every write succeeded, or
 /// <see cref="RejectWrites"/> if one failed, so the same changes are written by the next flush.
 /// After the first write, it calls <see cref="HasWrite"/> to learn, before executing anything,
 /// whether that write is the only one.
 /// </remarks>
-internal abstract class EntityTracker : ICollectionOwnership
+internal abstract class EntityTracker : WriteSource, ICollectionOwnership
 {
     /// <summary>
     /// Initializes the tracker with its place in a flush.
@@ -56,20 +56,6 @@ internal abstract class EntityTracker : ICollectionOwnership
     public abstract bool HasWrite(WriteKind kind, int start);
 
     /// <summary>
-    /// Binds the parameters of a pending write and returns its statement, for a command or for one
-    /// command of a batch alike.
-    /// </summary>
-    /// <param name="write">The write <see cref="NextWrite"/> returned.</param>
-    /// <param name="parameters">The parameters of a new command, still empty.</param>
-    /// <param name="binder">The binder of the command's driver.</param>
-    /// <returns>The statement, to set as the command's text.</returns>
-    public abstract string PrepareWrite(
-        in PendingWrite write,
-        DbParameterCollection parameters,
-        IParameterBinder binder
-    );
-
-    /// <summary>
     /// Gets whether the entity type is the child of a key-owning collection (ADR-0019): its new
     /// entries must be linked to an owner before the flush writes anything.
     /// </summary>
@@ -84,19 +70,6 @@ internal abstract class EntityTracker : ICollectionOwnership
     /// are still in a collection (a failed flush leaves new children linked by a pass whose flush wrote nothing).
     /// </summary>
     public virtual void ResetNewOwnerLinks() { }
-
-    /// <summary>
-    /// Throws <see cref="StaleObjectStateException"/> when a write the execution sent affected no row
-    /// and <see cref="WriteKindExtensions.ChecksRows"/> holds for it, and an <see cref="InvalidOperationException"/> when
-    /// the provider reported no row count (a negative one) for such a write; otherwise does nothing.
-    /// </summary>
-    /// <param name="write">The write that was sent.</param>
-    /// <param name="affected">The rows the statement affected.</param>
-    /// <exception cref="StaleObjectStateException">The checked write found no row.</exception>
-    /// <exception cref="InvalidOperationException">
-    /// The provider did not report affected rows for the checked write (a contract violation).
-    /// </exception>
-    public virtual void VerifyAffected(in PendingWrite write, int affected) { }
 
     /// <summary>Gets the entities this tracker tracks now (forgotten ones excluded), for the flush instrument (ADR-0028).</summary>
     public virtual int TrackedCount => 0;
@@ -115,31 +88,6 @@ internal abstract class EntityTracker : ICollectionOwnership
     /// whose version <see cref="LockMode.Force"/> can increment.
     /// </summary>
     public virtual bool IsVersioned => false;
-
-    /// <summary>
-    /// Tells whether a write returns the generated version it stored (<c>RETURNING</c>): an insert or
-    /// an update of a type with a generated version. A delete returns nothing.
-    /// </summary>
-    /// <param name="kind">The kind of the write.</param>
-    /// <returns><see langword="true"/> if the execution must read a version for this kind.</returns>
-    public virtual bool ReturnsVersion(WriteKind kind) => false;
-
-    /// <summary>
-    /// Takes the outcome of a write for which <see cref="ReturnsVersion"/> holds, after
-    /// <see cref="VerifyAffected"/> for the same write, so a stale update has already thrown. It keeps the
-    /// returned version until the flush is accepted.
-    /// </summary>
-    /// <param name="write">The write that was sent.</param>
-    /// <param name="affected">The rows the statement affected.</param>
-    /// <param name="returned">Whether the statement returned a row with exactly one field.</param>
-    /// <param name="version">The version in that row.</param>
-    /// <exception cref="InvalidOperationException">The write returned no version (a contract violation).</exception>
-    public virtual void VerifyReturnedVersion(
-        in PendingWrite write,
-        int affected,
-        bool returned,
-        uint version
-    ) { }
 
     /// <summary>
     /// Gets whether the entity type owns collections, so a flush's cascade pass visits its entities

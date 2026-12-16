@@ -47,13 +47,13 @@ internal sealed class StatementsInTransaction : WriteExecution
             target.Connection.OpenFor(command);
             target.Connection.BeginStatement(command);
 
-            if (_readsVersions && write.Tracker.ReturnsVersion(write.Kind))
+            if (_readsVersions && write.Source.ReturnsVersion(write.Kind))
             {
                 VerifyReturned(write, ReadReturned(target, command));
             }
             else
             {
-                write.Tracker.VerifyAffected(write, ExecuteNonQuery(target, command));
+                write.Source.VerifyAffected(write, ExecuteNonQuery(target, command));
             }
 
             write = writes.Next();
@@ -123,7 +123,7 @@ internal sealed class StatementsInTransaction : WriteExecution
 
                 target.Connection.BeginStatement(command);
 
-                if (_readsVersions && write.Tracker.ReturnsVersion(write.Kind))
+                if (_readsVersions && write.Source.ReturnsVersion(write.Kind))
                 {
                     ReturnedVersion returned;
 
@@ -163,7 +163,7 @@ internal sealed class StatementsInTransaction : WriteExecution
                         throw;
                     }
 
-                    write.Tracker.VerifyAffected(write, affected);
+                    write.Source.VerifyAffected(write, affected);
                 }
             }
 

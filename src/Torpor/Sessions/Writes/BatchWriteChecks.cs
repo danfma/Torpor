@@ -43,7 +43,7 @@ internal struct BatchWriteChecks
     public void Note(int position, in PendingWrite write, bool readsVersions)
     {
         var checksRows = write.Kind.ChecksRows();
-        var returnsVersion = readsVersions && write.Tracker.ReturnsVersion(write.Kind);
+        var returnsVersion = readsVersions && write.Source.ReturnsVersion(write.Kind);
 
         if (!checksRows && !returnsVersion)
         {
@@ -173,12 +173,12 @@ internal struct BatchWriteChecks
 
             if (entry.ChecksRows)
             {
-                entry.Write.Tracker.VerifyAffected(entry.Write, entry.Affected);
+                entry.Write.Source.VerifyAffected(entry.Write, entry.Affected);
             }
 
             if (entry.ReturnsVersion)
             {
-                entry.Write.Tracker.VerifyReturnedVersion(
+                entry.Write.Source.VerifyReturnedVersion(
                     entry.Write,
                     entry.Affected,
                     entry.Returned,
