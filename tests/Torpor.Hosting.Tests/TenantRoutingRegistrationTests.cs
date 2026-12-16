@@ -553,6 +553,9 @@ public sealed class TenantRoutingRegistrationTests
     [Arguments(ScopedCapture.ThroughTheKeyedServiceProvider)]
     [Arguments(ScopedCapture.ThroughAScope)]
     [Arguments(ScopedCapture.Session)]
+    [Arguments(ScopedCapture.Sessions)]
+    [Arguments(ScopedCapture.StatelessSession)]
+    [Arguments(ScopedCapture.StatelessSessions)]
     public async Task TheConnectionProviderFactoryCannotCaptureScopedTenancy(ScopedCapture capture)
     {
         await using var template = Source();
@@ -634,6 +637,9 @@ public sealed class TenantRoutingRegistrationTests
         ThroughTheKeyedServiceProvider,
         ThroughAScope,
         Session,
+        Sessions,
+        StatelessSession,
+        StatelessSessions,
     }
 
     private static object Capture(IServiceProvider root, ScopedCapture capture) =>
@@ -648,7 +654,10 @@ public sealed class TenantRoutingRegistrationTests
                     .GetRequiredService<ITenantResolver>(),
             ScopedCapture.ThroughAScope => root.CreateScope()
                 .ServiceProvider.GetRequiredService<ITenantResolver>(),
-            _ => root.GetRequiredService<ISession>(),
+            ScopedCapture.Session => root.GetRequiredService<ISession>(),
+            ScopedCapture.Sessions => root.GetServices<ISession>(),
+            ScopedCapture.StatelessSession => root.GetRequiredService<IStatelessSession>(),
+            _ => root.GetServices<IStatelessSession>(),
         };
 
     private static void Route(TorporOptions options, CountingRoutes routes, bool fromServices)

@@ -99,8 +99,8 @@ What the implementation changed or made precise against the earlier proposal is 
 9. **Hosting.** A registry that exists before the container is assigned as
    `TenantIsolation.Database(registry)`, which cannot capture a scoped service by construction.
    `TorporOptions.TenantConnectionProvider` builds it from the root services instead; those services
-   refuse `ITenantResolver` and `ISession` (alone or as an enumerable, keyed or not) and the scope
-   factory, and hand out themselves when asked for the service provider. That guards against the
+   refuse `ITenantResolver`, `ISession` and `IStatelessSession` (alone or as an enumerable, keyed or
+   not; the stateless session since ADR-0033, slice 5) and the scope factory, and hand out themselves when asked for the service provider. That guards against the
    obvious mistakes, not all: the application's concrete resolver type, or a singleton that itself
    depends on a scoped service, is the container's to catch (`ValidateScopes`). Setting both options
    is refused at AddTorpor. The sample assigns its registry directly, the simpler path.
