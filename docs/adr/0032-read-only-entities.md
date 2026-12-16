@@ -488,15 +488,15 @@ The cost is one integer read on an identity-map hit of a type that has read-only
     it with the key its own reference to the owner holds. In a key-owning collection (ADR-0019)
     the flush links it to the owner whose collection holds it, as the cascade links a member it
     admits. A flush settles a bag of a writable owner that holds unwritten members, modified or
-    not (one whose owner was made read-only again waits for the next promotion): a member the
+    not (one whose owner was made read-only again waits until it is writable): a member the
     session wrote leaves the unwritten ones and the queue of an unloaded bag, so deleting it,
     evicting it or moving it to another owner is not undone by a load, and removing it afterwards
     is a change. When the bag loads and its rows hold the member, it is no longer unwritten.
   - **Bags that keep no snapshot, and unloaded ones.** A bag without `DeleteOrphans` holds only its
     unwritten members in the snapshot, and so does an unloaded one. Such a bag cannot tell an
     evicted member that has a row from one never written: if the member was evicted before the
-    promotion and the bag had changed, removing it does not move the owner's version. A test flushes an unloaded bag
-    twice, and `Accepted` asserts the layout in Debug builds.
+    promotion and the bag had changed, removing it does not move the owner's version. A test
+    flushes an unloaded bag twice, and `Accepted` asserts the layout in Debug builds.
 - `SetReadOnly` is refused (`InvalidOperationException`) for an entry a flush is writing, the
   version-only update the flush sends for the owner of a changed collection (ADR-0024) included.
   `SetReadOnly(entity, true)` drops the pending changes, and with them an owner's version-only
