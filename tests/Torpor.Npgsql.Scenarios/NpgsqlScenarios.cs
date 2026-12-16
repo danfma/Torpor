@@ -51,12 +51,6 @@ public abstract partial class NpgsqlScenarios
         "UPDATE \"orders\" SET \"notes\" = $1, \"version\" = $2 WHERE \"id\" = $3 AND \"version\" = $4";
 
     /// <summary>
-    /// The constraint key of every scenario that touches <c>parcels</c>: one of them locks the
-    /// whole table, so they never run in parallel.
-    /// </summary>
-    private const string ParcelsTable = "parcels";
-
-    /// <summary>
     /// The constraint key of every scenario that creates a login role: granting it access updates
     /// the tables' catalog rows, which concurrent grants would update at the same time.
     /// </summary>
@@ -202,7 +196,7 @@ public abstract partial class NpgsqlScenarios
     /// a reference-type key.
     /// </summary>
     [Test]
-    [NotInParallel(new[] { nameof(CountingOrderIdConverter), ParcelsTable })]
+    [NotInParallel(new[] { nameof(CountingOrderIdConverter), ParcelTable.LockKey })]
     public async Task GeneratedHydrationReadsColumnsInAnotherOrderThroughAColumnMap()
     {
         await using var scenario = NpgsqlScenario.Open(_database);
@@ -496,7 +490,7 @@ public abstract partial class NpgsqlScenarios
     [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
-    [NotInParallel(new[] { nameof(CountingOrderIdConverter), ParcelsTable })]
+    [NotInParallel(new[] { nameof(CountingOrderIdConverter), ParcelTable.LockKey })]
     public async Task NullsRoundTripWithoutReachingTheConverter(SessionApi api)
     {
         await using var scenario = NpgsqlScenario.Open(_database);
@@ -622,7 +616,7 @@ public abstract partial class NpgsqlScenarios
     [Test]
     [Arguments(SessionApi.Sync)]
     [Arguments(SessionApi.Async)]
-    [NotInParallel(ParcelsTable)]
+    [NotInParallel(ParcelTable.LockKey)]
     public async Task ADriverErrorInGetMakesTheTransactionRollbackOnly(SessionApi api)
     {
         await using var scenario = NpgsqlScenario.Open(
@@ -1482,8 +1476,11 @@ public abstract partial class NpgsqlScenarios
             reload.Delete(order);
         }
 
-        reload.Delete(listed[0].Customer.Target);
-        reload.Delete(listed.First(order => order.Customer.Target.Name == "Bia").Customer.Target);
+        foreach (var customer in listed.Select(order => order.Customer.Target).Distinct())
+        {
+            reload.Delete(customer);
+        }
+
         await reload.Flush(api);
     }
 

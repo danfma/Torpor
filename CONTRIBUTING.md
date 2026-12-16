@@ -8,6 +8,9 @@
   as Native AOT, fails on any IL diagnostic and runs both against `TORPOR_TEST_PG`, or against a
   throwaway `postgres:18-alpine` container when that variable is unset. CI's `npgsql-aot` job runs
   the same script.
+- PostgreSQL scenarios run in parallel against one shared database: filter queries by the
+  scenario's own identifiers or keys, and when an assertion compares whole-table queries, read
+  them in a single `REPEATABLE READ` snapshot.
 - A project that references `Torpor` through a `ProjectReference` (not the package) does not get
   `build/Torpor.targets`. It must add `Torpor.Generated` to `InterceptorsNamespaces` itself, as
   `samples/Ordering/Ordering.App/Ordering.App.csproj` does:
