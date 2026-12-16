@@ -1,4 +1,6 @@
 using System;
+using System.Buffers;
+using System.Collections.Generic;
 using System.Data.Common;
 using Torpor.Diagnostics;
 using Torpor.Sessions.Associations;
@@ -27,8 +29,9 @@ internal sealed class StatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOw
     private readonly ColumnSet _updatable;
     private readonly EntityWriter<TEntity, TId, TSnapshot, TPersistence, TOwnership> _writer;
 
-    private TEntity? _entity;
+    private StatelessCallElements<TEntity> _elements;
     private uint? _returnedVersion;
+    private uint[]? _returnedVersions;
     private bool _outcomeUnknown;
 
     /// <summary>Initializes the source with the statements of the factory and the session's ownership.</summary>
@@ -43,7 +46,14 @@ internal sealed class StatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOw
 
     /// <inheritdoc />
     public override bool IsIdle =>
-        _entity is null && _returnedVersion is null && !_outcomeUnknown && Count == 0;
+        _elements.IsEmpty
+        && _returnedVersion is null
+        && _returnedVersions is null
+        && !_outcomeUnknown
+        && Count == 0;
+
+    /// <inheritdoc />
+    public override int Count => _elements.Count;
 
     /// <inheritdoc />
     public override bool OutcomeUnknown => _outcomeUnknown;
@@ -51,32 +61,60 @@ internal sealed class StatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOw
     /// <inheritdoc />
     public override PendingWrite Begin(WriteKind kind, TEntity entity)
     {
-        switch (kind)
-        {
-            case WriteKind.Insert:
-                AdmitInsert(entity);
+        var operation = Refuse(kind);
 
-                break;
-            case WriteKind.Update:
-                AdmitUpdate(entity);
-
-                break;
-            case WriteKind.Delete:
-                Admit(entity, TenantOperations.Delete);
-
-                break;
-            default:
-                throw new ArgumentOutOfRangeException(
-                    nameof(kind),
-                    kind,
-                    "A stateless session inserts, updates and deletes."
-                );
-        }
-
-        _entity = entity;
-        Start(kind, count: 1);
+        Verify(entity, operation);
+        _writer.Fill(entity);
+        _elements.Hold(entity);
+        Start(kind);
 
         return WriteAt(0);
+    }
+
+    /// <inheritdoc />
+    public override PendingWrite BeginMany(
+        WriteKind kind,
+        IReadOnlyCollection<TEntity> entities,
+        int count
+    )
+    {
+        var operation = Refuse(kind);
+
+        try
+        {
+            _elements.Hold(entities, count);
+            Start(kind);
+
+            // Every element is checked before any is filled, so a refusal anywhere leaves them all as
+            // they were.
+            for (var index = 0; index < count; index++)
+            {
+                var element = _elements.At(index);
+
+                if (element is null)
+                {
+                    throw new ArgumentException(
+                        $"The collection has a null element at position {index}.",
+                        nameof(entities)
+                    );
+                }
+
+                Verify(element, operation);
+            }
+
+            for (var index = 0; index < count; index++)
+            {
+                _writer.Fill(_elements.At(index));
+            }
+
+            return WriteAt(0);
+        }
+        catch
+        {
+            Release();
+
+            throw;
+        }
     }
 
     /// <inheritdoc />
@@ -86,7 +124,13 @@ internal sealed class StatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOw
         IParameterBinder binder
     )
     {
-        var entity = EntityAt(write.Index);
+        var entity = _elements.At(write.Index);
+
+        // The copy made at admission froze the references, not the state of the entities: a converter
+        // of an earlier element, or another thread, may have changed the tenant or pointed a reference
+        // at another tenant's parent since. The flush verifies at this same point (ADR-0033, Decision 2).
+        _writer.Ensure(entity, TenantAssignment.Verify, TenantOperations.WriteBinding);
+
         var sink = new ParameterSink(parameters, binder);
 
         return write.Kind switch
@@ -143,39 +187,55 @@ internal sealed class StatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOw
         }
 
         // The statement ran: a converter that rejects the returned version fails the call after the
-        // send (ADR-0030, Decision 5), before the entity keeps anything of it.
+        // send (ADR-0030, Decision 5), before any entity keeps anything of it: every element's version
+        // is verified here, once, and the entities only change in Accept.
         TPersistence.VerifyGeneratedVersion(version);
 
-        _returnedVersion = version;
+        Keep(write.Index, version);
     }
 
     /// <inheritdoc />
     public override void Accept()
     {
-        var entity = EntityAt(0);
-
-        switch (Kind)
+        if (Kind == WriteKind.Delete)
         {
-            case WriteKind.Insert:
-                AcceptInserted(entity);
+            return;
+        }
 
-                break;
-            case WriteKind.Update:
-                // The row now holds the next version: the entity moves to it, so the next update
-                // checks the value the database has (ADR-0033, Decision 2, item 5).
-                TPersistence.AdvanceVersion(entity);
-                AcceptReturned(entity);
+        for (var index = 0; index < Count; index++)
+        {
+            var entity = _elements.At(index);
 
-                break;
+            switch (Kind)
+            {
+                case WriteKind.Insert:
+                    AcceptInserted(entity, index);
+
+                    break;
+                case WriteKind.Update:
+                    // The row now holds the next version: the entity moves to it, so the next update
+                    // checks the value the database has (ADR-0033, Decision 2, item 5).
+                    TPersistence.AdvanceVersion(entity);
+                    AcceptReturned(entity, index);
+
+                    break;
+            }
         }
     }
 
     /// <inheritdoc />
     public override void Release()
     {
-        _entity = null;
+        _elements.Release();
         _outcomeUnknown = false;
         _returnedVersion = null;
+
+        if (_returnedVersions is { } versions)
+        {
+            ArrayPool<uint>.Shared.Return(versions, clearArray: true);
+            _returnedVersions = null;
+        }
+
         End();
     }
 
@@ -183,7 +243,24 @@ internal sealed class StatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOw
     protected override ColumnSet ChangesOf(WriteKind kind) =>
         kind == WriteKind.Update ? _updatable : default;
 
-    private void AdmitInsert(TEntity entity)
+    /// <summary>
+    /// What the type refuses for a kind of write whatever the entity (usage errors, before any SQL),
+    /// and the tenant operation the write is verified for.
+    /// </summary>
+    private string Refuse(WriteKind kind) =>
+        kind switch
+        {
+            WriteKind.Insert => RefuseInsert(),
+            WriteKind.Update => RefuseUpdate(),
+            WriteKind.Delete => TenantOperations.Delete,
+            _ => throw new ArgumentOutOfRangeException(
+                nameof(kind),
+                kind,
+                "A stateless session inserts, updates and deletes."
+            ),
+        };
+
+    private string RefuseInsert()
     {
         if (_ownerKey is { } edge)
         {
@@ -192,10 +269,10 @@ internal sealed class StatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOw
             );
         }
 
-        Admit(entity, TenantOperations.Insert);
+        return TenantOperations.Insert;
     }
 
-    private void AdmitUpdate(TEntity entity)
+    private string RefuseUpdate()
     {
         if (!TPersistence.Shape.IsMutable)
         {
@@ -211,43 +288,53 @@ internal sealed class StatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOw
             );
         }
 
-        Admit(entity, TenantOperations.Update);
+        return TenantOperations.Update;
     }
 
     /// <summary>
-    /// Accepts an entity whose tenant is still unset and fills it, and refuses one of another tenant,
-    /// with a target it holds that is another's or still unset: a stateless session has no flush to
-    /// verify a target that waits for its own admission (ADR-0033, Decision 2).
+    /// Refuses an entity of another tenant, with a target it holds that is another's or still unset:
+    /// a stateless session has no flush to verify a target that waits for its own admission
+    /// (ADR-0033, Decision 2). An entity whose tenant is still unset passes, and is filled afterwards.
     /// </summary>
-    private void Admit(TEntity entity, string operation)
-    {
+    private void Verify(TEntity entity, string operation) =>
         _writer.Ensure(entity, TenantAssignment.AcceptUnset, operation);
-        _writer.Fill(entity);
-    }
 
-    private void AcceptInserted(TEntity entity)
+    private void AcceptInserted(TEntity entity, int index)
     {
-        AcceptReturned(entity);
+        AcceptReturned(entity, index);
 
         // A nullable counter that is still null learns its seed once the row exists, so the next
         // update checks the version the row holds (ADR-0030, Decision 4); empty for the others.
         TPersistence.AcceptInsertedVersion(entity);
     }
 
-    private void AcceptReturned(TEntity entity)
+    private void AcceptReturned(TEntity entity, int index)
     {
-        if (_returnedVersion is { } version)
+        if (ReturnedVersionOf(index) is { } version)
         {
             TPersistence.AcceptGeneratedVersion(entity, version);
         }
     }
 
-    private TEntity EntityAt(int index) =>
-        index == 0 && _entity is { } entity
-            ? entity
-            : throw new InvalidOperationException(
-                "The stateless write source holds no such element: it holds the one entity of the call that is running."
-            );
+    /// <summary>
+    /// Keeps the version a write returned until the whole call is accepted: in a field for a single
+    /// write, and in an array rented once for a call of several, indexed like the elements.
+    /// </summary>
+    private void Keep(int index, uint version)
+    {
+        if (Count == 1)
+        {
+            _returnedVersion = version;
 
-    private TId IdAt(int index) => TPersistence.IdOf(EntityAt(index));
+            return;
+        }
+
+        _returnedVersions ??= ArrayPool<uint>.Shared.Rent(Count);
+        _returnedVersions[index] = version;
+    }
+
+    private uint? ReturnedVersionOf(int index) =>
+        Count == 1 ? _returnedVersion : _returnedVersions?[index];
+
+    private TId IdAt(int index) => TPersistence.IdOf(_elements.At(index));
 }

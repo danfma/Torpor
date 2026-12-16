@@ -4,6 +4,7 @@ using Torpor.Sessions;
 using Torpor.Sessions.MultiTenancy;
 using Torpor.Testing.Publishing.Tenancy;
 using Torpor.Testing.Sessions;
+using TUnit.Assertions.Enums;
 
 namespace Torpor.Tests.Sessions.Stateless;
 
@@ -203,9 +204,12 @@ public sealed class StatelessTenancyTests
 
         await Assert
             .That(world.Texts)
-            .IsEquivalentTo([
-                "UPDATE \"pallets\" SET \"title\" = $1, \"version\" = $2 WHERE \"id\" = $3 AND \"version\" = $4 AND \"tenant_id\" = $5",
-            ]);
+            .IsEquivalentTo(
+                [
+                    "UPDATE \"pallets\" SET \"title\" = $1, \"version\" = $2 WHERE \"id\" = $3 AND \"version\" = $4 AND \"tenant_id\" = $5",
+                ],
+                CollectionOrdering.Matching
+            );
         await Assert
             .That(string.Join("|", world.Binder.Calls))
             .IsEqualTo(

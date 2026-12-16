@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using Torpor.Sessions.Writes;
 
 namespace Torpor.Sessions.Stateless;
@@ -21,4 +22,25 @@ internal abstract class StatelessWrites<TEntity> : StatelessWrites
     /// <exception cref="System.InvalidOperationException">The write is refused for this entity type.</exception>
     /// <exception cref="TenantMismatchException">The entity belongs to another tenant.</exception>
     public abstract PendingWrite Begin(WriteKind kind, TEntity entity);
+
+    /// <summary>
+    /// Admits the entities of a multiple call: refuses what the call cannot do for the type (usage
+    /// errors), checks every element (none is null, none belongs to another tenant) and only then fills
+    /// the unset tenants, so a refusal leaves every element as it was. It holds the collection until
+    /// <see cref="StatelessWrites.Release"/>: the references of the collection, copied once through its
+    /// enumerator, so the call writes what it verified whatever the caller does to the collection
+    /// afterwards. Nothing is held when it throws.
+    /// </summary>
+    /// <param name="kind">An insert, an update or a delete.</param>
+    /// <param name="entities">The entities, at least one.</param>
+    /// <param name="count">The number of entities, as the collection reported it.</param>
+    /// <returns>The first write of the call.</returns>
+    /// <exception cref="System.ArgumentException">An element is null.</exception>
+    /// <exception cref="System.InvalidOperationException">The write is refused for this entity type.</exception>
+    /// <exception cref="TenantMismatchException">An entity belongs to another tenant.</exception>
+    public abstract PendingWrite BeginMany(
+        WriteKind kind,
+        IReadOnlyCollection<TEntity> entities,
+        int count
+    );
 }

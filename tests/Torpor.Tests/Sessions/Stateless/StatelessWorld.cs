@@ -30,15 +30,28 @@ internal sealed class StatelessWorld
 
     private readonly bool _tenanted;
 
-    public StatelessWorld(bool tenanted = false, bool failsVersions = false)
+    private int _writes;
+
+    public StatelessWorld(
+        bool tenanted = false,
+        bool failsVersions = false,
+        WriteBatching batching = WriteBatching.None
+    )
     {
         _tenanted = tenanted;
-        Driver = new ScriptedDriver { AffectedFor = Affect };
+
+        Driver = new ScriptedDriver
+        {
+            AffectedFor = Affect,
+            BatchAffectedFor = _ => NextAffected(),
+            OnBatchStatement = Texts.Add,
+            SupportsBatches = batching != WriteBatching.None,
+        };
 
         Factory = SessionFactory.Create(
             new DatabaseProvider(PostgreSqlDialect.Instance, Binder, new ScriptedDataSource(Driver))
             {
-                WriteBatching = WriteBatching.None,
+                WriteBatching = batching,
             },
             tenanted ? RegisterTenanted
                 : failsVersions ? RegisterFailingVersions
@@ -58,6 +71,19 @@ internal sealed class StatelessWorld
     /// <summary>Gets or sets the number of rows each write reports as affected.</summary>
     public int Affected { get; set; } = 1;
 
+    /// <summary>
+    /// Gets or sets the rows the write at a position reports as affected, counted from one across the
+    /// commands and batches of the world; <see cref="Affected"/> when unset. A write that reports its
+    /// rows, whatever it executes with, is the nth.
+    /// </summary>
+    public Func<int, int>? AffectedAt { get; set; }
+
+    /// <summary>Starts the options of a session over a connection the application supplies, for the tenant of the tenanted world.</summary>
+    public SessionBuilder WithOptions() =>
+        _tenanted
+            ? Factory.WithOptions().Tenant(TenantIdentifier.From(Tenant))
+            : Factory.WithOptions();
+
     /// <summary>Opens a stateless session, for the tenant of the tenanted world.</summary>
     public IStatelessSession Open() =>
         _tenanted
@@ -73,6 +99,8 @@ internal sealed class StatelessWorld
     /// <summary>Gets or sets what runs once the driver was called, as the statement executes: a converter that calls back.</summary>
     public Action? AfterSend { get; set; }
 
+    private int NextAffected() => AffectedAt?.Invoke(++_writes) ?? Affected;
+
     private int Affect(DbCommand command)
     {
         Texts.Add(command.CommandText);
@@ -83,7 +111,7 @@ internal sealed class StatelessWorld
             during();
         }
 
-        return Affected;
+        return NextAffected();
     }
 
     private static void RegisterGlobal(MappingCatalog catalog)
@@ -138,9 +166,16 @@ internal sealed class StatelessWorld
     internal sealed class FailingBinder : IParameterBinder
     {
         private readonly RecordingBinder _inner = new();
+        private int _bound;
 
         /// <summary>Gets or sets whether the next parameter bound throws, once.</summary>
         public bool FailsNext { get; set; }
+
+        /// <summary>
+        /// Gets or sets the position, counted from one across the parameters this binder binds, of the
+        /// parameter that throws, once; zero for none.
+        /// </summary>
+        public int FailsOnParameter { get; set; }
 
         /// <summary>Gets or sets what runs once, as the next parameter is bound, as a converter that calls back would.</summary>
         public Action? WhileBinding { get; set; }
@@ -188,6 +223,13 @@ internal sealed class StatelessWorld
 
         private void Fail()
         {
+            _bound++;
+
+            if (_bound == FailsOnParameter)
+            {
+                throw new FormatException("A converter failed.");
+            }
+
             if (WhileBinding is { } during)
             {
                 WhileBinding = null;

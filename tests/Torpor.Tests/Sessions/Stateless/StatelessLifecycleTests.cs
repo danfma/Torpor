@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using Torpor.Sessions;
 using Torpor.Testing.Publishing.Tenancy;
 using Torpor.Testing.Sessions;
+using TUnit.Assertions.Enums;
 
 namespace Torpor.Tests.Sessions.Stateless;
 
@@ -38,13 +39,16 @@ public sealed class StatelessLifecycleTests
 
         await Assert
             .That(refused)
-            .IsEquivalentTo([
-                "write: still executing",
-                "begin: still executing",
-                "dispose: still executing",
-                "commit: still executing",
-                "rollback: still executing",
-            ]);
+            .IsEquivalentTo(
+                [
+                    "write: still executing",
+                    "begin: still executing",
+                    "dispose: still executing",
+                    "commit: still executing",
+                    "rollback: still executing",
+                ],
+                CollectionOrdering.Matching
+            );
         await Assert.That(session.State).IsEqualTo(SessionState.Open);
 
         await transaction.Commit(api);
@@ -72,7 +76,9 @@ public sealed class StatelessLifecycleTests
 
         await session.Insert(api, new Marker(1));
 
-        await Assert.That(refused).IsEquivalentTo(["write: still executing"]);
+        await Assert
+            .That(refused)
+            .IsEquivalentTo(["write: still executing"], CollectionOrdering.Matching);
 
         foreach (var task in faulted)
         {
