@@ -92,6 +92,28 @@ internal readonly struct EntityWriter<TEntity, TId, TSnapshot, TPersistence, TOw
         return _statements.Update(changes, version);
     }
 
+    /// <summary>
+    /// Fills the session's tenant into an entity whose tenant is still unset, after
+    /// <see cref="Ensure"/> admitted it. A type with no tenant column does nothing.
+    /// </summary>
+    /// <param name="entity">The entity.</param>
+    public void Fill(TEntity entity) => _ownership.Fill(entity);
+
+    /// <summary>
+    /// Binds an update of every updatable column (<see cref="EntityStatements.UpdatableColumns"/>),
+    /// the key, the version it checks and the tenant: the update of a write that has no snapshot.
+    /// </summary>
+    /// <param name="entity">The entity.</param>
+    /// <param name="sink">The parameters of the command, or of one command of a batch.</param>
+    /// <returns>The statement, <see cref="EntityStatements.FullUpdate"/>, outside the cache of sets.</returns>
+    public string FullUpdate(TEntity entity, ParameterSink sink)
+    {
+        TPersistence.BindUpdate(entity, _statements.UpdatableColumns, VersionWrite.Checked, sink);
+        _ownership.Bind(sink);
+
+        return _statements.FullUpdate;
+    }
+
     /// <summary>Binds a delete by identifier, then the version the entity carries, then the tenant.</summary>
     /// <param name="id">The identifier to delete; the caller's own when the entity's may have been altered.</param>
     /// <param name="entity">The entity, which carries the version.</param>
