@@ -386,7 +386,7 @@ callback before commit is empty.
 | A client-side failure before the statement is sent (binding, a converter) | `Open`, nothing sent | `Open`, transaction committable | `Open` |
 | The server rejected the statement and the connection is open (`IFailureClassifier`), a write | `Open`: nothing applied, the instance unchanged | transaction rollback-only | session `Faulted` (ADR-0018, Decision 5) |
 | `StaleObjectStateException` (0 rows) | `Open`, instance unchanged | transaction rollback-only | session `Faulted` |
-| A write whose outcome is unknown (lost connection, client timeout or cancellation after sending, a classifier that throws), or that applied and returned no generated version (ADR-0016) | session `Faulted` | transaction rollback-only | session `Faulted` |
+| A write whose outcome is unknown (lost connection, client timeout or cancellation after sending, a classifier that throws, or a provider that reports no row count for a checked write), or that applied and returned no generated version (ADR-0016) | session `Faulted` | transaction rollback-only | session `Faulted` |
 | A failed driver call of a read | `Open` | transaction rollback-only | session `Faulted` |
 | A failed commit (unknown outcome) or a failed rollback | not applicable | session `Faulted` | not applicable |
 | An explicit rollback, or disposing the transaction without a commit | not applicable | **session `Open`** | not applicable |
@@ -587,11 +587,19 @@ null counter version needs after its insert (ADR-0030, #90); `StatelessWrites.Ac
 one place. The single-write cursor yields no write after the first; the multiple calls (slice 4) extend
 the same source to several elements, and change `Write`, `SendAsync` and `Fail` with it: a call that
 begins the implicit transaction commits it before `Accept` and rolls it back when the call fails.
+For that slice, `StatelessWrites.OutcomeUnknown` (a provider that reported no row count) does not
+count when the implicit transaction undid the call, because a rollback leaves nothing applied; and
+`applied = true` is set only after the implicit transaction's commit, not after the statements.
 #123 (ADR-0030) brings two members of the persistence this slice does not call yet:
 `VerifyGeneratedVersion`, to call before the returned version is kept, and `AcceptInsertedVersion`
-(above). The session and `Session` share their transaction lifecycle in the `SessionTransactions`
-struct (begin, dispose, the end of a transaction, the user's transaction, the disposed and discarded
-flags); each keeps its policy.
+(above). At that merge, `EntityWriter.NoReturnedVersion` must create that PR's
+`NoReturnedVersionException`: with the current type an absent version is reported as a converter
+failure in an atomic batch. The merge also needs a test of a stateless `Insert` followed by an
+`Update` of the same entity with a null counter.
+
+The session and `Session` share their lifecycle in the `SessionLifecycle` struct (begin, dispose, once
+and idempotent, the end of a transaction, the user's transaction, the disposed and discarded flags and
+the `SessionState` they give); each keeps its policy.
 
 **Alternative: the stateless source as a member of the full tracker** (an earlier draft): it has
 `TPersistence` in scope, but reaching it through `EntityTrackers.For` builds the entry table, the
