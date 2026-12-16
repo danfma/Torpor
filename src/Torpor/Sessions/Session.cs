@@ -860,11 +860,12 @@ internal sealed class Session
 
     void IQueryOrigin.ThrowIfUnusable() => ThrowIfUnusable();
 
-    // No mode yet: the query resolves its own through ExplicitReadMode each time it runs
-    // (ReadingIn), so the rows a native query is made with carry the placeholder NoPromotion,
-    // which it always replaces. A caller that skips ReadingIn reads writable and ignores
-    // DefaultReadOnly; the mode is not known here (SetReadOnly comes later in the query's chain),
-    // so a required argument would only move the placeholder to the caller.
+    // No mode yet: a query without an explicit SetReadOnly reads in the session's DefaultReadOnly
+    // as it is when the query runs, not when AddEntity is called, so the query resolves its own
+    // through ExplicitReadMode each time it runs (ReadingIn). The rows carry the placeholder
+    // NoPromotion until then. A caller that skips ReadingIn reads writable and ignores
+    // DefaultReadOnly. ADR-0033 (Decision 5) replaces this seam with EntityQueryOf, so the
+    // placeholder is temporary.
     EntityRows<TEntity> IEntityRowsSource.EntityRowsOf<TEntity>(string commandText) =>
         new(
             _trackers.For<TEntity>(),
@@ -1312,9 +1313,8 @@ internal sealed class Session
 
     IOwnerLinks<TChild> ICollectionSource.OwnerLinksOf<TChild>() => _trackers.For<TChild>();
 
-    bool ICollectionSource.Tracks<TChild>(TChild child) =>
-        _trackers.ExistingFor<TChild>() is { } tracker
-        && tracker.StandingOf(child) != EntityStanding.Untracked;
+    EntityStanding ICollectionSource.StandingOf<TChild>(TChild child) =>
+        _trackers.ExistingFor<TChild>()?.StandingOf(child) ?? EntityStanding.Untracked;
 
     void ICollectionSource.EnsureChild<TChild>(TChild child) =>
         _trackers.For<TChild>().EnsureMembership(child, TenantOperations.QueuedMembership);

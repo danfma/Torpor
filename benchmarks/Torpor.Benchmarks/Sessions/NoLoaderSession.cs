@@ -23,7 +23,7 @@ internal sealed class NoLoaderSession : ILoaderSession
     public void EnsureChild<TChild>(TChild child)
         where TChild : class => throw new NotSupportedException(Refusal);
 
-    public bool Tracks<TChild>(TChild child)
+    public EntityStanding StandingOf<TChild>(TChild child)
         where TChild : class => throw new NotSupportedException(Refusal);
 
     public TEntity? Get<TEntity, TId>(TId id)
