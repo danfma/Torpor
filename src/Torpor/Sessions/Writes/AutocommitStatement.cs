@@ -12,7 +12,8 @@ namespace Torpor.Sessions.Writes;
 /// command could not be prepared, the caller cancelled before it was sent) applied nothing. The
 /// command is disposed best-effort once the outcome is decided.
 /// </summary>
-internal sealed class AutocommitStatement : WriteExecution
+internal sealed class AutocommitStatement<TWrites> : WriteExecution<TWrites>
+    where TWrites : struct, IPendingWrites
 {
     private readonly bool _readsVersions;
 
@@ -22,18 +23,14 @@ internal sealed class AutocommitStatement : WriteExecution
     }
 
     /// <summary>Gets the shared, stateless instance.</summary>
-    public static AutocommitStatement Instance { get; } = new(readsVersions: false);
+    public static AutocommitStatement<TWrites> Instance { get; } = new(readsVersions: false);
 
     /// <summary>Gets the shared, stateless instance that also reads the version a write returns (ADR-0016).</summary>
-    private static AutocommitStatement Reading { get; } = new(readsVersions: true);
+    private static AutocommitStatement<TWrites> Reading { get; } = new(readsVersions: true);
 
-    public override WriteExecution ReadingVersions => Reading;
+    public override WriteExecution<TWrites> ReadingVersions => Reading;
 
-    public override void Execute(
-        IWriteTarget target,
-        ref PendingWriteCursor writes,
-        in PendingWrite first
-    )
+    public override void Execute(IWriteTarget target, ref TWrites writes, in PendingWrite first)
     {
         var command = target.Connection.CreateCommand();
         var returnsVersion = _readsVersions && first.Source.ReturnsVersion(first.Kind);
@@ -91,7 +88,7 @@ internal sealed class AutocommitStatement : WriteExecution
 
     public override async ValueTask ExecuteAsync(
         IWriteTarget target,
-        PendingWriteCursor writes,
+        TWrites writes,
         PendingWrite first,
         CancellationToken cancellationToken
     )

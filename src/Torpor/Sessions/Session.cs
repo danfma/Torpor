@@ -1095,7 +1095,7 @@ internal sealed class Session
                     _implicitTransaction.EnsureStarted();
                 }
 
-                var execution = _writeExecutions.For(
+                var execution = _writeExecutions.For<PendingWriteCursor>(
                     ProfileOf(writes, first, intoImplicitTransaction)
                 );
 
@@ -1161,7 +1161,7 @@ internal sealed class Session
                         .ConfigureAwait(false);
                 }
 
-                var execution = _writeExecutions.For(
+                var execution = _writeExecutions.For<PendingWriteCursor>(
                     ProfileOf(writes, first, intoImplicitTransaction)
                 );
 

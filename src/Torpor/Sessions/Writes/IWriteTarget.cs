@@ -5,7 +5,7 @@ using Torpor.Sql.Binding;
 namespace Torpor.Sessions.Writes;
 
 /// <summary>
-/// What a <see cref="WriteExecution"/> needs from the session it flushes: the connection, the
+/// What a <see cref="WriteExecution{TWrites}"/> needs from the session it flushes: the connection, the
 /// binder, the implicit transaction and how a failed write outside any transaction is settled. It
 /// keeps the executions independent of the session class, as <see cref="ITransactionOwner"/> does
 /// for the explicit transaction.

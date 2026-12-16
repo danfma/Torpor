@@ -18,7 +18,7 @@ namespace Torpor.Sessions.Tracking;
 /// first write is its only one before it executes anything.
 /// </para>
 /// </remarks>
-internal struct PendingWriteCursor
+internal struct PendingWriteCursor : IPendingWrites
 {
     private readonly FlushOrder _order;
 
@@ -48,8 +48,7 @@ internal struct PendingWriteCursor
     public static PendingWriteCursor WithoutGuards(FlushOrder order) =>
         new(order, FlushOrder.StepAfterGuards);
 
-    /// <summary>Finds the next pending write and marks it as being written.</summary>
-    /// <returns>The write, or <c>default</c> when no write is left.</returns>
+    /// <inheritdoc />
     public PendingWrite Next()
     {
         for (; _step < FlushOrder.KindCount; _step++)
@@ -77,15 +76,10 @@ internal struct PendingWriteCursor
         return default;
     }
 
-    /// <summary>Tells whether a write is left after the last one found, without marking it.</summary>
-    /// <returns><see langword="true"/> if <see cref="Next"/> would find another write.</returns>
+    /// <inheritdoc />
     public readonly bool HasNext() => HasWrite(checkedOnly: false);
 
-    /// <summary>
-    /// Tells whether a write is left after the last one found whose affected rows must be checked
-    /// (ADR-0019, Decision 6): an update or a delete. Nothing is marked.
-    /// </summary>
-    /// <returns><see langword="true"/> if <see cref="Next"/> would find such a write.</returns>
+    /// <inheritdoc />
     public readonly bool HasCheckedWrite() => HasWrite(checkedOnly: true);
 
     private readonly bool HasWrite(bool checkedOnly)
