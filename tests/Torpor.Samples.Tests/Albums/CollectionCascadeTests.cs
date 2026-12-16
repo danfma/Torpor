@@ -1199,4 +1199,65 @@ public sealed class CollectionCascadeTests
 
         await Assert.That(pinboard.Pins.SequenceEqual([pin])).IsTrue();
     }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task EvictingALoadedMemberQueuedOnAReadOnlyOwnerWithPersistDoesNotDuplicateItOnLoad(
+        SessionApi api
+    )
+    {
+        var scenario = Open();
+        var markId = Id(1);
+
+        scenario.Database.ReturnsRow(PlaylistRow(PlaylistId, "Late night"));
+        scenario.Database.ReturnsRow(BookmarkRow(markId, "Marked", PlaylistId));
+
+        await using var session = scenario.Factory.OpenSession();
+        var playlist = (await session.Get<Playlist, Guid>(api, PlaylistId))!;
+        var mark = (await session.Get<Bookmark, Guid>(api, markId))!;
+
+        session.SetReadOnly(playlist, true);
+        playlist.AddBookmark(mark);
+        session.SetReadOnly(playlist, false);
+        session.Evict(mark);
+        await session.Flush(api);
+
+        scenario.Database.ReturnsRow(BookmarkRow(markId, "Marked", PlaylistId));
+        await session.Initialize(api, playlist.Bookmarks);
+
+        await Assert.That(playlist.Bookmarks).Count().IsEqualTo(1);
+        await Assert.That(playlist.Bookmarks.Single()).IsNotSameReferenceAs(mark);
+    }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task EvictingALoadedMemberQueuedOnAReadOnlyOwnerWithPersistDoesNotInsertItOnALaterFlush(
+        SessionApi api
+    )
+    {
+        var scenario = Open();
+        var markId = Id(1);
+
+        scenario.Database.ReturnsRow(PlaylistRow(PlaylistId, "Late night"));
+        scenario.Database.ReturnsRow(BookmarkRow(markId, "Marked", PlaylistId));
+
+        await using var session = scenario.Factory.OpenSession();
+        var playlist = (await session.Get<Playlist, Guid>(api, PlaylistId))!;
+        var mark = (await session.Get<Bookmark, Guid>(api, markId))!;
+
+        session.SetReadOnly(playlist, true);
+        playlist.AddBookmark(mark);
+        session.SetReadOnly(playlist, false);
+        session.Evict(mark);
+        await session.Flush(api);
+
+        await Assert.That(Written(scenario)).IsEmpty();
+
+        playlist.AddBookmark(new Bookmark(Id(2), "New"));
+        await session.Flush(api);
+
+        await Assert.That(Written(scenario).SequenceEqual([InsertBookmark])).IsTrue();
+    }
 }

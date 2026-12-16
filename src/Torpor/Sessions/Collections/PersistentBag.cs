@@ -236,26 +236,10 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
     /// </summary>
     internal void Detach() => _detached = true;
 
-    void IPersistentCollection.RecordRemovedQueued(HashSet<object> removed)
-    {
-        if (_queued is not { } queued)
-        {
-            return;
-        }
-
-        foreach (var member in queued)
-        {
-            if (_loader.StandingOf(member) is EntityStanding.Removed)
-            {
-                removed.Add(member);
-            }
-        }
-    }
-
-    void IPersistentCollection.Accepted(HashSet<object>? removed)
+    void IPersistentCollection.Accepted()
     {
         // The unwritten members are the tail of a snapshot, and an unloaded bag keeps nothing else
-        // in it.
+        // in it: the queue rebuilt below is made of them alone.
         Debug.Assert(
             _unwrittenCount <= (_snapshot?.Length ?? 0)
                 && (_items is not null || _unwrittenCount == (_snapshot?.Length ?? 0)),
@@ -270,11 +254,20 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
         _modified = false;
 
         // A member the session wrote or deleted since is no longer unwritten.
-        var unwritten = _unwrittenCount > 0 ? StillUnwritten(removed) : null;
+        var unwritten = _unwrittenCount > 0 ? StillUnwritten() : null;
 
-        // Members the session now tracks or deleted in this flush belong to the database query on
-        // load; only untracked additions stay queued until the collection loads, regardless of cascade.
-        KeepUntrackedQueued(removed);
+        // With Persist, only unwritten additions from a read-only promotion stay queued: keeping
+        // any other Untracked entry would retain an evicted loaded row and duplicate or re-insert it.
+        // Without Persist, untracked additions stay queued until load, while tracked and deleted
+        // rows belong to the database query.
+        if ((_loader.Cascade & Cascade.Persist) != 0)
+        {
+            _queued = _items is null && unwritten is not null ? new List<T>(unwritten) : null;
+        }
+        else
+        {
+            KeepUntrackedQueued();
+        }
 
         if (_loader.KeepsSnapshot && _items is { } items)
         {
@@ -290,7 +283,7 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
     /// Keeps in the queue only the untracked, non-deleted members in order so a later load reads
     /// tracked rows from the database.
     /// </summary>
-    private void KeepUntrackedQueued(HashSet<object>? removed)
+    private void KeepUntrackedQueued()
     {
         if (_queued is not { } queued)
         {
@@ -303,10 +296,7 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
         {
             var member = queued[index];
 
-            if (
-                (removed is null || !removed.Contains(member))
-                && _loader.StandingOf(member) is EntityStanding.Untracked
-            )
+            if (_loader.StandingOf(member) is EntityStanding.Untracked)
             {
                 queued[kept++] = member;
             }
@@ -424,16 +414,13 @@ internal sealed class PersistentBag<T> : IList<T>, IPersistentCollection
     }
 
     /// <summary>The unwritten members the session still does not write, in order; <see langword="null"/> when none.</summary>
-    private T[]? StillUnwritten(HashSet<object>? removed)
+    private T[]? StillUnwritten()
     {
         List<T>? kept = null;
 
         foreach (var member in Unwritten())
         {
-            if (
-                (removed is null || !removed.Contains(member))
-                && _loader.StandingOf(member) is EntityStanding.Untracked
-            )
+            if (_loader.StandingOf(member) is EntityStanding.Untracked)
             {
                 (kept ??= []).Add(member);
             }

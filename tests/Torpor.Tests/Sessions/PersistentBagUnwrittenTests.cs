@@ -214,8 +214,7 @@ public sealed class PersistentBagUnwrittenTests
     [Test]
     [Arguments(Cascade.DeleteOrphans)]
     [Arguments(Cascade.None)]
-    [Arguments(Cascade.All)]
-    public async Task AcceptedKeepsUntrackedQueuedMembersAndDropsRemovedOnesUnderAnyCascade(
+    public async Task AcceptedKeepsUntrackedQueuedMembersAndDropsRemovedOnesWithoutPersist(
         Cascade cascade
     )
     {
@@ -228,16 +227,7 @@ public sealed class PersistentBagUnwrittenTests
         bag.Add(removed);
         loader.Track(removed, EntityStanding.Removed);
 
-        var removedDuringPass = new HashSet<object>(ReferenceEqualityComparer.Instance);
-        ((IPersistentCollection)bag).RecordRemovedQueued(removedDuringPass);
-
-        // RecordRemovedQueued must not mutate the queue before commit.
-        await Assert.That(bag.HasQueued).IsTrue();
-        await Assert.That(removedDuringPass).Contains(removed);
-
-        // Simulate Session.AcceptWrites forgetting the deleted entity before _cascade.Accepted runs.
-        loader.Track(removed, EntityStanding.Untracked);
-        ((IPersistentCollection)bag).Accepted(removedDuringPass);
+        ((IPersistentCollection)bag).Accepted();
 
         await Assert.That(bag.HasQueued).IsTrue();
 
@@ -245,5 +235,25 @@ public sealed class PersistentBagUnwrittenTests
 
         await Assert.That(bag.Members).Count().IsEqualTo(1);
         await Assert.That(bag[0]).IsSameReferenceAs(untracked);
+    }
+
+    [Test]
+    [Arguments(Cascade.All)]
+    [Arguments(Cascade.Persist)]
+    public async Task AcceptedWithPersistDropsEvictedUntrackedMembersFromQueue(Cascade cascade)
+    {
+        var evicted = new Member(1);
+        var loader = new StandingLoader(cascade);
+        var bag = new PersistentBag<Member>(new Owner(), loader, items: null, modified: false);
+
+        bag.Add(evicted);
+
+        ((IPersistentCollection)bag).Accepted();
+
+        await Assert.That(bag.HasQueued).IsFalse();
+
+        bag.FillLoaded([]);
+
+        await Assert.That(bag.Members).IsEmpty();
     }
 }

@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -37,11 +36,6 @@ internal interface IPersistentCollection
     /// <param name="cancellationToken">Cancels the load.</param>
     ValueTask InitializeAsync(CancellationToken cancellationToken);
 
-    /// <summary>Records any queued members the session is already deleting during this flush.</summary>
-    /// <param name="removed">Set collecting queued instances whose current standing is removed.</param>
-    void RecordRemovedQueued(HashSet<object> removed);
-
     /// <summary>Settles the collection after a successful flush: it is unmodified and its orphans are forgotten.</summary>
-    /// <param name="removed">Queued members that were deleted during the flush before trackers forgot them.</param>
-    void Accepted(HashSet<object>? removed = null);
+    void Accepted();
 }

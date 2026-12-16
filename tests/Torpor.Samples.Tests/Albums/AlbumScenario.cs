@@ -52,6 +52,9 @@ internal static class AlbumScenario
     public const string InsertCredit =
         "INSERT INTO \"credits\" (\"id\", \"name\", \"track_id\") VALUES ($1, $2, $3)";
 
+    public const string InsertBookmark =
+        "INSERT INTO \"bookmarks\" (\"id\", \"note\", \"playlist_id\") VALUES ($1, $2, $3)";
+
     public const string DeletePlaylist = "DELETE FROM \"playlists\" WHERE \"id\" = $1";
 
     public const string DeleteBookmark = "DELETE FROM \"bookmarks\" WHERE \"id\" = $1";
@@ -110,6 +113,12 @@ internal static class AlbumScenario
 
     public static (string Name, object? Value)[] PlaylistRow(Guid id, string name) =>
         [("id", id), ("name", name)];
+
+    public static (string Name, object? Value)[] BookmarkRow(
+        Guid id,
+        string note,
+        Guid playlistId
+    ) => [("id", id), ("note", note), ("playlist_id", playlistId)];
 
     public static (string Name, object? Value)[] PinboardRow(Guid id, string name) =>
         [("id", id), ("name", name)];
