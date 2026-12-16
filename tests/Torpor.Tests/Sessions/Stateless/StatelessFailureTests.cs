@@ -69,6 +69,67 @@ public sealed class StatelessFailureTests
     }
 
     [Test]
+    [Arguments(Place.OwnTransaction, SessionApi.Sync, "insert")]
+    [Arguments(Place.OwnTransaction, SessionApi.Async, "insert")]
+    [Arguments(Place.OwnTransaction, SessionApi.Sync, "update")]
+    [Arguments(Place.OwnTransaction, SessionApi.Async, "update")]
+    [Arguments(Place.OwnTransaction, SessionApi.Sync, "delete")]
+    [Arguments(Place.OwnTransaction, SessionApi.Async, "delete")]
+    [Arguments(Place.Supplied, SessionApi.Sync, "insert")]
+    [Arguments(Place.Supplied, SessionApi.Async, "insert")]
+    [Arguments(Place.Supplied, SessionApi.Sync, "update")]
+    [Arguments(Place.Supplied, SessionApi.Async, "update")]
+    [Arguments(Place.Supplied, SessionApi.Sync, "delete")]
+    [Arguments(Place.Supplied, SessionApi.Async, "delete")]
+    public async Task AClientFailureBeforeTheStatementIsSentInsideATransactionLeavesItCommittable(
+        Place place,
+        SessionApi api,
+        string write
+    )
+    {
+        var world = new StatelessWorld();
+        await using var scene = await Scene.Open(world, place, api);
+        var crate = new Crate(1, "title") { Version = 5 };
+
+        world.Binder.FailsNext = true;
+
+        await Assert
+            .That(async () => await Write(scene.Session, api, write, crate))
+            .Throws<FormatException>();
+
+        await Assert.That(world.Texts).IsEmpty();
+        await Assert.That(crate.Version).IsEqualTo(5);
+        await Assert.That(scene.Session.State).IsEqualTo(SessionState.Open);
+        await scene.AssertCommittable(api);
+    }
+
+    [Test]
+    [Arguments(Place.OwnTransaction, SessionApi.Sync)]
+    [Arguments(Place.OwnTransaction, SessionApi.Async)]
+    [Arguments(Place.Supplied, SessionApi.Sync)]
+    [Arguments(Place.Supplied, SessionApi.Async)]
+    public async Task AWriteThatFailsToBindAfterASentOneInTheSameTransactionStillCommits(
+        Place place,
+        SessionApi api
+    )
+    {
+        var world = new StatelessWorld();
+        await using var scene = await Scene.Open(world, place, api);
+
+        await scene.Session.Insert(api, new Crate(1, "sent"));
+
+        world.Binder.FailsNext = true;
+
+        await Assert
+            .That(async () => await scene.Session.Insert(api, new Crate(2, "unbound")))
+            .Throws<FormatException>();
+
+        await Assert.That(world.Texts).Count().IsEqualTo(1);
+        await Assert.That(scene.Session.State).IsEqualTo(SessionState.Open);
+        await scene.AssertCommittable(api);
+    }
+
+    [Test]
     [Arguments(Place.Outside, SessionApi.Sync, SessionState.Open, false)]
     [Arguments(Place.Outside, SessionApi.Async, SessionState.Open, false)]
     [Arguments(Place.OwnTransaction, SessionApi.Sync, SessionState.Open, true)]
@@ -346,6 +407,19 @@ public sealed class StatelessFailureTests
             .Throws<InvalidOperationException>()
             .WithMessageContaining("application's transaction");
     }
+
+    private static ValueTask Write(
+        IStatelessSession session,
+        SessionApi api,
+        string write,
+        Crate crate
+    ) =>
+        write switch
+        {
+            "insert" => session.Insert(api, crate),
+            "update" => session.Update(api, crate),
+            _ => session.Delete(api, crate),
+        };
 
     /// <summary>A stateless session in one of the three places a failure can happen in.</summary>
     private sealed class Scene : IAsyncDisposable

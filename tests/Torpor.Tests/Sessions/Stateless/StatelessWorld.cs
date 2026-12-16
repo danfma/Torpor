@@ -98,6 +98,7 @@ internal sealed class StatelessWorld
         catalog.Add<TenantBasketPersistence, TenantBasket, int, TenantBasketSnapshot>();
         catalog.Add<TenantItemPersistence, TenantItem, int, TenantItemSnapshot>();
         catalog.Add<GlobalLookupPersistence, GlobalLookup, int, GlobalLookupSnapshot>();
+        catalog.Add<PalletPersistence, Pallet, int, PalletSnapshot>();
     }
 
     /// <summary>A binder that records what it binds and can fail the next parameter, as a converter would.</summary>

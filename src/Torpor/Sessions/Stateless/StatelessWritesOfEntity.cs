@@ -1,6 +1,9 @@
 using System;
 using System.Data.Common;
+using Torpor.Diagnostics;
+using Torpor.Sessions.Associations;
 using Torpor.Sessions.Tracking;
+using Torpor.Sessions.Writes;
 using Torpor.Sql;
 using Torpor.Sql.Binding;
 
@@ -20,8 +23,8 @@ internal sealed class StatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOw
     where TPersistence : IEntityPersistence<TEntity, TId, TSnapshot>
     where TOwnership : struct, IEntityOwnership<TEntity>
 {
-    private readonly EntityStatements _statements;
-    private readonly TOwnership _ownership;
+    private readonly OwnerKeyEdge? _ownerKey;
+    private readonly ColumnSet _updatable;
     private readonly EntityWriter<TEntity, TId, TSnapshot, TPersistence, TOwnership> _writer;
 
     private TEntity? _entity;
@@ -33,8 +36,8 @@ internal sealed class StatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOw
     /// <param name="ownership">Whether and how the type is tenant-scoped in this session.</param>
     public StatelessWrites(EntityStatements statements, TOwnership ownership)
     {
-        _statements = statements;
-        _ownership = ownership;
+        _ownerKey = statements.OwnerKey;
+        _updatable = statements.UpdatableColumns;
         _writer = new(statements, ownership);
     }
 
@@ -86,7 +89,7 @@ internal sealed class StatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOw
         return write.Kind switch
         {
             WriteKind.Insert => _writer.Insert(entity, sink),
-            WriteKind.Update => PrepareUpdate(entity, sink),
+            WriteKind.Update => _writer.FullUpdate(entity, sink),
             WriteKind.Delete => _writer.Delete(IdAt(write.Index), entity, sink),
             _ => throw new ArgumentOutOfRangeException(
                 nameof(write),
@@ -97,8 +100,14 @@ internal sealed class StatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOw
     }
 
     /// <inheritdoc />
-    public override void VerifyAffected(in PendingWrite write, int affected) =>
-        _writer.VerifyAffected(write.Kind, affected, IdAt(write.Index));
+    public override void VerifyAffected(in PendingWrite write, int affected)
+    {
+        // The identifier is read only for the write that found no row.
+        if (_writer.FoundNoRow(write.Kind, affected))
+        {
+            throw TorporTelemetry.Raised(_writer.Stale(IdAt(write.Index)), typeof(TEntity));
+        }
+    }
 
     /// <inheritdoc />
     public override bool ReturnsVersion(WriteKind kind) => _writer.ReturnsVersion(kind);
@@ -151,11 +160,11 @@ internal sealed class StatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOw
 
     /// <inheritdoc />
     protected override ColumnSet ChangesOf(WriteKind kind) =>
-        kind == WriteKind.Update ? _statements.FullUpdateColumns : default;
+        kind == WriteKind.Update ? _updatable : default;
 
     private void AdmitInsert(TEntity entity)
     {
-        if (_statements.OwnerKey is { } edge)
+        if (_ownerKey is { } edge)
         {
             throw new InvalidOperationException(
                 $"'{typeof(TEntity).Name}' is the child of the key-owning collection '{edge.Owner}.{edge.Collection}' (ADR-0019): its owner's key is not part of the entity, so a stateless session cannot insert it. Insert it through its owner's collection in an ISession."
@@ -174,7 +183,7 @@ internal sealed class StatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOw
             );
         }
 
-        if (!_statements.HasFullUpdate)
+        if (_updatable.IsEmpty && !TPersistence.Shape.IsVersioned)
         {
             throw new InvalidOperationException(
                 $"'{typeof(TEntity).Name}' has no column a stateless update can set: its columns are its key and tenant, and it has no version."
@@ -191,16 +200,8 @@ internal sealed class StatelessWrites<TEntity, TId, TSnapshot, TPersistence, TOw
     /// </summary>
     private void Admit(TEntity entity, string operation)
     {
-        _ownership.Ensure(entity, TenantAssignment.AcceptUnset, operation);
-        _ownership.Fill(entity);
-    }
-
-    private string PrepareUpdate(TEntity entity, ParameterSink sink)
-    {
-        TPersistence.BindUpdate(entity, _statements.FullUpdateColumns, VersionWrite.Checked, sink);
-        _ownership.Bind(sink);
-
-        return _statements.FullUpdate;
+        _writer.Ensure(entity, TenantAssignment.AcceptUnset, operation);
+        _writer.Fill(entity);
     }
 
     private void AcceptInserted(TEntity entity) =>

@@ -4,7 +4,6 @@ using System.Threading.Tasks;
 using Torpor.Diagnostics;
 using Torpor.Sessions.Connections;
 using Torpor.Sessions.MultiTenancy;
-using Torpor.Sessions.Tracking;
 using Torpor.Sessions.Transactions;
 using Torpor.Sessions.Writes;
 using Torpor.Sql.Binding;
@@ -30,6 +29,7 @@ internal sealed class StatelessSession : IStatelessSession, ITransactionOwner, I
     private IUserTransaction? _transaction;
     private bool _disposed;
     private bool _discarded;
+    private bool _sent;
 
     public StatelessSession(
         DatabaseProvider provider,
@@ -66,6 +66,10 @@ internal sealed class StatelessSession : IStatelessSession, ITransactionOwner, I
     ImplicitTransaction IWriteTarget.ImplicitTransaction => _implicitTransaction;
 
     AutocommitOutcome IWriteTarget.Autocommit => _autocommit;
+
+    // What a failure of the call is settled by: from here on the statement may have reached the server.
+    // Cleared at the start of every call, so the send of an earlier one never counts for a later one.
+    void IWriteTarget.BeforeSend() => _sent = true;
 
     /// <summary>
     /// Gets the write source of an entity type, creating it; for tests only, the one test-only seam
@@ -302,6 +306,8 @@ internal sealed class StatelessSession : IStatelessSession, ITransactionOwner, I
         ThrowIfUnusable();
         ArgumentNullException.ThrowIfNull(entity);
 
+        _sent = false;
+
         var source = _writes.For<TEntity>();
 
         _connection.Guard.ThrowIfReading();
@@ -318,8 +324,10 @@ internal sealed class StatelessSession : IStatelessSession, ITransactionOwner, I
         );
 
     /// <summary>
-    /// Settles a failed write (ADR-0033, Decision 3). Inside the user's transaction it makes the
-    /// transaction rollback-only, or discards a supplied session: the statement may have been sent.
+    /// Settles a failed write (ADR-0033, Decision 3). Inside the user's transaction a failure after
+    /// the executions reported the send (<see cref="IWriteTarget.BeforeSend"/>) makes the transaction
+    /// rollback-only, or discards a supplied session, because the statement may have been sent; a
+    /// failure before it (binding, a converter) sent nothing and leaves the transaction committable.
     /// Outside one, the execution already settled a failed statement; only a write that applied and
     /// then could not be accepted leaves an outcome the session cannot use.
     /// </summary>
@@ -327,7 +335,10 @@ internal sealed class StatelessSession : IStatelessSession, ITransactionOwner, I
     {
         if (_transaction is { } transaction)
         {
-            transaction.FailedInside();
+            if (_sent)
+            {
+                transaction.FailedInside();
+            }
 
             return;
         }

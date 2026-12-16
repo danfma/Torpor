@@ -1,4 +1,4 @@
-using Torpor.Sessions.Tracking;
+using Torpor.Sessions.Writes;
 
 namespace Torpor.Sessions.Stateless;
 
@@ -23,9 +23,5 @@ internal struct StatelessWriteCursor : IPendingWrites
     /// <inheritdoc />
     public PendingWrite Next() => HasNext() ? _source.WriteAt(_next++) : default;
 
-    /// <inheritdoc />
-    public readonly bool HasNext() => _next < _source.Count;
-
-    /// <inheritdoc />
-    public readonly bool HasCheckedWrite() => HasNext() && _source.Kind.ChecksRows();
+    private readonly bool HasNext() => _next < _source.Count;
 }

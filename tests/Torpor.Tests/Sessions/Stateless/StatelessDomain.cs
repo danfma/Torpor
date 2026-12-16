@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using Torpor.Mapping;
 using Torpor.Testing.Kernel;
@@ -114,6 +115,34 @@ internal sealed class Tote
     {
         get => _rowVersion;
         set => _rowVersion = value;
+    }
+}
+
+/// <summary>A tenant-scoped entity with a counter version and a column: the update of every column binds them all.</summary>
+internal sealed class Pallet
+{
+#pragma warning disable CS0649, IDE0044
+    private int _version;
+#pragma warning restore CS0649, IDE0044
+
+    private Pallet() { }
+
+    public Pallet(int id, string title)
+    {
+        Id = id;
+        Title = title;
+    }
+
+    public int Id { get; private set; }
+
+    public Guid Tenant { get; set; }
+
+    public string Title { get; set; } = "";
+
+    public int Version
+    {
+        get => _version;
+        set => _version = value;
     }
 }
 
@@ -240,5 +269,17 @@ internal sealed class CargoMapping : ClassMapping<Cargo>
         Table("cargo");
         Id<int>("<Id>k__BackingField");
         Property(cargo => cargo.Note);
+    }
+}
+
+internal sealed class PalletMapping : ClassMapping<Pallet>
+{
+    public PalletMapping()
+    {
+        Table("pallets");
+        Id<int>("<Id>k__BackingField");
+        TenantId(pallet => pallet.Tenant);
+        Property(pallet => pallet.Title);
+        Version<int>("_version");
     }
 }

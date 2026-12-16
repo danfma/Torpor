@@ -187,4 +187,31 @@ public sealed class StatelessTenancyTests
 
         await Assert.That(session.State).IsEqualTo(SessionState.Open);
     }
+
+    [Test]
+    [Arguments(SessionApi.Sync)]
+    [Arguments(SessionApi.Async)]
+    public async Task AFullUpdateBindsTheColumnsThenTheNextVersionThenTheKeyThenTheCurrentVersionThenTheTenant(
+        SessionApi api
+    )
+    {
+        var world = new StatelessWorld(tenanted: true);
+        await using var session = world.Open();
+        var pallet = new Pallet(4, "title") { Version = 8 };
+
+        await session.Update(api, pallet);
+
+        await Assert
+            .That(world.Texts)
+            .IsEquivalentTo([
+                "UPDATE \"pallets\" SET \"title\" = $1, \"version\" = $2 WHERE \"id\" = $3 AND \"version\" = $4 AND \"tenant_id\" = $5",
+            ]);
+        await Assert
+            .That(string.Join("|", world.Binder.Calls))
+            .IsEqualTo(
+                $"Add<String>(title)|Add<Int32>(9)|Add<Int32>(4)|Add<Int32>(8)|Add<Guid>({Tenant})"
+            );
+        await Assert.That(pallet.Tenant).IsEqualTo(Tenant);
+        await Assert.That(pallet.Version).IsEqualTo(9);
+    }
 }
