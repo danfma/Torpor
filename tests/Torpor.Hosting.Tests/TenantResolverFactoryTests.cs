@@ -306,8 +306,8 @@ public sealed class TenantResolverFactoryTests
         await using var first = provider.CreateAsyncScope();
         await using var second = provider.CreateAsyncScope();
 
-        var firstTenants = BothTenants(first.ServiceProvider, statelessFirst);
-        var secondTenants = BothTenants(second.ServiceProvider, statelessFirst);
+        var firstTenants = ScopedSessions.TenantsOfBoth(first.ServiceProvider, statelessFirst);
+        var secondTenants = ScopedSessions.TenantsOfBoth(second.ServiceProvider, statelessFirst);
 
         await Assert.That(firstTenants.Session).IsEqualTo(firstTenants.Stateless);
         await Assert.That(secondTenants.Session).IsEqualTo(secondTenants.Stateless);
@@ -505,23 +505,6 @@ public sealed class TenantResolverFactoryTests
         await Assert
             .That(scope.ServiceProvider.GetRequiredService<ISession>().TenantIdentifier)
             .IsEqualTo(chosen.Tenant);
-    }
-
-    private static (TenantIdentifier? Session, TenantIdentifier? Stateless) BothTenants(
-        IServiceProvider scope,
-        bool statelessFirst
-    )
-    {
-        if (statelessFirst)
-        {
-            var stateless = scope.GetRequiredService<IStatelessSession>().TenantIdentifier;
-
-            return (scope.GetRequiredService<ISession>().TenantIdentifier, stateless);
-        }
-
-        var session = scope.GetRequiredService<ISession>().TenantIdentifier;
-
-        return (session, scope.GetRequiredService<IStatelessSession>().TenantIdentifier);
     }
 
     private static NpgsqlDataSource Source() =>

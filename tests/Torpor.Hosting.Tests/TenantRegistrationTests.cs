@@ -155,7 +155,7 @@ public sealed class TenantRegistrationTests
     }
 
     [Test]
-    public async Task TorporResolvesItsOwnedResolverNotThePublicSlot()
+    public async Task TorporAndThePublicSlotShareOneScopedResolverInstance()
     {
         await using var source = Source();
         var services = new ServiceCollection();
@@ -391,8 +391,14 @@ public sealed class TenantRegistrationTests
         await using var provider = services.BuildServiceProvider(validateScopes: true);
         await using var firstScope = provider.CreateAsyncScope();
         await using var secondScope = provider.CreateAsyncScope();
-        var (session, stateless) = OpenBoth(firstScope.ServiceProvider, statelessFirst);
-        var (other, otherStateless) = OpenBoth(secondScope.ServiceProvider, statelessFirst);
+        var (session, stateless) = ScopedSessions.OpenBoth(
+            firstScope.ServiceProvider,
+            statelessFirst
+        );
+        var (other, otherStateless) = ScopedSessions.OpenBoth(
+            secondScope.ServiceProvider,
+            statelessFirst
+        );
         var resolver = (ScopeTenant)
             firstScope.ServiceProvider.GetRequiredService<ITenantResolver>();
         var otherResolver = (ScopeTenant)
@@ -443,7 +449,7 @@ public sealed class TenantRegistrationTests
     }
 
     [Test]
-    public async Task TheStatelessSessionResolvesItsOwnedResolverNotThePublicSlot()
+    public async Task TheStatelessSessionAndThePublicSlotShareOneScopedResolverInstance()
     {
         await using var source = Source();
         var services = new ServiceCollection();
@@ -609,15 +615,15 @@ public sealed class TenantRegistrationTests
         var resolver = (ScopeTenant)scope.ServiceProvider.GetRequiredService<ITenantResolver>();
 
         await Assert
-            .That(() => OpenOne(scope.ServiceProvider, statelessFails))
+            .That(() => ScopedSessions.OpenOne(scope.ServiceProvider, statelessFails))
             .ThrowsExactly<InvalidOperationException>()
             .WithMessageContaining("valid tenant");
 
         var tenant = TenantIdentifier.From(Guid.NewGuid());
         resolver.Tenant = tenant;
 
-        var recovered = OpenOne(scope.ServiceProvider, !statelessFails);
-        var other = OpenOne(scope.ServiceProvider, statelessFails);
+        var recovered = ScopedSessions.OpenOne(scope.ServiceProvider, !statelessFails);
+        var other = ScopedSessions.OpenOne(scope.ServiceProvider, statelessFails);
 
         await Assert.That(recovered).IsEqualTo(tenant);
         await Assert.That(other).IsEqualTo(tenant);
@@ -635,7 +641,10 @@ public sealed class TenantRegistrationTests
 
         await using var provider = services.BuildServiceProvider(validateScopes: true);
         var scope = provider.CreateAsyncScope();
-        var (session, stateless) = OpenBoth(scope.ServiceProvider, statelessFirst: false);
+        var (session, stateless) = ScopedSessions.OpenBoth(
+            scope.ServiceProvider,
+            statelessFirst: false
+        );
 
         await scope.DisposeAsync();
 
@@ -728,28 +737,6 @@ public sealed class TenantRegistrationTests
             .That(scope.ServiceProvider.GetRequiredService<ISession>().TenantIdentifier)
             .IsNull();
     }
-
-    private static (ISession Session, IStatelessSession Stateless) OpenBoth(
-        IServiceProvider scope,
-        bool statelessFirst
-    )
-    {
-        if (statelessFirst)
-        {
-            var stateless = scope.GetRequiredService<IStatelessSession>();
-
-            return (scope.GetRequiredService<ISession>(), stateless);
-        }
-
-        var session = scope.GetRequiredService<ISession>();
-
-        return (session, scope.GetRequiredService<IStatelessSession>());
-    }
-
-    private static TenantIdentifier? OpenOne(IServiceProvider scope, bool stateless) =>
-        stateless
-            ? scope.GetRequiredService<IStatelessSession>().TenantIdentifier
-            : scope.GetRequiredService<ISession>().TenantIdentifier;
 
     private static NpgsqlDataSource Source() =>
         new NpgsqlSlimDataSourceBuilder("Host=localhost").Build();

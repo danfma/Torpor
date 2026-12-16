@@ -256,7 +256,7 @@ public sealed class TenantRoutingRegistrationTests
 
         authorized.Tenant = tenant;
 
-        var (session, stateless) = OpenBoth(scope.ServiceProvider, statelessFirst);
+        var (session, stateless) = ScopedSessions.OpenBoth(scope.ServiceProvider, statelessFirst);
 
         await Assert.That(session.TenantIdentifier).IsEqualTo(tenant);
         await Assert.That(stateless.TenantIdentifier).IsEqualTo(tenant);
@@ -338,7 +338,7 @@ public sealed class TenantRoutingRegistrationTests
         var authorized = scope.ServiceProvider.GetRequiredService<AuthorizedTenant>();
 
         await Assert
-            .That(() => OpenOne(scope.ServiceProvider, statelessFails))
+            .That(() => ScopedSessions.OpenOne(scope.ServiceProvider, statelessFails))
             .ThrowsExactly<InvalidOperationException>()
             .WithMessageContaining("valid tenant");
 
@@ -347,8 +347,8 @@ public sealed class TenantRoutingRegistrationTests
 
         authorized.Tenant = tenant;
 
-        var recovered = OpenOne(scope.ServiceProvider, !statelessFails);
-        var other = OpenOne(scope.ServiceProvider, statelessFails);
+        var recovered = ScopedSessions.OpenOne(scope.ServiceProvider, !statelessFails);
+        var other = ScopedSessions.OpenOne(scope.ServiceProvider, statelessFails);
 
         await Assert.That(recovered).IsEqualTo(tenant);
         await Assert.That(other).IsEqualTo(tenant);
@@ -671,28 +671,6 @@ public sealed class TenantRoutingRegistrationTests
             options.TenantIsolation = TenantIsolation.Database(routes);
         }
     }
-
-    private static (ISession Session, IStatelessSession Stateless) OpenBoth(
-        IServiceProvider scope,
-        bool statelessFirst
-    )
-    {
-        if (statelessFirst)
-        {
-            var stateless = scope.GetRequiredService<IStatelessSession>();
-
-            return (scope.GetRequiredService<ISession>(), stateless);
-        }
-
-        var session = scope.GetRequiredService<ISession>();
-
-        return (session, scope.GetRequiredService<IStatelessSession>());
-    }
-
-    private static TenantIdentifier? OpenOne(IServiceProvider scope, bool stateless) =>
-        stateless
-            ? scope.GetRequiredService<IStatelessSession>().TenantIdentifier
-            : scope.GetRequiredService<ISession>().TenantIdentifier;
 
     private static NpgsqlDataSource Source() =>
         new NpgsqlSlimDataSourceBuilder("Host=localhost").Build();
