@@ -1844,6 +1844,12 @@ internal sealed partial class EntityTracker<TEntity, TId, TSnapshot, TPersistenc
             {
                 case EntryState.Inserting:
                     AcceptReturnedVersion(index);
+
+                    if (_isVersioned && !_isVersionGenerated)
+                    {
+                        TPersistence.AcceptInsertedVersion(_entries.EntityAt(index));
+                    }
+
                     SettleLoaded(index);
                     _pendingWrites--;
 

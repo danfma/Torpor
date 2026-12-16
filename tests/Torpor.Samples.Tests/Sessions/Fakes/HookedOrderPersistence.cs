@@ -149,6 +149,9 @@ internal sealed class HookedOrderPersistence : IEntityPersistence<Order, OrderId
     public static void AcceptGeneratedVersion(Order entity, uint version) =>
         Generated<OrderPersistence>.AcceptGeneratedVersion(entity, version);
 
+    public static void AcceptInsertedVersion(Order entity) =>
+        Generated<OrderPersistence>.AcceptInsertedVersion(entity);
+
     public static void AttachLoaders(
         Order entity,
         AssociationLoaders loaders,
@@ -222,6 +225,9 @@ internal sealed class HookedOrderPersistence : IEntityPersistence<Order, OrderId
 
         public static void AcceptGeneratedVersion(Order entity, uint version) =>
             TPersistence.AcceptGeneratedVersion(entity, version);
+
+        public static void AcceptInsertedVersion(Order entity) =>
+            TPersistence.AcceptInsertedVersion(entity);
 
         public static void AttachLoaders(
             Order entity,

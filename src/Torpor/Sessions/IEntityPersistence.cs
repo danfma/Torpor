@@ -223,6 +223,16 @@ public interface IEntityPersistence<TEntity, TId, TSnapshot>
     static abstract void AcceptGeneratedVersion(TEntity entity, uint version);
 
     /// <summary>
+    /// Sets the initial seed of a nullable counter version after its <c>INSERT</c> is accepted
+    /// (ADR-0030, Decision 4): when the entity was inserted with a <see langword="null"/> version,
+    /// the session calls this after the flush succeeded, before capturing the snapshot. Empty for
+    /// every other entity, so the JIT inlines it away; hand-written test persistences inherit the
+    /// empty default.
+    /// </summary>
+    /// <param name="entity">The inserted entity.</param>
+    static virtual void AcceptInsertedVersion(TEntity entity) { }
+
+    /// <summary>
     /// Wires the lazy associations of an entity to the session's loaders, as it is hydrated and as it
     /// is added (ADR-0008, Decision 3). Generated persistence always implements it, with an empty
     /// body for an entity without associations, which the JIT inlines away: an implementation cannot

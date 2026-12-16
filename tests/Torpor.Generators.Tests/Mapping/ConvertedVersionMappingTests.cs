@@ -52,6 +52,7 @@ public sealed class ConvertedVersionMappingTests
             private SmallRevision _smallRevision;
             private SmallRevision? _optionalSmallRevision;
             private PlainVersion _plainVersion;
+            private PlainVersion? _optionalPlainVersion;
             private ClassVersion _nonNullClassVersion = new();
             private ClassVersion? _classVersion;
             private VersionTag _enumVersion;
@@ -71,7 +72,7 @@ public sealed class ConvertedVersionMappingTests
         }
         """;
 
-    private const string Converters = """
+    private const string ValidConverters = """
         using System;
         using Shop;
         using Torpor.Conversion;
@@ -83,20 +84,6 @@ public sealed class ConvertedVersionMappingTests
             public static uint ToProvider(RowVersion value) => value.Value;
 
             public static RowVersion FromProvider(uint value) => new(value);
-        }
-
-        public sealed class NullableRowVersionConverter : IValueConverter<RowVersion?, uint>
-        {
-            public static uint ToProvider(RowVersion? value) => value?.Value ?? 0;
-
-            public static RowVersion? FromProvider(uint value) => new(value);
-        }
-
-        public sealed class NullableRevisionConverter : IValueConverter<Revision?, long>
-        {
-            public static long ToProvider(Revision? value) => value?.Value ?? 0;
-
-            public static Revision? FromProvider(long value) => new(value);
         }
 
         public sealed class RevisionConverter : IValueConverter<Revision, long>
@@ -154,6 +141,28 @@ public sealed class ConvertedVersionMappingTests
 
             public static string FromProvider(int value) => value.ToString();
         }
+        """;
+
+    private const string NullableTypeConverters = """
+        using Shop;
+        using Torpor.Conversion;
+
+        namespace Shop.Persistence;
+
+        #pragma warning disable CS8714
+        public sealed class NullableRowVersionConverter : IValueConverter<RowVersion?, uint>
+        {
+            public static uint ToProvider(RowVersion? value) => value?.Value ?? 0;
+
+            public static RowVersion? FromProvider(uint value) => new(value);
+        }
+
+        public sealed class NullableRevisionConverter : IValueConverter<Revision?, long>
+        {
+            public static long ToProvider(Revision? value) => value?.Value ?? 0;
+
+            public static Revision? FromProvider(long value) => new(value);
+        }
 
         public sealed class NullableProviderConverter : IValueConverter<SmallRevision, int?>
         {
@@ -161,6 +170,7 @@ public sealed class ConvertedVersionMappingTests
 
             public static SmallRevision FromProvider(int? value) => new(value ?? 0);
         }
+        #pragma warning restore CS8714
         """;
 
     [Test]
@@ -199,11 +209,293 @@ public sealed class ConvertedVersionMappingTests
     [Arguments(
         "Version<PlainVersion>(\"_plainVersion\").ConvertedBy<PlainVersionConverter, int>()"
     )]
-    public async Task AllAcceptedVersionFormsProduceNoDiagnostics(string declaration)
+    [Arguments(
+        "Version<PlainVersion?>(\"_optionalPlainVersion\").ConvertedBy<PlainVersionConverter, PlainVersion, int>()"
+    )]
+    public async Task AllAcceptedVersionFormsProduceNoDiagnosticsAndCompile(string declaration)
     {
-        var (run, _) = Run(With(declaration));
+        var (run, output) = Run(With(declaration));
 
         await Assert.That(Ids(run)).IsEmpty();
+        await Assert.That(Problems(output)).IsEmpty();
+    }
+
+    [Test]
+    public async Task GeneratedNullableConvertedVersionEmitsConverterAndNonNullSchema()
+    {
+        const string declaration =
+            "Version<RowVersion?>(\"_optionalRowVersion\").Column(\"xmin\").Generated(VersionGeneration.Always).ConvertedBy<RowVersionConverter, RowVersion, uint>()";
+
+        var (run, output) = Run(With(declaration));
+        var persistence = Persistence(run);
+        var columns = Columns(run);
+        var registry = Registry(run);
+
+        await Assert.That(Ids(run)).IsEmpty();
+        await Assert.That(Problems(output)).IsEmpty();
+
+        await Assert
+            .That(persistence)
+            .Contains("new global::Torpor.Sql.ColumnDefinition(\"xmin\", typeof(uint), false)");
+
+        const string rowFromProvider =
+            "FromProvider<global::Shop.Persistence.RowVersionConverter, global::Shop.RowVersion, uint>";
+        const string rowToProvider =
+            "ToProvider<global::Shop.Persistence.RowVersionConverter, global::Shop.RowVersion, uint>";
+
+        var matches = Between(persistence, ".MatchesRowVersion<", ".Capture(");
+
+        await Assert
+            .That(matches)
+            .Contains("if (Accessors.OptionalRowVersion(entity) is not { } current)");
+        await Assert.That(matches).Contains("return false;");
+        await Assert.That(matches).Contains($"{rowFromProvider}(reader.GetFieldValue<uint>");
+        await Assert
+            .That(matches)
+            .Contains(
+                "global::System.Collections.Generic.EqualityComparer<global::Shop.RowVersion?>.Default.Equals("
+            );
+
+        var insert = Between(persistence, ".BindInsert(", ".BindUpdate(");
+
+        await Assert.That(insert).DoesNotContain("OptionalRowVersion");
+
+        var update = Between(persistence, ".BindUpdate(", ".BindVersion(");
+
+        await Assert
+            .That(update)
+            .Contains("if (Accessors.OptionalRowVersion(entity) is { } value2)");
+        await Assert
+            .That(update)
+            .Contains($"sink.Add<int>(unchecked((int){rowToProvider}(value2)));");
+        await Assert.That(update).Contains("sink.AddNull<int>();");
+        await Assert.That(update).DoesNotContain("+ 1");
+
+        var bindVersion = Between(persistence, ".BindVersion(", ".AdvanceVersion(");
+
+        await Assert
+            .That(bindVersion)
+            .Contains($"sink.Add<int>(unchecked((int){rowToProvider}(value2)));");
+        await Assert.That(bindVersion).Contains("sink.AddNull<int>();");
+
+        var advance = Between(persistence, ".AdvanceVersion(", ".AcceptGeneratedVersion(");
+
+        await Assert.That(advance).DoesNotContain("OptionalRowVersion");
+
+        var acceptGenerated = Between(
+            persistence,
+            ".AcceptGeneratedVersion(",
+            ".AcceptInsertedVersion("
+        );
+
+        await Assert
+            .That(acceptGenerated)
+            .Contains($"Accessors.OptionalRowVersion(entity) = {rowFromProvider}(version);");
+
+        var acceptInserted = Between(persistence, ".AcceptInsertedVersion(", ".AttachLoaders(");
+
+        await Assert.That(acceptInserted).DoesNotContain("OptionalRowVersion");
+        await Assert.That(columns).DoesNotContain("OptionalRowVersion");
+
+        await Assert
+            .That(registry)
+            .Contains(
+                "catalog.AddStructConversion<global::Shop.RowVersion, uint, global::Shop.Persistence.RowVersionConverter>();"
+            );
+    }
+
+    [Test]
+    public async Task NullableConvertedCounterEmitsSeedNextValueAndAcceptInsertedVersion()
+    {
+        const string declaration =
+            "Version<Revision?>(\"_optionalRevision\").ConvertedBy<RevisionConverter, Revision, long>()";
+
+        const string revFromProvider =
+            "FromProvider<global::Shop.Persistence.RevisionConverter, global::Shop.Revision, long>";
+        const string revToProvider =
+            "ToProvider<global::Shop.Persistence.RevisionConverter, global::Shop.Revision, long>";
+
+        var (run, output) = Run(With(declaration));
+        var persistence = Persistence(run);
+        var columns = Columns(run);
+        var registry = Registry(run);
+
+        await Assert.That(Ids(run)).IsEmpty();
+        await Assert.That(Problems(output)).IsEmpty();
+
+        await Assert
+            .That(persistence)
+            .Contains(
+                "new global::Torpor.Sql.ColumnDefinition(\"optional_revision\", typeof(long), false)"
+            );
+
+        var matches = Between(persistence, ".MatchesRowVersion<", ".Capture(");
+
+        await Assert
+            .That(matches)
+            .Contains("if (Accessors.OptionalRevision(entity) is not { } current)");
+        await Assert.That(matches).Contains("return false;");
+
+        var insert = Between(persistence, ".BindInsert(", ".BindUpdate(");
+
+        await Assert.That(insert).Contains("if (Accessors.OptionalRevision(entity) is { } value2)");
+        await Assert.That(insert).Contains($"sink.Add<long>({revToProvider}(value2));");
+        await Assert.That(insert).Contains("sink.Add<long>(1L);");
+
+        var update = Between(persistence, ".BindUpdate(", ".BindVersion(");
+
+        await Assert.That(update).Contains("if (Accessors.OptionalRevision(entity) is { } next2)");
+        await Assert
+            .That(update)
+            .Contains($"sink.Add<long>(unchecked({revToProvider}(next2) + 1));");
+        await Assert.That(update).Contains("sink.AddNull<long>();");
+
+        var bindVersion = Between(persistence, ".BindVersion(", ".AdvanceVersion(");
+
+        await Assert.That(bindVersion).Contains($"sink.Add<long>({revToProvider}(value2));");
+        await Assert.That(bindVersion).Contains("sink.AddNull<long>();");
+
+        var advance = Between(persistence, ".AdvanceVersion(", ".AcceptGeneratedVersion(");
+
+        await Assert
+            .That(advance)
+            .Contains("if (Accessors.OptionalRevision(entity) is { } current)");
+        await Assert
+            .That(advance)
+            .Contains(
+                $"Accessors.OptionalRevision(entity) = {revFromProvider}(unchecked({revToProvider}(current) + 1));"
+            );
+
+        var acceptInserted = Between(persistence, ".AcceptInsertedVersion(", ".AttachLoaders(");
+
+        await Assert
+            .That(acceptInserted)
+            .Contains("if (Accessors.OptionalRevision(entity) is null)");
+        await Assert
+            .That(acceptInserted)
+            .Contains($"Accessors.OptionalRevision(entity) = {revFromProvider}(1L);");
+
+        await Assert
+            .That(columns)
+            .Contains("Column<global::Shop.Ledger, global::Shop.Revision> OptionalRevision");
+
+        await Assert
+            .That(registry)
+            .Contains(
+                "catalog.AddStructConversion<global::Shop.Revision, long, global::Shop.Persistence.RevisionConverter>();"
+            );
+    }
+
+    [Test]
+    public async Task NonNullableConvertedCounterBindsAndAdvancesDirectlyWithoutSeed()
+    {
+        const string declaration =
+            "Version<Revision>(\"_revision\").ConvertedBy<RevisionConverter, long>()";
+
+        const string revFromProvider =
+            "FromProvider<global::Shop.Persistence.RevisionConverter, global::Shop.Revision, long>";
+        const string revToProvider =
+            "ToProvider<global::Shop.Persistence.RevisionConverter, global::Shop.Revision, long>";
+
+        var (run, output) = Run(With(declaration));
+        var persistence = Persistence(run);
+
+        await Assert.That(Ids(run)).IsEmpty();
+        await Assert.That(Problems(output)).IsEmpty();
+
+        var insert = Between(persistence, ".BindInsert(", ".BindUpdate(");
+
+        await Assert
+            .That(insert)
+            .Contains($"sink.Add<long>({revToProvider}(Accessors.Revision(entity)));");
+        await Assert.That(insert).DoesNotContain("1L");
+
+        var update = Between(persistence, ".BindUpdate(", ".BindVersion(");
+
+        await Assert
+            .That(update)
+            .Contains(
+                $"sink.Add<long>(unchecked({revToProvider}(Accessors.Revision(entity)) + 1));"
+            );
+        await Assert.That(update).DoesNotContain("AddNull");
+
+        var advance = Between(persistence, ".AdvanceVersion(", ".AcceptGeneratedVersion(");
+
+        await Assert
+            .That(advance)
+            .Contains(
+                $"Accessors.Revision(entity) = {revFromProvider}(unchecked({revToProvider}(Accessors.Revision(entity)) + 1));"
+            );
+
+        var acceptInserted = Between(persistence, ".AcceptInsertedVersion(", ".AttachLoaders(");
+
+        await Assert.That(acceptInserted).DoesNotContain("Revision");
+    }
+
+    [Test]
+    public async Task NullableUnconvertedCounterBindsSeedIncrementsWithOperatorAndFillsOnAccept()
+    {
+        const string declaration = "Version<int?>(\"_optionalInt\")";
+
+        var (run, output) = Run(With(declaration));
+        var persistence = Persistence(run);
+        var columns = Columns(run);
+
+        await Assert.That(Ids(run)).IsEmpty();
+        await Assert.That(Problems(output)).IsEmpty();
+
+        var insert = Between(persistence, ".BindInsert(", ".BindUpdate(");
+
+        await Assert.That(insert).Contains("sink.Add<int>(1);");
+
+        var update = Between(persistence, ".BindUpdate(", ".BindVersion(");
+
+        await Assert.That(update).Contains("sink.Add<int>(unchecked(next2 + 1));");
+        await Assert.That(update).Contains("sink.AddNull<int>();");
+
+        var advance = Between(persistence, ".AdvanceVersion(", ".AcceptGeneratedVersion(");
+
+        await Assert.That(advance).Contains("unchecked { Accessors.OptionalInt(entity)++; }");
+
+        var acceptInserted = Between(persistence, ".AcceptInsertedVersion(", ".AttachLoaders(");
+
+        await Assert.That(acceptInserted).Contains("if (Accessors.OptionalInt(entity) is null)");
+        await Assert.That(acceptInserted).Contains("Accessors.OptionalInt(entity) = 1;");
+
+        await Assert.That(columns).Contains("Column<global::Shop.Ledger, int> OptionalInt");
+    }
+
+    [Test]
+    public async Task UnversionedEntityEmitsEmptyAcceptInsertedVersion()
+    {
+        const string mapping = """
+            using System;
+            using Shop;
+            using Torpor.Mapping;
+
+            namespace Shop.Persistence;
+
+            public sealed class LedgerMapping : ClassMapping<Ledger>
+            {
+                public LedgerMapping()
+                {
+                    Table("ledgers");
+                    Id<Guid>("_id");
+                    Field<string>("_name");
+                }
+            }
+            """;
+
+        var (run, output) = Run(mapping);
+        var acceptInserted = Between(
+            Persistence(run),
+            ".AcceptInsertedVersion(",
+            ".AttachLoaders("
+        );
+
+        await Assert.That(Ids(run)).IsEmpty();
+        await Assert.That(Problems(output)).IsEmpty();
+        await Assert.That(acceptInserted).DoesNotContain("=");
     }
 
     [Test]
@@ -294,7 +586,7 @@ public sealed class ConvertedVersionMappingTests
     )]
     public async Task ReportsTorp0021ForInstanceConvertedByOnNullableVersion(string declaration)
     {
-        var (run, _) = Run(With(declaration));
+        var (run, _) = Run(ValidConverters, NullableTypeConverters, With(declaration));
 
         await Assert.That(Ids(run)).IsEquivalentTo(["TORP0021"]);
     }
@@ -303,6 +595,8 @@ public sealed class ConvertedVersionMappingTests
     public async Task ReportsTorp0025ForNullableProviderTypeOnConvertedVersion()
     {
         var (run, _) = Run(
+            ValidConverters,
+            NullableTypeConverters,
             With(
                 "Version<SmallRevision>(\"_smallRevision\").ConvertedBy<NullableProviderConverter, int?>()"
             )
@@ -366,8 +660,6 @@ public sealed class ConvertedVersionMappingTests
 
         namespace Shop.Persistence;
 
-        {{Converters}}
-
         public sealed class LedgerMapping : ClassMapping<Ledger>
         {
             public LedgerMapping()
@@ -379,6 +671,9 @@ public sealed class ConvertedVersionMappingTests
             }
         }
         """;
+
+    private static (GeneratorDriverRunResult Run, Compilation Output) Run(string mappingSource) =>
+        Run(ValidConverters, mappingSource);
 
     private static (GeneratorDriverRunResult Run, Compilation Output) Run(params string[] sources)
     {
@@ -397,4 +692,36 @@ public sealed class ConvertedVersionMappingTests
 
     private static List<string> Ids(GeneratorDriverRunResult run) =>
         [.. run.Diagnostics.Select(diagnostic => diagnostic.Id).OrderBy(id => id)];
+
+    private static List<string> Problems(Compilation output) =>
+        [
+            .. output
+                .GetDiagnostics()
+                .Where(diagnostic => diagnostic.Severity >= DiagnosticSeverity.Warning)
+                .Select(diagnostic => diagnostic.ToString()),
+        ];
+
+    private static string Persistence(GeneratorDriverRunResult run) =>
+        TreeEndingWith(run, "LedgerMapping.g.cs");
+
+    private static string Columns(GeneratorDriverRunResult run) =>
+        TreeEndingWith(run, "LedgerMapping.Columns.g.cs");
+
+    private static string Registry(GeneratorDriverRunResult run) =>
+        TreeEndingWith(run, "TorporMappings.g.cs");
+
+    private static string TreeEndingWith(GeneratorDriverRunResult run, string suffix) =>
+        run
+            .GeneratedTrees.Single(tree =>
+                tree.FilePath.EndsWith(suffix, System.StringComparison.Ordinal)
+            )
+            .ToString();
+
+    private static string Between(string source, string start, string end)
+    {
+        var from = source.IndexOf(start, System.StringComparison.Ordinal);
+        var to = source.IndexOf(end, from + start.Length, System.StringComparison.Ordinal);
+
+        return source[from..to];
+    }
 }

@@ -629,9 +629,9 @@ internal sealed record MappedColumn(
     /// type (its nullable annotations dropped, which <c>typeof</c> refuses), whether the field holds
     /// null and the database type the binder names.
     /// </summary>
-    public string DefinitionExpression()
+    public string DefinitionExpression(bool forceNonNull = false)
     {
-        var nullable = NullHandling == NullHandling.ReadAsNull ? "true" : "false";
+        var nullable = !forceNonNull && NullHandling == NullHandling.ReadAsNull ? "true" : "false";
         var databaseType = Conversion?.DatabaseTypeExpression is { } named ? $", {named}" : "";
 
         return $"new {Emission.TorporRuntime.ColumnDefinition}({GeneratedSyntax.Literal(ColumnName)}, typeof({ProviderType.Replace("?", "")}), {nullable}{databaseType})";
