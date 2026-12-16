@@ -2,7 +2,7 @@ namespace Torpor.Sessions.Writes;
 
 /// <summary>
 /// What <see cref="WriteExecutionFactory"/> needs to know about one flush to pick its
-/// <see cref="WriteExecution"/>.
+/// <see cref="WriteExecution{TWrites}"/>.
 /// </summary>
 /// <param name="Several">Whether the flush has two or more writes.</param>
 /// <param name="InTransaction">

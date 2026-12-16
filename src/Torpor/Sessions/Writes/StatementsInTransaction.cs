@@ -2,7 +2,6 @@ using System;
 using System.Data.Common;
 using System.Threading;
 using System.Threading.Tasks;
-using Torpor.Sessions.Tracking;
 
 namespace Torpor.Sessions.Writes;
 
@@ -12,7 +11,8 @@ namespace Torpor.Sessions.Writes;
 /// transaction. A failure is the session's to settle: it rolls the implicit transaction back, or
 /// makes the user's rollback-only.
 /// </summary>
-internal sealed class StatementsInTransaction : WriteExecution
+internal sealed class StatementsInTransaction<TWrites> : WriteExecution<TWrites>
+    where TWrites : struct, IPendingWrites
 {
     private readonly bool _readsVersions;
 
@@ -22,18 +22,14 @@ internal sealed class StatementsInTransaction : WriteExecution
     }
 
     /// <summary>Gets the shared, stateless instance.</summary>
-    public static StatementsInTransaction Instance { get; } = new(readsVersions: false);
+    public static StatementsInTransaction<TWrites> Instance { get; } = new(readsVersions: false);
 
     /// <summary>Gets the shared, stateless instance that also reads the version a write returns (ADR-0016).</summary>
-    private static StatementsInTransaction Reading { get; } = new(readsVersions: true);
+    private static StatementsInTransaction<TWrites> Reading { get; } = new(readsVersions: true);
 
-    public override WriteExecution ReadingVersions => Reading;
+    public override WriteExecution<TWrites> ReadingVersions => Reading;
 
-    public override void Execute(
-        IWriteTarget target,
-        ref PendingWriteCursor writes,
-        in PendingWrite first
-    )
+    public override void Execute(IWriteTarget target, ref TWrites writes, in PendingWrite first)
     {
         target.ImplicitTransaction.EnsureStarted();
 
@@ -45,15 +41,16 @@ internal sealed class StatementsInTransaction : WriteExecution
 
             Prepare(command, write, target.Binder);
             target.Connection.OpenFor(command);
+            target.BeforeSend();
             target.Connection.BeginStatement(command);
 
-            if (_readsVersions && write.Tracker.ReturnsVersion(write.Kind))
+            if (_readsVersions && write.Source.ReturnsVersion(write.Kind))
             {
                 VerifyReturned(write, ReadReturned(target, command));
             }
             else
             {
-                write.Tracker.VerifyAffected(write, ExecuteNonQuery(target, command));
+                write.Source.VerifyAffected(write, ExecuteNonQuery(target, command));
             }
 
             write = writes.Next();
@@ -98,7 +95,7 @@ internal sealed class StatementsInTransaction : WriteExecution
 
     public override async ValueTask ExecuteAsync(
         IWriteTarget target,
-        PendingWriteCursor writes,
+        TWrites writes,
         PendingWrite first,
         CancellationToken cancellationToken
     )
@@ -121,9 +118,10 @@ internal sealed class StatementsInTransaction : WriteExecution
                     .Connection.OpenForAsync(command, cancellationToken)
                     .ConfigureAwait(false);
 
+                target.BeforeSend();
                 target.Connection.BeginStatement(command);
 
-                if (_readsVersions && write.Tracker.ReturnsVersion(write.Kind))
+                if (_readsVersions && write.Source.ReturnsVersion(write.Kind))
                 {
                     ReturnedVersion returned;
 
@@ -163,7 +161,7 @@ internal sealed class StatementsInTransaction : WriteExecution
                         throw;
                     }
 
-                    write.Tracker.VerifyAffected(write, affected);
+                    write.Source.VerifyAffected(write, affected);
                 }
             }
 

@@ -9,7 +9,7 @@ namespace Torpor.Sessions.Transactions;
 /// <summary>
 /// The transaction a flush opens around its writes when the user has none, so the flush is
 /// all-or-nothing. One instance per session, reused by every flush: the executions that need it
-/// (<see cref="Writes.StatementsInTransaction"/>, <see cref="Writes.BatchInTransaction"/>) begin it
+/// (<see cref="Writes.StatementsInTransaction{TWrites}"/>, <see cref="Writes.BatchInTransaction{TWrites}"/>) begin it
 /// before their first write. A single statement in autocommit, an atomic batch and a flush that
 /// writes nothing begin nothing; a failure of the first two is settled by
 /// <see cref="Writes.AutocommitOutcome"/>.
