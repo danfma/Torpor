@@ -9,10 +9,10 @@ namespace Torpor.Tests.Sessions.Queries;
 
 /// <summary>
 /// The C# compiler lowers <c>session.CreateSQLQuery($"…")</c> into calls compiled into user
-/// assemblies: the handler's constructor, <c>AppendLiteral</c>, both <c>AppendFormatted</c>
+/// assemblies: the handler's constructors, <c>AppendLiteral</c>, both <c>AppendFormatted</c>
 /// overloads and <c>CreateSQLQuery</c> itself, with <see cref="PreparedSqlQuery"/> passing between
-/// the session and the handler. They are a binary contract (ADR-0006, Decision 7): these lists
-/// change only with a break marked <c>!</c>.
+/// the session and the handler. They are a binary contract (ADR-0006, Decision 7; ADR-0033,
+/// Decisions 1 and 5): these lists change only with an explicit public surface decision.
 /// </summary>
 public sealed class PublicQueryContractTests
 {
@@ -23,6 +23,7 @@ public sealed class PublicQueryContractTests
             .That(string.Join(" | ", PublicSurface.Of(typeof(SqlQueryHandler))))
             .IsEqualTo(
                 "SqlQueryHandler..ctor(Int32, Int32, ISession) | "
+                    + "SqlQueryHandler..ctor(Int32, Int32, IStatelessSession) | "
                     + "SqlQueryHandler.Void AppendFormatted(MappedName) | "
                     + "SqlQueryHandler.Void AppendFormatted(Nullable<>) | "
                     + "SqlQueryHandler.Void AppendFormatted(T?) | "
@@ -63,6 +64,22 @@ public sealed class PublicQueryContractTests
             .IsEqualTo(
                 "ISession.abstract ISQLQuery CreateSQLQuery(SqlQueryHandler&) | "
                     + "ISession.abstract PreparedSqlQuery PrepareSQLQuery()"
+            );
+
+        await Assert
+            .That(
+                string.Join(
+                    " | ",
+                    PublicSurface
+                        .Of(typeof(IStatelessSession))
+                        .Where(member =>
+                            member.Contains("SQLQuery", System.StringComparison.Ordinal)
+                        )
+                )
+            )
+            .IsEqualTo(
+                "IStatelessSession.abstract ISQLQuery CreateSQLQuery(SqlQueryHandler&) | "
+                    + "IStatelessSession.abstract PreparedSqlQuery PrepareSQLQuery()"
             );
     }
 

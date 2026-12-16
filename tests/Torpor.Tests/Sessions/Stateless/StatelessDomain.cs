@@ -1,6 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Data.Common;
+using Torpor.Conversion;
 using Torpor.Mapping;
+using Torpor.Sessions.Queries;
+using Torpor.Sql;
 using Torpor.Testing.Kernel;
 
 namespace Torpor.Tests.Sessions.Stateless;
@@ -194,6 +198,56 @@ internal sealed class Cargo
     public string Note { get; set; } = "";
 }
 
+/// <summary>An entity with two references to <see cref="Depot"/>, to prove fetched references are scoped per association.</summary>
+internal sealed class Shipment : IIdentified<int>
+{
+#pragma warning disable CS0649, IDE0044
+    private Reference<Depot, int> _origin;
+    private Reference<Depot, int> _destination;
+#pragma warning restore CS0649, IDE0044
+
+    private Shipment() { }
+
+    public Shipment(int id, string code)
+    {
+        Id = id;
+        Code = code;
+    }
+
+    public int Id { get; private set; }
+
+    public string Code { get; set; } = "";
+
+    public Reference<Depot, int> Origin => _origin;
+
+    public Reference<Depot, int> Destination => _destination;
+}
+
+/// <summary>A projected row read through <see cref="ISQLQuery.SetResultTransformer{TResult}"/>.</summary>
+internal sealed record CrateSummary(int Id, string Title);
+
+internal readonly struct CrateSummaryProjection : IProjection<CrateSummary>
+{
+    private const int Id = 0;
+    private const int Title = 1;
+
+    private static readonly ProjectionShape Members = ProjectionShape.Create(
+        "Torpor.Tests.Sessions.Stateless.CrateSummary",
+        ProjectionMember.Needed("Id", "Id", "id"),
+        ProjectionMember.Needed("Title", "Title", "title")
+    );
+
+    public static ProjectionShape Shape => Members;
+
+    public static void Validate(ValueConversions conversions) { }
+
+    public static CrateSummary Read(
+        DbDataReader reader,
+        ProjectionColumnMap columns,
+        ValueConversions conversions
+    ) => new(reader.GetInt32(columns[Id]), reader.GetString(columns[Title]));
+}
+
 internal sealed class CrateMapping : ClassMapping<Crate>
 {
     public CrateMapping()
@@ -281,5 +335,17 @@ internal sealed class PalletMapping : ClassMapping<Pallet>
         TenantId(pallet => pallet.Tenant);
         Property(pallet => pallet.Title);
         Version<int>("_version");
+    }
+}
+
+internal sealed class ShipmentMapping : ClassMapping<Shipment>
+{
+    public ShipmentMapping()
+    {
+        Table("shipments");
+        Id<int>("<Id>k__BackingField");
+        Property(shipment => shipment.Code);
+        ManyToOne<Depot?, int>("_origin");
+        ManyToOne<Depot?, int>("_destination");
     }
 }

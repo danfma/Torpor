@@ -13,7 +13,7 @@ internal sealed class TestOrigin(
     SessionConnection connection,
     IFlushTarget flushing,
     QueryExecution execution
-) : IQueryOrigin
+) : IFlushingQueryOrigin, ITrackedQueryOrigin
 {
     public SessionConnection Connection => connection;
 
@@ -21,7 +21,7 @@ internal sealed class TestOrigin(
 
     public IFlushTarget Flushing => flushing;
 
-    public bool InUserTransaction => Transactions.Current is not null;
+    public bool StagesEntities => Transactions.Current is null;
 
     public ReadMode ImplicitReadMode => ReadMode.Implicit(false);
 

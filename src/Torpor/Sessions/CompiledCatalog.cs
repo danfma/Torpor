@@ -257,6 +257,40 @@ internal sealed class CompiledCatalog
             entity.Model.CreateStatelessWrites(entity.Statements, tenant);
     }
 
+    /// <summary>Creates the untracked reader of an entity for a stateless session, checking its identifier type (ADR-0033, Decision 5).</summary>
+    /// <param name="tenant">The tenant of the session, if any.</param>
+    /// <exception cref="InvalidOperationException">
+    /// The entity is not registered, is identified by another type, or is tenant-scoped and the
+    /// session has no tenant.
+    /// </exception>
+    public UntrackedEntities<TEntity, TId> CreateUntrackedEntities<TEntity, TId>(
+        TenantIdentifier? tenant
+    )
+        where TEntity : class
+        where TId : notnull, IEquatable<TId>
+    {
+        var entity = EntityAt<TEntity>();
+
+        return entity.Model is EntityModel<TEntity, TId> model
+            ? model.CreateUntrackedEntities(entity.Statements, tenant)
+            : throw entity.Model.WrongIdentifier(typeof(TId));
+    }
+
+    /// <summary>Creates the untracked reader of an entity whose identifier type the caller does not know (ADR-0033, Decision 5).</summary>
+    /// <param name="tenant">The tenant of the session, if any.</param>
+    /// <exception cref="InvalidOperationException">
+    /// The entity is not registered, or is tenant-scoped and the session has no tenant.
+    /// </exception>
+    public UntrackedEntities<TEntity> CreateUntrackedEntities<TEntity>(TenantIdentifier? tenant)
+        where TEntity : class
+    {
+        var entity = EntityAt<TEntity>();
+
+        // The slot of TEntity only ever holds a model of TEntity, so this cast cannot fail.
+        return (UntrackedEntities<TEntity>)
+            entity.Model.CreateUntrackedEntities(entity.Statements, tenant);
+    }
+
     /// <summary>Gets the column maps of an entity's query results.</summary>
     /// <exception cref="InvalidOperationException">The entity is not registered.</exception>
     public EntityColumnMapCache ColumnMapsOf<TEntity>()

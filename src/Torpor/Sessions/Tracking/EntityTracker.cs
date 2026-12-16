@@ -181,7 +181,8 @@ internal abstract partial class EntityTracker<TEntity>
     : EntityTracker,
         IEntityStaging,
         ICascadeMembers<TEntity>,
-        IOwnerLinks<TEntity>
+        IOwnerLinks<TEntity>,
+        ITenantBinder
     where TEntity : class
 {
     protected EntityTracker(int flushRank)
@@ -506,7 +507,9 @@ internal abstract partial class EntityTracker<TEntity>
 /// <summary>The per-session state of one entity type, as <c>Get</c> sees it.</summary>
 /// <typeparam name="TEntity">The entity type.</typeparam>
 /// <typeparam name="TId">The identifier type.</typeparam>
-internal abstract class EntityTracker<TEntity, TId> : EntityTracker<TEntity>
+internal abstract class EntityTracker<TEntity, TId>
+    : EntityTracker<TEntity>,
+        IEntityIdentifier<TEntity, TId>
     where TEntity : class
     where TId : notnull, IEquatable<TId>
 {

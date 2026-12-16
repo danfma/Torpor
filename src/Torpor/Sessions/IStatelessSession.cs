@@ -1,7 +1,12 @@
 using System;
+using System.ComponentModel;
+using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Sessions.MultiTenancy;
+using Torpor.Sessions.Queries;
+using Torpor.Sessions.Queries.Criteria;
 
 namespace Torpor.Sessions;
 
@@ -48,6 +53,134 @@ public interface IStatelessSession : IDisposable, IAsyncDisposable
 
     /// <summary>Gets the tenant the session is bound to, or <see langword="null"/> when it has none.</summary>
     TenantIdentifier? TenantIdentifier { get; }
+
+    /// <summary>
+    /// Gets an untracked entity by its identifier (ADR-0033, Decision 5): every call queries the
+    /// database and returns a new instance, or <see langword="null"/> when no visible row exists.
+    /// </summary>
+    /// <typeparam name="TEntity">The entity type.</typeparam>
+    /// <typeparam name="TId">The identifier type of <typeparamref name="TEntity"/>'s mapping.</typeparam>
+    /// <param name="id">The identifier.</param>
+    /// <returns>A fresh untracked entity, or <see langword="null"/>.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// The entity is not mapped, its mapping is identified by another type, the session is an
+    /// explicit global session reading a tenant-scoped entity, a statement of the session is
+    /// executing, or the session must be discarded.
+    /// </exception>
+    /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
+    [SuppressMessage(
+        "Naming",
+        "CA1716:Identifiers should not match keywords",
+        Justification = "ADR-0004 Decision 6 and ADR-0033 Decision 1 name it Get; Torpor targets C# consumers."
+    )]
+    TEntity? Get<TEntity, TId>(TId id)
+        where TEntity : class
+        where TId : notnull, IEquatable<TId>;
+
+    /// <summary>Gets an untracked entity by its identifier, asynchronously; see <see cref="Get{TEntity, TId}(TId)"/>.</summary>
+    /// <remarks>Usage errors throw from the call, other failures fault the task: see <see cref="IStatelessSession"/>.</remarks>
+    /// <typeparam name="TEntity">The entity type.</typeparam>
+    /// <typeparam name="TId">The identifier type of <typeparamref name="TEntity"/>'s mapping.</typeparam>
+    /// <param name="id">The identifier.</param>
+    /// <param name="cancellationToken">Cancels the statement; a cancelled token sends nothing.</param>
+    /// <returns>A fresh untracked entity, or <see langword="null"/>.</returns>
+    ValueTask<TEntity?> GetAsync<TEntity, TId>(
+        TId id,
+        CancellationToken cancellationToken = default
+    )
+        where TEntity : class
+        where TId : notnull, IEquatable<TId>;
+
+    /// <summary>
+    /// Gets an untracked entity by its identifier and locks its row until the transaction ends
+    /// (ADR-0033, Decision 5). With <see cref="LockMode.None"/> it is <see cref="Get{TEntity, TId}(TId)"/>;
+    /// <see cref="LockMode.Force"/> is refused.
+    /// </summary>
+    /// <typeparam name="TEntity">The entity type.</typeparam>
+    /// <typeparam name="TId">The identifier type of <typeparamref name="TEntity"/>'s mapping.</typeparam>
+    /// <param name="id">The identifier.</param>
+    /// <param name="lockMode">The lock to acquire on the row.</param>
+    /// <returns>A fresh untracked entity, or <see langword="null"/>.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="lockMode"/> is not a defined value.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// <paramref name="lockMode"/> is <see cref="LockMode.Force"/>, a locking mode was requested
+    /// outside a user transaction, or a usage error occurred.
+    /// </exception>
+    [SuppressMessage(
+        "Naming",
+        "CA1716:Identifiers should not match keywords",
+        Justification = "ADR-0020 and ADR-0033 name it Get; Torpor targets C# consumers."
+    )]
+    TEntity? Get<TEntity, TId>(TId id, LockMode lockMode)
+        where TEntity : class
+        where TId : notnull, IEquatable<TId>;
+
+    /// <summary>Gets an untracked entity with a row lock, asynchronously; see <see cref="Get{TEntity, TId}(TId, LockMode)"/>.</summary>
+    /// <remarks>Usage errors throw from the call, other failures fault the task: see <see cref="IStatelessSession"/>.</remarks>
+    /// <typeparam name="TEntity">The entity type.</typeparam>
+    /// <typeparam name="TId">The identifier type of <typeparamref name="TEntity"/>'s mapping.</typeparam>
+    /// <param name="id">The identifier.</param>
+    /// <param name="lockMode">The lock to acquire on the row.</param>
+    /// <param name="cancellationToken">Cancels the statement; a cancelled token sends nothing.</param>
+    /// <returns>A fresh untracked entity, or <see langword="null"/>.</returns>
+    ValueTask<TEntity?> GetAsync<TEntity, TId>(
+        TId id,
+        LockMode lockMode,
+        CancellationToken cancellationToken = default
+    )
+        where TEntity : class
+        where TId : notnull, IEquatable<TId>;
+
+    /// <summary>
+    /// Re-reads the row of <paramref name="entity"/> by its identifier and overwrites every member
+    /// except its key, resetting loaded many-to-one references to unloaded keys and leaving
+    /// collections untouched (ADR-0033, Decision 1).
+    /// </summary>
+    /// <typeparam name="TEntity">The entity type.</typeparam>
+    /// <param name="entity">The instance to refresh.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="entity"/> is null.</exception>
+    /// <exception cref="ObjectNotFoundException">No row with the entity's identifier is visible to the session.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The entity type is not mapped, a statement of the session is executing, or the session must be
+    /// discarded.
+    /// </exception>
+    /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
+    void Refresh<TEntity>(TEntity entity)
+        where TEntity : class;
+
+    /// <summary>Re-reads the row of <paramref name="entity"/>, asynchronously; see <see cref="Refresh{TEntity}(TEntity)"/>.</summary>
+    /// <remarks>Usage errors throw from the call, other failures fault the task: see <see cref="IStatelessSession"/>.</remarks>
+    /// <typeparam name="TEntity">The entity type.</typeparam>
+    /// <param name="entity">The instance to refresh.</param>
+    /// <param name="cancellationToken">Cancels the statement; a cancelled token sends nothing.</param>
+    /// <returns>A task that completes when the instance is refreshed.</returns>
+    ValueTask RefreshAsync<TEntity>(TEntity entity, CancellationToken cancellationToken = default)
+        where TEntity : class;
+
+    /// <summary>
+    /// Re-reads the row of <paramref name="entity"/> with a row lock (ADR-0033, Decision 1). With
+    /// <see cref="LockMode.None"/> it is <see cref="Refresh{TEntity}(TEntity)"/>;
+    /// <see cref="LockMode.Force"/> is refused.
+    /// </summary>
+    /// <typeparam name="TEntity">The entity type.</typeparam>
+    /// <param name="entity">The instance to refresh.</param>
+    /// <param name="lockMode">The lock to acquire on the row.</param>
+    void Refresh<TEntity>(TEntity entity, LockMode lockMode)
+        where TEntity : class;
+
+    /// <summary>Re-reads the row of <paramref name="entity"/> with a row lock, asynchronously; see <see cref="Refresh{TEntity}(TEntity, LockMode)"/>.</summary>
+    /// <remarks>Usage errors throw from the call, other failures fault the task: see <see cref="IStatelessSession"/>.</remarks>
+    /// <typeparam name="TEntity">The entity type.</typeparam>
+    /// <param name="entity">The instance to refresh.</param>
+    /// <param name="lockMode">The lock to acquire on the row.</param>
+    /// <param name="cancellationToken">Cancels the statement; a cancelled token sends nothing.</param>
+    /// <returns>A task that completes when the instance is refreshed.</returns>
+    ValueTask RefreshAsync<TEntity>(
+        TEntity entity,
+        LockMode lockMode,
+        CancellationToken cancellationToken = default
+    )
+        where TEntity : class;
 
     /// <summary>
     /// Inserts a row now. Every mapped column is bound, the generated version excluded; a generated
@@ -149,6 +282,30 @@ public interface IStatelessSession : IDisposable, IAsyncDisposable
     /// <returns>A task that completes when the row is deleted.</returns>
     ValueTask DeleteAsync<TEntity>(TEntity entity, CancellationToken cancellationToken = default)
         where TEntity : class;
+
+    /// <summary>
+    /// Creates an immutable criteria query that reads untracked entities; references may be
+    /// fetched, while collections are refused by <see cref="ICriteria{TEntity}.Fetch"/> (ADR-0033, Decision 5).
+    /// </summary>
+    ICriteria<TEntity> Query<TEntity>()
+        where TEntity : class;
+
+    /// <summary>
+    /// Builds a native SQL query or command from an interpolated string (ADR-0006, Decision 3;
+    /// ADR-0033, Decision 5): the literal text is SQL, every hole is a typed parameter, and entity
+    /// results hydrate untracked without flushing.
+    /// </summary>
+    /// <param name="sql">The interpolated SQL; the compiler builds the handler.</param>
+    /// <returns>The query, ready to run once.</returns>
+    ISQLQuery CreateSQLQuery([InterpolatedStringHandlerArgument("")] ref SqlQueryHandler sql);
+
+    /// <summary>
+    /// Prepares the command of a native query for <see cref="SqlQueryHandler"/>, after checking
+    /// that the session is usable. A decorator forwards it to its inner session with
+    /// <see cref="CreateSQLQuery"/>; user code does not call it.
+    /// </summary>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    PreparedSqlQuery PrepareSQLQuery();
 
     /// <summary>
     /// Begins a transaction that every statement of the session joins until it completes. Committing

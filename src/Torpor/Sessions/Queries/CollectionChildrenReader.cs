@@ -29,7 +29,7 @@ internal sealed class CollectionChildrenReader
     /// <param name="trackers">The session's trackers.</param>
     /// <param name="binder">The binder of the session's driver.</param>
     public CollectionChildrenReader(
-        IQueryOrigin session,
+        ITrackedQueryOrigin session,
         EntityTrackers trackers,
         IParameterBinder binder
     )

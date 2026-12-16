@@ -21,17 +21,17 @@ namespace Torpor.Sessions.Queries;
 /// that materializer's copy for the execution.
 /// </remarks>
 /// <typeparam name="TEntity">The entity type.</typeparam>
-internal struct EntityRows<TEntity> : IEntityRows<TEntity>
+internal struct EntityRows<TEntity> : ISqlEntityRows<TEntity>
     where TEntity : class
 {
     private readonly EntityTracker<TEntity> _tracker;
     private readonly EntityColumnMapCache _columnMaps;
     private readonly string _commandText;
     private readonly EntityRefresh _refresh;
-    private readonly ReadMode _mode;
 
     private ColumnMap _columns;
     private bool _staged;
+    private ReadMode _mode;
 
     /// <summary>Prepares the rows of one command.</summary>
     /// <param name="tracker">The session's tracker of the entity.</param>
@@ -67,6 +67,12 @@ internal struct EntityRows<TEntity> : IEntityRows<TEntity>
     public readonly IEntityStaging Staging => _tracker;
 
     public void Stage(bool staged) => _staged = staged;
+
+    void ISqlEntityRows<TEntity>.Prepare(IQueryOrigin origin, bool staged, bool? readOnly)
+    {
+        _staged = staged;
+        _mode = ((IReadModeSource)origin).ExplicitReadMode(readOnly);
+    }
 
     /// <summary>
     /// The same rows, read by the call that owns the tracker's staging set when

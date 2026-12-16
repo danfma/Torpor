@@ -11,7 +11,7 @@ internal sealed class StatelessWriteSources
 {
     private readonly CompiledCatalog _catalog;
     private readonly TenantIdentifier? _tenant;
-    private readonly StatelessWrites?[] _bySlot;
+    private readonly EntitySlotCache<StatelessWrites> _cache;
 
     /// <summary>Initializes the sources of a session.</summary>
     /// <param name="catalog">The compiled catalog the sources are created from.</param>
@@ -20,7 +20,7 @@ internal sealed class StatelessWriteSources
     {
         _catalog = catalog;
         _tenant = tenant;
-        _bySlot = new StatelessWrites?[catalog.SlotCount];
+        _cache = new EntitySlotCache<StatelessWrites>(catalog.SlotCount);
     }
 
     /// <summary>Finds or creates the write source of an entity type.</summary>
@@ -30,19 +30,9 @@ internal sealed class StatelessWriteSources
     /// The entity is not registered, or is tenant-scoped and the session is an explicit global one.
     /// </exception>
     public StatelessWrites<TEntity> For<TEntity>()
-        where TEntity : class
-    {
-        var index = EntitySlot<TEntity>.Index;
-
-        if ((uint)index < (uint)_bySlot.Length && _bySlot[index] is StatelessWrites<TEntity> found)
-        {
-            return found;
-        }
-
-        var created = _catalog.CreateStatelessWrites<TEntity>(_tenant);
-
-        _bySlot[index] = created;
-
-        return created;
-    }
+        where TEntity : class =>
+        _cache.Existing<TEntity>() as StatelessWrites<TEntity>
+        ?? _cache.Store<TEntity, StatelessWrites<TEntity>>(
+            _catalog.CreateStatelessWrites<TEntity>(_tenant)
+        );
 }

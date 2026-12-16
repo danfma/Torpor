@@ -16,6 +16,8 @@ public sealed class OneToManyAssociation<TEntity, TChild> : Association<TEntity>
     private OneToManyAssociation(EntityShape shape, int index, string name)
         : base(shape, index, name) { }
 
+    internal override bool IsCollection => true;
+
     /// <summary>
     /// Checks the same cached shape, an index in range, and an edge whose child is
     /// <typeparamref name="TChild"/>.

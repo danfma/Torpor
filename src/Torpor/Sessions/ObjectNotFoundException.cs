@@ -13,13 +13,11 @@ public sealed class ObjectNotFoundException : InvalidOperationException
     /// <param name="entityType">The type of the target entity.</param>
     /// <param name="identifier">The key that matched no row.</param>
     public ObjectNotFoundException(Type entityType, object identifier)
-        : base(
+        : this(
+            entityType,
+            identifier,
             $"No '{entityType.FullName ?? entityType.Name}' with identifier '{identifier}' exists: the reference is dangling, or its target was deleted."
-        )
-    {
-        EntityType = entityType;
-        Identifier = identifier;
-    }
+        ) { }
 
     /// <summary>Initializes the exception for a target no row of the session's tenant matches (ADR-0022, Decision 4).</summary>
     /// <param name="entityType">The type of the target entity.</param>
@@ -30,13 +28,26 @@ public sealed class ObjectNotFoundException : InvalidOperationException
         object identifier,
         MultiTenancy.TenantIdentifier tenant
     )
-        : base(
+        : this(
+            entityType,
+            identifier,
             $"No '{entityType.FullName ?? entityType.Name}' with identifier '{identifier}' is visible to this session (tenant '{tenant.Value}'): the reference is dangling, or its target was deleted or belongs to another tenant."
-        )
+        ) { }
+
+    private ObjectNotFoundException(Type entityType, object identifier, string message)
+        : base(message)
     {
         EntityType = entityType;
         Identifier = identifier;
     }
+
+    /// <summary>Initializes the exception when a stateless <c>Refresh</c> matches no visible row (ADR-0033, Decision 9).</summary>
+    internal static ObjectNotFoundException CannotRefresh(Type entityType, object identifier) =>
+        new(
+            entityType,
+            identifier,
+            $"No '{entityType.FullName ?? entityType.Name}' with identifier '{identifier}' exists, or it is not visible to this session: it cannot be refreshed."
+        );
 
     /// <summary>Gets the type of the target entity.</summary>
     public Type EntityType { get; }

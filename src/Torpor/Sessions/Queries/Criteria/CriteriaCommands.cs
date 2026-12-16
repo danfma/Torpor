@@ -1,9 +1,7 @@
-using System.Data;
 using System.Data.Common;
 using System.Threading;
 using System.Threading.Tasks;
 using Torpor.Sessions.Associations;
-using Torpor.Sessions.Flushing;
 using Torpor.Sessions.Loading;
 using Torpor.Sessions.Tracking;
 using Torpor.Sql.Binding;
@@ -18,7 +16,7 @@ namespace Torpor.Sessions.Queries.Criteria;
 /// </summary>
 /// <typeparam name="TEntity">The mapped entity.</typeparam>
 internal readonly struct CriteriaCommands<TEntity>(
-    IQueryOrigin origin,
+    ITrackedQueryOrigin origin,
     EntityTracker<TEntity> tracker,
     ISqlDialect dialect,
     IParameterBinder binder,
@@ -48,11 +46,7 @@ internal readonly struct CriteriaCommands<TEntity>(
     }
 
     /// <summary>Refuses a statement of a session that is disposed, discarded or reading another one.</summary>
-    public void EnsureRunnable()
-    {
-        origin.ThrowIfUnusable();
-        origin.Connection.Guard.ThrowIfReading();
-    }
+    public void EnsureRunnable() => CriteriaCommandBuilder.EnsureRunnable(origin);
 
     /// <summary>Checks a fetch descriptor against the entity as the session compiled it.</summary>
     /// <param name="association">The descriptor.</param>
@@ -88,38 +82,14 @@ internal readonly struct CriteriaCommands<TEntity>(
     /// <param name="definition">The definition.</param>
     /// <param name="shape">Its select or its count.</param>
     /// <returns>The command, with its text and its parameters.</returns>
-    public DbCommand Prepare(CriteriaDefinition<TEntity> definition, CriteriaCommandShape shape)
-    {
-        origin.Connection.Guard.Enter();
-
-        try
-        {
-            return origin.Connection.CreatePrepared(
-                (commands: this, definition, shape),
-                static (command, state) =>
-                    state.commands.Fill(command, state.definition, state.shape)
-            );
-        }
-        finally
-        {
-            origin.Connection.Guard.Exit();
-        }
-    }
+    public DbCommand Prepare(CriteriaDefinition<TEntity> definition, CriteriaCommandShape shape) =>
+        CriteriaCommandBuilder.Prepare(origin, dialect, binder, tracker, definition, shape);
 
     /// <summary>Counts the rows of a definition, ignoring its ordering, paging, fetches, lock and mode.</summary>
     /// <param name="definition">The definition.</param>
     /// <returns>The number of rows.</returns>
-    public long Count(CriteriaDefinition<TEntity> definition)
-    {
-        EnsureRunnable();
-
-        return QueryRun.Run<long, MaterializedRows<long, CountRows>>(
-            origin,
-            Prepare(definition, definition.Count),
-            new(new(), CommandBehavior.Default),
-            StatementKind.Query
-        );
-    }
+    public long Count(CriteriaDefinition<TEntity> definition) =>
+        CriteriaCommandBuilder.Count(origin, dialect, binder, tracker, definition);
 
     /// <summary>Counts the rows of a definition asynchronously; see <see cref="Count"/>.</summary>
     /// <param name="definition">The definition.</param>
@@ -128,43 +98,13 @@ internal readonly struct CriteriaCommands<TEntity>(
     public ValueTask<long> CountAsync(
         CriteriaDefinition<TEntity> definition,
         CancellationToken cancellationToken
-    )
-    {
-        EnsureRunnable();
-
-        if (cancellationToken.IsCancellationRequested)
-        {
-            return ValueTask.FromCanceled<long>(cancellationToken);
-        }
-
-        return QueryRun.RunAsync<long, MaterializedRows<long, CountRows>>(
+    ) =>
+        CriteriaCommandBuilder.CountAsync(
             origin,
-            Prepare(definition, definition.Count),
-            new(new(), CommandBehavior.Default),
-            StatementKind.Query,
+            dialect,
+            binder,
+            tracker,
+            definition,
             cancellationToken
         );
-    }
-
-    private void Fill(
-        DbCommand command,
-        CriteriaDefinition<TEntity> definition,
-        CriteriaCommandShape shape
-    )
-    {
-        command.CommandText = definition.Render(
-            new(
-                dialect,
-                binder.Placeholders,
-                definition.Shape.IsTenantScoped ? definition.Shape : null
-            ),
-            shape
-        );
-
-        var sink = new ParameterSink(command.Parameters, binder);
-
-        definition.BindPredicate(sink);
-        tracker.BindTenant(sink);
-        shape.Bind(sink);
-    }
 }

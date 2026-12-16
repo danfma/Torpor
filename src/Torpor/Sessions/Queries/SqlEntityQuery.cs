@@ -6,17 +6,16 @@ using System.Threading.Tasks;
 namespace Torpor.Sessions.Queries;
 
 /// <summary>
-/// The query <see cref="ISQLQuery.AddEntity{TEntity}()"/> returns (ADR-0006, Decisions 6, 8 and 9):
-/// it owns the command it took over and runs it once, reading every row through the session's
-/// tracker of <typeparamref name="TEntity"/>.
+/// The query <see cref="ISQLQuery.AddEntity{TEntity}()"/> returns (ADR-0006, Decisions 6, 8 and 9;
+/// ADR-0033, Decision 5): it owns the command it took over and runs it once, reading every row
+/// through <typeparamref name="TRows"/>.
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>Staging.</b> A call outside an explicit transaction runs as <see cref="StagedRows{TResult,
+/// <b>Staging.</b> A tracked call outside an explicit transaction runs as <see cref="StagedRows{TResult,
 /// TMaterializer}"/>, which stages the new entities and publishes them once the call
-/// succeeded; inside one, the rows run as plain <see cref="MaterializedRows{TResult,
-/// TMaterializer}"/> and join the identity map as they are read. The choice reads the session's
-/// transaction when the result method is called, as the flush policy's does.
+/// succeeded; inside one, or on a stateless session, the rows run as plain <see cref="MaterializedRows{TResult,
+/// TMaterializer}"/>.
 /// </para>
 /// <para>
 /// <b>Lifecycle.</b> As <see cref="SqlQuery"/>'s: the usage checks and the token check run before
@@ -25,11 +24,13 @@ namespace Torpor.Sessions.Queries;
 /// </para>
 /// </remarks>
 /// <typeparam name="TEntity">The entity type.</typeparam>
-internal sealed class SqlEntityQuery<TEntity> : ISQLQuery<TEntity>
+/// <typeparam name="TRows">How rows become entities: tracked or untracked.</typeparam>
+internal sealed class SqlEntityQuery<TEntity, TRows> : ISQLQuery<TEntity>
     where TEntity : class
+    where TRows : struct, ISqlEntityRows<TEntity>
 {
     private readonly IQueryOrigin _origin;
-    private readonly EntityRows<TEntity> _rows;
+    private readonly TRows _rows;
     private readonly bool? _readOnly;
 
     private OwnedCommand _command;
@@ -42,12 +43,7 @@ internal sealed class SqlEntityQuery<TEntity> : ISQLQuery<TEntity>
     /// The mode <see cref="ISQLQuery.SetReadOnly"/> gave; <see langword="null"/> for the session's
     /// <c>DefaultReadOnly</c> mode, resolved when the query runs (ADR-0032, Decision 1).
     /// </param>
-    public SqlEntityQuery(
-        IQueryOrigin origin,
-        DbCommand command,
-        EntityRows<TEntity> rows,
-        bool? readOnly
-    )
+    public SqlEntityQuery(IQueryOrigin origin, DbCommand command, TRows rows, bool? readOnly)
     {
         _origin = origin;
         _command = new OwnedCommand(command);
@@ -56,8 +52,8 @@ internal sealed class SqlEntityQuery<TEntity> : ISQLQuery<TEntity>
     }
 
     /// <summary>
-    /// Gets whether a call made now stages its new entities: only outside an explicit transaction,
-    /// read through the same predicate the flush policy reads (ADR-0006, Decision 9).
+    /// Gets whether a call made now stages its new entities: only a tracked session outside an
+    /// explicit transaction (ADR-0006, Decision 9).
     /// </summary>
     private bool Stages => EntityQueryRun.Stages(_origin);
 
@@ -66,9 +62,9 @@ internal sealed class SqlEntityQuery<TEntity> : ISQLQuery<TEntity>
         var command = Start();
         var staged = Stages;
 
-        return Run<IList<TEntity>, EntityList<TEntity, EntityRows<TEntity>>>(
+        return Run<IList<TEntity>, EntityList<TEntity, TRows>>(
             command,
-            new EntityList<TEntity, EntityRows<TEntity>>(RowsOf(staged)),
+            new EntityList<TEntity, TRows>(RowsOf(staged)),
             staged
         );
     }
@@ -85,9 +81,9 @@ internal sealed class SqlEntityQuery<TEntity> : ISQLQuery<TEntity>
         var command = Take();
         var staged = Stages;
 
-        return RunAsync<IList<TEntity>, EntityList<TEntity, EntityRows<TEntity>>>(
+        return RunAsync<IList<TEntity>, EntityList<TEntity, TRows>>(
             command,
-            new EntityList<TEntity, EntityRows<TEntity>>(RowsOf(staged)),
+            new EntityList<TEntity, TRows>(RowsOf(staged)),
             staged,
             cancellationToken
         );
@@ -98,9 +94,9 @@ internal sealed class SqlEntityQuery<TEntity> : ISQLQuery<TEntity>
         var command = Start();
         var staged = Stages;
 
-        return Run<TEntity?, UniqueEntity<TEntity, EntityRows<TEntity>>>(
+        return Run<TEntity?, UniqueEntity<TEntity, TRows>>(
             command,
-            new UniqueEntity<TEntity, EntityRows<TEntity>>(RowsOf(staged)),
+            new UniqueEntity<TEntity, TRows>(RowsOf(staged)),
             staged
         );
     }
@@ -117,9 +113,9 @@ internal sealed class SqlEntityQuery<TEntity> : ISQLQuery<TEntity>
         var command = Take();
         var staged = Stages;
 
-        return RunAsync<TEntity?, UniqueEntity<TEntity, EntityRows<TEntity>>>(
+        return RunAsync<TEntity?, UniqueEntity<TEntity, TRows>>(
             command,
-            new UniqueEntity<TEntity, EntityRows<TEntity>>(RowsOf(staged)),
+            new UniqueEntity<TEntity, TRows>(RowsOf(staged)),
             staged,
             cancellationToken
         );
@@ -157,13 +153,17 @@ internal sealed class SqlEntityQuery<TEntity> : ISQLQuery<TEntity>
     }
 
     /// <summary>
-    /// The rows of one execution: staged as the call decides, and read in the query's own mode when
-    /// <see cref="ISQLQuery.SetReadOnly"/> gave one, otherwise in the mode the session's
-    /// <c>DefaultReadOnly</c> gives when the call runs, not when <c>AddEntity</c> made the query, as a
-    /// criteria resolves its mode (ADR-0032, Decisions 1 and 3).
+    /// The rows of one execution: prepared with staging and any explicit read mode resolved when
+    /// the call runs, not when <c>AddEntity</c> made the query (ADR-0032, Decisions 1 and 3).
     /// </summary>
-    private EntityRows<TEntity> RowsOf(bool staged) =>
-        _rows.Staged(staged).ReadingIn(_origin.ExplicitReadMode(_readOnly));
+    private TRows RowsOf(bool staged)
+    {
+        var rows = _rows;
+
+        rows.Prepare(_origin, staged, _readOnly);
+
+        return rows;
+    }
 
     private void EnsureRunnable() => _command.EnsureExecutable(_origin);
 

@@ -31,6 +31,9 @@ public abstract class Association<TEntity>
 
     internal int Index { get; }
 
+    /// <summary>Gets whether this association describes a one-to-many collection edge.</summary>
+    internal virtual bool IsCollection => false;
+
     /// <summary>Checks the descriptor against the session's compiled entity.</summary>
     /// <param name="shape">The compiled entity's shape.</param>
     /// <param name="associations">The compiled entity's associations.</param>

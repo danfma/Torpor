@@ -17,12 +17,12 @@ namespace Torpor.Sessions.Queries;
 internal static class EntityQueryRun
 {
     /// <summary>
-    /// Tells whether a call made now stages its new entities: only outside the user's transaction,
-    /// read through the same predicate the flush policy reads.
+    /// Tells whether a call made now stages its new entities: only a tracked session outside the
+    /// user's transaction.
     /// </summary>
     /// <param name="origin">The session that runs the call.</param>
-    /// <returns><see langword="true"/> outside the user's transaction.</returns>
-    public static bool Stages(IQueryOrigin origin) => !origin.InUserTransaction;
+    /// <returns><see langword="true"/> when the origin stages entities.</returns>
+    public static bool Stages(IQueryOrigin origin) => origin.StagesEntities;
 
     /// <summary>Runs the command and turns its rows into entities; the command is disposed whatever happens.</summary>
     /// <typeparam name="TResult">The result.</typeparam>

@@ -74,15 +74,50 @@ public ref struct SqlQueryHandler
     {
         ArgumentNullException.ThrowIfNull(session);
 
-        _query = session.PrepareSQLQuery().Query
-            ?? throw new InvalidOperationException(
-                "The session's PrepareSQLQuery returned no prepared query; a decorator must forward it to the session it wraps."
-            );
-
-        _text = ArrayPool<char>.Shared.Rent(
-            Math.Max(MinimumCapacity, literalLength + (formattedCount * CharsPerHole))
-        );
+        this = Start(literalLength, formattedCount, session.PrepareSQLQuery());
     }
+
+    /// <summary>
+    /// Starts a query of <paramref name="session"/>: checks that it is usable and creates the
+    /// command, through <see cref="IStatelessSession.PrepareSQLQuery"/> (ADR-0033, Decision 1).
+    /// </summary>
+    /// <param name="literalLength">The length of the literal text.</param>
+    /// <param name="formattedCount">The number of holes.</param>
+    /// <param name="session">The stateless session that runs the query.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="session"/> is null.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The session is discarded, or it returned no prepared query.
+    /// </exception>
+    /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
+    public SqlQueryHandler(int literalLength, int formattedCount, IStatelessSession session)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+
+        this = Start(literalLength, formattedCount, session.PrepareSQLQuery());
+    }
+
+    private SqlQueryHandler(SqlQuery query, char[] text)
+    {
+        _query = query;
+        _text = text;
+        _length = 0;
+        _holes = 0;
+    }
+
+    private static SqlQueryHandler Start(
+        int literalLength,
+        int formattedCount,
+        PreparedSqlQuery prepared
+    ) =>
+        new(
+            prepared.Query
+                ?? throw new InvalidOperationException(
+                    "The session's PrepareSQLQuery returned no prepared query; a decorator must forward it to the session it wraps."
+                ),
+            ArrayPool<char>.Shared.Rent(
+                Math.Max(MinimumCapacity, literalLength + (formattedCount * CharsPerHole))
+            )
+        );
 
     /// <summary>
     /// Gets a value indicating whether the handler holds a prepared query: <see langword="false"/>
@@ -174,22 +209,23 @@ public ref struct SqlQueryHandler
     }
 
     /// <summary>
-    /// Completes the query for <see cref="ISession.CreateSQLQuery"/> and clears the handler, so it
-    /// cannot be consumed twice. The caller checked <see cref="IsPrepared"/>.
+    /// Completes the query for <see cref="ISession.CreateSQLQuery"/> or
+    /// <see cref="IStatelessSession.CreateSQLQuery"/> and clears the handler, so it cannot be
+    /// consumed twice. The caller checked <see cref="IsPrepared"/>.
     /// </summary>
-    /// <param name="session">The session whose <c>CreateSQLQuery</c> consumes the handler.</param>
+    /// <param name="origin">The session whose <c>CreateSQLQuery</c> consumes the handler.</param>
     /// <returns>The query, ready to run.</returns>
     /// <exception cref="InvalidOperationException">
     /// Another session prepared the query. Its command is disposed.
     /// </exception>
-    internal SqlQuery Complete(ISession session)
+    internal SqlQuery Complete(IQueryOrigin origin)
     {
         var query = Building();
         var commandText = new string(_text!, 0, _length);
 
         Release();
 
-        if (!query.IsPreparedBy(session))
+        if (!query.IsPreparedBy(origin))
         {
             query.Abandon();
 

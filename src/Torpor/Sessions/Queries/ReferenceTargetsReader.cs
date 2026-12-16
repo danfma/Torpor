@@ -26,7 +26,7 @@ internal sealed class ReferenceTargetsReader : IReferenceTargets
     /// <param name="trackers">The session's trackers.</param>
     /// <param name="binder">The binder of the session's driver.</param>
     public ReferenceTargetsReader(
-        IQueryOrigin session,
+        ITrackedQueryOrigin session,
         EntityTrackers trackers,
         IParameterBinder binder
     )
